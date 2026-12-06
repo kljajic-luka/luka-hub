@@ -186,6 +186,7 @@ export interface AgentEvent {
   toolDurationMs?: number;
   toolOutput?: string;
   model?: string;
+  contextWindow?: number;
   conversationId?: string;
   resultPath?: string;
   error?: string;

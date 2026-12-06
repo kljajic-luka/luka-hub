@@ -13,7 +13,7 @@ import {
   parseAgyHelp,
   parseAntigravityNdjsonLine
 } from "../src/adapters/antigravityAdapter.js";
-import { inferContextWindow } from "../src/adapters/usageParser.js";
+import { inferContextWindow, sanitizeContextUsage } from "../src/adapters/usageParser.js";
 import {
   applyAgentGuards,
   BLOCKED_PUSH_SCHEME,
@@ -24,9 +24,10 @@ import {
   buildClaudeChildEnv,
   claudeConfigIsolationError,
   ClaudeCodeAdapter,
+  isClaudeResumeRefusal,
   parseClaudeNdjsonLine
 } from "../src/adapters/claudeCodeAdapter.js";
-import { finalTurnText } from "../src/adapters/spawnUtils.js";
+import { collectStreamEvents, finalTurnText } from "../src/adapters/spawnUtils.js";
 import { GrokBotAdapter } from "../src/adapters/grokBotAdapter.js";
 import { GrokModelAdapter } from "../src/adapters/grokModelAdapter.js";
 import type { ChildProcessLike, SpawnLike } from "../src/adapters/spawnUtils.js";
@@ -910,10 +911,169 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
 
   it("infers context windows accurately by agent and model", () => {
     expect(inferContextWindow("antigravity", "gemini-4-hydrogen")).toBe(1_000_000);
+    expect(inferContextWindow("antigravity", "claude-sonnet-4-5")).toBe(200_000);
     expect(inferContextWindow("antigravity")).toBe(1_000_000);
     expect(inferContextWindow("claude", "claude-opus-5-5")).toBe(1_000_000);
+    expect(inferContextWindow("claude", "claude-opus-4-6[1m]")).toBe(1_000_000);
     expect(inferContextWindow("claude", "claude-sonnet-4-5")).toBe(200_000);
     expect(inferContextWindow("claude")).toBe(200_000);
     expect(inferContextWindow("grok")).toBeUndefined();
+  });
+
+  it("never lets cumulative Antigravity or Claude result.usage overwrite per-step context tokens", async () => {
+    const agyEvents = [
+      ...parseAntigravityNdjsonLine(
+        JSON.stringify({
+          event: "init",
+          conversation_id: "agy-cumul-1",
+          init: { model: "gemini-4-hydrogen" }
+        })
+      ),
+      ...parseAntigravityNdjsonLine(
+        JSON.stringify({
+          event: "step_update",
+          step_update: {
+            conversation_id: "agy-cumul-1",
+            step_index: 1,
+            state: "DONE",
+            step_type: "agent_response",
+            usage: { input_tokens: 18_000, cache_read_tokens: 120_000, cache_creation_tokens: 2_000, output_tokens: 400 }
+          }
+        })
+      ),
+      ...parseAntigravityNdjsonLine(
+        JSON.stringify({
+          event: "result",
+          result: {
+            conversation_id: "agy-cumul-1",
+            status: "SUCCESS",
+            response: "All done.",
+            usage: {
+              input_tokens: 2_100_000,
+              cache_read_tokens: 13_800_000,
+              output_tokens: 45_000,
+              context_window: 1_000_000
+            }
+          }
+        })
+      )
+    ];
+
+    async function* toIterable<T>(items: T[]): AsyncIterable<T> {
+      for (const item of items) yield item;
+    }
+
+    const agyRes = await collectStreamEvents("antigravity", toIterable(agyEvents));
+    expect(agyRes.contextUsage?.usedTokens).toBe(140_000);
+    expect(agyRes.contextUsage?.contextWindow).toBe(1_000_000);
+    expect(agyRes.contextUsage?.model).toBe("gemini-4-hydrogen");
+
+    const claudeEvents = [
+      ...parseClaudeNdjsonLine(
+        JSON.stringify({
+          type: "assistant",
+          session_id: "claude-cumul-1",
+          message: {
+            model: "claude-sonnet-4-5",
+            usage: { input_tokens: 500, cache_read_input_tokens: 80_000, cache_creation_input_tokens: 1_500 },
+            content: [{ type: "text", text: "Checking..." }]
+          }
+        })
+      ),
+      ...parseClaudeNdjsonLine(
+        JSON.stringify({
+          type: "result",
+          session_id: "claude-cumul-1",
+          num_turns: 4,
+          result: "Done.",
+          usage: {
+            input_tokens: 120_000,
+            cache_read_input_tokens: 340_000,
+            output_tokens: 2_000
+          },
+          modelUsage: {
+            "claude-sonnet-4-5": { contextWindow: 200_000 }
+          }
+        })
+      )
+    ];
+    const claudeRes = await collectStreamEvents("claude", toIterable(claudeEvents));
+    expect(claudeRes.contextUsage?.usedTokens).toBe(82_000);
+    expect(claudeRes.contextUsage?.contextWindow).toBe(200_000);
+
+    expect(sanitizeContextUsage({ usedTokens: 2_009_316, contextWindow: 1_000_000, source: "antigravity" })).toBeNull();
+    expect(sanitizeContextUsage({ usedTokens: 141_000, contextWindow: 1_000_000, source: "antigravity" })).not.toBeNull();
+  });
+
+  it("retries fresh with resumeFallbackContext when Claude refuses to resume", async () => {
+    expect(isClaudeResumeRefusal("No conversation found with session ID: old-sess")).toBe(true);
+    expect(isClaudeResumeRefusal("quota exceeded")).toBe(false);
+
+    const ndjsonRuns = [
+      [
+        JSON.stringify({ type: "system", session_id: "old-sess", model: "claude-sonnet-4-5" }),
+        JSON.stringify({
+          type: "result",
+          is_error: true,
+          session_id: "old-sess",
+          result: "No conversation found with session ID: old-sess"
+        })
+      ].join("\n"),
+      [
+        JSON.stringify({ type: "system", session_id: "new-sess", model: "claude-sonnet-4-5" }),
+        JSON.stringify({
+          type: "assistant",
+          session_id: "new-sess",
+          message: { content: [{ type: "text", text: "Resumed cleanly." }] }
+        }),
+        JSON.stringify({
+          type: "result",
+          session_id: "new-sess",
+          num_turns: 1,
+          result: "Resumed cleanly."
+        })
+      ].join("\n")
+    ];
+
+    const calls: string[][] = [];
+    const spawnFn: SpawnLike = (_cmd, args) => {
+      calls.push(args);
+      const body = ndjsonRuns[calls.length - 1] ?? "";
+      const emitter = new EventEmitter();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      queueMicrotask(() => {
+        stdout.end(`${body}\n`);
+        stderr.end();
+        emitter.emit("close", calls.length === 1 ? 1 : 0, null);
+      });
+      return Object.assign(emitter, { stdout, stderr, kill: () => true }) as unknown as ChildProcessLike;
+    };
+
+    const adapter = new ClaudeCodeAdapter({
+      claudeConfigDir: "/tmp/claude-personal-test",
+      requireIsolatedConfig: false,
+      spawnFn,
+      checkBinary: async () => true
+    });
+
+    const events: string[] = [];
+    let finalConvId: string | undefined;
+    for await (const ev of adapter.stream({
+      prompt: "continue",
+      conversationId: "old-sess",
+      resumeFallbackContext: "=== PRIOR THREAD CONTEXT ===\nuser: hi",
+      executionMode: "ask"
+    })) {
+      events.push(ev.type);
+      if (ev.conversationId) finalConvId = ev.conversationId;
+    }
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain("--resume");
+    expect(calls[1]).not.toContain("--resume");
+    expect(finalConvId).toBe("new-sess");
+    expect(events).toContain("tool");
+    expect(events).toContain("done");
   });
 });

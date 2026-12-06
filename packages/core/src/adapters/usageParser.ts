@@ -1,4 +1,4 @@
-import type { UsageSignal } from "../types.js";
+import type { ContextWindowUsage, UsageSignal } from "../types.js";
 
 export const WORK_ENV_PATTERNS: readonly RegExp[] = [/^(HIREAI|NEBCORE|NEBGUARD)_/i];
 
@@ -131,16 +131,45 @@ export function suggestHandoffTarget(agentId: string): string {
 export function inferContextWindow(agentId: string, model?: string): number | undefined {
   const normAgent = agentId.toLowerCase();
   const normModel = (model ?? "").toLowerCase();
-  if (/gemini-(?:2\.5|3|4)|orchestrator/i.test(normModel) || normAgent === "antigravity") {
+  if (/gemini-(?:2\.5|3|4)|orchestrator/i.test(normModel)) {
     return 1_000_000;
   }
-  if (/claude-(?:opus|sonnet)-5|1m/i.test(normModel)) {
+  if (/claude-(?:opus|sonnet)-5|(?:\[1m\]|\b1m\b)/i.test(normModel)) {
+    return 1_000_000;
+  }
+  if (normModel.startsWith("claude-")) {
+    return 200_000;
+  }
+  if (normAgent === "antigravity") {
     return 1_000_000;
   }
   if (normAgent === "claude") {
     return 200_000;
   }
   return undefined;
+}
+
+/**
+ * Validates a single-step context window reading and rejects impossible
+ * cumulative aggregates (above 105% of the effective context window).
+ */
+export function sanitizeContextUsage(
+  usage: ContextWindowUsage | null | undefined,
+  agentId?: string,
+  fallbackModel?: string
+): ContextWindowUsage | null {
+  if (!usage || typeof usage.usedTokens !== "number" || !Number.isFinite(usage.usedTokens)) {
+    return null;
+  }
+  if (usage.usedTokens < 0) return null;
+  const effectiveWindow =
+    typeof usage.contextWindow === "number" && usage.contextWindow > 0
+      ? usage.contextWindow
+      : inferContextWindow(agentId ?? usage.source, usage.model ?? fallbackModel);
+  if (effectiveWindow && effectiveWindow > 0 && usage.usedTokens > effectiveWindow * 1.05) {
+    return null;
+  }
+  return usage;
 }
 
 export function classifyUsageSignal(opts: {

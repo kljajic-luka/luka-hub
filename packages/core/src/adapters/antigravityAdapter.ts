@@ -20,6 +20,7 @@ import {
   formatHandoffPrompt,
   formatPromptWithContext,
   streamChildProcessNdjson,
+  streamWithFreshResumeRetry,
   type BinaryChecker,
   type SpawnLike
 } from "./spawnUtils.js";
@@ -239,7 +240,17 @@ function extractAgyContextUsage(usageObj: unknown): ContextWindowUsage | undefin
       : typeof u.cacheReadTokens === "number"
         ? u.cacheReadTokens
         : 0;
-  const usedTokens = Math.max(0, input + cacheRead);
+  const cacheCreation =
+    typeof u.cache_creation_tokens === "number"
+      ? u.cache_creation_tokens
+      : typeof u.cache_write_tokens === "number"
+        ? u.cache_write_tokens
+        : typeof u.cacheCreationTokens === "number"
+          ? u.cacheCreationTokens
+          : typeof u.cacheWriteTokens === "number"
+            ? u.cacheWriteTokens
+            : 0;
+  const usedTokens = Math.max(0, input + cacheRead + cacheCreation);
   if (usedTokens <= 0) return undefined;
   const outputTokens =
     typeof u.output_tokens === "number"
@@ -258,8 +269,25 @@ function extractAgyContextUsage(usageObj: unknown): ContextWindowUsage | undefin
     ...(contextWindow ? { contextWindow } : {}),
     ...(outputTokens !== undefined ? { outputTokens } : {}),
     ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+    ...(cacheCreation > 0 ? { cacheCreationTokens: cacheCreation } : {}),
     source: "antigravity"
   };
+}
+
+/** Extracts non-cumulative window/model hints from an agy `result` payload. */
+function extractAgyResultMeta(result: Record<string, unknown>): {
+  contextWindow?: number;
+  model?: string;
+} {
+  const usageObj =
+    result.usage && typeof result.usage === "object" && !Array.isArray(result.usage)
+      ? (result.usage as Record<string, unknown>)
+      : undefined;
+  const rawWindow =
+    result.context_window ?? result.contextWindow ?? usageObj?.context_window ?? usageObj?.contextWindow;
+  const contextWindow = typeof rawWindow === "number" && rawWindow > 0 ? rawWindow : undefined;
+  const model = typeof result.model === "string" && result.model.trim() ? result.model.trim() : undefined;
+  return { contextWindow, model };
 }
 
 function extractAgyRawUsage(data: Record<string, unknown>): {
@@ -450,7 +478,10 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
     const result = data.result as Record<string, unknown>;
     const interpreted = interpretAgyResult(result);
     const rawUsage = extractAgyRawUsage(result);
-    const contextUsage = extractAgyContextUsage(result.usage);
+    // Do NOT emit result.usage as contextUsage: agy's `result.usage` is a cumulative
+    // lifetime total across every step and prior turn in the conversation (causing 2M/1M+ counts).
+    // Per-step prompt context is emitted by `step_update.usage`.
+    const { contextWindow, model } = extractAgyResultMeta(result);
     if (interpreted.error) {
       return [
         {
@@ -459,7 +490,8 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
           error: interpreted.error,
           conversationId: interpreted.conversationId,
           usage: classifyUsageSignal({ agentId, error: interpreted.error, rawUsage }),
-          ...(contextUsage ? { contextUsage } : {}),
+          ...(contextWindow ? { contextWindow } : {}),
+          ...(model ? { model } : {}),
           raw: data
         }
       ];
@@ -471,7 +503,8 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
         text: interpreted.text,
         conversationId: interpreted.conversationId,
         usage: classifyUsageSignal({ agentId, rawUsage }),
-        ...(contextUsage ? { contextUsage } : {}),
+        ...(contextWindow ? { contextWindow } : {}),
+        ...(model ? { model } : {}),
         raw: data
       }
     ];
@@ -718,45 +751,13 @@ export class AntigravityAdapter implements AgentAdapter {
         parseLine: (line) => parseAntigravityNdjsonLine(line, this.id)
       });
 
-    if (!this.canRetryFresh(req)) {
-      yield* run(req);
-      return;
-    }
-
-    // Hold events until the resume is clearly accepted: a refusal arrives before any
-    // output, and then the turn reruns fresh instead of failing.
-    const held: AgentEvent[] = [];
-    let accepted = false;
-    let refused = false;
-    for await (const ev of run(req)) {
-      if (accepted) {
-        yield ev;
-        continue;
-      }
-      const error = ev.type === "error" || ev.type === "done" ? ev.error : undefined;
-      if (error && isAgyResumeRefusal(error)) {
-        refused = true;
-        break;
-      }
-      held.push(ev);
-      if (ev.type !== "start") {
-        accepted = true;
-        for (const h of held) yield h;
-        held.length = 0;
-      }
-    }
-    if (!refused) {
-      for (const h of held) yield h;
-      return;
-    }
-    yield {
-      type: "tool",
-      agent: this.id,
-      text: "Fresh conversation",
-      toolDetail: RESUME_FALLBACK_NOTE,
-      toolStatus: "done"
-    };
-    yield* run(this.freshRetry(req));
+    yield* streamWithFreshResumeRetry({
+      agentId: this.id,
+      req,
+      isRefusal: isAgyResumeRefusal,
+      fallbackNote: RESUME_FALLBACK_NOTE,
+      run
+    });
   }
 
   async send(req: AgentRequest): Promise<AgentResponse> {
