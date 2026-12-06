@@ -1,0 +1,176 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  assertPersonalGitIdentity,
+  commitGitChanges,
+  discardGitChanges,
+  ensureThreadWorktree,
+  getBrainSyncStatus,
+  getGitDiff,
+  getGitStatus,
+  isRemoteAllowedForGithubUser,
+  mergeThreadWorktreeToMain,
+  runGit,
+  syncGlobalBrain
+} from "../src/git.js";
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((d) => fs.rm(d, { recursive: true, force: true })));
+});
+
+async function initTempRepo(opts: { name?: string; email?: string } = {}): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-git-test-"));
+  tempDirs.push(dir);
+  await runGit(["init", "-b", "main"], { cwd: dir });
+  await runGit(["config", "user.name", opts.name ?? "Luka Kljajic"], { cwd: dir });
+  await runGit(["config", "user.email", opts.email ?? "luka.kljajic@outlook.com"], { cwd: dir });
+  await fs.writeFile(path.join(dir, "README.md"), "# Test Repo\n", "utf8");
+  await runGit(["add", "README.md"], { cwd: dir });
+  await runGit(["commit", "-m", "initial commit"], { cwd: dir });
+  return fs.realpath(dir);
+}
+
+describe("git worktree & safety helpers", () => {
+  it("creates isolated thread worktrees, inspects diffs, discards, commits locally, and merges cleanly", async () => {
+    const repo = await initTempRepo();
+
+    const wt = await ensureThreadWorktree({
+      repoPath: repo,
+      threadId: "thread-abc12345",
+      threadTitle: "Build Worktree Diff"
+    });
+    expect(wt.created).toBe(true);
+    expect(wt.worktreeBranch).toBe("hub/build-worktree-diff-thread-a");
+    expect(wt.worktreePath).toContain(path.join(".hub", "worktrees", "thread-abc12345"));
+
+    // Main repo remains clean even with .hub/worktrees inside it (.git/info/exclude)
+    const mainStatus = await getGitStatus(repo);
+    expect(mainStatus.clean).toBe(true);
+
+    // Edit file inside isolated worktree
+    await fs.writeFile(path.join(wt.worktreePath, "README.md"), "# Test Repo\nUpdated in worktree\n", "utf8");
+    await fs.writeFile(path.join(wt.worktreePath, "temp.txt"), "discard me\n", "utf8");
+
+    const wtStatus = await getGitStatus(wt.worktreePath, {
+      worktreePath: wt.worktreePath,
+      worktreeBranch: wt.worktreeBranch
+    });
+    expect(wtStatus.changedCount).toBe(2);
+
+    const diff = await getGitDiff(wt.worktreePath);
+    expect(diff.diff).toContain("+Updated in worktree");
+    expect(diff.diff).toContain("+discard me");
+
+    // Discard untracked temp.txt
+    const afterDiscard = await discardGitChanges(wt.worktreePath, {
+      paths: ["temp.txt"],
+      includeUntracked: true
+    });
+    expect(afterDiscard.files.map((f) => f.path)).toEqual(["README.md"]);
+
+    // Local commit in worktree
+    const committed = await commitGitChanges(wt.worktreePath, {
+      message: "feat: update readme in worktree"
+    });
+    expect(committed.sha).toBeTruthy();
+    expect(committed.branch).toBe(wt.worktreeBranch);
+
+    // Merge worktree back to main cleanly
+    const merged = await mergeThreadWorktreeToMain({
+      repoPath: repo,
+      worktreePath: wt.worktreePath,
+      worktreeBranch: wt.worktreeBranch
+    });
+    expect(merged.merged).toBe(true);
+    expect(merged.targetBranch).toBe("main");
+    expect(merged.cleanedUp).toBe(true);
+
+    const mainReadme = await fs.readFile(path.join(repo, "README.md"), "utf8");
+    expect(mainReadme).toContain("Updated in worktree");
+  });
+
+  it("blocks company git identities and aborts merge conflicts cleanly", async () => {
+    const repo = await initTempRepo({
+      name: "Work User",
+      email: "luka@hireai.com"
+    });
+
+    await expect(assertPersonalGitIdentity(repo)).rejects.toThrow(/Blocked company git identity/i);
+
+    // Fix repo identity to personal
+    await runGit(["config", "user.name", "Luka Kljajic"], { cwd: repo });
+    await runGit(["config", "user.email", "luka.kljajic@outlook.com"], { cwd: repo });
+
+    const wt = await ensureThreadWorktree({
+      repoPath: repo,
+      threadId: "thread-conflict1",
+      threadTitle: "Conflict Test"
+    });
+
+    await fs.writeFile(path.join(wt.worktreePath, "README.md"), "# Worktree Version\n", "utf8");
+    await commitGitChanges(wt.worktreePath, { message: "wt change" });
+
+    await fs.writeFile(path.join(repo, "README.md"), "# Main Version\n", "utf8");
+    await commitGitChanges(repo, { message: "main change" });
+
+    await expect(
+      mergeThreadWorktreeToMain({
+        repoPath: repo,
+        worktreePath: wt.worktreePath,
+        worktreeBranch: wt.worktreeBranch
+      })
+    ).rejects.toThrow(/Merge conflict/i);
+
+    // Main repo must be clean after conflict abort
+    const mainStatus = await getGitStatus(repo);
+    expect(mainStatus.clean).toBe(true);
+  });
+
+  it("validates personal GitHub owners and syncs only Markdown files in Global Brain", async () => {
+    expect(isRemoteAllowedForGithubUser("https://github.com/kljajic-luka/luka-brain.git", "kljajic-luka")).toBe(true);
+    expect(isRemoteAllowedForGithubUser("git@github.com:kljajic-luka/luka-brain.git", "kljajic-luka")).toBe(true);
+    expect(isRemoteAllowedForGithubUser("https://github.com/hireai-org/luka-brain.git", "kljajic-luka")).toBe(false);
+
+    const bareRemote = await fs.mkdtemp(path.join(os.tmpdir(), "luka-brain-remote-"));
+    tempDirs.push(bareRemote);
+    await runGit(["init", "--bare", "-b", "main"], { cwd: bareRemote });
+
+    const brainDir = await initTempRepo();
+    await runGit(["remote", "add", "origin", bareRemote], { cwd: brainDir });
+    await runGit(["push", "-u", "origin", "main"], { cwd: brainDir });
+
+    await fs.writeFile(path.join(brainDir, "STATE.md"), "# State\n\n- Synced\n", "utf8");
+    await fs.writeFile(path.join(brainDir, ".env"), "SECRET=never-commit", "utf8");
+    await fs.writeFile(path.join(brainDir, "hub.sqlite"), "binary", "utf8");
+
+    const status = await getBrainSyncStatus(brainDir);
+    expect(status.markdownChanges.map((f) => f.path)).toEqual(["STATE.md"]);
+    expect(status.blockedNonMarkdown).toContain(".env");
+    expect(status.blockedNonMarkdown).toContain("hub.sqlite");
+
+    // Without confirmPush: commits Markdown locally, skips push
+    const drySync = await syncGlobalBrain(brainDir, {
+      action: "sync",
+      confirmPush: false
+    });
+    expect(drySync.committed).toBe(true);
+    expect(drySync.pushed).toBe(false);
+    expect(drySync.pushSkippedReason).toContain("confirmPush");
+
+    // With confirmPush: pushes Markdown commit to bare remote, never .env or hub.sqlite
+    const fullSync = await syncGlobalBrain(brainDir, {
+      action: "push",
+      confirmPush: true
+    });
+    expect(fullSync.pushed).toBe(true);
+
+    const lsTree = await runGit(["ls-tree", "-r", "--name-only", "HEAD"], { cwd: brainDir });
+    expect(lsTree.stdout).toContain("STATE.md");
+    expect(lsTree.stdout).not.toContain(".env");
+    expect(lsTree.stdout).not.toContain("hub.sqlite");
+  });
+});

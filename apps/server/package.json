@@ -11,6 +11,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@luka-ai-hub/core": "*"
+    "@hono/node-server": "^2.1.11",
+    "@luka-ai-hub/core": "*",
+    "hono": "^4.13.23"
   }
 }

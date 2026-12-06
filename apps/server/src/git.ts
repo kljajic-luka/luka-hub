@@ -1,0 +1,864 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import { scrubPersonalEnv, type FileChangeSummary } from "@luka-ai-hub/core";
+
+const execFileAsync = promisify(execFile);
+
+export class GitError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = "GitError";
+  }
+}
+
+export class GitSecurityError extends GitError {
+  constructor(message: string) {
+    super(403, message);
+    this.name = "GitSecurityError";
+  }
+}
+
+export interface GitRunResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
+export interface GitStatusResult {
+  branch: string;
+  clean: boolean;
+  ahead: number;
+  behind: number;
+  worktreePath: string | null;
+  worktreeBranch: string | null;
+  isWorktree: boolean;
+  files: FileChangeSummary[];
+  changedCount: number;
+}
+
+export interface BrainSyncStatus {
+  brainDir: string;
+  isGitRepo: boolean;
+  branch: string;
+  remoteConfigured: boolean;
+  remoteName: string | null;
+  remoteUrl: string | null;
+  remoteOwnerAllowed: boolean;
+  ahead: number;
+  behind: number;
+  markdownChanges: FileChangeSummary[];
+  blockedNonMarkdown: string[];
+  clean: boolean;
+}
+
+export interface BrainSyncResult {
+  action: "status" | "pull" | "push" | "sync";
+  pulled: boolean;
+  committed: boolean;
+  commitSha?: string;
+  pushed: boolean;
+  pushSkippedReason?: string;
+  status: BrainSyncStatus;
+}
+
+const COMPANY_IDENTITY_PATTERN = /hireai|nebcore|nebguard/i;
+const MAX_DIFF_BYTES = 200 * 1024;
+
+export async function runGit(
+  args: string[],
+  opts: { cwd: string; allowFailure?: boolean; timeoutMs?: number }
+): Promise<GitRunResult> {
+  try {
+    const { stdout, stderr } = await execFileAsync("git", args, {
+      cwd: opts.cwd,
+      env: scrubPersonalEnv(process.env, [/^GIT_AUTHOR_/i, /^GIT_COMMITTER_/i]),
+      maxBuffer: 8 * 1024 * 1024,
+      timeout: opts.timeoutMs ?? 15000
+    });
+    return { stdout: String(stdout), stderr: String(stderr), exitCode: 0 };
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string; code?: number | string; message?: string };
+    const exitCode = typeof e.code === "number" ? e.code : 1;
+    const stdout = typeof e.stdout === "string" ? e.stdout : "";
+    const stderr = typeof e.stderr === "string" ? e.stderr : (e.message ?? "git command failed");
+    if (opts.allowFailure) {
+      return { stdout, stderr, exitCode };
+    }
+    throw new GitError(500, stderr.trim() || `git ${args[0]} failed`);
+  }
+}
+
+export async function isGitRepoWithHead(dir: string): Promise<boolean> {
+  const inside = await runGit(["rev-parse", "--is-inside-work-tree"], {
+    cwd: dir,
+    allowFailure: true
+  });
+  if (inside.exitCode !== 0 || inside.stdout.trim() !== "true") {
+    return false;
+  }
+  const head = await runGit(["rev-parse", "--verify", "HEAD"], {
+    cwd: dir,
+    allowFailure: true
+  });
+  return head.exitCode === 0;
+}
+
+export async function assertPersonalGitIdentity(
+  dir: string,
+  overrides?: { name?: string; email?: string }
+): Promise<{ name: string; email: string }> {
+  let name = overrides?.name?.trim() || "";
+  let email = overrides?.email?.trim() || "";
+
+  if (!name) {
+    const res = await runGit(["config", "user.name"], { cwd: dir, allowFailure: true });
+    name = res.stdout.trim();
+  }
+  if (!email) {
+    const res = await runGit(["config", "user.email"], { cwd: dir, allowFailure: true });
+    email = res.stdout.trim();
+  }
+
+  if (!name || !email) {
+    throw new GitSecurityError(
+      "Git author user.name and user.email are required (set repo git config or PERSONAL_GIT_NAME / PERSONAL_GIT_EMAIL)."
+    );
+  }
+
+  if (COMPANY_IDENTITY_PATTERN.test(name) || COMPANY_IDENTITY_PATTERN.test(email)) {
+    throw new GitSecurityError(
+      `Blocked company git identity (${email}); only personal git identities are allowed.`
+    );
+  }
+
+  return { name, email };
+}
+
+function slugifyBranchPart(input: string): string {
+  const slug = input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return slug || "thread";
+}
+
+function sanitizeThreadId(threadId: string): string {
+  const clean = threadId.replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!clean) {
+    throw new GitError(400, "Invalid threadId for worktree");
+  }
+  return clean;
+}
+
+function validateRepoRelativePath(repoRoot: string, relPath: string): string {
+  const trimmed = relPath.trim();
+  if (!trimmed || path.isAbsolute(trimmed)) {
+    throw new GitError(400, `Invalid relative file path: "${relPath}"`);
+  }
+  const resolvedRoot = path.resolve(repoRoot);
+  const candidate = path.resolve(resolvedRoot, trimmed);
+  if (candidate !== resolvedRoot && !candidate.startsWith(resolvedRoot + path.sep)) {
+    throw new GitSecurityError(`Path traversal blocked: "${relPath}"`);
+  }
+  const rel = path.relative(resolvedRoot, candidate);
+  if (rel === ".git" || rel.startsWith(`.git${path.sep}`) || rel === ".hub" || rel.startsWith(`.hub${path.sep}`)) {
+    throw new GitSecurityError(`Protected directory cannot be modified: "${relPath}"`);
+  }
+  return rel.split(path.sep).join("/");
+}
+
+async function ensureGitExcludeHasHub(repoPath: string): Promise<void> {
+  const res = await runGit(["rev-parse", "--git-path", "info/exclude"], {
+    cwd: repoPath,
+    allowFailure: true
+  });
+  if (res.exitCode !== 0 || !res.stdout.trim()) return;
+  const excludePath = path.resolve(repoPath, res.stdout.trim());
+  await fs.mkdir(path.dirname(excludePath), { recursive: true });
+  let existing = "";
+  try {
+    existing = await fs.readFile(excludePath, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  const lines = existing.split(/\r?\n/).map((l) => l.trim());
+  if (!lines.includes(".hub/") && !lines.includes(".hub")) {
+    const suffix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
+    await fs.writeFile(excludePath, `${existing}${suffix}.hub/\n`, "utf8");
+  }
+}
+
+/**
+ * Ensures an Edit-mode thread has its own isolated git worktree under
+ * `.hub/worktrees/<thread-id>` on a dedicated `hub/<slug>-<short-id>` branch.
+ */
+export async function ensureThreadWorktree(opts: {
+  repoPath: string;
+  threadId: string;
+  threadTitle: string;
+  existingWorktreePath?: string | null;
+  existingWorktreeBranch?: string | null;
+}): Promise<{ worktreePath: string; worktreeBranch: string; baseBranch: string; created: boolean }> {
+  const realRepoPath = await fs.realpath(opts.repoPath);
+  if (!(await isGitRepoWithHead(realRepoPath))) {
+    throw new GitError(
+      400,
+      "Repository must be an initialized git repo with at least one commit before using isolated Edit worktrees."
+    );
+  }
+
+  await ensureGitExcludeHasHub(realRepoPath);
+
+  const safeId = sanitizeThreadId(opts.threadId);
+  const shortId = safeId.slice(0, 8);
+  const defaultBranchName = `hub/${slugifyBranchPart(opts.threadTitle)}-${shortId}`;
+  const targetWorktreePath = path.join(realRepoPath, ".hub", "worktrees", safeId);
+
+  const headRes = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: realRepoPath });
+  const baseBranch = headRes.stdout.trim() || "main";
+
+  // Reuse existing worktree if present and valid
+  const existingPath = opts.existingWorktreePath || targetWorktreePath;
+  try {
+    const stat = await fs.stat(existingPath);
+    if (stat.isDirectory()) {
+      const check = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], {
+        cwd: existingPath,
+        allowFailure: true
+      });
+      if (check.exitCode === 0) {
+        const activeBranch = check.stdout.trim() || opts.existingWorktreeBranch || defaultBranchName;
+        return {
+          worktreePath: await fs.realpath(existingPath),
+          worktreeBranch: activeBranch,
+          baseBranch,
+          created: false
+        };
+      }
+    }
+  } catch {
+    // Worktree does not exist yet
+  }
+
+  await fs.mkdir(path.dirname(targetWorktreePath), { recursive: true });
+  const branchName = opts.existingWorktreeBranch || defaultBranchName;
+  const branchExists = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
+    cwd: realRepoPath,
+    allowFailure: true
+  });
+
+  const addArgs =
+    branchExists.exitCode === 0
+      ? ["worktree", "add", targetWorktreePath, branchName]
+      : ["worktree", "add", "-b", branchName, targetWorktreePath, "HEAD"];
+
+  await runGit(addArgs, { cwd: realRepoPath });
+
+  return {
+    worktreePath: await fs.realpath(targetWorktreePath),
+    worktreeBranch: branchName,
+    baseBranch,
+    created: true
+  };
+}
+
+function parseNumstat(output: string): Map<string, { additions: number; deletions: number }> {
+  const map = new Map<string, { additions: number; deletions: number }>();
+  for (const line of output.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const parts = line.split("\t");
+    if (parts.length < 3) continue;
+    const add = Number.parseInt(parts[0], 10);
+    const del = Number.parseInt(parts[1], 10);
+    const filePath = parts.slice(2).join("\t");
+    const prev = map.get(filePath) ?? { additions: 0, deletions: 0 };
+    map.set(filePath, {
+      additions: prev.additions + (Number.isFinite(add) ? add : 0),
+      deletions: prev.deletions + (Number.isFinite(del) ? del : 0)
+    });
+  }
+  return map;
+}
+
+function normalizePorcelainStatus(code: string): FileChangeSummary["status"] {
+  if (code.includes("?")) return "?";
+  if (code.includes("U")) return "U";
+  if (code.includes("A")) return "A";
+  if (code.includes("D")) return "D";
+  if (code.includes("R")) return "R";
+  if (code.includes("C")) return "C";
+  return "M";
+}
+
+export async function getGitStatus(
+  targetDir: string,
+  meta?: { worktreePath?: string | null; worktreeBranch?: string | null }
+): Promise<GitStatusResult> {
+  const realDir = await fs.realpath(targetDir);
+  if (!(await isGitRepoWithHead(realDir))) {
+    return {
+      branch: "none",
+      clean: true,
+      ahead: 0,
+      behind: 0,
+      worktreePath: meta?.worktreePath ?? null,
+      worktreeBranch: meta?.worktreeBranch ?? null,
+      isWorktree: Boolean(meta?.worktreePath),
+      files: [],
+      changedCount: 0
+    };
+  }
+
+  const [statusRes, unstagedNumRes, stagedNumRes] = await Promise.all([
+    runGit(["status", "--porcelain=v1", "-b"], { cwd: realDir }),
+    runGit(["diff", "--numstat"], { cwd: realDir }),
+    runGit(["diff", "--cached", "--numstat"], { cwd: realDir })
+  ]);
+
+  const unstagedStats = parseNumstat(unstagedNumRes.stdout);
+  const stagedStats = parseNumstat(stagedNumRes.stdout);
+
+  const lines = statusRes.stdout.split(/\r?\n/);
+  let branch = "HEAD";
+  let ahead = 0;
+  let behind = 0;
+  const files: FileChangeSummary[] = [];
+
+  for (const line of lines) {
+    if (!line) continue;
+    if (line.startsWith("## ")) {
+      const header = line.slice(3).trim();
+      const branchPart = header.split("...")[0].trim();
+      branch = branchPart.replace(/^No commits yet on\s+/i, "");
+      const aheadMatch = header.match(/ahead (\d+)/);
+      const behindMatch = header.match(/behind (\d+)/);
+      if (aheadMatch) ahead = Number.parseInt(aheadMatch[1], 10) || 0;
+      if (behindMatch) behind = Number.parseInt(behindMatch[1], 10) || 0;
+      continue;
+    }
+
+    const indexCode = line[0] ?? " ";
+    const workCode = line[1] ?? " ";
+    let relPath = line.slice(3);
+    if (relPath.includes(" -> ")) {
+      relPath = relPath.split(" -> ").pop() ?? relPath;
+    }
+    if (relPath.startsWith('"') && relPath.endsWith('"')) {
+      relPath = relPath.slice(1, -1);
+    }
+
+    const untracked = indexCode === "?" && workCode === "?";
+    const staged = !untracked && indexCode !== " ";
+    const unstaged = !untracked && workCode !== " ";
+    const st = unstagedStats.get(relPath);
+    const sc = stagedStats.get(relPath);
+
+    files.push({
+      path: relPath,
+      status: normalizePorcelainStatus(`${indexCode}${workCode}`),
+      staged,
+      unstaged,
+      untracked,
+      additions: (st?.additions ?? 0) + (sc?.additions ?? 0),
+      deletions: (st?.deletions ?? 0) + (sc?.deletions ?? 0)
+    });
+  }
+
+  return {
+    branch,
+    clean: files.length === 0,
+    ahead,
+    behind,
+    worktreePath: meta?.worktreePath ?? null,
+    worktreeBranch: meta?.worktreeBranch ?? null,
+    isWorktree: Boolean(meta?.worktreePath),
+    files,
+    changedCount: files.length
+  };
+}
+
+export async function getGitDiff(
+  targetDir: string,
+  opts: { filePath?: string; staged?: boolean } = {}
+): Promise<{ diff: string; files: FileChangeSummary[]; truncated: boolean }> {
+  const realDir = await fs.realpath(targetDir);
+  const status = await getGitStatus(realDir);
+  const safePath = opts.filePath ? validateRepoRelativePath(realDir, opts.filePath) : undefined;
+
+  const diffArgs = ["diff"];
+  if (opts.staged) diffArgs.push("--cached");
+  if (safePath) {
+    diffArgs.push("--", safePath);
+  }
+  const diffRes = await runGit(diffArgs, { cwd: realDir });
+  let diffText = diffRes.stdout;
+
+  if (!opts.staged) {
+    const untrackedFiles = status.files.filter(
+      (f) => f.untracked && (!safePath || f.path === safePath)
+    );
+    for (const file of untrackedFiles) {
+      if (Buffer.byteLength(diffText, "utf8") >= MAX_DIFF_BYTES) break;
+      const absFile = path.resolve(realDir, file.path);
+      try {
+        const content = await fs.readFile(absFile, "utf8");
+        const contentLines = content.split(/\r?\n/);
+        const formatted = [
+          `diff --git a/${file.path} b/${file.path}`,
+          "new file mode 100644",
+          "--- /dev/null",
+          `+++ b/${file.path}`,
+          `@@ -0,0 +1,${contentLines.length} @@`,
+          ...contentLines.map((l) => `+${l}`)
+        ].join("\n");
+        diffText = diffText ? `${diffText}\n${formatted}` : formatted;
+      } catch {
+        // Ignore unreadable/binary untracked file
+      }
+    }
+  }
+
+  let truncated = false;
+  if (Buffer.byteLength(diffText, "utf8") > MAX_DIFF_BYTES) {
+    diffText = `${diffText.slice(0, MAX_DIFF_BYTES)}\n\n[diff truncated at ${MAX_DIFF_BYTES} bytes]`;
+    truncated = true;
+  }
+
+  return {
+    diff: diffText,
+    files: safePath ? status.files.filter((f) => f.path === safePath) : status.files,
+    truncated
+  };
+}
+
+export async function discardGitChanges(
+  targetDir: string,
+  opts: { paths?: string[]; all?: boolean; includeUntracked?: boolean }
+): Promise<GitStatusResult> {
+  const realDir = await fs.realpath(targetDir);
+  const status = await getGitStatus(realDir);
+
+  if (opts.all) {
+    await runGit(["checkout", "HEAD", "--", "."], { cwd: realDir, allowFailure: true });
+    await runGit(["reset", "--mixed", "HEAD"], { cwd: realDir, allowFailure: true });
+    if (opts.includeUntracked) {
+      for (const file of status.files.filter((f) => f.untracked)) {
+        const rel = validateRepoRelativePath(realDir, file.path);
+        await fs.rm(path.resolve(realDir, rel), { recursive: true, force: true });
+      }
+    }
+    return getGitStatus(realDir);
+  }
+
+  const paths = (opts.paths ?? []).map((p) => validateRepoRelativePath(realDir, p));
+  if (paths.length === 0) {
+    throw new GitError(400, "paths array or all=true is required");
+  }
+
+  const untrackedSet = new Set(status.files.filter((f) => f.untracked).map((f) => f.path));
+  const trackedPaths: string[] = [];
+  const untrackedPaths: string[] = [];
+
+  for (const rel of paths) {
+    if (untrackedSet.has(rel)) {
+      untrackedPaths.push(rel);
+    } else {
+      trackedPaths.push(rel);
+    }
+  }
+
+  if (trackedPaths.length > 0) {
+    await runGit(["reset", "HEAD", "--", ...trackedPaths], { cwd: realDir, allowFailure: true });
+    await runGit(["checkout", "HEAD", "--", ...trackedPaths], { cwd: realDir });
+  }
+
+  if (untrackedPaths.length > 0) {
+    if (!opts.includeUntracked) {
+      throw new GitError(400, "Pass includeUntracked=true to delete untracked files");
+    }
+    for (const rel of untrackedPaths) {
+      await fs.rm(path.resolve(realDir, rel), { recursive: true, force: true });
+    }
+  }
+
+  return getGitStatus(realDir);
+}
+
+export async function commitGitChanges(
+  targetDir: string,
+  opts: {
+    message: string;
+    paths?: string[];
+    all?: boolean;
+    personalGitName?: string;
+    personalGitEmail?: string;
+  }
+): Promise<{ sha: string; branch: string; message: string; summary: string }> {
+  const realDir = await fs.realpath(targetDir);
+  const message = opts.message.trim();
+  if (!message) {
+    throw new GitError(400, "Commit message is required");
+  }
+
+  const identity = await assertPersonalGitIdentity(realDir, {
+    name: opts.personalGitName,
+    email: opts.personalGitEmail
+  });
+
+  if (opts.paths && opts.paths.length > 0) {
+    const safePaths = opts.paths.map((p) => validateRepoRelativePath(realDir, p));
+    await runGit(["add", "--", ...safePaths], { cwd: realDir });
+  } else {
+    await runGit(["add", opts.all === false ? "-u" : "-A"], { cwd: realDir });
+  }
+
+  const stagedDiff = await runGit(["diff", "--cached", "--quiet"], {
+    cwd: realDir,
+    allowFailure: true
+  });
+  if (stagedDiff.exitCode === 0) {
+    throw new GitError(400, "Nothing staged to commit");
+  }
+
+  const commitRes = await runGit(
+    ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`, "commit", "-m", message],
+    { cwd: realDir }
+  );
+
+  const [shaRes, branchRes] = await Promise.all([
+    runGit(["rev-parse", "--short", "HEAD"], { cwd: realDir }),
+    runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: realDir })
+  ]);
+
+  return {
+    sha: shaRes.stdout.trim(),
+    branch: branchRes.stdout.trim(),
+    message,
+    summary: commitRes.stdout.trim()
+  };
+}
+
+export async function mergeThreadWorktreeToMain(opts: {
+  repoPath: string;
+  worktreePath: string;
+  worktreeBranch: string;
+  message?: string;
+  cleanupWorktree?: boolean;
+  personalGitName?: string;
+  personalGitEmail?: string;
+}): Promise<{
+  merged: boolean;
+  targetBranch: string;
+  sourceBranch: string;
+  mergeSha: string;
+  cleanedUp: boolean;
+}> {
+  const realRepo = await fs.realpath(opts.repoPath);
+  const realWorktree = await fs.realpath(opts.worktreePath);
+
+  const wtStatus = await getGitStatus(realWorktree);
+  if (!wtStatus.clean) {
+    throw new GitError(
+      400,
+      "Worktree has uncommitted changes. Commit or discard changes in the worktree before merging."
+    );
+  }
+
+  const mainStatus = await getGitStatus(realRepo);
+  if (!mainStatus.clean) {
+    throw new GitError(
+      409,
+      "Main working tree has uncommitted changes. Clean or commit them before merging."
+    );
+  }
+
+  const identity = await assertPersonalGitIdentity(realRepo, {
+    name: opts.personalGitName,
+    email: opts.personalGitEmail
+  });
+
+  const mergeMsg =
+    opts.message?.trim() || `Merge ${opts.worktreeBranch} into ${mainStatus.branch}`;
+
+  const mergeRes = await runGit(
+    [
+      "-c",
+      `user.name=${identity.name}`,
+      "-c",
+      `user.email=${identity.email}`,
+      "merge",
+      "--no-ff",
+      opts.worktreeBranch,
+      "-m",
+      mergeMsg
+    ],
+    { cwd: realRepo, allowFailure: true }
+  );
+
+  if (mergeRes.exitCode !== 0) {
+    await runGit(["merge", "--abort"], { cwd: realRepo, allowFailure: true });
+    throw new GitError(
+      409,
+      `Merge conflict merging ${opts.worktreeBranch} into ${mainStatus.branch}; aborted cleanly.`
+    );
+  }
+
+  const shaRes = await runGit(["rev-parse", "--short", "HEAD"], { cwd: realRepo });
+  let cleanedUp = false;
+  if (opts.cleanupWorktree !== false) {
+    await runGit(["worktree", "remove", "--force", realWorktree], {
+      cwd: realRepo,
+      allowFailure: true
+    });
+    await runGit(["branch", "-d", opts.worktreeBranch], { cwd: realRepo, allowFailure: true });
+    cleanedUp = true;
+  }
+
+  return {
+    merged: true,
+    targetBranch: mainStatus.branch,
+    sourceBranch: opts.worktreeBranch,
+    mergeSha: shaRes.stdout.trim(),
+    cleanedUp
+  };
+}
+
+function isAllowedMarkdownBrainFile(relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!norm.toLowerCase().endsWith(".md")) return false;
+  if (norm === ".env" || norm.startsWith(".env.") || norm.startsWith(".hub/") || norm.includes(".sqlite")) {
+    return false;
+  }
+  return true;
+}
+
+export function isRemoteAllowedForGithubUser(
+  remoteUrl: string,
+  expectedGithubUser: string
+): boolean {
+  const trimmed = remoteUrl.trim();
+  if (!trimmed) return false;
+
+  // Local filesystem / file:// bare remotes (used in local tests or local backups)
+  if (trimmed.startsWith("file://") || trimmed.startsWith("/") || trimmed.startsWith("./")) {
+    return true;
+  }
+
+  const githubHttps = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\//i);
+  if (githubHttps) {
+    return githubHttps[1].toLowerCase() === expectedGithubUser.toLowerCase();
+  }
+
+  const githubSsh = trimmed.match(/^(?:ssh:\/\/)?git@github\.com[:/]([^/]+)\//i);
+  if (githubSsh) {
+    return githubSsh[1].toLowerCase() === expectedGithubUser.toLowerCase();
+  }
+
+  // Non-GitHub remotes are not allowed for personal Brain sync
+  return false;
+}
+
+export async function getBrainSyncStatus(
+  brainDir: string,
+  opts: { expectedGithubUser?: string } = {}
+): Promise<BrainSyncStatus> {
+  const realBrainDir = await fs.realpath(brainDir);
+  const expectedUser = opts.expectedGithubUser || "kljajic-luka";
+
+  const inside = await runGit(["rev-parse", "--is-inside-work-tree"], {
+    cwd: realBrainDir,
+    allowFailure: true
+  });
+  if (inside.exitCode !== 0 || inside.stdout.trim() !== "true") {
+    return {
+      brainDir: realBrainDir,
+      isGitRepo: false,
+      branch: "none",
+      remoteConfigured: false,
+      remoteName: null,
+      remoteUrl: null,
+      remoteOwnerAllowed: false,
+      ahead: 0,
+      behind: 0,
+      markdownChanges: [],
+      blockedNonMarkdown: [],
+      clean: true
+    };
+  }
+
+  const remoteRes = await runGit(["remote", "get-url", "origin"], {
+    cwd: realBrainDir,
+    allowFailure: true
+  });
+  const remoteUrl = remoteRes.exitCode === 0 ? remoteRes.stdout.trim() : null;
+  const remoteConfigured = Boolean(remoteUrl);
+  const remoteOwnerAllowed = remoteUrl
+    ? isRemoteAllowedForGithubUser(remoteUrl, expectedUser)
+    : false;
+
+  const hasHead = await isGitRepoWithHead(realBrainDir);
+  if (!hasHead) {
+    return {
+      brainDir: realBrainDir,
+      isGitRepo: true,
+      branch: "main",
+      remoteConfigured,
+      remoteName: remoteConfigured ? "origin" : null,
+      remoteUrl,
+      remoteOwnerAllowed,
+      ahead: 0,
+      behind: 0,
+      markdownChanges: [],
+      blockedNonMarkdown: [],
+      clean: true
+    };
+  }
+
+  const status = await getGitStatus(realBrainDir);
+  const markdownChanges: FileChangeSummary[] = [];
+  const blockedNonMarkdown: string[] = [];
+
+  for (const file of status.files) {
+    if (isAllowedMarkdownBrainFile(file.path)) {
+      markdownChanges.push(file);
+    } else if (file.path !== ".gitignore") {
+      blockedNonMarkdown.push(file.path);
+    }
+  }
+
+  return {
+    brainDir: realBrainDir,
+    isGitRepo: true,
+    branch: status.branch,
+    remoteConfigured,
+    remoteName: remoteConfigured ? "origin" : null,
+    remoteUrl,
+    remoteOwnerAllowed,
+    ahead: status.ahead,
+    behind: status.behind,
+    markdownChanges,
+    blockedNonMarkdown,
+    clean: markdownChanges.length === 0
+  };
+}
+
+/**
+ * Manual, Markdown-only GitHub sync for `BRAIN_DIR` (`~/luka-brain`).
+ * Never commits SQLite, `.env`, or non-Markdown secrets; never auto-creates remotes;
+ * never pushes unless `confirmPush: true`.
+ */
+export async function syncGlobalBrain(
+  brainDir: string,
+  opts: {
+    action: "status" | "pull" | "push" | "sync";
+    commitMessage?: string;
+    confirmPush?: boolean;
+    expectedGithubUser?: string;
+    personalGitName?: string;
+    personalGitEmail?: string;
+  }
+): Promise<BrainSyncResult> {
+  const expectedUser = opts.expectedGithubUser || "kljajic-luka";
+  const statusBefore = await getBrainSyncStatus(brainDir, { expectedGithubUser: expectedUser });
+
+  if (opts.action === "status") {
+    return {
+      action: "status",
+      pulled: false,
+      committed: false,
+      pushed: false,
+      status: statusBefore
+    };
+  }
+
+  if (!statusBefore.isGitRepo) {
+    throw new GitError(
+      400,
+      `Global Brain directory (${statusBefore.brainDir}) is not initialized as a git repository.`
+    );
+  }
+
+  if (statusBefore.remoteConfigured && !statusBefore.remoteOwnerAllowed) {
+    throw new GitSecurityError(
+      `Global Brain origin remote (${statusBefore.remoteUrl}) does not belong to personal user "${expectedUser}".`
+    );
+  }
+
+  let pulled = false;
+  let committed = false;
+  let commitSha: string | undefined;
+  let pushed = false;
+  let pushSkippedReason: string | undefined;
+
+  // 1. Pull if requested and remote exists
+  if ((opts.action === "pull" || opts.action === "sync") && statusBefore.remoteConfigured) {
+    const branch = statusBefore.branch || "main";
+    const lsRemote = await runGit(["ls-remote", "--heads", "origin", branch], {
+      cwd: statusBefore.brainDir,
+      allowFailure: true
+    });
+    if (lsRemote.exitCode === 0 && lsRemote.stdout.trim()) {
+      await runGit(["pull", "--ff-only", "origin", branch], { cwd: statusBefore.brainDir });
+      pulled = true;
+    }
+  }
+
+  // 2. Commit Markdown-only changes on push/sync
+  if (opts.action === "push" || opts.action === "sync") {
+    const midStatus = await getBrainSyncStatus(statusBefore.brainDir, {
+      expectedGithubUser: expectedUser
+    });
+    if (midStatus.markdownChanges.length > 0) {
+      const identity = await assertPersonalGitIdentity(statusBefore.brainDir, {
+        name: opts.personalGitName,
+        email: opts.personalGitEmail
+      });
+      const mdPaths = midStatus.markdownChanges.map((f) => f.path);
+      await runGit(["add", "--", ...mdPaths], { cwd: statusBefore.brainDir });
+      const msg =
+        opts.commitMessage?.trim() ||
+        `brain: sync ${mdPaths.length} markdown file(s) (${new Date().toISOString().slice(0, 10)})`;
+      await runGit(
+        ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`, "commit", "-m", msg],
+        { cwd: statusBefore.brainDir }
+      );
+      const shaRes = await runGit(["rev-parse", "--short", "HEAD"], {
+        cwd: statusBefore.brainDir
+      });
+      commitSha = shaRes.stdout.trim();
+      committed = true;
+    }
+
+    // 3. Push only when explicitly confirmed and remote exists
+    if (!statusBefore.remoteConfigured) {
+      pushSkippedReason =
+        "No origin remote configured in BRAIN_DIR (create kljajic-luka/luka-brain manually when ready).";
+    } else if (!opts.confirmPush) {
+      pushSkippedReason = "Push requires explicit user confirmation (confirmPush: true).";
+    } else {
+      const branch = statusBefore.branch || "main";
+      await runGit(["push", "origin", branch], { cwd: statusBefore.brainDir });
+      pushed = true;
+    }
+  }
+
+  const finalStatus = await getBrainSyncStatus(statusBefore.brainDir, {
+    expectedGithubUser: expectedUser
+  });
+
+  return {
+    action: opts.action,
+    pulled,
+    committed,
+    commitSha,
+    pushed,
+    pushSkippedReason,
+    status: finalStatus
+  };
+}

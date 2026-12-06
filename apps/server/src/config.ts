@@ -1,22 +1,49 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { expandHome } from "./workspaces.js";
 
 export interface ServerConfig {
   port: number;
   host: string;
   hubToken?: string;
+  tailscaleAllowedUser?: string;
+  trustTailscaleHeader: boolean;
+  allowedHosts: string[];
   hubDir: string;
+  brainDir: string;
+  projectsRoot: string;
+  contextMaxChars: number;
+  dbPath: string;
   webDistDir: string;
   personalAnthropicApiKey?: string;
   claudeConfigDir?: string;
   claudeBin: string;
+  claudeEditPermissionMode: "bypassPermissions" | "acceptEdits";
+  /** Luka's policy: every agent turn runs in Edit with full permissions (bypass/turbo). */
+  alwaysEdit: boolean;
+  agyEditSkipPermissions: boolean;
   agyBin: string;
   agyModel: string;
   agyWorkspace: string;
+  agyAskMode: string;
+  agyEditMode: string;
   geminiApiKey?: string;
   grokBotWebhookUrl?: string;
   grokBotWebhookSecret?: string;
+  grokPersonaWebhookUrls: Record<string, string>;
   xaiApiKey?: string;
+  expectedGithubUser: string;
+  personalGitName?: string;
+  personalGitEmail?: string;
+  cloudflareMcpUrl?: string;
+  /** Voice input (ADR 0007): whisper.cpp server binary and model. */
+  whisperBin: string;
+  whisperModel: string;
+  whisperLanguage: string;
+  whisperPrompt: string;
+  whisperIdleMs: number;
+  voiceEnabled: boolean;
 }
 
 /**
@@ -46,29 +73,96 @@ export function loadDotEnv(envPath: string): void {
 
 export function loadConfig(cwd = process.cwd()): ServerConfig {
   loadDotEnv(path.join(cwd, ".env"));
-  const hubDir = path.resolve(process.env.HUB_DIR || cwd);
+  const hubDir = path.resolve(expandHome(process.env.HUB_DIR || cwd));
+  const brainDir = path.resolve(
+    expandHome(process.env.BRAIN_DIR || path.join(os.homedir(), "luka-brain"))
+  );
+  const projectsRoot = path.resolve(
+    expandHome(process.env.PROJECTS_ROOT || path.join(os.homedir(), "projects"))
+  );
+  const dbPathRaw = process.env.HUB_DB_PATH
+    ? expandHome(process.env.HUB_DB_PATH)
+    : path.join(hubDir, ".hub", "hub.sqlite");
+  const dbPath = dbPathRaw === ":memory:" ? ":memory:" : path.resolve(hubDir, dbPathRaw);
+
   const port = Number.parseInt(process.env.PORT || "3001", 10) || 3001;
   const host = process.env.HOST || "127.0.0.1";
+  const parsedMaxChars = Number.parseInt(process.env.CONTEXT_MAX_CHARS || "16000", 10);
+  const contextMaxChars =
+    Number.isFinite(parsedMaxChars) && parsedMaxChars > 0 ? parsedMaxChars : 16000;
   const webDistDir = path.resolve(
-    process.env.WEB_DIST_DIR || path.join(import.meta.dirname, "../../web/dist")
+    expandHome(process.env.WEB_DIST_DIR || path.join(import.meta.dirname, "../../web/dist"))
   );
+
+  const grokPersonaWebhookUrls: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    const match = key.match(/^GROK_BOT_WEBHOOK_URL_([A-Z0-9_]+)$/);
+    if (match && value?.trim()) {
+      const slug = match[1].toLowerCase().replace(/_/g, "-");
+      grokPersonaWebhookUrls[slug] = value.trim();
+      if (!slug.startsWith("grok-")) {
+        grokPersonaWebhookUrls[`grok-${slug}`] = value.trim();
+      }
+    }
+  }
 
   return {
     port,
     host,
     hubToken: process.env.HUB_TOKEN || undefined,
+    tailscaleAllowedUser: process.env.TAILSCALE_ALLOWED_USER || undefined,
+    trustTailscaleHeader: process.env.TRUST_TAILSCALE_HEADER !== "false",
+    allowedHosts: (process.env.HUB_ALLOWED_HOSTS || "")
+      .split(",")
+      .map((h) => h.trim())
+      .filter(Boolean),
     hubDir,
+    brainDir,
+    projectsRoot,
+    contextMaxChars,
+    dbPath,
     webDistDir,
     personalAnthropicApiKey: process.env.PERSONAL_ANTHROPIC_API_KEY || undefined,
-    claudeConfigDir: process.env.CLAUDE_CONFIG_DIR || undefined,
+    claudeConfigDir: process.env.CLAUDE_CONFIG_DIR
+      ? path.resolve(expandHome(process.env.CLAUDE_CONFIG_DIR))
+      : undefined,
     claudeBin: process.env.CLAUDE_BIN || "claude",
+    claudeEditPermissionMode:
+      process.env.CLAUDE_EDIT_PERMISSION_MODE === "acceptEdits"
+        ? "acceptEdits"
+        : "bypassPermissions",
+    alwaysEdit: process.env.HUB_ALWAYS_EDIT !== "false",
+    agyEditSkipPermissions: process.env.AGY_EDIT_SKIP_PERMISSIONS !== "false",
     agyBin: process.env.AGY_BIN || "agy",
-    agyModel: process.env.AGY_MODEL || "gemini-4-hydrogen-high",
-    agyWorkspace: path.resolve(process.env.AGY_WORKSPACE || hubDir),
+    agyModel: process.env.AGY_MODEL ?? "",
+    agyWorkspace: path.resolve(expandHome(process.env.AGY_WORKSPACE || hubDir)),
+    agyAskMode: process.env.AGY_ASK_MODE || "plan",
+    agyEditMode: process.env.AGY_EDIT_MODE || "accept-edits",
     geminiApiKey: process.env.GEMINI_API_KEY || undefined,
     grokBotWebhookUrl:
       process.env.GROK_BOT_WEBHOOK_URL || process.env.GROK_WEBHOOK_URL || undefined,
     grokBotWebhookSecret: process.env.GROK_BOT_WEBHOOK_SECRET || undefined,
-    xaiApiKey: process.env.XAI_API_KEY || undefined
+    grokPersonaWebhookUrls,
+    xaiApiKey: process.env.XAI_API_KEY || undefined,
+    expectedGithubUser: process.env.EXPECTED_GITHUB_USER || "kljajic-luka",
+    personalGitName: process.env.PERSONAL_GIT_NAME || undefined,
+    personalGitEmail: process.env.PERSONAL_GIT_EMAIL || undefined,
+    cloudflareMcpUrl: process.env.CLOUDFLARE_MCP_URL || undefined,
+    whisperBin: expandHome(process.env.WHISPER_SERVER_BIN || "whisper-server"),
+    whisperModel: path.resolve(
+      expandHome(
+        process.env.WHISPER_MODEL ||
+          path.join(os.homedir(), ".local", "share", "whisper", "ggml-medium.en.bin")
+      )
+    ),
+    whisperLanguage: process.env.WHISPER_LANGUAGE || "en",
+    whisperPrompt:
+      process.env.WHISPER_PROMPT ??
+      "Luka's AI hub: Claude Code, Antigravity, agy, Grok, worktree, diff, PWA, Tailscale, TypeScript, npm.",
+    whisperIdleMs: (() => {
+      const v = Number.parseInt(process.env.WHISPER_IDLE_MINUTES || "15", 10);
+      return Number.isFinite(v) && v >= 0 ? v * 60_000 : 15 * 60_000;
+    })(),
+    voiceEnabled: process.env.HUB_VOICE !== "false"
   };
 }

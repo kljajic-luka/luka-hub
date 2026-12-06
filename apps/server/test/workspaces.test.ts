@@ -1,0 +1,80 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { HubDatabase } from "../src/db.js";
+import { WorkspaceRegistry, WorkspaceSecurityError } from "../src/workspaces.js";
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()!();
+  }
+});
+
+async function setupRegistry() {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "luka-ws-"));
+  const brainDir = path.join(tmpRoot, "luka-brain");
+  const projectsRoot = path.join(tmpRoot, "projects");
+  const outsideDir = path.join(tmpRoot, "work-secret-repo");
+
+  await fs.mkdir(brainDir, { recursive: true });
+  await fs.mkdir(path.join(projectsRoot, "alpha", ".git"), { recursive: true });
+  await fs.mkdir(path.join(projectsRoot, "not-a-repo"), { recursive: true });
+  await fs.mkdir(path.join(outsideDir, ".git"), { recursive: true });
+
+  const db = new HubDatabase(":memory:");
+  const registry = new WorkspaceRegistry({ db, brainDir, projectsRoot });
+
+  cleanups.push(async () => {
+    db.close();
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  });
+
+  return { tmpRoot, brainDir, projectsRoot, outsideDir, db, registry };
+}
+
+describe("WorkspaceRegistry & allowlist", () => {
+  it("seeds global workspace and discovers only git repos inside projectsRoot", async () => {
+    const { registry } = await setupRegistry();
+
+    const list = registry.listWorkspaces();
+    expect(list.map((w) => w.id)).toEqual(["global"]);
+    expect(list[0].kind).toBe("brain");
+
+    const discovered = registry.discoverRepos();
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0].name).toBe("alpha");
+    expect(discovered[0].registered).toBe(false);
+  });
+
+  it("registers valid personal repos, blocks traversal and symlink escapes, and protects global", async () => {
+    const { projectsRoot, outsideDir, registry } = await setupRegistry();
+
+    const alphaPath = path.join(projectsRoot, "alpha");
+    const registered = registry.registerWorkspace({ path: alphaPath });
+    expect(registered.id).toBe("alpha");
+    expect(registered.kind).toBe("repo");
+
+    expect(registry.discoverRepos()[0].registered).toBe(true);
+
+    // Path traversal outside projectsRoot
+    expect(() =>
+      registry.registerWorkspace({ path: path.join(projectsRoot, "..", "work-secret-repo") })
+    ).toThrow(WorkspaceSecurityError);
+
+    // Symlink escape inside projectsRoot pointing outside
+    const symlinkPath = path.join(projectsRoot, "escape-link");
+    await fs.symlink(outsideDir, symlinkPath);
+    expect(() => registry.registerWorkspace({ path: symlinkPath })).toThrow(
+      WorkspaceSecurityError
+    );
+
+    // Global workspace cannot be removed
+    expect(() => registry.removeWorkspace("global")).toThrow("Cannot remove the global workspace");
+
+    expect(registry.removeWorkspace("alpha")).toBe(true);
+    expect(registry.listWorkspaces().map((w) => w.id)).toEqual(["global"]);
+  });
+});

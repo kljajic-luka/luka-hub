@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { HubDatabase } from "../src/db.js";
+
+const dbs: HubDatabase[] = [];
+
+function createTestDb(): HubDatabase {
+  const db = new HubDatabase(":memory:");
+  dbs.push(db);
+  return db;
+}
+
+afterEach(() => {
+  while (dbs.length > 0) {
+    dbs.pop()!.close();
+  }
+});
+
+describe("HubDatabase (node:sqlite)", () => {
+  it("performs CRUD on workspaces, threads, and messages with cascade delete", () => {
+    const db = createTestDb();
+
+    const ws = db.upsertWorkspace({
+      id: "global",
+      name: "Global Brain",
+      path: "/tmp/luka-brain",
+      kind: "brain"
+    });
+    expect(ws.defaultAgent).toBe("claude");
+
+    const repo = db.upsertWorkspace({
+      id: "my-app",
+      name: "My App",
+      path: "/tmp/projects/my-app",
+      kind: "repo"
+    });
+    expect(repo.defaultAgent).toBe("antigravity");
+    expect(db.listWorkspaces().map((w) => w.id)).toEqual(["global", "my-app"]);
+
+    const thread = db.createThread({
+      workspaceId: "my-app",
+      title: "Build dashboard",
+      activeAgent: "claude",
+      mode: "ask"
+    });
+    expect(db.listThreads("my-app")).toHaveLength(1);
+
+    const updated = db.updateThread(thread.id, { mode: "edit", activeAgent: "antigravity" });
+    expect(updated?.mode).toBe("edit");
+    expect(updated?.activeAgent).toBe("antigravity");
+
+    db.addMessage({
+      threadId: thread.id,
+      role: "user",
+      content: "Scaffold view"
+    });
+    db.addMessage({
+      threadId: thread.id,
+      role: "assistant",
+      agent: "antigravity",
+      content: "Created view",
+      metadata: { files: ["src/View.tsx"] }
+    });
+
+    const msgs = db.listMessages(thread.id);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[1].metadata).toEqual({ files: ["src/View.tsx"] });
+
+    expect(db.deleteWorkspace("my-app")).toBe(true);
+    expect(db.getThread(thread.id)).toBeNull();
+    expect(db.listMessages(thread.id)).toEqual([]);
+  });
+
+  it("aggregates usage_events into per-agent summaries", () => {
+    const db = createTestDb();
+    db.upsertWorkspace({
+      id: "global",
+      name: "Global Brain",
+      path: "/tmp/brain",
+      kind: "brain"
+    });
+    const t1 = db.createThread({ workspaceId: "global", title: "Brainstorm" });
+
+    db.recordUsage({
+      threadId: t1.id,
+      workspaceId: "global",
+      agent: "claude",
+      status: "ok",
+      contextChars: 500,
+      outputChars: 200,
+      durationMs: 120
+    });
+    db.recordUsage({
+      threadId: t1.id,
+      workspaceId: "global",
+      agent: "claude",
+      status: "rate_limited",
+      contextChars: 400,
+      outputChars: 0,
+      durationMs: 50,
+      detail: "429"
+    });
+    db.recordUsage({
+      threadId: t1.id,
+      workspaceId: "global",
+      agent: "antigravity",
+      status: "error",
+      contextChars: 100,
+      outputChars: 0
+    });
+
+    const summary = db.getUsageSummary("global");
+    expect(summary).toHaveLength(2);
+
+    const antigravity = summary.find((s) => s.agent === "antigravity")!;
+    expect(antigravity.turns).toBe(1);
+    expect(antigravity.errorCount).toBe(1);
+    expect(antigravity.lastStatus).toBe("error");
+
+    const claude = summary.find((s) => s.agent === "claude")!;
+    expect(claude.turns).toBe(2);
+    expect(claude.rateLimitedCount).toBe(1);
+    expect(claude.totalContextChars).toBe(900);
+    expect(claude.totalOutputChars).toBe(200);
+    expect(claude.lastStatus).toBe("rate_limited");
+  });
+});
