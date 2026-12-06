@@ -2,7 +2,6 @@ import type {
   AgentActivityItem,
   ContextWindowUsage,
   InteractiveQuestion,
-  ReviewItemRecord,
   RunOutputRecord,
   StreamEvent,
   ThreadContextUsage,
@@ -94,7 +93,6 @@ export interface StreamReduceResult {
   msg: ThreadMessage;
   liveContextUsage?: ThreadContextUsage;
   worktreeBranch?: string;
-  proposedLessonsCount?: number;
   gitDirty?: boolean;
   error?: string;
 }
@@ -255,9 +253,6 @@ export function applyStreamEventToMessage(
     const evQuestions = Array.isArray(ev.data.questions)
       ? (ev.data.questions as InteractiveQuestion[])
       : undefined;
-    const proposedLessons = Array.isArray(ev.data.proposedLessons)
-      ? (ev.data.proposedLessons as ReviewItemRecord[])
-      : undefined;
     const model = typeof ev.data.model === "string" ? ev.data.model : undefined;
     const effort = typeof ev.data.effort === "string" ? ev.data.effort : undefined;
     const parsedCtx = parseContextUsage(ev.data.contextUsage, msg.agent);
@@ -272,19 +267,13 @@ export function applyStreamEventToMessage(
           ...(worktreeBranch ? { worktreeBranch } : {}),
           ...(evOutputs ? { outputs: evOutputs } : {}),
           ...(evQuestions ? { questions: evQuestions } : {}),
-          ...(proposedLessons && proposedLessons.length > 0
-            ? { proposedLessonsCount: proposedLessons.length }
-            : {}),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
           ...(parsedCtx ? { contextUsage: parsedCtx.ctx } : {})
         }
       },
       ...(parsedCtx ? { liveContextUsage: parsedCtx.threadCtx } : {}),
-      ...(worktreeBranch ? { worktreeBranch } : {}),
-      ...(proposedLessons && proposedLessons.length > 0
-        ? { proposedLessonsCount: proposedLessons.length }
-        : {})
+      ...(worktreeBranch ? { worktreeBranch } : {})
     };
   }
 

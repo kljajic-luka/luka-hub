@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" shape-rendering="crispEdges">
+<g id="eye_l">
+<path id="eye_l_violet" fill="#8b8cff" d="M19 20h1v1h-1zM18 21h4v1h-4zM19 22h1v1h-1zM21 28h5v1h-5zM21 29h6v1h-6zM26 30h2v1h-2zM19 30h2v2h-2zM23 31h2v1h-2zM27 31h2v1h-2zM22 32h4v1h-4zM21 33h1v2h-1zM25 33h2v2h-2zM22 35h4v1h-4zM18 32h2v5h-2zM23 36h3v1h-3zM19 37h1v1h-1z"/>
+<path id="eye_l_violet_dk" fill="#6364cd" d="M21 35h1v1h-1zM20 36h1v1h-1z"/>
+<path id="eye_l_glint" fill="#cdceff" d="M28 32h1v1h-1zM27 33h2v4h-2zM20 37h1v1h-1zM26 37h2v1h-2zM20 38h3v1h-3zM25 38h2v1h-2zM21 39h5v1h-5z"/>
+</g>
+</svg>

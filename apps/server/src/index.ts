@@ -10,6 +10,7 @@ import {
 import { loadConfig } from "./config.js";
 import path from "node:path";
 import { AccountsService } from "./accounts.js";
+import { authStartupWarnings } from "./auth.js";
 import { createAppServer } from "./server.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
 
@@ -133,6 +134,9 @@ async function main() {
       console.warn(
         "[luka-ai-hub] WARNING: binding beyond loopback without HUB_TOKEN set!"
       );
+    }
+    for (const warning of authStartupWarnings(config)) {
+      console.warn(`[luka-ai-hub] WARNING: ${warning}`);
     }
   });
 

@@ -1,0 +1,8 @@
+S1 idle        body_scale_vs_S1=1.00 recompose_diff=0 touches_edge=False hands=L/R eyes=L/R fx_parts=0
+S2 thinking    body_scale_vs_S1=1.01 recompose_diff=0 touches_edge=False hands=-/R eyes=L/R fx_parts=1
+S3 typing      body_scale_vs_S1=0.98 recompose_diff=0 touches_edge=False hands=L/R eyes=L/R fx_parts=0
+S4 terminal    body_scale_vs_S1=1.01 recompose_diff=0 touches_edge=False hands=L/R eyes=L/R fx_parts=1
+S5 searching   body_scale_vs_S1=0.88 recompose_diff=0 touches_edge=False hands=L/R eyes=L/R fx_parts=6
+S6 waiting     body_scale_vs_S1=0.89 recompose_diff=0 touches_edge=False hands=L/R eyes=L/R fx_parts=3
+S7 celebrating body_scale_vs_S1=0.81 recompose_diff=0 touches_edge=True hands=L/R eyes=L/R fx_parts=11
+S8 dizzy       body_scale_vs_S1=0.78 recompose_diff=0 touches_edge=False hands=L/R eyes=L/R fx_parts=10

@@ -1,7 +1,9 @@
-import type {
-  AgentAdapter,
-  LayeredContextStore,
-  WorkspaceContextSummary
+import fs from "node:fs/promises";
+import {
+  RepoHubStore,
+  type AgentAdapter,
+  type LayeredContextStore,
+  type WorkspaceContextSummary
 } from "@luka-ai-hub/core";
 import { CaptureHttpError, extractJsonObject } from "./capture.js";
 import type {
@@ -10,12 +12,20 @@ import type {
   ThreadRecord,
   WorkspaceRecord
 } from "./db.js";
-
-export interface ExtractedLesson {
-  title: string;
-  lesson: string;
-  context?: string;
-}
+import {
+  appendLessonLine,
+  formatLessonLine,
+  isFileRolePath,
+  isIsoDate,
+  parseLessonLine,
+  parseLessonsMarkdown,
+  readRoleFile,
+  resolveRolePath,
+  resolveWorkspaceRoles,
+  todayIsoDate,
+  type LessonLine
+} from "./workspaceMap.js";
+import { isPathWithinRoot } from "./workspaces.js";
 
 export interface InteractiveQuestionOption {
   label: string;
@@ -54,8 +64,10 @@ export function buildInteractiveQuestionsHint(): string {
 /**
  * Builds per-turn prompt instructions for real adapters:
  * 1) Where to save visual/report artifacts (`outputDir`)
- * 2) Optional trailing `hub-lessons` block for after-turn lesson proposals
- * 3) Optional trailing `hub-questions` block for clickable brainstorming/decision cards
+ * 2) Optional trailing `hub-questions` block for clickable brainstorming/decision cards
+ *
+ * Lessons are no longer proposed per turn (ADR 0014, decision 10): Distill drafts them
+ * at session end instead.
  */
 export function buildTurnAugmentation(opts: {
   outputDir?: string;
@@ -76,17 +88,6 @@ export function buildTurnAugmentation(opts: {
     }
     parts.push(outputLines.join("\n"));
   }
-
-  parts.push(
-    [
-      "=== HUB LESSON PROPOSALS ===",
-      "If this turn reveals a reusable technical rule, pitfall, or workflow lesson worth remembering for future turns, append a single fenced block at the very end of your reply:",
-      "```hub-lessons",
-      '[{"title": "Short lesson title", "lesson": "Clear actionable rule", "context": "Brief why/where"}]',
-      "```",
-      "Only include this block when you have a genuinely useful lesson; otherwise omit it completely."
-    ].join("\n")
-  );
 
   parts.push(buildInteractiveQuestionsHint());
 
@@ -205,66 +206,6 @@ export function extractHubQuestions(text: string): {
   return { cleanedText: cleaned, questions };
 }
 
-/**
- * Parses and strips any trailing `hub-lessons` fenced JSON block from an assistant reply.
- * Never throws on malformed blocks; invalid blocks are left untouched so nothing is lost.
- */
-export function extractHubLessons(text: string): {
-  cleanedText: string;
-  lessons: ExtractedLesson[];
-} {
-  if (!text) return { cleanedText: "", lessons: [] };
-
-  const blockRe = /```hub-lessons\s*\n([\s\S]*?)\n```/gi;
-  const lessons: ExtractedLesson[] = [];
-  const validRanges: Array<{ start: number; end: number }> = [];
-
-  let match: RegExpExecArray | null;
-  while ((match = blockRe.exec(text)) !== null) {
-    const rawJson = match[1].trim();
-    if (!rawJson) {
-      validRanges.push({ start: match.index, end: match.index + match[0].length });
-      continue;
-    }
-    try {
-      const parsed: unknown = JSON.parse(rawJson);
-      const list = Array.isArray(parsed) ? parsed : [parsed];
-      let extractedAny = false;
-      for (const item of list) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-        const obj = item as Record<string, unknown>;
-        const title = typeof obj.title === "string" ? obj.title.trim() : "";
-        const lesson = typeof obj.lesson === "string" ? obj.lesson.trim() : "";
-        const context = typeof obj.context === "string" ? obj.context.trim() : undefined;
-        if (title && lesson) {
-          lessons.push({ title, lesson, ...(context ? { context } : {}) });
-          extractedAny = true;
-        }
-      }
-      if (extractedAny || (Array.isArray(parsed) && parsed.length === 0)) {
-        validRanges.push({ start: match.index, end: match.index + match[0].length });
-      }
-    } catch {
-      // Malformed JSON: preserve original text instead of discarding it silently.
-    }
-  }
-
-  if (validRanges.length === 0) {
-    return { cleanedText: text, lessons };
-  }
-
-  let cleaned = "";
-  let cursor = 0;
-  for (const range of validRanges) {
-    cleaned += text.slice(cursor, range.start);
-    cursor = range.end;
-  }
-  cleaned += text.slice(cursor);
-  cleaned = cleaned.replace(/\n{3,}/g, "\n\n").trim();
-
-  return { cleanedText: cleaned, lessons };
-}
-
 async function selectDistillAdapter(opts: {
   requestedAgent?: string;
   preferredAgents: Array<string | undefined>;
@@ -316,6 +257,72 @@ function asNonEmptyString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** At most this many lessons per Distill run; zero is the normal case. */
+export const MAX_DRAFT_LESSONS = 3;
+
+function lessonDedupeKey(mistake: string, rule: string): string {
+  const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
+  return `${norm(mistake)}\u0000${norm(rule)}`;
+}
+
+/**
+ * Parses the lessons a Distill run drafted. Each one is a line in the fixed format
+ * `- YYYY-MM-DD: <mistake> → <rule>` (objects with `mistake`/`rule` are accepted too) and is
+ * dated `today`. Drops malformed entries and lessons already in `existing`; caps at
+ * {@link MAX_DRAFT_LESSONS}.
+ */
+export function parseDraftLessons(
+  raw: unknown,
+  today: string,
+  existing: Array<{ mistake: string; rule: string }> = []
+): LessonLine[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set(existing.map((l) => lessonDedupeKey(l.mistake, l.rule)));
+  const out: LessonLine[] = [];
+  for (const entry of raw) {
+    if (out.length >= MAX_DRAFT_LESSONS) break;
+    let mistake = "";
+    let rule = "";
+    if (typeof entry === "string") {
+      // Undated lines are accepted too; every draft is dated today anyway.
+      const body = entry.trim().replace(/^[-*]\s*/, "");
+      const parsed = parseLessonLine(`- ${body}`) ?? parseLessonLine(`- ${today}: ${body}`);
+      if (parsed) {
+        mistake = parsed.mistake;
+        rule = parsed.rule;
+      }
+    } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const obj = entry as Record<string, unknown>;
+      mistake = asNonEmptyString(obj.mistake);
+      rule = asNonEmptyString(obj.rule);
+    }
+    if (!mistake || !rule) continue;
+    const key = lessonDedupeKey(mistake, rule);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ date: today, mistake, rule });
+  }
+  return out;
+}
+
+/** Existing lessons of a workspace, read from its mapped lessons file or record folder. */
+async function listWorkspaceLessons(
+  store: LayeredContextStore,
+  workspace: WorkspaceRecord
+): Promise<Array<{ date: string; mistake: string; rule: string }>> {
+  const { roles } = resolveWorkspaceRoles(workspace);
+  if (workspace.kind === "repo" && isFileRolePath(roles.lessons)) {
+    const view = await readRoleFile(workspace.path, roles.lessons, "lessons");
+    return parseLessonsMarkdown(view.markdown, roles.lessons).map((l) => ({
+      date: l.date,
+      mistake: l.title,
+      rule: l.lesson
+    }));
+  }
+  const records = await store.listLessons();
+  return records.map((l) => ({ date: l.date, mistake: l.title, rule: l.lesson }));
+}
+
 export async function distillThread(opts: {
   db: HubDatabase;
   store: LayeredContextStore;
@@ -323,6 +330,7 @@ export async function distillThread(opts: {
   thread: ThreadRecord;
   adapterMap: Map<string, AgentAdapter>;
   requestedAgent?: string;
+  now?: Date;
 }): Promise<{ items: ReviewItemRecord[]; distilledBy: string }> {
   const messages = opts.db.listMessages(opts.thread.id).slice(-30);
   if (messages.length === 0) {
@@ -335,17 +343,23 @@ export async function distillThread(opts: {
     adapterMap: opts.adapterMap
   });
 
+  const { roles } = resolveWorkspaceRoles(opts.workspace);
+  // A repo whose decisions live in one Markdown file keeps them there; the hub only reads it.
+  const decisionsInRepoFile = opts.workspace.kind === "repo" && isFileRolePath(roles.decisions);
+  const today = todayIsoDate(opts.now);
+
   const [currentDecisions, existingLessons] = await Promise.all([
-    opts.store.listDecisions({ status: "current" }),
-    opts.store.listLessons()
+    decisionsInRepoFile ? Promise.resolve([]) : opts.store.listDecisions({ status: "current" }),
+    listWorkspaceLessons(opts.store, opts.workspace)
   ]);
 
   const transcript = messages
     .map((m) => `[${m.agent ? `${m.role}/${m.agent}` : m.role}]: ${m.content}`)
     .join("\n\n");
 
-  const decisionSummary =
-    currentDecisions.length > 0
+  const decisionSummary = decisionsInRepoFile
+    ? `(kept in ${roles.decisions} in the repo)`
+    : currentDecisions.length > 0
       ? currentDecisions
           .map((d) => `- id=${d.id} | topic="${d.topic}" | decision="${d.decision}"`)
           .join("\n")
@@ -355,21 +369,27 @@ export async function distillThread(opts: {
     existingLessons.length > 0
       ? existingLessons
           .slice(0, 20)
-          .map((l) => `- ${l.title}: ${l.lesson}`)
+          .map((l) => formatLessonLine(l))
           .join("\n")
       : "(none)";
 
   const prompt = [
-    `Distill the thread below for workspace "${opts.workspace.name}" into candidate brain updates.`,
+    `Distill the thread below for workspace "${opts.workspace.name}" into candidate updates for Luka to review.`,
     "Return ONLY valid JSON with this exact shape:",
     "{",
-    '  "decisions": [{ "topic": "string", "decision": "string", "why": "string", "supersedes": "existing-decision-id or null", "changeSummary": "string or null" }],',
+    decisionsInRepoFile
+      ? '  "decisions": [],'
+      : '  "decisions": [{ "topic": "string", "decision": "string", "why": "string", "supersedes": "existing-decision-id or null", "changeSummary": "string or null" }],',
     '  "ideas": [{ "title": "string", "body": "string" }],',
-    '  "lessons": [{ "title": "string", "lesson": "string", "context": "string or null" }]',
+    `  "lessons": ["- ${today}: <what went wrong> → <the rule that prevents it>"]`,
     "}",
     "Rules:",
-    "- Only propose genuinely new or changed decisions, concrete ideas, or reusable lessons.",
-    "- If a decision revises or replaces an existing current decision listed below, set `supersedes` to that decision's exact `id` and summarize why in `changeSummary`.",
+    "- Only propose genuinely new or changed decisions and concrete ideas.",
+    decisionsInRepoFile
+      ? `- Decisions for this workspace live in ${roles.decisions} in the repo; always return "decisions": [].`
+      : "- If a decision revises or replaces an existing current decision listed below, set `supersedes` to that decision's exact `id` and summarize why in `changeSummary`.",
+    `- Lessons: at most ${MAX_DRAFT_LESSONS}, and only for real corrections: Luka corrected the agent, or the agent repeated a mistake. Zero lessons is normal; return [] when nothing qualifies.`,
+    `- Write each lesson as one line in exactly this format: - ${today}: <mistake> → <rule>`,
     "- Do NOT duplicate unchanged decisions or lessons already listed below.",
     "- Use empty arrays [] for categories with nothing worth saving.",
     "",
@@ -401,7 +421,8 @@ export async function distillThread(opts: {
   }
 
   const created: ReviewItemRecord[] = [];
-  const rawDecisions = Array.isArray(parsed.decisions) ? parsed.decisions : [];
+  const rawDecisions =
+    !decisionsInRepoFile && Array.isArray(parsed.decisions) ? parsed.decisions : [];
   for (const entry of rawDecisions) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const obj = entry as Record<string, unknown>;
@@ -444,22 +465,15 @@ export async function distillThread(opts: {
     );
   }
 
-  const rawLessons = Array.isArray(parsed.lessons) ? parsed.lessons : [];
-  for (const entry of rawLessons) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const obj = entry as Record<string, unknown>;
-    const title = asNonEmptyString(obj.title);
-    const lesson = asNonEmptyString(obj.lesson);
-    const context = asNonEmptyString(obj.context) || null;
-    if (!title || !lesson) continue;
+  for (const lesson of parseDraftLessons(parsed.lessons, today, existingLessons)) {
     created.push(
       opts.db.addReviewItem({
         workspaceId: opts.workspace.id,
         threadId: opts.thread.id,
         kind: "lesson",
         origin: "distill",
-        title,
-        payload: { title, lesson, context },
+        title: lesson.mistake,
+        payload: { ...lesson, line: formatLessonLine(lesson) },
         proposedBy: adapter.id
       })
     );
@@ -468,14 +482,60 @@ export async function distillThread(opts: {
   return { items: created, distilledBy: adapter.id };
 }
 
+/**
+ * Reads a lesson from a review item payload. Accepts the session-end draft shape
+ * (`date`, `mistake`, `rule`) and the older per-turn shape (`title`, `lesson`).
+ */
+function lessonFromPayload(
+  payload: Record<string, unknown>,
+  fallbackTitle: string,
+  today: string
+): LessonLine | null {
+  const mistake =
+    asNonEmptyString(payload.mistake) || asNonEmptyString(payload.title) || fallbackTitle.trim();
+  const rule = asNonEmptyString(payload.rule) || asNonEmptyString(payload.lesson);
+  if (!mistake || !rule) return null;
+  const date = isIsoDate(payload.date) ? payload.date.trim() : today;
+  return { date, mistake, rule };
+}
+
+const NO_WORKTREE_MESSAGE =
+  "This lesson's thread has no worktree, so there is nowhere to commit it with the work. " +
+  "Run the thread in Edit mode first, or drop the lesson.";
+
+/** The thread worktree a lesson is written into (committed with the work, never by the hub). */
+async function resolveLessonWorktree(
+  db: HubDatabase,
+  workspace: WorkspaceRecord,
+  item: ReviewItemRecord
+): Promise<string> {
+  const thread = item.threadId ? db.getThread(item.threadId) : null;
+  const worktreePath = thread?.worktreePath;
+  if (!worktreePath) {
+    throw new CaptureHttpError(409, NO_WORKTREE_MESSAGE);
+  }
+  try {
+    const stat = await fs.stat(worktreePath);
+    if (!stat.isDirectory()) throw new Error("not a directory");
+  } catch {
+    throw new CaptureHttpError(409, NO_WORKTREE_MESSAGE);
+  }
+  if (!isPathWithinRoot(worktreePath, workspace.path)) {
+    throw new CaptureHttpError(409, "The thread's worktree is outside this workspace's repo.");
+  }
+  return fs.realpath(worktreePath);
+}
+
 export async function approveReviewItem(opts: {
   db: HubDatabase;
   store: LayeredContextStore;
+  workspace: WorkspaceRecord;
   itemId: string;
   edits?: {
     title?: string;
     payload?: Record<string, unknown>;
   };
+  now?: Date;
 }): Promise<{
   item: ReviewItemRecord;
   written: unknown;
@@ -495,8 +555,16 @@ export async function approveReviewItem(opts: {
   };
   let nextTitle = opts.edits?.title?.trim() || existing.title;
   let written: unknown;
+  const { roles } = resolveWorkspaceRoles(opts.workspace);
+  const isRepo = opts.workspace.kind === "repo";
 
   if (existing.kind === "decision") {
+    if (isRepo && isFileRolePath(roles.decisions)) {
+      throw new CaptureHttpError(
+        409,
+        `Decisions for ${opts.workspace.name} live in ${roles.decisions}; the hub doesn't write that file. Edit it in the repo, or drop this item.`
+      );
+    }
     const topic = asNonEmptyString(mergedPayload.topic) || nextTitle;
     const decision = asNonEmptyString(mergedPayload.decision);
     const why = asNonEmptyString(mergedPayload.why) || "Approved from review queue.";
@@ -524,19 +592,44 @@ export async function approveReviewItem(opts: {
     nextTitle = title;
     written = await opts.store.appendIdea({ title, body, agent });
   } else {
-    const title = asNonEmptyString(mergedPayload.title) || nextTitle;
-    const lesson = asNonEmptyString(mergedPayload.lesson);
-    const context = asNonEmptyString(mergedPayload.context) || null;
-    if (!title || !lesson) {
-      throw new CaptureHttpError(400, "Lesson approval requires non-empty title and lesson");
+    const lesson = lessonFromPayload(mergedPayload, nextTitle, todayIsoDate(opts.now));
+    if (!lesson) {
+      throw new CaptureHttpError(400, "Lesson approval requires a mistake and a rule");
     }
-    nextTitle = title;
-    written = await opts.store.addLesson({
-      title,
-      lesson,
-      context,
-      source: existing.proposedBy ?? existing.origin
-    });
+    nextTitle = lesson.mistake;
+    Object.assign(mergedPayload, { ...lesson, line: formatLessonLine(lesson) });
+    const source = existing.proposedBy ?? existing.origin;
+
+    if (!isRepo) {
+      // Global Brain: cross-project lessons stay records in ~/luka-brain/lessons.
+      written = await opts.store.addLesson({
+        title: lesson.mistake,
+        lesson: lesson.rule,
+        context: asNonEmptyString(mergedPayload.context) || null,
+        date: lesson.date,
+        source
+      });
+    } else {
+      const worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
+      if (isFileRolePath(roles.lessons)) {
+        const appended = await appendLessonLine({
+          root: worktreePath,
+          relPath: roles.lessons,
+          lesson
+        });
+        written = { ...appended, worktreePath };
+      } else {
+        resolveRolePath(worktreePath, roles.lessons, "lessons");
+        const worktreeStore = new RepoHubStore(worktreePath, { lessonsDir: roles.lessons });
+        const record = await worktreeStore.addLesson({
+          title: lesson.mistake,
+          lesson: lesson.rule,
+          date: lesson.date,
+          source
+        });
+        written = { record, worktreePath };
+      }
+    }
   }
 
   const updated = opts.db.updateReviewItem(existing.id, {

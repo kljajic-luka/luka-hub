@@ -45,21 +45,20 @@ import {
 } from "./capture.js";
 import {
   HubDatabase,
-  type ReviewItemRecord,
   type ReviewItemStatus,
   type RunOutputKind,
   type RunOutputRecord,
   type ThreadMode,
   type ThreadRecord,
   type UsageStatus,
-  type WorkspaceRecord
+  type WorkspaceRecord,
+  type WorkspaceRolePaths
 } from "./db.js";
 import {
   approveReviewItem,
   buildInteractiveQuestionsHint,
   buildTurnAugmentation,
   distillThread,
-  extractHubLessons,
   extractHubQuestions,
   type InteractiveQuestion
 } from "./distill.js";
@@ -93,6 +92,18 @@ import {
 } from "./btw.js";
 import { buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { RunManager } from "./runs.js";
+import {
+  RolePathError,
+  assertRolePathsInsideRoot,
+  isFileRolePath,
+  parseLessonsMarkdown,
+  readRoleFile,
+  resolveWorkspaceRoles,
+  rootHasAgentsMd,
+  shouldInjectContextBundle,
+  validateRolePaths,
+  type RoleSourceView
+} from "./workspaceMap.js";
 import { PersonalToolsMonitor } from "./tools.js";
 import {
   TranscriberUnavailableError,
@@ -453,12 +464,39 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(404, `Unknown workspace: ${targetId}`);
     }
     const safePath = workspaces.assertWorkspaceAllowed(workspace);
+    const { roles } = resolveWorkspaceRoles(workspace);
+    // Record folders follow the workspace map; a role mapped to one Markdown file is read
+    // in place by the views instead (the record store keeps its default folder).
+    const projectLayout =
+      workspace.kind === "repo"
+        ? {
+            ...(isFileRolePath(roles.decisions) ? {} : { decisionsDir: roles.decisions }),
+            ...(isFileRolePath(roles.lessons) ? {} : { lessonsDir: roles.lessons })
+          }
+        : undefined;
     const store = new LayeredContextStore({
       brainDir: workspaces.brainDir,
       projectDir: workspace.kind === "repo" ? safePath : undefined,
+      projectLayout,
       defaultMaxChars
     });
     return { workspace, store };
+  };
+
+  /**
+   * Where a workspace's decisions or lessons live: a single Markdown file read from the
+   * workspace root, or a folder of records (ADR 0009 store).
+   */
+  const describeRoleSource = async (
+    workspace: WorkspaceRecord,
+    role: "decisions" | "lessons"
+  ): Promise<RoleSourceView> => {
+    const { roles } = resolveWorkspaceRoles(workspace);
+    const rel = roles[role];
+    if (workspace.kind === "repo" && isFileRolePath(rel)) {
+      return readRoleFile(workspace.path, rel, role);
+    }
+    return { kind: "dir", role, path: rel };
   };
 
   /**
@@ -605,10 +643,14 @@ export function createAppServer(deps: AppServerDeps) {
     resumedSession?: boolean;
     compactedSummary?: string | null;
   }): Promise<{ context?: string; usedChars: number }> => {
-    const bundleResult =
-      opts.includeContext === false || opts.resumedSession
-        ? undefined
-        : await opts.store.buildContextBundleWithMeta();
+    const injectBundle = shouldInjectContextBundle({
+      workspaceKind: opts.workspace.kind,
+      rootHasAgentsMd:
+        opts.workspace.kind === "repo" && (await rootHasAgentsMd(opts.workspace.path)),
+      includeContext: opts.includeContext,
+      resumedSession: opts.resumedSession
+    });
+    const bundleResult = injectBundle ? await opts.store.buildContextBundleWithMeta() : undefined;
     const baseParts: string[] = [];
     if (!opts.resumedSession && opts.compactedSummary?.trim()) {
       baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.compactedSummary.trim()}`);
@@ -694,42 +736,17 @@ export function createAppServer(deps: AppServerDeps) {
     effort?: string;
   }): Promise<{
     cleanedText: string;
-    proposedLessons: ReviewItemRecord[];
     questions: InteractiveQuestion[];
     outputs: RunOutputRecord[];
   }> => {
     const threadId = opts.thread?.id ?? null;
     const messageId = threadId ? randomUUID() : null;
-    const extractedLessons =
-      !opts.errorMsg && opts.rawText && !opts.adapterIsStub
-        ? extractHubLessons(opts.rawText)
-        : { cleanedText: opts.rawText, lessons: [] };
     const extractedQuestions =
-      !opts.errorMsg && !opts.pending && extractedLessons.cleanedText
-        ? extractHubQuestions(extractedLessons.cleanedText)
-        : { cleanedText: extractedLessons.cleanedText, questions: [] };
+      !opts.errorMsg && !opts.pending && opts.rawText
+        ? extractHubQuestions(opts.rawText)
+        : { cleanedText: opts.rawText, questions: [] };
     const cleanedText = extractedQuestions.cleanedText;
     const questions = extractedQuestions.questions;
-
-    const proposedLessons: ReviewItemRecord[] = [];
-    for (const lesson of extractedLessons.lessons) {
-      proposedLessons.push(
-        db.addReviewItem({
-          workspaceId: opts.workspace.id,
-          threadId,
-          kind: "lesson",
-          origin: "after_turn",
-          title: lesson.title,
-          payload: {
-            title: lesson.title,
-            lesson: lesson.lesson,
-            context: lesson.context ?? null
-          },
-          proposedBy: opts.agentId,
-          sourceMessageId: messageId
-        })
-      );
-    }
 
     const outputs = opts.adapterIsStub
       ? []
@@ -781,9 +798,6 @@ export function createAppServer(deps: AppServerDeps) {
               ...(opts.contextUsage ? { contextUsage: opts.contextUsage } : {}),
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
-              ...(proposedLessons.length > 0
-                ? { proposedLessonsCount: proposedLessons.length }
-                : {}),
               usage: opts.usageSignal
             }
       });
@@ -854,7 +868,7 @@ export function createAppServer(deps: AppServerDeps) {
       });
     }
 
-    return { cleanedText, proposedLessons, questions, outputs };
+    return { cleanedText, questions, outputs };
   };
 
   async function storeRecordTurnSafe(
@@ -1205,10 +1219,7 @@ export function createAppServer(deps: AppServerDeps) {
       worktreeBranch: target.worktreeBranch ?? rawResponse.worktreeBranch,
       persona: personaMeta ?? rawResponse.persona,
       ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
-      ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
-      ...(finalized.proposedLessons.length > 0
-        ? { proposedLessons: finalized.proposedLessons }
-        : {})
+      ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {})
     };
     return c.json({ route, response }, response.error ? 502 : 200);
   });
@@ -1590,9 +1601,6 @@ export function createAppServer(deps: AppServerDeps) {
             ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
             ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
             ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
-            ...(finalized.proposedLessons.length > 0
-              ? { proposedLessons: finalized.proposedLessons }
-              : {}),
             usage: finalUsage
           };
           emit({
@@ -2184,6 +2192,11 @@ export function createAppServer(deps: AppServerDeps) {
     const status: DecisionStatus | "all" =
       statusParam === "all" || statusParam === "superseded" ? statusParam : "current";
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
+    const source = await describeRoleSource(workspace, "decisions");
+    if (source.kind === "file") {
+      // One Markdown file (e.g. ios/DECISIONS.md) is shown as written, not parsed.
+      return c.json({ workspaceId: workspace.id, decisions: [], source });
+    }
     const [decisions, allDecisions] = await Promise.all([
       store.listDecisions({ status }),
       store.listDecisions({ status: "all" })
@@ -2203,7 +2216,8 @@ export function createAppServer(deps: AppServerDeps) {
         ...d,
         historyCount: topicCounts.get(d.topicSlug)?.total ?? 1,
         supersededCount: topicCounts.get(d.topicSlug)?.superseded ?? 0
-      }))
+      })),
+      source
     });
   });
 
@@ -2232,6 +2246,13 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(400, "topic and decision are required");
     }
     const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
+    const decisionsSource = await describeRoleSource(workspace, "decisions");
+    if (decisionsSource.kind === "file") {
+      throw new HttpError(
+        409,
+        `Decisions for ${workspace.name} live in ${decisionsSource.path}; edit that file in the repo.`
+      );
+    }
     const result = await store.addDecision({
       topic: body.topic,
       decision: body.decision,
@@ -2253,8 +2274,18 @@ export function createAppServer(deps: AppServerDeps) {
   app.get("/api/lessons", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
+    const source = await describeRoleSource(workspace, "lessons");
+    if (source.kind === "file") {
+      // Lines in the `- YYYY-MM-DD: <mistake> → <rule>` format become entries; the raw
+      // Markdown is returned too, for files that don't use the format.
+      return c.json({
+        workspaceId: workspace.id,
+        lessons: parseLessonsMarkdown(source.markdown, source.path),
+        source
+      });
+    }
     const lessons = await store.listLessons();
-    return c.json({ workspaceId: workspace.id, lessons });
+    return c.json({ workspaceId: workspace.id, lessons, source });
   });
 
   app.post("/api/lessons", async (c) => {
@@ -2269,6 +2300,13 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(400, "title and lesson are required");
     }
     const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
+    const lessonsSource = await describeRoleSource(workspace, "lessons");
+    if (lessonsSource.kind === "file") {
+      throw new HttpError(
+        409,
+        `Lessons for ${workspace.name} live in ${lessonsSource.path}; approve a drafted lesson from a thread so it's committed with the work.`
+      );
+    }
     const record = await store.addLesson({
       title: body.title,
       lesson: body.lesson,
@@ -2362,10 +2400,11 @@ export function createAppServer(deps: AppServerDeps) {
       title?: string;
       payload?: Record<string, unknown>;
     }>(c).catch(() => ({}));
-    const { store } = resolveWorkspaceContext(existing.workspaceId);
+    const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
     const result = await approveReviewItem({
       db,
       store,
+      workspace,
       itemId,
       edits: body
     });
@@ -2606,8 +2645,11 @@ export function createAppServer(deps: AppServerDeps) {
             gitChangedCount = 0;
           }
         }
+        const { roles, source: rolesSource } = resolveWorkspaceRoles(ws);
         return {
           ...ws,
+          roles,
+          rolesSource,
           summary,
           pendingGrokCount,
           gitChangedCount
@@ -2643,6 +2685,34 @@ export function createAppServer(deps: AppServerDeps) {
       }
       throw new HttpError(400, err instanceof Error ? err.message : "Invalid workspace");
     }
+  });
+
+  /**
+   * Edits a repo workspace's role map (ADR 0014). `roles: null` clears the saved map so the
+   * workspace falls back to its preset or the hub conventions.
+   */
+  app.patch("/api/workspaces/:id", async (c) => {
+    const id = c.req.param("id");
+    const body = await readJsonBody<{ roles?: unknown }>(c);
+    const workspace = workspaces.getWorkspace(id);
+    if (!workspace) {
+      throw new HttpError(404, `Unknown workspace: ${id}`);
+    }
+    if (workspace.kind !== "repo") {
+      throw new HttpError(400, "The Global Brain layout is fixed; only repo workspaces have a file map");
+    }
+    if (!("roles" in body)) {
+      throw new HttpError(400, "roles is required (or null to reset)");
+    }
+    const root = workspaces.assertWorkspaceAllowed(workspace);
+    let nextRoles: WorkspaceRolePaths | null = null;
+    if (body.roles !== null) {
+      nextRoles = validateRolePaths(body.roles);
+      assertRolePathsInsideRoot(root, nextRoles);
+    }
+    const updated = db.updateWorkspaceRolePaths(id, nextRoles)!;
+    const { roles, source: rolesSource } = resolveWorkspaceRoles(updated);
+    return c.json({ workspace: { ...updated, roles, rolesSource } });
   });
 
   app.delete("/api/workspaces/:id", (c) => {
@@ -3272,6 +3342,9 @@ export function createAppServer(deps: AppServerDeps) {
     }
     if (err instanceof WorkspaceSecurityError) {
       return c.json({ error: err.message }, 403);
+    }
+    if (err instanceof RolePathError) {
+      return c.json({ error: err.message }, 400);
     }
     const message = err instanceof Error ? err.message : "Internal server error";
     return c.json({ error: message }, 500);

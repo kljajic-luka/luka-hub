@@ -8,12 +8,25 @@ export type ThreadMode = "ask" | "edit";
 export type MessageRole = "user" | "assistant" | "system";
 export type UsageStatus = "ok" | "rate_limited" | "error" | "pending";
 
+/**
+ * Repo-relative file paths for each role in a project's own loop (ADR 0014, decision 9).
+ * `decisions` and `lessons` may be a single Markdown file or a directory of records.
+ */
+export interface WorkspaceRolePaths {
+  state: string;
+  handoff: string | null;
+  decisions: string;
+  lessons: string;
+}
+
 export interface WorkspaceRecord {
   id: string;
   name: string;
   path: string;
   kind: WorkspaceKind;
   defaultAgent: string;
+  /** Saved role map, or null when the workspace uses its preset/defaults. */
+  rolePaths: WorkspaceRolePaths | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -246,6 +259,7 @@ interface WorkspaceRow {
   path: string;
   kind: WorkspaceKind;
   default_agent: string;
+  role_paths_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -325,6 +339,30 @@ interface RunOutputRow {
   created_at: string;
 }
 
+function parseRolePaths(json: string | null): WorkspaceRolePaths | null {
+  if (!json) return null;
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    if (
+      typeof obj.state !== "string" ||
+      typeof obj.decisions !== "string" ||
+      typeof obj.lessons !== "string"
+    ) {
+      return null;
+    }
+    return {
+      state: obj.state,
+      handoff: typeof obj.handoff === "string" ? obj.handoff : null,
+      decisions: obj.decisions,
+      lessons: obj.lessons
+    };
+  } catch {
+    return null;
+  }
+}
+
 function mapWorkspace(row: WorkspaceRow): WorkspaceRecord {
   return {
     id: row.id,
@@ -332,6 +370,7 @@ function mapWorkspace(row: WorkspaceRow): WorkspaceRecord {
     path: row.path,
     kind: row.kind,
     defaultAgent: row.default_agent,
+    rolePaths: parseRolePaths(row.role_paths_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -624,6 +663,7 @@ export class HubDatabase {
         ON run_checkpoints(status, updated_at);
     `);
 
+    this.ensureColumn("workspaces", "role_paths_json", "TEXT");
     this.ensureColumn("threads", "worktree_path", "TEXT");
     this.ensureColumn("threads", "worktree_branch", "TEXT");
     this.ensureColumn("threads", "agent_sessions_json", "TEXT");
@@ -668,7 +708,7 @@ export class HubDatabase {
   listWorkspaces(): WorkspaceRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT id, name, path, kind, default_agent, created_at, updated_at
+        `SELECT id, name, path, kind, default_agent, role_paths_json, created_at, updated_at
          FROM workspaces
          ORDER BY CASE WHEN id = 'global' THEN 0 ELSE 1 END, lower(name) ASC`
       )
@@ -679,11 +719,22 @@ export class HubDatabase {
   getWorkspace(id: string): WorkspaceRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, name, path, kind, default_agent, created_at, updated_at
+        `SELECT id, name, path, kind, default_agent, role_paths_json, created_at, updated_at
          FROM workspaces WHERE id = ?`
       )
       .get(id) as unknown as WorkspaceRow | undefined;
     return row ? mapWorkspace(row) : null;
+  }
+
+  /**
+   * Saves (or clears, with null) a workspace's role map. Validation happens in the caller.
+   */
+  updateWorkspaceRolePaths(id: string, rolePaths: WorkspaceRolePaths | null): WorkspaceRecord | null {
+    const res = this.db
+      .prepare(`UPDATE workspaces SET role_paths_json = ?, updated_at = ? WHERE id = ?`)
+      .run(rolePaths ? JSON.stringify(rolePaths) : null, new Date().toISOString(), id);
+    if (Number(res.changes) === 0) return null;
+    return this.getWorkspace(id);
   }
 
   deleteWorkspace(id: string): boolean {
