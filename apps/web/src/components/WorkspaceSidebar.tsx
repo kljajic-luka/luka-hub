@@ -1,14 +1,16 @@
 import { Home, Moon, Plus, Search, Sun, Trash2 } from "lucide-react";
 import type {
   AuthIdentity,
+  RunSnapshot,
   ThreadRecord,
   WorkspaceWithMeta
 } from "../types.ts";
-import { formatRelativeTime } from "../utils/format.ts";
+import { formatRelativeTime, getAgentVisual } from "../utils/format.ts";
 
 interface WorkspaceSidebarProps {
   workspaces: WorkspaceWithMeta[];
   threads: ThreadRecord[];
+  activeRuns?: RunSnapshot[];
   activeWorkspaceId: string;
   activeThreadId: string | null;
   viewMode: "hub" | "thread";
@@ -34,6 +36,7 @@ function rowClass(active: boolean): string {
 export function WorkspaceSidebar({
   workspaces,
   threads,
+  activeRuns = [],
   activeWorkspaceId,
   activeThreadId,
   viewMode,
@@ -49,6 +52,13 @@ export function WorkspaceSidebar({
 }: WorkspaceSidebarProps) {
   const workspaceThreads = threads.filter((t) => t.workspaceId === activeWorkspaceId);
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
+  const runningByThreadId = new Map<string, RunSnapshot>();
+  const runningWorkspaceIds = new Set<string>();
+  for (const run of activeRuns) {
+    if (run.status !== "running") continue;
+    if (run.workspaceId) runningWorkspaceIds.add(run.workspaceId);
+    if (run.threadId) runningByThreadId.set(run.threadId, run);
+  }
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg-sidebar)]">
@@ -102,6 +112,12 @@ export function WorkspaceSidebar({
                     {ws.name.slice(0, 1).toUpperCase()}
                   </span>
                   <span className="min-w-0 flex-1 truncate">{ws.name}</span>
+                  {runningWorkspaceIds.has(ws.id) && (
+                    <span
+                      className="dot animate-pulse bg-[var(--accent)]"
+                      title="Agent actively running in this workspace"
+                    />
+                  )}
                   {ws.pendingGrokCount > 0 && (
                     <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok replies pending`} />
                   )}
@@ -145,6 +161,7 @@ export function WorkspaceSidebar({
             <div className="space-y-0.5">
               {workspaceThreads.map((t) => {
                 const active = t.id === activeThreadId && viewMode === "thread";
+                const running = runningByThreadId.get(t.id);
                 return (
                   <div
                     key={t.id}
@@ -157,14 +174,30 @@ export function WorkspaceSidebar({
                       onClick={() => onSelectThread(t)}
                       className="min-w-0 flex-1 py-2 pl-2.5 pr-1 text-left"
                     >
-                      <div
-                        className={`truncate text-[13.5px] ${
-                          active ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {t.title}
+                      <div className="flex items-center gap-1.5">
+                        {running && (
+                          <span
+                            className="dot shrink-0 animate-pulse bg-[var(--accent)]"
+                            title={`${getAgentVisual(running.agent).shortName} is running`}
+                          />
+                        )}
+                        <span
+                          className={`min-w-0 flex-1 truncate text-[13.5px] ${
+                            active ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {t.title}
+                        </span>
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-subtle)]">
+                        {running && (
+                          <>
+                            <span className="font-medium text-[var(--accent-fg)]">
+                              {getAgentVisual(running.agent).shortName} running
+                            </span>
+                            <span>·</span>
+                          </>
+                        )}
                         {t.mode === "edit" && <span className="text-[var(--accent-fg)]">Edit</span>}
                         {t.mode === "edit" && <span>·</span>}
                         <span>{formatRelativeTime(t.updatedAt)}</span>

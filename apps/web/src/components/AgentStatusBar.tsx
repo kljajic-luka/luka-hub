@@ -260,7 +260,9 @@ export function AgentStatusBar({
                 <span>Context loaded</span>
                 <span className="font-mono text-[11.5px]">
                   {contextBudget
-                    ? `${formatChars(contextBudget.usedChars)} of ${formatChars(contextBudget.maxChars)}`
+                    ? contextBudget.injected === false
+                      ? "AGENTS.md direct (0 prefix)"
+                      : `${formatChars(contextBudget.usedChars)} of ${formatChars(contextBudget.maxChars)}`
                     : "—"}
                 </span>
               </div>

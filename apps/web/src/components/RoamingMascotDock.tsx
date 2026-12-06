@@ -46,7 +46,7 @@ export function RoamingMascotDock({
 
   return (
     <div
-      className="anim-spring-in fixed bottom-[92px] right-4 z-30 flex max-w-[calc(100vw-32px)] items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 pr-2.5 shadow-[var(--shadow-elevated)] sm:bottom-[100px] sm:right-6"
+      className="anim-spring-in pointer-events-auto inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 pr-2.5 shadow-[var(--shadow-elevated)]"
       role="status"
     >
       <MascotBtwPopover

@@ -7,6 +7,7 @@ import type {
   ThreadContextUsage,
   ThreadMessage
 } from "../types.ts";
+import { sanitizeContextUsageClient } from "./format.ts";
 
 const MAX_ACTIVITY_ITEMS = 200;
 const MAX_THINKING_CHARS = 1600;
@@ -117,7 +118,7 @@ function parseContextUsage(
     ...(typeof u.model === "string" ? { model: u.model } : {}),
     source: typeof u.source === "string" ? u.source : (agentFallback ?? "agent")
   };
-  const threadCtx: ThreadContextUsage = {
+  const threadCtxRaw: ThreadContextUsage = {
     usedTokens: ctx.usedTokens,
     contextWindow: ctx.contextWindow ?? null,
     outputTokens: ctx.outputTokens ?? null,
@@ -127,6 +128,12 @@ function parseContextUsage(
     agent: ctx.source || agentFallback || "claude",
     updatedAt: new Date().toISOString()
   };
+  const threadCtx = sanitizeContextUsageClient(
+    threadCtxRaw,
+    threadCtxRaw.agent,
+    threadCtxRaw.model
+  );
+  if (!threadCtx) return undefined;
   return { ctx, threadCtx };
 }
 

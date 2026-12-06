@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { Minimize2, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import type { ContextBudgetMeta, ThreadRecord } from "../types.ts";
-import { formatChars, inferContextWindowClient } from "../utils/format.ts";
+import { formatChars, resolveThreadContextUsage } from "../utils/format.ts";
 
 interface ContextRingProps {
   thread: ThreadRecord | null;
@@ -10,6 +10,7 @@ interface ContextRingProps {
   activeModel?: string;
   contextBudget: ContextBudgetMeta | null;
   hasMessages?: boolean;
+  busy?: boolean;
   compacting?: boolean;
   onCompactSession: () => Promise<void>;
   onResetSession: () => Promise<void>;
@@ -32,6 +33,7 @@ export function ContextRing({
   activeModel,
   contextBudget,
   hasMessages = false,
+  busy = false,
   compacting = false,
   onCompactSession,
   onResetSession
@@ -39,33 +41,34 @@ export function ContextRing({
   const [resetting, setResetting] = useState(false);
 
   const sessionId = thread?.agentSessions?.[selectedAgent];
-  const ctxUsage =
-    thread?.contextUsage && thread.contextUsage.agent === selectedAgent
-      ? thread.contextUsage
-      : null;
+  const {
+    usage: ctxUsage,
+    effectiveWindow,
+    fraction: usageFraction,
+    isEstimated
+  } = resolveThreadContextUsage(thread, selectedAgent, activeModel);
 
-  const effectiveWindow =
-    ctxUsage?.contextWindow && ctxUsage.contextWindow > 0
-      ? ctxUsage.contextWindow
-      : inferContextWindowClient(selectedAgent, ctxUsage?.model ?? activeModel);
-
-  let fraction = 0;
+  let fraction = usageFraction;
   let pctLabel: string | null = null;
   let headline = "Context";
   let detail = "New CLI session starts on next turn";
 
   if (ctxUsage && ctxUsage.usedTokens > 0 && effectiveWindow && effectiveWindow > 0) {
-    fraction = Math.min(1, Math.max(0, ctxUsage.usedTokens / effectiveWindow));
     const pct = Math.round(fraction * 100);
     pctLabel = `${pct}%`;
-    const isEstimated = !(ctxUsage.contextWindow && ctxUsage.contextWindow > 0);
     headline = `${formatTokens(ctxUsage.usedTokens)} / ${formatTokens(effectiveWindow)}${isEstimated ? "*" : ""} tokens (${pct}%)`;
     detail = sessionId ? `CLI session ${sessionId.slice(0, 8)} active` : "Latest turn usage";
   } else if (ctxUsage && ctxUsage.usedTokens > 0) {
-    fraction = Math.min(0.85, Math.max(0.08, ctxUsage.usedTokens / 1_000_000));
     pctLabel = formatTokens(ctxUsage.usedTokens);
     headline = `${formatTokens(ctxUsage.usedTokens)} input tokens`;
     detail = sessionId ? `CLI session ${sessionId.slice(0, 8)} active` : "Latest turn usage";
+  } else if (contextBudget && contextBudget.injected === false) {
+    fraction = 0;
+    pctLabel = null;
+    headline = "0 hub prefix injected";
+    detail = sessionId
+      ? `CLI session ${sessionId.slice(0, 8)} active · repo uses AGENTS.md directly`
+      : "Repo uses AGENTS.md directly — no hub brain bundle needed";
   } else if (contextBudget && contextBudget.maxChars > 0) {
     fraction = Math.min(1, Math.max(0, contextBudget.usedChars / contextBudget.maxChars));
     const pct = Math.round(fraction * 100);
@@ -96,7 +99,7 @@ export function ContextRing({
   const dashOffset = circumference * (1 - fraction);
 
   async function handleReset() {
-    if (resetting || compacting) return;
+    if (busy || resetting || compacting) return;
     setResetting(true);
     try {
       await onResetSession();
@@ -199,9 +202,9 @@ export function ContextRing({
 
           {contextBudget && (
             <div className="mt-2.5 border-t border-[var(--border-hairline)] pt-2 text-[11.5px] text-[var(--text-subtle)]">
-              Brain bundle: {formatChars(contextBudget.usedChars)} /{" "}
-              {formatChars(contextBudget.maxChars)}
-              {sessionId ? " (sent on turn 1; CLI keeps history)" : ""}
+              {contextBudget.injected === false
+                ? "Repo instructions: AGENTS.md directly (0 hub prefix)"
+                : `Brain bundle: ${formatChars(contextBudget.usedChars)} / ${formatChars(contextBudget.maxChars)}${sessionId ? " (sent on turn 1; CLI keeps history)" : ""}`}
             </div>
           )}
 
@@ -210,9 +213,13 @@ export function ContextRing({
               {canCompact && (
                 <button
                   type="button"
-                  disabled={compacting || resetting}
+                  disabled={busy || compacting || resetting}
                   onClick={() => void onCompactSession()}
-                  title="Summarize progress into a clean handoff brief and start a fresh CLI context"
+                  title={
+                    busy
+                      ? "Wait for the current turn to finish before compacting"
+                      : "Summarize progress into a clean handoff brief and start a fresh CLI context"
+                  }
                   className="btn btn-sm flex-1 justify-center"
                 >
                   <Minimize2 className={`h-3.5 w-3.5 ${compacting ? "animate-pulse" : ""}`} />
@@ -222,9 +229,13 @@ export function ContextRing({
               {sessionId && (
                 <button
                   type="button"
-                  disabled={resetting || compacting}
+                  disabled={busy || resetting || compacting}
                   onClick={() => void handleReset()}
-                  title="Drop CLI conversation ID and start blank on next turn"
+                  title={
+                    busy
+                      ? "Wait for the current turn to finish before resetting"
+                      : "Drop CLI conversation ID and start blank on next turn"
+                  }
                   className="btn btn-ghost btn-sm justify-center text-[var(--text-secondary)]"
                 >
                   <RotateCcw className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />

@@ -720,38 +720,66 @@ interface SseFrame {
   id?: number;
 }
 
-async function* readSseFrames(res: Response): AsyncIterable<SseFrame> {
+async function* readSseFrames(res: Response, signal?: AbortSignal): AsyncIterable<SseFrame> {
   if (!res.body) return;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let reachedEof = false;
+  let seenEnd = false;
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (!signal?.aborted) {
+      let readRes: ReadableStreamReadResult<Uint8Array>;
+      if (seenEnd) {
+        // Give the server a brief moment to close the HTTP body cleanly after `end`
+        // so Chrome does not report net::ERR_ABORTED on an early reader.cancel().
+        readRes = await Promise.race([
+          reader.read(),
+          sleep(300, signal).then(() => ({ done: true as const, value: undefined }))
+        ]);
+      } else {
+        readRes = await reader.read();
+      }
+      const { done, value } = readRes;
+      if (done) {
+        reachedEof = true;
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
 
-    const frames = buffer.split("\n\n");
-    buffer = frames.pop() ?? "";
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() ?? "";
 
-    for (const frame of frames) {
-      if (!frame.trim()) continue;
-      let eventType: StreamEvent["type"] = "message";
-      let dataStr = "";
-      let id: number | undefined;
-      for (const line of frame.split("\n")) {
-        if (line.startsWith("event:")) {
-          eventType = line.slice(6).trim() as StreamEvent["type"];
-        } else if (line.startsWith("data:")) {
-          dataStr += line.slice(5).trim();
-        } else if (line.startsWith("id:")) {
-          const parsed = Number.parseInt(line.slice(3).trim(), 10);
-          if (Number.isFinite(parsed)) id = parsed;
+      for (const frame of frames) {
+        if (!frame.trim()) continue;
+        let eventType: StreamEvent["type"] = "message";
+        let dataStr = "";
+        let id: number | undefined;
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) {
+            eventType = line.slice(6).trim() as StreamEvent["type"];
+          } else if (line.startsWith("data:")) {
+            dataStr += line.slice(5).trim();
+          } else if (line.startsWith("id:")) {
+            const parsed = Number.parseInt(line.slice(3).trim(), 10);
+            if (Number.isFinite(parsed)) id = parsed;
+          }
+        }
+        if (dataStr) {
+          if (eventType === "end") seenEnd = true;
+          yield { type: eventType, data: JSON.parse(dataStr) as Record<string, unknown>, id };
         }
       }
-      if (dataStr) {
-        yield { type: eventType, data: JSON.parse(dataStr) as Record<string, unknown>, id };
-      }
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    if (!reachedEof && signal?.aborted) {
+      void reader.cancel().catch(() => undefined);
     }
   }
 }
@@ -842,7 +870,7 @@ async function* followRun(
 
     let ended = false;
     try {
-      for await (const frame of readSseFrames(response)) {
+      for await (const frame of readSseFrames(response, signal)) {
         failures = 0;
         if (frame.id !== undefined) lastSeq = Math.max(lastSeq, frame.id);
         if (frame.type === "run" && typeof frame.data.runId === "string") {
@@ -851,8 +879,8 @@ async function* followRun(
         if (frame.type === "ping") continue;
         if (frame.type === "end") ended = true;
         yield { type: frame.type, data: frame.data };
-        if (ended) return;
       }
+      if (ended) return;
     } catch (err) {
       if ((err as Error).name === "AbortError" || signal?.aborted) return;
     }
