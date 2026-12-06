@@ -195,11 +195,7 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
             ],
             ideas: [{ title: "Compare screenshots", body: "Show before/after side by side" }],
             lessons: [
-              {
-                title: "Boot simulator first",
-                lesson: "Check booted device before simctl screenshot",
-                context: "iOS runs"
-              }
+              "- 2026-12-06: Took a simctl screenshot before booting the simulator → Check for a booted device before simctl screenshot"
             ]
           })
         };
@@ -292,94 +288,95 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
       lessons: Array<{ title: string }>;
     };
     expect(ctx.ideas).toHaveLength(0);
-    expect(ctx.lessons.map((l) => l.title)).toContain("Boot simulator first");
+    expect(ctx.lessons.map((l) => l.title)).toContain(
+      "Took a simctl screenshot before booting the simulator"
+    );
   });
 
-  it("extracts and strips trailing hub-lessons in chat & stream while leaving malformed blocks intact", async () => {
-    let mode: "valid" | "malformed" = "valid";
+  it("no longer asks for or extracts per-turn hub-lessons, and old after-turn lesson items still drop", async () => {
+    const seenContexts: Array<string | undefined> = [];
+    const replyWithBlocks = [
+      "Here is the answer.",
+      "```hub-lessons",
+      '[{"title":"Old lesson","lesson":"Should not be queued any more"}]',
+      "```",
+      "```hub-questions",
+      '[{"id":"q1","question":"Pick one?","options":[{"label":"A","recommended":true},{"label":"B"}]}]',
+      "```"
+    ].join("\n");
     const adapter = new ScriptedAdapter(
       "claude",
       "Claude",
-      async () => {
-        if (mode === "malformed") {
-          return {
-            agent: "claude",
-            text: "Reply text\n```hub-lessons\n{not valid json\n```"
-          };
-        }
-        return {
-          agent: "claude",
-          text: [
-            "Here is the answer.",
-            "```hub-lessons",
-            '[{"title":"Strip blocks","lesson":"Always strip hub-lessons blocks before saving"}]',
-            "```"
-          ].join("\n")
-        };
+      async (r) => {
+        seenContexts.push(r.context);
+        return { agent: "claude", text: replyWithBlocks };
       },
-      async function* () {
+      async function* (r) {
+        seenContexts.push(r.context);
         yield { type: "start", agent: "claude" };
-        yield {
-          type: "delta",
-          agent: "claude",
-          text: 'Streamed reply.\n```hub-lessons\n[{"title":"Stream lesson","lesson":"Strip on SSE done too"}]\n```'
-        };
+        yield { type: "delta", agent: "claude", text: replyWithBlocks };
         yield { type: "done", agent: "claude" };
       }
     );
 
-    const { req } = await createTestApp(adapter);
+    const { req, db } = await createTestApp(adapter);
     const threadRes = await req("/api/threads", {
       method: "POST",
       body: JSON.stringify({ workspaceId: "global", title: "Lessons test" })
     });
     const { thread } = (await threadRes.json()) as { thread: { id: string } };
 
-    // 1) POST /api/chat strips valid block and queues review item
     const chatRes = await req("/api/chat", {
       method: "POST",
       body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "hi" })
     });
     const chatData = (await chatRes.json()) as {
-      response: { text: string; proposedLessons?: Array<{ title: string }> };
+      response: { text: string; proposedLessons?: unknown; questions?: Array<{ id: string }> };
     };
-    expect(chatData.response.text).toBe("Here is the answer.");
-    expect(chatData.response.proposedLessons).toHaveLength(1);
-    expect(chatData.response.proposedLessons?.[0].title).toBe("Strip blocks");
+    // hub-questions is still parsed and stripped; a hub-lessons block is just text now.
+    expect(chatData.response.questions?.map((q) => q.id)).toEqual(["q1"]);
+    expect(chatData.response.text).not.toContain("hub-questions");
+    expect(chatData.response.text).toContain("```hub-lessons");
+    expect(chatData.response.proposedLessons).toBeUndefined();
 
-    // 2) POST /api/chat/stream strips block in SSE done event and persisted message
     const streamRes = await req("/api/chat/stream", {
       method: "POST",
       body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "hi2" })
     });
-    const sseText = await streamRes.text();
-    expect(sseText).toContain('"text":"Streamed reply."');
-    expect(sseText).toContain("Stream lesson");
-    const doneFrame = sseText
-      .split("\n\n")
-      .find((f) => f.startsWith("event: done"));
+    const doneFrame = (await streamRes.text()).split("\n\n").find((f) => f.startsWith("event: done"));
     expect(doneFrame).toBeTruthy();
-    expect(doneFrame).not.toContain("hub-lessons");
+    expect(doneFrame).toContain('"questions"');
+    expect(doneFrame).not.toContain("proposedLessons");
 
-    const threadState = (await (await req(`/api/threads/${thread.id}`)).json()) as {
-      messages: Array<{ role: string; content: string }>;
+    // The turn prompt no longer asks for lessons.
+    expect(seenContexts.length).toBeGreaterThanOrEqual(2);
+    for (const context of seenContexts) {
+      expect(context).toContain("HUB INTERACTIVE QUESTIONS");
+      expect(context).not.toContain("HUB LESSON PROPOSALS");
+    }
+
+    const pending = (await (await req("/api/review-items?workspaceId=global&status=pending")).json()) as {
+      items: unknown[];
     };
-    const streamedAssistant = threadState.messages.find((m) => m.content === "Streamed reply.");
-    expect(streamedAssistant).toBeTruthy();
+    expect(pending.items).toHaveLength(0);
 
-    // 3) Malformed block is preserved verbatim
-    mode = "malformed";
-    const badRes = await req("/api/chat", {
-      method: "POST",
-      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "hi3" })
+    // A pending hub-lesson item left over from before still lists and drops cleanly.
+    const legacy = db.addReviewItem({
+      workspaceId: "global",
+      threadId: thread.id,
+      kind: "lesson",
+      origin: "after_turn",
+      title: "Legacy lesson",
+      payload: { title: "Legacy lesson", lesson: "Old per-turn shape", context: null },
+      proposedBy: "claude"
     });
-    const badData = (await badRes.json()) as { response: { text: string } };
-    expect(badData.response.text).toContain("```hub-lessons");
-
-    const revRes = await req("/api/review-items?workspaceId=global&status=pending");
-    const revData = (await revRes.json()) as { items: Array<{ origin: string; title: string }> };
-    expect(revData.items).toHaveLength(2);
-    expect(revData.items.every((i) => i.origin === "after_turn")).toBe(true);
+    const listed = (await (await req("/api/review-items?workspaceId=global&status=pending")).json()) as {
+      items: Array<{ id: string; origin: string; payload: Record<string, unknown> }>;
+    };
+    expect(listed.items).toHaveLength(1);
+    expect(listed.items[0].origin).toBe("after_turn");
+    const dropRes = await req(`/api/review-items/${legacy.id}/drop`, { method: "POST", body: "{}" });
+    expect(dropRes.status).toBe(200);
   });
 
   it("creates per-run output dir, skips symlinks, indexes image/mockup/report, serves with safe CSP, and deletes", async () => {
