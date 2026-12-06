@@ -264,6 +264,80 @@ describe("ClaudeCodeAdapter", () => {
     expect(finalTurnText("step one\n\nstep two", "")).toBe("step one\n\nstep two");
     expect(finalTurnText("step one", "final")).toBe("final");
   });
+
+  it("enables --include-partial-messages, unwraps stream_event deltas, and deduplicates trailing assistant summary blocks", async () => {
+    const startEv = parseClaudeNdjsonLine(
+      JSON.stringify({
+        type: "stream_event",
+        session_id: "sess-stream",
+        event: {
+          type: "message_start",
+          message: { model: "claude-sonnet-4-6", usage: { input_tokens: 100 } }
+        }
+      })
+    );
+    expect(startEv).toHaveLength(1);
+    expect(startEv[0]).toMatchObject({ type: "start", model: "claude-sonnet-4-6", conversationId: "sess-stream" });
+
+    expect(
+      parseClaudeNdjsonLine(
+        JSON.stringify({
+          type: "stream_event",
+          event: { type: "content_block_delta", delta: { type: "input_json_delta", partial_json: '{"a":' } }
+        })
+      )
+    ).toEqual([]);
+
+    const { spawnFn, calls } = createFakeSpawn([
+      '{"type":"system","session_id":"sess-stream","model":"claude-sonnet-4-6"}\n',
+      '{"type":"stream_event","session_id":"sess-stream","event":{"type":"message_start","message":{"model":"claude-sonnet-4-6"}}}\n',
+      '{"type":"stream_event","session_id":"sess-stream","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Inspecting..."}}}\n',
+      '{"type":"stream_event","session_id":"sess-stream","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Let me check"}}}\n',
+      '{"type":"stream_event","session_id":"sess-stream","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" the file."}}}\n',
+      '{"type":"assistant","session_id":"sess-stream","message":{"content":[{"type":"thinking","thinking":"Inspecting..."},{"type":"text","text":"Let me check the file."},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"src/App.tsx"}}],"usage":{"input_tokens":1200}}}\n',
+      '{"type":"user","session_id":"sess-stream","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}\n',
+      '{"type":"stream_event","session_id":"sess-stream","event":{"type":"message_start","message":{"model":"claude-sonnet-4-6"}}}\n',
+      '{"type":"stream_event","session_id":"sess-stream","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Fixed!"}}}\n',
+      '{"type":"assistant","session_id":"sess-stream","message":{"content":[{"type":"text","text":"Fixed!"}],"usage":{"input_tokens":1500,"output_tokens":20}}}\n',
+      '{"type":"result","session_id":"sess-stream","result":"Fixed!","usage":{"input_tokens":1500,"output_tokens":20}}\n'
+    ]);
+
+    const adapter = new ClaudeCodeAdapter({
+      bin: "claude",
+      claudeConfigDir: PERSONAL_CLAUDE_DIR,
+      hostDefaultConfigDir: HOST_CLAUDE_DIR,
+      spawnFn,
+      checkBinary: async () => true
+    });
+
+    const events = [];
+    for await (const ev of adapter.stream({ prompt: "Check and fix" })) {
+      events.push(ev);
+    }
+
+    expect(calls[0].args).toContain("--include-partial-messages");
+
+    const thinkingTexts = events.filter((e) => e.type === "thinking").map((e) => e.text);
+    expect(thinkingTexts).toEqual(["Inspecting..."]);
+
+    const messageBlocks = events.filter((e) => e.type === "message");
+    expect(messageBlocks).toEqual([]);
+
+    const streamedText = events
+      .filter((e) => e.type === "delta" && e.text)
+      .map((e) => e.text)
+      .join("");
+    expect(streamedText).toBe("Let me check the file.\n\nFixed!");
+
+    const toolEvents = events.filter((e) => e.type === "tool");
+    expect(toolEvents).toHaveLength(2);
+    expect(toolEvents[0]).toMatchObject({ text: "Read", toolDetail: "src/App.tsx", toolStatus: "running" });
+    expect(toolEvents[1]).toMatchObject({ toolId: "t1", toolStatus: "done" });
+
+    // Trailing assistant message without tool_use still preserved contextUsage when its text was deduped
+    const usageUpdates = events.filter((e) => e.contextUsage?.usedTokens === 1500);
+    expect(usageUpdates.length).toBeGreaterThanOrEqual(1);
+  });
 });
 
 describe("agent guards", () => {

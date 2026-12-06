@@ -251,6 +251,8 @@ export interface MessageMetadata {
 
 export interface ThreadMessage {
   id: string;
+  /** Stable React list key preserved when a `local-*` optimistic ID reconciles to a DB UUID. */
+  clientKey?: string;
   threadId: string;
   role: "user" | "assistant" | "system";
   agent: string | null;
@@ -494,15 +496,36 @@ export interface StreamEvent {
   data: Record<string, unknown>;
 }
 
+export interface RunAccumulatedState {
+  partialText: string;
+  activity: AgentActivityItem[];
+  model?: string;
+  effort?: string;
+  contextUsage?: ContextWindowUsage;
+  worktreeBranch?: string;
+  gitDirty?: boolean;
+  pending?: boolean;
+  error?: string;
+  done?: boolean;
+  messageId?: string;
+  outputs?: RunOutputRecord[];
+  questions?: InteractiveQuestion[];
+}
+
 export interface RunSnapshot {
   id: string;
   threadId?: string | null;
   workspaceId: string;
   agent: string;
+  userMessageId?: string | null;
   status: "running" | "done" | "error" | "cancelled";
   startedAt: string;
   finishedAt?: string;
   lastSeq: number;
+}
+
+export interface RunSnapshotWithState extends RunSnapshot {
+  state: RunAccumulatedState;
 }
 
 export interface TwoStepChainPreset {

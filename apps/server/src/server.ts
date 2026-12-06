@@ -21,7 +21,6 @@ import {
   type AgentActivityItem,
   type AgentAdapter,
   type AgentResponse,
-  type AgentEvent,
   type AgentSummary,
   type ContextStore,
   type ContextWindowUsage,
@@ -97,7 +96,7 @@ import {
   type BtwPreset
 } from "./btw.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
-import { RunManager } from "./runs.js";
+import { RunManager, upsertRunActivity } from "./runs.js";
 import {
   RolePathError,
   assertRolePathsInsideRoot,
@@ -337,59 +336,6 @@ function computeHonestStatusLabel(opts: {
   if (opts.lastStatus === "error") return "Error";
   if (opts.lastStatus === "pending") return "Pending";
   return "Ready";
-}
-
-function upsertActivity(list: AgentActivityItem[], ev: AgentEvent, maxItems = 200): void {
-  if (ev.type === "thinking" && ev.text) {
-    const last = list[list.length - 1];
-    if (last && last.kind === "thinking") {
-      if (last.title.length < 1600) {
-        last.title = `${last.title}${ev.text}`.slice(0, 1600);
-      }
-      return;
-    }
-    list.push({ kind: "thinking", title: ev.text.slice(0, 1600) });
-    if (list.length > maxItems) list.splice(0, list.length - maxItems);
-    return;
-  }
-
-  if (ev.type === "tool") {
-    const title = ev.text ?? "";
-    const status = ev.toolStatus;
-    if (status === "done" || status === "error") {
-      let matchIdx = -1;
-      if (ev.toolId) {
-        matchIdx = list.findIndex((a) => a.kind === "tool" && a.id === ev.toolId);
-      } else if (title && title !== "tool_result") {
-        for (let i = list.length - 1; i >= 0; i -= 1) {
-          if (list[i]!.kind === "tool" && list[i]!.title === title && list[i]!.status === "running") {
-            matchIdx = i;
-            break;
-          }
-        }
-      }
-      if (matchIdx >= 0) {
-        list[matchIdx] = {
-          ...list[matchIdx]!,
-          status,
-          ...(ev.toolDurationMs !== undefined ? { durationMs: ev.toolDurationMs } : {}),
-          ...(ev.toolOutput ? { outputPreview: ev.toolOutput } : {})
-        };
-        return;
-      }
-    }
-    if (!title || title === "tool_result") return;
-    list.push({
-      ...(ev.toolId ? { id: ev.toolId } : {}),
-      kind: "tool",
-      title,
-      ...(ev.toolDetail ? { detail: ev.toolDetail } : {}),
-      status: status ?? "running",
-      ...(ev.toolDurationMs !== undefined ? { durationMs: ev.toolDurationMs } : {}),
-      ...(ev.toolOutput ? { outputPreview: ev.toolOutput } : {})
-    });
-    if (list.length > maxItems) list.splice(0, list.length - maxItems);
-  }
 }
 
 const MUTATING_TOOL_RE = /edit|write|replace|patch|create|delete|command|bash|run_/i;
@@ -749,6 +695,7 @@ export function createAppServer(deps: AppServerDeps) {
     model?: string;
     effort?: string;
   }): Promise<{
+    messageId: string | null;
     cleanedText: string;
     questions: InteractiveQuestion[];
     outputs: RunOutputRecord[];
@@ -778,12 +725,13 @@ export function createAppServer(deps: AppServerDeps) {
       ? (sanitizeContextUsage(opts.contextUsage, opts.agentId, opts.contextUsage.model ?? opts.model) ?? undefined)
       : undefined;
 
+    let savedMessageId: string | null = null;
     if (threadId && (cleanedText || opts.errorMsg)) {
       const errorContent =
         opts.errorMsg === "Aborted" && cleanedText.trim()
           ? `${cleanedText}\n\n_(Stopped)_`
           : `Error: ${opts.errorMsg}`;
-      db.addMessage({
+      const saved = db.addMessage({
         id: messageId ?? undefined,
         threadId,
         role: "assistant",
@@ -830,6 +778,7 @@ export function createAppServer(deps: AppServerDeps) {
               usage: opts.usageSignal
             }
       });
+      savedMessageId = saved.id;
     }
 
     if (opts.thread && !opts.adapterIsStub) {
@@ -908,7 +857,7 @@ export function createAppServer(deps: AppServerDeps) {
       });
     }
 
-    return { cleanedText, questions, outputs };
+    return { messageId: savedMessageId, cleanedText, questions, outputs };
   };
 
   async function storeRecordTurnSafe(
@@ -965,7 +914,12 @@ export function createAppServer(deps: AppServerDeps) {
       const snapshot = runs.get(runId);
       await stream.writeSSE({
         event: "run",
-        data: JSON.stringify({ runId, status: snapshot?.status ?? "unknown", lastSeq: snapshot?.lastSeq ?? 0 })
+        data: JSON.stringify({
+          runId,
+          status: snapshot?.status ?? "unknown",
+          lastSeq: snapshot?.lastSeq ?? 0,
+          ...(snapshot?.userMessageId ? { userMessageId: snapshot.userMessageId } : {})
+        })
       });
       if (!snapshot) {
         await stream.writeSSE({ event: "end", data: JSON.stringify({ runId, status: "unknown" }) });
@@ -1381,13 +1335,13 @@ export function createAppServer(deps: AppServerDeps) {
       const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
 
       const promptText = body.prompt;
-      if (target.activeThread) {
-        db.addMessage({
-          threadId: target.activeThread.id,
-          role: "user",
-          content: promptText
-        });
-      }
+      const userMessage = target.activeThread
+        ? db.addMessage({
+            threadId: target.activeThread.id,
+            role: "user",
+            content: promptText
+          })
+        : null;
 
       const streamRunId = randomUUID();
       const savedConversationId = !adapter.stub
@@ -1426,7 +1380,8 @@ export function createAppServer(deps: AppServerDeps) {
         {
           threadId: target.activeThread?.id ?? null,
           workspaceId: workspace.id,
-          agent: adapter.id
+          agent: adapter.id,
+          ...(userMessage ? { userMessageId: userMessage.id } : {})
         },
       async (emitRaw, signal) => {
         const emit = async (frame: { event: string; data: string }) => {
@@ -1555,7 +1510,7 @@ export function createAppServer(deps: AppServerDeps) {
               }
             }
             if (ev.type === "thinking" || ev.type === "tool") {
-              upsertActivity(activity, ev, 200);
+              upsertRunActivity(activity, ev, 200);
             }
             if (ev.type === "delta" || ev.type === "message") {
               progressText = appendProgressText(progressText, ev);
@@ -1732,6 +1687,7 @@ export function createAppServer(deps: AppServerDeps) {
         if (deferredDoneEvent) {
           const enrichedDone = {
             ...deferredDoneEvent,
+            ...(finalized.messageId ? { messageId: finalized.messageId } : {}),
             ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
             changedFiles: postTurnChangedFiles ?? deferredDoneEvent.changedFiles,
             worktreePath: target.worktreePath ?? deferredDoneEvent.worktreePath,
@@ -1773,7 +1729,7 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.get("/api/runs/:id", (c) => {
-    const run = runs.get(c.req.param("id"));
+    const run = runs.getWithState(c.req.param("id"));
     if (!run) {
       throw new HttpError(404, `Unknown or expired run: ${c.req.param("id")}`);
     }
@@ -1786,7 +1742,7 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.get("/api/threads/:id/run", (c) => {
-    return c.json({ run: runs.activeForThread(c.req.param("id")) ?? null });
+    return c.json({ run: runs.activeForThreadWithState(c.req.param("id")) ?? null });
   });
 
   app.post("/api/btw", async (c) => {
@@ -2932,7 +2888,8 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
     const messages = db.listMessages(id);
-    return c.json({ thread, messages });
+    const activeRun = runs.activeForThreadWithState(id) ?? null;
+    return c.json({ thread, messages, activeRun });
   });
 
   app.patch("/api/threads/:id", async (c) => {

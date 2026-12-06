@@ -17,7 +17,7 @@ import {
   VolumeX,
   X
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
   captureContext,
@@ -100,6 +100,8 @@ import type {
   RoleSourceView,
   RunOutputRecord,
   RunSnapshot,
+  RunSnapshotWithState,
+  StreamEvent,
   TelemetryPayload,
   ThreadMessage,
   ThreadMode,
@@ -123,6 +125,7 @@ import {
 } from "./utils/capacity.ts";
 import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
 import { deriveMascotMood } from "./utils/mascot.ts";
+import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import {
   mergeActiveRunLists,
@@ -183,6 +186,7 @@ function deriveThreadTitle(prompt: string): string {
 }
 
 export function App() {
+  const initialSavedThreadId = useMemo(getSavedLastThreadId, []);
   const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
   const [booting, setBooting] = useState(true);
   const [identity, setIdentity] = useState<AuthIdentity | null>(null);
@@ -193,8 +197,10 @@ export function App() {
   const [threads, setThreads] = useState<ThreadRecord[]>([]);
 
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>("global");
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"hub" | "thread">("hub");
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => initialSavedThreadId);
+  const [viewMode, setViewMode] = useState<"hub" | "thread">(() =>
+    initialSavedThreadId ? "thread" : "hub"
+  );
   const [messagesByThread, setMessagesByThread] = useState<Record<string, ThreadMessage[]>>({});
   const [runsByThread, setRunsByThread] = useState<Record<string, ActiveThreadRun>>({});
   const [draftsByThread, setDraftsByThread] = useState<Record<string, string>>({});
@@ -202,7 +208,7 @@ export function App() {
   const [compactingByThread, setCompactingByThread] = useState<Record<string, boolean>>({});
   const [chainsByThread, setChainsByThread] = useState<Record<string, ActiveChainState | null>>({});
 
-  const [selectedAgent, setSelectedAgent] = useState<string>("claude");
+  const [selectedAgentByThread, setSelectedAgentByThread] = useState<Record<string, string>>({});
   const [selectedPersona, setSelectedPersona] = useState<string>("grok-pm");
   const [personas, setPersonas] = useState<GrokPersonaInfo[]>([]);
   const [pendingGrokRequests, setPendingGrokRequests] = useState<GrokRequestRecord[]>([]);
@@ -269,10 +275,17 @@ export function App() {
   const runsByThreadRef = useRef<Record<string, ActiveThreadRun>>(runsByThread);
   const threadsRef = useRef<ThreadRecord[]>(threads);
   threadsRef.current = threads;
+  const selectedAgentByThreadRef = useRef<Record<string, string>>(selectedAgentByThread);
+  selectedAgentByThreadRef.current = selectedAgentByThread;
+  const gitFilesRef = useRef(gitStatus?.files);
+  gitFilesRef.current = gitStatus?.files;
   const wsLoadSeqRef = useRef(0);
+  const lastLoadedWsRef = useRef<{ wsId: string; at: number } | null>(null);
   const threadLoadSeqRef = useRef<Record<string, number>>({});
   const lastGitRefreshRef = useRef<Record<string, number>>({});
   const isNearBottomRef = useRef<boolean>(true);
+  const scrollStateByThreadRef = useRef<Record<string, { scrollTop: number; nearBottom: boolean }>>({});
+  const prevLayoutThreadKeyRef = useRef<string | null>(null);
   const autoPopOnStopByThreadRef = useRef<Record<string, boolean>>({});
   const skipNextAutoQueueByThreadRef = useRef<Record<string, boolean>>({});
   const mainScrollRef = useRef<HTMLElement | null>(null);
@@ -337,26 +350,60 @@ export function App() {
     setRunsByThread(runsByThreadRef.current);
   }, []);
 
-  const updateThreadRunId = useCallback(
-    (threadId: string, assistantId: string, runId: string) => {
+  const updateThreadRunInfo = useCallback(
+    (
+      threadId: string,
+      streamingMessageId: string,
+      patch: Partial<Pick<ActiveThreadRun, "runId" | "userMessageId" | "streamingMessageId">>
+    ) => {
       const cur = runsByThreadRef.current[threadId];
-      if (!cur || cur.streamingMessageId !== assistantId) return;
+      if (!cur || cur.streamingMessageId !== streamingMessageId) return;
       runsByThreadRef.current = {
         ...runsByThreadRef.current,
-        [threadId]: { ...cur, runId }
+        [threadId]: { ...cur, ...patch }
       };
       setRunsByThread(runsByThreadRef.current);
     },
     []
   );
 
-  const clearThreadRun = useCallback((threadId: string, assistantId: string) => {
+  const clearThreadRun = useCallback((threadId: string, streamingMessageId: string) => {
     const cur = runsByThreadRef.current[threadId];
-    if (!cur || cur.streamingMessageId !== assistantId) return;
+    if (!cur || cur.streamingMessageId !== streamingMessageId) return;
     const next = { ...runsByThreadRef.current };
     delete next[threadId];
     runsByThreadRef.current = next;
     setRunsByThread(next);
+  }, []);
+
+  const setSelectedAgentForThread = useCallback(
+    (threadId: string | null | undefined, agent: string) => {
+      const key = threadId ?? "__hub__";
+      setSelectedAgentByThread((prev) => {
+        if (prev[key] === agent) return prev;
+        const next = { ...prev, [key]: agent };
+        selectedAgentByThreadRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
+
+  const getAgentForThread = useCallback(
+    (thread: ThreadRecord) =>
+      selectedAgentByThreadRef.current[thread.id] ?? thread.activeAgent ?? "claude",
+    []
+  );
+
+  const saveCurrentScrollState = useCallback(() => {
+    const el = mainScrollRef.current;
+    const tid = activeThreadIdRef.current;
+    if (el && tid && viewModeRef.current === "thread") {
+      scrollStateByThreadRef.current[tid] = {
+        scrollTop: el.scrollTop,
+        nearBottom: isNearBottomRef.current
+      };
+    }
   }, []);
 
   const setPromptForKey = useCallback((key: string, nextVal: string | ((cur: string) => string)) => {
@@ -482,8 +529,49 @@ export function App() {
     [threads, activeThreadId]
   );
 
+  const selectedAgent = useMemo(() => {
+    if (activeThreadId && selectedAgentByThread[activeThreadId]) {
+      return selectedAgentByThread[activeThreadId]!;
+    }
+    if (activeThread?.activeAgent) return activeThread.activeAgent;
+    return selectedAgentByThread["__hub__"] ?? "claude";
+  }, [activeThread, activeThreadId, selectedAgentByThread]);
+
   const loadWorkspaceDetails = useCallback(
-    async (wsId: string, threadId?: string | null, wsKindHint?: "brain" | "repo") => {
+    async (
+      wsId: string,
+      threadId?: string | null,
+      wsKindHint?: "brain" | "repo",
+      opts?: { onlyIfStale?: boolean }
+    ) => {
+      const recentSameWs =
+        opts?.onlyIfStale &&
+        lastLoadedWsRef.current?.wsId === wsId &&
+        Date.now() - lastLoadedWsRef.current.at < 15_000;
+      if (recentSameWs) {
+        if (wsKindHint === "repo" || contextData?.workspace.kind === "repo") {
+          const seq = wsLoadSeqRef.current;
+          try {
+            const git = await fetchGitStatus({
+              workspaceId: wsId,
+              threadId: threadId ?? undefined
+            });
+            if (
+              wsLoadSeqRef.current === seq &&
+              activeWorkspaceIdRef.current === wsId &&
+              (threadId ?? null) === activeThreadIdRef.current
+            ) {
+              setGitStatus(git);
+            }
+          } catch {
+            if (wsLoadSeqRef.current === seq && activeWorkspaceIdRef.current === wsId) {
+              setGitStatus(null);
+            }
+          }
+        }
+        return;
+      }
+
       const seq = ++wsLoadSeqRef.current;
       const [ctx, tel, personaList, pendingReqs, syncSt, decList, lessonList, revList, outList] =
         await Promise.all([
@@ -503,6 +591,7 @@ export function App() {
       if (wsLoadSeqRef.current !== seq || activeWorkspaceIdRef.current !== wsId) {
         return;
       }
+      lastLoadedWsRef.current = { wsId, at: Date.now() };
       setContextData(ctx);
       setTelemetry(tel);
       setPersonas(personaList);
@@ -538,7 +627,11 @@ export function App() {
         setGitStatus(null);
       }
     },
-    []
+    [contextData?.workspace.kind]
+  );
+
+  const attachToRunRef = useRef<(threadId: string, run: RunSnapshotWithState) => Promise<void>>(
+    async () => undefined
   );
 
   const loadThreadMessages = useCallback(
@@ -553,12 +646,15 @@ export function App() {
         mergeFetchedMessagesWithLive(data.messages, prev, runsByThreadRef.current[threadId])
       );
       setThreads((prev) => prev.map((t) => (t.id === data.thread.id ? data.thread : t)));
-      if (opts?.syncSelectedAgent && threadId === activeThreadIdRef.current) {
-        setSelectedAgent(data.thread.activeAgent || "claude");
+      if (opts?.syncSelectedAgent) {
+        setSelectedAgentForThread(threadId, data.thread.activeAgent || "claude");
+      }
+      if (data.activeRun && !runsByThreadRef.current[threadId]) {
+        void attachToRunRef.current(threadId, data.activeRun);
       }
       return data.thread;
     },
-    [updateThreadMessages]
+    [setSelectedAgentForThread, updateThreadMessages]
   );
 
   const refreshAll = useCallback(
@@ -569,6 +665,89 @@ export function App() {
         setAlwaysEdit(policy.alwaysEdit);
         setAuthBlocked(false);
 
+        if (opts?.initialBoot) {
+          const savedId = getSavedLastThreadId();
+          const workspacesPromise = fetchWorkspaces(true);
+          const threadsPromise = fetchThreads();
+
+          // Prioritize the saved thread directly so UI renders cleanly in one frame
+          // without waiting on a potentially slow repo git-status sweep.
+          const fastThreadData = savedId ? await fetchThread(savedId).catch(() => null) : null;
+          if (fastThreadData) {
+            const t = fastThreadData.thread;
+            activeWorkspaceIdRef.current = t.workspaceId;
+            activeThreadIdRef.current = t.id;
+            viewModeRef.current = "thread";
+            setActiveWorkspaceId(t.workspaceId);
+            setActiveThreadId(t.id);
+            setSelectedAgentForThread(t.id, t.activeAgent || "claude");
+            setViewMode("thread");
+            saveLastThreadId(t.id);
+            updateThreadMessages(t.id, (prev) =>
+              mergeFetchedMessagesWithLive(
+                fastThreadData.messages,
+                prev,
+                runsByThreadRef.current[t.id]
+              )
+            );
+            setThreads((prev) =>
+              prev.some((p) => p.id === t.id) ? prev.map((p) => (p.id === t.id ? t : p)) : [t, ...prev]
+            );
+            if (fastThreadData.activeRun && !runsByThreadRef.current[t.id]) {
+              void attachToRunRef.current(t.id, fastThreadData.activeRun);
+            }
+            setError(null);
+            setBooting(false);
+
+            void loadWorkspaceDetails(t.workspaceId, t.id).catch(() => undefined);
+            const [{ workspaces: wsList, discovered: discList }, threadList] = await Promise.all([
+              workspacesPromise,
+              threadsPromise
+            ]);
+            setWorkspaces(wsList);
+            setDiscovered(discList);
+            setThreads(threadList);
+            return;
+          }
+
+          const [{ workspaces: wsList, discovered: discList }, threadList] = await Promise.all([
+            workspacesPromise,
+            threadsPromise
+          ]);
+          setWorkspaces(wsList);
+          setDiscovered(discList);
+          setThreads(threadList);
+
+          const fallbackThread =
+            (savedId ? threadList.find((t) => t.id === savedId) : null) ??
+            threadList[0] ??
+            null;
+          if (fallbackThread) {
+            activeWorkspaceIdRef.current = fallbackThread.workspaceId;
+            activeThreadIdRef.current = fallbackThread.id;
+            viewModeRef.current = "thread";
+            setActiveWorkspaceId(fallbackThread.workspaceId);
+            setActiveThreadId(fallbackThread.id);
+            setSelectedAgentForThread(fallbackThread.id, fallbackThread.activeAgent || "claude");
+            setViewMode("thread");
+            saveLastThreadId(fallbackThread.id);
+            await Promise.all([
+              loadThreadMessages(fallbackThread.id, { syncSelectedAgent: true }),
+              loadWorkspaceDetails(fallbackThread.workspaceId, fallbackThread.id)
+            ]);
+          } else {
+            activeWorkspaceIdRef.current = "global";
+            activeThreadIdRef.current = null;
+            viewModeRef.current = "hub";
+            setActiveWorkspaceId("global");
+            setActiveThreadId(null);
+            setViewMode("hub");
+            await loadWorkspaceDetails("global", null, "brain");
+          }
+          setError(null);
+          return;
+        }
+
         const [{ workspaces: wsList, discovered: discList }, threadList] = await Promise.all([
           fetchWorkspaces(true),
           fetchThreads()
@@ -577,41 +756,11 @@ export function App() {
         setDiscovered(discList);
         setThreads(threadList);
 
-        let targetThread: ThreadRecord | null = null;
-        if (opts?.initialBoot) {
-          const savedId = getSavedLastThreadId();
-          targetThread =
-            (savedId ? threadList.find((t) => t.id === savedId) : null) ??
-            threadList[0] ??
-            null;
-
-          if (targetThread) {
-            activeWorkspaceIdRef.current = targetThread.workspaceId;
-            activeThreadIdRef.current = targetThread.id;
-            setActiveWorkspaceId(targetThread.workspaceId);
-            setActiveThreadId(targetThread.id);
-            setSelectedAgent(targetThread.activeAgent || "claude");
-            setViewMode("thread");
-            saveLastThreadId(targetThread.id);
-            await Promise.all([
-              loadThreadMessages(targetThread.id, { syncSelectedAgent: true }),
-              loadWorkspaceDetails(targetThread.workspaceId, targetThread.id)
-            ]);
-          } else {
-            activeWorkspaceIdRef.current = "global";
-            activeThreadIdRef.current = null;
-            setActiveWorkspaceId("global");
-            setActiveThreadId(null);
-            setViewMode("hub");
-            await loadWorkspaceDetails("global", null, "brain");
-          }
-        } else {
-          const curWsId = activeWorkspaceIdRef.current;
-          const curThreadId = activeThreadIdRef.current;
-          await loadWorkspaceDetails(curWsId, curThreadId);
-          if (curThreadId) {
-            await loadThreadMessages(curThreadId);
-          }
+        const curWsId = activeWorkspaceIdRef.current;
+        const curThreadId = activeThreadIdRef.current;
+        await loadWorkspaceDetails(curWsId, curThreadId);
+        if (curThreadId) {
+          await loadThreadMessages(curThreadId);
         }
         setError(null);
       } catch (err) {
@@ -627,7 +776,7 @@ export function App() {
         }
       }
     },
-    [loadThreadMessages, loadWorkspaceDetails, setError]
+    [loadThreadMessages, loadWorkspaceDetails, setError, setSelectedAgentForThread, updateThreadMessages]
   );
 
   const initialBootedRef = useRef(false);
@@ -646,6 +795,16 @@ export function App() {
         const current = await fetchActiveRuns();
         if (cancelled) return;
         const prev = prevActiveRunsRef.current;
+        const endedCurrent = prev.find(
+          (p) =>
+            !current.some((c) => c.id === p.id) &&
+            p.threadId === activeThreadIdRef.current &&
+            p.threadId &&
+            !runsByThreadRef.current[p.threadId]
+        );
+        if (endedCurrent?.threadId) {
+          void loadThreadMessages(endedCurrent.threadId).catch(() => undefined);
+        }
         const endedBg = prev.find(
           (p) =>
             !current.some((c) => c.id === p.id) &&
@@ -691,32 +850,71 @@ export function App() {
     [messages, streamingMessageId]
   );
   const streamingContentLen = streamingMsgSnapshot?.content.length ?? 0;
-  const streamingActivityLen = Array.isArray(streamingMsgSnapshot?.metadata?.activity)
-    ? streamingMsgSnapshot.metadata.activity.length
+  const streamingActivity = Array.isArray(streamingMsgSnapshot?.metadata?.activity)
+    ? streamingMsgSnapshot.metadata.activity
+    : [];
+  const streamingActivityLen = streamingActivity.length;
+  const streamingTailItem = streamingActivity[streamingActivity.length - 1];
+  const streamingThinkingLen = streamingTailItem
+    ? (streamingTailItem.title?.length ?? 0) + (streamingTailItem.outputPreview?.length ?? 0)
     : 0;
+  const activeViewKey = !booting && viewMode === "thread" ? activeThreadId : null;
+
+  useLayoutEffect(() => {
+    const el = mainScrollRef.current;
+    if (!activeViewKey || !el) {
+      if (!activeViewKey) prevLayoutThreadKeyRef.current = null;
+      return;
+    }
+    if (prevLayoutThreadKeyRef.current === activeViewKey) return;
+    if (messages.length === 0) return;
+
+    prevLayoutThreadKeyRef.current = activeViewKey;
+    const saved = scrollStateByThreadRef.current[activeViewKey];
+    if (saved && !saved.nearBottom) {
+      el.scrollTop = saved.scrollTop;
+      isNearBottomRef.current = false;
+      setIsNearBottom(false);
+    } else {
+      el.scrollTop = el.scrollHeight;
+      isNearBottomRef.current = true;
+      setIsNearBottom(true);
+    }
+  }, [activeViewKey, messages.length]);
 
   useEffect(() => {
-    if (!isNearBottomRef.current) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, streamingMessageId]);
-
-  useEffect(() => {
-    if (!streamingMessageId || !isNearBottomRef.current) return;
-    const raf = window.requestAnimationFrame(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [streamingMessageId, streamingContentLen, streamingActivityLen]);
+    const el = mainScrollRef.current;
+    if (
+      !activeViewKey ||
+      !el ||
+      prevLayoutThreadKeyRef.current !== activeViewKey ||
+      !isNearBottomRef.current
+    ) {
+      return;
+    }
+    el.scrollTop = el.scrollHeight;
+  }, [
+    activeViewKey,
+    messages.length,
+    streamingMessageId,
+    streamingContentLen,
+    streamingActivityLen,
+    streamingThinkingLen
+  ]);
 
   const handleSelectThread = useCallback(
     async (thread: ThreadRecord) => {
+      saveCurrentScrollState();
       const prevWs = activeWorkspaceIdRef.current;
       activeWorkspaceIdRef.current = thread.workspaceId;
       activeThreadIdRef.current = thread.id;
       viewModeRef.current = "thread";
       setActiveWorkspaceId(thread.workspaceId);
       setActiveThreadId(thread.id);
-      setSelectedAgent(thread.activeAgent || "claude");
+      setSelectedAgentForThread(
+        thread.id,
+        selectedAgentByThreadRef.current[thread.id] ?? thread.activeAgent ?? "claude"
+      );
       setViewMode("thread");
       setMobileNavOpen(false);
       saveLastThreadId(thread.id);
@@ -725,12 +923,20 @@ export function App() {
       }
       try {
         const latest = await loadThreadMessages(thread.id, { syncSelectedAgent: true });
-        await loadWorkspaceDetails(latest.workspaceId, latest.id);
+        void loadWorkspaceDetails(latest.workspaceId, latest.id, undefined, {
+          onlyIfStale: prevWs === latest.workspaceId
+        }).catch(() => undefined);
       } catch (err) {
         setThreadError(thread.id, err instanceof Error ? err.message : "Failed to load thread");
       }
     },
-    [loadThreadMessages, loadWorkspaceDetails, setThreadError]
+    [
+      loadThreadMessages,
+      loadWorkspaceDetails,
+      saveCurrentScrollState,
+      setSelectedAgentForThread,
+      setThreadError
+    ]
   );
 
   const handleNewThread = useCallback(
@@ -743,6 +949,7 @@ export function App() {
           activeAgent: ws?.defaultAgent || "claude",
           mode: "ask"
         });
+        saveCurrentScrollState();
         setThreads((prev) => [created, ...prev]);
         activeWorkspaceIdRef.current = workspaceId;
         activeThreadIdRef.current = created.id;
@@ -750,17 +957,26 @@ export function App() {
         updateThreadMessages(created.id, () => []);
         setActiveWorkspaceId(workspaceId);
         setActiveThreadId(created.id);
-        setSelectedAgent(created.activeAgent);
+        setSelectedAgentForThread(created.id, created.activeAgent);
         setViewMode("thread");
         setMobileNavOpen(false);
         saveLastThreadId(created.id);
-        await loadWorkspaceDetails(workspaceId, created.id, ws?.kind);
+        void loadWorkspaceDetails(workspaceId, created.id, ws?.kind, {
+          onlyIfStale: true
+        }).catch(() => undefined);
         composerRef.current?.focus();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to create thread");
       }
     },
-    [workspaces, loadWorkspaceDetails, setError, updateThreadMessages]
+    [
+      workspaces,
+      loadWorkspaceDetails,
+      saveCurrentScrollState,
+      setError,
+      setSelectedAgentForThread,
+      updateThreadMessages
+    ]
   );
 
   const handleOpenWorkspace = useCallback(
@@ -840,18 +1056,22 @@ export function App() {
 
   const handleSelectAgent = useCallback(
     async (agentId: string, personaId?: string) => {
-      setSelectedAgent(agentId);
+      const targetThreadId = activeThreadIdRef.current;
+      setSelectedAgentForThread(targetThreadId, agentId);
       if (personaId) setSelectedPersona(personaId);
-      if (activeThread && activeThread.activeAgent !== agentId) {
+      if (targetThreadId) {
+        setThreads((prev) =>
+          prev.map((t) => (t.id === targetThreadId ? { ...t, activeAgent: agentId } : t))
+        );
         try {
-          const updated = await updateThread(activeThread.id, { activeAgent: agentId });
+          const updated = await updateThread(targetThreadId, { activeAgent: agentId });
           setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
         } catch {
           // Non-fatal UI sync
         }
       }
     },
-    [activeThread]
+    [setSelectedAgentForThread]
   );
 
   // Dictated text is appended to whatever is already in the composer; never auto-sent.
@@ -875,17 +1095,18 @@ export function App() {
   // Auto-detect @grok-<persona> in prompt input for smooth persona switching
   function handlePromptChange(value: string) {
     setPrompt(value);
+    const tid = activeThreadIdRef.current;
     const mention = value.match(/@(grok-[a-z0-9_-]+)/i);
     if (mention) {
       const candidate = mention[1].toLowerCase();
       if (personas.some((p) => p.id.toLowerCase() === candidate)) {
-        setSelectedAgent("grok");
+        setSelectedAgentForThread(tid, "grok");
         setSelectedPersona(candidate);
       }
     } else if (/@claude\b/i.test(value)) {
-      setSelectedAgent("claude");
+      setSelectedAgentForThread(tid, "claude");
     } else if (/@antigravity\b/i.test(value)) {
-      setSelectedAgent("antigravity");
+      setSelectedAgentForThread(tid, "antigravity");
     }
   }
 
@@ -944,6 +1165,165 @@ export function App() {
     []
   );
 
+  const consumeRunEvents = useCallback(
+    async (opts: {
+      events: AsyncIterable<StreamEvent>;
+      threadId: string;
+      workspaceId: string;
+      initialMsg: ThreadMessage;
+      userMessageLocalId?: string;
+    }): Promise<{ finalText: string; error?: string }> => {
+      let currentMsg = opts.initialMsg;
+      let activeAssistantId = opts.initialMsg.id;
+      let activeUserId = opts.userMessageLocalId;
+      let finalText = currentMsg.content;
+      let streamErr: string | undefined;
+
+      let flushScheduled = false;
+      let rafHandle: number | null = null;
+      let timeoutHandle: number | null = null;
+      let pendingUpdates: Array<{
+        worktreeBranch?: string;
+        liveContextUsage?: ThreadRecord["contextUsage"];
+      }> = [];
+      let pendingDirty = false;
+
+      const flushNow = () => {
+        if (rafHandle !== null) {
+          window.cancelAnimationFrame(rafHandle);
+          rafHandle = null;
+        }
+        if (timeoutHandle !== null) {
+          window.clearTimeout(timeoutHandle);
+          timeoutHandle = null;
+        }
+        flushScheduled = false;
+
+        const nextMsg = currentMsg;
+        const assistantIdToMatch = activeAssistantId;
+        updateThreadMessages(opts.threadId, (prev) =>
+          prev.some((m) => m.id === assistantIdToMatch)
+            ? prev.map((m) => (m.id === assistantIdToMatch ? nextMsg : m))
+            : [...prev, nextMsg]
+        );
+        if (activeAssistantId !== nextMsg.id) {
+          activeAssistantId = nextMsg.id;
+        }
+        if (pendingUpdates.length > 0) {
+          for (const upd of pendingUpdates) {
+            applyThreadLiveUpdates(opts.threadId, upd);
+          }
+          pendingUpdates = [];
+        }
+        if (pendingDirty) {
+          pendingDirty = false;
+          refreshGitStatusDebounced(opts.workspaceId, opts.threadId);
+        }
+      };
+
+      const scheduleFlush = () => {
+        if (flushScheduled) return;
+        flushScheduled = true;
+        if (
+          typeof window !== "undefined" &&
+          typeof window.requestAnimationFrame === "function" &&
+          (typeof document === "undefined" || document.visibilityState !== "hidden")
+        ) {
+          rafHandle = window.requestAnimationFrame(flushNow);
+        } else {
+          timeoutHandle = window.setTimeout(flushNow, 16);
+        }
+      };
+
+      try {
+        for await (const ev of opts.events) {
+          if (ev.type === "ping") continue;
+          if (ev.type === "run") {
+            const nextRunId = typeof ev.data.runId === "string" ? ev.data.runId : undefined;
+            const serverUserMsgId =
+              typeof ev.data.userMessageId === "string" ? ev.data.userMessageId : undefined;
+            if (nextRunId || serverUserMsgId) {
+              updateThreadRunInfo(opts.threadId, activeAssistantId, {
+                ...(nextRunId ? { runId: nextRunId } : {}),
+                ...(serverUserMsgId ? { userMessageId: serverUserMsgId } : {})
+              });
+            }
+            if (serverUserMsgId && activeUserId && activeUserId !== serverUserMsgId) {
+              const targetUserLocalId = activeUserId;
+              activeUserId = serverUserMsgId;
+              updateThreadMessages(opts.threadId, (prev) =>
+                prev.map((m) =>
+                  m.id === targetUserLocalId
+                    ? { ...m, id: serverUserMsgId, clientKey: m.clientKey ?? targetUserLocalId }
+                    : m
+                )
+              );
+            }
+            continue;
+          }
+          if (ev.type === "reconnecting") {
+            if (opts.threadId === activeThreadIdRef.current) {
+              showToast("Connection dropped — the agent keeps running, reconnecting…");
+            }
+            continue;
+          }
+          if (ev.type === "end") {
+            if (ev.data.status === "expired") {
+              streamErr = "Lost track of this run; reloading the thread from the server.";
+            }
+            continue;
+          }
+
+          const prevId = currentMsg.id;
+          const res = applyStreamEventToMessage(currentMsg, ev);
+          currentMsg = res.msg;
+          if (currentMsg.content) finalText = currentMsg.content;
+
+          if (prevId !== currentMsg.id) {
+            migrateQuestionDraft(prevId, currentMsg.id);
+            updateThreadRunInfo(opts.threadId, activeAssistantId, {
+              streamingMessageId: currentMsg.id
+            });
+          }
+
+          if (res.worktreeBranch || res.liveContextUsage) {
+            pendingUpdates.push({
+              ...(res.worktreeBranch ? { worktreeBranch: res.worktreeBranch } : {}),
+              ...(res.liveContextUsage ? { liveContextUsage: res.liveContextUsage } : {})
+            });
+          }
+          if (res.gitDirty) {
+            pendingDirty = true;
+          }
+          if (res.error) {
+            streamErr = res.error;
+            setThreadError(opts.threadId, res.error);
+          }
+
+          if ((ev.type === "delta" || ev.type === "thinking") && prevId === currentMsg.id) {
+            scheduleFlush();
+          } else {
+            flushNow();
+          }
+        }
+      } finally {
+        flushNow();
+        clearThreadRun(opts.threadId, activeAssistantId);
+      }
+
+      return { finalText, error: streamErr };
+    },
+    [
+      applyThreadLiveUpdates,
+      clearThreadRun,
+      refreshGitStatusDebounced,
+      setThreadError,
+      showToast,
+      updateThreadMessages,
+      updateThreadRunInfo
+    ]
+  );
+
   const runStreamingTurn = useCallback(
     async (opts: {
       promptText: string;
@@ -960,8 +1340,10 @@ export function App() {
       }
       setThreadError(opts.threadId, null);
 
+      const userId = `local-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const userMsg: ThreadMessage = {
-        id: `local-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: userId,
+        clientKey: userId,
         threadId: opts.threadId,
         role: "user",
         agent: "luka",
@@ -972,6 +1354,7 @@ export function App() {
       const assistantId = `local-a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const placeholder: ThreadMessage = {
         id: assistantId,
+        clientKey: assistantId,
         threadId: opts.threadId,
         role: "assistant",
         agent: opts.agent,
@@ -997,53 +1380,29 @@ export function App() {
       });
       updateThreadMessages(opts.threadId, (prev) => [...prev, userMsg, placeholder]);
 
-      let currentMsg: ThreadMessage = placeholder;
       let finalText = "";
       let streamErr: string | undefined;
 
       try {
-        for await (const ev of streamChat(
-          {
-            agent: opts.agent,
-            persona: opts.persona,
-            prompt: opts.promptText,
-            threadId: opts.threadId,
-            workspaceId: opts.workspaceId,
-            mode: opts.mode
-          },
-          ac.signal
-        )) {
-          if (ev.type === "run") {
-            if (typeof ev.data.runId === "string") {
-              updateThreadRunId(opts.threadId, assistantId, ev.data.runId);
-            }
-          } else if (ev.type === "reconnecting") {
-            if (opts.threadId === activeThreadIdRef.current) {
-              showToast("Connection dropped — the agent keeps running, reconnecting…");
-            }
-          } else if (ev.type === "end") {
-            if (ev.data.status === "expired") {
-              streamErr = "Lost track of this run; reloading the thread from the server.";
-            }
-          } else {
-            const res = applyStreamEventToMessage(currentMsg, ev);
-            currentMsg = res.msg;
-            const nextMsg = currentMsg;
-            if (nextMsg.content) finalText = nextMsg.content;
-
-            updateThreadMessages(opts.threadId, (prev) =>
-              prev.map((m) => (m.id === assistantId ? nextMsg : m))
-            );
-            applyThreadLiveUpdates(opts.threadId, res);
-            if (res.gitDirty) {
-              refreshGitStatusDebounced(opts.workspaceId, opts.threadId);
-            }
-            if (res.error) {
-              streamErr = res.error;
-              setThreadError(opts.threadId, res.error);
-            }
-          }
-        }
+        const result = await consumeRunEvents({
+          events: streamChat(
+            {
+              agent: opts.agent,
+              persona: opts.persona,
+              prompt: opts.promptText,
+              threadId: opts.threadId,
+              workspaceId: opts.workspaceId,
+              mode: opts.mode
+            },
+            ac.signal
+          ),
+          threadId: opts.threadId,
+          workspaceId: opts.workspaceId,
+          initialMsg: placeholder,
+          userMessageLocalId: userId
+        });
+        finalText = result.finalText;
+        streamErr = result.error;
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
@@ -1054,8 +1413,6 @@ export function App() {
             showToast(`${label}: ${streamErr}`);
           }
         }
-      } finally {
-        clearThreadRun(opts.threadId, assistantId);
       }
 
       const viewingThisThread =
@@ -1081,6 +1438,7 @@ export function App() {
         loadThreadMessages(opts.threadId)
       ];
       if (opts.workspaceId === activeWorkspaceIdRef.current) {
+        lastLoadedWsRef.current = null;
         syncWork.push(
           loadWorkspaceDetails(opts.workspaceId, activeThreadIdRef.current).catch(() => undefined)
         );
@@ -1089,16 +1447,13 @@ export function App() {
       return { text: finalText, error: streamErr };
     },
     [
-      applyThreadLiveUpdates,
-      clearThreadRun,
+      consumeRunEvents,
       loadThreadMessages,
       loadWorkspaceDetails,
-      refreshGitStatusDebounced,
       setThreadError,
       setThreadRun,
       showToast,
-      updateThreadMessages,
-      updateThreadRunId
+      updateThreadMessages
     ]
   );
 
@@ -1111,102 +1466,141 @@ export function App() {
     };
   }, []);
 
-  // Re-attach to a server-side active run when opening a thread that has no live
-  // stream in this tab (e.g. after page reload or run started externally). Leaving the
-  // attached stream alive across thread switches avoids ERR_ABORTED and keeps cache hot.
-  useEffect(() => {
-    if (!activeThreadId || runsByThreadRef.current[activeThreadId]) return;
-    const threadId = activeThreadId;
-    let cancelled = false;
+  const attachToRunSnapshot = useCallback(
+    async (threadId: string, run: RunSnapshotWithState) => {
+      if (runsByThreadRef.current[threadId]) return;
 
-    void (async () => {
-      const run = await fetchActiveRun(threadId).catch(() => null);
-      if (!run || cancelled || runsByThreadRef.current[threadId]) return;
+      const curMsgs = messagesByThreadRef.current[threadId] ?? [];
+      if (run.state?.messageId && curMsgs.some((m) => m.id === run.state.messageId)) {
+        return;
+      }
+      if (run.userMessageId) {
+        const uIdx = curMsgs.findIndex((m) => m.id === run.userMessageId);
+        if (uIdx >= 0 && curMsgs.slice(uIdx + 1).some((m) => m.role === "assistant")) {
+          return;
+        }
+      }
+
       const ac = new AbortController();
-      const assistantId = `local-run-${run.id}`;
+      const assistantKey = `local-run-${run.id}`;
+      const hydratedId = run.state?.messageId ?? assistantKey;
+      const initialMsg: ThreadMessage = {
+        id: hydratedId,
+        clientKey: assistantKey,
+        threadId,
+        role: "assistant",
+        agent: run.agent,
+        content: run.state?.partialText ?? "",
+        metadata: {
+          ...(run.state?.model ? { model: run.state.model } : {}),
+          ...(run.state?.effort ? { effort: run.state.effort } : {}),
+          ...(run.state?.contextUsage ? { contextUsage: run.state.contextUsage } : {}),
+          ...(run.state?.worktreeBranch ? { worktreeBranch: run.state.worktreeBranch } : {}),
+          ...(run.state?.activity && run.state.activity.length > 0
+            ? { activity: run.state.activity }
+            : {}),
+          ...(run.state?.pending ? { pending: true } : {}),
+          ...(run.state?.error ? { error: run.state.error } : {}),
+          ...(run.state?.outputs ? { outputs: run.state.outputs } : {}),
+          ...(run.state?.questions ? { questions: run.state.questions } : {})
+        },
+        createdAt: run.startedAt
+      };
+
       setThreadRun(threadId, {
         threadId,
         workspaceId: run.workspaceId,
         agent: run.agent,
         runId: run.id,
-        streamingMessageId: assistantId,
+        userMessageId: run.userMessageId ?? null,
+        streamingMessageId: hydratedId,
         abortController: ac,
         startedAt: run.startedAt
       });
-      const initialMsg: ThreadMessage = {
-        id: assistantId,
-        threadId,
-        role: "assistant",
-        agent: run.agent,
-        content: "",
-        metadata: null,
-        createdAt: run.startedAt
-      };
-      let currentMsg: ThreadMessage = initialMsg;
+
+      if (run.state?.contextUsage || run.state?.worktreeBranch) {
+        const ctx = run.state.contextUsage;
+        applyThreadLiveUpdates(threadId, {
+          ...(run.state.worktreeBranch ? { worktreeBranch: run.state.worktreeBranch } : {}),
+          ...(ctx
+            ? {
+                liveContextUsage: {
+                  usedTokens: ctx.usedTokens,
+                  contextWindow: ctx.contextWindow ?? null,
+                  outputTokens: ctx.outputTokens ?? null,
+                  cacheReadTokens: ctx.cacheReadTokens ?? null,
+                  cacheCreationTokens: ctx.cacheCreationTokens ?? null,
+                  model: ctx.model ?? run.state.model ?? null,
+                  agent: run.agent,
+                  updatedAt: new Date().toISOString()
+                }
+              }
+            : {})
+        });
+      }
+
       updateThreadMessages(threadId, (prev) =>
-        prev.some((m) => m.id === assistantId) ? prev : [...prev, initialMsg]
+        prev.some((m) => m.id === initialMsg.id) ? prev : [...prev, initialMsg]
       );
 
       try {
-        for await (const ev of streamRun(run.id, ac.signal)) {
-          if (ev.type === "reconnecting") {
-            if (threadId === activeThreadIdRef.current) {
-              showToast("Connection dropped — the agent keeps running, reconnecting…");
-            }
-            continue;
-          }
-          if (ev.type === "end" || ev.type === "run" || ev.type === "ping") {
-            continue;
-          }
-          const res = applyStreamEventToMessage(currentMsg, ev);
-          currentMsg = res.msg;
-          const nextMsg = currentMsg;
-
-          updateThreadMessages(threadId, (prev) =>
-            prev.some((m) => m.id === assistantId)
-              ? prev.map((m) => (m.id === assistantId ? nextMsg : m))
-              : [...prev, nextMsg]
-          );
-          applyThreadLiveUpdates(threadId, res);
-          if (res.gitDirty) {
-            refreshGitStatusDebounced(run.workspaceId, threadId);
-          }
-          if (res.error) {
-            setThreadError(threadId, res.error);
-          }
-        }
+        await consumeRunEvents({
+          events: streamRun(run.id, ac.signal, run.lastSeq ?? 0),
+          threadId,
+          workspaceId: run.workspaceId,
+          initialMsg
+        });
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           setThreadError(threadId, (err as Error).message);
         }
-      } finally {
-        clearThreadRun(threadId, assistantId);
       }
 
       await Promise.all([
         fetchThreads().then((refreshed) => setThreads(refreshed)).catch(() => undefined),
         loadThreadMessages(threadId).catch(() => undefined),
         ...(run.workspaceId === activeWorkspaceIdRef.current
-          ? [loadWorkspaceDetails(run.workspaceId, activeThreadIdRef.current).catch(() => undefined)]
+          ? [
+              (() => {
+                lastLoadedWsRef.current = null;
+                return loadWorkspaceDetails(run.workspaceId, activeThreadIdRef.current).catch(
+                  () => undefined
+                );
+              })()
+            ]
           : [])
       ]);
+    },
+    [
+      applyThreadLiveUpdates,
+      consumeRunEvents,
+      loadThreadMessages,
+      loadWorkspaceDetails,
+      setThreadError,
+      setThreadRun,
+      updateThreadMessages
+    ]
+  );
+
+  attachToRunRef.current = attachToRunSnapshot;
+
+  // Fallback re-attach when opening a thread that has no live stream in this tab
+  // (e.g. a run started from another tab).
+  useEffect(() => {
+    if (!activeThreadId || booting || runsByThreadRef.current[activeThreadId]) return;
+    const threadId = activeThreadId;
+    let cancelled = false;
+
+    void (async () => {
+      const run = await fetchActiveRun(threadId).catch(() => null);
+      if (!run || cancelled || runsByThreadRef.current[threadId]) return;
+      await attachToRunSnapshot(threadId, run);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [
-    activeThreadId,
-    applyThreadLiveUpdates,
-    clearThreadRun,
-    loadThreadMessages,
-    loadWorkspaceDetails,
-    refreshGitStatusDebounced,
-    setThreadError,
-    setThreadRun,
-    showToast,
-    updateThreadMessages
-  ]);
+  }, [activeThreadId, booting, attachToRunSnapshot]);
 
   function stopGeneration(
     targetThreadId: string | null = activeThreadIdRef.current,
@@ -1331,77 +1725,97 @@ export function App() {
     }
   }
 
-  async function handleAnswerQuestions(
-    targetThreadId: string,
-    messageId: string,
-    answers: Record<string, string | string[]>,
-    formattedReply: string
-  ) {
-    const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
-    if (!targetThread) return;
-    if (runsByThreadRef.current[targetThread.id]) {
-      showToast("Wait for this thread's active turn to finish before submitting answers");
-      return;
-    }
-    setThreadError(targetThread.id, null);
-    try {
-      if (!messageId.startsWith("local-")) {
-        const updated = await submitMessageQuestionAnswers(messageId, answers);
-        updateThreadMessages(targetThread.id, (prev) =>
-          prev.map((m) => (m.id === updated.id ? updated : m))
+  const handleAnswerQuestions = useCallback(
+    async (
+      targetThreadId: string,
+      messageId: string,
+      answers: Record<string, string | string[]>,
+      formattedReply: string
+    ) => {
+      const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
+      if (!targetThread) return;
+      if (runsByThreadRef.current[targetThread.id]) {
+        showToast("Wait for this thread's active turn to finish before submitting answers");
+        return;
+      }
+      setThreadError(targetThread.id, null);
+      try {
+        let resolvedMessageId = messageId;
+        if (resolvedMessageId.startsWith("local-")) {
+          const fresh = await fetchThread(targetThread.id).catch(() => null);
+          const candidate = fresh?.messages
+            .slice()
+            .reverse()
+            .find((m) => m.role === "assistant" && Array.isArray(m.metadata?.questions) && m.metadata.questions.length > 0);
+          if (candidate) {
+            resolvedMessageId = candidate.id;
+          }
+        }
+        if (!resolvedMessageId.startsWith("local-")) {
+          const updated = await submitMessageQuestionAnswers(resolvedMessageId, answers);
+          updateThreadMessages(targetThread.id, (prev) =>
+            prev.map((m) =>
+              m.id === updated.id || m.id === messageId
+                ? { ...updated, clientKey: m.clientKey ?? m.id }
+                : m
+            )
+          );
+          clearQuestionDraft(messageId);
+          clearQuestionDraft(resolvedMessageId);
+        }
+        const turnAgent = getAgentForThread(targetThread);
+        await runStreamingTurn({
+          promptText: formattedReply,
+          agent: turnAgent,
+          persona: turnAgent === "grok" ? selectedPersona : undefined,
+          threadId: targetThread.id,
+          workspaceId: targetThread.workspaceId,
+          mode: targetThread.mode
+        });
+      } catch (err) {
+        setThreadError(
+          targetThread.id,
+          err instanceof Error ? err.message : "Failed to submit answer"
         );
       }
-      const turnAgent =
-        targetThread.id === activeThreadIdRef.current ? selectedAgent : targetThread.activeAgent;
-      await runStreamingTurn({
-        promptText: formattedReply,
-        agent: turnAgent,
-        persona: turnAgent === "grok" ? selectedPersona : undefined,
-        threadId: targetThread.id,
-        workspaceId: targetThread.workspaceId,
-        mode: targetThread.mode
-      });
-    } catch (err) {
-      setThreadError(
-        targetThread.id,
-        err instanceof Error ? err.message : "Failed to submit answer"
-      );
-    }
-  }
+    },
+    [getAgentForThread, runStreamingTurn, selectedPersona, setThreadError, showToast, updateThreadMessages]
+  );
 
-  async function handleHandoff(
-    msg: ThreadMessage,
-    targetAgent: string,
-    targetPersona?: string
-  ) {
-    const targetThread = threadsRef.current.find((t) => t.id === msg.threadId) ?? activeThread;
-    if (!msg.content.trim() || !targetThread || runsByThreadRef.current[targetThread.id]) return;
-    setThreadError(targetThread.id, null);
-    try {
-      const res = await runHandoff({
-        from: msg.agent || "assistant",
-        to: targetAgent,
-        persona: targetPersona,
-        output: msg.content,
-        instruction: "Continue from previous agent output.",
-        workspaceId: targetThread.workspaceId,
-        threadId: targetThread.id,
-        mode: targetThread.mode
-      });
-      await runStreamingTurn({
-        promptText: `Handed off from ${msg.agent || "agent"}:\n\n${msg.content}`,
-        agent: targetAgent,
-        persona: targetPersona,
-        threadId: targetThread.id,
-        workspaceId: targetThread.workspaceId,
-        mode: targetThread.mode
-      }).catch(() => undefined);
-      if (res.error) setThreadError(targetThread.id, res.error);
-      showToast(`Handed off → ${targetPersona ? `@${targetPersona}` : targetAgent}`);
-    } catch (err) {
-      setThreadError(targetThread.id, err instanceof Error ? err.message : "Handoff failed");
-    }
-  }
+  const handleHandoff = useCallback(
+    async (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => {
+      const targetThread =
+        threadsRef.current.find((t) => t.id === msg.threadId) ??
+        threadsRef.current.find((t) => t.id === activeThreadIdRef.current);
+      if (!msg.content.trim() || !targetThread || runsByThreadRef.current[targetThread.id]) return;
+      setThreadError(targetThread.id, null);
+      try {
+        const res = await runHandoff({
+          from: msg.agent || "assistant",
+          to: targetAgent,
+          persona: targetPersona,
+          output: msg.content,
+          instruction: "Continue from previous agent output.",
+          workspaceId: targetThread.workspaceId,
+          threadId: targetThread.id,
+          mode: targetThread.mode
+        });
+        await runStreamingTurn({
+          promptText: `Handed off from ${msg.agent || "agent"}:\n\n${msg.content}`,
+          agent: targetAgent,
+          persona: targetPersona,
+          threadId: targetThread.id,
+          workspaceId: targetThread.workspaceId,
+          mode: targetThread.mode
+        }).catch(() => undefined);
+        if (res.error) setThreadError(targetThread.id, res.error);
+        showToast(`Handed off → ${targetPersona ? `@${targetPersona}` : targetAgent}`);
+      } catch (err) {
+        setThreadError(targetThread.id, err instanceof Error ? err.message : "Handoff failed");
+      }
+    },
+    [runStreamingTurn, setThreadError, showToast]
+  );
 
   // Quick handoff from Decision Popover / Agent Status Bar
   async function handleQuickHandoff(targetAgent: string) {
@@ -1417,84 +1831,97 @@ export function App() {
   }
 
   // 1-tap capture with assist: true + graceful fallback to CaptureModal if offline
-  async function handleCaptureFromMessage(msg: ThreadMessage, kind: "idea" | "adr" | "state") {
-    try {
-      await captureContext({
-        kind,
-        workspaceId: activeWorkspaceId,
-        threadId: activeThreadId ?? undefined,
-        messageId: msg.id.startsWith("local-") ? undefined : msg.id,
-        content: msg.content,
-        assist: true,
-        mergeState: kind === "state" ? true : undefined
-      });
-      await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
-      showToast(
-        kind === "idea"
-          ? "Distilled & saved Idea"
-          : kind === "adr"
-            ? "Distilled & drafted ADR"
-            : "Distilled & updated STATE.md"
-      );
-    } catch {
-      // Graceful fallback to prefilled manual dialog
-      const firstLine = msg.content.split("\n").find((l) => l.trim())?.slice(0, 80) ?? "";
-      setCaptureDraft({
-        kind,
-        title: firstLine.replace(/^#+\s*/, ""),
-        body: msg.content,
-        context: msg.content,
-        sourceNote: "Agent distillation unavailable — review & save directly."
-      });
-      setCaptureModalOpen(true);
-    }
-  }
-
-  async function handleCopyForGrok(msg: ThreadMessage) {
-    try {
-      const packed = await packGrokPrompt({
-        prompt: msg.content,
-        persona: selectedPersona,
-        workspaceId: activeWorkspaceId,
-        threadId: activeThreadId ?? undefined
-      });
-      const ok = await copyToClipboard(packed.packedPrompt);
-      showToast(ok ? `Copied ${packed.persona.handle} prompt` : "Copy failed");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to pack Grok prompt");
-    }
-  }
-
-  async function handleSubmitGrokReply(opts: {
-    grokRequestId: string;
-    reply: string;
-    personaId?: string;
-  }) {
-    const targetThreadId = activeThreadIdRef.current;
-    const targetWorkspaceId = activeWorkspaceIdRef.current;
-    setThreadError(targetThreadId, null);
-    try {
-      await submitGrokReply({
-        id: opts.grokRequestId,
-        reply: opts.reply,
-        workspaceId: targetWorkspaceId,
-        threadId: targetThreadId ?? undefined,
-        personaId: opts.personaId
-      });
-      if (targetThreadId) {
-        await loadThreadMessages(targetThreadId);
+  const handleCaptureFromMessage = useCallback(
+    async (msg: ThreadMessage, kind: "idea" | "adr" | "state") => {
+      const wsId = activeWorkspaceIdRef.current;
+      const tid = activeThreadIdRef.current;
+      try {
+        await captureContext({
+          kind,
+          workspaceId: wsId,
+          threadId: tid ?? undefined,
+          messageId: msg.id.startsWith("local-") ? undefined : msg.id,
+          content: msg.content,
+          assist: true,
+          mergeState: kind === "state" ? true : undefined
+        });
+        lastLoadedWsRef.current = null;
+        await loadWorkspaceDetails(wsId, tid);
+        showToast(
+          kind === "idea"
+            ? "Distilled & saved Idea"
+            : kind === "adr"
+              ? "Distilled & drafted ADR"
+              : "Distilled & updated STATE.md"
+        );
+      } catch {
+        // Graceful fallback to prefilled manual dialog
+        const firstLine = msg.content.split("\n").find((l) => l.trim())?.slice(0, 80) ?? "";
+        setCaptureDraft({
+          kind,
+          title: firstLine.replace(/^#+\s*/, ""),
+          body: msg.content,
+          context: msg.content,
+          sourceNote: "Agent distillation unavailable — review & save directly."
+        });
+        setCaptureModalOpen(true);
       }
-      if (targetWorkspaceId === activeWorkspaceIdRef.current) {
-        await loadWorkspaceDetails(targetWorkspaceId, activeThreadIdRef.current);
+    },
+    [loadWorkspaceDetails, showToast]
+  );
+
+  const handleCopyForGrok = useCallback(
+    async (msg: ThreadMessage) => {
+      try {
+        const packed = await packGrokPrompt({
+          prompt: msg.content,
+          persona: selectedPersona,
+          workspaceId: activeWorkspaceIdRef.current,
+          threadId: activeThreadIdRef.current ?? undefined
+        });
+        const ok = await copyToClipboard(packed.packedPrompt);
+        showToast(ok ? `Copied ${packed.persona.handle} prompt` : "Copy failed");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to pack Grok prompt");
       }
-      showToast("Grok reply logged into thread");
-    } catch (err) {
-      setThreadError(
-        targetThreadId,
-        err instanceof Error ? err.message : "Failed to submit Grok reply"
-      );
-    }
-  }
+    },
+    [selectedPersona, setError, showToast]
+  );
+
+  const handleSubmitGrokReply = useCallback(
+    async (opts: {
+      grokRequestId: string;
+      reply: string;
+      personaId?: string;
+    }) => {
+      const targetThreadId = activeThreadIdRef.current;
+      const targetWorkspaceId = activeWorkspaceIdRef.current;
+      setThreadError(targetThreadId, null);
+      try {
+        await submitGrokReply({
+          id: opts.grokRequestId,
+          reply: opts.reply,
+          workspaceId: targetWorkspaceId,
+          threadId: targetThreadId ?? undefined,
+          personaId: opts.personaId
+        });
+        if (targetThreadId) {
+          await loadThreadMessages(targetThreadId);
+        }
+        if (targetWorkspaceId === activeWorkspaceIdRef.current) {
+          lastLoadedWsRef.current = null;
+          await loadWorkspaceDetails(targetWorkspaceId, activeThreadIdRef.current);
+        }
+        showToast("Grok reply logged into thread");
+      } catch (err) {
+        setThreadError(
+          targetThreadId,
+          err instanceof Error ? err.message : "Failed to submit Grok reply"
+        );
+      }
+    },
+    [loadThreadMessages, loadWorkspaceDetails, setThreadError, showToast]
+  );
 
   // 2-Step Review Chain Execution (Always pauses between Step 1 and Step 2)
   async function handleStartChain(preset: TwoStepChainPreset, goalPrompt: string) {
@@ -1514,7 +1941,7 @@ export function App() {
         activeThreadIdRef.current = thread.id;
         viewModeRef.current = "thread";
         setActiveThreadId(thread.id);
-        setSelectedAgent(preset.step1Agent);
+        setSelectedAgentForThread(thread.id, preset.step1Agent);
         setViewMode("thread");
         saveLastThreadId(thread.id);
       }
@@ -1780,9 +2207,7 @@ export function App() {
         setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
         if (res.account) accountsState.apply(res.account);
         if (res.switchType === "cross_agent") {
-          if (targetThread.id === activeThreadIdRef.current) {
-            setSelectedAgent(res.thread.activeAgent);
-          }
+          setSelectedAgentForThread(targetThread.id, res.thread.activeAgent);
           await loadThreadMessages(targetThread.id);
           showToast(`Handed off to ${option.label.replace(/^Hand off to /, "")}: same thread and worktree, with a compacted brief`);
         } else if (res.switchType === "account_switch") {
@@ -1823,7 +2248,7 @@ export function App() {
 
   const handleOpenWorkspaceFile = useCallback(
     (relPath: string) => {
-      const hasDiff = gitStatus?.files.some((f) => f.path === relPath);
+      const hasDiff = gitFilesRef.current?.some((f) => f.path === relPath);
       if (hasDiff) {
         openDiff(relPath);
         return;
@@ -1832,8 +2257,11 @@ export function App() {
         showToast(ok ? `Copied path: ${relPath}` : relPath);
       });
     },
-    [gitStatus?.files, openDiff, showToast]
+    [openDiff, showToast]
   );
+
+  const openMascotLab = useCallback(() => setMascotLabOpen(true), []);
+  const openOutputPreview = useCallback((out: RunOutputRecord) => setPreviewOutput(out), []);
 
   const activeAccountModel = useMemo(() => {
     if (!isAccountAgent(selectedAgent)) return undefined;
@@ -1865,10 +2293,11 @@ export function App() {
   const isEditMode = activeThread?.mode === "edit" && activeWorkspace.kind === "repo";
 
   const goHome = useCallback(() => {
+    saveCurrentScrollState();
     viewModeRef.current = "hub";
     setViewMode("hub");
     setMobileNavOpen(false);
-  }, []);
+  }, [saveCurrentScrollState]);
 
   const renderRoamingDock = () => {
     const streamingMsg =
@@ -2287,15 +2716,15 @@ export function App() {
                 agentName={agentDisplayName}
                 canEdit={activeWorkspace.kind === "repo"}
                 mascotManifest={mascotManifest}
-                onOpenMascotLab={() => setMascotLabOpen(true)}
-                onOpenWorkspaceFile={(rel) => handleOpenWorkspaceFile(rel)}
+                onOpenMascotLab={openMascotLab}
+                onOpenWorkspaceFile={handleOpenWorkspaceFile}
                 onContinueInterrupted={handleContinueInterrupted}
                 onHandoff={handleHandoff}
                 onCaptureFromMessage={handleCaptureFromMessage}
                 onCopyForGrok={handleCopyForGrok}
                 onSubmitGrokReply={handleSubmitGrokReply}
-                onOpenFileDiff={(filePath) => openDiff(filePath)}
-                onOpenOutput={(out) => setPreviewOutput(out)}
+                onOpenFileDiff={openDiff}
+                onOpenOutput={openOutputPreview}
                 onAnswerQuestions={handleAnswerQuestions}
               />
               <div ref={messagesEndRef} />
