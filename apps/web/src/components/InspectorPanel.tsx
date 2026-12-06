@@ -8,6 +8,7 @@ import type {
   DecisionRecord,
   GitStatusResult,
   LessonRecord,
+  RoleSourceView,
   RunOutputKind,
   RunOutputRecord,
   TelemetryPayload
@@ -29,6 +30,9 @@ interface InspectorPanelProps {
   contextData: ContextPayload | null;
   decisions: DecisionRecord[];
   lessons: LessonRecord[];
+  /** Where decisions/lessons live when the workspace maps them to one Markdown file. */
+  decisionsSource?: RoleSourceView | null;
+  lessonsSource?: RoleSourceView | null;
   outputs: RunOutputRecord[];
   pendingReviewCount: number;
   telemetry: TelemetryPayload | null;
@@ -80,12 +84,28 @@ function Group({ children }: { children: ReactNode }) {
   return <div className="overflow-hidden rounded-xl bg-[var(--bg-card)]">{children}</div>;
 }
 
+/** Section headings of a Markdown file (`##` / `###`), used to list a decisions file. */
+function markdownHeadings(markdown: string): string[] {
+  const headings: string[] = [];
+  for (const line of markdown.split(/\r?\n/)) {
+    const match = /^#{2,3}\s+(.+?)\s*#*\s*$/.exec(line);
+    if (match) headings.push(match[1]);
+  }
+  return headings;
+}
+
+function FilePath({ path }: { path: string }) {
+  return <span className="font-mono text-[11px] text-[var(--text-subtle)]">{path}</span>;
+}
+
 export function InspectorPanel({
   tab,
   onTabChange,
   contextData,
   decisions,
   lessons,
+  decisionsSource = null,
+  lessonsSource = null,
   outputs,
   pendingReviewCount,
   telemetry,
@@ -117,6 +137,10 @@ export function InspectorPanel({
     Boolean(brainSyncStatus?.remoteOwnerAllowed) &&
     ((brainSyncStatus?.ahead ?? 0) > 0 ||
       Boolean(lastBrainSyncResult?.pushSkippedReason?.includes("confirmPush")));
+
+  const decisionsFile = decisionsSource?.kind === "file" ? decisionsSource : null;
+  const lessonsFile = lessonsSource?.kind === "file" ? lessonsSource : null;
+  const decisionHeadings = decisionsFile ? markdownHeadings(decisionsFile.markdown) : [];
 
   const changedCount = gitStatus?.changedCount ?? 0;
   const filteredOutputs =
@@ -211,48 +235,108 @@ export function InspectorPanel({
               )}
             </Section>
 
+            {decisionsFile ? (
+              <Section
+                title="Decisions"
+                aside={
+                  <div className="flex items-center gap-1.5">
+                    <FilePath path={decisionsFile.path} />
+                    {decisionsFile.exists && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDecisionHistory(null)}
+                        className="btn btn-ghost btn-sm !h-6 !px-1.5 text-[11.5px]"
+                      >
+                        Open
+                      </button>
+                    )}
+                  </div>
+                }
+              >
+                {!decisionsFile.exists ? (
+                  <p className="text-[13px] text-[var(--text-muted)]">
+                    No {decisionsFile.path} in this repo yet.
+                  </p>
+                ) : decisionHeadings.length === 0 ? (
+                  <div className="max-h-[32vh] overflow-y-auto thin-scroll rounded-xl bg-[var(--bg-card)] px-3.5 py-3">
+                    <Markdown size="sm">{decisionsFile.markdown}</Markdown>
+                  </div>
+                ) : (
+                  <Group>
+                    {decisionHeadings.slice(-14).reverse().map((heading, idx) => (
+                      <Row key={`${idx}-${heading}`} onClick={() => onOpenDecisionHistory(null)}>
+                        <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{heading}</span>
+                      </Row>
+                    ))}
+                  </Group>
+                )}
+              </Section>
+            ) : (
+              <Section
+                title="Decisions"
+                aside={
+                  <div className="flex items-center gap-1.5">
+                    <span>{decisions.length}</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenDecisionHistory(null)}
+                      className="btn btn-ghost btn-sm !h-6 !px-1.5 text-[11.5px]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      New
+                    </button>
+                  </div>
+                }
+              >
+                {decisions.length === 0 ? (
+                  <p className="text-[13px] text-[var(--text-muted)]">No decisions recorded yet.</p>
+                ) : (
+                  <Group>
+                    {decisions.slice(0, 14).map((d) => (
+                      <Row key={d.id} onClick={() => onOpenDecisionHistory(d.topicSlug)}>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium text-[var(--text-primary)]">
+                            {d.topic}
+                          </span>
+                          <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                            {d.decision}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] text-[var(--text-subtle)]">
+                          {(d.historyCount ?? 1) > 1 ? `${d.historyCount} rev` : d.date.slice(5)}
+                        </span>
+                      </Row>
+                    ))}
+                  </Group>
+                )}
+              </Section>
+            )}
+
             <Section
-              title="Decisions"
+              title="Lessons"
               aside={
-                <div className="flex items-center gap-1.5">
-                  <span>{decisions.length}</span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenDecisionHistory(null)}
-                    className="btn btn-ghost btn-sm !h-6 !px-1.5 text-[11.5px]"
-                  >
-                    <Plus className="h-3 w-3" />
-                    New
-                  </button>
-                </div>
+                lessonsFile ? (
+                  <span className="flex items-center gap-1.5">
+                    <span>{lessons.length}</span>
+                    <FilePath path={lessonsFile.path} />
+                  </span>
+                ) : (
+                  lessons.length
+                )
               }
             >
-              {decisions.length === 0 ? (
-                <p className="text-[13px] text-[var(--text-muted)]">No decisions recorded yet.</p>
-              ) : (
-                <Group>
-                  {decisions.slice(0, 14).map((d) => (
-                    <Row key={d.id} onClick={() => onOpenDecisionHistory(d.topicSlug)}>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium text-[var(--text-primary)]">
-                          {d.topic}
-                        </span>
-                        <span className="block truncate text-[12px] text-[var(--text-muted)]">
-                          {d.decision}
-                        </span>
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] text-[var(--text-subtle)]">
-                        {(d.historyCount ?? 1) > 1 ? `${d.historyCount} rev` : d.date.slice(5)}
-                      </span>
-                    </Row>
-                  ))}
-                </Group>
-              )}
-            </Section>
-
-            <Section title="Lessons" aside={lessons.length}>
               {lessons.length === 0 ? (
-                <p className="text-[13px] text-[var(--text-muted)]">No lessons captured yet.</p>
+                lessonsFile?.markdown.trim() ? (
+                  <div className="max-h-[32vh] overflow-y-auto thin-scroll rounded-xl bg-[var(--bg-card)] px-3.5 py-3">
+                    <Markdown size="sm">{lessonsFile.markdown}</Markdown>
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-[var(--text-muted)]">
+                    {lessonsFile
+                      ? `No lessons in ${lessonsFile.path} yet. Distill a thread to draft one.`
+                      : "No lessons captured yet."}
+                  </p>
+                )
               ) : (
                 <Group>
                   {lessons.slice(0, 8).map((l) => (

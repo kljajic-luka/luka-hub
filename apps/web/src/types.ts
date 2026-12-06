@@ -87,6 +87,28 @@ export interface RunOutputRecord {
   createdAt: string;
 }
 
+/** Repo-relative paths for each role in a project's own loop (ADR 0014). */
+export interface WorkspaceRolePaths {
+  state: string;
+  handoff: string | null;
+  decisions: string;
+  lessons: string;
+}
+
+export type WorkspaceRolesSource = "saved" | "preset" | "default";
+
+/** Where decisions or lessons live: one Markdown file in the repo, or a folder of records. */
+export type RoleSourceView =
+  | {
+      kind: "file";
+      role: string;
+      path: string;
+      exists: boolean;
+      markdown: string;
+      truncated: boolean;
+    }
+  | { kind: "dir"; role: string; path: string };
+
 export interface WorkspaceWithMeta {
   id: string;
   name: string;
@@ -95,6 +117,9 @@ export interface WorkspaceWithMeta {
   defaultAgent: string;
   createdAt: string;
   updatedAt: string;
+  /** Effective role map (saved, preset or defaults). */
+  roles?: WorkspaceRolePaths;
+  rolesSource?: WorkspaceRolesSource;
   summary: WorkspaceContextSummary;
   pendingGrokCount: number;
   gitChangedCount: number;

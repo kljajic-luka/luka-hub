@@ -3,6 +3,7 @@ import { GitCommitHorizontal, History, Plus, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { createDecision, fetchDecisionHistory } from "../api.ts";
 import type { DecisionRecord } from "../types.ts";
+import { Markdown } from "./Markdown.tsx";
 
 interface DecisionHistoryModalProps {
   open: boolean;
@@ -10,6 +11,8 @@ interface DecisionHistoryModalProps {
   workspaceId: string;
   workspaceName: string;
   initialTopic: string | null;
+  /** Set when the workspace keeps decisions in one Markdown file: shown read-only. */
+  fileSource?: { path: string; markdown: string; truncated: boolean } | null;
   onSaved: (message: string) => Promise<void>;
 }
 
@@ -19,6 +22,7 @@ export function DecisionHistoryModal({
   workspaceId,
   workspaceName,
   initialTopic,
+  fileSource = null,
   onSaved
 }: DecisionHistoryModalProps) {
   const [records, setRecords] = useState<DecisionRecord[]>([]);
@@ -35,6 +39,11 @@ export function DecisionHistoryModal({
   useEffect(() => {
     if (!open) return;
     setError(null);
+    if (fileSource) {
+      setRecords([]);
+      setShowForm(false);
+      return;
+    }
     if (!initialTopic) {
       setRecords([]);
       setShowForm(true);
@@ -60,7 +69,7 @@ export function DecisionHistoryModal({
         setError(err instanceof Error ? err.message : "Failed to load decision history");
       })
       .finally(() => setLoading(false));
-  }, [open, workspaceId, initialTopic]);
+  }, [open, workspaceId, initialTopic, fileSource]);
 
   const currentRecord = records.find((r) => r.status === "current") ?? records[0] ?? null;
 
@@ -112,7 +121,7 @@ export function DecisionHistoryModal({
             <div className="flex min-w-0 items-center gap-2">
               <History className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
               <Dialog.Title className="truncate text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-                {currentRecord ? currentRecord.topic : "New Decision"}
+                {fileSource ? fileSource.path : currentRecord ? currentRecord.topic : "New Decision"}
               </Dialog.Title>
             </div>
             <div className="flex items-center gap-1">
@@ -135,7 +144,12 @@ export function DecisionHistoryModal({
           </div>
 
           <p className="text-[12.5px] text-[var(--text-muted)]">
-            {workspaceName} · {records.length === 0 ? "Decision record" : `${records.length} revision${records.length === 1 ? "" : "s"}`}
+            {workspaceName} ·{" "}
+            {fileSource
+              ? "Read from the repo. Edit the file there; the hub doesn't write it."
+              : records.length === 0
+                ? "Decision record"
+                : `${records.length} revision${records.length === 1 ? "" : "s"}`}
           </p>
 
           {error && (
@@ -145,6 +159,17 @@ export function DecisionHistoryModal({
           )}
 
           <div className="safe-pb mt-4 space-y-4 overflow-y-auto thin-scroll pb-5">
+            {fileSource && (
+              <div className="rounded-xl bg-[var(--bg-card)] px-4 py-3 hairline">
+                <Markdown size="sm">{fileSource.markdown}</Markdown>
+                {fileSource.truncated && (
+                  <p className="mt-2 text-[12px] text-[var(--text-muted)]">
+                    Truncated. Open {fileSource.path} in the repo for the rest.
+                  </p>
+                )}
+              </div>
+            )}
+
             {showForm && (
               <form onSubmit={handleSubmit} className="space-y-2.5 rounded-xl bg-[var(--bg-card)] p-4 hairline">
                 <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">

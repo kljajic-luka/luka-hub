@@ -3,16 +3,18 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FolderCog,
   Plus,
   RefreshCw,
   UploadCloud
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import type {
   BrainSyncResult,
   BrainSyncStatus,
   DiscoveredRepo,
   ThreadRecord,
+  WorkspaceRolePaths,
   WorkspaceWithMeta
 } from "../types.ts";
 import { formatRelativeTime } from "../utils/format.ts";
@@ -28,7 +30,112 @@ interface CompanyHubProps {
   onOpenWorkspace: (workspaceId: string) => void;
   onNewThread: (workspaceId: string) => void;
   onRegisterRepo: (repo: DiscoveredRepo) => Promise<void>;
+  /** Saves a repo's file map (ADR 0014); null resets it to the preset or hub conventions. */
+  onSaveRoles: (workspaceId: string, roles: WorkspaceRolePaths | null) => Promise<void>;
   onOpenBrainTab: () => void;
+}
+
+const ROLE_FIELDS: Array<{ key: keyof WorkspaceRolePaths; label: string; placeholder: string }> = [
+  { key: "state", label: "State", placeholder: "STATE.md" },
+  { key: "handoff", label: "Handoff", placeholder: "Not set" },
+  { key: "decisions", label: "Decisions", placeholder: "docs/decisions" },
+  { key: "lessons", label: "Lessons", placeholder: "docs/lessons" }
+];
+
+const ROLES_SOURCE_LABEL: Record<string, string> = {
+  saved: "Saved",
+  preset: "Preset",
+  default: "Hub defaults"
+};
+
+/** Inline editor for where a repo keeps its state, handoff, decisions and lessons. */
+function RoleMapForm({
+  workspace,
+  onSave,
+  onClose
+}: {
+  workspace: WorkspaceWithMeta;
+  onSave: (roles: WorkspaceRolePaths | null) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<Record<keyof WorkspaceRolePaths, string>>({
+    state: workspace.roles?.state ?? "",
+    handoff: workspace.roles?.handoff ?? "",
+    decisions: workspace.roles?.decisions ?? "",
+    lessons: workspace.roles?.lessons ?? ""
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(roles: WorkspaceRolePaths | null) {
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(roles);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save file map");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    void run({
+      state: draft.state.trim(),
+      handoff: draft.handoff.trim() || null,
+      decisions: draft.decisions.trim(),
+      lessons: draft.lessons.trim()
+    });
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-2.5 border-t border-[var(--border-hairline)] px-4 py-3.5 anim-rise"
+    >
+      <p className="text-[12.5px] text-[var(--text-muted)]">
+        Where this repo keeps its loop, relative to the repo root. A file (<span className="font-mono">.md</span>)
+        or a folder of records. {ROLES_SOURCE_LABEL[workspace.rolesSource ?? "default"]}.
+      </p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {ROLE_FIELDS.map((field) => (
+          <label key={field.key} className="block text-[12px] text-[var(--text-secondary)]">
+            {field.label}
+            <input
+              value={draft[field.key]}
+              onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
+              placeholder={field.placeholder}
+              className="field mt-1 font-mono text-[12.5px]"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+            />
+          </label>
+        ))}
+      </div>
+      {error && <p className="text-[12.5px] text-[var(--status-err)]">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        {workspace.rolesSource === "saved" && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void run(null)}
+            className="btn btn-ghost btn-sm mr-auto"
+          >
+            Reset
+          </button>
+        )}
+        <button type="button" onClick={onClose} className="btn btn-ghost btn-sm">
+          Cancel
+        </button>
+        <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
+          {saving ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </form>
+  );
 }
 
 function greeting(): string {
@@ -50,11 +157,13 @@ export function CompanyHub({
   onOpenWorkspace,
   onNewThread,
   onRegisterRepo,
+  onSaveRoles,
   onOpenBrainTab
 }: CompanyHubProps) {
   const [registeringPath, setRegisteringPath] = useState<string | null>(null);
   const [confirmingPush, setConfirmingPush] = useState(false);
   const [showDiscovered, setShowDiscovered] = useState(false);
+  const [editingRolesId, setEditingRolesId] = useState<string | null>(null);
 
   const globalWs = workspaces.find((w) => w.id === "global");
   const repoWorkspaces = workspaces.filter((w) => w.kind === "repo");
@@ -221,51 +330,66 @@ export function CompanyHub({
             <div className="overflow-hidden rounded-2xl bg-[var(--bg-surface)] hairline">
               {repoWorkspaces.map((ws, idx) => {
                 const latest = latestThreadFor(ws.id);
+                const editingRoles = editingRolesId === ws.id;
                 return (
-                  <div
-                    key={ws.id}
-                    className={`group flex items-center gap-2 pr-2 transition-colors hover:bg-[var(--bg-hover)] ${
-                      idx > 0 ? "border-t border-[var(--border-hairline)]" : ""
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenWorkspace(ws.id)}
-                      className="flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pl-4 text-left"
-                    >
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--bg-card)] text-[13px] font-semibold text-[var(--text-secondary)]">
-                        {ws.name.slice(0, 1).toUpperCase()}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2">
-                          <span className="truncate text-[14.5px] font-medium text-[var(--text-primary)]">
-                            {ws.name}
+                  <div key={ws.id} className={idx > 0 ? "border-t border-[var(--border-hairline)]" : ""}>
+                    <div className="group flex items-center gap-2 pr-2 transition-colors hover:bg-[var(--bg-hover)]">
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkspace(ws.id)}
+                        className="flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pl-4 text-left"
+                      >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--bg-card)] text-[13px] font-semibold text-[var(--text-secondary)]">
+                          {ws.name.slice(0, 1).toUpperCase()}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-2">
+                            <span className="truncate text-[14.5px] font-medium text-[var(--text-primary)]">
+                              {ws.name}
+                            </span>
+                            {ws.pendingGrokCount > 0 && (
+                              <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok waiting`} />
+                            )}
                           </span>
-                          {ws.pendingGrokCount > 0 && (
-                            <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok waiting`} />
+                          <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-muted)]">
+                            {ws.summary.stateHeadline || ws.path}
+                          </span>
+                        </span>
+                        <span className="hidden shrink-0 text-right text-[12px] text-[var(--text-subtle)] sm:block">
+                          {ws.gitChangedCount > 0 && (
+                            <span className="block font-mono">{ws.gitChangedCount} changed</span>
                           )}
+                          {latest && <span className="block">{formatRelativeTime(latest.updatedAt)}</span>}
                         </span>
-                        <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-muted)]">
-                          {ws.summary.stateHeadline || ws.path}
-                        </span>
-                      </span>
-                      <span className="hidden shrink-0 text-right text-[12px] text-[var(--text-subtle)] sm:block">
-                        {ws.gitChangedCount > 0 && (
-                          <span className="block font-mono">{ws.gitChangedCount} changed</span>
-                        )}
-                        {latest && <span className="block">{formatRelativeTime(latest.updatedAt)}</span>}
-                      </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNewThread(ws.id)}
-                      title="New thread"
-                      aria-label={`New thread in ${ws.name}`}
-                      className="btn-icon"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingRolesId(editingRoles ? null : ws.id)}
+                        title="Repo files (state, handoff, decisions, lessons)"
+                        aria-label={`Edit file map for ${ws.name}`}
+                        aria-expanded={editingRoles}
+                        className="btn-icon"
+                      >
+                        <FolderCog className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onNewThread(ws.id)}
+                        title="New thread"
+                        aria-label={`New thread in ${ws.name}`}
+                        className="btn-icon"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {editingRoles && (
+                      <RoleMapForm
+                        workspace={ws}
+                        onSave={(roles) => onSaveRoles(ws.id, roles)}
+                        onClose={() => setEditingRolesId(null)}
+                      />
+                    )}
                   </div>
                 );
               })}
