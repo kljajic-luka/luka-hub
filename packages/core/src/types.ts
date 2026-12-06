@@ -88,6 +88,11 @@ export interface AgentRequest {
    * this context (a handoff brief) instead of failing.
    */
   resumeFallbackContext?: string;
+  /**
+   * A quick `/btw` side question answered from the prompt alone: Claude runs with no
+   * tools and no saved session; Antigravity runs in its read-only ask mode.
+   */
+  sideQuestion?: boolean;
 }
 
 /** Reasoning effort levels shared by `claude --effort` and `agy --effort`. */

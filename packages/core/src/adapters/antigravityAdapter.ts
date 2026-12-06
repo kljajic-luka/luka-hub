@@ -166,6 +166,21 @@ function agyJsonError(stdout: string): string | undefined {
   }
 }
 
+/**
+ * The reply text of a failed agy run: the `response` field when stdout is agy's JSON
+ * result (so the raw JSON never shows up as an answer), else stdout itself.
+ */
+export function agyFailedRunText(stdout: string): string {
+  const trimmed = stdout.trim();
+  if (!trimmed.startsWith("{")) return trimmed;
+  try {
+    const parsed = JSON.parse(trimmed) as { response?: unknown };
+    return typeof parsed.response === "string" ? parsed.response.trim() : "";
+  } catch {
+    return trimmed;
+  }
+}
+
 const RESUME_FALLBACK_NOTE =
   "This account could not resume the saved agy conversation, so the turn continues in a fresh conversation with a handoff brief.";
 
@@ -811,7 +826,7 @@ export class AntigravityAdapter implements AgentAdapter {
           const errText = agyJsonError(stdout) || stderr.trim() || `${this.bin} exited with code ${code}`;
           finish({
             agent: this.id,
-            text: stdout.trim(),
+            text: agyFailedRunText(stdout),
             error: errText,
             usage: classifyUsageSignal({
               agentId: this.id,

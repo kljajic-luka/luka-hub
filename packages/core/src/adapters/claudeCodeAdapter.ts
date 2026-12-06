@@ -548,6 +548,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const { model, effort } = this.resolveSelection(req);
     if (model) args.push("--model", model);
     if (effort) args.push("--effort", effort);
+    if (req.sideQuestion) {
+      // A /btw side question answers from the prompt alone: no built-in tools, no MCP
+      // connectors (`--tools ""` leaves claude.ai connectors loaded), nothing saved.
+      args.push("--tools", "", "--strict-mcp-config", "--no-session-persistence");
+    }
     if (req.conversationId) {
       args.push("--resume", req.conversationId);
     }
