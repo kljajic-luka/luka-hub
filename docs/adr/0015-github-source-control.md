@@ -24,6 +24,7 @@ The hub had seven local commits on `main`, about 80 uncommitted files, no remote
 
 ## Consequences
 
-- Rulesets on a private repository need GitHub Pro (or a paid plan) on a personal account. Without it the rules above are a habit the agents follow (written in `AGENTS.md`), not something GitHub enforces; the ruleset can be added later.
+- GitHub enforces decision 2: ruleset `protect-main` (active on the default branch) blocks deletion and force pushes, requires linear history, a pull request (squash only, review threads resolved, no approval count since Luka is the only reviewer) and a passing, up-to-date `verify` check. The repository allows squash merges only and deletes the branch after merge.
+- The first push of `main` (the existing history) was made by Luka from his terminal, before the ruleset existed.
 - Dependabot opens grouped monthly update PRs for npm and Actions.
 - `STATE.md` keeps being committed with the work it describes.
