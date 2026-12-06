@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-06T16:55:00.000Z
+Updated: 2026-12-06T21:30:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -12,59 +12,86 @@ Updated: 2026-12-06T16:55:00.000Z
 - Phase 3: Workspace- and mode-aware Claude/Antigravity adapters, worktree git endpoints (never auto-push), multi-persona Grok bridge, honest usage telemetry, personal tools monitor
 - Phase 4: Mobile-first PWA (Monochrome Studio, adaptive 3-zone shell, agent status bar, handoff, Grok pending card, review chains, command palette, diff drawer)
 - Phase 5 (prep): WSL2/systemd/launchd units, deployment guide, `npm run verify:host`
-- Review fixes (2026-12-06, Claude Code), all 67 tests + typecheck + lint + build green:
-  - Auth: wildcard CORS removed; Host allowlist (loopback, `*.ts.net`, `HUB_ALLOWED_HOSTS`) blocks DNS rebinding; cross-site `Origin` / `Sec-Fetch-Site` refused; open mode only for direct loopback clients without proxy headers
-  - Edit mode always runs in the thread worktree (400 without a thread, 409 on a repo without commits; brain and stub agents forced to ask), also for `/api/handoff` and `/api/plan`
-  - Claude's final `result` text now wins over first-step narration (`finalTurnText`), in adapters, server persistence and PWA
-  - Claude refuses to spawn unless `CLAUDE_CONFIG_DIR` is set and is not `~/.claude`; reason shown in the agent status bar
-  - Agent guards on both CLIs: `git push` blocked via `pushInsteadOf`, `gh` logged out, GH/Cloudflare tokens stripped, `--disallowedTools` for push/gh/wrangler, commits forced to the personal identity; edit mode refused without one
-  - `agy` flags probed from `agy --help`; refuses if `-p`/`--mode`/modes are missing; no guessed model name (`AGY_MODEL` empty by default)
-  - Agent runs are server-side (`RunManager`): survive iPhone lock / disconnect, SSE replay via `/api/runs/:id/stream?after=N`, heartbeats, PWA auto-reconnect and re-attach on thread load, Stop cancels via `/api/runs/:id/cancel`
-  - `.env.example`, README and `verify:host` (Claude config isolation check) updated
-- PWA redesign "Quiet Studio" (2026-12-06, Claude Code side session), typecheck + lint + 67 tests + build green, verified at 390×844, 820×1180 and 1440×900 in dark and light:
-  - Monochrome tokens + one iris accent (focus, selection, Edit mode only); status colour only on dots; agent monograms replace agent colours; tonal surfaces instead of borders
-  - Markdown rendering for assistant messages and STATE.md (`react-markdown` + `remark-gfm`, code blocks with copy, no raw HTML)
-  - Progressive disclosure: one agent chip in the composer (popover holds status, `unavailableReason`, handoff, personas, context, host tools); message actions = Copy · Hand off · ⋯; inspector collapsed by default on desktop; access token under Status → details
-  - Composer is a single card; iPhone top bar is 4 icons + title (opens ⌘K); sheets/drawers animate (reduced-motion aware); palette has keyboard navigation
-  - Fixed: double safe-area padding, "20793d ago" for epoch timestamps; new app icon + apple-touch/192/512 PNGs; pre-paint theme script; vendor chunks split (`vite.config.ts`)
-  - `docs/ui-spec.md` §1 rewritten (supersedes the agent accent colours)
-- Antigravity live on this Mac (2026-12-06): `agy` 1.5.25 installed from Google's official installer (checksum-verified) into `~/.local/bin`, signed in with Luka's primary Google account; the hub answers through it end to end
-  - Verified: `--mode plan` (hub Ask) is read-only headless (file writes and shell commands auto-denied); `--mode accept-edits` (hub Edit) writes files but cannot run shell commands headless
-  - Adapter now puts `-p <prompt>` last (Go-style flag parsing) and parses agy's real output (`event: init/step_update/result`, `--output-format json` result); non-SUCCESS status becomes an error and `denied_actions` are shown as a note; 69 tests green
-- Brainstorm (2026-12-06, Claude Code side session): desktop app, voice input and remote runs, in `docs/ideas/2026-12-06-desktop-voice-remote.md`. Research only, nothing built. Findings: neither agy's nor Claude's dictation is exposed to other apps (`agy mic-serve` forwards a mic to another agy, not text); `agy --remote-agent` has no print mode or API; Claude `--cloud` works on Pro but returns work by pushing a branch
-- MVP decisions (2026-12-06, Luka, interactive): ADR `docs/adr/0007-mvp-voice-desktop-push-policy.md`. Voice first; Safari "Add to Dock" on the Mac; this MacBook now, Mac Mini later; iPhone through `tailscale serve`; cloud agents may push only their own `claude/*` / `agy/*` branches, with `main` protected by GitHub rulesets (local hub agents still never push); English only, `medium.en`, transcript fills the composer (no auto-send), tap to start/stop
-- Voice input MVP built (2026-12-06, Claude Code side session), typecheck + lint + 80 tests + build green:
-  - whisper.cpp v1.9.6 built from source with Metal into `~/.local/bin` (cmake from PyPI, no Homebrew/sudo); `ggml-medium.en.bin` in `~/.local/share/whisper`, SHA-256 verified
-  - Server: `apps/server/src/transcribe.ts` starts `whisper-server` on demand on a unix socket in `.hub/`, unloads after 15 idle minutes, kills it on exit; routes `GET /api/transcribe/status`, `POST /api/transcribe/warm`, `POST /api/transcribe` (WAV only, 12 MB limit, normal auth); config `HUB_VOICE`, `WHISPER_*`
-  - PWA: `components/VoiceButton.tsx` (mic next to Send, ⌘⇧Space, timer + pulsing dot while recording, disabled with the reason when not HTTPS or not configured), `utils/audio.ts` (browser converts the recording to 16 kHz mono WAV)
-  - Verified in the browser on a second hub instance (port 3002): the real button path transcribed a 4.7 s AAC clip word for word in ~2 s; model warm-up ~1.3 s; whisper child and socket gone after stop. `verify:host` reports voice; setup in `docs/voice-input.md`
-- Full-access policy (2026-12-06, Luka's decision): `HUB_ALWAYS_EDIT` (default on) runs every turn in Edit with all permissions auto-approved (Claude `bypassPermissions`, agy `--dangerously-skip-permissions`); Ask requests are upgraded, threadless repo requests get a "Quick task" thread + worktree, the Global Brain is edited in place, new threads default to edit, and the PWA shows "Full access" instead of the Ask/Edit toggle. Kept: worktree isolation for repos, personal git identity, push/gh/Cloudflare blocks. 70 tests green
-- Usage bars + model/thinking pickers (ADR 0008), 92 tests + typecheck + lint + build green, checked in the browser on 3001 (desktop and 375 px):
-  - Composer strip shows the selected account's 5-hour and weekly bars; tap it for all accounts and groups; agent menu shows mini bars per account
-  - Antigravity: live from `agy usage --json` (free), per quota group (Gemini / Claude & GPT) following the picked model
-  - Claude: from the `rate_limit_event` Claude Code emits on every run (saved in `.hub/claude-usage.json`); "Check now" runs one tiny Haiku turn. First reading: 71% of 5h, 64% of week
-  - Model + Thinking chips for Claude and Antigravity (not Grok Bot); picks saved on the hub in `.hub/agent-models.json` and passed as `--model` / `--effort` on every turn
-- Brainstorm "one brain, Rhythm first" decided (8 answers) in `docs/ideas/2026-12-06-one-brain-rhythm.md`, with the next-session plan and kickoff prompt; AGENTS.md rule 5 added: brainstorming = interactive questions with a recommended option
+- Review fixes (2026-12-06, Claude Code) + PWA redesign "Quiet Studio" + Antigravity live (`agy` 1.5.25) + Voice input MVP (`whisper.cpp` `medium.en` Metal) + Full-access policy (`HUB_ALWAYS_EDIT`) + Usage bars & model/thinking pickers (ADR 0008)
+- **Step 1 (Commit plan):** Committed the 6 `HUB_WORKSPACE_ROOTS` files locally on `main` (`57daf62`, never pushed)
+- **Step 2 (Dock app & Rhythm workspace):**
+  - Documented manual start/stop & Safari **File → Add to Dock…** flow in `README.md`; added `HUB_WORKSPACE_ROOTS="$HOME/Desktop/MaliRitam"` to `.claude/launch.json`
+  - Recorded `docs/adr/0009-one-brain-decisions-distill-outputs.md`
+  - Registered `/Users/luka/Desktop/MaliRitam` as workspace `Rhythm` (`rhythm`) and smoke-tested Ask + Edit (isolated worktree) + DiffDrawer on `http://127.0.0.1:3001`, then cleaned up the smoke worktree/branch so `MaliRitam` stays clean
+- **Step 3 (Decision records with supersede history & lessons):**
+  - Added YAML-frontmatter Markdown `decisions/` and `lessons/` stores (`packages/core/src/store/frontmatter.ts`, `repoHubStore.ts`, `layeredContextStore.ts`), auto-superseding prior current decisions on the same topic and linking `supersedes`/`supersededBy` bidirectionally
+  - Updated `LayeredContextStore.buildContextBundleWithMeta` to inject **only `current` decisions** (plus lessons), excluding superseded decisions
+  - Migrated ADRs 0001–0008 and the 2026-12-06 brainstorm decisions into `~/luka-brain/decisions/` via `ops/migrate-adrs-to-decisions.mjs` (15 records: 11 current, 4 superseded)
+  - Added `/api/decisions`, `/api/decisions/history`, `/api/lessons` and Web UI (`DecisionHistoryModal`, Inspector Brain Decisions/Lessons sections)
+- **Step 4 (Distill/approve & after-turn lesson proposals):**
+  - Added `review_items` SQLite queue (`db.ts`) and `apps/server/src/distill.ts` (`distillThread`, `approveReviewItem`, `extractHubLessons`, `buildTurnAugmentation`)
+  - Chat & SSE stream runs parse and strip trailing ```` ```hub-lessons ... ``` ```` blocks into the pending review queue with zero extra CLI/quota calls
+  - Added `/api/review-items`, `/api/threads/:id/distill`, `/api/review-items/:id/approve`, `/api/review-items/:id/drop`, header **Distill** button, and `DistillReviewSheet`
+- **Step 5 (Output cards & Outputs panel):**
+  - Added `run_outputs` SQLite table and `apps/server/src/outputs.ts` (`.hub/runs/<id>/outputs/`, iOS `xcrun simctl` prompt hints for Rhythm, symlink-safe indexing, `GET /api/outputs`, `GET /api/outputs/:id/content` with `sandbox allow-scripts` CSP for HTML/SVG, `DELETE /api/outputs/:id`)
+  - Added `OutputCard`, `OutputPreviewModal`, inline thread Output cards (`MessageList`), and Inspector **Outputs** tab with kind filters
+- **Header Usage Pill & Universal Interactive Question Cards (`hub-questions`):**
+  - Moved the usage bar out of the composer area into a compact top-header pill (`UsageHeaderPill`: mini `5h` & `W` bars + %, click for full multi-account popover & refresh)
+  - Added universal `hub-questions` prompt guidance (real agents + Grok packed prompts), extraction/stripping (`extractHubQuestions` across `/api/chat`, `/api/chat/stream`, and `/api/agents/grok/reply`), `POST /api/messages/:id/answers`, and clickable `InteractiveQuestionCard` (recommended option sorted first with badge + reason, "Select recommended", custom "Other" input, multi-select support, and compact Answered state)
+- **AI Governance IDE Session Features:**
+  - **Diff stats pill & `DiffDrawer`:** Right-side header pill showing changed file count and `+N −M` lines (including untracked files via `getGitStatus`), opening `DiffDrawer` with file-by-file diffs and exact line changes; inline changed-files card also displays `+additions −deletions`
+  - **Live thinking & tool stream (`ThinkingActivityPanel`):** Parses and streams `thinking` and `tool` events from Claude Code (`claudeCodeAdapter`) and Antigravity (`antigravityAdapter`), showing live thinking text and tool activity with an elapsed timer while running and collapsing cleanly afterward
+  - **Persistent CLI sessions:** Persists per-thread CLI session IDs (`agentSessions` on `threads`, `--resume` for Claude Code, `--conversation` for Antigravity) with compact resumed context, stale-session auto-clear, and `POST /api/threads/:id/reset-session`
+  - **Circular context-fill indicator (`ContextRing`):** SVG progress ring in the composer toolbar showing token/context-window fill and CLI session status with a reset button
+- **Conventional GitHub Branch Naming & Inline Rename (`docs/adr/0011-github-conventional-branch-naming.md`):**
+  - Added deterministic zero-quota intent parser (`apps/server/src/branchName.ts`) naming session worktree branches `<type>/<concise-slug>` (`feat`, `fix`, `refactor`, `docs`, `test`, `perf`, `style`, `ci`, `chore`), preserving issue keys (`fix/42-…`, `feat/rit-18-…`) while ignoring hex colors, using clean `-2`/`-3` collision suffixes only, and auto-upgrading placeholder branches (`chore/new-session`) on the first substantive prompt
+  - Added `renameWorktreeBranch` + `POST /api/git/branch/rename` (`git branch -m` with strict Git/GitHub ref validation) and inline click-to-rename in `DiffDrawer`
+- **Session Feedback, Streaming Reliability, Icons, Compact & Checkpoints:**
+  - Extracted native Mac app icons into `apps/web/public/icons/{antigravity,claude}.png`, added `<AgentIcon />`, replaced letter monograms, removed `"Explicit selection"` subtitles, and added subtle model/effort pills in `MessageList.tsx` & `AgentStatusBar.tsx`
+  - Fixed live streaming & re-attach race (`loadThreadMessages` preserving active streaming placeholder, shared synchronous `streamReducer.ts`), lifted the 40-item activity cap to a 200-item rolling window, upgraded `antigravityAdapter.ts` and `claudeCodeAdapter.ts` for live tool statuses/durations/outputs & model detection, and made `ThinkingActivityPanel` auto-expand live while running and collapse when finished
+  - Added model-aware context window inference (`1M` for Gemini 4 / Antigravity & 1M Claude, `200k` for standard Claude), live `context` & debounced `git_dirty` SSE events, `POST /api/threads/:id/compact` (`apps/server/src/compact.ts`), 75% composer nudge, and collapsible **Session compacted** dividers
+  - Added `run_checkpoints` persistence (`db.ts`) with startup recovery cards (`Run interrupted by server restart` + **Continue session**), clickable workspace `file://` links opening `DiffDrawer` (`Markdown.tsx`), and a follow-up prompt queue above the composer
+- **Smart Capacity Switcher & Overflow Design (`docs/adr/0012-smart-capacity-switcher-and-overflow.md`):**
+  - Resolved single-account Google ToS 2(d) policy & locked in the 3-path **Smart Capacity Switcher** architecture (intra-`agy` quota-pool hop, context-packed `Antigravity <-> Claude Code` handoff, and gated single paid `GEMINI_API_KEY` overflow toggle)
+- **Smart Capacity Switcher & Single-Key Overflow implemented (ADR 0012, Claude Code):**
+  - Core: `AntigravityAdapter` takes `getGeminiApiKey()` resolved per turn; with the callback set, the static/ambient key is never a fallback and `buildAntigravityChildEnv` scrubs `GEMINI_API_KEY`/`GOOGLE_API_KEY` while overflow is OFF
+  - Server: `AccountsService` persists `{ paidGeminiOverflow }` in `.hub/overflow.json`, exposes `overflow: { configured, enabled }` on the Antigravity snapshot, `isPaidOverflowEnabled()` (never true without a key) and `setOverflow()`; `PUT /api/accounts/antigravity/overflow` (400 without `GEMINI_API_KEY`); `index.ts` gates the key on the toggle and keeps `agy usage` on the subscription login
+  - Server: `POST /api/threads/:id/switch-capacity` does a `pool_hop` (same agent: saves the pick, keeps `agentSessions`) or a `cross_agent` handoff (compacts the outgoing session with the incoming agent as summarizer, clears the incoming agent's stale session so the brief is injected, moves `activeAgent`); a bad model 400s before any compaction
+  - Web: `utils/capacity.ts` (trigger at <=15% 5h left or a `rate_limited`/`quota_exceeded` turn, ranked options, per-window dismissals in sessionStorage), `CapacitySwitcherBanner` above the composer, **Capacity & Overflow** section in the header usage popover with quick switches and the overflow switch, `API` badge on the header pill and Antigravity chip while overflow is ON
+  - Browser-checked against live `agy` data (Gemini 95% used): banner and popover render with "Switch to Claude Opus 5.5" recommended. The switch clicks and the ON-state `API` badge were not clicked through in the browser (they would write the live `.hub/` state; no paid key on this host); server tests cover the switches
+- **Verification:** `npm run typecheck`, `npm run lint`, `npm test` (22 files, 149/149 tests), and `npm run build` all green
+- Restarted the hub on `http://127.0.0.1:3001` with the new build (the capacity strip shows on live data)
+- **Multi-account Google switcher brainstorm (ADR 0013):** Luka overrode the single-account rule: up to three Google AI Pro accounts, one hub folder each (agy keeps its login per home folder, checked), one-click suggested switches, try-resume-else-handoff, all three usage readings side by side, Add account button, paid key overflow removed. `AGENTS.md` Rule 4, README, ADR 0003 and ADR 0012 updated to match
+- **Obsidian Soot-Sprite Mascot Companion, `/btw` Side-Channel, & Tactile Feedback (`docs/adr/0010-mascot-companion-btw-and-feedback.md`):**
+  - Added procedural obsidian soot-sprite (`MascotSprite`) across all 8 states (`idle`, `thinking`, `typing`, `terminal`, `searching`, `waiting`, `celebrating`, `dizzy`) with live PNG sprite-sheet drop-in support (`apps/web/public/mascot/manifest.json`, `GET /api/mascot/manifest`, `GET /mascot/:filename`)
+  - Added warm plain-English live narration (`deriveMascotMood`) + perched `/btw` trigger on `ThinkingActivityPanel` and empty thread view (`MessageList`)
+  - Added non-interrupting `POST /api/btw` + `MascotBtwPopover` with 3 zero-quota instant chips (`"What's it doing?"`, `"Is it stuck?"`, `"Summarize so far"`) and fast read-only side-channel model check-ins (`haiku`/`low`, no `conversationId` or DB message mutation)
+  - Added `RoamingMascotDock` (`GET /api/runs/active` polling), synthesized Web Audio lo-fi sounds + `navigator.vibrate` haptics (`feedback.ts`, header & `⌘K` mute toggle), `MascotLabModal` (`⌘K` / `?lab=mascot` with local drag-and-drop PNG strip tester), and `docs/mascot-prompts.md`
+- **Repo-owned loop brainstorm (ADR 0014, Claude Code):** [docs/adr/0014-repo-owned-loop-and-roadmap.md](docs/adr/0014-repo-owned-loop-and-roadmap.md). 0013 wins over the brief ("no silent pooling"); each repo owns its loop in plain files and the hub maps, reviews and measures it; per-repo kit = `docs/LESSONS.md` only; agent proposes lessons, Luka approves; private GitHub backup for hub + `~/luka-brain` (Luka pushes); full access kept; no Codex; no freeze, all features kept and improved; global brain = cross-project only. Checked: hub agents don't load NebCore skills
+- **Multi-account Google switcher implemented (ADR 0013, Claude Code):**
+  - Core: `AntigravityAdapter` resolves a home folder per turn (`resolveAccountHome`), `buildAntigravityChildEnv` sets `HOME` and scrubs Google keys; a refused `--conversation` resume reruns the same turn once fresh with a handoff brief (`resumeFallbackContext`, "Fresh conversation" step)
+  - Server: `apps/server/src/agyAccounts.ts` (folders `.hub/agy-accounts/<n>/` mode 0700 with git/ssh/gh links and no keychain link, email from agy's log, conversation file sync between folders, Terminal sign-in script); `AccountsService` reads usage, models and default per account, saves `{ active, emails }` in `.hub/agy-accounts.json`; routes `PUT /api/accounts/antigravity/active-account` and `POST /api/accounts/antigravity/add-account`; `switch-capacity` takes `account` (`account_switch`)
+  - Web: Google accounts section in the usage popover (A1/A2/A3 rows with Gemini and Claude & GPT bars, Use, Add Google account), A-badge on the header pill and Antigravity chip, strip ranks other accounts' pools by room left
+  - Paid `GEMINI_API_KEY` overflow removed (config, adapter, route, UI, `.env.example`)
+  - Browser-checked on a throwaway hub (port 3011, scratch `.hub`, stand-in agy usage for A2/A3): popover rows, badge, low-quota strip on A2 with "Switch to A3 · Claude Opus 5.5" recommended, click switched to A3 with toast and badge. Live `.hub/` untouched
+  - `npm run typecheck`, `npm run lint`, `npm test` (22 files, 160/160), `npm run build` green
 
 ## In flight
-- Nothing running. Review fixes, the PWA redesign, voice input and the usage bars/pickers are uncommitted in the working tree.
-- iPhone voice: waiting for Luka to install Tailscale on this Mac and sign in (Mac + iPhone), then `tailscale serve --bg http://127.0.0.1:3001` and `TAILSCALE_ALLOWED_USER` in the hub's env
+- Session feedback, live streaming, Mac app icons, context compact, and checkpoints changes (plus Steps 2–5, `STATE.md`, `README.md`, `docs/adr/0009`–`0012`, and new core/server/web code & tests) are uncommitted in the working tree for Luka's review (not pushed).
+- Live hub server on `http://127.0.0.1:3001` restarted with the ADR 0013 build (no accounts added yet, so it still uses the host `~/.gemini` login).
+- ADR 0013 code is uncommitted in the working tree (not pushed).
+- iPhone voice: waiting for Luka to install Tailscale on this Mac and sign in (Mac + iPhone), then `tailscale serve --bg http://127.0.0.1:3001` and `TAILSCALE_ALLOWED_USER` in the hub's env.
 
 ## Next
-- **Start here:** follow "Plan for the next session" in `docs/ideas/2026-12-06-one-brain-rhythm.md` (1 commit with Luka's OK, 2 Dock app + register Rhythm, 3 decision records with supersede, 4 Distill/approve + lessons, 5 Outputs cards/panel). Desktop decision changed: Dock app started by hand, no launchd on the MacBook
-- This Mac: personal Claude Pro login in `~/.claude-personal` is done and verified end to end (hub replied via Claude). Start the hub with the `hub` config in `.claude/launch.json` (sets the personal env inline; the work NebGuard hook blocks agents from writing `.env`). `~/projects` does not exist yet, so no repos are discovered
-- Smoke test in the browser: ask + edit on a scratch repo, lock-screen reconnect on iPhone over Tailscale
-- Mac Mini setup (launchd unit, `tailscale serve`, `npm run verify:host`)
-- Knowledge-base follow-ups from the review: auto-capture of decisions into the brain, structured handoff briefs
-- Visually check the redesigned diff drawer and Edit mode once a repo workspace is registered (only Global Brain exists here, so both were untested in the browser)
-- Commit the review fixes and the redesign once tested
-- Restart the hub on 3001 (the running instance predates voice) and try the mic in Safari; then Safari → File → Add to Dock
-- After the iPhone works: Mac Mini; `agy acp` adapter; Claude cloud runs (persisted runs, `ls-remote` tracking, fetch into DiffDrawer) once GitHub rulesets protect `main` (ADR 0007)
-- Before the Mini move: `ops/macos/com.luka.ai-hub.plist` points at `~/projects/luka-ai-hub` and sets only `NODE_ENV`/`PATH`; `CLAUDE_CONFIG_DIR` and `PERSONAL_GIT_*` must come from `.env` or the plist
+Roadmap from ADR 0014 (approved order):
+1. **Backup:** `git init` `~/luka-brain`; create private personal GitHub repos for the hub and the brain; commit the hub working tree in logical chunks after Luka confirms; Luka pushes
+2. **Rhythm lessons:** `docs/LESSONS.md` + 2 `AGENTS.md` lines in `~/Desktop/MaliRitam`, on a feature branch
+3. **Workspace map:** per-workspace role paths (state, handoff, decisions, lessons); stop prompt-prefix injection (`server.ts:609`) for repos with `AGENTS.md`
+4. **Lesson approval:** agent-drafted lesson → review queue → approve writes the repo's lessons file (replaces per-turn `hub-lessons`)
+5. **Brief + global brain:** amend the brief to "no silent pooling"; move hub-specific decisions out of `~/luka-brain/decisions/` into `docs/adr`, fix the stale `~/luka-brain/AGENTS.md`, delete the 1970 `STATE.md`
+6. **Check 2026-12-20:** lessons added, proposals approved, repeated mistakes in the friction log
+- Before Tailscale: fix `apps/server/src/auth.ts:139` (trusts `Tailscale-User-Login` from loopback)
+- Sign in A1, A2, A3 with **Add Google account** in the usage popover, then try a real account switch mid-conversation (answers the resume question below)
+- Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move
 
 ## Open questions
-- Usage bars: should Claude's reading also update from Luka's own interactive `claude` sessions? That needs a status-line script in `~/.claude-personal/settings.json` that writes `rate_limits` to a file the hub reads (not done; Claude-in-hub runs and Check now cover it today)
-- Antigravity accounts: agy holds one Google login (macOS Keychain, no profile option). Recommendation given: one account for the hub, no automatic switching on limits (AGENTS.md rule, suspension risk); manual `/logout` + sign-in if ever needed. Luka to decide what to do with the other two subscriptions
-- The 11 design questions from the 2026-12-06 review (brain layout, handoff brief format, Grok webhook vs copy-paste, multi-account Antigravity policy, etc.) are still unanswered
-- Whether to connect an actual Grok Bot routine webhook URL later (copy-paste bridge works today; webhook slots are wired)
-- Still open from the desktop/voice/remote brainstorm: menu-bar wrapper after a week with the Dock app; Web Push on iPhone; approve-on-phone via ACP vs full access forever; Remote Control daemons on the Mini; which repos the Claude GitHub App may see
+- Multi-account: does `agy --conversation <id>` from one Google account resume on another? ADR 0013 tries it first and falls back to a handoff; first real switch will tell.
+- Usage bars: should Claude's reading also update from Luka's own interactive `claude` sessions via a status-line script in `~/.claude-personal/settings.json`?
+- Deferred from earlier brainstorms: menu-bar wrapper after a week with the Safari Dock app; Web Push on iPhone; Grok routine webhook URLs; which repos the Claude GitHub App may see.
+- Where does Luka's brief (with the "no pooling quotas" rule) live? It isn't on disk; amend it to "no silent pooling" wherever it is
+- Which `~/luka-brain` lessons and preferences count as cross-project (decision 11) once hub-specific decisions move out?
