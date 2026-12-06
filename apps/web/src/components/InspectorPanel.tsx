@@ -1,0 +1,423 @@
+import { ChevronRight, Moon, RefreshCw, Sun, UploadCloud, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import type {
+  AuthIdentity,
+  BrainSyncResult,
+  BrainSyncStatus,
+  ContextPayload,
+  GitStatusResult,
+  TelemetryPayload
+} from "../types.ts";
+import {
+  formatChars,
+  formatRelativeTime,
+  getHonestDotClass,
+  getToolDotClass
+} from "../utils/format.ts";
+import { Markdown } from "./Markdown.tsx";
+
+export type InspectorTab = "brain" | "diff" | "usage";
+
+interface InspectorPanelProps {
+  tab: InspectorTab;
+  onTabChange: (tab: InspectorTab) => void;
+  contextData: ContextPayload | null;
+  telemetry: TelemetryPayload | null;
+  gitStatus: GitStatusResult | null;
+  brainSyncStatus: BrainSyncStatus | null;
+  brainSyncBusy: boolean;
+  lastBrainSyncResult: BrainSyncResult | null;
+  identity: AuthIdentity | null;
+  theme: "dark" | "light";
+  savedToken: string;
+  onSyncBrain: (action: "pull" | "push" | "sync", confirmPush?: boolean) => Promise<void>;
+  onOpenDiffDrawer: () => void;
+  onOpenCapture: (kind: "idea" | "adr" | "state") => void;
+  onToggleTheme: () => void;
+  onSaveToken: (token: string) => void;
+  onRefreshTools: () => Promise<void>;
+  onClose?: () => void;
+}
+
+function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="text-[12.5px] font-semibold text-[var(--text-primary)]">{title}</h3>
+        {aside && <div className="text-[12px] text-[var(--text-muted)]">{aside}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Row({ children, onClick }: { children: ReactNode; onClick?: () => void }) {
+  const cls =
+    "flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-[13px] border-t border-[var(--border-hairline)] first:border-t-0";
+  return onClick ? (
+    <button type="button" onClick={onClick} className={`${cls} transition-colors hover:bg-[var(--bg-hover)]`}>
+      {children}
+    </button>
+  ) : (
+    <div className={cls}>{children}</div>
+  );
+}
+
+function Group({ children }: { children: ReactNode }) {
+  return <div className="overflow-hidden rounded-xl bg-[var(--bg-card)]">{children}</div>;
+}
+
+export function InspectorPanel({
+  tab,
+  onTabChange,
+  contextData,
+  telemetry,
+  gitStatus,
+  brainSyncStatus,
+  brainSyncBusy,
+  lastBrainSyncResult,
+  identity,
+  theme,
+  savedToken,
+  onSyncBrain,
+  onOpenDiffDrawer,
+  onOpenCapture,
+  onToggleTheme,
+  onSaveToken,
+  onRefreshTools,
+  onClose
+}: InspectorPanelProps) {
+  const [tokenDraft, setTokenDraft] = useState(savedToken);
+  const [confirmPush, setConfirmPush] = useState(false);
+
+  const canPushBrain =
+    Boolean(brainSyncStatus?.remoteConfigured) &&
+    Boolean(brainSyncStatus?.remoteOwnerAllowed) &&
+    ((brainSyncStatus?.ahead ?? 0) > 0 ||
+      Boolean(lastBrainSyncResult?.pushSkippedReason?.includes("confirmPush")));
+
+  const changedCount = gitStatus?.changedCount ?? 0;
+
+  return (
+    <div className="flex h-full flex-col bg-[var(--bg-sidebar)]">
+      {/* Tabs */}
+      <div className="flex items-center gap-2 px-3 pb-2 pt-3">
+        <div className="segmented flex-1" role="tablist" aria-label="Inspector">
+          {(
+            [
+              { id: "brain", label: "Brain" },
+              { id: "diff", label: changedCount > 0 ? `Changes ${changedCount}` : "Changes" },
+              { id: "usage", label: "Status" }
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              data-active={tab === item.id ? "true" : undefined}
+              onClick={() => onTabChange(item.id)}
+              className="flex-1 justify-center"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label="Close inspector" className="btn-icon btn-icon-sm">
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      <div className="safe-pb flex-1 space-y-6 overflow-y-auto thin-scroll px-4 pt-3">
+        {tab === "brain" && (
+          <>
+            <Section
+              title="STATE.md"
+              aside={formatRelativeTime(contextData?.summary.lastUpdated)}
+            >
+              <div className="max-h-[42vh] overflow-y-auto thin-scroll rounded-xl bg-[var(--bg-card)] px-3.5 py-3">
+                {contextData?.state ? (
+                  <Markdown size="sm">{contextData.state}</Markdown>
+                ) : (
+                  <p className="text-[13px] text-[var(--text-muted)]">No STATE.md yet.</p>
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1">
+                <button type="button" onClick={() => onOpenCapture("state")} className="btn btn-ghost btn-sm">
+                  Update state
+                </button>
+                <button type="button" onClick={() => onOpenCapture("idea")} className="btn btn-ghost btn-sm">
+                  New idea
+                </button>
+                <button type="button" onClick={() => onOpenCapture("adr")} className="btn btn-ghost btn-sm">
+                  New ADR
+                </button>
+              </div>
+            </Section>
+
+            <Section title="Ideas" aside={contextData?.ideas.length ?? 0}>
+              {(contextData?.ideas.length ?? 0) === 0 ? (
+                <p className="text-[13px] text-[var(--text-muted)]">Nothing captured yet.</p>
+              ) : (
+                <Group>
+                  {(contextData?.ideas ?? []).slice(0, 8).map((idea) => (
+                    <Row key={idea.path}>
+                      <span className="min-w-0 truncate text-[var(--text-primary)]">{idea.title}</span>
+                      <span className="shrink-0 text-[11.5px] text-[var(--text-subtle)]">{idea.date}</span>
+                    </Row>
+                  ))}
+                </Group>
+              )}
+            </Section>
+
+            <Section title="Decisions" aside={contextData?.adrs.length ?? 0}>
+              {(contextData?.adrs.length ?? 0) === 0 ? (
+                <p className="text-[13px] text-[var(--text-muted)]">No ADRs recorded yet.</p>
+              ) : (
+                <Group>
+                  {(contextData?.adrs ?? []).slice(0, 8).map((adr) => (
+                    <Row key={adr.path}>
+                      <span className="min-w-0 truncate text-[var(--text-primary)]">{adr.title}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--text-subtle)]">
+                        {String(adr.number).padStart(4, "0")}
+                      </span>
+                    </Row>
+                  ))}
+                </Group>
+              )}
+            </Section>
+
+            <Section title="Global Brain sync">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-card)] py-1.5 pl-3.5 pr-1.5">
+                <span className="min-w-0 truncate text-[12.5px] text-[var(--text-muted)]">
+                  {brainSyncStatus?.isGitRepo
+                    ? `${brainSyncStatus.branch} · ${
+                        brainSyncStatus.markdownChanges.length > 0
+                          ? `${brainSyncStatus.markdownChanges.length} unsynced`
+                          : "up to date"
+                      }`
+                    : "Not a git repo yet"}
+                </span>
+                <button
+                  type="button"
+                  disabled={brainSyncBusy}
+                  onClick={() => void onSyncBrain("sync", false)}
+                  className="btn btn-ghost btn-sm"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${brainSyncBusy ? "animate-spin" : ""}`} />
+                  Sync
+                </button>
+              </div>
+              {canPushBrain && !confirmPush && (
+                <button type="button" onClick={() => setConfirmPush(true)} className="btn btn-sm mt-2 w-full">
+                  <UploadCloud className="h-3.5 w-3.5" />
+                  Push to GitHub…
+                </button>
+              )}
+              {confirmPush && (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={brainSyncBusy}
+                    onClick={async () => {
+                      await onSyncBrain("push", true);
+                      setConfirmPush(false);
+                    }}
+                    className="btn btn-primary btn-sm flex-1"
+                  >
+                    Confirm push
+                  </button>
+                  <button type="button" onClick={() => setConfirmPush(false)} className="btn btn-ghost btn-sm">
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </Section>
+          </>
+        )}
+
+        {tab === "diff" && (
+          <>
+            {contextData?.workspace.kind !== "repo" ? (
+              <p className="rounded-xl bg-[var(--bg-card)] p-4 text-[13px] leading-relaxed text-[var(--text-muted)]">
+                The Global Brain is Markdown only. Open a repository to review code changes and worktrees.
+              </p>
+            ) : (
+              <>
+                <Section title="Working tree">
+                  <div className="rounded-xl bg-[var(--bg-card)] p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate font-mono text-[12.5px] text-[var(--text-primary)]">
+                        {gitStatus?.worktreeBranch || gitStatus?.branch || "—"}
+                      </span>
+                      <span className="shrink-0 text-[12px] text-[var(--text-muted)]">
+                        {changedCount === 0 ? "clean" : `${changedCount} changed`}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+                      {gitStatus?.isWorktree
+                        ? "Isolated thread worktree. Main stays untouched until you merge."
+                        : "Switch the composer to Edit to give this thread its own worktree."}
+                    </p>
+                    <button type="button" onClick={onOpenDiffDrawer} className="btn btn-primary btn-sm mt-3 w-full">
+                      Review changes
+                    </button>
+                  </div>
+                </Section>
+
+                {(gitStatus?.files ?? []).length > 0 && (
+                  <Section title="Files">
+                    <Group>
+                      {gitStatus?.files.map((f) => (
+                        <Row key={f.path} onClick={onOpenDiffDrawer}>
+                          <span className="flex min-w-0 items-center gap-2.5 font-mono text-[12px]">
+                            <span className="w-3 shrink-0 text-[var(--text-subtle)]">{f.status}</span>
+                            <span className="truncate text-[var(--text-secondary)]">{f.path}</span>
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px]">
+                            <span className="text-[var(--diff-add-fg)]">+{f.additions}</span>{" "}
+                            <span className="text-[var(--diff-del-fg)]">−{f.deletions}</span>
+                          </span>
+                        </Row>
+                      ))}
+                    </Group>
+                  </Section>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {tab === "usage" && (
+          <>
+            <Section title="Agents">
+              <Group>
+                {(telemetry?.agents ?? []).map((a) => (
+                  <Row key={a.id}>
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-2">
+                        <span className={`dot ${getHonestDotClass(a.statusLabel, a.available)}`} />
+                        <span className="font-medium text-[var(--text-primary)]">{a.displayName}</span>
+                      </span>
+                      {!a.available && a.unavailableReason && (
+                        <span className="mt-0.5 block pl-[15px] text-[12px] text-[var(--status-warn)]">
+                          {a.unavailableReason}
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 text-right text-[12px] text-[var(--text-muted)]">
+                      {a.statusLabel}
+                      <span className="block text-[11px] text-[var(--text-subtle)]">
+                        {a.turns} turns{a.rateLimitedCount > 0 ? ` · ${a.rateLimitedCount} limits` : ""}
+                      </span>
+                    </span>
+                  </Row>
+                ))}
+              </Group>
+            </Section>
+
+            {telemetry?.contextBudget && (
+              <Section
+                title="Context bundle"
+                aside={`${formatChars(telemetry.contextBudget.usedChars)} of ${formatChars(
+                  telemetry.contextBudget.maxChars
+                )}`}
+              >
+                <Group>
+                  {telemetry.contextBudget.sources.map((src, i) => (
+                    <Row key={`${src.label}-${i}`}>
+                      <span className="min-w-0 truncate text-[var(--text-secondary)]">
+                        {src.label}
+                        <span className="text-[var(--text-subtle)]"> · {src.layer}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
+                        {formatChars(src.chars)}
+                        {src.truncated ? " trimmed" : ""}
+                      </span>
+                    </Row>
+                  ))}
+                </Group>
+              </Section>
+            )}
+
+            {telemetry?.tools && (
+              <Section
+                title="Host tools"
+                aside={
+                  <button
+                    type="button"
+                    onClick={() => void onRefreshTools()}
+                    className="text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    Refresh
+                  </button>
+                }
+              >
+                <Group>
+                  {[telemetry.tools.gh, telemetry.tools.cloudflare, telemetry.tools.git].map((tool) => (
+                    <Row key={tool.id}>
+                      <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <span className={`dot mt-[7px] ${getToolDotClass(tool.status)}`} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[var(--text-primary)]">{tool.name}</span>
+                          <span
+                            className="mt-0.5 block text-[12px] leading-snug text-[var(--text-muted)] [overflow-wrap:anywhere]"
+                            title={tool.detail}
+                          >
+                            {tool.detail || tool.status}
+                          </span>
+                        </span>
+                      </span>
+                    </Row>
+                  ))}
+                </Group>
+              </Section>
+            )}
+
+            <Section title="Preferences">
+              <Group>
+                <Row onClick={onToggleTheme}>
+                  <span className="text-[var(--text-primary)]">Appearance</span>
+                  <span className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                    {theme === "dark" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+                    {theme === "dark" ? "Dark" : "Light"}
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </span>
+                </Row>
+              </Group>
+
+              <details className="group mt-3">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                  <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+                  Access token
+                  <span className="ml-auto font-mono text-[11px] text-[var(--text-subtle)]">
+                    {identity ? `${identity.authMethod}${identity.user ? `: ${identity.user}` : ""}` : "checking"}
+                  </span>
+                </summary>
+                <div className="mt-2.5 space-y-2">
+                  <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
+                    Not needed over Tailscale Serve. Only set HUB_TOKEN for non-Tailscale access.
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="password"
+                      placeholder="HUB_TOKEN"
+                      value={tokenDraft}
+                      onChange={(e) => setTokenDraft(e.target.value)}
+                      className="field min-w-0 flex-1"
+                    />
+                    <button type="button" onClick={() => onSaveToken(tokenDraft.trim())} className="btn">
+                      Save
+                    </button>
+                  </div>
+                </div>
+              </details>
+            </Section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,329 @@
+import * as Popover from "@radix-ui/react-popover";
+import { ArrowRightLeft, Check, ChevronDown, GitBranch, Lock, Zap } from "lucide-react";
+import type { ReactNode } from "react";
+import { MiniUsage } from "./AccountControls.tsx";
+import type {
+  AccountSnapshot,
+  AgentTelemetry,
+  ContextBudgetMeta,
+  GrokPersonaInfo,
+  PersonalToolsSnapshot,
+  ThreadMode,
+  WorkspaceKind
+} from "../types.ts";
+import {
+  formatChars,
+  getAgentVisual,
+  getHonestTone,
+  getToolDotClass,
+  toneDotClass
+} from "../utils/format.ts";
+
+interface AgentStatusBarProps {
+  selectedAgent: string;
+  selectedPersona: string;
+  personas: GrokPersonaInfo[];
+  agents: AgentTelemetry[];
+  contextBudget: ContextBudgetMeta | null;
+  tools: PersonalToolsSnapshot | null;
+  mode: ThreadMode;
+  /** Hub policy: always Edit with full permissions, so no Ask/Edit toggle. */
+  alwaysEdit?: boolean;
+  workspaceKind: WorkspaceKind;
+  worktreeBranch: string | null;
+  pendingGrokCount: number;
+  hasLastAssistantMessage: boolean;
+  onSelectAgent: (agentId: string) => void;
+  onSelectPersona: (personaId: string) => void;
+  onToggleMode: (nextMode: ThreadMode) => void;
+  onQuickHandoff: (targetAgent: string) => void;
+  onOpenWorktreeDiff: () => void;
+  /** Subscription usage per account, shown under each agent in the menu. */
+  accounts?: AccountSnapshot[];
+  /** Model + thinking pickers for the selected agent, right after the agent chip. */
+  pickers?: ReactNode;
+}
+
+const AGENT_ORDER = ["claude", "antigravity", "grok"] as const;
+
+/**
+ * Composer controls: one agent chip (with a calm health dot) that opens the
+ * agent/decision popover, plus the Ask/Edit control. Everything else
+ * (per-agent status, unavailableReason, handoff, context, host tools) lives
+ * in the popover.
+ */
+export function AgentStatusBar({
+  selectedAgent,
+  selectedPersona,
+  personas,
+  agents,
+  contextBudget,
+  tools,
+  mode,
+  alwaysEdit = false,
+  workspaceKind,
+  worktreeBranch,
+  pendingGrokCount,
+  hasLastAssistantMessage,
+  onSelectAgent,
+  onSelectPersona,
+  onToggleMode,
+  onQuickHandoff,
+  onOpenWorktreeDiff,
+  accounts = [],
+  pickers
+}: AgentStatusBarProps) {
+  const activePersona =
+    personas.find((p) => p.id === selectedPersona) ??
+    personas[0] ?? {
+      id: "grok-pm",
+      handle: "@grok-pm",
+      name: "Grok PM",
+      role: "Product Manager"
+    };
+  const grokChipLabel = activePersona.handle.replace(/^@grok-?/i, "").toUpperCase() || "PM";
+  const isEditLocked = workspaceKind === "brain";
+
+  const activeAgentTelemetry = agents.find((a) => a.id === selectedAgent);
+  const activeAgentConstrained =
+    activeAgentTelemetry &&
+    (activeAgentTelemetry.lastStatus === "rate_limited" ||
+      activeAgentTelemetry.lastStatus === "error" ||
+      !activeAgentTelemetry.available);
+  const recommendedFallback =
+    activeAgentTelemetry?.suggestedHandoffTo ||
+    (selectedAgent === "antigravity" ? "claude" : "antigravity");
+
+  const activeTone = activeAgentTelemetry
+    ? getHonestTone(activeAgentTelemetry.statusLabel, activeAgentTelemetry.available)
+    : "ok";
+  const visual = getAgentVisual(selectedAgent);
+  const chipLabel = selectedAgent === "grok" ? `Grok · ${grokChipLabel}` : visual.shortName;
+
+  const rows = AGENT_ORDER.map((id) => ({
+    id,
+    visual: getAgentVisual(id),
+    telemetry: agents.find((a) => a.id === id)
+  }));
+
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <Popover.Root>
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            aria-label={`Agent: ${chipLabel}. Open agent status`}
+            className="inline-flex h-8 shrink-0 items-center gap-2 rounded-[10px] px-2 text-[13px] font-medium sm:px-2.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)]"
+          >
+            <span className={`dot ${toneDotClass(activeTone)}`} />
+            <span className="truncate">{chipLabel}</span>
+            {pendingGrokCount > 0 && (
+              <span className="text-[11.5px] font-normal text-[var(--text-muted)]">· {pendingGrokCount} waiting</span>
+            )}
+            <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] sm:block" />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            side="top"
+            align="start"
+            sideOffset={10}
+            collisionPadding={12}
+            className="menu anim-pop w-[min(22rem,calc(100vw-24px))] p-1.5"
+          >
+            <div className="menu-label">Agents</div>
+            {rows.map(({ id, visual: v, telemetry: t }) => {
+              const tone = t ? getHonestTone(t.statusLabel, t.available) : "ok";
+              const unavailable = t && !t.available;
+              const hint = (unavailable && t?.unavailableReason) || t?.lastHint || v.roleHint;
+              const isSelected = selectedAgent === id;
+              const canQuickHandoff =
+                hasLastAssistantMessage && id !== selectedAgent && (t?.available ?? true);
+              return (
+                <div key={id}>
+                  <div className="menu-item !items-start" data-active={isSelected ? "true" : undefined}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectAgent(id)}
+                      className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                    >
+                      <span className="monogram mt-px">{v.monogram}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span className="font-medium">{t?.displayName ?? v.shortName}</span>
+                          <span className={`dot ${toneDotClass(tone)}`} />
+                          <span className="text-[12px] text-[var(--text-muted)]">
+                            {t?.statusLabel ?? "Ready"}
+                          </span>
+                        </span>
+                        <span
+                          className={`mt-0.5 block text-[12px] leading-snug ${
+                            unavailable && t?.unavailableReason
+                              ? "text-[var(--status-warn)]"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {hint}
+                        </span>
+                        {(id === "claude" || id === "antigravity") && (
+                          <MiniUsage snap={accounts.find((a) => a.agent === id)} />
+                        )}
+                        {t && t.turns > 0 && (
+                          <span className="mt-0.5 block text-[11.5px] text-[var(--text-subtle)]">
+                            {t.turns} {t.turns === 1 ? "turn" : "turns"} this workspace
+                          </span>
+                        )}
+                      </span>
+                      {isSelected && <Check className="mt-0.5 h-4 w-4 shrink-0 !text-[var(--text-primary)]" />}
+                    </button>
+                    {canQuickHandoff && (
+                      <button
+                        type="button"
+                        onClick={() => onQuickHandoff(id)}
+                        className="btn btn-sm shrink-0 !h-7 !px-2 !text-[12px]"
+                        title={`Hand the last answer to ${v.shortName}`}
+                      >
+                        <ArrowRightLeft className="h-3 w-3" />
+                        Hand off
+                      </button>
+                    )}
+                  </div>
+
+                  {id === "grok" && personas.length > 0 && (
+                    <div className="mb-1 ml-[42px] mt-0.5 flex flex-wrap gap-1">
+                      {personas.map((p) => {
+                        const active = selectedAgent === "grok" && selectedPersona === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            title={`${p.name}: ${p.role}${p.webhookConfigured ? " (webhook)" : ""}`}
+                            onClick={() => {
+                              onSelectPersona(p.id);
+                              onSelectAgent("grok");
+                            }}
+                            className={`h-7 rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
+                              active
+                                ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                                : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                            }`}
+                          >
+                            {p.handle.replace(/^@grok-?/i, "") || p.handle}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {activeAgentConstrained && hasLastAssistantMessage && (
+              <div className="mx-1 mt-1.5 flex items-center justify-between gap-2 rounded-[10px] bg-[var(--bg-card)] px-3 py-2 text-[12.5px]">
+                <span className="text-[var(--text-secondary)]">
+                  {activeAgentTelemetry?.displayName} is {activeAgentTelemetry?.statusLabel.toLowerCase()}.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onQuickHandoff(recommendedFallback)}
+                  className="btn btn-primary btn-sm !h-7"
+                >
+                  Hand off to {getAgentVisual(recommendedFallback).shortName}
+                </button>
+              </div>
+            )}
+
+            <div className="menu-sep" />
+            <div className="space-y-1.5 px-2.5 pb-1.5 pt-0.5 text-[12px] text-[var(--text-muted)]">
+              <div className="flex items-center justify-between gap-2">
+                <span>Context loaded</span>
+                <span className="font-mono text-[11.5px]">
+                  {contextBudget
+                    ? `${formatChars(contextBudget.usedChars)} of ${formatChars(contextBudget.maxChars)}`
+                    : "—"}
+                </span>
+              </div>
+              {tools && (
+                <div className="flex items-start justify-between gap-3">
+                  <span className="shrink-0">Host tools</span>
+                  <span className="flex flex-wrap justify-end gap-x-3 gap-y-1">
+                    {[tools.gh, tools.cloudflare, tools.git].map((tool) => (
+                      <span
+                        key={tool.id}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap"
+                        title={`${tool.name}: ${tool.detail || tool.status}`}
+                      >
+                        <span className={`dot !h-1.5 !w-1.5 ${getToolDotClass(tool.status)}`} />
+                        {tool.name.replace(/\s*\(.*\)$/, "")}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              )}
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+
+      {pickers}
+
+      {alwaysEdit ? (
+        <span
+          className="hidden h-8 items-center gap-1.5 rounded-[10px] px-2 text-[12px] font-medium text-[var(--accent-fg)] sm:inline-flex"
+          title={
+            workspaceKind === "brain"
+              ? "Full access: agents edit the Global Brain directly, with all permissions auto-approved."
+              : "Full access: agents edit inside this thread's isolated git worktree, with all permissions auto-approved. Pushing stays with you."
+          }
+        >
+          <Zap className="h-3.5 w-3.5" />
+          <span className="hidden md:inline">Full access</span>
+        </span>
+      ) : (
+      <div
+        className="segmented"
+        role="radiogroup"
+        aria-label="Thread mode"
+        title={
+          isEditLocked
+            ? "Global Brain is Markdown-only, so it stays in Ask. Repos support Edit in an isolated worktree."
+            : "Ask is read-only. Edit lets the agent work inside this thread's isolated git worktree."
+        }
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === "ask"}
+          data-active={mode === "ask" ? "true" : undefined}
+          onClick={() => onToggleMode("ask")}
+        >
+          Ask
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === "edit"}
+          disabled={isEditLocked}
+          data-accent={mode === "edit" ? "true" : undefined}
+          onClick={() => onToggleMode("edit")}
+        >
+          {isEditLocked && <Lock className="h-3 w-3" />}
+          Edit
+        </button>
+      </div>
+      )}
+
+      {mode === "edit" && worktreeBranch && (
+        <button
+          type="button"
+          onClick={onOpenWorktreeDiff}
+          title={`Isolated worktree: ${worktreeBranch}. Review changes`}
+          className="hidden h-8 min-w-0 items-center gap-1.5 rounded-[10px] px-2 font-mono text-[11.5px] text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-soft)] md:inline-flex"
+        >
+          <GitBranch className="h-3.5 w-3.5 shrink-0" />
+          <span className="max-w-[160px] truncate">{worktreeBranch}</span>
+        </button>
+      )}
+    </div>
+  );
+}

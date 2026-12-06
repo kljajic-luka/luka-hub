@@ -1,50 +1,47 @@
-export interface AgentSummary {
-  id: string;
-  displayName: string;
-  capabilities: string[];
-  stub: boolean;
-  mode: string;
-  available: boolean;
-}
-
-export interface RouteDecision {
-  agentId: string;
-  reason: string;
-  explicitOverride: boolean;
-}
-
-export interface IdeaEntry {
-  filename: string;
-  path: string;
-  title: string;
-  date: string;
-  agent: string;
-  content: string;
-}
-
-export interface ContextPayload {
-  rules: string;
-  state: string;
-  ideas: IdeaEntry[];
-  bundle: string;
-}
-
-export interface StreamEvent {
-  type: "route" | "start" | "delta" | "message" | "tool" | "pending" | "done" | "error";
-  data: Record<string, unknown>;
-}
+import type {
+  AccountAgentId,
+  AccountSnapshot,
+  EffortLevel,
+  AuthIdentity,
+  BrainSyncResult,
+  BrainSyncStatus,
+  ContextBudgetMeta,
+  ContextPayload,
+  DiscoveredRepo,
+  GitDiffResult,
+  GitStatusResult,
+  GrokPersonaInfo,
+  GrokRequestRecord,
+  PersonalToolsSnapshot,
+  RunSnapshot,
+  StreamEvent,
+  TelemetryPayload,
+  ThreadMessage,
+  ThreadMode,
+  ThreadRecord,
+  WorkspaceContextSummary,
+  WorkspaceWithMeta
+} from "./types.ts";
 
 const TOKEN_STORAGE_KEY = "luka_hub_token";
 
 export function getSavedToken(): string {
-  return localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 export function setSavedToken(token: string): void {
-  if (token) {
-    localStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
   }
 }
 
@@ -60,97 +57,442 @@ function buildHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers;
 }
 
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: buildHeaders(init?.headers as Record<string, string> | undefined)
   });
-  const data = (await res.json()) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+  let data: (T & { error?: string }) | null = null;
+  const text = await res.text();
+  if (text) {
+    try {
+      data = JSON.parse(text) as T & { error?: string };
+    } catch {
+      if (!res.ok) {
+        throw new ApiError(res.status, text || `Request failed (${res.status})`);
+      }
+      throw new ApiError(res.status, "Invalid JSON response from server");
+    }
   }
-  return data;
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error || `Request failed (${res.status})`);
+  }
+  return (data ?? {}) as T;
 }
 
-export async function fetchAgents(): Promise<AgentSummary[]> {
-  const data = await apiJson<{ agents: AgentSummary[] }>("/api/agents");
-  return data.agents;
+export async function fetchMe(): Promise<AuthIdentity> {
+  return (await fetchMeWithPolicy()).identity;
 }
 
-export async function fetchContext(): Promise<ContextPayload> {
-  return apiJson<ContextPayload>("/api/context");
+export interface HubPolicy {
+  /** Every agent turn runs in Edit with full permissions; the Ask/Edit toggle is hidden. */
+  alwaysEdit: boolean;
 }
 
-export async function updateState(summary: {
+export async function fetchMeWithPolicy(): Promise<{ identity: AuthIdentity; policy: HubPolicy }> {
+  const data = await apiJson<{ identity: AuthIdentity; policy?: HubPolicy }>("/api/me");
+  return { identity: data.identity, policy: { alwaysEdit: Boolean(data.policy?.alwaysEdit) } };
+}
+
+export async function fetchWorkspaces(discover = true): Promise<{
+  workspaces: WorkspaceWithMeta[];
+  discovered: DiscoveredRepo[];
+}> {
+  const query = discover ? "?discover=1" : "";
+  const data = await apiJson<{
+    workspaces: WorkspaceWithMeta[];
+    discovered?: DiscoveredRepo[];
+  }>(`/api/workspaces${query}`);
+  return {
+    workspaces: data.workspaces,
+    discovered: data.discovered ?? []
+  };
+}
+
+export async function registerWorkspace(payload: {
+  path: string;
+  name?: string;
+  defaultAgent?: string;
+}): Promise<WorkspaceWithMeta> {
+  const data = await apiJson<{ workspace: WorkspaceWithMeta }>("/api/workspaces", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+  return data.workspace;
+}
+
+export async function removeWorkspace(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}`, {
+    method: "DELETE"
+  });
+}
+
+export async function fetchThreads(workspaceId?: string): Promise<ThreadRecord[]> {
+  const query = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+  const data = await apiJson<{ threads: ThreadRecord[] }>(`/api/threads${query}`);
+  return data.threads;
+}
+
+export async function createThread(payload: {
+  workspaceId: string;
+  title?: string;
+  activeAgent?: string;
+  mode?: ThreadMode;
+}): Promise<ThreadRecord> {
+  const data = await apiJson<{ thread: ThreadRecord }>("/api/threads", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+  return data.thread;
+}
+
+export async function fetchThread(id: string): Promise<{
+  thread: ThreadRecord;
+  messages: ThreadMessage[];
+}> {
+  return apiJson(`/api/threads/${encodeURIComponent(id)}`);
+}
+
+export async function updateThread(
+  id: string,
+  patch: { title?: string; activeAgent?: string; mode?: ThreadMode }
+): Promise<ThreadRecord> {
+  const data = await apiJson<{ thread: ThreadRecord }>(`/api/threads/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch)
+  });
+  return data.thread;
+}
+
+export async function deleteThread(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/threads/${encodeURIComponent(id)}`, {
+    method: "DELETE"
+  });
+}
+
+export async function fetchContext(workspaceId: string): Promise<ContextPayload> {
+  return apiJson<ContextPayload>(`/api/context?workspaceId=${encodeURIComponent(workspaceId)}`);
+}
+
+export async function fetchContextBundle(workspaceId: string): Promise<
+  ContextBudgetMeta & { workspaceId: string; bundle: string }
+> {
+  return apiJson(`/api/context/bundle?workspaceId=${encodeURIComponent(workspaceId)}`);
+}
+
+export async function captureContext(payload: {
+  kind: "idea" | "adr" | "state";
+  workspaceId: string;
+  threadId?: string;
+  messageId?: string;
+  content?: string;
+  assist?: boolean;
+  agent?: string;
+  title?: string;
+  body?: string;
+  context?: string;
+  decision?: string;
+  consequences?: string;
+  done?: string[];
+  inFlight?: string[];
+  next?: string[];
+  openQuestions?: string[];
+  mergeState?: boolean;
+}): Promise<{
+  kind: "idea" | "adr" | "state";
+  workspaceId: string;
+  assisted: boolean;
+  distilledBy?: string;
+  idea?: { path: string; filename: string };
+  adr?: { number: number; filename: string; path: string };
+  state?: string;
+  summary: WorkspaceContextSummary;
+}> {
+  return apiJson("/api/context/capture", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function updateStateDirect(payload: {
+  workspaceId: string;
   done: string[];
   inFlight: string[];
   next: string[];
   openQuestions: string[];
-}): Promise<{ state: string }> {
-  return apiJson<{ state: string }>("/api/context/state", {
+}): Promise<{ state: string; summary: WorkspaceContextSummary }> {
+  return apiJson("/api/context/state", {
     method: "POST",
-    body: JSON.stringify(summary)
+    body: JSON.stringify(payload)
   });
 }
 
-export async function appendIdea(idea: {
+export async function appendIdeaDirect(payload: {
+  workspaceId: string;
   agent: string;
   title: string;
   body: string;
-}): Promise<{ path: string }> {
-  return apiJson<{ path: string }>("/api/context/ideas", {
+}): Promise<{ path: string; filename: string }> {
+  return apiJson("/api/context/ideas", {
     method: "POST",
-    body: JSON.stringify(idea)
+    body: JSON.stringify(payload)
   });
 }
 
-export async function addAdr(adr: {
+export async function addAdrDirect(payload: {
+  workspaceId: string;
   title: string;
   context: string;
   decision: string;
   consequences: string;
-}): Promise<{ filename: string; path: string }> {
-  return apiJson<{ filename: string; path: string }>("/api/context/adr", {
+}): Promise<{ number: number; filename: string; path: string }> {
+  return apiJson("/api/context/adr", {
     method: "POST",
-    body: JSON.stringify(adr)
+    body: JSON.stringify(payload)
   });
 }
 
-export async function submitGrokReply(id: string, reply: string): Promise<{ text: string }> {
-  const data = await apiJson<{ response: { text: string } }>("/api/agents/grok/reply", {
+export async function fetchTelemetry(
+  workspaceId: string,
+  refreshTools = false
+): Promise<TelemetryPayload> {
+  const params = new URLSearchParams({ workspaceId });
+  if (refreshTools) params.set("refresh", "1");
+  return apiJson<TelemetryPayload>(`/api/telemetry?${params.toString()}`);
+}
+
+export async function fetchTools(refresh = false): Promise<PersonalToolsSnapshot> {
+  const data = await apiJson<{ tools: PersonalToolsSnapshot }>(
+    `/api/tools${refresh ? "?refresh=1" : ""}`
+  );
+  return data.tools;
+}
+
+export async function fetchGrokPersonas(workspaceId: string): Promise<GrokPersonaInfo[]> {
+  const data = await apiJson<{ personas: GrokPersonaInfo[] }>(
+    `/api/agents/grok/personas?workspaceId=${encodeURIComponent(workspaceId)}`
+  );
+  return data.personas;
+}
+
+export async function fetchGrokPending(opts: {
+  workspaceId?: string;
+  threadId?: string;
+  status?: "pending" | "replied" | "all";
+}): Promise<GrokRequestRecord[]> {
+  const params = new URLSearchParams();
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  if (opts.status) params.set("status", opts.status);
+  const data = await apiJson<{ requests: GrokRequestRecord[] }>(
+    `/api/agents/grok/pending?${params.toString()}`
+  );
+  return data.requests;
+}
+
+export async function packGrokPrompt(payload: {
+  prompt: string;
+  persona?: string;
+  workspaceId: string;
+  threadId?: string;
+  createRequest?: boolean;
+}): Promise<{
+  persona: GrokPersonaInfo;
+  packedPrompt: string;
+  request?: GrokRequestRecord | null;
+}> {
+  return apiJson("/api/agents/grok/pack", {
     method: "POST",
-    body: JSON.stringify({ id, reply })
+    body: JSON.stringify(payload)
   });
-  return data.response;
+}
+
+export async function submitGrokReply(payload: {
+  id: string;
+  reply: string;
+  workspaceId?: string;
+  threadId?: string;
+  personaId?: string;
+}): Promise<{
+  response: { text: string };
+  request: GrokRequestRecord | null;
+  message: ThreadMessage | null;
+}> {
+  return apiJson("/api/agents/grok/reply", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
 }
 
 export async function runHandoff(payload: {
   from: string;
   to: string;
+  persona?: string;
   output: string;
   instruction?: string;
-}): Promise<{ ok: boolean; finalOutput: string; error?: string; results: Array<{ resolvedAgent: string }> }> {
+  workspaceId: string;
+  threadId?: string;
+  mode?: ThreadMode;
+}): Promise<{
+  ok: boolean;
+  finalOutput: string;
+  error?: string;
+  results: Array<{
+    resolvedAgent: string;
+    response?: {
+      text: string;
+      conversationId?: string;
+      pending?: boolean;
+      resultPath?: string;
+      packedPrompt?: string;
+      changedFiles?: GitStatusResult["files"];
+      worktreePath?: string;
+      worktreeBranch?: string;
+    };
+  }>;
+}> {
   return apiJson("/api/handoff", {
     method: "POST",
     body: JSON.stringify(payload)
   });
 }
 
-export async function* streamChat(req: {
-  agent: string;
-  prompt: string;
-  conversationId?: string;
-}): AsyncIterable<StreamEvent> {
-  const res = await fetch("/api/chat/stream", {
-    method: "POST",
-    headers: buildHeaders(),
-    body: JSON.stringify(req)
-  });
-  if (!res.ok || !res.body) {
-    const errText = await res.text().catch(() => res.statusText);
-    throw new Error(errText || `Stream failed (${res.status})`);
-  }
+export async function fetchGitStatus(opts: {
+  workspaceId?: string;
+  threadId?: string;
+}): Promise<GitStatusResult> {
+  const params = new URLSearchParams();
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  return apiJson<GitStatusResult>(`/api/git/status?${params.toString()}`);
+}
 
+export async function fetchGitDiff(opts: {
+  workspaceId?: string;
+  threadId?: string;
+  filePath?: string;
+  staged?: boolean;
+}): Promise<GitDiffResult> {
+  const params = new URLSearchParams();
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  if (opts.filePath) params.set("filePath", opts.filePath);
+  if (opts.staged) params.set("staged", "1");
+  return apiJson<GitDiffResult>(`/api/git/diff?${params.toString()}`);
+}
+
+export async function ensureWorktree(payload: {
+  workspaceId?: string;
+  threadId: string;
+}): Promise<{
+  thread: ThreadRecord | null;
+  worktreePath: string;
+  worktreeBranch: string;
+  baseBranch: string;
+  created: boolean;
+}> {
+  return apiJson("/api/git/worktree", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function discardGitChanges(payload: {
+  workspaceId?: string;
+  threadId?: string;
+  paths?: string[];
+  all?: boolean;
+  includeUntracked?: boolean;
+}): Promise<GitStatusResult> {
+  return apiJson("/api/git/discard", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function commitGitChanges(payload: {
+  workspaceId?: string;
+  threadId?: string;
+  message: string;
+  paths?: string[];
+  all?: boolean;
+}): Promise<{ sha: string; branch: string; message: string; summary: string }> {
+  return apiJson("/api/git/commit", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function mergeWorktreeToMain(payload: {
+  workspaceId?: string;
+  threadId: string;
+  message?: string;
+  cleanupWorktree?: boolean;
+}): Promise<{
+  merged: boolean;
+  targetBranch: string;
+  sourceBranch: string;
+  mergeSha: string;
+  cleanedUp: boolean;
+}> {
+  return apiJson("/api/git/merge", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchBrainSyncStatus(): Promise<BrainSyncStatus> {
+  const data = await apiJson<{ status: BrainSyncStatus }>("/api/brain/sync");
+  return data.status;
+}
+
+export async function triggerBrainSync(payload: {
+  action: "status" | "pull" | "push" | "sync";
+  commitMessage?: string;
+  confirmPush?: boolean;
+}): Promise<BrainSyncResult> {
+  return apiJson<BrainSyncResult>("/api/brain/sync", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+async function readErrorText(res: Response): Promise<string> {
+  let errText = res.statusText;
+  try {
+    const text = await res.text();
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as { error?: string };
+        errText = parsed.error || text;
+      } catch {
+        errText = text;
+      }
+    }
+  } catch {
+    // Ignore read errors
+  }
+  return errText;
+}
+
+interface SseFrame {
+  type: StreamEvent["type"];
+  data: Record<string, unknown>;
+  id?: number;
+}
+
+async function* readSseFrames(res: Response): AsyncIterable<SseFrame> {
+  if (!res.body) return;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -167,19 +509,223 @@ export async function* streamChat(req: {
       if (!frame.trim()) continue;
       let eventType: StreamEvent["type"] = "message";
       let dataStr = "";
+      let id: number | undefined;
       for (const line of frame.split("\n")) {
         if (line.startsWith("event:")) {
           eventType = line.slice(6).trim() as StreamEvent["type"];
         } else if (line.startsWith("data:")) {
           dataStr += line.slice(5).trim();
+        } else if (line.startsWith("id:")) {
+          const parsed = Number.parseInt(line.slice(3).trim(), 10);
+          if (Number.isFinite(parsed)) id = parsed;
         }
       }
       if (dataStr) {
-        yield {
-          type: eventType,
-          data: JSON.parse(dataStr) as Record<string, unknown>
-        };
+        yield { type: eventType, data: JSON.parse(dataStr) as Record<string, unknown>, id };
       }
     }
   }
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(t);
+        resolve();
+      },
+      { once: true }
+    );
+  });
+}
+
+/** Resolves once the page is visible again (iOS suspends hidden PWAs). */
+function waitUntilVisible(signal?: AbortSignal): Promise<void> {
+  if (typeof document === "undefined" || document.visibilityState === "visible") {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const onChange = () => {
+      if (document.visibilityState === "visible") {
+        document.removeEventListener("visibilitychange", onChange);
+        resolve();
+      }
+    };
+    document.addEventListener("visibilitychange", onChange);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        document.removeEventListener("visibilitychange", onChange);
+        resolve();
+      },
+      { once: true }
+    );
+  });
+}
+
+/**
+ * Follows a server-side run until it ends, re-attaching after dropped connections
+ * (screen lock, app switch, flaky network) and replaying only missed events.
+ * Aborting `signal` stops listening; it does NOT cancel the run (use cancelRun).
+ */
+async function* followRun(
+  firstResponse: Response | null,
+  runIdHint: string | undefined,
+  signal?: AbortSignal,
+  afterSeq = 0
+): AsyncIterable<StreamEvent> {
+  let runId = runIdHint;
+  let lastSeq = afterSeq;
+  let response = firstResponse;
+  let failures = 0;
+
+  while (!signal?.aborted) {
+    if (!response) {
+      if (!runId) return;
+      await waitUntilVisible(signal);
+      if (signal?.aborted) return;
+      try {
+        response = await fetch(`/api/runs/${encodeURIComponent(runId)}/stream?after=${lastSeq}`, {
+          headers: buildHeaders(),
+          signal
+        });
+      } catch (err) {
+        if ((err as Error).name === "AbortError") return;
+        response = null;
+      }
+      if (response && response.status === 404) {
+        // Run expired from the server buffer; its result is already persisted.
+        yield { type: "end", data: { runId, status: "expired" } };
+        return;
+      }
+      if (!response || !response.ok) {
+        response = null;
+        failures += 1;
+        if (failures > 120) {
+          throw new ApiError(0, "Lost connection to the hub; the agent keeps running on the server.");
+        }
+        await sleep(Math.min(1000 * failures, 5000), signal);
+        continue;
+      }
+    }
+
+    let ended = false;
+    try {
+      for await (const frame of readSseFrames(response)) {
+        failures = 0;
+        if (frame.id !== undefined) lastSeq = Math.max(lastSeq, frame.id);
+        if (frame.type === "run" && typeof frame.data.runId === "string") {
+          runId = frame.data.runId;
+        }
+        if (frame.type === "ping") continue;
+        if (frame.type === "end") ended = true;
+        yield { type: frame.type, data: frame.data };
+        if (ended) return;
+      }
+    } catch (err) {
+      if ((err as Error).name === "AbortError" || signal?.aborted) return;
+    }
+    response = null;
+    if (!ended && runId) {
+      yield { type: "reconnecting", data: { runId } };
+    }
+    if (!runId) return;
+  }
+}
+
+export async function* streamChat(
+  req: {
+    agent: string;
+    persona?: string;
+    prompt: string;
+    conversationId?: string;
+    threadId?: string;
+    workspaceId?: string;
+    mode?: ThreadMode;
+  },
+  signal?: AbortSignal
+): AsyncIterable<StreamEvent> {
+  const res = await fetch("/api/chat/stream", {
+    method: "POST",
+    headers: buildHeaders(),
+    body: JSON.stringify(req),
+    signal
+  });
+  if (!res.ok || !res.body) {
+    const errText = await readErrorText(res);
+    throw new ApiError(res.status, errText || `Stream failed (${res.status})`);
+  }
+  yield* followRun(res, undefined, signal);
+}
+
+/** Re-attaches to a run that is still executing on the server (e.g. after an app reload). */
+export function streamRun(runId: string, signal?: AbortSignal, afterSeq = 0): AsyncIterable<StreamEvent> {
+  return followRun(null, runId, signal, afterSeq);
+}
+
+export async function cancelRun(runId: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+    body: "{}"
+  });
+}
+
+export async function fetchActiveRun(threadId: string): Promise<RunSnapshot | null> {
+  const data = await apiJson<{ run: RunSnapshot | null }>(
+    `/api/threads/${encodeURIComponent(threadId)}/run`
+  );
+  return data.run;
+}
+
+// Voice input (ADR 0007): local whisper.cpp on the hub host.
+
+export interface VoiceStatus {
+  available: boolean;
+  running: boolean;
+  model?: string;
+  language?: string;
+  reason?: string;
+}
+
+export async function fetchVoiceStatus(): Promise<VoiceStatus> {
+  return apiJson<VoiceStatus>("/api/transcribe/status");
+}
+
+/** Loads the speech model while the user is still talking. Errors are ignored. */
+export async function warmVoice(): Promise<void> {
+  try {
+    await apiJson<{ ok: boolean }>("/api/transcribe/warm", { method: "POST" });
+  } catch {
+    // The transcribe call reports any real problem.
+  }
+}
+
+export async function transcribeAudio(wav: Blob): Promise<{ text: string; ms: number }> {
+  return apiJson<{ text: string; ms: number }>("/api/transcribe", {
+    method: "POST",
+    headers: { "content-type": "audio/wav" },
+    body: wav
+  });
+}
+
+// ---- Subscription accounts ----
+
+export async function fetchAccounts(): Promise<AccountSnapshot[]> {
+  return (await apiJson<{ accounts: AccountSnapshot[] }>("/api/accounts")).accounts ?? [];
+}
+
+export async function refreshAccount(agent: AccountAgentId): Promise<AccountSnapshot> {
+  return apiJson<AccountSnapshot>(`/api/accounts/${agent}/refresh`, { method: "POST" });
+}
+
+export async function saveAccountSelection(
+  agent: AccountAgentId,
+  selection: { model?: string; effort?: EffortLevel | null }
+): Promise<AccountSnapshot> {
+  return apiJson<AccountSnapshot>(`/api/accounts/${agent}/selection`, {
+    method: "PUT",
+    body: JSON.stringify(selection)
+  });
 }

@@ -1,0 +1,327 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  RefreshCw,
+  UploadCloud
+} from "lucide-react";
+import { useState } from "react";
+import type {
+  BrainSyncResult,
+  BrainSyncStatus,
+  DiscoveredRepo,
+  ThreadRecord,
+  WorkspaceWithMeta
+} from "../types.ts";
+import { formatRelativeTime } from "../utils/format.ts";
+
+interface CompanyHubProps {
+  workspaces: WorkspaceWithMeta[];
+  discovered: DiscoveredRepo[];
+  threads: ThreadRecord[];
+  brainSyncStatus: BrainSyncStatus | null;
+  brainSyncBusy: boolean;
+  lastBrainSyncResult: BrainSyncResult | null;
+  onSyncBrain: (action: "pull" | "push" | "sync", confirmPush?: boolean) => Promise<void>;
+  onOpenWorkspace: (workspaceId: string) => void;
+  onNewThread: (workspaceId: string) => void;
+  onRegisterRepo: (repo: DiscoveredRepo) => Promise<void>;
+  onOpenBrainTab: () => void;
+}
+
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 5) return "Good night";
+  if (h < 12) return "Good morning";
+  if (h < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+export function CompanyHub({
+  workspaces,
+  discovered,
+  threads,
+  brainSyncStatus,
+  brainSyncBusy,
+  lastBrainSyncResult,
+  onSyncBrain,
+  onOpenWorkspace,
+  onNewThread,
+  onRegisterRepo,
+  onOpenBrainTab
+}: CompanyHubProps) {
+  const [registeringPath, setRegisteringPath] = useState<string | null>(null);
+  const [confirmingPush, setConfirmingPush] = useState(false);
+  const [showDiscovered, setShowDiscovered] = useState(false);
+
+  const globalWs = workspaces.find((w) => w.id === "global");
+  const repoWorkspaces = workspaces.filter((w) => w.kind === "repo");
+  const unregistered = discovered.filter((d) => !d.registered);
+
+  const latestThreadFor = (wsId: string) =>
+    threads.find((t) => t.workspaceId === wsId) ?? null;
+
+  const canPush =
+    Boolean(brainSyncStatus?.remoteConfigured) &&
+    Boolean(brainSyncStatus?.remoteOwnerAllowed) &&
+    ((brainSyncStatus?.ahead ?? 0) > 0 ||
+      Boolean(lastBrainSyncResult?.pushSkippedReason?.includes("confirmPush")));
+
+  const showSyncStrip =
+    canPush || Boolean(lastBrainSyncResult) || (brainSyncStatus?.blockedNonMarkdown.length ?? 0) > 0;
+
+  const brainMeta = [
+    `${globalWs?.summary.ideasCount ?? 0} ideas`,
+    `${globalWs?.summary.adrsCount ?? 0} ADRs`,
+    `${globalWs?.summary.openQuestionsCount ?? 0} open questions`
+  ];
+  if (brainSyncStatus) {
+    brainMeta.push(
+      brainSyncStatus.isGitRepo
+        ? brainSyncStatus.markdownChanges.length > 0
+          ? `${brainSyncStatus.markdownChanges.length} unsynced`
+          : "synced"
+        : "not a git repo"
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto thin-scroll">
+      <div className="mx-auto max-w-3xl space-y-10 px-5 pb-16 pt-8 sm:px-8 sm:pt-14 anim-rise">
+        <header>
+          <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] sm:text-[30px]">
+            {greeting()}, Luka
+          </h1>
+          <p className="mt-1.5 text-[14px] text-[var(--text-muted)]">
+            {workspaces.length} {workspaces.length === 1 ? "company" : "companies"} · {threads.length}{" "}
+            {threads.length === 1 ? "thread" : "threads"}
+          </p>
+        </header>
+
+        {/* Global Brain */}
+        {globalWs && (
+          <section className="rounded-2xl bg-[var(--bg-surface)] p-5 hairline sm:p-6">
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-2.5">
+                  <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                    {globalWs.name}
+                  </h2>
+                  <span className="font-mono text-[12px] text-[var(--text-subtle)]">~/luka-brain</span>
+                </div>
+                <p className="mt-1.5 text-[14px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
+                  {globalWs.summary.stateHeadline || "Your cross-project brain: ideas, decisions and personas."}
+                </p>
+                <p className="mt-3 text-[12.5px] text-[var(--text-muted)]">
+                  {brainMeta.join(" · ")}
+                  {globalWs.pendingGrokCount > 0 && ` · ${globalWs.pendingGrokCount} Grok waiting`}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={brainSyncBusy}
+                  onClick={() => void onSyncBrain("sync", false)}
+                  className="btn btn-ghost"
+                  title="Pull and commit Markdown (never pushes without asking)"
+                >
+                  <RefreshCw className={`h-4 w-4 ${brainSyncBusy ? "animate-spin" : ""}`} />
+                  Sync
+                </button>
+                <button type="button" onClick={onOpenBrainTab} className="btn btn-ghost">
+                  Inspect
+                </button>
+                <button type="button" onClick={() => onOpenWorkspace(globalWs.id)} className="btn btn-primary">
+                  Open
+                </button>
+              </div>
+            </div>
+
+            {/* Explicit push confirmation (never automatic) */}
+            {showSyncStrip && (
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-4 text-[13px]">
+                <div className="flex min-w-0 items-center gap-2 text-[var(--text-muted)]">
+                  {brainSyncStatus?.blockedNonMarkdown.length ? (
+                    <>
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--status-warn)]" />
+                      <span>
+                        Skipped {brainSyncStatus.blockedNonMarkdown.length} non-Markdown file(s).
+                      </span>
+                    </>
+                  ) : lastBrainSyncResult?.pushed ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--status-ok)]" />
+                      <span>Pushed Markdown to your personal brain repo.</span>
+                    </>
+                  ) : (
+                    <span>
+                      {lastBrainSyncResult?.committed
+                        ? `Committed locally (${lastBrainSyncResult.commitSha}).`
+                        : brainSyncStatus?.remoteConfigured
+                          ? `${brainSyncStatus.ahead} ahead · ${brainSyncStatus.behind} behind on ${brainSyncStatus.branch}`
+                          : "No origin remote configured yet (kljajic-luka/luka-brain)."}
+                    </span>
+                  )}
+                </div>
+
+                {canPush && !confirmingPush && (
+                  <button
+                    type="button"
+                    disabled={brainSyncBusy}
+                    onClick={() => setConfirmingPush(true)}
+                    className="btn btn-sm"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" />
+                    Push to GitHub…
+                  </button>
+                )}
+
+                {confirmingPush && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[var(--text-primary)]">Push to {brainSyncStatus?.remoteUrl}?</span>
+                    <button
+                      type="button"
+                      disabled={brainSyncBusy}
+                      onClick={async () => {
+                        await onSyncBrain("push", true);
+                        setConfirmingPush(false);
+                      }}
+                      className="btn btn-primary btn-sm"
+                    >
+                      Confirm push
+                    </button>
+                    <button type="button" onClick={() => setConfirmingPush(false)} className="btn btn-ghost btn-sm">
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Repositories */}
+        <section>
+          <h2 className="mb-3 px-1 text-[13px] font-semibold text-[var(--text-primary)]">Repositories</h2>
+
+          {repoWorkspaces.length === 0 ? (
+            <div className="rounded-2xl bg-[var(--bg-surface)] px-6 py-10 text-center hairline">
+              <p className="text-[14px] text-[var(--text-secondary)]">No repositories yet</p>
+              <p className="mt-1 text-[13px] text-[var(--text-muted)]">
+                {unregistered.length > 0
+                  ? "Register one of the repositories found in your projects folder below."
+                  : "Repositories under your projects root will show up here."}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-2xl bg-[var(--bg-surface)] hairline">
+              {repoWorkspaces.map((ws, idx) => {
+                const latest = latestThreadFor(ws.id);
+                return (
+                  <div
+                    key={ws.id}
+                    className={`group flex items-center gap-2 pr-2 transition-colors hover:bg-[var(--bg-hover)] ${
+                      idx > 0 ? "border-t border-[var(--border-hairline)]" : ""
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenWorkspace(ws.id)}
+                      className="flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pl-4 text-left"
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--bg-card)] text-[13px] font-semibold text-[var(--text-secondary)]">
+                        {ws.name.slice(0, 1).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate text-[14.5px] font-medium text-[var(--text-primary)]">
+                            {ws.name}
+                          </span>
+                          {ws.pendingGrokCount > 0 && (
+                            <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok waiting`} />
+                          )}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-muted)]">
+                          {ws.summary.stateHeadline || ws.path}
+                        </span>
+                      </span>
+                      <span className="hidden shrink-0 text-right text-[12px] text-[var(--text-subtle)] sm:block">
+                        {ws.gitChangedCount > 0 && (
+                          <span className="block font-mono">{ws.gitChangedCount} changed</span>
+                        )}
+                        {latest && <span className="block">{formatRelativeTime(latest.updatedAt)}</span>}
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNewThread(ws.id)}
+                      title="New thread"
+                      aria-label={`New thread in ${ws.name}`}
+                      className="btn-icon"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Discovered repos, collapsed by default */}
+        {unregistered.length > 0 && (
+          <section>
+            <button
+              type="button"
+              onClick={() => setShowDiscovered((v) => !v)}
+              aria-expanded={showDiscovered}
+              className="flex items-center gap-1.5 px-1 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              {showDiscovered ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+              Found in projects folder ({unregistered.length})
+            </button>
+            {showDiscovered && (
+              <div className="mt-3 overflow-hidden rounded-2xl bg-[var(--bg-surface)] hairline anim-rise">
+                {unregistered.map((repo, idx) => {
+                  const isBusy = registeringPath === repo.path;
+                  return (
+                    <div
+                      key={repo.path}
+                      className={`flex items-center justify-between gap-3 px-4 py-3 ${
+                        idx > 0 ? "border-t border-[var(--border-hairline)]" : ""
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[14px] text-[var(--text-primary)]">{repo.name}</div>
+                        <div className="truncate font-mono text-[11.5px] text-[var(--text-subtle)]">{repo.path}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setRegisteringPath(repo.path);
+                          try {
+                            await onRegisterRepo(repo);
+                          } finally {
+                            setRegisteringPath(null);
+                          }
+                        }}
+                        className="btn btn-sm shrink-0"
+                      >
+                        {isBusy ? "Adding…" : "Register"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
