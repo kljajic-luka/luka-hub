@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cameThroughTailscaleServe, evaluateAuth, isTailscaleAddress } from "../src/auth.js";
+import { authStartupWarnings, cameThroughTailscaleServe, evaluateAuth, isTailscaleAddress } from "../src/auth.js";
 
 const USER = "kljajic-luka@github";
 const SERVE_HOST = "mac-mini.tail1234.ts.net";
@@ -193,5 +193,17 @@ describe("evaluateAuth", () => {
     // Pre-existing behaviour: open mode ends once an allowed user is configured,
     // so 127.0.0.1 without serve markers needs HUB_TOKEN.
     expect(evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", TS_CONFIG)).toBeNull();
+  });
+});
+
+describe("authStartupWarnings", () => {
+  it("warns when Tailscale identity is trusted without HUB_TOKEN", () => {
+    expect(authStartupWarnings(TS_CONFIG)).toHaveLength(1);
+  });
+
+  it("is quiet with HUB_TOKEN, with the header trust off, or with no Tailscale user", () => {
+    expect(authStartupWarnings({ ...TS_CONFIG, hubToken: "secret" })).toEqual([]);
+    expect(authStartupWarnings({ ...TS_CONFIG, trustTailscaleHeader: false })).toEqual([]);
+    expect(authStartupWarnings({})).toEqual([]);
   });
 });

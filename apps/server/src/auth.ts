@@ -142,6 +142,21 @@ export function cameThroughTailscaleServe(headers: Headers): boolean {
 }
 
 /**
+ * Startup warnings for the auth setup. Tailscale identity alone only stops careless
+ * header injection: without HUB_TOKEN, any local process could forge the
+ * `tailscale serve` markers.
+ */
+export function authStartupWarnings(config: AuthConfig): string[] {
+  const warnings: string[] = [];
+  if (config.tailscaleAllowedUser?.trim() && config.trustTailscaleHeader !== false && !config.hubToken?.trim()) {
+    warnings.push(
+      "TAILSCALE_ALLOWED_USER is set without HUB_TOKEN: a local process could forge the tailscale serve headers. Set HUB_TOKEN to guard against that."
+    );
+  }
+  return warnings;
+}
+
+/**
  * True when the request clearly came through a proxy (e.g. `tailscale serve`)
  * rather than directly from a local client.
  */
