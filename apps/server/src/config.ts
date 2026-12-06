@@ -1,0 +1,74 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export interface ServerConfig {
+  port: number;
+  host: string;
+  hubToken?: string;
+  hubDir: string;
+  webDistDir: string;
+  personalAnthropicApiKey?: string;
+  claudeConfigDir?: string;
+  claudeBin: string;
+  agyBin: string;
+  agyModel: string;
+  agyWorkspace: string;
+  geminiApiKey?: string;
+  grokBotWebhookUrl?: string;
+  grokBotWebhookSecret?: string;
+  xaiApiKey?: string;
+}
+
+/**
+ * Minimal .env loader (no external dependency); preserves already-set env vars.
+ */
+export function loadDotEnv(envPath: string): void {
+  if (!fs.existsSync(envPath)) return;
+  const raw = fs.readFileSync(envPath, "utf8");
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (process.env[key] === undefined) {
+      process.env[key] = val;
+    }
+  }
+}
+
+export function loadConfig(cwd = process.cwd()): ServerConfig {
+  loadDotEnv(path.join(cwd, ".env"));
+  const hubDir = path.resolve(process.env.HUB_DIR || cwd);
+  const port = Number.parseInt(process.env.PORT || "3001", 10) || 3001;
+  const host = process.env.HOST || "127.0.0.1";
+  const webDistDir = path.resolve(
+    process.env.WEB_DIST_DIR || path.join(import.meta.dirname, "../../web/dist")
+  );
+
+  return {
+    port,
+    host,
+    hubToken: process.env.HUB_TOKEN || undefined,
+    hubDir,
+    webDistDir,
+    personalAnthropicApiKey: process.env.PERSONAL_ANTHROPIC_API_KEY || undefined,
+    claudeConfigDir: process.env.CLAUDE_CONFIG_DIR || undefined,
+    claudeBin: process.env.CLAUDE_BIN || "claude",
+    agyBin: process.env.AGY_BIN || "agy",
+    agyModel: process.env.AGY_MODEL || "gemini-4-hydrogen-high",
+    agyWorkspace: path.resolve(process.env.AGY_WORKSPACE || hubDir),
+    geminiApiKey: process.env.GEMINI_API_KEY || undefined,
+    grokBotWebhookUrl:
+      process.env.GROK_BOT_WEBHOOK_URL || process.env.GROK_WEBHOOK_URL || undefined,
+    grokBotWebhookSecret: process.env.GROK_BOT_WEBHOOK_SECRET || undefined,
+    xaiApiKey: process.env.XAI_API_KEY || undefined
+  };
+}

@@ -1,0 +1,26 @@
+{
+  "name": "luka-ai-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "tsc -b packages/core apps/server && tsc -p apps/web/tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "build": "tsc -b packages/core apps/server && npm run build -w @luka-ai-hub/web",
+    "dev:server": "npm run build -w @luka-ai-hub/core && npm run build -w @luka-ai-hub/server && node apps/server/dist/index.js",
+    "dev:web": "npm run dev -w @luka-ai-hub/web"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.24.0",
+    "@types/node": "^22.15.0",
+    "eslint": "^9.24.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0",
+    "vitest": "^3.1.2"
+  }
+}
