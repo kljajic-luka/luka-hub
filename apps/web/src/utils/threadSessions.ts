@@ -6,6 +6,7 @@ export interface ActiveThreadRun {
   workspaceId: string;
   agent: string;
   runId: string | null;
+  userMessageId?: string | null;
   streamingMessageId: string;
   abortController: AbortController;
   startedAt: string;
@@ -13,33 +14,69 @@ export interface ActiveThreadRun {
 
 /**
  * Merges server-fetched DB messages with any active local streaming placeholder(s)
- * for the same thread so live UI tokens are never dropped during background refreshes.
+ * for the same thread so live UI tokens are never dropped during background refreshes
+ * and existing `clientKey` identities remain stable across local->DB ID reconciliation.
  */
 export function mergeFetchedMessagesWithLive(
   fetched: ThreadMessage[],
   current: ThreadMessage[],
   activeRun: ActiveThreadRun | undefined
 ): ThreadMessage[] {
-  if (!activeRun) return fetched;
-  const fetchedIds = new Set(fetched.map((m) => m.id));
+  const existingById = new Map(current.map((m) => [m.id, m]));
+  const preservedFetched = fetched.map((m) => {
+    const existing = existingById.get(m.id);
+    if (existing?.clientKey) {
+      return { ...m, clientKey: existing.clientKey };
+    }
+    if (
+      activeRun?.userMessageId &&
+      m.id === activeRun.userMessageId
+    ) {
+      const localUser = current.find(
+        (c) => c.role === "user" && c.id.startsWith("local-u-") && c.content === m.content
+      );
+      if (localUser) {
+        return { ...m, clientKey: localUser.clientKey ?? localUser.id };
+      }
+    }
+    return m;
+  });
+
+  if (!activeRun) return preservedFetched;
+  const fetchedIds = new Set(preservedFetched.map((m) => m.id));
+
+  // If the server already committed an assistant row for this run's persisted user message,
+  // skip re-appending a local placeholder on top of the committed reply.
+  let alreadyCommittedAssistant = fetchedIds.has(activeRun.streamingMessageId);
+  if (!alreadyCommittedAssistant && activeRun.userMessageId) {
+    const uIdx = preservedFetched.findIndex((m) => m.id === activeRun.userMessageId);
+    if (uIdx >= 0 && preservedFetched.slice(uIdx + 1).some((m) => m.role === "assistant")) {
+      alreadyCommittedAssistant = true;
+    }
+  }
+
   const extras: ThreadMessage[] = [];
   for (const msg of current) {
     if (!msg.id.startsWith("local-") || fetchedIds.has(msg.id)) continue;
     if (msg.id === activeRun.streamingMessageId) {
-      extras.push(msg);
+      if (!alreadyCommittedAssistant) extras.push(msg);
       continue;
     }
     // Keep optimistic local user message sent right alongside this active stream
     // if DB hasn't flushed or if local-u belongs to this turn.
-    if (msg.role === "user" && !fetched.some((f) => f.role === "user" && f.content === msg.content)) {
+    if (
+      msg.role === "user" &&
+      (!activeRun.userMessageId || !fetchedIds.has(activeRun.userMessageId)) &&
+      !preservedFetched.some((f) => f.role === "user" && f.content === msg.content)
+    ) {
       extras.push(msg);
     }
   }
-  if (extras.length === 0) return fetched;
+  if (extras.length === 0) return preservedFetched;
   // Place any pending local user msg right before the local streaming assistant placeholder
   const users = extras.filter((m) => m.role === "user");
   const rest = extras.filter((m) => m.role !== "user");
-  return [...fetched, ...users, ...rest];
+  return [...preservedFetched, ...users, ...rest];
 }
 
 /**

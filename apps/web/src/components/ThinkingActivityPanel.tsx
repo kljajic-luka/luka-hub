@@ -109,11 +109,16 @@ export function ThinkingActivityPanel({
     return () => window.clearInterval(t);
   }, [streaming, startedAt]);
 
+  const lastItem = activity[activity.length - 1];
+  const tailLen = lastItem
+    ? (lastItem.title?.length ?? 0) + (lastItem.outputPreview?.length ?? 0)
+    : 0;
+
   useEffect(() => {
     if (streaming && expanded && timelineRef.current) {
       timelineRef.current.scrollTop = timelineRef.current.scrollHeight;
     }
-  }, [streaming, expanded, activity.length]);
+  }, [streaming, expanded, activity.length, tailLen]);
 
   if (!streaming && activity.length === 0 && !hasError && !recentlyFinished) return null;
 

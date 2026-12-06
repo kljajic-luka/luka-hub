@@ -140,6 +140,34 @@ function parseContextUsage(
 /**
  * Pure stream event reducer shared by both live streaming turns and run re-attachment.
  */
+const COMPLETE_HUB_QUESTIONS_RE = /\n?```hub-questions\b[\s\S]*?\n```(?:\s*\n)?/gi;
+const TRAILING_HUB_QUESTIONS_RE =
+  /(?:^|\n)```hub(?:-(?:q(?:u(?:e(?:s(?:t(?:i(?:o(?:ns?)?)?)?)?)?)?)?)?)?[\s\S]*$/i;
+
+/**
+ * Hides complete or partially streamed `hub-questions` fenced JSON blocks while an
+ * assistant message is actively streaming so raw JSON never flickers in Markdown.
+ */
+export function maskStreamingHubQuestions(
+  content: string,
+  isStreaming: boolean
+): { displayText: string; preparingQuestions: boolean } {
+  if (!isStreaming || !content) {
+    return { displayText: content, preparingQuestions: false };
+  }
+  let stripped = content.replace(COMPLETE_HUB_QUESTIONS_RE, "\n");
+  let masked = stripped !== content;
+  const next = stripped.replace(TRAILING_HUB_QUESTIONS_RE, "");
+  if (next !== stripped) {
+    stripped = next;
+    masked = true;
+  }
+  return {
+    displayText: masked ? stripped.replace(/\s+$/, "") : content,
+    preparingQuestions: masked
+  };
+}
+
 export function applyStreamEventToMessage(
   msg: ThreadMessage,
   ev: StreamEvent
@@ -262,11 +290,16 @@ export function applyStreamEventToMessage(
       : undefined;
     const model = typeof ev.data.model === "string" ? ev.data.model : undefined;
     const effort = typeof ev.data.effort === "string" ? ev.data.effort : undefined;
+    const serverMessageId =
+      ev.type === "done" && typeof ev.data.messageId === "string" && ev.data.messageId
+        ? ev.data.messageId
+        : undefined;
     const parsedCtx = parseContextUsage(ev.data.contextUsage, msg.agent);
 
     return {
       msg: {
         ...msg,
+        ...(serverMessageId ? { id: serverMessageId, clientKey: msg.clientKey ?? msg.id } : {}),
         content: nextContent,
         metadata: {
           ...msg.metadata,

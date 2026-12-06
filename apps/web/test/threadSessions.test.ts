@@ -151,4 +151,79 @@ describe("threadSessions & context helpers", () => {
     expect(corruptAgyCtx.usage).toBeNull();
     expect(corruptAgyCtx.fraction).toBe(0);
   });
+
+  it("preserves clientKey on fetched DB messages and avoids duplicate local placeholder when server already committed reply", () => {
+    const current: ThreadMessage[] = [
+      {
+        id: "db-u-2",
+        clientKey: "local-u-9",
+        threadId: "t1",
+        role: "user",
+        agent: "luka",
+        content: "Next step",
+        metadata: null,
+        createdAt: "2026-12-06T20:02:00Z"
+      },
+      {
+        id: "db-a-2",
+        clientKey: "local-a-9",
+        threadId: "t1",
+        role: "assistant",
+        agent: "claude",
+        content: "Committed text",
+        metadata: null,
+        createdAt: "2026-12-06T20:02:01Z"
+      }
+    ];
+    const fetched: ThreadMessage[] = [
+      {
+        id: "db-u-2",
+        threadId: "t1",
+        role: "user",
+        agent: "luka",
+        content: "Next step",
+        metadata: null,
+        createdAt: "2026-12-06T20:02:00Z"
+      },
+      {
+        id: "db-a-2",
+        threadId: "t1",
+        role: "assistant",
+        agent: "claude",
+        content: "Committed text",
+        metadata: null,
+        createdAt: "2026-12-06T20:02:01Z"
+      }
+    ];
+
+    const settled = mergeFetchedMessagesWithLive(fetched, current, undefined);
+    expect(settled.map((m) => m.clientKey)).toEqual(["local-u-9", "local-a-9"]);
+
+    // Also when a run is still finishing on the server after DB commit:
+    const activeRun: ActiveThreadRun = {
+      threadId: "t1",
+      workspaceId: "ws1",
+      agent: "claude",
+      runId: "r-race",
+      userMessageId: "db-u-2",
+      streamingMessageId: "local-run-r-race",
+      abortController: new AbortController(),
+      startedAt: "2026-12-06T20:02:00Z"
+    };
+    const withStaleLocal = [
+      ...current,
+      {
+        id: "local-run-r-race",
+        threadId: "t1",
+        role: "assistant" as const,
+        agent: "claude",
+        content: "Committed text",
+        metadata: null,
+        createdAt: "2026-12-06T20:02:01Z"
+      }
+    ];
+    const deduped = mergeFetchedMessagesWithLive(fetched, withStaleLocal, activeRun);
+    expect(deduped).toHaveLength(2);
+    expect(deduped.map((m) => m.id)).toEqual(["db-u-2", "db-a-2"]);
+  });
 });

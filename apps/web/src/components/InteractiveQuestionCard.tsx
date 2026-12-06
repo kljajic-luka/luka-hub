@@ -1,6 +1,7 @@
 import { Check, HelpCircle, Send, Sparkles } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { InteractiveQuestion } from "../types.ts";
+import { useQuestionDraft } from "../utils/questionDrafts.ts";
 
 const OTHER_KEY = "__other__";
 
@@ -23,9 +24,11 @@ export function InteractiveQuestionCard({
   busy,
   onSubmitAnswers
 }: InteractiveQuestionCardProps) {
-  const [selected, setSelected] = useState<Record<string, string[]>>({});
-  const [customText, setCustomText] = useState<Record<string, string>>({});
+  const [draft, updateDraft] = useQuestionDraft(messageId);
+  const selected = draft.selected;
+  const customText = draft.customText;
   const [submitting, setSubmitting] = useState(false);
+  const focusOtherQidRef = useRef<string | null>(null);
 
   const hasAnyRecommended = useMemo(
     () => questions.some((q) => q.options.some((o) => o.recommended)),
@@ -57,16 +60,23 @@ export function InteractiveQuestionCard({
   }
 
   function toggleOption(q: InteractiveQuestion, value: string) {
-    setSelected((prev) => {
-      const current = prev[q.id] ?? [];
-      if (q.multiSelect) {
-        const exists = current.includes(value);
-        return {
-          ...prev,
-          [q.id]: exists ? current.filter((v) => v !== value) : [...current, value]
-        };
-      }
-      return { ...prev, [q.id]: [value] };
+    if (value === OTHER_KEY && !(selected[q.id] ?? []).includes(OTHER_KEY)) {
+      focusOtherQidRef.current = q.id;
+    }
+    updateDraft((prev) => {
+      const current = prev.selected[q.id] ?? [];
+      const nextList = q.multiSelect
+        ? current.includes(value)
+          ? current.filter((v) => v !== value)
+          : [...current, value]
+        : [value];
+      return {
+        ...prev,
+        selected: {
+          ...prev.selected,
+          [q.id]: nextList
+        }
+      };
     });
   }
 
@@ -92,7 +102,10 @@ export function InteractiveQuestionCard({
       const rec = q.options.find((o) => o.recommended) ?? q.options[0];
       if (rec) next[q.id] = [rec.label];
     }
-    setSelected(next);
+    updateDraft((prev) => ({
+      ...prev,
+      selected: { ...prev.selected, ...next }
+    }));
   }
 
   async function handleSubmit() {
@@ -233,13 +246,22 @@ export function InteractiveQuestionCard({
                   </button>
                   {otherSelected && (
                     <input
+                      ref={(el) => {
+                        if (el && focusOtherQidRef.current === q.id) {
+                          focusOtherQidRef.current = null;
+                          el.focus();
+                        }
+                      }}
                       type="text"
-                      autoFocus
                       placeholder="Type your answer…"
                       value={customText[q.id] ?? ""}
-                      onChange={(e) =>
-                        setCustomText((prev) => ({ ...prev, [q.id]: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateDraft((prev) => ({
+                          ...prev,
+                          customText: { ...prev.customText, [q.id]: val }
+                        }));
+                      }}
                       className="field mt-2"
                     />
                   )}

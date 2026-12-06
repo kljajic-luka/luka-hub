@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ThreadMessage } from "../src/types.ts";
-import { applyStreamEventToMessage, upsertActivityItem } from "../src/utils/streamReducer.ts";
+import {
+  applyStreamEventToMessage,
+  maskStreamingHubQuestions,
+  upsertActivityItem
+} from "../src/utils/streamReducer.ts";
 
 function makeMsg(overrides: Partial<ThreadMessage> = {}): ThreadMessage {
   return {
@@ -190,5 +194,53 @@ describe("streamReducer", () => {
     });
     expect(res.liveContextUsage).toBeUndefined();
     expect(res.msg.metadata?.contextUsage).toBeUndefined();
+  });
+
+  it("reconciles server messageId on done while keeping clientKey stable", () => {
+    const localMsg = makeMsg({ id: "local-a-42", clientKey: "local-a-42", content: "Streaming" });
+    const res = applyStreamEventToMessage(localMsg, {
+      type: "done",
+      data: {
+        messageId: "db-uuid-777",
+        text: "Final answer.",
+        questions: [{ id: "q1", question: "Continue?", options: [{ label: "Yes" }, { label: "No" }] }]
+      }
+    });
+    expect(res.msg.id).toBe("db-uuid-777");
+    expect(res.msg.clientKey).toBe("local-a-42");
+    expect(res.msg.metadata?.questions).toHaveLength(1);
+  });
+
+  it("masks partial and complete hub-questions JSON fences while streaming without false positives on normal code fences", () => {
+    expect(maskStreamingHubQuestions("Intro text\n\n```hub", true)).toEqual({
+      displayText: "Intro text",
+      preparingQuestions: true
+    });
+    expect(maskStreamingHubQuestions('Intro text\n\n```hub-questions\n[{"id":"q1"', true)).toEqual({
+      displayText: "Intro text",
+      preparingQuestions: true
+    });
+    expect(
+      maskStreamingHubQuestions(
+        'Intro text\n\n```hub-questions\n[{"id":"q1"}]\n```',
+        true
+      )
+    ).toEqual({
+      displayText: "Intro text",
+      preparingQuestions: true
+    });
+
+    // Regular code blocks like ```html or ```ts never trigger masking
+    expect(maskStreamingHubQuestions("Example:\n```html\n<div>ok</div>", true)).toEqual({
+      displayText: "Example:\n```html\n<div>ok</div>",
+      preparingQuestions: false
+    });
+
+    // When not streaming (post-done fallback for malformed JSON), content stays untouched
+    const rawFallback = "Intro text\n```hub-questions\n{bad json\n```";
+    expect(maskStreamingHubQuestions(rawFallback, false)).toEqual({
+      displayText: rawFallback,
+      preparingQuestions: false
+    });
   });
 });
