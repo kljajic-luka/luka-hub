@@ -17,7 +17,7 @@
     "verify:host": "node ops/verify-host.mjs"
   },
   "devDependencies": {
-    "@eslint/js": "^9.24.0",
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.0",
     "eslint": "^9.24.0",
     "typescript": "^5.8.3",
