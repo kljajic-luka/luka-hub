@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   EFFORT_LEVELS,
+  buildAntigravityChildEnv,
   isEffortLevel,
   parseAgyModels,
   parseAgyUsage,
@@ -21,6 +22,7 @@ import {
   agyAccountHome,
   agyAccountLabel,
   ensureAgyAccountHome,
+  formatAgySignInCommand,
   isAgyAccountSlot,
   readAgyAccountEmail,
   syncAgyConversation,
@@ -333,7 +335,7 @@ export class AccountsService {
 
   private agyEnv(home?: string): NodeJS.ProcessEnv {
     if (this.opts.agyEnv) return this.opts.agyEnv(home);
-    return home ? { ...process.env, HOME: home } : process.env;
+    return buildAntigravityChildEnv(process.env, { home });
   }
 
   /** Child env for agy housekeeping (e.g. `conversations compact`) on the active account. */
@@ -544,11 +546,10 @@ export class AccountsService {
       opened = false;
     }
     this.agyUsage.delete(`${slot}` as AgyKey);
-    const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
     return {
       slot,
       label: agyAccountLabel(slot),
-      command: `HOME=${q(home)} ${q(agyBin)}`,
+      command: formatAgySignInCommand(home, agyBin),
       opened,
       snapshot: await this.snapshot("antigravity")
     };

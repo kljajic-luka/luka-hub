@@ -117,10 +117,15 @@ function defaultProbeHelp(bin: string): Promise<string> {
   });
 }
 
+/** Env var supported by agy 1.5.25+ to bypass the OS keyring and store tokens in-folder. */
+export const AGY_FORCE_FILE_TOKEN_STORAGE_ENV = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+
 /**
  * Scrubs work/company credentials and every ambient Gemini/Google API key before
  * spawning `agy`, so turns always run on a Google AI Pro login (ADR 0013: no paid key).
- * `home` points the turn at one account's own home folder, where agy keeps that login.
+ * `home` points the turn at one account's own home folder, where agy keeps that login,
+ * and sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so macOS Keychain writes never pop up
+ * "Keychain Not Found" when `HOME` has no `Library/Keychains`.
  */
 export function buildAntigravityChildEnv(
   baseEnv: NodeJS.ProcessEnv,
@@ -134,6 +139,7 @@ export function buildAntigravityChildEnv(
   ]);
   if (config.home) {
     clean.HOME = config.home;
+    clean[AGY_FORCE_FILE_TOKEN_STORAGE_ENV] = "1";
   }
   return clean;
 }
