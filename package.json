@@ -13,7 +13,8 @@
     "test": "vitest run",
     "build": "tsc -b packages/core apps/server && npm run build -w @luka-ai-hub/web",
     "dev:server": "npm run build -w @luka-ai-hub/core && npm run build -w @luka-ai-hub/server && node apps/server/dist/index.js",
-    "dev:web": "npm run dev -w @luka-ai-hub/web"
+    "dev:web": "npm run dev -w @luka-ai-hub/web",
+    "verify:host": "node ops/verify-host.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.24.0",

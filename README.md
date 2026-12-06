@@ -1,6 +1,6 @@
 # luka-ai-hub
 
-Personal unified AI hub (PWA + Node server) for **Luka** to chat, code, route, and hand off tasks across **Claude Code**, **Antigravity**, and **Grok** from iPad, iPhone, or WSL2 while sharing one repo-backed context base.
+Personal multi-agent AI hub ("every project is one company") for **Luka** across **Laptop**, **iPad**, and **iPhone** over Tailscale HTTPS — unifying **Claude Code**, **Antigravity**, and multi-persona **Grok** with a decoupled Global Personal Brain (`~/luka-brain`) and isolated git worktree coding.
 
 ## Quick Start
 
@@ -8,46 +8,41 @@ Personal unified AI hub (PWA + Node server) for **Luka** to chat, code, route, a
 cp .env.example .env
 npm install
 npm run build
+npm run verify:host
 npm run dev:server
 ```
 
-Open `http://127.0.0.1:3001` in your browser (or run `npm run dev:web` on `http://127.0.0.1:5173` during frontend development).
+Open `http://127.0.0.1:3001` locally (or `npm run dev:web` at `http://127.0.0.1:5173` during frontend dev). For always-on WSL2 + Tailscale Serve HTTPS + Mac Mini migration, see [docs/deployment-wsl2-tailscale.md](docs/deployment-wsl2-tailscale.md).
 
-## Agents: Real vs Stubbed
+## Agents: Real vs Async Bridge (`$0` Extra Spend in v1)
 
-| Agent | ID | Status | How it connects & limits |
+| Agent | ID | Status | How it connects & boundaries |
 | --- | --- | --- | --- |
-| **Claude Code** | `claude` | **REAL** | Spawns the unmodified `claude` CLI (`claude -p ... --output-format stream-json --verbose`) using Luka's host sign-in OR `PERSONAL_ANTHROPIC_API_KEY` mapped to `ANTHROPIC_API_KEY` (with all other `ANTHROPIC_*` / `CLAUDE_*` env vars scrubbed). **Never** uses the HireAI company Claude login, and **never** implements Claude.ai OAuth or stores subscription tokens in the hub (prohibited by Anthropic policy). |
-| **Antigravity** | `antigravity` | **REAL** | Spawns `agy` CLI (`--model gemini-4-hydrogen-high --mode accept-edits --output-format stream-json\|json`, `--conversation` for follow-ups) using Luka's Google login or a single paid `GEMINI_API_KEY`. No multi-account key rotation (Google APIs ToS 2(d)). |
-| **Grok Bot** | `grok` | **STUB (`async-webhook`)** | Custom Grok Bots are **not** exposed by `api.x.ai`. Triggers `GROK_BOT_WEBHOOK_URL` (with optional `GROK_BOT_WEBHOOK_SECRET` header) passing `resultPath` (`.hub/inbox/grok-<id>.md`), or falls back to writing `.hub/outbox/grok-<id>.md`. Submit replies via `POST /api/agents/grok/reply` or the UI reply box. |
-| **Grok Model** | `grok-model` | **Optional (`responses-api`)** | Calls `https://api.x.ai/v1/responses` with bearer `XAI_API_KEY` (prepaid credits, billed separately from SuperGrok). Disabled unless `XAI_API_KEY` is set. |
+| **Claude Code** | `claude` | **REAL** | Spawns unmodified `claude` CLI (`claude -p ... --output-format stream-json --verbose`) using Luka's personal login or `PERSONAL_ANTHROPIC_API_KEY` (all other `ANTHROPIC_*` / `CLAUDE_*` vars scrubbed). **Never** uses HireAI company credentials or stores Claude.ai OAuth tokens. |
+| **Antigravity** | `antigravity` | **REAL** | Spawns `agy` CLI (flags verified via `agy --help` at startup, model only if `AGY_MODEL` is set; `ask` plan vs `edit` inside isolated `.hub/worktrees/<thread-id>` git worktrees) using Luka's single primary Google login (or single paid `GEMINI_API_KEY`). No multi-account key rotation (Google APIs ToS 2(d)). |
+| **Grok Bot** | `grok` | **Async Multi-Persona Bridge** | Custom Grok Bots have no public API. Supports named personas (`@grok-pm`, `@grok-critic`, `@grok-ops` + custom files in `BRAIN_DIR/personas/`), optional routine webhooks (`GROK_BOT_WEBHOOK_URL*`), 1-tap **Copy Context-Packed Prompt**, and **Paste / Log Reply** directly into the thread. |
+| **Grok Model** | `grok-model` | **Optional (`responses-api`)** | Calls `https://api.x.ai/v1/responses` with `XAI_API_KEY` (disabled unless key is set). |
 
-## Routing & Handoff / Chaining
+## Architecture & Key Features
 
-- **Auto Router**: Scores prompts by keywords (`code`/`refactor`/`test` -> `claude`, `scan`/`entire repo`/`long context` -> `antigravity`, `research`/`summarize`/`ideas` -> `grok`) and falls back to available agents.
-- **Explicit Override**: Mention `@claude`, `@antigravity` (`@agy`), `@grok`, or `@grok-model` anywhere in a prompt.
-- **Handoff & Plans**: Any assistant response in the UI has a **Handoff** button (`POST /api/handoff`), implemented as a one-step `Plan` in the `Orchestrator` (`POST /api/plan` supports multi-step chains with `{{prev}}` and `{{context}}`).
+- **Adaptive Monochrome Studio PWA (`apps/web`)**: Dark Graphite default + 1-tap Light Mode toggle across Desktop (`>= 1024px`), iPad (`768px–1023px`), and iPhone (`< 768px`, `100dvh`, safe-area padding, bottom sheets).
+- **Company Hub**: `Global Brain` hero card (`~/luka-brain`) with manual Markdown-only `Sync Brain` + registered repo cards + 1-tap `+ Register` for discovered `.git` repos under `PROJECTS_ROOT`.
+- **Two-Layer Context & Hybrid SQLite (`node:sqlite`)**: Raw multi-agent threads, messages, Grok requests, and usage telemetry persist locally in `.hub/hub.sqlite`, while clean Markdown (`STATE.md`, `ideas/`, `adr/`, `personas/`) lives in `~/luka-brain` and each project's `docs/`.
+- **Honest Agent Status Bar & Decision Popover**: Shows real CLI statuses (`Ready`, `Pending`, `Rate-limited`, `Cooldown until HH:MM`, `Error`, `Unavailable`), session turn counts, merged context chars (`usedChars / maxChars`), personal host tools (`gh` as `kljajic-luka`, Cloudflare `wrangler`/MCP, `git`), and 1-tap Cross-Agent Handoff — **never** fabricated quota percentage bars.
+- **Isolated Worktree Edit Mode & Diff Drawer**: `Edit` mode executes autonomously inside `.hub/worktrees/<thread-id>` on `hub/<slug>-<short-id>`, with inline file-change pills opening a Diff & Worktree Drawer (`Discard`, `Local Commit`, `Merge worktree → main`; strictly no auto-push).
+- **Usage bars and model pickers**: the selected account's 5-hour and weekly usage sits above the composer (provider numbers only: `agy usage --json`, Claude Code's own rate-limit report), with Model and Thinking (`--effort`) pickers for Claude Code and Antigravity. See [ADR 0008](docs/adr/0008-subscription-usage-and-model-pickers.md).
+- **Local Voice Input**: tap-to-talk mic in every chat (⌘⇧Space on Mac); the hub transcribes on the host with whisper.cpp (`medium.en`, Metal), and the text fills the composer for review. No cloud, no account quota. Setup: [`docs/voice-input.md`](docs/voice-input.md).
+- **1-Tap Captures, 2-Step Chains & `⌘K` Palette**: In-thread `Hand off →`, `Save Idea`, `Draft ADR`, `Update STATE`, `Copy for Grok`, pause-for-review 2-step chains, and `⌘K` / mobile `+` Quick Action Sheet.
 
-## Shared Base (`ContextStore`)
+## Security & Tailscale Serve Auth
 
-All agent calls receive a size-capped context bundle (`buildContextBundle`) built from:
-- `AGENTS.md`: Shared rules for all agents (`CLAUDE.md` starts with `@AGENTS.md`).
-- `STATE.md`: Current session state (`Done`, `In flight`, `Next`, `Open questions`), rewritten by `endSession` / `POST /api/context/state`.
-- `docs/ideas/YYYY-MM-DD-slug.md`: Idea log via `POST /api/context/ideas`.
-- `docs/adr/NNNN-slug.md`: Auto-numbered Architecture Decision Records via `POST /api/context/adr`.
-- `NotionStore` is a stub throwing `NotImplementedError` with a pointer to the official Notion MCP (`https://mcp.notion.com/mcp`). See [ADR-0002](docs/adr/0002-notion-store.md).
+- Binds `127.0.0.1` by default.
+- Over Tailscale (`tailscale serve --bg http://127.0.0.1:3001`), authenticates via the loopback-verified `Tailscale-User-Login` header matching `TAILSCALE_ALLOWED_USER` — no `localStorage` bearer-token prompt required on iOS/iPadOS Safari.
+- `HUB_TOKEN` remains available as an optional fallback in Inspector -> Usage -> Auth for non-Tailscale local dev.
+- With no `HUB_TOKEN` / `TAILSCALE_ALLOWED_USER` the hub is in open mode: only direct local clients (loopback socket and Host, no proxy headers) are let in. Requests with a foreign `Host` (DNS rebinding) or a cross-site `Origin` are refused with 403; there is no wildcard CORS. Add extra hostnames with `HUB_ALLOWED_HOSTS`.
+- Claude runs only with an isolated `CLAUDE_CONFIG_DIR` (e.g. `~/.claude-personal`), never the host's default `~/.claude`.
+- `HUB_ALWAYS_EDIT=true` (default): every turn runs in Edit with full permissions: Claude `bypassPermissions`, Antigravity `--dangerously-skip-permissions` ("turbo"). The Ask/Edit toggle is replaced by a "Full access" label. Set `HUB_ALWAYS_EDIT=false` to bring Ask back.
+- Edit mode always runs in the thread's worktree and needs `PERSONAL_GIT_NAME` / `PERSONAL_GIT_EMAIL` (or a personal repo-local identity). Agents cannot push or use `gh`/Cloudflare credentials.
+- Agent runs live on the server: locking the iPhone or closing the PWA does not stop them. The PWA reconnects and replays the run; Stop cancels it on the server.
 
-## iPad / iPhone Access & Security
-
-- **Single-user by design**: Binds `127.0.0.1` by default with no multi-user auth.
-- To use from iPad/iPhone over Tailscale or LAN:
-  1. Set a strong `HUB_TOKEN` in `.env`.
-  2. Set `HOST` to your Tailscale IP (not `0.0.0.0` unless firewalled).
-  3. Open the URL in Safari, tap **Share -> Add to Home Screen** to install the PWA, and paste `HUB_TOKEN` under **Shared Base -> SETTINGS**.
-
-## Alternatives Considered
-
-- **LiteLLM (MIT)**: Great open-source gateway for calling raw model APIs uniformly, though it does not wrap local agentic CLIs (`claude`, `agy`) or repo-backed handoff state.
-- **CloudCLI / claudecodeui (AGPL)**: A dedicated web/mobile UI for Claude Code that could be used instead of building from scratch if Claude Code alone were sufficient; not selected because this hub routes across multiple agents (`claude`, `antigravity`, `grok`) with a shared repository base and avoids AGPL obligations.
-
-See [ADR-0001](docs/adr/0001-architecture.md) for the full architectural record.
+See [ADR-0001](docs/adr/0001-architecture.md), [ADR-0003](docs/adr/0003-hub-v1-design-decisions.md), [ADR-0004](docs/adr/0004-ux-ui-design.md), [ADR-0005](docs/adr/0005-review-amendments-telemetry-worktrees-brain-sync.md), and [docs/ui-spec.md](docs/ui-spec.md) for the complete architectural record.

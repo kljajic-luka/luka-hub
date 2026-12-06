@@ -1,0 +1,12 @@
+# Copy to C:\Users\<YourWindowsUser>\.wslconfig on your Windows host, then run: wsl --shutdown
+[wsl2]
+# Prevent WSL2 from idling/suspending while Tailscale Serve & Node server run
+vmIdleTimeout=-1
+# Recommended resource caps for 24/7 host stability (adjust to your PC)
+memory=8GB
+processors=4
+swap=2GB
+
+[experimental]
+# Optional: mirrored networking simplifies localhost/Tailscale routing across Windows & WSL2
+autoMemoryReclaim=gradual

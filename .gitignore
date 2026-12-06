@@ -4,3 +4,4 @@ dist/
 .env.local
 .hub/
 *.tsbuildinfo
+.claude/launch.json

@@ -1,0 +1,30 @@
+# Personal WSL2 / Linux systemd user unit for luka-ai-hub
+# Prerequisites:
+#   1. Enable systemd in /etc/wsl.conf:
+#        [boot]
+#        systemd=true
+#   2. Keep user services running after logout:
+#        sudo loginctl enable-linger "$USER"
+#   3. Install unit:
+#        mkdir -p ~/.config/systemd/user
+#        cp ops/systemd/luka-ai-hub.service ~/.config/systemd/user/luka-ai-hub.service
+#        systemctl --user daemon-reload
+#        systemctl --user enable --now luka-ai-hub.service
+
+[Unit]
+Description=Luka AI Hub (Personal Multi-Agent PWA Server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/luka-ai-hub
+Environment=NODE_ENV=production
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/projects/luka-ai-hub/.env
+ExecStart=%h/.local/bin/node %h/projects/luka-ai-hub/apps/server/dist/index.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
