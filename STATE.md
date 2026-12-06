@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-06T20:34:00.000Z
+Updated: 2026-12-06T20:39:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -81,7 +81,7 @@ Updated: 2026-12-06T20:34:00.000Z
   - Choices: mapped decision files stay read-only in the hub; state/handoff paths are stored but the STATE view is unchanged until the 12-20 check; `grok-ops` persona left as is
   - Checks green on every hub branch (`feat/repo-owned-loop` 23 files 175/175, `fix/tailscale-loopback-auth` 23 files 182/182, `chore/brain-cross-project-only` 22 files 160/160)
 
-- **Pixel buddy (ADR 0016, Claude Code, branch `feat/rive-pixel-buddy`):** [docs/adr/0016-pixel-buddy-rig-ts-renderer-rive-ready.md](docs/adr/0016-pixel-buddy-rig-ts-renderer-rive-ready.md)
+- **Pixel buddy (ADR 0016, Claude Code, PR #12 squash-merged as `11332cc`):** [docs/adr/0016-pixel-buddy-rig-ts-renderer-rive-ready.md](docs/adr/0016-pixel-buddy-rig-ts-renderer-rive-ready.md)
   - Layered 64×64 rig cut from `design/mascot/pixel-pack` with no new art (`extract-art.mjs` → `apps/web/src/mascot/rig/atlas.png` 2.9 KB + `parts.ts`)
   - Shared motion spec `apps/web/src/mascot/rig/motion.ts`: breathing squash, single/double blinks, gaze wander, enter anticipation/settle, per-state loops (typing key taps, waiting dots, celebrate burst, dizzy wobble), boop; pixel-snapped
   - Event-driven TS canvas renderer (`rig/pose.ts`, `rig/renderer.ts`, `PixelBuddyCanvas.tsx`): pauses when hidden or off-screen, 3–6 redraws/s at idle, boop draws in the same frame; reduced motion = static pose per state; crisp scaling only at whole device pixels, smooth on 1× screens
@@ -95,7 +95,6 @@ Updated: 2026-12-06T20:34:00.000Z
   - hub `feat/repo-owned-loop`: `3f91893`, `5869b5f`, `2290d8b`, `b20c26f` + the `chore(state)` commit with this file
   - hub `fix/tailscale-loopback-auth`: `aafdef2`, `909dd4a`
   - hub `chore/brain-cross-project-only`: `e49a5e0`, `5f85f77`
-  - hub `feat/rive-pixel-buddy` (worktree `.claude/worktrees/rive-pixel-buddy`): 4 commits rebased on `main` (`34acebf`), waiting for Luka to push and open a PR
   - Rhythm `docs/lessons-file`: `782cce7` (Rhythm's own PR flow)
 - `~/luka-brain`: waiting for Luka to create the private repo `kljajic-luka/luka-brain`, add the remote and push `main`
 - Live hub on `http://127.0.0.1:3001` still runs the pre-roadmap build. Until `chore/brain-cross-project-only` is merged and the hub restarted, it re-creates `~/luka-brain/STATE.md` (untracked; delete it after the restart)
@@ -109,7 +108,7 @@ Updated: 2026-12-06T20:34:00.000Z
 4. Once Tailscale is up: confirm `tailscale serve` passes the `*.ts.net` Host and appends the client IP to `X-Forwarded-For`; set `HUB_TOKEN` (needed for the Mac's own browser once `TAILSCALE_ALLOWED_USER` is set)
 5. Sign in A1, A2, A3 with **Add Google account**, then try a real account switch mid-conversation
 - Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move; triage the Dependabot majors
-- Pixel buddy: Luka pushes `feat/rive-pixel-buddy` and opens a PR; after merging, watch the 26/28 px placements (activity panel, roaming dock) during a real run
+- Pixel buddy: rebuild and restart the live hub to pick up `11332cc`, then watch the 26/28 px placements (activity panel, roaming dock) during a real run
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
 ## Open questions
