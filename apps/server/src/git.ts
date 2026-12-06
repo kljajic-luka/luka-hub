@@ -174,6 +174,28 @@ export async function resolveUniqueBranchName(repoPath: string, baseBranch: stri
   throw new GitError(409, `Too many colliding branches starting with "${baseBranch}".`);
 }
 
+const repoGitLocks = new Map<string, Promise<void>>();
+
+/** Serializes repo-level git worktree/branch mutations by canonical repo path. */
+async function withRepoGitLock<T>(realRepoPath: string, fn: () => Promise<T>): Promise<T> {
+  const prev = repoGitLocks.get(realRepoPath) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.catch(() => undefined).then(() => gate);
+  repoGitLocks.set(realRepoPath, chained);
+  await prev.catch(() => undefined);
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (repoGitLocks.get(realRepoPath) === chained) {
+      repoGitLocks.delete(realRepoPath);
+    }
+  }
+}
+
 /**
  * Renames a thread's worktree branch (`git branch -m`) after validating Git/GitHub ref rules.
  */
@@ -194,17 +216,19 @@ export async function renameWorktreeBranch(opts: {
   }
 
   const realRepo = await fs.realpath(opts.repoPath);
-  const exists = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${targetBranch}`], {
-    cwd: realRepo,
-    allowFailure: true
-  });
-  if (exists.exitCode === 0) {
-    throw new GitError(409, `Branch "${targetBranch}" already exists.`);
-  }
+  return withRepoGitLock(realRepo, async () => {
+    const exists = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${targetBranch}`], {
+      cwd: realRepo,
+      allowFailure: true
+    });
+    if (exists.exitCode === 0) {
+      throw new GitError(409, `Branch "${targetBranch}" already exists.`);
+    }
 
-  const realWorktree = await fs.realpath(opts.worktreePath);
-  await runGit(["branch", "-m", oldBranch, targetBranch], { cwd: realWorktree });
-  return { oldBranch, branch: targetBranch, renamed: true };
+    const realWorktree = await fs.realpath(opts.worktreePath);
+    await runGit(["branch", "-m", oldBranch, targetBranch], { cwd: realWorktree });
+    return { oldBranch, branch: targetBranch, renamed: true };
+  });
 }
 
 function validateRepoRelativePath(repoRoot: string, relPath: string): string {
@@ -266,95 +290,99 @@ export async function ensureThreadWorktree(opts: {
     );
   }
 
-  await ensureGitExcludeHasHub(realRepoPath);
+  return withRepoGitLock(realRepoPath, async () => {
+    await ensureGitExcludeHasHub(realRepoPath);
 
-  const safeId = sanitizeThreadId(opts.threadId);
-  const targetWorktreePath = path.join(realRepoPath, ".hub", "worktrees", safeId);
+    const safeId = sanitizeThreadId(opts.threadId);
+    const targetWorktreePath = path.join(realRepoPath, ".hub", "worktrees", safeId);
 
-  let derivedBranch: string;
-  if (opts.requestedBranch?.trim()) {
-    const validated = validateBranchName(opts.requestedBranch);
-    if (!validated.ok) {
-      throw new GitError(400, validated.error);
-    }
-    derivedBranch = validated.branch;
-  } else {
-    derivedBranch = deriveBranchName({
-      prompt: opts.prompt,
-      title: opts.threadTitle
-    });
-  }
-
-  const headRes = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: realRepoPath });
-  const baseBranch = headRes.stdout.trim() || "main";
-
-  // Reuse existing worktree if present and valid
-  const existingPath = opts.existingWorktreePath || targetWorktreePath;
-  try {
-    const stat = await fs.stat(existingPath);
-    if (stat.isDirectory()) {
-      const check = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd: existingPath,
-        allowFailure: true
-      });
-      if (check.exitCode === 0) {
-        const realExisting = await fs.realpath(existingPath);
-        let activeBranch = check.stdout.trim() || opts.existingWorktreeBranch || derivedBranch;
-        if (
-          !opts.requestedBranch &&
-          isPlaceholderBranch(activeBranch) &&
-          !isPlaceholderBranch(derivedBranch)
-        ) {
-          const uniqueTarget = await resolveUniqueBranchName(realRepoPath, derivedBranch);
-          const renamed = await renameWorktreeBranch({
-            repoPath: realRepoPath,
-            worktreePath: realExisting,
-            currentBranch: activeBranch,
-            newBranch: uniqueTarget
-          });
-          activeBranch = renamed.branch;
-        }
-        return {
-          worktreePath: realExisting,
-          worktreeBranch: activeBranch,
-          baseBranch,
-          created: false
-        };
+    let derivedBranch: string;
+    if (opts.requestedBranch?.trim()) {
+      const validated = validateBranchName(opts.requestedBranch);
+      if (!validated.ok) {
+        throw new GitError(400, validated.error);
       }
+      derivedBranch = validated.branch;
+    } else {
+      derivedBranch = deriveBranchName({
+        prompt: opts.prompt,
+        title: opts.threadTitle
+      });
     }
-  } catch {
-    // Worktree does not exist yet
-  }
 
-  await fs.mkdir(path.dirname(targetWorktreePath), { recursive: true });
-  const keepExisting =
-    opts.existingWorktreeBranch &&
-    (Boolean(opts.requestedBranch) ||
-      !isPlaceholderBranch(opts.existingWorktreeBranch) ||
-      isPlaceholderBranch(derivedBranch));
+    const headRes = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: realRepoPath });
+    const baseBranch = headRes.stdout.trim() || "main";
 
-  const branchName = keepExisting
-    ? opts.existingWorktreeBranch!
-    : await resolveUniqueBranchName(realRepoPath, derivedBranch);
+    // Reuse existing worktree if present and valid
+    const existingPath = opts.existingWorktreePath || targetWorktreePath;
+    try {
+      const stat = await fs.stat(existingPath);
+      if (stat.isDirectory()) {
+        const check = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], {
+          cwd: existingPath,
+          allowFailure: true
+        });
+        if (check.exitCode === 0) {
+          const realExisting = await fs.realpath(existingPath);
+          let activeBranch = check.stdout.trim() || opts.existingWorktreeBranch || derivedBranch;
+          if (
+            !opts.requestedBranch &&
+            isPlaceholderBranch(activeBranch) &&
+            !isPlaceholderBranch(derivedBranch)
+          ) {
+            const uniqueTarget = await resolveUniqueBranchName(realRepoPath, derivedBranch);
+            const realWorktree = await fs.realpath(realExisting);
+            const exists = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${uniqueTarget}`], {
+              cwd: realRepoPath,
+              allowFailure: true
+            });
+            if (exists.exitCode !== 0) {
+              await runGit(["branch", "-m", activeBranch, uniqueTarget], { cwd: realWorktree });
+              activeBranch = uniqueTarget;
+            }
+          }
+          return {
+            worktreePath: realExisting,
+            worktreeBranch: activeBranch,
+            baseBranch,
+            created: false
+          };
+        }
+      }
+    } catch {
+      // Worktree does not exist yet
+    }
 
-  const branchExists = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
-    cwd: realRepoPath,
-    allowFailure: true
+    await fs.mkdir(path.dirname(targetWorktreePath), { recursive: true });
+    const keepExisting =
+      opts.existingWorktreeBranch &&
+      (Boolean(opts.requestedBranch) ||
+        !isPlaceholderBranch(opts.existingWorktreeBranch) ||
+        isPlaceholderBranch(derivedBranch));
+
+    const branchName = keepExisting
+      ? opts.existingWorktreeBranch!
+      : await resolveUniqueBranchName(realRepoPath, derivedBranch);
+
+    const branchExists = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
+      cwd: realRepoPath,
+      allowFailure: true
+    });
+
+    const addArgs =
+      branchExists.exitCode === 0
+        ? ["worktree", "add", targetWorktreePath, branchName]
+        : ["worktree", "add", "-b", branchName, targetWorktreePath, "HEAD"];
+
+    await runGit(addArgs, { cwd: realRepoPath });
+
+    return {
+      worktreePath: await fs.realpath(targetWorktreePath),
+      worktreeBranch: branchName,
+      baseBranch,
+      created: true
+    };
   });
-
-  const addArgs =
-    branchExists.exitCode === 0
-      ? ["worktree", "add", targetWorktreePath, branchName]
-      : ["worktree", "add", "-b", branchName, targetWorktreePath, "HEAD"];
-
-  await runGit(addArgs, { cwd: realRepoPath });
-
-  return {
-    worktreePath: await fs.realpath(targetWorktreePath),
-    worktreeBranch: branchName,
-    baseBranch,
-    created: true
-  };
 }
 
 function parseNumstat(output: string): Map<string, { additions: number; deletions: number }> {
@@ -684,71 +712,73 @@ export async function mergeThreadWorktreeToMain(opts: {
   const realRepo = await fs.realpath(opts.repoPath);
   const realWorktree = await fs.realpath(opts.worktreePath);
 
-  const wtStatus = await getGitStatus(realWorktree);
-  if (!wtStatus.clean) {
-    throw new GitError(
-      400,
-      "Worktree has uncommitted changes. Commit or discard changes in the worktree before merging."
-    );
-  }
+  return withRepoGitLock(realRepo, async () => {
+    const wtStatus = await getGitStatus(realWorktree);
+    if (!wtStatus.clean) {
+      throw new GitError(
+        400,
+        "Worktree has uncommitted changes. Commit or discard changes in the worktree before merging."
+      );
+    }
 
-  const mainStatus = await getGitStatus(realRepo);
-  if (!mainStatus.clean) {
-    throw new GitError(
-      409,
-      "Main working tree has uncommitted changes. Clean or commit them before merging."
-    );
-  }
+    const mainStatus = await getGitStatus(realRepo);
+    if (!mainStatus.clean) {
+      throw new GitError(
+        409,
+        "Main working tree has uncommitted changes. Clean or commit them before merging."
+      );
+    }
 
-  const identity = await assertPersonalGitIdentity(realRepo, {
-    name: opts.personalGitName,
-    email: opts.personalGitEmail
-  });
-
-  const mergeMsg =
-    opts.message?.trim() || `Merge ${opts.worktreeBranch} into ${mainStatus.branch}`;
-
-  const mergeRes = await runGit(
-    [
-      "-c",
-      `user.name=${identity.name}`,
-      "-c",
-      `user.email=${identity.email}`,
-      "merge",
-      "--no-ff",
-      opts.worktreeBranch,
-      "-m",
-      mergeMsg
-    ],
-    { cwd: realRepo, allowFailure: true }
-  );
-
-  if (mergeRes.exitCode !== 0) {
-    await runGit(["merge", "--abort"], { cwd: realRepo, allowFailure: true });
-    throw new GitError(
-      409,
-      `Merge conflict merging ${opts.worktreeBranch} into ${mainStatus.branch}; aborted cleanly.`
-    );
-  }
-
-  const shaRes = await runGit(["rev-parse", "--short", "HEAD"], { cwd: realRepo });
-  let cleanedUp = false;
-  if (opts.cleanupWorktree !== false) {
-    await runGit(["worktree", "remove", "--force", realWorktree], {
-      cwd: realRepo,
-      allowFailure: true
+    const identity = await assertPersonalGitIdentity(realRepo, {
+      name: opts.personalGitName,
+      email: opts.personalGitEmail
     });
-    await runGit(["branch", "-d", opts.worktreeBranch], { cwd: realRepo, allowFailure: true });
-    cleanedUp = true;
-  }
 
-  return {
-    merged: true,
-    targetBranch: mainStatus.branch,
-    sourceBranch: opts.worktreeBranch,
-    mergeSha: shaRes.stdout.trim(),
-    cleanedUp
-  };
+    const mergeMsg =
+      opts.message?.trim() || `Merge ${opts.worktreeBranch} into ${mainStatus.branch}`;
+
+    const mergeRes = await runGit(
+      [
+        "-c",
+        `user.name=${identity.name}`,
+        "-c",
+        `user.email=${identity.email}`,
+        "merge",
+        "--no-ff",
+        opts.worktreeBranch,
+        "-m",
+        mergeMsg
+      ],
+      { cwd: realRepo, allowFailure: true }
+    );
+
+    if (mergeRes.exitCode !== 0) {
+      await runGit(["merge", "--abort"], { cwd: realRepo, allowFailure: true });
+      throw new GitError(
+        409,
+        `Merge conflict merging ${opts.worktreeBranch} into ${mainStatus.branch}; aborted cleanly.`
+      );
+    }
+
+    const shaRes = await runGit(["rev-parse", "--short", "HEAD"], { cwd: realRepo });
+    let cleanedUp = false;
+    if (opts.cleanupWorktree !== false) {
+      await runGit(["worktree", "remove", "--force", realWorktree], {
+        cwd: realRepo,
+        allowFailure: true
+      });
+      await runGit(["branch", "-d", opts.worktreeBranch], { cwd: realRepo, allowFailure: true });
+      cleanedUp = true;
+    }
+
+    return {
+      merged: true,
+      targetBranch: mainStatus.branch,
+      sourceBranch: opts.worktreeBranch,
+      mergeSha: shaRes.stdout.trim(),
+      cleanedUp
+    };
+  });
 }
 
 function isAllowedMarkdownBrainFile(relPath: string): boolean {

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { sanitizeContextUsage } from "@luka-ai-hub/core";
 
 export type WorkspaceKind = "brain" | "repo";
 export type ThreadMode = "ask" | "edit";
@@ -60,6 +61,7 @@ export interface ThreadRecord {
   worktreeBranch: string | null;
   agentSessions: Record<string, string>;
   contextUsage: ThreadContextUsage | null;
+  agentContextUsage: Record<string, ThreadContextUsage>;
   compactedSummary: string | null;
   compactedAt: string | null;
   createdAt: string;
@@ -76,6 +78,7 @@ export interface CreateThreadInput {
   worktreeBranch?: string | null;
   agentSessions?: Record<string, string>;
   contextUsage?: ThreadContextUsage | null;
+  agentContextUsage?: Record<string, ThreadContextUsage>;
   compactedSummary?: string | null;
   compactedAt?: string | null;
 }
@@ -88,6 +91,7 @@ export interface UpdateThreadInput {
   worktreeBranch?: string | null;
   agentSessions?: Record<string, string>;
   contextUsage?: ThreadContextUsage | null;
+  agentContextUsage?: Record<string, ThreadContextUsage>;
   compactedSummary?: string | null;
   compactedAt?: string | null;
 }
@@ -274,6 +278,7 @@ interface ThreadRow {
   worktree_branch: string | null;
   agent_sessions_json: string | null;
   context_usage_json: string | null;
+  agent_context_usage_json: string | null;
   compacted_summary: string | null;
   compacted_at: string | null;
   created_at: string;
@@ -376,6 +381,25 @@ function mapWorkspace(row: WorkspaceRow): WorkspaceRecord {
   };
 }
 
+function sanitizeThreadContextUsage(raw: unknown): ThreadContextUsage | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const u = raw as Record<string, unknown>;
+  if (typeof u.usedTokens !== "number" || !Number.isFinite(u.usedTokens)) return null;
+  if (typeof u.agent !== "string" || !u.agent.trim()) return null;
+  const checked = sanitizeContextUsage(
+    {
+      usedTokens: u.usedTokens,
+      contextWindow: typeof u.contextWindow === "number" ? u.contextWindow : undefined,
+      model: typeof u.model === "string" ? u.model : undefined,
+      source: u.agent
+    },
+    u.agent,
+    typeof u.model === "string" ? u.model : undefined
+  );
+  if (!checked) return null;
+  return u as unknown as ThreadContextUsage;
+}
+
 function mapThread(row: ThreadRow): ThreadRecord {
   let agentSessions: Record<string, string> = {};
   if (row.agent_sessions_json) {
@@ -392,12 +416,27 @@ function mapThread(row: ThreadRow): ThreadRecord {
   if (row.context_usage_json) {
     try {
       const parsed: unknown = JSON.parse(row.context_usage_json);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        contextUsage = parsed as ThreadContextUsage;
-      }
+      contextUsage = sanitizeThreadContextUsage(parsed);
     } catch {
       contextUsage = null;
     }
+  }
+  const agentContextUsage: Record<string, ThreadContextUsage> = {};
+  if (row.agent_context_usage_json) {
+    try {
+      const parsed: unknown = JSON.parse(row.agent_context_usage_json);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [k, val] of Object.entries(parsed as Record<string, unknown>)) {
+          const clean = sanitizeThreadContextUsage(val);
+          if (clean) agentContextUsage[k] = clean;
+        }
+      }
+    } catch {
+      // Ignore corrupt JSON
+    }
+  }
+  if (contextUsage && !agentContextUsage[contextUsage.agent]) {
+    agentContextUsage[contextUsage.agent] = contextUsage;
   }
   return {
     id: row.id,
@@ -409,6 +448,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     worktreeBranch: row.worktree_branch ?? null,
     agentSessions,
     contextUsage,
+    agentContextUsage,
     compactedSummary: row.compacted_summary ?? null,
     compactedAt: row.compacted_at ?? null,
     createdAt: row.created_at,
@@ -668,6 +708,7 @@ export class HubDatabase {
     this.ensureColumn("threads", "worktree_branch", "TEXT");
     this.ensureColumn("threads", "agent_sessions_json", "TEXT");
     this.ensureColumn("threads", "context_usage_json", "TEXT");
+    this.ensureColumn("threads", "agent_context_usage_json", "TEXT");
     this.ensureColumn("threads", "compacted_summary", "TEXT");
     this.ensureColumn("threads", "compacted_at", "TEXT");
     this.ensureColumn("usage_events", "signal_code", "TEXT");
@@ -748,11 +789,24 @@ export class HubDatabase {
     const activeAgent = input.activeAgent ?? "claude";
     const mode = input.mode ?? "ask";
     const agentSessionsJson = input.agentSessions ? JSON.stringify(input.agentSessions) : null;
-    const contextUsageJson = input.contextUsage ? JSON.stringify(input.contextUsage) : null;
+    const cleanContextUsage = sanitizeThreadContextUsage(input.contextUsage);
+    const contextUsageJson = cleanContextUsage ? JSON.stringify(cleanContextUsage) : null;
+    const initialMap: Record<string, ThreadContextUsage> = {};
+    if (input.agentContextUsage) {
+      for (const [k, v] of Object.entries(input.agentContextUsage)) {
+        const clean = sanitizeThreadContextUsage(v);
+        if (clean) initialMap[k] = clean;
+      }
+    }
+    if (cleanContextUsage && !initialMap[cleanContextUsage.agent]) {
+      initialMap[cleanContextUsage.agent] = cleanContextUsage;
+    }
+    const agentContextUsageJson =
+      Object.keys(initialMap).length > 0 ? JSON.stringify(initialMap) : null;
     this.db
       .prepare(
-        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, compacted_summary, compacted_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -764,6 +818,7 @@ export class HubDatabase {
         input.worktreeBranch ?? null,
         agentSessionsJson,
         contextUsageJson,
+        agentContextUsageJson,
         input.compactedSummary ?? null,
         input.compactedAt ?? null,
         now,
@@ -782,14 +837,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, compacted_summary, compacted_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, compacted_summary, compacted_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -801,7 +856,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, compacted_summary, compacted_at, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -823,7 +878,25 @@ export class HubDatabase {
     const agentSessions =
       patch.agentSessions !== undefined ? patch.agentSessions : existing.agentSessions;
     const contextUsage =
-      patch.contextUsage !== undefined ? patch.contextUsage : existing.contextUsage;
+      patch.contextUsage !== undefined
+        ? sanitizeThreadContextUsage(patch.contextUsage)
+        : existing.contextUsage;
+    let nextAgentContextUsage: Record<string, ThreadContextUsage>;
+    if (patch.agentContextUsage !== undefined) {
+      nextAgentContextUsage = {};
+      for (const [k, v] of Object.entries(patch.agentContextUsage)) {
+        const clean = sanitizeThreadContextUsage(v);
+        if (clean) nextAgentContextUsage[k] = clean;
+      }
+    } else {
+      nextAgentContextUsage = { ...existing.agentContextUsage };
+      if (patch.contextUsage === null && existing.contextUsage) {
+        delete nextAgentContextUsage[existing.contextUsage.agent];
+      }
+    }
+    if (patch.contextUsage && contextUsage) {
+      nextAgentContextUsage[contextUsage.agent] = contextUsage;
+    }
     const compactedSummary =
       patch.compactedSummary !== undefined ? patch.compactedSummary : existing.compactedSummary;
     const compactedAt =
@@ -832,7 +905,7 @@ export class HubDatabase {
     this.db
       .prepare(
         `UPDATE threads
-         SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, compacted_summary = ?, compacted_at = ?, updated_at = ?
+         SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, agent_context_usage_json = ?, compacted_summary = ?, compacted_at = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -843,6 +916,7 @@ export class HubDatabase {
         worktreeBranch,
         Object.keys(agentSessions).length > 0 ? JSON.stringify(agentSessions) : null,
         contextUsage ? JSON.stringify(contextUsage) : null,
+        Object.keys(nextAgentContextUsage).length > 0 ? JSON.stringify(nextAgentContextUsage) : null,
         compactedSummary,
         compactedAt,
         now,

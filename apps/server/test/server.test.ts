@@ -1643,4 +1643,210 @@ describe("HTTP/SSE Hono server", () => {
       expect(next.context).toContain("Ship capacity switcher");
     });
   });
+
+  it("supports concurrent streaming runs on different threads while returning 409 on same-thread overlap", async () => {
+    let releaseA!: () => void;
+    let releaseB!: () => void;
+    const gateA = new Promise<void>((r) => {
+      releaseA = r;
+    });
+    const gateB = new Promise<void>((r) => {
+      releaseB = r;
+    });
+
+    class GatedAdapter extends MockAdapter {
+      override async *stream(req: AgentRequest): AsyncIterable<AgentEvent> {
+        yield { type: "start", agent: this.id, model: "gemini-4-hydrogen" };
+        if (req.prompt.includes("first")) {
+          await gateA;
+          yield {
+            type: "delta",
+            agent: this.id,
+            text: "Reply A",
+            conversationId: "conv-a",
+            contextUsage: { usedTokens: 120_000, contextWindow: 1_000_000, source: this.id }
+          };
+          yield { type: "done", agent: this.id, text: "Reply A", conversationId: "conv-a" };
+        } else {
+          await gateB;
+          yield {
+            type: "delta",
+            agent: this.id,
+            text: "Reply B",
+            conversationId: "conv-b",
+            contextUsage: { usedTokens: 240_000, contextWindow: 1_000_000, source: this.id }
+          };
+          yield { type: "done", agent: this.id, text: "Reply B", conversationId: "conv-b" };
+        }
+      }
+    }
+
+    const { baseUrl, db } = await startTestServer({
+      adapters: [new GatedAdapter("antigravity", "Antigravity", false, true)]
+    });
+    const tA = db.createThread({ workspaceId: "global", title: "Thread A", activeAgent: "antigravity" });
+    const tB = db.createThread({ workspaceId: "global", title: "Thread B", activeAgent: "antigravity" });
+
+    const reqA = fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: tA.id, agent: "antigravity", prompt: "Run first task" })
+    });
+
+    // Wait until Thread A run is active on server
+    for (let i = 0; i < 40; i += 1) {
+      const act = (await (await fetch(`${baseUrl}/api/runs/active`)).json()) as {
+        runs: Array<{ threadId: string }>;
+      };
+      if (act.runs.some((r) => r.threadId === tA.id)) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    // Same thread overlap -> 409 Conflict
+    const collide = await fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: tA.id, agent: "antigravity", prompt: "Second on A" })
+    });
+    expect(collide.status).toBe(409);
+
+    // Different thread B starts concurrently without aborting Thread A
+    const reqB = fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: tB.id, agent: "antigravity", prompt: "Run second task" })
+    });
+
+    for (let i = 0; i < 40; i += 1) {
+      const act = (await (await fetch(`${baseUrl}/api/runs/active`)).json()) as {
+        runs: Array<{ threadId: string }>;
+      };
+      if (act.runs.length === 2) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    const activeBoth = (await (await fetch(`${baseUrl}/api/runs/active`)).json()) as {
+      runs: Array<{ id: string; threadId: string }>;
+    };
+    expect(activeBoth.runs.map((r) => r.threadId).sort()).toEqual([tA.id, tB.id].sort());
+    const runB = activeBoth.runs.find((r) => r.threadId === tB.id)!;
+
+    releaseB();
+    releaseA();
+    const [resA, resB] = await Promise.all([reqA, reqB]);
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    const [sseA, sseB] = await Promise.all([resA.text(), resB.text()]);
+    expect(sseA).toContain("Reply A");
+    expect(sseA).not.toContain("Reply B");
+    expect(sseB).toContain("Reply B");
+    expect(sseB).not.toContain("Reply A");
+
+    // Replaying after final seq emits explicit `end` cleanly
+    const runBInfo = (await (await fetch(`${baseUrl}/api/runs/${runB.id}`)).json()) as {
+      run: { lastSeq: number; status: string };
+    };
+    const replayRes = await fetch(
+      `${baseUrl}/api/runs/${runB.id}/stream?after=${runBInfo.run.lastSeq}`
+    );
+    expect(replayRes.status).toBe(200);
+    const replayText = await replayRes.text();
+    expect(replayText).toContain("event: end");
+  });
+
+  it("preserves per-agent contextUsage, sanitizes bogus cumulative counts, injects prior context after abort, and flags AGENTS.md telemetry", async () => {
+    const requests: AgentRequest[] = [];
+    class ContextInspectAdapter extends MockAdapter {
+      override async send(req: AgentRequest): Promise<AgentResponse> {
+        requests.push(req);
+        if (this.id === "claude") {
+          return {
+            agent: "claude",
+            text: "Claude reply",
+            conversationId: "c-sess-1",
+            contextUsage: { usedTokens: 48_000, contextWindow: 200_000, source: "claude" }
+          };
+        }
+        return {
+          agent: "antigravity",
+          text: "Agy reply",
+          conversationId: "a-sess-1",
+          contextUsage: { usedTokens: 160_000, contextWindow: 1_000_000, source: "antigravity" }
+        };
+      }
+    }
+
+    const { baseUrl, db, projectsRoot } = await startTestServer({
+      adapters: [
+        new ContextInspectAdapter("claude", "Claude Code", false, true),
+        new ContextInspectAdapter("antigravity", "Antigravity", false, true)
+      ]
+    });
+
+    const repoDir = path.join(projectsRoot, "agents-repo");
+    await fs.mkdir(repoDir, { recursive: true });
+    await fs.writeFile(path.join(repoDir, "AGENTS.md"), "# Local rules\n", "utf8");
+    const ws = db.upsertWorkspace({
+      id: "agents-repo",
+      name: "Agents Repo",
+      path: repoDir,
+      kind: "repo",
+      defaultAgent: "antigravity"
+    });
+
+    const telemRes = await fetch(`${baseUrl}/api/telemetry?workspaceId=${ws.id}`);
+    const telem = (await telemRes.json()) as {
+      contextBudget: { usedChars: number; injected: boolean; rootHasAgentsMd: boolean };
+    };
+    expect(telem.contextBudget.injected).toBe(false);
+    expect(telem.contextBudget.rootHasAgentsMd).toBe(true);
+    expect(telem.contextBudget.usedChars).toBe(0);
+
+    // Corrupt legacy DB value (>105% of window) is automatically sanitized on read
+    const corrupt = db.createThread({
+      workspaceId: ws.id,
+      title: "Corrupt legacy",
+      activeAgent: "antigravity",
+      contextUsage: {
+        usedTokens: 2_009_316,
+        contextWindow: 1_000_000,
+        agent: "antigravity",
+        updatedAt: new Date().toISOString()
+      }
+    });
+    expect(db.getThread(corrupt.id)?.contextUsage).toBeNull();
+
+    // Thread with aborted first turn + subsequent fresh continuation carries prior thread context
+    const abortedThread = db.createThread({
+      workspaceId: "global",
+      title: "Recovered thread",
+      activeAgent: "claude"
+    });
+    db.addMessage({ threadId: abortedThread.id, role: "user", content: "Inspect auth token rotation" });
+    db.addMessage({
+      threadId: abortedThread.id,
+      role: "assistant",
+      agent: "claude",
+      content: "Checked server/auth.ts\n\n_(Stopped)_",
+      metadata: { error: "Aborted" }
+    });
+
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: abortedThread.id, agent: "claude", prompt: "continue please" })
+    });
+    expect(requests.at(-1)?.context).toContain("=== PRIOR THREAD CONTEXT ===");
+    expect(requests.at(-1)?.context).toContain("Inspect auth token rotation");
+    expect(db.getThread(abortedThread.id)?.agentContextUsage?.claude?.usedTokens).toBe(48_000);
+
+    // Switching composer agent to antigravity preserves claude contextUsage separately
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: abortedThread.id, agent: "antigravity", prompt: "second opinion" })
+    });
+    const refreshed = db.getThread(abortedThread.id)!;
+    expect(refreshed.agentContextUsage?.claude?.usedTokens).toBe(48_000);
+    expect(refreshed.agentContextUsage?.antigravity?.usedTokens).toBe(160_000);
+  });
 });

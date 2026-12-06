@@ -63,8 +63,17 @@ class AgentRun {
     };
     this.events.push(rec);
     if (this.events.length > MAX_EVENTS_PER_RUN) {
-      // Keep the first event (route) and the most recent tail.
-      this.events.splice(1, this.events.length - MAX_EVENTS_PER_RUN);
+      // Keep event 0 (route), latest context snapshot (if dropped), and most recent tail.
+      const dropped = this.events.splice(1, this.events.length - MAX_EVENTS_PER_RUN);
+      for (let i = dropped.length - 1; i >= 0; i -= 1) {
+        if (dropped[i].event === "context") {
+          if (!this.events.some((e) => e.event === "context")) {
+            this.events.splice(1, 0, dropped[i]);
+            this.events.splice(2, 1);
+          }
+          break;
+        }
+      }
     }
     for (const listener of this.listeners) listener(rec);
   }
@@ -96,12 +105,30 @@ class AgentRun {
 
 export class RunManager {
   private readonly runs = new Map<string, AgentRun>();
+  private readonly reservedThreads = new Set<string>();
 
   constructor(private readonly retainFinishedMs = 15 * 60 * 1000) {}
+
+  /** Synchronously reserves a thread before pre-run awaits to block duplicate concurrent runs. */
+  tryReserveThread(threadId: string): boolean {
+    if (this.reservedThreads.has(threadId) || this.activeForThread(threadId)) {
+      return false;
+    }
+    this.reservedThreads.add(threadId);
+    return true;
+  }
+
+  /** Releases an earlier pre-run reservation. */
+  releaseReservation(threadId: string): void {
+    this.reservedThreads.delete(threadId);
+  }
 
   /** Starts `executor` detached from any client connection. */
   start(meta: RunMeta, executor: RunExecutor): RunSnapshot {
     this.prune();
+    if (meta.threadId) {
+      this.reservedThreads.delete(meta.threadId);
+    }
     const run = new AgentRun(meta);
     this.runs.set(run.id, run);
     void (async () => {
