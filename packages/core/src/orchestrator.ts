@@ -4,6 +4,9 @@ import type { ContextStore } from "./store/contextStore.js";
 import type {
   AgentAdapter,
   AgentId,
+  ExecutionMode,
+  GitIdentity,
+  GrokPersonaMeta,
   Plan,
   PlanResult,
   StepResult
@@ -52,7 +55,18 @@ export class Orchestrator {
     return entries.filter((e) => e.ok).map((e) => e.id);
   }
 
-  async runPlan(plan: Plan, options?: { signal?: AbortSignal; initialPrev?: string }): Promise<PlanResult> {
+  async runPlan(
+    plan: Plan,
+    options?: {
+      signal?: AbortSignal;
+      initialPrev?: string;
+      cwd?: string;
+      executionMode?: ExecutionMode;
+      gitIdentity?: GitIdentity;
+      persona?: GrokPersonaMeta;
+      workspaceName?: string;
+    }
+  ): Promise<PlanResult> {
     const results: StepResult[] = [];
     let prev = options?.initialPrev ?? "";
 
@@ -95,6 +109,11 @@ export class Orchestrator {
         const response = await adapter.send({
           prompt: renderedPrompt,
           context,
+          cwd: options?.cwd,
+          executionMode: adapter.stub ? "ask" : options?.executionMode,
+          gitIdentity: options?.gitIdentity,
+          persona: resolvedAgent === "grok" ? options?.persona : undefined,
+          workspaceName: options?.workspaceName,
           signal: options?.signal
         });
 
@@ -168,6 +187,11 @@ export class Orchestrator {
     to: AgentId | "auto";
     output: string;
     instruction?: string;
+    cwd?: string;
+    executionMode?: ExecutionMode;
+    gitIdentity?: GitIdentity;
+    persona?: GrokPersonaMeta;
+    workspaceName?: string;
     signal?: AbortSignal;
   }): Promise<PlanResult> {
     const prompt = formatHandoffPrompt(opts.from, {
@@ -180,7 +204,12 @@ export class Orchestrator {
       },
       {
         signal: opts.signal,
-        initialPrev: opts.output
+        initialPrev: opts.output,
+        cwd: opts.cwd,
+        executionMode: opts.executionMode,
+        gitIdentity: opts.gitIdentity,
+        persona: opts.persona,
+        workspaceName: opts.workspaceName
       }
     );
   }

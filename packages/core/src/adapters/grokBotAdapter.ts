@@ -9,23 +9,30 @@ import type {
   AgentId,
   AgentRequest,
   AgentResponse,
+  GrokPersonaMeta,
   HandoffPayload
 } from "../types.js";
-import { formatHandoffPrompt, type FetchLike } from "./spawnUtils.js";
+import {
+  formatGrokPackedPrompt,
+  formatHandoffPrompt,
+  type FetchLike
+} from "./spawnUtils.js";
+import { classifyUsageSignal } from "./usageParser.js";
 
 export interface GrokBotConfig {
   hubDir?: string;
   webhookUrl?: string;
   webhookSecret?: string;
+  personaWebhookUrls?: Record<string, string>;
   fetchFn?: FetchLike;
 }
 
 /**
- * Honest async-webhook / manual outbox adapter for Grok Bot.
- * Custom Grok Bots have no public api.x.ai endpoint, so this triggers a
- * configurable routine webhook (if GROK_BOT_WEBHOOK_URL is set) or writes
- * `.hub/outbox/grok-<id>.md` and reads results from `.hub/inbox/grok-<id>.md`
- * or `POST /api/agents/grok/reply`.
+ * Honest async-webhook / manual multi-persona bridge for Grok Bot.
+ * Custom Grok Bots have no public api.x.ai endpoint, so this packs a
+ * copy-ready persona prompt, optionally triggers a configured shared or
+ * per-persona routine webhook, writes `.hub/outbox/grok-<id>.md`, and reads
+ * results from `.hub/inbox/grok-<id>.md` or `POST /api/agents/grok/reply`.
  */
 export class GrokBotAdapter implements AgentAdapter {
   readonly id = "grok";
@@ -42,6 +49,7 @@ export class GrokBotAdapter implements AgentAdapter {
   private readonly hubDir: string;
   private readonly webhookUrl?: string;
   private readonly webhookSecret?: string;
+  private readonly personaWebhookUrls: Record<string, string>;
   private readonly fetchFn: FetchLike;
 
   constructor(config: GrokBotConfig = {}) {
@@ -51,11 +59,36 @@ export class GrokBotAdapter implements AgentAdapter {
       (process.env.GROK_BOT_WEBHOOK_URL || process.env.GROK_WEBHOOK_URL || undefined);
     this.webhookSecret =
       config.webhookSecret ?? (process.env.GROK_BOT_WEBHOOK_SECRET || undefined);
+    this.personaWebhookUrls = { ...(config.personaWebhookUrls ?? {}) };
     this.fetchFn = config.fetchFn ?? ((input, init) => fetch(input, init));
   }
 
   async available(): Promise<boolean> {
     return true;
+  }
+
+  getWebhookUrl(personaId?: string): string | undefined {
+    if (personaId) {
+      const normalized = personaId.replace(/^@/, "").toLowerCase();
+      const specific = this.personaWebhookUrls[normalized];
+      if (specific?.trim()) return specific.trim();
+    }
+    return this.webhookUrl?.trim() || undefined;
+  }
+
+  hasWebhookForPersona(personaId?: string): boolean {
+    return Boolean(this.getWebhookUrl(personaId));
+  }
+
+  packPrompt(req: AgentRequest): { packedPrompt: string; persona?: GrokPersonaMeta } {
+    const packedPrompt = formatGrokPackedPrompt({
+      prompt: req.prompt,
+      context: req.context,
+      persona: req.persona,
+      workspaceName: req.workspaceName,
+      conversationId: req.conversationId
+    });
+    return { packedPrompt, persona: req.persona };
   }
 
   async send(req: AgentRequest): Promise<AgentResponse> {
@@ -65,46 +98,61 @@ export class GrokBotAdapter implements AgentAdapter {
     const inboxRel = `.hub/inbox/grok-${safeId}.md`;
     const outboxPath = resolveSafePath(this.hubDir, outboxRel);
 
+    const { packedPrompt, persona } = this.packPrompt({
+      ...req,
+      conversationId: safeId
+    });
+
     const outboxContent = [
       `# Grok Bot Request (${safeId})`,
       "",
       `- Created: ${new Date().toISOString()}`,
+      ...(persona ? [`- Persona: ${persona.handle} (${persona.role})`] : []),
+      ...(req.workspaceName ? [`- Workspace: ${req.workspaceName}`] : []),
       `- Expected resultPath: ${inboxRel}`,
       "",
-      "## Prompt",
-      req.prompt,
-      ...(req.context?.trim() ? ["", "## Context Bundle", req.context.trim()] : []),
+      "## Copy-Ready Packed Prompt",
+      packedPrompt,
       ""
     ].join("\n");
 
     await atomicWriteFile(outboxPath, outboxContent);
 
-    if (this.webhookUrl) {
+    const targetWebhookUrl = this.getWebhookUrl(persona?.id);
+    if (targetWebhookUrl) {
       const headers: Record<string, string> = {
         "content-type": "application/json"
       };
       if (this.webhookSecret) {
         headers["x-webhook-secret"] = this.webhookSecret;
       }
-      const res = await this.fetchFn(this.webhookUrl, {
+      const res = await this.fetchFn(targetWebhookUrl, {
         method: "POST",
         headers,
         body: JSON.stringify({
           id: safeId,
           prompt: req.prompt,
+          packedPrompt,
           context: req.context ?? "",
+          persona: persona ?? null,
+          workspaceName: req.workspaceName ?? null,
           resultPath: inboxRel
         }),
         signal: req.signal
       });
       if (!res.ok) {
+        const error = `Grok Bot webhook failed (${res.status} ${res.statusText}); prompt saved to ${outboxRel}`;
         return {
           agent: this.id,
           conversationId: safeId,
           resultPath: inboxRel,
           pending: true,
           text: "",
-          error: `Grok Bot webhook failed (${res.status} ${res.statusText}); prompt saved to ${outboxRel}`
+          error,
+          packedPrompt,
+          persona,
+          webhookTriggered: true,
+          usage: classifyUsageSignal({ agentId: this.id, error })
         };
       }
       const immediateReply = await this.readReply(safeId);
@@ -114,29 +162,43 @@ export class GrokBotAdapter implements AgentAdapter {
           conversationId: safeId,
           resultPath: inboxRel,
           pending: false,
-          text: immediateReply
+          text: immediateReply,
+          packedPrompt,
+          persona,
+          webhookTriggered: true,
+          usage: classifyUsageSignal({ agentId: this.id })
         };
       }
+      const personaLabel = persona ? ` (${persona.handle})` : "";
       return {
         agent: this.id,
         conversationId: safeId,
         resultPath: inboxRel,
         pending: true,
-        text: `Webhook triggered for ${safeId}. Waiting for reply at ${inboxRel} or POST /api/agents/grok/reply.`
+        text: `Webhook triggered for ${safeId}${personaLabel}. Waiting for reply at ${inboxRel} or POST /api/agents/grok/reply.`,
+        packedPrompt,
+        persona,
+        webhookTriggered: true,
+        usage: classifyUsageSignal({ agentId: this.id, pending: true })
       };
     }
 
+    const personaLabel = persona ? ` for ${persona.handle}` : "";
     return {
       agent: this.id,
       conversationId: safeId,
       resultPath: inboxRel,
       pending: true,
-      text: `pending - wrote ${outboxRel}; paste reply via POST /api/agents/grok/reply (id: ${safeId}) or write ${inboxRel}`
+      text: `pending${personaLabel} - copy packed prompt for Grok, then paste reply via POST /api/agents/grok/reply (id: ${safeId}) or write ${inboxRel}`,
+      packedPrompt,
+      persona,
+      webhookTriggered: false,
+      usage: classifyUsageSignal({ agentId: this.id, pending: true })
     };
   }
 
   async *stream(req: AgentRequest): AsyncIterable<AgentEvent> {
-    yield { type: "start", agent: this.id };
+    yield { type: "start", agent: this.id, persona: req.persona };
     const response = await this.send(req);
     if (response.error) {
       yield {
@@ -144,7 +206,10 @@ export class GrokBotAdapter implements AgentAdapter {
         agent: this.id,
         error: response.error,
         conversationId: response.conversationId,
-        resultPath: response.resultPath
+        resultPath: response.resultPath,
+        packedPrompt: response.packedPrompt,
+        persona: response.persona,
+        usage: response.usage
       };
       return;
     }
@@ -154,7 +219,10 @@ export class GrokBotAdapter implements AgentAdapter {
         agent: this.id,
         text: response.text,
         conversationId: response.conversationId,
-        resultPath: response.resultPath
+        resultPath: response.resultPath,
+        packedPrompt: response.packedPrompt,
+        persona: response.persona,
+        usage: response.usage
       };
     } else {
       yield {
@@ -162,14 +230,20 @@ export class GrokBotAdapter implements AgentAdapter {
         agent: this.id,
         text: response.text,
         conversationId: response.conversationId,
-        resultPath: response.resultPath
+        resultPath: response.resultPath,
+        packedPrompt: response.packedPrompt,
+        persona: response.persona,
+        usage: response.usage
       };
     }
     yield {
       type: "done",
       agent: this.id,
       conversationId: response.conversationId,
-      resultPath: response.resultPath
+      resultPath: response.resultPath,
+      packedPrompt: response.packedPrompt,
+      persona: response.persona,
+      usage: response.usage
     };
   }
 
@@ -178,11 +252,17 @@ export class GrokBotAdapter implements AgentAdapter {
       prompt: formatHandoffPrompt(from, payload),
       context: payload.context,
       conversationId: payload.conversationId,
+      persona: payload.persona,
+      workspaceName: payload.workspaceName,
       metadata: payload.metadata
     });
   }
 
-  async submitReply(id: string, reply: string): Promise<AgentResponse> {
+  async submitReply(
+    id: string,
+    reply: string,
+    persona?: GrokPersonaMeta
+  ): Promise<AgentResponse> {
     const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "");
     if (!safeId) {
       throw new Error("Invalid Grok request id");
@@ -195,7 +275,9 @@ export class GrokBotAdapter implements AgentAdapter {
       conversationId: safeId,
       resultPath: inboxRel,
       pending: false,
-      text: reply
+      text: reply,
+      persona,
+      usage: classifyUsageSignal({ agentId: this.id })
     };
   }
 

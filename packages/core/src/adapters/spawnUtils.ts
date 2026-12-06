@@ -3,7 +3,16 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
-import type { AgentEvent, AgentId, AgentResponse, HandoffPayload } from "../types.js";
+import type {
+  AgentEvent,
+  AgentId,
+  AgentResponse,
+  FileChangeSummary,
+  GrokPersonaMeta,
+  HandoffPayload,
+  UsageSignal
+} from "../types.js";
+import { classifyUsageSignal } from "./usageParser.js";
 
 export interface ChildProcessLike {
   stdin?: Writable | null;
@@ -66,32 +75,121 @@ export function formatHandoffPrompt(from: AgentId, payload: HandoffPayload): str
   ].join("\n");
 }
 
+/**
+ * Formats a clean copy-ready prompt bundle for the iOS/web Grok app,
+ * carrying persona role instructions, active workspace label, and merged hub context.
+ */
+export function formatGrokPackedPrompt(opts: {
+  prompt: string;
+  context?: string;
+  persona?: GrokPersonaMeta;
+  workspaceName?: string;
+  conversationId?: string;
+}): string {
+  const lines: string[] = [];
+  if (opts.persona) {
+    lines.push(`Persona: ${opts.persona.handle} (${opts.persona.role})`);
+    if (opts.persona.content?.trim()) {
+      lines.push("", "--- Persona Instructions ---", opts.persona.content.trim());
+    }
+  }
+  if (opts.workspaceName?.trim()) {
+    lines.push("", `Workspace: ${opts.workspaceName.trim()}`);
+  }
+  if (opts.conversationId?.trim()) {
+    lines.push(`Request ID: ${opts.conversationId.trim()}`);
+  }
+  if (opts.context?.trim()) {
+    lines.push("", "--- Shared Hub Context ---", opts.context.trim());
+  }
+  lines.push("", "--- Request ---", opts.prompt.trim());
+  return lines.join("\n").trim();
+}
+
+/**
+ * Appends a streamed chunk to accumulated progress text. Whole `message` blocks
+ * (e.g. one per Claude assistant step) are separated by a blank line so
+ * multi-step narration never runs together.
+ */
+export function appendProgressText(acc: string, ev: Pick<AgentEvent, "type" | "text">): string {
+  if (!ev.text) return acc;
+  if (ev.type === "delta") return acc + ev.text;
+  if (ev.type === "message") {
+    if (!acc) return ev.text;
+    return acc.endsWith("\n\n") ? `${acc}${ev.text}` : `${acc.replace(/\n?$/, "\n")}\n${ev.text}`;
+  }
+  return acc;
+}
+
+/**
+ * Picks the text to keep for a finished turn: the CLI's final `done` result when it
+ * has one (Claude's `result`, agy's `result`), otherwise the accumulated progress.
+ * Claude emits one `message` per step ("I'll look at the files…" before tool use),
+ * so keeping only the first message would lose the actual answer.
+ */
+export function finalTurnText(progressText: string, doneText?: string): string {
+  return doneText?.trim() ? doneText : progressText;
+}
+
+/**
+ * A stream that refuses to run: emits `start` then a single `error`, without spawning.
+ */
+export async function* refusedStream(agentId: string, reason: string): AsyncIterable<AgentEvent> {
+  yield { type: "start", agent: agentId };
+  yield {
+    type: "error",
+    agent: agentId,
+    error: reason,
+    usage: {
+      status: "error",
+      code: "config_error",
+      label: "Error",
+      hint: reason
+    }
+  };
+}
+
 export async function collectStreamEvents(
   agentId: string,
   events: AsyncIterable<AgentEvent>
 ): Promise<AgentResponse> {
-  let text = "";
+  let progressText = "";
+  let doneText: string | undefined;
+  let pendingText: string | undefined;
   let conversationId: string | undefined;
   let pending = false;
   let resultPath: string | undefined;
   let error: string | undefined;
+  let usage: UsageSignal | undefined;
+  let changedFiles: FileChangeSummary[] | undefined;
+  let worktreePath: string | undefined;
+  let worktreeBranch: string | undefined;
+  let packedPrompt: string | undefined;
+  let persona: GrokPersonaMeta | undefined;
 
   for await (const ev of events) {
     if (ev.conversationId) conversationId = ev.conversationId;
     if (ev.resultPath) resultPath = ev.resultPath;
-    if (ev.type === "delta" && ev.text) {
-      text += ev.text;
-    } else if (ev.type === "message" && ev.text) {
-      text = text ? `${text}${ev.text}` : ev.text;
+    if (ev.usage) usage = ev.usage;
+    if (ev.changedFiles) changedFiles = ev.changedFiles;
+    if (ev.worktreePath) worktreePath = ev.worktreePath;
+    if (ev.worktreeBranch) worktreeBranch = ev.worktreeBranch;
+    if (ev.packedPrompt) packedPrompt = ev.packedPrompt;
+    if (ev.persona) persona = ev.persona;
+
+    if (ev.type === "delta" || ev.type === "message") {
+      progressText = appendProgressText(progressText, ev);
     } else if (ev.type === "pending") {
       pending = true;
-      if (ev.text && !text) text = ev.text;
-    } else if (ev.type === "done" && ev.text && !text) {
-      text = ev.text;
+      if (ev.text) pendingText = ev.text;
+    } else if (ev.type === "done" && ev.text) {
+      doneText = ev.text;
     } else if (ev.type === "error") {
       error = ev.error || "Unknown agent error";
     }
   }
+
+  const text = finalTurnText(progressText, doneText) || pendingText || "";
 
   return {
     agent: agentId,
@@ -99,7 +197,19 @@ export async function collectStreamEvents(
     conversationId,
     pending: pending || undefined,
     resultPath,
-    error
+    error,
+    usage:
+      usage ??
+      classifyUsageSignal({
+        agentId,
+        pending,
+        error
+      }),
+    changedFiles,
+    worktreePath,
+    worktreeBranch,
+    packedPrompt,
+    persona
   };
 }
 
@@ -124,9 +234,17 @@ export async function* streamChildProcessNdjson(opts: {
   let finished = false;
   let stdoutBuf = "";
   let stderrBuf = "";
+  let lastUsage: UsageSignal | undefined;
+  let emittedError = false;
+  let emittedDone = false;
 
   const push = (...items: AgentEvent[]) => {
     if (items.length === 0) return;
+    for (const item of items) {
+      if (item.usage) lastUsage = item.usage;
+      if (item.type === "error") emittedError = true;
+      if (item.type === "done") emittedDone = true;
+    }
     queue.push(...items);
     if (wake) {
       const fn = wake;
@@ -137,7 +255,13 @@ export async function* streamChildProcessNdjson(opts: {
 
   const onAbort = () => {
     child.kill("SIGTERM");
-    push({ type: "error", agent: opts.agentId, error: "Aborted" });
+    const errMsg = "Aborted";
+    push({
+      type: "error",
+      agent: opts.agentId,
+      error: errMsg,
+      usage: classifyUsageSignal({ agentId: opts.agentId, error: errMsg })
+    });
     finished = true;
   };
   opts.signal?.addEventListener("abort", onAbort, { once: true });
@@ -157,7 +281,16 @@ export async function* streamChildProcessNdjson(opts: {
   });
 
   child.on("error", (err: Error) => {
-    push({ type: "error", agent: opts.agentId, error: err.message });
+    push({
+      type: "error",
+      agent: opts.agentId,
+      error: err.message,
+      usage: classifyUsageSignal({
+        agentId: opts.agentId,
+        error: err.message,
+        stderr: stderrBuf
+      })
+    });
     finished = true;
     if (wake) {
       const fn = wake;
@@ -172,13 +305,24 @@ export async function* streamChildProcessNdjson(opts: {
       stdoutBuf = "";
     }
     if (code !== 0 && code !== null) {
+      const errText = stderrBuf.trim() || `${opts.command} exited with code ${code}`;
       push({
         type: "error",
         agent: opts.agentId,
-        error: stderrBuf.trim() || `${opts.command} exited with code ${code}`
+        error: errText,
+        usage: classifyUsageSignal({
+          agentId: opts.agentId,
+          error: errText,
+          stderr: stderrBuf,
+          exitCode: code
+        })
       });
-    } else {
-      push({ type: "done", agent: opts.agentId });
+    } else if (!emittedError && !emittedDone) {
+      push({
+        type: "done",
+        agent: opts.agentId,
+        usage: lastUsage ?? classifyUsageSignal({ agentId: opts.agentId })
+      });
     }
     finished = true;
     if (wake) {

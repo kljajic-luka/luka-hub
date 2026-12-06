@@ -2,6 +2,7 @@ import type { RouteDecision } from "./types.js";
 
 export interface RouteOptions {
   availableAgents?: string[];
+  knownPersonaIds?: string[];
 }
 
 const MENTION_ALIASES: Record<string, string> = {
@@ -46,13 +47,59 @@ export function routePrompt(prompt: string, options: RouteOptions = {}): RouteDe
   const availableSet = options.availableAgents ? new Set(options.availableAgents) : null;
   const isAvailable = (id: string) => !availableSet || availableSet.has(id);
 
-  // 1. Explicit @agent mention override (check grok-model before grok)
-  const mentionMatch = prompt.match(/@(grok-model|antigravity|agy|claude|grok)\b/i);
+  // 1. Explicit @agent or @grok-<persona> mention override (check grok-model before grok)
   const scores: Record<string, number> = {
     claude: 0,
     antigravity: 0,
     grok: 0
   };
+
+  const customPersonaIds = (options.knownPersonaIds ?? [])
+    .map((id) => id.replace(/^@/, "").toLowerCase())
+    .filter((id) => id && id !== "grok-model" && id !== "grok");
+
+  const personaMentionMatch = prompt.match(/@(grok-[a-z0-9][a-z0-9_-]*)\b/i);
+  const rawPersona = personaMentionMatch?.[1]?.toLowerCase();
+  if (rawPersona && rawPersona !== "grok-model") {
+    if (isAvailable("grok")) {
+      return {
+        agentId: "grok",
+        personaId: rawPersona,
+        personaHandle: `@${rawPersona}`,
+        reason: `Explicit @${rawPersona} persona override`,
+        scores,
+        explicitOverride: true
+      };
+    }
+    const fallback = DEFAULT_PRIORITY.find(isAvailable) ?? "grok";
+    return {
+      agentId: fallback,
+      personaId: rawPersona,
+      personaHandle: `@${rawPersona}`,
+      reason: `Explicit @${rawPersona} unavailable; fell back to ${fallback}`,
+      scores,
+      explicitOverride: true
+    };
+  }
+
+  for (const customId of customPersonaIds) {
+    const escaped = customId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const customMatch = prompt.match(new RegExp(`@${escaped}\\b`, "i"));
+    if (customMatch) {
+      if (isAvailable("grok")) {
+        return {
+          agentId: "grok",
+          personaId: customId,
+          personaHandle: `@${customId}`,
+          reason: `Explicit @${customId} persona override`,
+          scores,
+          explicitOverride: true
+        };
+      }
+    }
+  }
+
+  const mentionMatch = prompt.match(/@(grok-model|antigravity|agy|claude|grok)\b/i);
   if (availableSet?.has("grok-model") || mentionMatch?.[1]?.toLowerCase() === "grok-model") {
     scores["grok-model"] = 0;
   }

@@ -1,5 +1,52 @@
 export type AgentId = "claude" | "antigravity" | "grok" | "grok-model" | (string & {});
 
+export type ExecutionMode = "ask" | "edit";
+
+export type UsageSignalStatus = "ok" | "pending" | "rate_limited" | "error";
+
+export type UsageSignalCode =
+  | "ok"
+  | "pending"
+  | "rate_limited"
+  | "quota_exceeded"
+  | "overloaded"
+  | "auth_error"
+  | "binary_missing"
+  | "aborted"
+  | "config_error"
+  | "exit_error";
+
+export interface UsageSignal {
+  status: UsageSignalStatus;
+  code: UsageSignalCode;
+  label: string;
+  retryAfterSeconds?: number;
+  cooldownUntil?: string;
+  hint?: string;
+  suggestedHandoffTo?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+}
+
+export interface FileChangeSummary {
+  path: string;
+  status: "M" | "A" | "D" | "R" | "C" | "U" | "?";
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+  additions: number;
+  deletions: number;
+}
+
+export interface GrokPersonaMeta {
+  id: string;
+  handle: string;
+  name: string;
+  role: string;
+  content?: string;
+}
+
 export type AgentCapability =
   | "code"
   | "chat"
@@ -12,13 +59,54 @@ export type AgentCapability =
   | "ideas"
   | (string & {});
 
+/** Personal git author/committer identity injected into agent child processes. */
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
 export interface AgentRequest {
   prompt: string;
   context?: string;
   conversationId?: string;
   cwd?: string;
+  executionMode?: ExecutionMode;
+  persona?: GrokPersonaMeta;
+  workspaceName?: string;
+  threadId?: string;
   signal?: AbortSignal;
   metadata?: Record<string, unknown>;
+  /** Required for `edit` mode on real CLIs: commits made by the agent use this identity. */
+  gitIdentity?: GitIdentity;
+  /** CLI model id or alias for this turn (`--model`). Unset = the adapter's selection or CLI default. */
+  model?: string;
+  /** Reasoning effort for this turn (`--effort`). Unset = the adapter's selection or CLI default. */
+  effort?: EffortLevel;
+}
+
+/** Reasoning effort levels shared by `claude --effort` and `agy --effort`. */
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type EffortLevel = (typeof EFFORT_LEVELS)[number];
+
+export function isEffortLevel(value: unknown): value is EffortLevel {
+  return typeof value === "string" && (EFFORT_LEVELS as readonly string[]).includes(value);
+}
+
+/** The model/effort a user picked for one agent; empty fields mean "CLI default". */
+export interface ModelSelection {
+  model?: string;
+  effort?: EffortLevel;
+}
+
+/** One subscription quota window, as the provider itself reported it. */
+export interface QuotaWindow {
+  window: "5h" | "week";
+  /** 0..1 of the window already used. */
+  usedFraction: number;
+  /** ISO time the window resets; null when the provider reports none (unused window). */
+  resetsAt: string | null;
+  /** Provider status for this window, e.g. allowed / allowed_warning / rejected. */
+  status?: string;
 }
 
 export interface AgentResponse {
@@ -29,6 +117,13 @@ export interface AgentResponse {
   resultPath?: string;
   raw?: unknown;
   error?: string;
+  usage?: UsageSignal;
+  changedFiles?: FileChangeSummary[];
+  worktreePath?: string;
+  worktreeBranch?: string;
+  packedPrompt?: string;
+  persona?: GrokPersonaMeta;
+  webhookTriggered?: boolean;
 }
 
 export type AgentEventType =
@@ -48,6 +143,12 @@ export interface AgentEvent {
   resultPath?: string;
   error?: string;
   raw?: unknown;
+  usage?: UsageSignal;
+  changedFiles?: FileChangeSummary[];
+  worktreePath?: string;
+  worktreeBranch?: string;
+  packedPrompt?: string;
+  persona?: GrokPersonaMeta;
 }
 
 export interface HandoffPayload {
@@ -55,7 +156,12 @@ export interface HandoffPayload {
   instruction?: string;
   context?: string;
   conversationId?: string;
+  cwd?: string;
+  executionMode?: ExecutionMode;
+  persona?: GrokPersonaMeta;
+  workspaceName?: string;
   metadata?: Record<string, unknown>;
+  gitIdentity?: GitIdentity;
 }
 
 export interface AgentAdapter {
@@ -65,6 +171,8 @@ export interface AgentAdapter {
   readonly stub: boolean;
   readonly mode: string;
   available(): Promise<boolean>;
+  /** Optional human-readable reason why the adapter is unavailable or misconfigured. */
+  diagnose?(): Promise<string | undefined>;
   send(req: AgentRequest): Promise<AgentResponse>;
   stream(req: AgentRequest): AsyncIterable<AgentEvent>;
   handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse>;
@@ -77,6 +185,8 @@ export interface AgentSummary {
   stub: boolean;
   mode: string;
   available: boolean;
+  /** Why the agent is unavailable or misconfigured, when known. */
+  unavailableReason?: string;
 }
 
 export interface SessionSummary {
@@ -123,6 +233,69 @@ export interface TurnRecord {
   error?: string;
 }
 
+export interface RepoStoreLayout {
+  ideasDir?: string;
+  adrDir?: string;
+}
+
+export interface AdrEntry {
+  number: number;
+  filename: string;
+  path: string;
+  title: string;
+  date: string;
+  content: string;
+}
+
+export interface PersonaEntry {
+  id: string;
+  handle: string;
+  name: string;
+  role: string;
+  filename: string;
+  path: string;
+  content: string;
+}
+
+export interface ContextBundleSource {
+  layer: "global" | "project";
+  kind: "rules" | "profile" | "state" | "ideas" | "adrs" | "personas" | "turns";
+  label: string;
+  path: string;
+  chars: number;
+  truncated: boolean;
+}
+
+export interface ContextBundleResult {
+  bundle: string;
+  usedChars: number;
+  maxChars: number;
+  truncated: boolean;
+  sources: ContextBundleSource[];
+}
+
+export interface WorkspaceContextSummary {
+  stateHeadline: string;
+  openQuestionsCount: number;
+  ideasCount: number;
+  adrsCount: number;
+  lastUpdated: string | null;
+}
+
+export interface ParsedStateSections {
+  updated: string | null;
+  done: string[];
+  inFlight: string[];
+  next: string[];
+  openQuestions: string[];
+}
+
+export interface SeedGlobalBrainResult {
+  brainDir: string;
+  created: string[];
+  skipped: string[];
+}
+
 export interface Step {
   agent: AgentId | "auto";
   prompt: string;
@@ -155,4 +328,6 @@ export interface RouteDecision {
   reason: string;
   scores: Record<string, number>;
   explicitOverride: boolean;
+  personaId?: string;
+  personaHandle?: string;
 }

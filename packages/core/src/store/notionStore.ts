@@ -1,9 +1,12 @@
 import type {
+  AdrEntry,
   AdrInput,
   AdrResult,
+  ContextBundleResult,
   IdeaEntry,
   IdeaInput,
-  SessionSummary
+  SessionSummary,
+  WorkspaceContextSummary
 } from "../types.js";
 import type { ContextStore } from "./contextStore.js";
 
@@ -41,7 +44,16 @@ export class NotionStore implements ContextStore {
   addAdr(_adr: AdrInput): Promise<AdrResult> {
     return Promise.reject(new NotImplementedError("addAdr"));
   }
+  listAdrs(): Promise<AdrEntry[]> {
+    return Promise.reject(new NotImplementedError("listAdrs"));
+  }
   buildContextBundle(_maxChars?: number): Promise<string> {
     return Promise.reject(new NotImplementedError("buildContextBundle"));
+  }
+  buildContextBundleWithMeta(_maxChars?: number): Promise<ContextBundleResult> {
+    return Promise.reject(new NotImplementedError("buildContextBundleWithMeta"));
+  }
+  getSummary(): Promise<WorkspaceContextSummary> {
+    return Promise.reject(new NotImplementedError("getSummary"));
   }
 }

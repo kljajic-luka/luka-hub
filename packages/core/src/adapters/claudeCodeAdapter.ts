@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import type {
   AgentAdapter,
   AgentCapability,
@@ -5,11 +7,15 @@ import type {
   AgentId,
   AgentRequest,
   AgentResponse,
-  HandoffPayload
+  EffortLevel,
+  HandoffPayload,
+  ModelSelection,
+  QuotaWindow
 } from "../types.js";
 import {
   collectStreamEvents,
   defaultCheckBinary,
+  refusedStream,
   defaultSpawn,
   formatHandoffPrompt,
   formatPromptWithContext,
@@ -17,34 +23,118 @@ import {
   type BinaryChecker,
   type SpawnLike
 } from "./spawnUtils.js";
+import { classifyUsageSignal, scrubPersonalEnv } from "./usageParser.js";
+import {
+  applyAgentGuards,
+  CLAUDE_DISALLOWED_TOOLS,
+  editModeIdentityError
+} from "./agentGuards.js";
 
 export interface ClaudeCodeConfig {
   bin?: string;
   personalAnthropicApiKey?: string;
   claudeConfigDir?: string;
   cwd?: string;
+  editPermissionMode?: "bypassPermissions" | "acceptEdits";
   spawnFn?: SpawnLike;
   checkBinary?: BinaryChecker;
   baseEnv?: NodeJS.ProcessEnv;
+  /**
+   * Refuse to run unless CLAUDE_CONFIG_DIR points at a dedicated personal config
+   * dir (not the host default `~/.claude`, which may hold a work login, work hooks
+   * and work plugins). Default true.
+   */
+  requireIsolatedConfig?: boolean;
+  /** Overrides the host default config dir used for the isolation check (tests). */
+  hostDefaultConfigDir?: string;
+  /** The user's current model/effort pick, read at the start of every turn. */
+  getSelection?: () => ModelSelection;
+  /** Receives the subscription windows from every `rate_limit_event` the CLI emits. */
+  onRateLimit?: (snapshot: ClaudeRateLimitSnapshot) => void;
+}
+
+/** Claude subscription usage, exactly as Claude Code's `rate_limit_event` reported it. */
+export interface ClaudeRateLimitSnapshot {
+  observedAt: string;
+  status?: string;
+  windows: QuotaWindow[];
+}
+
+const CLAUDE_WINDOW_KEYS: Array<[string, QuotaWindow["window"]]> = [
+  ["five_hour", "5h"],
+  ["seven_day", "week"]
+];
+
+/**
+ * Reads the 5-hour and 7-day windows from a `claude -p --output-format stream-json`
+ * `rate_limit_event` (`rate_limit_info.unifiedWindows.*.utilization` is 0..1 and
+ * `resetsAt` is epoch seconds). Returns undefined for any other line.
+ */
+export function parseClaudeRateLimitEvent(
+  data: unknown,
+  now: Date = new Date()
+): ClaudeRateLimitSnapshot | undefined {
+  if (!data || typeof data !== "object") return undefined;
+  const rec = data as Record<string, unknown>;
+  if (rec.type !== "rate_limit_event") return undefined;
+  const info = rec.rate_limit_info as Record<string, unknown> | undefined;
+  const unified = info?.unifiedWindows as Record<string, Record<string, unknown> | undefined> | undefined;
+  if (!unified) return undefined;
+  const windows: QuotaWindow[] = [];
+  for (const [key, window] of CLAUDE_WINDOW_KEYS) {
+    const w = unified[key];
+    if (!w || typeof w.utilization !== "number" || !Number.isFinite(w.utilization)) continue;
+    windows.push({
+      window,
+      usedFraction: Math.max(0, w.utilization),
+      resetsAt:
+        typeof w.resetsAt === "number" && w.resetsAt > 0
+          ? new Date(w.resetsAt * 1000).toISOString()
+          : null,
+      status: typeof w.status === "string" ? w.status : undefined
+    });
+  }
+  if (windows.length === 0) return undefined;
+  const writtenAt = typeof rec.written_at === "string" ? rec.written_at : undefined;
+  return {
+    observedAt: writtenAt && !Number.isNaN(Date.parse(writtenAt)) ? writtenAt : now.toISOString(),
+    status: typeof info?.status === "string" ? info.status : undefined,
+    windows
+  };
 }
 
 /**
- * Scrubs all ambient ANTHROPIC_* and CLAUDE_* env vars so company credentials
- * can never leak into the child process, then applies only the configured
- * personal API key or personal CLAUDE_CONFIG_DIR.
+ * Explains why the configured Claude config dir is not an isolated personal one,
+ * or returns undefined when it is.
+ */
+export function claudeConfigIsolationError(
+  claudeConfigDir: string | undefined,
+  hostDefaultConfigDir = path.join(os.homedir(), ".claude")
+): string | undefined {
+  const fix =
+    "Set CLAUDE_CONFIG_DIR to a dedicated personal dir (e.g. ~/.claude-personal), then run `CLAUDE_CONFIG_DIR=~/.claude-personal claude` once and sign in with your personal account.";
+  if (!claudeConfigDir?.trim()) {
+    return `CLAUDE_CONFIG_DIR is not set, so \`claude\` would use the host default ~/.claude (its login, hooks and plugins). ${fix}`;
+  }
+  if (path.resolve(claudeConfigDir) === path.resolve(hostDefaultConfigDir)) {
+    return `CLAUDE_CONFIG_DIR points at the host default ~/.claude. ${fix}`;
+  }
+  return undefined;
+}
+
+/**
+ * Scrubs all ambient ANTHROPIC_*, CLAUDE_*, and work/company env vars so company
+ * credentials can never leak into the child process, then applies only the
+ * configured personal API key or personal CLAUDE_CONFIG_DIR.
  */
 export function buildClaudeChildEnv(
   baseEnv: NodeJS.ProcessEnv,
   config: Pick<ClaudeCodeConfig, "personalAnthropicApiKey" | "claudeConfigDir">
 ): NodeJS.ProcessEnv {
-  const clean: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
-    if (value === undefined) continue;
-    if (/^(ANTHROPIC|CLAUDE)_/i.test(key) || key === "PERSONAL_ANTHROPIC_API_KEY") {
-      continue;
-    }
-    clean[key] = value;
-  }
+  const clean = scrubPersonalEnv(baseEnv, [
+    /^(ANTHROPIC|CLAUDE)_/i,
+    /^PERSONAL_ANTHROPIC_API_KEY$/i
+  ]);
   if (config.personalAnthropicApiKey) {
     clean.ANTHROPIC_API_KEY = config.personalAnthropicApiKey;
   }
@@ -52,6 +142,20 @@ export function buildClaudeChildEnv(
     clean.CLAUDE_CONFIG_DIR = config.claudeConfigDir;
   }
   return clean;
+}
+
+function extractClaudeRawUsage(data: Record<string, unknown>): {
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+} {
+  const usageObj = data.usage as Record<string, unknown> | undefined;
+  const inputTokens =
+    typeof usageObj?.input_tokens === "number" ? usageObj.input_tokens : undefined;
+  const outputTokens =
+    typeof usageObj?.output_tokens === "number" ? usageObj.output_tokens : undefined;
+  const costUsd = typeof data.total_cost_usd === "number" ? data.total_cost_usd : undefined;
+  return { inputTokens, outputTokens, costUsd };
 }
 
 /**
@@ -78,7 +182,16 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
         : typeof (data.error as { message?: string } | undefined)?.message === "string"
           ? (data.error as { message: string }).message
           : JSON.stringify(data);
-    return [{ type: "error", agent: agentId, error: errMsg, conversationId: sessionId, raw: data }];
+    return [
+      {
+        type: "error",
+        agent: agentId,
+        error: errMsg,
+        conversationId: sessionId,
+        usage: classifyUsageSignal({ agentId, error: errMsg }),
+        raw: data
+      }
+    ];
   }
 
   if (data.type === "content_block_delta") {
@@ -104,12 +217,27 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
 
   if (data.type === "result") {
     const resultText = typeof data.result === "string" ? data.result : undefined;
+    const rawUsage = extractClaudeRawUsage(data);
+    if (data.is_error === true) {
+      const errMsg = resultText || "Claude CLI returned an error result";
+      return [
+        {
+          type: "error",
+          agent: agentId,
+          error: errMsg,
+          conversationId: sessionId,
+          usage: classifyUsageSignal({ agentId, error: errMsg, rawUsage }),
+          raw: data
+        }
+      ];
+    }
     return [
       {
         type: "done",
         agent: agentId,
         text: resultText,
         conversationId: sessionId,
+        usage: classifyUsageSignal({ agentId, rawUsage }),
         raw: data
       }
     ];
@@ -139,9 +267,14 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly personalAnthropicApiKey?: string;
   private readonly claudeConfigDir?: string;
   private readonly defaultCwd?: string;
+  private readonly editPermissionMode: "bypassPermissions" | "acceptEdits";
   private readonly spawnFn: SpawnLike;
   private readonly checkBinary: BinaryChecker;
   private readonly baseEnv: NodeJS.ProcessEnv;
+  private readonly requireIsolatedConfig: boolean;
+  private readonly hostDefaultConfigDir?: string;
+  private readonly getSelection?: () => ModelSelection;
+  private readonly onRateLimit?: (snapshot: ClaudeRateLimitSnapshot) => void;
 
   constructor(config: ClaudeCodeConfig = {}) {
     this.bin = config.bin || process.env.CLAUDE_BIN || "claude";
@@ -149,18 +282,60 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       config.personalAnthropicApiKey ?? process.env.PERSONAL_ANTHROPIC_API_KEY;
     this.claudeConfigDir = config.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR;
     this.defaultCwd = config.cwd;
+    const envPermMode = process.env.CLAUDE_EDIT_PERMISSION_MODE;
+    this.editPermissionMode =
+      config.editPermissionMode ??
+      (envPermMode === "acceptEdits" ? "acceptEdits" : "bypassPermissions");
     this.spawnFn = config.spawnFn ?? defaultSpawn;
     this.checkBinary = config.checkBinary ?? defaultCheckBinary;
     this.baseEnv = config.baseEnv ?? process.env;
+    this.requireIsolatedConfig = config.requireIsolatedConfig ?? true;
+    this.hostDefaultConfigDir = config.hostDefaultConfigDir;
+    this.getSelection = config.getSelection;
+    this.onRateLimit = config.onRateLimit;
+  }
+
+  /** The model/effort for this turn: the request's own, else the user's saved pick. */
+  resolveSelection(req: Pick<AgentRequest, "model" | "effort">): { model?: string; effort?: EffortLevel } {
+    const saved = this.getSelection?.() ?? {};
+    return { model: req.model || saved.model || undefined, effort: req.effort ?? saved.effort };
+  }
+
+  configError(): string | undefined {
+    if (!this.requireIsolatedConfig) return undefined;
+    return claudeConfigIsolationError(this.claudeConfigDir, this.hostDefaultConfigDir);
+  }
+
+  async diagnose(): Promise<string | undefined> {
+    const configErr = this.configError();
+    if (configErr) return configErr;
+    if (!(await this.checkBinary(this.bin))) return `\`${this.bin}\` not found on PATH.`;
+    return undefined;
   }
 
   async available(): Promise<boolean> {
+    if (this.configError()) return false;
     return this.checkBinary(this.bin);
   }
 
   buildArgs(req: AgentRequest): string[] {
     const prompt = formatPromptWithContext(req.prompt, req.context);
-    const args = ["-p", prompt, "--output-format", "stream-json", "--verbose"];
+    const execMode = req.executionMode ?? "ask";
+    const permissionMode = execMode === "edit" ? this.editPermissionMode : "plan";
+    const args = [
+      "-p",
+      prompt,
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      permissionMode,
+      "--disallowedTools",
+      ...CLAUDE_DISALLOWED_TOOLS
+    ];
+    const { model, effort } = this.resolveSelection(req);
+    if (model) args.push("--model", model);
+    if (effort) args.push("--effort", effort);
     if (req.conversationId) {
       args.push("--resume", req.conversationId);
     }
@@ -168,10 +343,17 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   }
 
   stream(req: AgentRequest): AsyncIterable<AgentEvent> {
-    const env = buildClaudeChildEnv(this.baseEnv, {
-      personalAnthropicApiKey: this.personalAnthropicApiKey,
-      claudeConfigDir: this.claudeConfigDir
-    });
+    const refusal = this.configError() ?? editModeIdentityError(req.executionMode, req.gitIdentity);
+    if (refusal) {
+      return refusedStream(this.id, refusal);
+    }
+    const env = applyAgentGuards(
+      buildClaudeChildEnv(this.baseEnv, {
+        personalAnthropicApiKey: this.personalAnthropicApiKey,
+        claudeConfigDir: this.claudeConfigDir
+      }),
+      { gitIdentity: req.gitIdentity }
+    );
     return streamChildProcessNdjson({
       agentId: this.id,
       command: this.bin,
@@ -180,7 +362,22 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       env,
       signal: req.signal,
       spawnFn: this.spawnFn,
-      parseLine: (line) => parseClaudeNdjsonLine(line, this.id)
+      parseLine: (line) => {
+        const events = parseClaudeNdjsonLine(line, this.id);
+        if (this.onRateLimit) {
+          for (const ev of events) {
+            const snapshot = parseClaudeRateLimitEvent(ev.raw);
+            if (snapshot) {
+              try {
+                this.onRateLimit(snapshot);
+              } catch {
+                // Usage capture must never break a turn.
+              }
+            }
+          }
+        }
+        return events;
+      }
     });
   }
 
@@ -193,6 +390,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       prompt: formatHandoffPrompt(from, payload),
       context: payload.context,
       conversationId: payload.conversationId,
+      cwd: payload.cwd,
+      executionMode: payload.executionMode,
+      gitIdentity: payload.gitIdentity,
+      persona: payload.persona,
+      workspaceName: payload.workspaceName,
       metadata: payload.metadata
     });
   }

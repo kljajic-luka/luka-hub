@@ -1,20 +1,29 @@
 import type {
+  AdrEntry,
   AdrInput,
   AdrResult,
+  ContextBundleResult,
   IdeaEntry,
   IdeaInput,
+  PersonaEntry,
   SessionSummary,
-  TurnRecord
+  TurnRecord,
+  WorkspaceContextSummary
 } from "../types.js";
 
 export interface ContextStore {
   readRules(): Promise<string>;
+  readProfile?(): Promise<string>;
   readState(): Promise<string>;
   writeState(summary: SessionSummary): Promise<string>;
   appendIdea(idea: IdeaInput): Promise<{ path: string; filename: string }>;
   listIdeas(): Promise<IdeaEntry[]>;
   addAdr(adr: AdrInput): Promise<AdrResult>;
+  listAdrs?(): Promise<AdrEntry[]>;
+  listPersonas?(): Promise<PersonaEntry[]>;
   buildContextBundle(maxChars?: number): Promise<string>;
+  buildContextBundleWithMeta?(maxChars?: number): Promise<ContextBundleResult>;
+  getSummary?(): Promise<WorkspaceContextSummary>;
   recordTurn?(turn: TurnRecord): Promise<void>;
 }
 

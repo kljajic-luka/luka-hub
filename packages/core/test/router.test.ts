@@ -42,6 +42,21 @@ describe("routePrompt", () => {
     expect(decision.reason).toContain("unavailable");
   });
 
+  it("routes @grok-pm, @grok-critic, @grok-ops, and custom persona mentions to grok with persona metadata", () => {
+    const critic = routePrompt("@grok-critic review this architecture");
+    expect(critic.agentId).toBe("grok");
+    expect(critic.personaId).toBe("grok-critic");
+    expect(critic.personaHandle).toBe("@grok-critic");
+    expect(critic.explicitOverride).toBe(true);
+
+    const custom = routePrompt("@growth-lead plan launch", {
+      knownPersonaIds: ["grok-pm", "growth-lead"]
+    });
+    expect(custom.agentId).toBe("grok");
+    expect(custom.personaId).toBe("growth-lead");
+    expect(custom.personaHandle).toBe("@growth-lead");
+  });
+
   it("falls back gracefully on neutral prompts", () => {
     const decision = routePrompt("hello there", {
       availableAgents: ["grok"]

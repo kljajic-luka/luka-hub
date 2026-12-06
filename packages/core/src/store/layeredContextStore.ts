@@ -1,0 +1,742 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import type {
+  AdrEntry,
+  AdrInput,
+  AdrResult,
+  ContextBundleResult,
+  ContextBundleSource,
+  IdeaEntry,
+  IdeaInput,
+  PersonaEntry,
+  SeedGlobalBrainResult,
+  SessionSummary,
+  TurnRecord,
+  WorkspaceContextSummary
+} from "../types.js";
+import type { ContextStore } from "./contextStore.js";
+import { RepoHubStore, truncateText } from "./repoHubStore.js";
+
+export interface StarterPersonaTemplate {
+  id: string;
+  filename: string;
+  content: string;
+}
+
+export const STARTER_PERSONAS: readonly StarterPersonaTemplate[] = [
+  {
+    id: "grok-pm",
+    filename: "grok-pm.md",
+    content: [
+      "# @grok-pm — Product Manager",
+      "",
+      "- Handle: @grok-pm",
+      "- Role: Product Manager",
+      "",
+      "## Focus",
+      "- Scope features into crisp, shippable milestones (\"every project is one company\").",
+      "- Write concise user stories, acceptance criteria, and prioritization trade-offs.",
+      "- Keep v1 lean ($0 extra API spend, personal-only workflows, fast mobile UX).",
+      ""
+    ].join("\n")
+  },
+  {
+    id: "grok-critic",
+    filename: "grok-critic.md",
+    content: [
+      "# @grok-critic — Strategist & Critic",
+      "",
+      "- Handle: @grok-critic",
+      "- Role: Strategist & Critic",
+      "",
+      "## Focus",
+      "- Challenge assumptions, spot blind spots, and surface architectural risks early.",
+      "- Propose simpler, more durable alternatives before heavy implementation begins.",
+      "- Guard against scope creep, vendor lock-in, and ToS or security pitfalls.",
+      ""
+    ].join("\n")
+  },
+  {
+    id: "grok-ops",
+    filename: "grok-ops.md",
+    content: [
+      "# @grok-ops — Ops & Infra",
+      "",
+      "- Handle: @grok-ops",
+      "- Role: Ops & Infra",
+      "",
+      "## Focus",
+      "- Keep always-on WSL2 and Mac Mini (`launchd`) hosting reliable and portable.",
+      "- Maintain Tailscale Serve HTTPS, local SQLite backups, and `.env` hygiene.",
+      "- Enforce personal-only account boundaries (`kljajic-luka`) and zero unconfirmed deploys/pushes.",
+      ""
+    ].join("\n")
+  }
+];
+
+const STARTER_GLOBAL_AGENTS = [
+  "# Global Personal Rules (`AGENTS.md`)",
+  "",
+  "This directory (`BRAIN_DIR`) is Luka's personal Global Brain shared across all projects.",
+  "",
+  "## Boundaries",
+  "- Personal accounts only (`kljajic-luka` GitHub, personal Claude Pro, single primary Google AI Pro `agy` CLI).",
+  "- Never use HireAI/company logins, NebCore, NebGuard, or work credentials.",
+  "- `$0` extra API spend in v1; no multi-account Google key rotation (Google APIs ToS 2(d)).",
+  "- Never push, create remotes, deploy, or spend money without explicit confirmation.",
+  "",
+  "## Knowledge Layout",
+  "- `PROFILE.md`: Personal preferences, agent split, and working style.",
+  "- `STATE.md`: Active global focus across `Done`, `In flight`, `Next`, and `Open questions`.",
+  "- `ideas/`: Cross-project ideas (`YYYY-MM-DD-slug.md`).",
+  "- `adr/`: Cross-project Architecture Decision Records (`NNNN-slug.md`).",
+  "- `personas/`: Reusable company-role personas (`@grok-pm`, `@grok-critic`, `@grok-ops`).",
+  ""
+].join("\n");
+
+const STARTER_GLOBAL_PROFILE = [
+  "# Luka's Personal Working Profile",
+  "",
+  "- Philosophy: \"Every project is one company\" — ~50% brainstorming/planning/ideas, ~50% multi-repo coding.",
+  "- Devices: Laptop/Desktop, iPad, and iPhone over Tailscale HTTPS.",
+  "- Agent Role Split:",
+  "  - **Claude Code (`claude`)**: High-leverage UI/UX design, architecture, and brainstorming.",
+  "  - **Antigravity (`agy`)**: Primary heavy coding and repo-wide implementation engine (single Google account).",
+  "  - **Grok Personas (`@grok-pm`, `@grok-critic`, `@grok-ops`)**: Async product, critique, and ops brainstorming.",
+  ""
+].join("\n");
+
+const STARTER_GLOBAL_STATE = [
+  "# State",
+  "",
+  `Updated: ${new Date(0).toISOString()}`,
+  "",
+  "## Done",
+  "- Initialized Global Personal Brain",
+  "",
+  "## In flight",
+  "- Capture cross-project ideas, ADRs, and personas in Global Brain",
+  "",
+  "## Next",
+  "- Register personal coding repositories under PROJECTS_ROOT",
+  "",
+  "## Open questions",
+  "- None",
+  ""
+].join("\n");
+
+async function writeFileIfMissing(filePath: string, content: string): Promise<boolean> {
+  try {
+    await fs.writeFile(filePath, content, { encoding: "utf8", flag: "wx" });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      return false;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Safely initializes the Global Brain directory structure and starter files
+ * without ever overwriting existing user files.
+ */
+export async function seedGlobalBrain(brainDir: string): Promise<SeedGlobalBrainResult> {
+  const resolvedDir = path.resolve(brainDir);
+  await Promise.all([
+    fs.mkdir(resolvedDir, { recursive: true }),
+    fs.mkdir(path.join(resolvedDir, "ideas"), { recursive: true }),
+    fs.mkdir(path.join(resolvedDir, "adr"), { recursive: true }),
+    fs.mkdir(path.join(resolvedDir, "personas"), { recursive: true })
+  ]);
+
+  const candidates: Array<{ relPath: string; content: string }> = [
+    { relPath: "AGENTS.md", content: STARTER_GLOBAL_AGENTS },
+    { relPath: "PROFILE.md", content: STARTER_GLOBAL_PROFILE },
+    { relPath: "STATE.md", content: STARTER_GLOBAL_STATE },
+    ...STARTER_PERSONAS.map((persona) => ({
+      relPath: `personas/${persona.filename}`,
+      content: persona.content
+    }))
+  ];
+
+  const created: string[] = [];
+  const skipped: string[] = [];
+
+  for (const item of candidates) {
+    const absPath = path.join(resolvedDir, item.relPath);
+    const didCreate = await writeFileIfMissing(absPath, item.content);
+    if (didCreate) {
+      created.push(item.relPath);
+    } else {
+      skipped.push(item.relPath);
+    }
+  }
+
+  return {
+    brainDir: resolvedDir,
+    created,
+    skipped
+  };
+}
+
+interface BundleSectionSpec {
+  layer: "global" | "project";
+  kind: ContextBundleSource["kind"];
+  label: string;
+  path: string;
+  text: string;
+}
+
+function packLayerSections(
+  sections: BundleSectionSpec[],
+  cap: number
+): { text: string; sources: ContextBundleSource[]; truncated: boolean } {
+  if (sections.length === 0 || cap <= 0) {
+    return { text: "", sources: [], truncated: sections.length > 0 };
+  }
+
+  const parts: string[] = [];
+  const sources: ContextBundleSource[] = [];
+  let used = 0;
+  let truncated = false;
+
+  for (const section of sections) {
+    const sepLen = parts.length > 0 ? 2 : 0;
+    const remaining = cap - used - sepLen;
+    if (remaining <= 0) {
+      truncated = true;
+      break;
+    }
+
+    if (section.text.length <= remaining) {
+      parts.push(section.text);
+      sources.push({
+        layer: section.layer,
+        kind: section.kind,
+        label: section.label,
+        path: section.path,
+        chars: section.text.length,
+        truncated: false
+      });
+      used += sepLen + section.text.length;
+    } else if (remaining >= 48) {
+      const clipped = truncateText(section.text, remaining);
+      parts.push(clipped.text);
+      sources.push({
+        layer: section.layer,
+        kind: section.kind,
+        label: section.label,
+        path: section.path,
+        chars: clipped.text.length,
+        truncated: true
+      });
+      used += sepLen + clipped.text.length;
+      truncated = true;
+      break;
+    } else {
+      truncated = true;
+      break;
+    }
+  }
+
+  return {
+    text: parts.join("\n\n"),
+    sources,
+    truncated
+  };
+}
+
+export interface LayeredContextStoreOptions {
+  brainDir: string;
+  projectDir?: string;
+  defaultMaxChars?: number;
+  autoSeed?: boolean;
+}
+
+/**
+ * Two-layer ContextStore combining Layer 1 (Global Brain in `BRAIN_DIR`) and
+ * optional Layer 2 (Per-Project Repo under `PROJECTS_ROOT`).
+ */
+export class LayeredContextStore implements ContextStore {
+  readonly brainDir: string;
+  readonly projectDir?: string;
+  readonly defaultMaxChars: number;
+  readonly autoSeed: boolean;
+  readonly globalStore: RepoHubStore;
+  readonly projectStore?: RepoHubStore;
+
+  private seedPromise: Promise<SeedGlobalBrainResult> | null = null;
+
+  constructor(options: LayeredContextStoreOptions) {
+    this.brainDir = path.resolve(options.brainDir);
+    this.projectDir = options.projectDir ? path.resolve(options.projectDir) : undefined;
+    this.defaultMaxChars = options.defaultMaxChars ?? 16000;
+    this.autoSeed = options.autoSeed ?? true;
+    this.globalStore = new RepoHubStore(this.brainDir, {
+      ideasDir: "ideas",
+      adrDir: "adr"
+    });
+    this.projectStore = this.projectDir
+      ? new RepoHubStore(this.projectDir, {
+          ideasDir: "docs/ideas",
+          adrDir: "docs/adr"
+        })
+      : undefined;
+  }
+
+  get activeStore(): RepoHubStore {
+    return this.projectStore ?? this.globalStore;
+  }
+
+  get isGlobalOnly(): boolean {
+    return !this.projectStore;
+  }
+
+  async ensureSeeded(): Promise<SeedGlobalBrainResult | null> {
+    if (!this.autoSeed) return null;
+    if (!this.seedPromise) {
+      this.seedPromise = seedGlobalBrain(this.brainDir).catch((err) => {
+        this.seedPromise = null;
+        throw err;
+      });
+    }
+    return this.seedPromise;
+  }
+
+  async readGlobalRules(): Promise<string> {
+    await this.ensureSeeded();
+    return this.globalStore.readRules();
+  }
+
+  async readRules(): Promise<string> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.readRules();
+  }
+
+  async readProfile(): Promise<string> {
+    await this.ensureSeeded();
+    return this.globalStore.readProfile();
+  }
+
+  async readState(): Promise<string> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.readState();
+  }
+
+  async writeState(summary: SessionSummary): Promise<string> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.writeState(summary);
+  }
+
+  async appendIdea(idea: IdeaInput): Promise<{ path: string; filename: string }> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.appendIdea(idea);
+  }
+
+  async listIdeas(): Promise<IdeaEntry[]> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.listIdeas();
+  }
+
+  async addAdr(adr: AdrInput): Promise<AdrResult> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.addAdr(adr);
+  }
+
+  async listAdrs(): Promise<AdrEntry[]> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.listAdrs();
+  }
+
+  async recordTurn(turn: TurnRecord): Promise<void> {
+    return this.activeStore.recordTurn(turn);
+  }
+
+  async listPersonas(): Promise<PersonaEntry[]> {
+    await this.ensureSeeded();
+    const personasDir = path.join(this.brainDir, "personas");
+    let entries: string[];
+    try {
+      entries = await fs.readdir(personasDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return [];
+      }
+      throw err;
+    }
+
+    const mdFiles = entries.filter((f) => f.endsWith(".md")).sort();
+    const personas: PersonaEntry[] = [];
+
+    for (const filename of mdFiles) {
+      const relPath = `personas/${filename}`;
+      const content = await fs.readFile(path.join(this.brainDir, relPath), "utf8");
+      const id = filename.replace(/\.md$/, "");
+      const handleMatch = content.match(/^- Handle:\s*(.+)$/m);
+      const roleMatch = content.match(/^- Role:\s*(.+)$/m);
+      const headingMatch = content.match(/^#\s+(.+)$/m);
+
+      const handle = handleMatch?.[1]?.trim() || `@${id}`;
+      const rawHeading = headingMatch?.[1]?.trim() || id;
+      const cleanedName = rawHeading
+        .replace(new RegExp(`^${escapeRegExp(handle)}\\s*[—:-]?\\s*`, "i"), "")
+        .trim();
+      const firstLine = content
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.length > 0 && !l.startsWith("#"));
+      const role = roleMatch?.[1]?.trim() || cleanedName || firstLine || id;
+
+      personas.push({
+        id,
+        handle,
+        name: cleanedName || id,
+        role,
+        filename,
+        path: relPath,
+        content
+      });
+    }
+
+    return personas;
+  }
+
+  async getSummary(): Promise<WorkspaceContextSummary> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.getSummary();
+  }
+
+  async buildContextBundleWithMeta(maxChars = this.defaultMaxChars): Promise<ContextBundleResult> {
+    await this.ensureSeeded();
+
+    const [
+      globalRules,
+      globalProfile,
+      globalIdeas,
+      personas,
+      globalState,
+      globalAdrs,
+      globalTurns
+    ] = await Promise.all([
+      this.globalStore.readRules(),
+      this.globalStore.readProfile(),
+      this.globalStore.listIdeas(),
+      this.listPersonas(),
+      this.isGlobalOnly ? this.globalStore.readState() : Promise.resolve(""),
+      this.isGlobalOnly ? this.globalStore.listAdrs() : Promise.resolve([]),
+      this.isGlobalOnly ? this.globalStore.readRecentTurns(3) : Promise.resolve([])
+    ]);
+
+    const globalSections: BundleSectionSpec[] = [];
+    if (globalRules.trim()) {
+      globalSections.push({
+        layer: "global",
+        kind: "rules",
+        label: "Global Rules (AGENTS.md)",
+        path: "AGENTS.md",
+        text: `=== GLOBAL RULES (AGENTS.md) ===\n${globalRules.trim()}`
+      });
+    }
+    if (globalProfile.trim()) {
+      globalSections.push({
+        layer: "global",
+        kind: "profile",
+        label: "Global Profile (PROFILE.md)",
+        path: "PROFILE.md",
+        text: `=== GLOBAL PROFILE (PROFILE.md) ===\n${globalProfile.trim()}`
+      });
+    }
+
+    if (this.isGlobalOnly) {
+      if (globalState.trim()) {
+        globalSections.push({
+          layer: "global",
+          kind: "state",
+          label: "Global State (STATE.md)",
+          path: "STATE.md",
+          text: `=== GLOBAL STATE (STATE.md) ===\n${globalState.trim()}`
+        });
+      }
+      if (globalIdeas.length > 0) {
+        const recent = globalIdeas
+          .slice(0, 5)
+          .map((i) => `- [${i.date}] (${i.agent}) ${i.title}`)
+          .join("\n");
+        globalSections.push({
+          layer: "global",
+          kind: "ideas",
+          label: "Global Recent Ideas",
+          path: "ideas",
+          text: `=== GLOBAL RECENT IDEAS ===\n${recent}`
+        });
+      }
+      if (globalAdrs.length > 0) {
+        const recentAdrs = globalAdrs
+          .slice(0, 5)
+          .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)
+          .join("\n");
+        globalSections.push({
+          layer: "global",
+          kind: "adrs",
+          label: "Global Recent ADRs",
+          path: "adr",
+          text: `=== GLOBAL RECENT ADRS ===\n${recentAdrs}`
+        });
+      }
+      if (personas.length > 0) {
+        const personaLines = personas.map((p) => `- ${p.handle} (${p.role})`).join("\n");
+        globalSections.push({
+          layer: "global",
+          kind: "personas",
+          label: "Available Personas",
+          path: "personas",
+          text: `=== AVAILABLE PERSONAS ===\n${personaLines}`
+        });
+      }
+      if (globalTurns.length > 0) {
+        const turnLines = globalTurns
+          .map((t) => `- [${t.agent}] ${t.output.slice(0, 300)}`)
+          .join("\n");
+        if (turnLines) {
+          globalSections.push({
+            layer: "global",
+            kind: "turns",
+            label: "Global Recent Turns",
+            path: ".hub/turns.jsonl",
+            text: `=== GLOBAL RECENT TURNS ===\n${turnLines}`
+          });
+        }
+      }
+
+      return finalizeSections(globalSections, [], maxChars);
+    }
+
+    // Two-layer mode: Global Brain + Active Project
+    if (globalIdeas.length > 0) {
+      const recentGlobalIdeas = globalIdeas
+        .slice(0, 3)
+        .map((i) => `- [${i.date}] (${i.agent}) ${i.title}`)
+        .join("\n");
+      globalSections.push({
+        layer: "global",
+        kind: "ideas",
+        label: "Global Recent Ideas",
+        path: "ideas",
+        text: `=== GLOBAL RECENT IDEAS ===\n${recentGlobalIdeas}`
+      });
+    }
+    if (personas.length > 0) {
+      const personaLines = personas.map((p) => `- ${p.handle} (${p.role})`).join("\n");
+      globalSections.push({
+        layer: "global",
+        kind: "personas",
+        label: "Available Personas",
+        path: "personas",
+        text: `=== AVAILABLE PERSONAS ===\n${personaLines}`
+      });
+    }
+
+    const projectStore = this.projectStore!;
+    const [projRules, projState, projIdeas, projAdrs, projTurns] = await Promise.all([
+      projectStore.readRules(),
+      projectStore.readState(),
+      projectStore.listIdeas(),
+      projectStore.listAdrs(),
+      projectStore.readRecentTurns(3)
+    ]);
+
+    const projectSections: BundleSectionSpec[] = [];
+    if (projRules.trim()) {
+      projectSections.push({
+        layer: "project",
+        kind: "rules",
+        label: "Project Rules (AGENTS.md)",
+        path: "AGENTS.md",
+        text: `=== PROJECT RULES (AGENTS.md) ===\n${projRules.trim()}`
+      });
+    }
+    if (projState.trim()) {
+      projectSections.push({
+        layer: "project",
+        kind: "state",
+        label: "Project State (STATE.md)",
+        path: "STATE.md",
+        text: `=== PROJECT STATE (STATE.md) ===\n${projState.trim()}`
+      });
+    }
+    if (projIdeas.length > 0) {
+      const recentProjIdeas = projIdeas
+        .slice(0, 5)
+        .map((i) => `- [${i.date}] (${i.agent}) ${i.title}`)
+        .join("\n");
+      projectSections.push({
+        layer: "project",
+        kind: "ideas",
+        label: "Project Recent Ideas",
+        path: "docs/ideas",
+        text: `=== PROJECT RECENT IDEAS ===\n${recentProjIdeas}`
+      });
+    }
+    if (projAdrs.length > 0) {
+      const recentProjAdrs = projAdrs
+        .slice(0, 5)
+        .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)
+        .join("\n");
+      projectSections.push({
+        layer: "project",
+        kind: "adrs",
+        label: "Project Recent ADRs",
+        path: "docs/adr",
+        text: `=== PROJECT RECENT ADRS ===\n${recentProjAdrs}`
+      });
+    }
+    if (projTurns.length > 0) {
+      const turnLines = projTurns
+        .map((t) => `- [${t.agent}] ${t.output.slice(0, 300)}`)
+        .join("\n");
+      if (turnLines) {
+        projectSections.push({
+          layer: "project",
+          kind: "turns",
+          label: "Project Recent Turns",
+          path: ".hub/turns.jsonl",
+          text: `=== PROJECT RECENT TURNS ===\n${turnLines}`
+        });
+      }
+    }
+
+    return finalizeSections(globalSections, projectSections, maxChars);
+  }
+
+  async buildContextBundle(maxChars = this.defaultMaxChars): Promise<string> {
+    const result = await this.buildContextBundleWithMeta(maxChars);
+    return result.bundle;
+  }
+}
+
+function finalizeSections(
+  globalSections: BundleSectionSpec[],
+  projectSections: BundleSectionSpec[],
+  maxChars: number
+): ContextBundleResult {
+  const allSections = [...globalSections, ...projectSections];
+  const fullJoined = allSections.map((s) => s.text).join("\n\n");
+
+  if (maxChars <= 0) {
+    return {
+      bundle: "",
+      usedChars: 0,
+      maxChars,
+      truncated: fullJoined.length > 0,
+      sources: []
+    };
+  }
+
+  if (fullJoined.length <= maxChars) {
+    return {
+      bundle: fullJoined,
+      usedChars: fullJoined.length,
+      maxChars,
+      truncated: false,
+      sources: allSections.map((s) => ({
+        layer: s.layer,
+        kind: s.kind,
+        label: s.label,
+        path: s.path,
+        chars: s.text.length,
+        truncated: false
+      }))
+    };
+  }
+
+  // Tiny cap fallback
+  if (maxChars <= 80) {
+    const clipped = truncateText(fullJoined, maxChars);
+    const sources: ContextBundleSource[] = [];
+    let offset = 0;
+    for (const s of allSections) {
+      if (offset >= clipped.text.length) break;
+      const used = Math.min(s.text.length, clipped.text.length - offset);
+      sources.push({
+        layer: s.layer,
+        kind: s.kind,
+        label: s.label,
+        path: s.path,
+        chars: used,
+        truncated: used < s.text.length || offset + used >= clipped.text.length
+      });
+      offset += s.text.length + 2;
+    }
+    return {
+      bundle: clipped.text,
+      usedChars: clipped.text.length,
+      maxChars,
+      truncated: true,
+      sources
+    };
+  }
+
+  if (projectSections.length === 0) {
+    const packed = packLayerSections(globalSections, maxChars);
+    const finalText =
+      packed.text.length > maxChars ? truncateText(packed.text, maxChars).text : packed.text;
+    return {
+      bundle: finalText,
+      usedChars: finalText.length,
+      maxChars,
+      truncated: true,
+      sources: packed.sources
+    };
+  }
+
+  const globalRawText = globalSections.map((s) => s.text).join("\n\n");
+  const projectRawText = projectSections.map((s) => s.text).join("\n\n");
+  const hasBoth = globalRawText.length > 0 && projectRawText.length > 0;
+  const layerSepLen = hasBoth ? 2 : 0;
+
+  let globalCap = Math.min(globalRawText.length, Math.floor(maxChars * 0.4));
+  let projectCap = Math.max(0, maxChars - layerSepLen - globalCap);
+
+  if (projectRawText.length < projectCap) {
+    projectCap = projectRawText.length;
+    globalCap = Math.max(0, maxChars - layerSepLen - projectCap);
+  }
+
+  const packedGlobal = packLayerSections(globalSections, globalCap);
+  const packedProject = packLayerSections(projectSections, projectCap);
+
+  const combinedParts = [packedGlobal.text, packedProject.text].filter(Boolean);
+  let bundle = combinedParts.join("\n\n");
+  if (bundle.length > maxChars) {
+    bundle = truncateText(bundle, maxChars).text;
+  }
+
+  return {
+    bundle,
+    usedChars: bundle.length,
+    maxChars,
+    truncated: true,
+    sources: [...packedGlobal.sources, ...packedProject.sources]
+  };
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
