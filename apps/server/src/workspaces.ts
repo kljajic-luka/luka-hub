@@ -30,6 +30,11 @@ export interface WorkspaceRegistryOptions {
   brainDir: string;
   projectsRoot: string;
   extraAllowedRoots?: string[];
+  /**
+   * Exact repository paths allowed outside PROJECTS_ROOT (HUB_WORKSPACE_ROOTS).
+   * Each one is allowed (with its subfolders) and offered for registration.
+   */
+  workspaceRepos?: string[];
 }
 
 /**
@@ -92,14 +97,17 @@ export class WorkspaceRegistry {
   readonly brainDir: string;
   readonly projectsRoot: string;
   private readonly allowedRoots: string[];
+  private readonly workspaceRepos: string[];
 
   constructor(options: WorkspaceRegistryOptions) {
     this.db = options.db;
     this.brainDir = resolveRealOrNearest(options.brainDir);
     this.projectsRoot = resolveRealOrNearest(options.projectsRoot);
+    this.workspaceRepos = (options.workspaceRepos ?? []).map((r) => resolveRealOrNearest(r));
     this.allowedRoots = [
       this.projectsRoot,
-      ...(options.extraAllowedRoots ?? []).map((r) => resolveRealOrNearest(r))
+      ...(options.extraAllowedRoots ?? []).map((r) => resolveRealOrNearest(r)),
+      ...this.workspaceRepos
     ];
   }
 
@@ -128,15 +136,36 @@ export class WorkspaceRegistry {
   }
 
   discoverRepos(): DiscoveredRepo[] {
-    if (!fs.existsSync(this.projectsRoot)) {
-      return [];
-    }
     const existingByPath = new Map(
       this.listWorkspaces().map((w) => [resolveRealOrNearest(w.path), w])
     );
-
-    const entries = fs.readdirSync(this.projectsRoot, { withFileTypes: true });
     const discovered: DiscoveredRepo[] = [];
+    const seen = new Set<string>();
+    const add = (name: string, realPath: string) => {
+      if (seen.has(realPath)) return;
+      seen.add(realPath);
+      const match = existingByPath.get(realPath);
+      discovered.push({
+        name,
+        path: realPath,
+        registered: Boolean(match),
+        workspaceId: match?.id
+      });
+    };
+
+    for (const repo of this.workspaceRepos) {
+      try {
+        if (!fs.statSync(repo).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      if (!fs.existsSync(path.join(repo, ".git"))) continue;
+      add(path.basename(repo), repo);
+    }
+
+    const entries = fs.existsSync(this.projectsRoot)
+      ? fs.readdirSync(this.projectsRoot, { withFileTypes: true })
+      : [];
 
     for (const entry of entries) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
@@ -156,14 +185,7 @@ export class WorkspaceRegistry {
       const gitPath = path.join(candidate, ".git");
       if (!fs.existsSync(gitPath)) continue;
 
-      const realCandidate = resolveRealOrNearest(candidate);
-      const match = existingByPath.get(realCandidate);
-      discovered.push({
-        name: entry.name,
-        path: realCandidate,
-        registered: Boolean(match),
-        workspaceId: match?.id
-      });
+      add(entry.name, resolveRealOrNearest(candidate));
     }
 
     return discovered.sort((a, b) => a.name.localeCompare(b.name));

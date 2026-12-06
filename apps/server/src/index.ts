@@ -114,6 +114,7 @@ async function main() {
     brainDir: config.brainDir,
     projectsRoot: config.projectsRoot,
     extraAllowedRoots: [config.hubDir],
+    workspaceRepos: config.workspaceRepos,
     contextMaxChars: config.contextMaxChars,
     webDistDir: config.webDistDir,
     transcriber,

@@ -92,6 +92,7 @@ export interface AppServerDeps {
   brainDir?: string;
   projectsRoot?: string;
   extraAllowedRoots?: string[];
+  workspaceRepos?: string[];
   contextMaxChars?: number;
   webDistDir?: string;
   getRemoteAddress?: (c: Context) => string | undefined;
@@ -292,7 +293,8 @@ export function createAppServer(deps: AppServerDeps) {
     db,
     brainDir: deps.brainDir ?? path.join(os.homedir(), "luka-brain"),
     projectsRoot: deps.projectsRoot ?? path.join(os.homedir(), "projects"),
-    extraAllowedRoots: deps.extraAllowedRoots
+    extraAllowedRoots: deps.extraAllowedRoots,
+    workspaceRepos: deps.workspaceRepos
   });
   workspaces.ensureGlobalWorkspace();
 

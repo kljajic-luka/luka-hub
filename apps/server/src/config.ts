@@ -13,6 +13,8 @@ export interface ServerConfig {
   hubDir: string;
   brainDir: string;
   projectsRoot: string;
+  /** Exact repo paths allowed outside PROJECTS_ROOT (HUB_WORKSPACE_ROOTS, comma list). */
+  workspaceRepos: string[];
   contextMaxChars: number;
   dbPath: string;
   webDistDir: string;
@@ -119,6 +121,11 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     hubDir,
     brainDir,
     projectsRoot,
+    workspaceRepos: (process.env.HUB_WORKSPACE_ROOTS || "")
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => path.resolve(expandHome(p))),
     contextMaxChars,
     dbPath,
     webDistDir,

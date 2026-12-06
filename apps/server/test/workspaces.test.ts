@@ -36,6 +36,34 @@ async function setupRegistry() {
 }
 
 describe("WorkspaceRegistry & allowlist", () => {
+  it("allows exact HUB_WORKSPACE_ROOTS repos outside projectsRoot, but not their siblings", async () => {
+    const { tmpRoot, brainDir, projectsRoot, db } = await setupRegistry();
+    const desktop = path.join(tmpRoot, "Desktop");
+    const rhythm = path.join(desktop, "MaliRitam");
+    const sibling = path.join(desktop, "company-repo");
+    await fs.mkdir(path.join(rhythm, ".git"), { recursive: true });
+    await fs.mkdir(path.join(sibling, ".git"), { recursive: true });
+
+    const registry = new WorkspaceRegistry({
+      db,
+      brainDir,
+      projectsRoot,
+      workspaceRepos: [rhythm, path.join(tmpRoot, "missing")]
+    });
+
+    const discovered = registry.discoverRepos();
+    expect(discovered.map((d) => d.name).sort()).toEqual(["MaliRitam", "alpha"]);
+
+    const ws = registry.registerWorkspace({ name: "Rhythm", path: rhythm });
+    expect(ws.id).toBe("rhythm");
+    expect(registry.discoverRepos().find((d) => d.name === "MaliRitam")?.workspaceId).toBe("rhythm");
+
+    expect(() => registry.registerWorkspace({ path: sibling })).toThrow(WorkspaceSecurityError);
+    expect(() =>
+      registry.registerWorkspace({ path: path.join(rhythm, "..", "company-repo") })
+    ).toThrow(WorkspaceSecurityError);
+  });
+
   it("seeds global workspace and discovers only git repos inside projectsRoot", async () => {
     const { registry } = await setupRegistry();
 
