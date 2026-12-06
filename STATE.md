@@ -89,8 +89,10 @@ Updated: 2026-12-06T20:39:00.000Z
   - Mascot Lab: renderer toggle, pixel zoom 1×/2×/4×/8×, Boop / Blink / Double blink, Look, Motion (system/full/reduced), redraws/s readout
   - Rive-ready: `build-rml.mjs` writes `design/mascot/rive/buddy/buddy.rml` from the same spec (6 layers, view model `state`/`stateChanged`/`boop`/`reducedMotion`/`gaze`); local build 34.8 KB, 0 errors; 8 stills match the TS renderer pixel for pixel. One approved `--publish` showed the Free-plan watermark, so the TS renderer ships
   - `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` green; browser-checked at 52 px in the app and 32–256 px in the Lab
+- **`/btw` side questions reworked (ADR 0017, Claude Code):** fixed the Antigravity `--effort` rejection (fast model now comes from the real `agy models` catalog), side-question mode for both agents (Claude with no tools or connectors), clean error handling with Retry / ask-the-other-agent, structured instant cards, strict concise model prompt, answer-agent toggle, per-thread history store with Cancel. Verified live on both Claude and Antigravity in an isolated server on port 3055; typecheck, lint (excluding gitignored worktrees), 232 tests and build green
 
 ## In flight
+- hub `fix/btw-side-questions`: `/btw` rework committed locally, waiting for Luka to push and open a PR; the live hub on 3001 needs `npm run build` and a restart to pick it up
 - Local commits waiting for Luka to push and open PRs (hub `main` is PR-only):
   - hub `feat/repo-owned-loop`: `3f91893`, `5869b5f`, `2290d8b`, `b20c26f` + the `chore(state)` commit with this file
   - hub `fix/tailscale-loopback-auth`: `aafdef2`, `909dd4a`
