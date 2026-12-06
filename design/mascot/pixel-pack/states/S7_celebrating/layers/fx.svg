@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" shape-rendering="crispEdges">
+<g id="fx">
+<path id="fx_violet" fill="#8b8cff" d="M26 1h2v2h-2zM43 6h2v1h-2zM9 7h2v2h-2zM46 9h2v1h-2zM47 10h1v1h-1zM11 16h1v2h-1zM6 47h1v2h-1zM9 54h2v1h-2zM9 55h1v1h-1z"/>
+<path id="fx_glint" fill="#cdceff" d="M54 5h1v1h-1zM53 6h2v1h-2zM18 7h1v1h-1zM17 8h2v1h-2zM53 12h2v2h-2zM57 47h2v1h-2zM57 48h1v1h-1z"/>
+</g>
+</svg>

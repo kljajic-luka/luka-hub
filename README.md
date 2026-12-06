@@ -59,7 +59,7 @@ On the MacBook, the hub runs manually (no `launchd` service by design) and opens
 ## Security & Tailscale Serve Auth
 
 - Binds `127.0.0.1` by default.
-- Over Tailscale (`tailscale serve --bg http://127.0.0.1:3001`), authenticates via the loopback-verified `Tailscale-User-Login` header matching `TAILSCALE_ALLOWED_USER` — no `localStorage` bearer-token prompt required on iOS/iPadOS Safari.
+- Over Tailscale (`tailscale serve --bg http://127.0.0.1:3001`), authenticates via the `Tailscale-User-Login` header matching `TAILSCALE_ALLOWED_USER`, trusted only on a loopback socket with the `tailscale serve` markers (`*.ts.net` Host, Tailscale-address last `X-Forwarded-For` hop); a deliberate local process can still forge these, so `HUB_TOKEN` is the hard guard — no `localStorage` bearer-token prompt required on iOS/iPadOS Safari.
 - `HUB_TOKEN` remains available as an optional fallback in Inspector -> Usage -> Auth for non-Tailscale local dev.
 - With no `HUB_TOKEN` / `TAILSCALE_ALLOWED_USER` the hub is in open mode: only direct local clients (loopback socket and Host, no proxy headers) are let in. Requests with a foreign `Host` (DNS rebinding) or a cross-site `Origin` are refused with 403; there is no wildcard CORS. Add extra hostnames with `HUB_ALLOWED_HOSTS`.
 - Claude runs only with an isolated `CLAUDE_CONFIG_DIR` (e.g. `~/.claude-personal`), never the host's default `~/.claude`.

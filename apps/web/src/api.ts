@@ -31,7 +31,9 @@ import type {
   ThreadMessage,
   ThreadMode,
   ThreadRecord,
+  RoleSourceView,
   WorkspaceContextSummary,
+  WorkspaceRolePaths,
   WorkspaceWithMeta
 } from "./types.ts";
 
@@ -140,6 +142,21 @@ export async function registerWorkspace(payload: {
     method: "POST",
     body: JSON.stringify(payload)
   });
+  return data.workspace;
+}
+
+/** Saves a repo workspace's file map; `null` resets it to the preset or hub conventions. */
+export async function updateWorkspaceRoles(
+  id: string,
+  roles: WorkspaceRolePaths | null
+): Promise<WorkspaceWithMeta> {
+  const data = await apiJson<{ workspace: WorkspaceWithMeta }>(
+    `/api/workspaces/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ roles })
+    }
+  );
   return data.workspace;
 }
 
@@ -305,11 +322,13 @@ export async function addAdrDirect(payload: {
 export async function fetchDecisions(opts: {
   workspaceId: string;
   status?: DecisionStatus | "all";
-}): Promise<DecisionRecord[]> {
+}): Promise<{ decisions: DecisionRecord[]; source: RoleSourceView | null }> {
   const params = new URLSearchParams({ workspaceId: opts.workspaceId });
   if (opts.status) params.set("status", opts.status);
-  const data = await apiJson<{ decisions: DecisionRecord[] }>(`/api/decisions?${params.toString()}`);
-  return data.decisions;
+  const data = await apiJson<{ decisions: DecisionRecord[]; source?: RoleSourceView }>(
+    `/api/decisions?${params.toString()}`
+  );
+  return { decisions: data.decisions, source: data.source ?? null };
 }
 
 export async function fetchDecisionHistory(opts: {
@@ -340,11 +359,13 @@ export async function createDecision(payload: {
   });
 }
 
-export async function fetchLessons(workspaceId: string): Promise<LessonRecord[]> {
-  const data = await apiJson<{ lessons: LessonRecord[] }>(
+export async function fetchLessons(
+  workspaceId: string
+): Promise<{ lessons: LessonRecord[]; source: RoleSourceView | null }> {
+  const data = await apiJson<{ lessons: LessonRecord[]; source?: RoleSourceView }>(
     `/api/lessons?workspaceId=${encodeURIComponent(workspaceId)}`
   );
-  return data.lessons;
+  return { lessons: data.lessons, source: data.source ?? null };
 }
 
 export async function createLesson(payload: {

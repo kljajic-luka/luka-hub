@@ -1,6 +1,14 @@
-import { useId, useState } from "react";
+import { useId, useState, type Ref } from "react";
+import { PixelBuddyCanvas } from "../mascot/PixelBuddyCanvas.tsx";
+import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type { MascotManifestResponse, MascotState } from "../types.ts";
 import { DEFAULT_MASCOT_MANIFEST } from "../utils/mascot.ts";
+
+/**
+ * Which tier draws the mascot. "auto" tries them in order: the pixel rig
+ * (layered TS renderer, Rive-ready), a custom PNG strip, the built-in SVG.
+ */
+export type MascotRenderer = "auto" | "rig" | "strip" | "svg";
 
 interface MascotSpriteProps {
   state: MascotState;
@@ -10,6 +18,14 @@ interface MascotSpriteProps {
   fpsOverride?: number;
   pixelatedOverride?: boolean;
   className?: string;
+  /** Force a tier (Mascot Lab); the app uses "auto". */
+  renderer?: MascotRenderer;
+  /** Pixel rig only: force reduced motion on or off instead of the system setting. */
+  reducedMotionOverride?: boolean;
+  /** Pixel rig only: switch states without the minimum hold. */
+  immediate?: boolean;
+  /** Pixel rig only: boop, blink and gaze controls for the Lab. */
+  rigControlsRef?: Ref<PixelBuddyControls | null>;
 }
 
 export function MascotSprite({
@@ -19,9 +35,30 @@ export function MascotSprite({
   previewUrl,
   fpsOverride,
   pixelatedOverride,
-  className = ""
+  className = "",
+  renderer = "auto",
+  reducedMotionOverride,
+  immediate,
+  rigControlsRef
 }: MascotSpriteProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [rigUnavailable, setRigUnavailable] = useState(false);
+
+  const assetInfo = manifest?.states?.[state];
+  const useRig = !previewUrl && !rigUnavailable && (renderer === "auto" || renderer === "rig");
+  if (useRig) {
+    return (
+      <PixelBuddyCanvas
+        state={state}
+        size={size}
+        className={className}
+        reducedMotion={reducedMotionOverride}
+        immediate={immediate}
+        controlsRef={rigControlsRef}
+        onUnavailable={() => setRigUnavailable(true)}
+      />
+    );
+  }
 
   const resolvedManifest = manifest?.manifest ?? DEFAULT_MASCOT_MANIFEST;
   const stateSpec = resolvedManifest.states?.[state];
@@ -29,8 +66,7 @@ export function MascotSprite({
   const fps = Math.max(1, fpsOverride ?? stateSpec?.fps ?? resolvedManifest.fps ?? 8);
   const pixelated = pixelatedOverride ?? stateSpec?.pixelated ?? resolvedManifest.pixelated ?? true;
 
-  const assetInfo = manifest?.states?.[state];
-  const activeUrl = previewUrl || (assetInfo?.custom ? assetInfo.url : null);
+  const activeUrl = previewUrl || (renderer !== "svg" && assetInfo?.custom ? assetInfo.url : null);
 
   if (activeUrl && !imgFailed) {
     const durationSec = (frames / fps).toFixed(3);

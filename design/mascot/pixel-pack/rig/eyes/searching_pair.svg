@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" shape-rendering="crispEdges">
+<g id="eyes">
+<path id="eyes_violet" fill="#8b8cff" d="M19 22h2v2h-2zM15 26h2v2h-2zM19 26h9v2h-9zM17 28h8v2h-8zM28 28h2v2h-2zM37 28h7v2h-7zM35 30h6v2h-6zM44 30h2v2h-2zM35 32h11v3h-11zM17 30h13v6h-13zM35 35h10v1h-10zM37 36h7v1h-7zM19 36h9v2h-9zM37 37h6v1h-6z"/>
+<path id="eyes_glint" fill="#cdceff" d="M21 22h2v2h-2zM17 24h2v2h-2zM25 28h3v2h-3zM41 30h3v2h-3z"/>
+</g>
+</svg>
