@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,13 +12,18 @@ import {
   finalTurnText,
   formatCooldownLabel,
   formatGrokPackedPrompt,
+  inferContextWindow,
   LayeredContextStore,
   Orchestrator,
   routePrompt,
   type AdrInput,
+  type AgentActivityItem,
   type AgentAdapter,
+  type AgentEvent,
   type AgentSummary,
   type ContextStore,
+  type ContextWindowUsage,
+  type DecisionStatus,
   type ExecutionMode,
   type FileChangeSummary,
   type GrokBotAdapter,
@@ -39,11 +45,30 @@ import {
 } from "./capture.js";
 import {
   HubDatabase,
+  type ReviewItemRecord,
+  type ReviewItemStatus,
+  type RunOutputKind,
+  type RunOutputRecord,
   type ThreadMode,
   type ThreadRecord,
   type UsageStatus,
   type WorkspaceRecord
 } from "./db.js";
+import {
+  approveReviewItem,
+  buildInteractiveQuestionsHint,
+  buildTurnAugmentation,
+  distillThread,
+  extractHubLessons,
+  extractHubQuestions,
+  type InteractiveQuestion
+} from "./distill.js";
+import {
+  detectIosProject,
+  ensureRunOutputsDir,
+  indexRunOutputs,
+  resolveOutputFilePath
+} from "./outputs.js";
 import {
   assertPersonalGitIdentity,
   commitGitChanges,
@@ -55,9 +80,18 @@ import {
   GitError,
   isGitRepoWithHead,
   mergeThreadWorktreeToMain,
+  renameWorktreeBranch,
   syncGlobalBrain
 } from "./git.js";
 import { SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
+import {
+  buildBtwModelPrompt,
+  buildInstantBtwSummary,
+  extractRunActivitySnapshot,
+  resolveFastBtwModel,
+  type BtwPreset
+} from "./btw.js";
+import { buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { RunManager } from "./runs.js";
 import { PersonalToolsMonitor } from "./tools.js";
 import {
@@ -87,6 +121,7 @@ export interface AppServerDeps {
    * the Global Brain is edited in place. Ask requests are upgraded to Edit.
    */
   alwaysEdit?: boolean;
+  hubDir?: string;
   db?: HubDatabase;
   dbPath?: string;
   brainDir?: string;
@@ -95,6 +130,7 @@ export interface AppServerDeps {
   workspaceRepos?: string[];
   contextMaxChars?: number;
   webDistDir?: string;
+  webPublicDir?: string;
   getRemoteAddress?: (c: Context) => string | undefined;
   runs?: RunManager;
   /** SSE keep-alive interval for long silent agent turns (ms). */
@@ -124,8 +160,47 @@ const MIME_TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
   ".ico": "image/x-icon"
 };
+
+const MASCOT_STATES = [
+  "idle",
+  "thinking",
+  "typing",
+  "terminal",
+  "searching",
+  "waiting",
+  "celebrating",
+  "dizzy"
+] as const;
+
+type MascotState = (typeof MASCOT_STATES)[number];
+
+const DEFAULT_MASCOT_MANIFEST = {
+  version: 1,
+  name: "Obsidian Soot-Sprite",
+  frameWidth: 64,
+  frameHeight: 64,
+  frames: 6,
+  fps: 8,
+  pixelated: true,
+  states: {
+    idle: { label: "Idle", fps: 6, frames: 6 },
+    thinking: { label: "Thinking", fps: 8, frames: 6 },
+    typing: { label: "Editing", fps: 12, frames: 6 },
+    terminal: { label: "Terminal / Build", fps: 10, frames: 6 },
+    searching: { label: "Searching", fps: 8, frames: 6 },
+    waiting: { label: "Waiting", fps: 6, frames: 6 },
+    celebrating: { label: "Celebrating", fps: 12, frames: 6 },
+    dizzy: { label: "Hit a Snag", fps: 8, frames: 6 }
+  }
+};
+
+function isValidBtwPreset(value: unknown): value is BtwPreset {
+  return value === "doing" || value === "stuck" || value === "summary";
+}
 
 class HttpError extends Error {
   constructor(
@@ -244,6 +319,61 @@ function computeHonestStatusLabel(opts: {
   return "Ready";
 }
 
+function upsertActivity(list: AgentActivityItem[], ev: AgentEvent, maxItems = 200): void {
+  if (ev.type === "thinking" && ev.text) {
+    const last = list[list.length - 1];
+    if (last && last.kind === "thinking") {
+      if (last.title.length < 1600) {
+        last.title = `${last.title}${ev.text}`.slice(0, 1600);
+      }
+      return;
+    }
+    list.push({ kind: "thinking", title: ev.text.slice(0, 1600) });
+    if (list.length > maxItems) list.splice(0, list.length - maxItems);
+    return;
+  }
+
+  if (ev.type === "tool") {
+    const title = ev.text ?? "";
+    const status = ev.toolStatus;
+    if (status === "done" || status === "error") {
+      let matchIdx = -1;
+      if (ev.toolId) {
+        matchIdx = list.findIndex((a) => a.kind === "tool" && a.id === ev.toolId);
+      } else if (title && title !== "tool_result") {
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          if (list[i]!.kind === "tool" && list[i]!.title === title && list[i]!.status === "running") {
+            matchIdx = i;
+            break;
+          }
+        }
+      }
+      if (matchIdx >= 0) {
+        list[matchIdx] = {
+          ...list[matchIdx]!,
+          status,
+          ...(ev.toolDurationMs !== undefined ? { durationMs: ev.toolDurationMs } : {}),
+          ...(ev.toolOutput ? { outputPreview: ev.toolOutput } : {})
+        };
+        return;
+      }
+    }
+    if (!title || title === "tool_result") return;
+    list.push({
+      ...(ev.toolId ? { id: ev.toolId } : {}),
+      kind: "tool",
+      title,
+      ...(ev.toolDetail ? { detail: ev.toolDetail } : {}),
+      status: status ?? "running",
+      ...(ev.toolDurationMs !== undefined ? { durationMs: ev.toolDurationMs } : {}),
+      ...(ev.toolOutput ? { outputPreview: ev.toolOutput } : {})
+    });
+    if (list.length > maxItems) list.splice(0, list.length - maxItems);
+  }
+}
+
+const MUTATING_TOOL_RE = /edit|write|replace|patch|create|delete|command|bash|run_/i;
+
 async function readStaticFile(reqPath: string, webDistDir: string): Promise<Response | null> {
   const cleanRel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
   const root = path.resolve(webDistDir);
@@ -288,7 +418,14 @@ async function readStaticFile(reqPath: string, webDistDir: string): Promise<Resp
 void serveStatic;
 
 export function createAppServer(deps: AppServerDeps) {
+  const hubDir = path.resolve(
+    deps.hubDir ??
+      (deps.dbPath && deps.dbPath !== ":memory:"
+        ? path.dirname(path.resolve(deps.dbPath))
+        : process.cwd())
+  );
   const db = deps.db ?? new HubDatabase(deps.dbPath ?? ":memory:");
+  db.markOrphanedRunsInterrupted();
   const workspaces = new WorkspaceRegistry({
     db,
     brainDir: deps.brainDir ?? path.join(os.homedir(), "luka-brain"),
@@ -336,6 +473,7 @@ export function createAppServer(deps: AppServerDeps) {
     thread: ThreadRecord | null;
     requestedMode?: string;
     adapterIsStub: boolean;
+    prompt?: string;
   }): Promise<{
     executionMode: ExecutionMode;
     cwd?: string;
@@ -371,9 +509,15 @@ export function createAppServer(deps: AppServerDeps) {
     let activeThread = opts.thread;
     if (!activeThread && deps.alwaysEdit) {
       // Every edit needs its own worktree, which hangs off a thread: create one.
+      const cleanPrompt = opts.prompt?.trim().replace(/\s+/g, " ") ?? "";
+      const autoTitle = cleanPrompt
+        ? cleanPrompt.length > 48
+          ? `${cleanPrompt.slice(0, 45)}...`
+          : cleanPrompt
+        : "Quick task";
       activeThread = db.createThread({
         workspaceId: opts.workspace.id,
-        title: "Quick task",
+        title: autoTitle,
         activeAgent: opts.workspace.defaultAgent,
         mode: "edit"
       });
@@ -398,6 +542,7 @@ export function createAppServer(deps: AppServerDeps) {
       repoPath: opts.workspace.path,
       threadId: activeThread.id,
       threadTitle: activeThread.title,
+      prompt: opts.prompt,
       existingWorktreePath: activeThread.worktreePath,
       existingWorktreeBranch: activeThread.worktreeBranch
     });
@@ -450,6 +595,274 @@ export function createAppServer(deps: AppServerDeps) {
     }
     return { workspace, thread, targetDir };
   };
+
+  const buildTurnContext = async (opts: {
+    store: LayeredContextStore;
+    workspace: WorkspaceRecord;
+    includeContext?: boolean;
+    adapterIsStub: boolean;
+    runId: string;
+    resumedSession?: boolean;
+    compactedSummary?: string | null;
+  }): Promise<{ context?: string; usedChars: number }> => {
+    const bundleResult =
+      opts.includeContext === false || opts.resumedSession
+        ? undefined
+        : await opts.store.buildContextBundleWithMeta();
+    const baseParts: string[] = [];
+    if (!opts.resumedSession && opts.compactedSummary?.trim()) {
+      baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.compactedSummary.trim()}`);
+    }
+    if (bundleResult?.bundle) {
+      baseParts.push(bundleResult.bundle);
+    }
+    const baseContext = baseParts.join("\n\n");
+    if (opts.adapterIsStub) {
+      if (opts.includeContext === false) {
+        return { context: baseContext || undefined, usedChars: bundleResult?.usedChars ?? 0 };
+      }
+      const qHint = buildInteractiveQuestionsHint();
+      return {
+        context: baseContext ? `${baseContext}\n\n${qHint}` : qHint,
+        usedChars: bundleResult?.usedChars ?? 0
+      };
+    }
+    const outputDir = await ensureRunOutputsDir(hubDir, opts.runId);
+    const isIosProject =
+      opts.workspace.kind === "repo" ? await detectIosProject(opts.workspace.path) : false;
+    const augmentation = buildTurnAugmentation({ outputDir, isIosProject });
+    const combined = baseContext ? `${baseContext}\n\n${augmentation}` : augmentation;
+    return { context: combined, usedChars: bundleResult?.usedChars ?? 0 };
+  };
+
+  /**
+   * ADR 0013: an agy turn that resumes a conversation may land on another Google account.
+   * If agy refuses the resume, the adapter reruns the turn fresh with this context: the
+   * thread's handoff brief plus the normal context bundle.
+   */
+  const buildResumeFallbackContext = async (opts: {
+    adapter: AgentAdapter;
+    savedConversationId: string | undefined;
+    thread: ThreadRecord | null | undefined;
+    store: LayeredContextStore;
+    workspace: WorkspaceRecord;
+    includeContext?: boolean;
+    runId: string;
+  }): Promise<string | undefined> => {
+    if (opts.adapter.stub || opts.adapter.id !== "antigravity" || !opts.savedConversationId || !opts.thread) {
+      return undefined;
+    }
+    const brief = buildResumeHandoffBrief(opts.thread, db.listMessages(opts.thread.id));
+    const fresh = await buildTurnContext({
+      store: opts.store,
+      workspace: opts.workspace,
+      includeContext: opts.includeContext,
+      adapterIsStub: false,
+      runId: opts.runId,
+      resumedSession: false,
+      compactedSummary: brief
+    });
+    return fresh.context ?? "";
+  };
+
+  const finalizeCompletedTurn = async (opts: {
+    workspace: WorkspaceRecord;
+    store: LayeredContextStore;
+    thread?: ThreadRecord | null;
+    agentId: string;
+    adapterIsStub: boolean;
+    personaMeta?: GrokPersonaMeta;
+    promptText: string;
+    rawText: string;
+    errorMsg?: string;
+    runId: string;
+    pending?: boolean;
+    resultPath?: string;
+    grokRequestId?: string;
+    packedPrompt?: string;
+    changedFiles?: FileChangeSummary[];
+    worktreePath?: string;
+    worktreeBranch?: string;
+    usageSignal: UsageSignal;
+    contextChars: number;
+    durationMs: number;
+    sessionConversationId?: string;
+    usedSavedSessionId?: string;
+    contextUsage?: ContextWindowUsage;
+    activity?: AgentActivityItem[];
+    model?: string;
+    effort?: string;
+  }): Promise<{
+    cleanedText: string;
+    proposedLessons: ReviewItemRecord[];
+    questions: InteractiveQuestion[];
+    outputs: RunOutputRecord[];
+  }> => {
+    const threadId = opts.thread?.id ?? null;
+    const messageId = threadId ? randomUUID() : null;
+    const extractedLessons =
+      !opts.errorMsg && opts.rawText && !opts.adapterIsStub
+        ? extractHubLessons(opts.rawText)
+        : { cleanedText: opts.rawText, lessons: [] };
+    const extractedQuestions =
+      !opts.errorMsg && !opts.pending && extractedLessons.cleanedText
+        ? extractHubQuestions(extractedLessons.cleanedText)
+        : { cleanedText: extractedLessons.cleanedText, questions: [] };
+    const cleanedText = extractedQuestions.cleanedText;
+    const questions = extractedQuestions.questions;
+
+    const proposedLessons: ReviewItemRecord[] = [];
+    for (const lesson of extractedLessons.lessons) {
+      proposedLessons.push(
+        db.addReviewItem({
+          workspaceId: opts.workspace.id,
+          threadId,
+          kind: "lesson",
+          origin: "after_turn",
+          title: lesson.title,
+          payload: {
+            title: lesson.title,
+            lesson: lesson.lesson,
+            context: lesson.context ?? null
+          },
+          proposedBy: opts.agentId,
+          sourceMessageId: messageId
+        })
+      );
+    }
+
+    const outputs = opts.adapterIsStub
+      ? []
+      : await indexRunOutputs({
+          hubDir,
+          db,
+          runId: opts.runId,
+          workspaceId: opts.workspace.id,
+          threadId,
+          messageId,
+          agent: opts.agentId
+        });
+
+    if (threadId && (cleanedText || opts.errorMsg)) {
+      db.addMessage({
+        id: messageId ?? undefined,
+        threadId,
+        role: "assistant",
+        agent: opts.agentId,
+        content: opts.errorMsg ? `Error: ${opts.errorMsg}` : cleanedText,
+        metadata: opts.errorMsg
+          ? { error: opts.errorMsg, usage: opts.usageSignal }
+          : {
+              ...(opts.pending
+                ? {
+                    pending: true,
+                    resultPath: opts.resultPath,
+                    grokRequestId: opts.grokRequestId,
+                    packedPrompt: opts.packedPrompt
+                  }
+                : {}),
+              ...(opts.personaMeta
+                ? {
+                    personaId: opts.personaMeta.id,
+                    personaHandle: opts.personaMeta.handle,
+                    personaRole: opts.personaMeta.role
+                  }
+                : {}),
+              ...(opts.changedFiles ? { changedFiles: opts.changedFiles } : {}),
+              ...(opts.worktreePath
+                ? {
+                    worktreePath: opts.worktreePath,
+                    worktreeBranch: opts.worktreeBranch
+                  }
+                : {}),
+              ...(outputs.length > 0 ? { outputs } : {}),
+              ...(questions.length > 0 ? { questions } : {}),
+              ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
+              ...(opts.contextUsage ? { contextUsage: opts.contextUsage } : {}),
+              ...(opts.model ? { model: opts.model } : {}),
+              ...(opts.effort ? { effort: opts.effort } : {}),
+              ...(proposedLessons.length > 0
+                ? { proposedLessonsCount: proposedLessons.length }
+                : {}),
+              usage: opts.usageSignal
+            }
+      });
+    }
+
+    if (opts.thread && !opts.adapterIsStub) {
+      if (
+        opts.errorMsg &&
+        opts.usedSavedSessionId &&
+        /no conversation found|conversation\b.*\bnot found|session.*not found|invalid session|unknown conversation/i.test(
+          opts.errorMsg
+        )
+      ) {
+        const nextSessions = { ...opts.thread.agentSessions };
+        delete nextSessions[opts.agentId];
+        db.updateThread(opts.thread.id, { agentSessions: nextSessions, contextUsage: null });
+      } else if (!opts.errorMsg && (opts.sessionConversationId || opts.contextUsage || opts.thread.compactedSummary)) {
+        const nextSessions = opts.sessionConversationId
+          ? { ...opts.thread.agentSessions, [opts.agentId]: opts.sessionConversationId }
+          : opts.thread.agentSessions;
+        const nextContextUsage = opts.contextUsage
+          ? {
+              usedTokens: opts.contextUsage.usedTokens,
+              contextWindow: opts.contextUsage.contextWindow ?? null,
+              outputTokens: opts.contextUsage.outputTokens ?? null,
+              cacheReadTokens: opts.contextUsage.cacheReadTokens ?? null,
+              cacheCreationTokens: opts.contextUsage.cacheCreationTokens ?? null,
+              model: opts.contextUsage.model ?? opts.model ?? null,
+              agent: opts.agentId,
+              updatedAt: new Date().toISOString()
+            }
+          : opts.thread.contextUsage;
+        db.updateThread(opts.thread.id, {
+          agentSessions: nextSessions,
+          contextUsage: nextContextUsage,
+          ...(opts.thread.compactedSummary ? { compactedSummary: null } : {})
+        });
+      }
+    }
+
+    db.recordUsage({
+      threadId,
+      workspaceId: opts.workspace.id,
+      agent: opts.agentId,
+      status: classifyUsageStatus({
+        pending: opts.pending,
+        error: opts.errorMsg,
+        usage: opts.usageSignal
+      }),
+      signalCode: opts.usageSignal.code,
+      cooldownUntil: opts.usageSignal.cooldownUntil ?? null,
+      hint: opts.usageSignal.hint ?? null,
+      suggestedHandoffTo: opts.usageSignal.suggestedHandoffTo ?? null,
+      inputTokens: opts.usageSignal.inputTokens ?? null,
+      outputTokens: opts.usageSignal.outputTokens ?? null,
+      contextChars: opts.contextChars,
+      outputChars: cleanedText.length,
+      durationMs: opts.durationMs,
+      detail: opts.errorMsg ?? null
+    });
+
+    if (!opts.errorMsg && cleanedText) {
+      await storeRecordTurnSafe(opts.store, {
+        timestamp: new Date().toISOString(),
+        agent: opts.personaMeta ? opts.personaMeta.id : opts.agentId,
+        prompt: opts.promptText,
+        output: cleanedText
+      });
+    }
+
+    return { cleanedText, proposedLessons, questions, outputs };
+  };
+
+  async function storeRecordTurnSafe(
+    store: LayeredContextStore,
+    turn: { timestamp: string; agent: string; prompt: string; output: string }
+  ) {
+    await store.recordTurn(turn);
+  }
 
   const globalContextStore =
     deps.contextStore ??
@@ -649,7 +1062,8 @@ export function createAppServer(deps: AppServerDeps) {
       workspace,
       thread,
       requestedMode: body.mode,
-      adapterIsStub: adapter.stub
+      adapterIsStub: adapter.stub,
+      prompt: body.prompt
     });
 
     if (target.activeThread) {
@@ -660,14 +1074,36 @@ export function createAppServer(deps: AppServerDeps) {
       });
     }
 
-    const bundleResult =
-      body.includeContext === false ? undefined : await store.buildContextBundleWithMeta();
-    const context = bundleResult?.bundle;
+    const chatRunId = randomUUID();
+    const savedConversationId = !adapter.stub
+      ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
+      : body.conversationId;
+    const savedSelection =
+      deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
+    const { context, usedChars: contextChars } = await buildTurnContext({
+      store,
+      workspace,
+      includeContext: body.includeContext,
+      adapterIsStub: adapter.stub,
+      runId: chatRunId,
+      resumedSession: Boolean(!adapter.stub && savedConversationId),
+      compactedSummary: target.activeThread?.compactedSummary
+    });
+    const resumeFallbackContext = await buildResumeFallbackContext({
+      adapter,
+      savedConversationId,
+      thread: target.activeThread,
+      store,
+      workspace,
+      includeContext: body.includeContext,
+      runId: chatRunId
+    });
     const startedAt = Date.now();
     const rawResponse = await adapter.send({
       prompt: body.prompt,
       context,
-      conversationId: body.conversationId,
+      conversationId: savedConversationId,
+      ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
       cwd: target.cwd,
       executionMode: target.executionMode,
       persona: personaMeta,
@@ -699,18 +1135,9 @@ export function createAppServer(deps: AppServerDeps) {
         error: rawResponse.error
       });
 
-    const response = {
-      ...rawResponse,
-      usage: usageSignal,
-      changedFiles: changedFiles ?? rawResponse.changedFiles,
-      worktreePath: target.worktreePath ?? rawResponse.worktreePath,
-      worktreeBranch: target.worktreeBranch ?? rawResponse.worktreeBranch,
-      persona: personaMeta ?? rawResponse.persona
-    };
-
-    if (adapter.id === "grok" && response.pending && response.conversationId && response.resultPath) {
+    if (adapter.id === "grok" && rawResponse.pending && rawResponse.conversationId && rawResponse.resultPath) {
       db.createGrokRequest({
-        id: response.conversationId,
+        id: rawResponse.conversationId,
         workspaceId: workspace.id,
         threadId: target.activeThread?.id ?? null,
         personaId: personaMeta?.id ?? "grok-pm",
@@ -718,84 +1145,71 @@ export function createAppServer(deps: AppServerDeps) {
         personaRole: personaMeta?.role ?? "Product Manager",
         prompt: body.prompt,
         packedPrompt:
-          response.packedPrompt ??
+          rawResponse.packedPrompt ??
           formatGrokPackedPrompt({
             prompt: body.prompt,
             context,
             persona: personaMeta,
             workspaceName: workspace.name,
-            conversationId: response.conversationId
+            conversationId: rawResponse.conversationId
           }),
-        resultPath: response.resultPath,
-        webhookTriggered: response.webhookTriggered
+        resultPath: rawResponse.resultPath,
+        webhookTriggered: rawResponse.webhookTriggered
       });
     }
 
-    if (target.activeThread) {
-      db.addMessage({
-        threadId: target.activeThread.id,
-        role: "assistant",
-        agent: adapter.id,
-        content: response.error ? `Error: ${response.error}` : response.text,
-        metadata: response.error
-          ? { error: response.error, usage: usageSignal }
-          : {
-              ...(response.pending
-                ? {
-                    pending: true,
-                    resultPath: response.resultPath,
-                    grokRequestId: response.conversationId,
-                    packedPrompt: response.packedPrompt
-                  }
-                : {}),
-              ...(personaMeta
-                ? {
-                    personaId: personaMeta.id,
-                    personaHandle: personaMeta.handle,
-                    personaRole: personaMeta.role
-                  }
-                : {}),
-              ...(changedFiles ? { changedFiles } : {}),
-              ...(target.worktreePath
-                ? {
-                    worktreePath: target.worktreePath,
-                    worktreeBranch: target.worktreeBranch
-                  }
-                : {}),
-              usage: usageSignal
-            }
-      });
-    }
+    const chatModel = rawResponse.contextUsage?.model ?? savedSelection?.model;
+    const chatContextUsage = rawResponse.contextUsage
+      ? {
+          ...rawResponse.contextUsage,
+          contextWindow:
+            rawResponse.contextUsage.contextWindow ?? inferContextWindow(adapter.id, chatModel),
+          ...(chatModel ? { model: chatModel } : {})
+        }
+      : undefined;
 
-    db.recordUsage({
-      threadId: target.activeThread?.id ?? null,
-      workspaceId: workspace.id,
-      agent: adapter.id,
-      status: classifyUsageStatus({
-        pending: response.pending,
-        error: response.error,
-        usage: usageSignal
-      }),
-      signalCode: usageSignal.code,
-      cooldownUntil: usageSignal.cooldownUntil ?? null,
-      hint: usageSignal.hint ?? null,
-      suggestedHandoffTo: usageSignal.suggestedHandoffTo ?? null,
-      inputTokens: usageSignal.inputTokens ?? null,
-      outputTokens: usageSignal.outputTokens ?? null,
-      contextChars: bundleResult?.usedChars ?? 0,
-      outputChars: response.text?.length ?? 0,
+    const finalized = await finalizeCompletedTurn({
+      workspace,
+      store,
+      thread: target.activeThread,
+      agentId: adapter.id,
+      adapterIsStub: adapter.stub,
+      personaMeta,
+      promptText: body.prompt,
+      rawText: rawResponse.text,
+      errorMsg: rawResponse.error,
+      runId: chatRunId,
+      pending: rawResponse.pending,
+      resultPath: rawResponse.resultPath,
+      grokRequestId: rawResponse.conversationId,
+      packedPrompt: rawResponse.packedPrompt,
+      changedFiles,
+      worktreePath: target.worktreePath,
+      worktreeBranch: target.worktreeBranch,
+      usageSignal,
+      contextChars,
       durationMs,
-      detail: response.error ?? null
+      sessionConversationId: !adapter.stub ? rawResponse.conversationId : undefined,
+      usedSavedSessionId: savedConversationId,
+      contextUsage: chatContextUsage,
+      model: chatModel,
+      effort: savedSelection?.effort
     });
 
-    if (!response.error && response.text) {
-      await store.recordTurn({
-        timestamp: new Date().toISOString(),
-        agent: personaMeta ? personaMeta.id : adapter.id,
-        prompt: body.prompt,
-        output: response.text
-      });
-    }
+    const response = {
+      ...rawResponse,
+      text: finalized.cleanedText,
+      usage: usageSignal,
+      changedFiles: changedFiles ?? rawResponse.changedFiles,
+      worktreePath: target.worktreePath ?? rawResponse.worktreePath,
+      worktreeBranch: target.worktreeBranch ?? rawResponse.worktreeBranch,
+      persona: personaMeta ?? rawResponse.persona,
+      ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+      ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
+      ...(finalized.proposedLessons.length > 0
+        ? { proposedLessons: finalized.proposedLessons }
+        : {})
+    };
     return c.json({ route, response }, response.error ? 502 : 200);
   });
 
@@ -859,7 +1273,8 @@ export function createAppServer(deps: AppServerDeps) {
       workspace,
       thread,
       requestedMode: body.mode,
-      adapterIsStub: adapter.stub
+      adapterIsStub: adapter.stub,
+      prompt: body.prompt
     });
 
     const promptText = body.prompt;
@@ -871,9 +1286,30 @@ export function createAppServer(deps: AppServerDeps) {
       });
     }
 
-    const bundleResult =
-      body.includeContext === false ? undefined : await store.buildContextBundleWithMeta();
-    const context = bundleResult?.bundle;
+    const streamRunId = randomUUID();
+    const savedConversationId = !adapter.stub
+      ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
+      : body.conversationId;
+    const savedSelection =
+      deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
+    const { context, usedChars: contextChars } = await buildTurnContext({
+      store,
+      workspace,
+      includeContext: body.includeContext,
+      adapterIsStub: adapter.stub,
+      runId: streamRunId,
+      resumedSession: Boolean(!adapter.stub && savedConversationId),
+      compactedSummary: target.activeThread?.compactedSummary
+    });
+    const resumeFallbackContext = await buildResumeFallbackContext({
+      adapter,
+      savedConversationId,
+      thread: target.activeThread,
+      store,
+      workspace,
+      includeContext: body.includeContext,
+      runId: streamRunId
+    });
 
     const run = runs.start(
       {
@@ -886,12 +1322,20 @@ export function createAppServer(deps: AppServerDeps) {
           emitRaw(frame.event, frame.data);
         };
 
+        let resolvedModel = savedSelection?.model;
+        const resolvedEffort = savedSelection?.effort;
+
         await emit({
           event: "route",
-          data: JSON.stringify(route)
+          data: JSON.stringify({
+            ...route,
+            ...(resolvedModel ? { model: resolvedModel } : {}),
+            ...(resolvedEffort ? { effort: resolvedEffort } : {})
+          })
         });
 
         const startedAt = Date.now();
+        const startedIso = new Date(startedAt).toISOString();
         let fullText = "";
         let progressText = "";
         let doneText: string | undefined;
@@ -900,14 +1344,35 @@ export function createAppServer(deps: AppServerDeps) {
         let errorMsg: string | undefined;
         let resultPath: string | undefined;
         let grokRequestId: string | undefined;
+        let sessionConversationId: string | undefined;
         let packedPrompt: string | undefined;
         let streamUsage: UsageSignal | undefined;
+        let latestContextUsage: ContextWindowUsage | undefined;
+        const activity: AgentActivityItem[] = [];
+        let deferredDoneEvent: Record<string, unknown> | null = null;
+        let lastCheckpointAt = 0;
+        let lastGitDirtyAt = 0;
+
+        const checkpointThreadId = target.activeThread?.id;
+        if (checkpointThreadId && !adapter.stub) {
+          db.upsertRunCheckpoint({
+            id: streamRunId,
+            threadId: checkpointThreadId,
+            workspaceId: workspace.id,
+            agent: adapter.id,
+            model: resolvedModel ?? null,
+            prompt: promptText,
+            startedAt: startedIso
+          });
+          lastCheckpointAt = Date.now();
+        }
 
         try {
           for await (const ev of adapter.stream({
             prompt: promptText,
             context,
-            conversationId: body.conversationId,
+            conversationId: savedConversationId,
+            ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
             cwd: target.cwd,
             executionMode: target.executionMode,
             persona: personaMeta,
@@ -916,9 +1381,38 @@ export function createAppServer(deps: AppServerDeps) {
             gitIdentity: target.gitIdentity,
             signal
           })) {
-            if (ev.conversationId) grokRequestId = ev.conversationId;
+            if (ev.conversationId) {
+              grokRequestId = ev.conversationId;
+              if (!adapter.stub) sessionConversationId = ev.conversationId;
+            }
+            if (ev.model) {
+              resolvedModel = ev.model;
+            }
             if (ev.packedPrompt) packedPrompt = ev.packedPrompt;
             if (ev.usage) streamUsage = ev.usage;
+            if (ev.contextUsage) {
+              const effectiveModel = ev.contextUsage.model ?? resolvedModel;
+              if (effectiveModel) resolvedModel = effectiveModel;
+              latestContextUsage = {
+                ...latestContextUsage,
+                ...ev.contextUsage,
+                contextWindow:
+                  ev.contextUsage.contextWindow ??
+                  latestContextUsage?.contextWindow ??
+                  inferContextWindow(adapter.id, effectiveModel),
+                ...(effectiveModel ? { model: effectiveModel } : {})
+              };
+              emit({
+                event: "context",
+                data: JSON.stringify({
+                  agent: adapter.id,
+                  contextUsage: latestContextUsage
+                })
+              });
+            }
+            if (ev.type === "thinking" || ev.type === "tool") {
+              upsertActivity(activity, ev, 200);
+            }
             if (ev.type === "delta" || ev.type === "message") {
               progressText = appendProgressText(progressText, ev);
             }
@@ -933,38 +1427,46 @@ export function createAppServer(deps: AppServerDeps) {
               errorMsg = ev.error;
             }
 
-            if (ev.type === "done") {
-              let changedFiles: FileChangeSummary[] | undefined;
-              if (
-                target.executionMode === "edit" &&
-                target.cwd &&
-                !adapter.stub &&
-                (await isGitRepoWithHead(target.cwd))
-              ) {
-                const gitStat = await getGitStatus(target.cwd, {
-                  worktreePath: target.worktreePath,
-                  worktreeBranch: target.worktreeBranch
-                });
-                changedFiles = gitStat.files;
-              }
-              const enrichedDone = {
-                ...ev,
-                changedFiles: changedFiles ?? ev.changedFiles,
-                worktreePath: target.worktreePath ?? ev.worktreePath,
-                worktreeBranch: target.worktreeBranch ?? ev.worktreeBranch,
-                persona: personaMeta ?? ev.persona,
-                usage:
-                  streamUsage ??
-                  classifyUsageSignal({
-                    agentId: adapter.id,
-                    pending,
-                    error: errorMsg
-                  })
-              };
-              emit({
-                event: ev.type,
-                data: JSON.stringify(enrichedDone)
+            if (
+              checkpointThreadId &&
+              !adapter.stub &&
+              (Date.now() - lastCheckpointAt >= 2500 ||
+                (ev.type === "tool" && (ev.toolStatus === "done" || ev.toolStatus === "error")))
+            ) {
+              db.upsertRunCheckpoint({
+                id: streamRunId,
+                threadId: checkpointThreadId,
+                workspaceId: workspace.id,
+                agent: adapter.id,
+                model: resolvedModel ?? null,
+                prompt: promptText,
+                partialText: fullText,
+                activity,
+                startedAt: startedIso
               });
+              lastCheckpointAt = Date.now();
+            }
+
+            if (
+              target.executionMode === "edit" &&
+              workspace.kind === "repo" &&
+              ev.type === "tool" &&
+              (ev.toolStatus === "done" || ev.toolStatus === "error") &&
+              MUTATING_TOOL_RE.test(ev.text ?? "") &&
+              Date.now() - lastGitDirtyAt >= 3000
+            ) {
+              lastGitDirtyAt = Date.now();
+              emit({
+                event: "git_dirty",
+                data: JSON.stringify({
+                  workspaceId: workspace.id,
+                  threadId: checkpointThreadId ?? null
+                })
+              });
+            }
+
+            if (ev.type === "done") {
+              deferredDoneEvent = { ...ev };
               continue;
             }
 
@@ -1032,66 +1534,80 @@ export function createAppServer(deps: AppServerDeps) {
           });
         }
 
-        if (target.activeThread && (fullText || errorMsg)) {
-          db.addMessage({
-            threadId: target.activeThread.id,
-            role: "assistant",
-            agent: adapter.id,
-            content: errorMsg ? `Error: ${errorMsg}` : fullText,
-            metadata: errorMsg
-              ? { error: errorMsg, usage: finalUsage }
-              : {
-                  ...(pending
-                    ? { pending: true, resultPath, grokRequestId, packedPrompt }
-                    : {}),
-                  ...(personaMeta
-                    ? {
-                        personaId: personaMeta.id,
-                        personaHandle: personaMeta.handle,
-                        personaRole: personaMeta.role
-                      }
-                    : {}),
-                  ...(postTurnChangedFiles ? { changedFiles: postTurnChangedFiles } : {}),
-                  ...(target.worktreePath
-                    ? {
-                        worktreePath: target.worktreePath,
-                        worktreeBranch: target.worktreeBranch
-                      }
-                    : {}),
-                  usage: finalUsage
-                }
+        const finalized = await finalizeCompletedTurn({
+          workspace,
+          store,
+          thread: target.activeThread,
+          agentId: adapter.id,
+          adapterIsStub: adapter.stub,
+          personaMeta,
+          promptText,
+          rawText: fullText,
+          errorMsg,
+          runId: streamRunId,
+          pending,
+          resultPath,
+          grokRequestId,
+          packedPrompt,
+          changedFiles: postTurnChangedFiles,
+          worktreePath: target.worktreePath,
+          worktreeBranch: target.worktreeBranch,
+          usageSignal: finalUsage,
+          contextChars,
+          durationMs,
+          sessionConversationId,
+          usedSavedSessionId: savedConversationId,
+          contextUsage: latestContextUsage,
+          activity,
+          model: resolvedModel,
+          effort: resolvedEffort
+        });
+
+        if (checkpointThreadId && !adapter.stub) {
+          const cpStatus = signal.aborted
+            ? "cancelled"
+            : errorMsg
+              ? "error"
+              : "completed";
+          db.finishRunCheckpoint(streamRunId, cpStatus, {
+            partialText: finalized.cleanedText || fullText,
+            activity,
+            model: resolvedModel ?? null
           });
         }
 
-        db.recordUsage({
-          threadId: target.activeThread?.id ?? null,
-          workspaceId: workspace.id,
-          agent: adapter.id,
-          status: classifyUsageStatus({ pending, error: errorMsg, usage: finalUsage }),
-          signalCode: finalUsage.code,
-          cooldownUntil: finalUsage.cooldownUntil ?? null,
-          hint: finalUsage.hint ?? null,
-          suggestedHandoffTo: finalUsage.suggestedHandoffTo ?? null,
-          inputTokens: finalUsage.inputTokens ?? null,
-          outputTokens: finalUsage.outputTokens ?? null,
-          contextChars: bundleResult?.usedChars ?? 0,
-          outputChars: fullText.length,
-          durationMs,
-          detail: errorMsg ?? null
-        });
-
-        if (fullText) {
-          await store.recordTurn({
-            timestamp: new Date().toISOString(),
-            agent: personaMeta ? personaMeta.id : adapter.id,
-            prompt: promptText,
-            output: fullText
+        if (deferredDoneEvent) {
+          const enrichedDone = {
+            ...deferredDoneEvent,
+            ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
+            changedFiles: postTurnChangedFiles ?? deferredDoneEvent.changedFiles,
+            worktreePath: target.worktreePath ?? deferredDoneEvent.worktreePath,
+            worktreeBranch: target.worktreeBranch ?? deferredDoneEvent.worktreeBranch,
+            persona: personaMeta ?? deferredDoneEvent.persona,
+            ...(latestContextUsage ? { contextUsage: latestContextUsage } : {}),
+            ...(resolvedModel ? { model: resolvedModel } : {}),
+            ...(resolvedEffort ? { effort: resolvedEffort } : {}),
+            ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
+            ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+            ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
+            ...(finalized.proposedLessons.length > 0
+              ? { proposedLessons: finalized.proposedLessons }
+              : {}),
+            usage: finalUsage
+          };
+          emit({
+            event: "done",
+            data: JSON.stringify(enrichedDone)
           });
         }
       }
     );
 
     return pipeRunToSSE(c, run.id, 0);
+  });
+
+  app.get("/api/runs/active", (c) => {
+    return c.json({ runs: runs.listActive() });
   });
 
   app.get("/api/runs/:id/stream", (c) => {
@@ -1118,6 +1634,145 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.get("/api/threads/:id/run", (c) => {
     return c.json({ run: runs.activeForThread(c.req.param("id")) ?? null });
+  });
+
+  app.post("/api/btw", async (c) => {
+    const body = await readJsonBody<{
+      threadId?: string;
+      runId?: string;
+      workspaceId?: string;
+      agent?: string;
+      preset?: string;
+      question?: string;
+      activity?: AgentActivityItem[];
+      partialText?: string;
+      startedAt?: string;
+      forceModel?: boolean;
+    }>(c);
+
+    const preset = isValidBtwPreset(body.preset) ? body.preset : undefined;
+    const question = typeof body.question === "string" ? body.question.trim() : "";
+    if (!preset && !question) {
+      throw new HttpError(400, "Either preset ('doing' | 'stuck' | 'summary') or question is required");
+    }
+
+    const thread = body.threadId ? db.getThread(body.threadId) : null;
+    if (body.threadId && !thread) {
+      throw new HttpError(404, `Unknown thread: ${body.threadId}`);
+    }
+
+    const activeRun =
+      (body.runId ? runs.get(body.runId) : undefined) ??
+      (thread ? runs.activeForThread(thread.id) : undefined);
+    const events = activeRun ? runs.getEvents(activeRun.id) : [];
+
+    const snapshot = extractRunActivitySnapshot({
+      run: activeRun,
+      events,
+      fallbackActivity: body.activity,
+      fallbackPartialText: body.partialText,
+      fallbackStartedAt: body.startedAt,
+      fallbackAgent: body.agent ?? thread?.activeAgent ?? null
+    });
+
+    const recentMessages = thread ? db.listMessages(thread.id).slice(-6) : [];
+
+    if (preset && !body.forceModel) {
+      const instant = buildInstantBtwSummary(preset, snapshot, recentMessages);
+      return c.json({
+        mode: "instant" as const,
+        preset,
+        status: instant.verdict,
+        answer: instant.answer,
+        agent: snapshot.agent,
+        snapshot
+      });
+    }
+
+    const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
+    const candidateIds = [
+      body.agent,
+      snapshot.agent ?? undefined,
+      thread?.activeAgent,
+      "claude",
+      "antigravity"
+    ].filter((id): id is string => Boolean(id));
+
+    let chosenAdapter: AgentAdapter | undefined;
+    for (const id of candidateIds) {
+      const candidate = adapterMap.get(id);
+      if (candidate && !candidate.stub && (await candidate.available())) {
+        chosenAdapter = candidate;
+        break;
+      }
+    }
+    if (!chosenAdapter) {
+      for (const candidate of adapterMap.values()) {
+        if (!candidate.stub && (await candidate.available())) {
+          chosenAdapter = candidate;
+          break;
+        }
+      }
+    }
+
+    const effectiveQuestion =
+      question ||
+      (preset === "doing"
+        ? "What is the agent doing right now?"
+        : preset === "stuck"
+          ? "Does the current run look stuck or healthy?"
+          : "Summarize what has happened so far.");
+
+    if (!chosenAdapter) {
+      const fallback = buildInstantBtwSummary(preset ?? "doing", snapshot, recentMessages);
+      return c.json({
+        mode: "instant" as const,
+        ...(preset ? { preset } : {}),
+        status: fallback.verdict,
+        answer: `${fallback.answer} (No live model adapter is currently available for a deeper /btw check.)`,
+        agent: snapshot.agent,
+        snapshot
+      });
+    }
+
+    const startedAt = Date.now();
+    const fastOverrides = resolveFastBtwModel(chosenAdapter.id);
+    const prompt = buildBtwModelPrompt({
+      question: effectiveQuestion,
+      snapshot,
+      recentMessages,
+      workspaceName: workspace.name
+    });
+
+    const response = await chosenAdapter.send({
+      prompt,
+      cwd: workspace.path,
+      executionMode: "ask",
+      workspaceName: workspace.name,
+      ...fastOverrides
+    });
+
+    if (response.error && !response.text.trim()) {
+      const fallback = buildInstantBtwSummary(preset ?? "doing", snapshot, recentMessages);
+      return c.json({
+        mode: "instant" as const,
+        ...(preset ? { preset } : {}),
+        status: fallback.verdict,
+        answer: `${fallback.answer} (/btw model call hit an error: ${response.error})`,
+        agent: chosenAdapter.id,
+        snapshot
+      });
+    }
+
+    return c.json({
+      mode: "model" as const,
+      ...(preset ? { preset } : {}),
+      status: snapshot.hasError ? ("error" as const) : ("active" as const),
+      answer: response.text.trim(),
+      agent: chosenAdapter.id,
+      durationMs: Date.now() - startedAt,
+      snapshot
+    });
   });
 
   app.post("/api/handoff", async (c) => {
@@ -1154,7 +1809,8 @@ export function createAppServer(deps: AppServerDeps) {
       workspace,
       thread,
       requestedMode: body.mode,
-      adapterIsStub: adapter.stub
+      adapterIsStub: adapter.stub,
+      prompt: body.instruction
     });
 
     const scopedOrchestrator = new Orchestrator({
@@ -1254,12 +1910,16 @@ export function createAppServer(deps: AppServerDeps) {
     const personaMeta = resolvePersonaMeta(body.persona || "grok-pm", personas)!;
     const bundleResult =
       body.includeContext === false ? undefined : await store.buildContextBundleWithMeta();
+    const packedContext =
+      body.includeContext === false
+        ? undefined
+        : [bundleResult?.bundle, buildInteractiveQuestionsHint()].filter(Boolean).join("\n\n");
 
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
     if (body.createRequest && grok) {
       const response = await grok.send({
         prompt: body.prompt,
-        context: bundleResult?.bundle,
+        context: packedContext,
         persona: personaMeta,
         workspaceName: workspace.name,
         threadId: thread?.id
@@ -1289,7 +1949,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     const packedPrompt = formatGrokPackedPrompt({
       prompt: body.prompt,
-      context: bundleResult?.bundle,
+      context: packedContext,
       persona: personaMeta,
       workspaceName: workspace.name
     });
@@ -1328,8 +1988,11 @@ export function createAppServer(deps: AppServerDeps) {
       personas
     );
 
-    const response = await grok.submitReply(body.id, body.reply, personaMeta);
-    const updatedReq = existingReq ? db.markGrokRequestReplied(body.id, body.reply) : null;
+    const parsedGrok = extractHubQuestions(body.reply);
+    const grokCleanedReply = parsedGrok.cleanedText;
+
+    const response = await grok.submitReply(body.id, grokCleanedReply, personaMeta);
+    const updatedReq = existingReq ? db.markGrokRequestReplied(body.id, grokCleanedReply) : null;
 
     let injectedMessage = null;
     if (targetThreadId) {
@@ -1339,14 +2002,15 @@ export function createAppServer(deps: AppServerDeps) {
           threadId: targetThread.id,
           role: "assistant",
           agent: "grok",
-          content: body.reply,
+          content: grokCleanedReply,
           metadata: {
             bridge: "grok",
             grokRequestId: body.id,
             resultPath: response.resultPath,
             personaId: personaMeta?.id ?? existingReq?.personaId ?? "grok-pm",
             personaHandle: personaMeta?.handle ?? existingReq?.personaHandle ?? "@grok-pm",
-            personaRole: personaMeta?.role ?? existingReq?.personaRole ?? "Product Manager"
+            personaRole: personaMeta?.role ?? existingReq?.personaRole ?? "Product Manager",
+            ...(parsedGrok.questions.length > 0 ? { questions: parsedGrok.questions } : {})
           }
         });
       }
@@ -1358,7 +2022,7 @@ export function createAppServer(deps: AppServerDeps) {
       agent: "grok",
       status: "ok",
       signalCode: "ok",
-      outputChars: body.reply.length,
+      outputChars: grokCleanedReply.length,
       detail: `reply:${personaMeta?.handle ?? "grok"}`
     });
 
@@ -1366,7 +2030,7 @@ export function createAppServer(deps: AppServerDeps) {
       timestamp: new Date().toISOString(),
       agent: personaMeta?.id ?? existingReq?.personaId ?? "grok",
       prompt: existingReq?.prompt ?? `(reply for ${body.id})`,
-      output: body.reply
+      output: grokCleanedReply
     });
 
     return c.json({
@@ -1374,6 +2038,23 @@ export function createAppServer(deps: AppServerDeps) {
       request: updatedReq,
       message: injectedMessage
     });
+  });
+
+  app.post("/api/messages/:id/answers", async (c) => {
+    const id = c.req.param("id");
+    const existing = db.getMessage(id);
+    if (!existing) {
+      throw new HttpError(404, `Unknown message: ${id}`);
+    }
+    const body = await readJsonBody<{ answers?: Record<string, string | string[]> }>(c);
+    if (!body.answers || typeof body.answers !== "object" || Array.isArray(body.answers)) {
+      throw new HttpError(400, "answers object is required");
+    }
+    const message = db.updateMessageMetadata(id, {
+      questionAnswers: body.answers,
+      questionAnsweredAt: new Date().toISOString()
+    });
+    return c.json({ message });
   });
 
   app.get("/api/context", async (c) => {
@@ -1389,13 +2070,15 @@ export function createAppServer(deps: AppServerDeps) {
     }
 
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const [rules, profile, state, ideas, adrs, personas, summary, bundleResult] =
+    const [rules, profile, state, ideas, adrs, decisions, lessons, personas, summary, bundleResult] =
       await Promise.all([
         store.readRules(),
         store.readProfile(),
         store.readState(),
         store.listIdeas(),
         store.listAdrs(),
+        store.listDecisions({ status: "current" }),
+        store.listLessons(),
         store.listPersonas(),
         store.getSummary(),
         store.buildContextBundleWithMeta(maxChars)
@@ -1408,6 +2091,8 @@ export function createAppServer(deps: AppServerDeps) {
       state,
       ideas,
       adrs,
+      decisions,
+      lessons,
       personas,
       summary,
       bundle: bundleResult.bundle,
@@ -1489,6 +2174,288 @@ export function createAppServer(deps: AppServerDeps) {
       consequences: body.consequences || "None noted."
     });
     return c.json({ workspaceId: workspace.id, ...created }, 201);
+  });
+
+  // ---- Step 3: Decision Records (with supersede history) & Lessons ----
+
+  app.get("/api/decisions", async (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const statusParam = c.req.query("status");
+    const status: DecisionStatus | "all" =
+      statusParam === "all" || statusParam === "superseded" ? statusParam : "current";
+    const { workspace, store } = resolveWorkspaceContext(workspaceId);
+    const [decisions, allDecisions] = await Promise.all([
+      store.listDecisions({ status }),
+      store.listDecisions({ status: "all" })
+    ]);
+
+    const topicCounts = new Map<string, { total: number; superseded: number }>();
+    for (const rec of allDecisions) {
+      const counts = topicCounts.get(rec.topicSlug) ?? { total: 0, superseded: 0 };
+      counts.total += 1;
+      if (rec.status === "superseded") counts.superseded += 1;
+      topicCounts.set(rec.topicSlug, counts);
+    }
+
+    return c.json({
+      workspaceId: workspace.id,
+      decisions: decisions.map((d) => ({
+        ...d,
+        historyCount: topicCounts.get(d.topicSlug)?.total ?? 1,
+        supersededCount: topicCounts.get(d.topicSlug)?.superseded ?? 0
+      }))
+    });
+  });
+
+  app.get("/api/decisions/history", async (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const topic = c.req.query("topic")?.trim();
+    if (!topic) {
+      throw new HttpError(400, "topic query parameter is required");
+    }
+    const { workspace, store } = resolveWorkspaceContext(workspaceId);
+    const records = await store.getDecisionHistory(topic);
+    return c.json({ workspaceId: workspace.id, topic, records });
+  });
+
+  app.post("/api/decisions", async (c) => {
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      topic?: string;
+      decision?: string;
+      why?: string;
+      supersedes?: string | null;
+      changeSummary?: string | null;
+      source?: string | null;
+    }>(c);
+    if (!body.topic?.trim() || !body.decision?.trim()) {
+      throw new HttpError(400, "topic and decision are required");
+    }
+    const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
+    const result = await store.addDecision({
+      topic: body.topic,
+      decision: body.decision,
+      why: body.why?.trim() || "Recorded in hub.",
+      supersedes: body.supersedes ?? null,
+      changeSummary: body.changeSummary ?? null,
+      source: body.source ?? "luka"
+    });
+    return c.json(
+      {
+        workspaceId: workspace.id,
+        ...result,
+        summary: await store.getSummary()
+      },
+      201
+    );
+  });
+
+  app.get("/api/lessons", async (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const { workspace, store } = resolveWorkspaceContext(workspaceId);
+    const lessons = await store.listLessons();
+    return c.json({ workspaceId: workspace.id, lessons });
+  });
+
+  app.post("/api/lessons", async (c) => {
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      title?: string;
+      lesson?: string;
+      context?: string | null;
+      source?: string | null;
+    }>(c);
+    if (!body.title?.trim() || !body.lesson?.trim()) {
+      throw new HttpError(400, "title and lesson are required");
+    }
+    const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
+    const record = await store.addLesson({
+      title: body.title,
+      lesson: body.lesson,
+      context: body.context ?? null,
+      source: body.source ?? "luka"
+    });
+    return c.json(
+      {
+        workspaceId: workspace.id,
+        record,
+        summary: await store.getSummary()
+      },
+      201
+    );
+  });
+
+  // ---- Step 4: Distill & Approve Review Queue ----
+
+  app.get("/api/review-items", (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const threadId = c.req.query("threadId") || undefined;
+    const statusParam = c.req.query("status");
+    const status: ReviewItemStatus | "all" =
+      statusParam === "all" || statusParam === "approved" || statusParam === "dropped"
+        ? statusParam
+        : "pending";
+    const items = db.listReviewItems({ workspaceId, threadId, status });
+    return c.json({ workspaceId: workspaceId ?? null, items });
+  });
+
+  app.post("/api/review-items", async (c) => {
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      threadId?: string | null;
+      kind?: string;
+      origin?: string;
+      title?: string;
+      payload?: Record<string, unknown>;
+      proposedBy?: string | null;
+    }>(c);
+    if (body.kind !== "decision" && body.kind !== "idea" && body.kind !== "lesson") {
+      throw new HttpError(400, "kind must be 'decision', 'idea', or 'lesson'");
+    }
+    if (!body.title?.trim() || !body.payload || typeof body.payload !== "object") {
+      throw new HttpError(400, "title and payload are required");
+    }
+    const { workspace } = resolveWorkspaceContext(body.workspaceId);
+    const origin = body.origin === "after_turn" ? "after_turn" : "distill";
+    const item = db.addReviewItem({
+      workspaceId: workspace.id,
+      threadId: body.threadId ?? null,
+      kind: body.kind,
+      origin,
+      title: body.title.trim(),
+      payload: body.payload,
+      proposedBy: body.proposedBy ?? null
+    });
+    return c.json({ item }, 201);
+  });
+
+  app.post("/api/threads/:id/distill", async (c) => {
+    const threadId = c.req.param("id");
+    const thread = db.getThread(threadId);
+    if (!thread) {
+      throw new HttpError(404, `Unknown thread: ${threadId}`);
+    }
+    const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
+    const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
+    const result = await distillThread({
+      db,
+      store,
+      workspace,
+      thread,
+      adapterMap,
+      requestedAgent: body.agent
+    });
+    return c.json({
+      workspaceId: workspace.id,
+      threadId: thread.id,
+      ...result
+    });
+  });
+
+  app.post("/api/review-items/:id/approve", async (c) => {
+    const itemId = c.req.param("id");
+    const existing = db.getReviewItem(itemId);
+    if (!existing) {
+      throw new HttpError(404, `Unknown review item: ${itemId}`);
+    }
+    const body = await readJsonBody<{
+      title?: string;
+      payload?: Record<string, unknown>;
+    }>(c).catch(() => ({}));
+    const { store } = resolveWorkspaceContext(existing.workspaceId);
+    const result = await approveReviewItem({
+      db,
+      store,
+      itemId,
+      edits: body
+    });
+    return c.json(result);
+  });
+
+  app.post("/api/review-items/:id/drop", (c) => {
+    const itemId = c.req.param("id");
+    const existing = db.getReviewItem(itemId);
+    if (!existing) {
+      throw new HttpError(404, `Unknown review item: ${itemId}`);
+    }
+    if (existing.status !== "pending") {
+      throw new HttpError(409, `Review item ${itemId} is already ${existing.status}`);
+    }
+    const item = db.updateReviewItem(itemId, {
+      status: "dropped",
+      resolvedAt: new Date().toISOString()
+    });
+    return c.json({ item });
+  });
+
+  // ---- Step 5: Per-Run Outputs ----
+
+  app.get("/api/outputs", (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const threadId = c.req.query("threadId") || undefined;
+    const kindParam = c.req.query("kind");
+    const kind: RunOutputKind | undefined =
+      kindParam === "image" ||
+      kindParam === "mockup" ||
+      kindParam === "report" ||
+      kindParam === "file"
+        ? kindParam
+        : undefined;
+    const outputs = db.listRunOutputs({ workspaceId, threadId, kind });
+    return c.json({ workspaceId: workspaceId ?? null, outputs });
+  });
+
+  app.get("/api/outputs/:id/content", async (c) => {
+    const id = c.req.param("id");
+    const record = db.getRunOutput(id);
+    if (!record) {
+      throw new HttpError(404, `Unknown output: ${id}`);
+    }
+    let absPath: string;
+    try {
+      absPath = resolveOutputFilePath(hubDir, record);
+    } catch {
+      throw new HttpError(403, "Output path is outside the run outputs directory");
+    }
+    let content: Buffer;
+    try {
+      const stat = await fs.lstat(absPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new HttpError(403, "Output must be a regular file");
+      }
+      content = await fs.readFile(absPath);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(404, "Output file not found on disk");
+    }
+
+    const headers: Record<string, string> = {
+      "content-type": record.mimeType,
+      "content-length": String(content.length),
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, max-age=3600"
+    };
+    if (record.mimeType.startsWith("text/html") || record.mimeType.startsWith("image/svg+xml")) {
+      headers["content-security-policy"] =
+        "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;";
+    }
+    return new Response(new Uint8Array(content), { status: 200, headers });
+  });
+
+  app.delete("/api/outputs/:id", async (c) => {
+    const id = c.req.param("id");
+    const record = db.getRunOutput(id);
+    if (!record) {
+      throw new HttpError(404, `Unknown output: ${id}`);
+    }
+    try {
+      const absPath = resolveOutputFilePath(hubDir, record);
+      await fs.rm(absPath, { force: true });
+    } catch {
+      // Ignore missing or invalid path during cleanup
+    }
+    db.deleteRunOutput(id);
+    return c.json({ ok: true });
   });
 
   // Voice input (ADR 0007): the PWA records, converts to 16 kHz mono WAV and posts
@@ -1573,6 +2540,28 @@ export function createAppServer(deps: AppServerDeps) {
     }
   });
 
+  // ADR 0013: which of Luka's Google accounts agy turns run on. Only ever on his click.
+  app.put("/api/accounts/antigravity/active-account", async (c) => {
+    const body = await readJsonBody<{ slot?: unknown }>(c);
+    try {
+      return c.json(await requireAccounts().setActiveAgyAccount(body.slot));
+    } catch (err) {
+      if (err instanceof SelectionError) throw new HttpError(400, err.message);
+      throw err;
+    }
+  });
+
+  // ADR 0013: prepares the next account folder and opens agy's own sign-in in Terminal.
+  app.post("/api/accounts/antigravity/add-account", async (c) => {
+    const body = await readJsonBody<{ slot?: unknown }>(c).catch(() => ({ slot: undefined }));
+    try {
+      return c.json(await requireAccounts().addAgyAccount(body.slot));
+    } catch (err) {
+      if (err instanceof SelectionError) throw new HttpError(400, err.message);
+      throw err;
+    }
+  });
+
   app.post("/api/context/capture", async (c) => {
     const body = await readJsonBody<CaptureRequestBody>(c);
     const result = await handleContextCapture({
@@ -1601,6 +2590,8 @@ export function createAppServer(deps: AppServerDeps) {
             openQuestionsCount: 0,
             ideasCount: 0,
             adrsCount: 0,
+            decisionsCount: 0,
+            lessonsCount: 0,
             lastUpdated: null
           };
         }
@@ -1737,6 +2728,142 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ ok: true });
   });
 
+  app.post("/api/threads/:id/reset-session", async (c) => {
+    const id = c.req.param("id");
+    const existing = db.getThread(id);
+    if (!existing) {
+      throw new HttpError(404, `Unknown thread: ${id}`);
+    }
+    const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
+    const nextSessions = { ...existing.agentSessions };
+    if (body.agent) {
+      delete nextSessions[body.agent];
+    } else {
+      for (const k of Object.keys(nextSessions)) delete nextSessions[k];
+    }
+    const clearContext = !body.agent || existing.contextUsage?.agent === body.agent;
+    const thread = db.updateThread(id, {
+      agentSessions: nextSessions,
+      ...(clearContext ? { contextUsage: null } : {}),
+      compactedSummary: null,
+      compactedAt: null
+    });
+    return c.json({ thread });
+  });
+
+  app.post("/api/threads/:id/compact", async (c) => {
+    const id = c.req.param("id");
+    const existing = db.getThread(id);
+    if (!existing) {
+      throw new HttpError(404, `Unknown thread: ${id}`);
+    }
+    const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
+    const { workspace } = resolveWorkspaceContext(existing.workspaceId);
+    const result = await compactThreadSession({
+      db,
+      thread: existing,
+      workspace,
+      agent: body.agent,
+      adapters: deps.adapters,
+      agyEnv: () => deps.accounts?.agyTurnEnv() ?? process.env
+    });
+    return c.json(result);
+  });
+
+  /**
+   * Smart Capacity Switcher (ADR 0012 + 0013). Never automatic: the UI calls this on Luka's click.
+   * - `account` (Antigravity): makes that Google account the one agy turns run on. The thread
+   *   keeps its `agy --conversation`; the next turn copies the conversation's files to the new
+   *   account and tries to resume, and if agy refuses, reruns fresh with a handoff brief.
+   * - Same agent (agy quota-pool hop, or a model/effort change): saves the pick and keeps the
+   *   thread's CLI session, so the next turn continues the same `agy --conversation`.
+   * - Another agent: compacts the outgoing session into a handoff brief (summarized by the
+   *   incoming agent first), clears the incoming agent's stale session so the brief is
+   *   injected on its first turn, and moves the thread (same worktree) to that agent.
+   */
+  app.post("/api/threads/:id/switch-capacity", async (c) => {
+    const id = c.req.param("id");
+    const existing = db.getThread(id);
+    if (!existing) {
+      throw new HttpError(404, `Unknown thread: ${id}`);
+    }
+    const body = await readJsonBody<{ targetAgent?: unknown; model?: unknown; effort?: unknown; account?: unknown }>(c);
+    const targetAgent = typeof body.targetAgent === "string" ? body.targetAgent.trim() : "";
+    if (!targetAgent) throw new HttpError(400, "targetAgent is required");
+    if (!isAccountAgent(targetAgent)) {
+      throw new HttpError(400, `Capacity switch supports claude and antigravity, not: ${targetAgent}`);
+    }
+    if (!deps.adapters.some((a) => a.id === targetAgent)) {
+      throw new HttpError(400, `Agent is not configured on this hub: ${targetAgent}`);
+    }
+    const wantsAccount = body.account !== undefined && body.account !== null;
+    if (wantsAccount && targetAgent !== "antigravity") {
+      throw new HttpError(400, "Only Antigravity has more than one Google account to switch to");
+    }
+    const accounts = requireAccounts();
+    const hasPick = (body.model !== undefined && body.model !== null && body.model !== "") ||
+      (body.effort !== undefined && body.effort !== null);
+    const fromAgent = existing.activeAgent;
+
+    // Validate and apply the account and the pick first, so a bad choice never costs a compaction.
+    let account = null;
+    let accountChanged = false;
+    try {
+      if (wantsAccount) {
+        const before = accounts.activeAgySlot();
+        account = await accounts.setActiveAgyAccount(body.account);
+        accountChanged = before !== accounts.activeAgySlot();
+      }
+      if (hasPick) {
+        account = await accounts.setSelection(targetAgent, { model: body.model || undefined, effort: body.effort ?? undefined });
+      }
+    } catch (err) {
+      if (err instanceof SelectionError) throw new HttpError(400, err.message);
+      throw err;
+    }
+
+    if (fromAgent === targetAgent) {
+      if (!hasPick && !wantsAccount) {
+        throw new HttpError(400, "Nothing to switch: pass an account, a model or an effort for the current agent");
+      }
+      return c.json({
+        switchType: accountChanged ? ("account_switch" as const) : ("pool_hop" as const),
+        fromAgent,
+        thread: existing,
+        account,
+        summary: null,
+        message: null
+      });
+    }
+
+    const { workspace } = resolveWorkspaceContext(existing.workspaceId);
+    const compacted = await compactThreadSession({
+      db,
+      thread: existing,
+      workspace,
+      agent: fromAgent,
+      adapters: deps.adapters,
+      summarizeWith: targetAgent,
+      agyEnv: () => accounts.agyTurnEnv()
+    });
+    const nextSessions = { ...compacted.thread.agentSessions };
+    delete nextSessions[targetAgent];
+    const thread =
+      db.updateThread(id, {
+        activeAgent: targetAgent,
+        agentSessions: nextSessions,
+        ...(compacted.thread.contextUsage?.agent === targetAgent ? { contextUsage: null } : {})
+      }) ?? compacted.thread;
+    return c.json({
+      switchType: "cross_agent" as const,
+      fromAgent,
+      thread,
+      account: account ?? (await accounts.snapshot(targetAgent).catch(() => null)),
+      summary: compacted.summary,
+      message: compacted.message
+    });
+  });
+
   app.get("/api/usage", (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const summary = db.getUsageSummary(workspaceId);
@@ -1773,7 +2900,12 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.post("/api/git/worktree", async (c) => {
-    const body = await readJsonBody<{ workspaceId?: string; threadId?: string }>(c);
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      threadId?: string;
+      prompt?: string;
+      branch?: string;
+    }>(c);
     if (!body.threadId) {
       throw new HttpError(400, "threadId is required");
     }
@@ -1789,6 +2921,8 @@ export function createAppServer(deps: AppServerDeps) {
       repoPath: workspace.path,
       threadId: thread.id,
       threadTitle: thread.title,
+      prompt: body.prompt,
+      requestedBranch: body.branch,
       existingWorktreePath: thread.worktreePath,
       existingWorktreeBranch: thread.worktreeBranch
     });
@@ -1801,6 +2935,48 @@ export function createAppServer(deps: AppServerDeps) {
       workspaceId: workspace.id,
       thread: updatedThread,
       ...wt
+    });
+  });
+
+  app.post("/api/git/branch/rename", async (c) => {
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      threadId?: string;
+      branch?: string;
+    }>(c);
+    if (!body.threadId) {
+      throw new HttpError(400, "threadId is required");
+    }
+    if (!body.branch?.trim()) {
+      throw new HttpError(400, "branch is required");
+    }
+    const thread = db.getThread(body.threadId);
+    if (!thread) {
+      throw new HttpError(404, `Unknown thread: ${body.threadId}`);
+    }
+    const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread.workspaceId);
+    if (workspace.kind !== "repo") {
+      throw new HttpError(400, "Branch rename is only supported for repository workspaces");
+    }
+    if (!thread.worktreePath || !thread.worktreeBranch) {
+      throw new HttpError(400, "Thread does not have an active worktree branch to rename");
+    }
+    const res = await renameWorktreeBranch({
+      repoPath: workspace.path,
+      worktreePath: thread.worktreePath,
+      currentBranch: thread.worktreeBranch,
+      newBranch: body.branch
+    });
+    const updatedThread =
+      db.updateThread(thread.id, { worktreeBranch: res.branch }) ?? thread;
+    return c.json({
+      ok: true,
+      workspaceId: workspace.id,
+      threadId: thread.id,
+      oldBranch: res.oldBranch,
+      branch: res.branch,
+      renamed: res.renamed,
+      thread: updatedThread
     });
   });
 
@@ -1982,6 +3158,96 @@ export function createAppServer(deps: AppServerDeps) {
         }))
       },
       tools
+    });
+  });
+
+  const mascotSearchDirs = [
+    deps.webPublicDir
+      ? path.join(path.resolve(deps.webPublicDir), "mascot")
+      : deps.webDistDir
+        ? path.resolve(deps.webDistDir, "..", "public", "mascot")
+        : path.resolve(process.cwd(), "apps/web/public/mascot"),
+    ...(deps.webDistDir ? [path.join(path.resolve(deps.webDistDir), "mascot")] : [])
+  ];
+
+  async function findMascotAsset(filename: string): Promise<{ filePath: string; mtimeMs: number } | null> {
+    if (!/^[a-z0-9_-]+\.(png|webp|gif|svg|json)$/i.test(filename)) return null;
+    for (const dir of mascotSearchDirs) {
+      const candidate = path.resolve(dir, filename);
+      if (!candidate.startsWith(path.resolve(dir) + path.sep)) continue;
+      try {
+        const stat = await fs.stat(candidate);
+        if (stat.isFile()) return { filePath: candidate, mtimeMs: stat.mtimeMs };
+      } catch {
+        // Check next directory
+      }
+    }
+    return null;
+  }
+
+  app.get("/api/mascot/manifest", async (c) => {
+    let manifest: Record<string, unknown> = DEFAULT_MASCOT_MANIFEST;
+    const manifestHit = await findMascotAsset("manifest.json");
+    if (manifestHit) {
+      try {
+        const raw = await fs.readFile(manifestHit.filePath, "utf8");
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          manifest = {
+            ...DEFAULT_MASCOT_MANIFEST,
+            ...(parsed as Record<string, unknown>),
+            states: {
+              ...DEFAULT_MASCOT_MANIFEST.states,
+              ...(((parsed as Record<string, unknown>).states as Record<string, unknown>) ?? {})
+            }
+          };
+        }
+      } catch {
+        // Keep built-in default manifest if JSON is malformed
+      }
+    }
+
+    const states: Record<MascotState, { custom: boolean; url: string; mtimeMs: number | null }> = {
+      idle: { custom: false, url: "/mascot/idle.png", mtimeMs: null },
+      thinking: { custom: false, url: "/mascot/thinking.png", mtimeMs: null },
+      typing: { custom: false, url: "/mascot/typing.png", mtimeMs: null },
+      terminal: { custom: false, url: "/mascot/terminal.png", mtimeMs: null },
+      searching: { custom: false, url: "/mascot/searching.png", mtimeMs: null },
+      waiting: { custom: false, url: "/mascot/waiting.png", mtimeMs: null },
+      celebrating: { custom: false, url: "/mascot/celebrating.png", mtimeMs: null },
+      dizzy: { custom: false, url: "/mascot/dizzy.png", mtimeMs: null }
+    };
+
+    for (const state of MASCOT_STATES) {
+      const hit = await findMascotAsset(`${state}.png`);
+      if (hit) {
+        states[state] = {
+          custom: true,
+          url: `/mascot/${state}.png?v=${Math.round(hit.mtimeMs)}`,
+          mtimeMs: hit.mtimeMs
+        };
+      }
+    }
+
+    return c.json({ manifest, states });
+  });
+
+  app.get("/mascot/:filename", async (c) => {
+    const filename = c.req.param("filename");
+    const hit = await findMascotAsset(filename);
+    if (!hit) {
+      return c.json({ error: "Mascot asset not found" }, 404);
+    }
+    const ext = path.extname(hit.filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || "application/octet-stream";
+    const bytes = await fs.readFile(hit.filePath);
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        "content-type": contentType,
+        "content-length": String(bytes.length),
+        "cache-control": "no-cache"
+      }
     });
   });
 

@@ -125,6 +125,24 @@ export function suggestHandoffTarget(agentId: string): string {
   return "claude";
 }
 
+/**
+ * Infers a model's context window size (in tokens) when the CLI does not report it.
+ */
+export function inferContextWindow(agentId: string, model?: string): number | undefined {
+  const normAgent = agentId.toLowerCase();
+  const normModel = (model ?? "").toLowerCase();
+  if (/gemini-(?:2\.5|3|4)|orchestrator/i.test(normModel) || normAgent === "antigravity") {
+    return 1_000_000;
+  }
+  if (/claude-(?:opus|sonnet)-5|1m/i.test(normModel)) {
+    return 1_000_000;
+  }
+  if (normAgent === "claude") {
+    return 200_000;
+  }
+  return undefined;
+}
+
 export function classifyUsageSignal(opts: {
   agentId: string;
   error?: string;

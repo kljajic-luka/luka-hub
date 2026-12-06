@@ -73,8 +73,9 @@ export function CompanyHub({
     canPush || Boolean(lastBrainSyncResult) || (brainSyncStatus?.blockedNonMarkdown.length ?? 0) > 0;
 
   const brainMeta = [
+    `${globalWs?.summary.decisionsCount ?? 0} decisions`,
+    `${globalWs?.summary.lessonsCount ?? 0} lessons`,
     `${globalWs?.summary.ideasCount ?? 0} ideas`,
-    `${globalWs?.summary.adrsCount ?? 0} ADRs`,
     `${globalWs?.summary.openQuestionsCount ?? 0} open questions`
   ];
   if (brainSyncStatus) {

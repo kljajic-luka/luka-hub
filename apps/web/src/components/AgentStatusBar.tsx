@@ -1,7 +1,8 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ArrowRightLeft, Check, ChevronDown, GitBranch, Lock, Zap } from "lucide-react";
 import type { ReactNode } from "react";
-import { MiniUsage } from "./AccountControls.tsx";
+import { AgentIcon } from "./AgentIcon.tsx";
+import { AgyAccountBadge, MiniUsage, activeAgyAccountLabel } from "./AccountControls.tsx";
 import type {
   AccountSnapshot,
   AgentTelemetry,
@@ -98,6 +99,7 @@ export function AgentStatusBar({
     ? getHonestTone(activeAgentTelemetry.statusLabel, activeAgentTelemetry.available)
     : "ok";
   const visual = getAgentVisual(selectedAgent);
+  const agyAccount = activeAgyAccountLabel(accounts);
   const chipLabel = selectedAgent === "grok" ? `Grok · ${grokChipLabel}` : visual.shortName;
 
   const rows = AGENT_ORDER.map((id) => ({
@@ -115,8 +117,10 @@ export function AgentStatusBar({
             aria-label={`Agent: ${chipLabel}. Open agent status`}
             className="inline-flex h-8 shrink-0 items-center gap-2 rounded-[10px] px-2 text-[13px] font-medium sm:px-2.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)]"
           >
+            <AgentIcon agentId={selectedAgent} size={18} />
             <span className={`dot ${toneDotClass(activeTone)}`} />
             <span className="truncate">{chipLabel}</span>
+            {selectedAgent === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} active />}
             {pendingGrokCount > 0 && (
               <span className="text-[11.5px] font-normal text-[var(--text-muted)]">· {pendingGrokCount} waiting</span>
             )}
@@ -147,10 +151,11 @@ export function AgentStatusBar({
                       onClick={() => onSelectAgent(id)}
                       className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                     >
-                      <span className="monogram mt-px">{v.monogram}</span>
+                      <AgentIcon agentId={id} size={22} className="mt-px" />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
                           <span className="font-medium">{t?.displayName ?? v.shortName}</span>
+                          {id === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} />}
                           <span className={`dot ${toneDotClass(tone)}`} />
                           <span className="text-[12px] text-[var(--text-muted)]">
                             {t?.statusLabel ?? "Ready"}
@@ -235,6 +240,22 @@ export function AgentStatusBar({
 
             <div className="menu-sep" />
             <div className="space-y-1.5 px-2.5 pb-1.5 pt-0.5 text-[12px] text-[var(--text-muted)]">
+              {alwaysEdit && (
+                <div
+                  className="flex items-center justify-between gap-2"
+                  title={
+                    workspaceKind === "brain"
+                      ? "Full access: agents edit the Global Brain directly, with all permissions auto-approved."
+                      : "Full access: agents edit inside this thread's isolated git worktree, with all permissions auto-approved. Pushing stays with you."
+                  }
+                >
+                  <span>Permissions</span>
+                  <span className="inline-flex items-center gap-1 font-medium text-[var(--accent-fg)]">
+                    <Zap className="h-3 w-3" />
+                    Full access
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <span>Context loaded</span>
                 <span className="font-mono text-[11.5px]">
@@ -267,19 +288,7 @@ export function AgentStatusBar({
 
       {pickers}
 
-      {alwaysEdit ? (
-        <span
-          className="hidden h-8 items-center gap-1.5 rounded-[10px] px-2 text-[12px] font-medium text-[var(--accent-fg)] sm:inline-flex"
-          title={
-            workspaceKind === "brain"
-              ? "Full access: agents edit the Global Brain directly, with all permissions auto-approved."
-              : "Full access: agents edit inside this thread's isolated git worktree, with all permissions auto-approved. Pushing stays with you."
-          }
-        >
-          <Zap className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">Full access</span>
-        </span>
-      ) : (
+      {!alwaysEdit && (
       <div
         className="segmented"
         role="radiogroup"

@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-06T21:30:00.000Z
+Updated: 2026-12-06T22:00:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -70,11 +70,11 @@ Updated: 2026-12-06T21:30:00.000Z
   - Paid `GEMINI_API_KEY` overflow removed (config, adapter, route, UI, `.env.example`)
   - Browser-checked on a throwaway hub (port 3011, scratch `.hub`, stand-in agy usage for A2/A3): popover rows, badge, low-quota strip on A2 with "Switch to A3 · Claude Opus 5.5" recommended, click switched to A3 with toast and badge. Live `.hub/` untouched
   - `npm run typecheck`, `npm run lint`, `npm test` (22 files, 160/160), `npm run build` green
+- **Source control (ADR 0015, Claude Code):** remote `github.com/kljajic-luka/luka-hub` (private, personal account); `main` changes only by PR (branch `<type>/<slug>`, Conventional Commits, squash merge); CI `verify` workflow (typecheck, lint, test, build on Node 22), PR template, Dependabot; `AGENTS.md` rules 7 (source control) and 8 (personal Claude profile). All earlier uncommitted work committed on `feat/session-tools-and-google-accounts` in six logical commits
 
 ## In flight
-- Session feedback, live streaming, Mac app icons, context compact, and checkpoints changes (plus Steps 2–5, `STATE.md`, `README.md`, `docs/adr/0009`–`0012`, and new core/server/web code & tests) are uncommitted in the working tree for Luka's review (not pushed).
+- PR from `feat/session-tools-and-google-accounts` into `main` on GitHub, waiting for CI and Luka's squash merge (once `gh` is signed in as `kljajic-luka` and the repo is private and pushed).
 - Live hub server on `http://127.0.0.1:3001` restarted with the ADR 0013 build (no accounts added yet, so it still uses the host `~/.gemini` login).
-- ADR 0013 code is uncommitted in the working tree (not pushed).
 - iPhone voice: waiting for Luka to install Tailscale on this Mac and sign in (Mac + iPhone), then `tailscale serve --bg http://127.0.0.1:3001` and `TAILSCALE_ALLOWED_USER` in the hub's env.
 
 ## Next

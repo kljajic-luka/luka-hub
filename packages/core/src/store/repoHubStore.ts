@@ -2,13 +2,19 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type {
+  AddDecisionResult,
   AdrEntry,
   AdrInput,
   AdrResult,
   ContextBundleResult,
   ContextBundleSource,
+  CreateDecisionInput,
+  CreateLessonInput,
+  DecisionRecord,
+  DecisionStatus,
   IdeaEntry,
   IdeaInput,
+  LessonRecord,
   ParsedStateSections,
   RepoStoreLayout,
   SessionSummary,
@@ -16,6 +22,12 @@ import type {
   WorkspaceContextSummary
 } from "../types.js";
 import type { ContextStore } from "./contextStore.js";
+import {
+  parseDecisionMarkdown,
+  parseLessonMarkdown,
+  serializeDecisionRecord,
+  serializeLessonRecord
+} from "./frontmatter.js";
 
 export class PathTraversalError extends Error {
   constructor(message: string) {
@@ -153,6 +165,8 @@ export class RepoHubStore implements ContextStore {
   readonly hubDir: string;
   readonly ideasDir: string;
   readonly adrDir: string;
+  readonly decisionsDir: string;
+  readonly lessonsDir: string;
 
   constructor(
     hubDir: string = process.env.HUB_DIR || process.cwd(),
@@ -161,11 +175,17 @@ export class RepoHubStore implements ContextStore {
     this.hubDir = path.resolve(hubDir);
     const ideasDir = normalizeRelativeDir(layout?.ideasDir ?? "docs/ideas");
     const adrDir = normalizeRelativeDir(layout?.adrDir ?? "docs/adr");
+    const decisionsDir = normalizeRelativeDir(layout?.decisionsDir ?? "docs/decisions");
+    const lessonsDir = normalizeRelativeDir(layout?.lessonsDir ?? "docs/lessons");
     // Validate layout directories against hubDir immediately so traversal is blocked.
     this.resolve(ideasDir);
     this.resolve(adrDir);
+    this.resolve(decisionsDir);
+    this.resolve(lessonsDir);
     this.ideasDir = ideasDir;
     this.adrDir = adrDir;
+    this.decisionsDir = decisionsDir;
+    this.lessonsDir = lessonsDir;
   }
 
   resolve(relativePath: string): string {
@@ -319,11 +339,198 @@ export class RepoHubStore implements ContextStore {
     return results.sort((a, b) => b.number - a.number || b.filename.localeCompare(a.filename));
   }
 
+  async listDecisions(opts?: {
+    status?: DecisionStatus | "all";
+    topic?: string;
+  }): Promise<DecisionRecord[]> {
+    const entries = await listMarkdownFilenames(this.resolve(this.decisionsDir));
+    const records: DecisionRecord[] = [];
+    for (const filename of entries) {
+      const relPath = `${this.decisionsDir}/${filename}`;
+      const content = await fs.readFile(this.resolve(relPath), "utf8");
+      records.push(parseDecisionMarkdown(content, { filename, path: relPath, slugify }));
+    }
+    records.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+
+    const topicSlugFilter = opts?.topic ? slugify(opts.topic) : null;
+    return records.filter((r) => {
+      if (opts?.status && opts.status !== "all" && r.status !== opts.status) return false;
+      if (topicSlugFilter && r.topicSlug !== topicSlugFilter) return false;
+      return true;
+    });
+  }
+
+  async getDecision(id: string): Promise<DecisionRecord | null> {
+    const cleanId = id.replace(/\.md$/, "");
+    const all = await this.listDecisions({ status: "all" });
+    return all.find((r) => r.id === cleanId) ?? null;
+  }
+
+  async getDecisionHistory(topicOrSlug: string): Promise<DecisionRecord[]> {
+    const targetSlug = slugify(topicOrSlug);
+    const all = await this.listDecisions({ status: "all" });
+    const byId = new Map(all.map((r) => [r.id, r]));
+    const matched = new Map<string, DecisionRecord>();
+
+    for (const rec of all) {
+      if (rec.topicSlug === targetSlug || rec.id === topicOrSlug) {
+        matched.set(rec.id, rec);
+      }
+    }
+
+    // Walk supersede links in both directions so renamed topics stay connected.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const rec of [...matched.values()]) {
+        if (rec.supersedes && !matched.has(rec.supersedes)) {
+          const prev = byId.get(rec.supersedes);
+          if (prev) {
+            matched.set(prev.id, prev);
+            changed = true;
+          }
+        }
+        if (rec.supersededBy && !matched.has(rec.supersededBy)) {
+          const next = byId.get(rec.supersededBy);
+          if (next) {
+            matched.set(next.id, next);
+            changed = true;
+          }
+        }
+      }
+      for (const rec of all) {
+        if (rec.supersedes && matched.has(rec.supersedes) && !matched.has(rec.id)) {
+          matched.set(rec.id, rec);
+          changed = true;
+        }
+      }
+    }
+
+    return [...matched.values()].sort((a, b) => {
+      if (a.status !== b.status) return a.status === "current" ? -1 : 1;
+      return b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
+    });
+  }
+
+  async addDecision(input: CreateDecisionInput): Promise<AddDecisionResult> {
+    const topic = input.topic.trim() || "Untitled Decision";
+    const topicSlug = slugify(topic);
+    const date = (input.date?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const dirAbs = this.resolve(this.decisionsDir);
+    await fs.mkdir(dirAbs, { recursive: true });
+
+    let id: string;
+    if (input.id?.trim()) {
+      const requestedId = slugify(input.id.trim());
+      if (await exists(this.resolve(`${this.decisionsDir}/${requestedId}.md`))) {
+        let suffix = 2;
+        while (await exists(this.resolve(`${this.decisionsDir}/${requestedId}-${suffix}.md`))) {
+          suffix += 1;
+        }
+        id = `${requestedId}-${suffix}`;
+      } else {
+        id = requestedId;
+      }
+    } else {
+      const baseId = `${date}-${topicSlug}`;
+      id = baseId;
+      let suffix = 2;
+      while (await exists(this.resolve(`${this.decisionsDir}/${id}.md`))) {
+        id = `${baseId}-${suffix}`;
+        suffix += 1;
+      }
+    }
+
+    const existingAll = await this.listDecisions({ status: "all" });
+    let prior: DecisionRecord | undefined;
+    if (input.supersedes?.trim()) {
+      const targetId = input.supersedes.trim().replace(/\.md$/, "");
+      prior = existingAll.find((r) => r.id === targetId);
+    } else {
+      prior = existingAll.find((r) => r.topicSlug === topicSlug && r.status === "current");
+    }
+
+    let supersededRecord: DecisionRecord | undefined;
+    if (prior) {
+      const updatedPrior: DecisionRecord = {
+        ...prior,
+        status: "superseded",
+        supersededBy: id
+      };
+      await atomicWriteFile(this.resolve(prior.path), serializeDecisionRecord(updatedPrior));
+      supersededRecord = updatedPrior;
+    }
+
+    const filename = `${id}.md`;
+    const relPath = `${this.decisionsDir}/${filename}`;
+    const newRecord: DecisionRecord = {
+      id,
+      topic,
+      topicSlug,
+      decision: input.decision.trim(),
+      why: input.why.trim(),
+      date,
+      status: "current",
+      supersedes: prior?.id ?? null,
+      supersededBy: null,
+      changeSummary: input.changeSummary?.trim() || null,
+      source: input.source?.trim() || null,
+      filename,
+      path: relPath
+    };
+
+    await atomicWriteFile(this.resolve(relPath), serializeDecisionRecord(newRecord));
+    return { record: newRecord, ...(supersededRecord ? { superseded: supersededRecord } : {}) };
+  }
+
+  async listLessons(): Promise<LessonRecord[]> {
+    const entries = await listMarkdownFilenames(this.resolve(this.lessonsDir));
+    const records: LessonRecord[] = [];
+    for (const filename of entries) {
+      const relPath = `${this.lessonsDir}/${filename}`;
+      const content = await fs.readFile(this.resolve(relPath), "utf8");
+      records.push(parseLessonMarkdown(content, { filename, path: relPath }));
+    }
+    return records.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  }
+
+  async addLesson(input: CreateLessonInput): Promise<LessonRecord> {
+    const title = input.title.trim() || "Untitled Lesson";
+    const date = (input.date?.trim() || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const dirAbs = this.resolve(this.lessonsDir);
+    await fs.mkdir(dirAbs, { recursive: true });
+
+    const baseId = input.id?.trim() ? slugify(input.id.trim()) : `${date}-${slugify(title)}`;
+    let id = baseId;
+    let suffix = 2;
+    while (await exists(this.resolve(`${this.lessonsDir}/${id}.md`))) {
+      id = `${baseId}-${suffix}`;
+      suffix += 1;
+    }
+
+    const filename = `${id}.md`;
+    const relPath = `${this.lessonsDir}/${filename}`;
+    const record: LessonRecord = {
+      id,
+      title,
+      lesson: input.lesson.trim(),
+      context: input.context?.trim() || null,
+      date,
+      source: input.source?.trim() || null,
+      filename,
+      path: relPath
+    };
+    await atomicWriteFile(this.resolve(relPath), serializeLessonRecord(record));
+    return record;
+  }
+
   async getSummary(): Promise<WorkspaceContextSummary> {
-    const [stateContent, ideaFiles, adrFiles] = await Promise.all([
+    const [stateContent, ideaFiles, adrFiles, currentDecisions, lessons] = await Promise.all([
       this.readState(),
       listMarkdownFilenames(this.resolve(this.ideasDir)),
-      listMarkdownFilenames(this.resolve(this.adrDir))
+      listMarkdownFilenames(this.resolve(this.adrDir)),
+      this.listDecisions({ status: "current" }),
+      this.listLessons()
     ]);
 
     const parsed = parseStateMarkdown(stateContent);
@@ -347,6 +554,8 @@ export class RepoHubStore implements ContextStore {
       openQuestionsCount: parsed.openQuestions.length,
       ideasCount: ideaFiles.length,
       adrsCount: adrFiles.length,
+      decisionsCount: currentDecisions.length,
+      lessonsCount: lessons.length,
       lastUpdated
     };
   }
@@ -376,10 +585,12 @@ export class RepoHubStore implements ContextStore {
     maxChars = 8000,
     layer: "global" | "project" = "project"
   ): Promise<ContextBundleResult> {
-    const [rules, state, ideas, turns] = await Promise.all([
+    const [rules, state, ideas, currentDecisions, lessons, turns] = await Promise.all([
       this.readRules(),
       this.readState(),
       this.listIdeas(),
+      this.listDecisions({ status: "current" }),
+      this.listLessons(),
       this.readRecentTurns(3)
     ]);
 
@@ -404,6 +615,26 @@ export class RepoHubStore implements ContextStore {
         label: "Current State (STATE.md)",
         path: "STATE.md",
         text: `=== CURRENT STATE (STATE.md) ===\n${state.trim()}`
+      });
+    }
+    if (currentDecisions.length > 0) {
+      const lines = currentDecisions
+        .map((d) => `- [${d.topic}] ${d.decision}${d.why ? ` (Why: ${d.why})` : ""}`)
+        .join("\n");
+      sectionSpecs.push({
+        kind: "decisions",
+        label: "Current Decisions",
+        path: this.decisionsDir,
+        text: `=== CURRENT DECISIONS ===\n${lines}`
+      });
+    }
+    if (lessons.length > 0) {
+      const lines = lessons.slice(0, 10).map((l) => `- [${l.title}] ${l.lesson}`).join("\n");
+      sectionSpecs.push({
+        kind: "lessons",
+        label: "Lessons",
+        path: this.lessonsDir,
+        text: `=== LESSONS ===\n${lines}`
       });
     }
     if (ideas.length > 0) {

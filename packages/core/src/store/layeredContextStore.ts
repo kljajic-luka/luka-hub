@@ -1,13 +1,19 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type {
+  AddDecisionResult,
   AdrEntry,
   AdrInput,
   AdrResult,
   ContextBundleResult,
   ContextBundleSource,
+  CreateDecisionInput,
+  CreateLessonInput,
+  DecisionRecord,
+  DecisionStatus,
   IdeaEntry,
   IdeaInput,
+  LessonRecord,
   PersonaEntry,
   SeedGlobalBrainResult,
   SessionSummary,
@@ -147,6 +153,8 @@ export async function seedGlobalBrain(brainDir: string): Promise<SeedGlobalBrain
     fs.mkdir(resolvedDir, { recursive: true }),
     fs.mkdir(path.join(resolvedDir, "ideas"), { recursive: true }),
     fs.mkdir(path.join(resolvedDir, "adr"), { recursive: true }),
+    fs.mkdir(path.join(resolvedDir, "decisions"), { recursive: true }),
+    fs.mkdir(path.join(resolvedDir, "lessons"), { recursive: true }),
     fs.mkdir(path.join(resolvedDir, "personas"), { recursive: true })
   ]);
 
@@ -275,12 +283,16 @@ export class LayeredContextStore implements ContextStore {
     this.autoSeed = options.autoSeed ?? true;
     this.globalStore = new RepoHubStore(this.brainDir, {
       ideasDir: "ideas",
-      adrDir: "adr"
+      adrDir: "adr",
+      decisionsDir: "decisions",
+      lessonsDir: "lessons"
     });
     this.projectStore = this.projectDir
       ? new RepoHubStore(this.projectDir, {
           ideasDir: "docs/ideas",
-          adrDir: "docs/adr"
+          adrDir: "docs/adr",
+          decisionsDir: "docs/decisions",
+          lessonsDir: "docs/lessons"
         })
       : undefined;
   }
@@ -363,6 +375,51 @@ export class LayeredContextStore implements ContextStore {
     return this.activeStore.listAdrs();
   }
 
+  async addDecision(input: CreateDecisionInput): Promise<AddDecisionResult> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.addDecision(input);
+  }
+
+  async listDecisions(opts?: {
+    status?: DecisionStatus | "all";
+    topic?: string;
+  }): Promise<DecisionRecord[]> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.listDecisions(opts);
+  }
+
+  async getDecision(id: string): Promise<DecisionRecord | null> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.getDecision(id);
+  }
+
+  async getDecisionHistory(topicOrSlug: string): Promise<DecisionRecord[]> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.getDecisionHistory(topicOrSlug);
+  }
+
+  async addLesson(input: CreateLessonInput): Promise<LessonRecord> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.addLesson(input);
+  }
+
+  async listLessons(): Promise<LessonRecord[]> {
+    if (this.isGlobalOnly) {
+      await this.ensureSeeded();
+    }
+    return this.activeStore.listLessons();
+  }
+
   async recordTurn(turn: TurnRecord): Promise<void> {
     return this.activeStore.recordTurn(turn);
   }
@@ -430,6 +487,8 @@ export class LayeredContextStore implements ContextStore {
       globalRules,
       globalProfile,
       globalIdeas,
+      globalDecisions,
+      globalLessons,
       personas,
       globalState,
       globalAdrs,
@@ -438,6 +497,8 @@ export class LayeredContextStore implements ContextStore {
       this.globalStore.readRules(),
       this.globalStore.readProfile(),
       this.globalStore.listIdeas(),
+      this.globalStore.listDecisions({ status: "current" }),
+      this.globalStore.listLessons(),
       this.listPersonas(),
       this.isGlobalOnly ? this.globalStore.readState() : Promise.resolve(""),
       this.isGlobalOnly ? this.globalStore.listAdrs() : Promise.resolve([]),
@@ -461,6 +522,31 @@ export class LayeredContextStore implements ContextStore {
         label: "Global Profile (PROFILE.md)",
         path: "PROFILE.md",
         text: `=== GLOBAL PROFILE (PROFILE.md) ===\n${globalProfile.trim()}`
+      });
+    }
+    if (globalDecisions.length > 0) {
+      const decisionLines = globalDecisions
+        .map((d) => `- [${d.topic}] ${d.decision}${d.why ? ` (Why: ${d.why})` : ""}`)
+        .join("\n");
+      globalSections.push({
+        layer: "global",
+        kind: "decisions",
+        label: "Global Current Decisions",
+        path: "decisions",
+        text: `=== GLOBAL CURRENT DECISIONS ===\n${decisionLines}`
+      });
+    }
+    if (globalLessons.length > 0) {
+      const lessonLines = globalLessons
+        .slice(0, 10)
+        .map((l) => `- [${l.title}] ${l.lesson}`)
+        .join("\n");
+      globalSections.push({
+        layer: "global",
+        kind: "lessons",
+        label: "Global Lessons",
+        path: "lessons",
+        text: `=== GLOBAL LESSONS ===\n${lessonLines}`
       });
     }
 
@@ -487,7 +573,7 @@ export class LayeredContextStore implements ContextStore {
           text: `=== GLOBAL RECENT IDEAS ===\n${recent}`
         });
       }
-      if (globalAdrs.length > 0) {
+      if (globalDecisions.length === 0 && globalAdrs.length > 0) {
         const recentAdrs = globalAdrs
           .slice(0, 5)
           .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)
@@ -554,10 +640,20 @@ export class LayeredContextStore implements ContextStore {
     }
 
     const projectStore = this.projectStore!;
-    const [projRules, projState, projIdeas, projAdrs, projTurns] = await Promise.all([
+    const [
+      projRules,
+      projState,
+      projIdeas,
+      projDecisions,
+      projLessons,
+      projAdrs,
+      projTurns
+    ] = await Promise.all([
       projectStore.readRules(),
       projectStore.readState(),
       projectStore.listIdeas(),
+      projectStore.listDecisions({ status: "current" }),
+      projectStore.listLessons(),
       projectStore.listAdrs(),
       projectStore.readRecentTurns(3)
     ]);
@@ -581,6 +677,31 @@ export class LayeredContextStore implements ContextStore {
         text: `=== PROJECT STATE (STATE.md) ===\n${projState.trim()}`
       });
     }
+    if (projDecisions.length > 0) {
+      const lines = projDecisions
+        .map((d) => `- [${d.topic}] ${d.decision}${d.why ? ` (Why: ${d.why})` : ""}`)
+        .join("\n");
+      projectSections.push({
+        layer: "project",
+        kind: "decisions",
+        label: "Project Current Decisions",
+        path: "docs/decisions",
+        text: `=== PROJECT CURRENT DECISIONS ===\n${lines}`
+      });
+    }
+    if (projLessons.length > 0) {
+      const lines = projLessons
+        .slice(0, 10)
+        .map((l) => `- [${l.title}] ${l.lesson}`)
+        .join("\n");
+      projectSections.push({
+        layer: "project",
+        kind: "lessons",
+        label: "Project Lessons",
+        path: "docs/lessons",
+        text: `=== PROJECT LESSONS ===\n${lines}`
+      });
+    }
     if (projIdeas.length > 0) {
       const recentProjIdeas = projIdeas
         .slice(0, 5)
@@ -594,7 +715,7 @@ export class LayeredContextStore implements ContextStore {
         text: `=== PROJECT RECENT IDEAS ===\n${recentProjIdeas}`
       });
     }
-    if (projAdrs.length > 0) {
+    if (projDecisions.length === 0 && projAdrs.length > 0) {
       const recentProjAdrs = projAdrs
         .slice(0, 5)
         .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)

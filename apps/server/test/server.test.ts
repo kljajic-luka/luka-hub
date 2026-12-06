@@ -13,6 +13,8 @@ import {
   type HandoffPayload
 } from "@luka-ai-hub/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { AccountsService, type CommandRunner } from "../src/accounts.js";
+import { HubDatabase } from "../src/db.js";
 import { runGit } from "../src/git.js";
 import { createAppServer, type AppServerDeps } from "../src/server.js";
 import { PersonalToolsMonitor } from "../src/tools.js";
@@ -758,7 +760,7 @@ describe("HTTP/SSE Hono server", () => {
     expect(receivedRequests[0].executionMode).toBe("edit");
     expect(receivedRequests[0].cwd).toBe(chatBody.response.worktreePath);
     expect(chatBody.response.worktreePath).toContain(path.join(".hub", "worktrees", thread.id));
-    expect(chatBody.response.worktreeBranch).toContain("hub/bump-version-");
+    expect(chatBody.response.worktreeBranch).toBe("chore/bump-version-2");
     expect(chatBody.response.changedFiles.map((f) => f.path)).toEqual(["app.ts"]);
 
     // Main branch remains untouched!
@@ -778,7 +780,33 @@ describe("HTTP/SSE Hono server", () => {
     });
     expect(commitRes.status).toBe(200);
 
-    // Merge worktree -> main
+    // Invalid branch rename rejected with 400
+    const badRenameRes = await fetch(`${baseUrl}/api/git/branch/rename`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, branch: "main" })
+    });
+    expect(badRenameRes.status).toBe(400);
+
+    // Rename worktree branch via /api/git/branch/rename
+    const renameRes = await fetch(`${baseUrl}/api/git/branch/rename`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, branch: "feat/version-two-release" })
+    });
+    expect(renameRes.status).toBe(200);
+    const renameBody = (await renameRes.json()) as {
+      ok: boolean;
+      oldBranch: string;
+      branch: string;
+      thread: { worktreeBranch: string };
+    };
+    expect(renameBody.ok).toBe(true);
+    expect(renameBody.oldBranch).toBe("chore/bump-version-2");
+    expect(renameBody.branch).toBe("feat/version-two-release");
+    expect(renameBody.thread.worktreeBranch).toBe("feat/version-two-release");
+
+    // Merge worktree -> main (uses renamed branch)
     const mergeRes = await fetch(`${baseUrl}/api/git/merge`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1232,5 +1260,368 @@ describe("HTTP/SSE Hono server", () => {
     expect(brain.status).toBe(200);
     expect(received[2].executionMode).toBe("edit");
     expect(await fs.realpath(String(received[2].cwd))).toBe(await fs.realpath(brainDir));
+  });
+
+  it("compacts thread sessions, clears CLI session/context, and injects handoff into next turn", async () => {
+    const receivedContexts: Array<string | undefined> = [];
+    const agyAdapter = new MockAdapter("antigravity", "Antigravity", false, true, async (req) => {
+      receivedContexts.push(req.context);
+      if (req.prompt.includes("Summarize this coding/brainstorming session")) {
+        return {
+          agent: "antigravity",
+          text: "**Goal:** Build PR 3\n**Completed:** Fixed onboarding\n**Next Steps:** Run UITests"
+        };
+      }
+      return {
+        agent: "antigravity",
+        text: "Turn ok",
+        conversationId: "agy-session-1",
+        contextUsage: { usedTokens: 450_000, outputTokens: 1200, source: "antigravity" }
+      };
+    });
+
+    const { baseUrl } = await startTestServer({
+      adapters: [
+        new MockAdapter("claude", "Claude Code", false, false),
+        agyAdapter
+      ]
+    });
+
+    const threadRes = await fetch(`${baseUrl}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "global", title: "PR 3 work", activeAgent: "antigravity" })
+    });
+    const { thread } = (await threadRes.json()) as { thread: { id: string } };
+
+    // First turn sets CLI session + contextUsage
+    const turn1 = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, agent: "antigravity", prompt: "Start PR 3" })
+    });
+    expect(turn1.status).toBe(200);
+
+    // Compact session
+    const compactRes = await fetch(`${baseUrl}/api/threads/${thread.id}/compact`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agent: "antigravity" })
+    });
+    expect(compactRes.status).toBe(200);
+    const compactBody = (await compactRes.json()) as {
+      method: string;
+      summary: string;
+      thread: {
+        agentSessions: Record<string, string>;
+        contextUsage: unknown;
+        compactedSummary: string | null;
+      };
+      message: {
+        role: string;
+        metadata: { compacted?: boolean; previousUsedTokens?: number };
+      };
+    };
+    expect(compactBody.method).toBe("model");
+    expect(compactBody.summary).toContain("Build PR 3");
+    expect(compactBody.thread.agentSessions.antigravity).toBeUndefined();
+    expect(compactBody.thread.contextUsage).toBeNull();
+    expect(compactBody.thread.compactedSummary).toContain("Build PR 3");
+    expect(compactBody.message.role).toBe("system");
+    expect(compactBody.message.metadata.compacted).toBe(true);
+    expect(compactBody.message.metadata.previousUsedTokens).toBe(450_000);
+
+    // Next turn receives compacted handoff in context
+    const turn2 = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, agent: "antigravity", prompt: "Keep going" })
+    });
+    expect(turn2.status).toBe(200);
+    expect(receivedContexts.at(-1)).toContain("=== COMPACTED SESSION HANDOFF ===");
+    expect(receivedContexts.at(-1)).toContain("Build PR 3");
+  });
+
+  it("recovers orphaned running checkpoints as interrupted assistant messages on startup", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-hub-cp-"));
+    cleanups.push(() => fs.rm(tmpDir, { recursive: true, force: true }));
+    const dbPath = path.join(tmpDir, "hub.sqlite");
+    const brainDir = path.join(tmpDir, "brain");
+    await fs.mkdir(brainDir, { recursive: true });
+
+    const db1 = new HubDatabase(dbPath);
+    db1.upsertWorkspace({ id: "global", name: "Global Brain", path: brainDir, kind: "brain" });
+    const thread = db1.createThread({
+      workspaceId: "global",
+      title: "Interrupted session",
+      activeAgent: "antigravity"
+    });
+    db1.upsertRunCheckpoint({
+      id: "orphan-run-1",
+      threadId: thread.id,
+      workspaceId: "global",
+      agent: "antigravity",
+      model: "gemini-4-hydrogen",
+      prompt: "Approve PR 3 plan",
+      partialText: "Working on step 1...",
+      activity: [{ kind: "tool", title: "run_command", detail: "npm test", status: "done" }]
+    });
+    db1.close();
+
+    // Starting server against the same DB recovers the orphaned run
+    const db2 = new HubDatabase(dbPath);
+    createAppServer({
+      adapters: [new MockAdapter("antigravity", "Antigravity", false, true)],
+      db: db2,
+      brainDir,
+      hubDir: tmpDir
+    });
+    const msgs = db2.listMessages(thread.id);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].role).toBe("assistant");
+    expect(msgs[0].content).toBe("Working on step 1...");
+    expect(msgs[0].metadata).toMatchObject({
+      interrupted: true,
+      interruptedRunId: "orphan-run-1",
+      interruptedPrompt: "Approve PR 3 plan",
+      model: "gemini-4-hydrogen"
+    });
+    // Calling markOrphanedRunsInterrupted again is idempotent
+    expect(db2.markOrphanedRunsInterrupted()).toBe(0);
+    db2.close();
+  });
+
+  it("emits live context SSE events with inferred contextWindow while streaming", async () => {
+    class LiveContextAdapter extends MockAdapter {
+      override async *stream(): AsyncIterable<AgentEvent> {
+        yield { type: "start", agent: this.id, model: "gemini-4-hydrogen" };
+        yield {
+          type: "tool",
+          agent: this.id,
+          text: "read_file",
+          toolDetail: "package.json",
+          toolId: "1",
+          toolStatus: "running",
+          contextUsage: { usedTokens: 180_000, outputTokens: 200, source: "antigravity" }
+        };
+        yield {
+          type: "tool",
+          agent: this.id,
+          text: "read_file",
+          toolId: "1",
+          toolStatus: "done",
+          toolDurationMs: 420,
+          toolOutput: '{"name":"luka-ai-hub"}'
+        };
+        yield { type: "delta", agent: this.id, text: "All good." };
+        yield { type: "done", agent: this.id, text: "All good." };
+      }
+    }
+
+    const { baseUrl } = await startTestServer({
+      adapters: [new LiveContextAdapter("antigravity", "Antigravity", false, true)]
+    });
+
+    const streamRes = await fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agent: "antigravity", prompt: "Inspect" })
+    });
+    expect(streamRes.status).toBe(200);
+    const sseText = await streamRes.text();
+    expect(sseText).toContain("event: context");
+    expect(sseText).toContain('"contextWindow":1000000');
+    expect(sseText).toContain('"model":"gemini-4-hydrogen"');
+    expect(sseText).toContain('"toolDurationMs":420');
+  });
+
+  describe("POST /api/threads/:id/switch-capacity (ADR 0012 + 0013)", () => {
+    const AGY_USAGE = JSON.stringify({
+      command: {
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              description: "Models within this group: Gemini 4 Neon",
+              buckets: [{ window: "5h", remaining_fraction: 0.05, reset_time: "2099-01-01T00:00:00Z" }]
+            },
+            {
+              name: "Claude and GPT models",
+              description: "Models within this group: Claude Opus 5.5",
+              buckets: [{ window: "5h", remaining_fraction: 0.9, reset_time: "2099-01-01T00:00:00Z" }]
+            }
+          ]
+        }
+      }
+    });
+    const AGY_MODELS =
+      "gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n";
+    const runner: CommandRunner = async (_bin, args) => {
+      if (args[0] === "usage") return { stdout: AGY_USAGE, stderr: "", code: 0 };
+      if (args[0] === "models") return { stdout: AGY_MODELS, stderr: "", code: 0 };
+      return { stdout: "", stderr: "", code: 1 };
+    };
+
+    async function setup() {
+      const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-cap-"));
+      cleanups.push(() => fs.rm(stateDir, { recursive: true, force: true }));
+      const accounts = new AccountsService({ stateDir, run: runner });
+      const agyRequests: AgentRequest[] = [];
+      const claudeRequests: AgentRequest[] = [];
+      const agy = new MockAdapter("antigravity", "Antigravity", false, true, async (req) => {
+        agyRequests.push(req);
+        return { agent: "antigravity", text: "agy turn", conversationId: "agy-conv-1" };
+      });
+      const claude = new MockAdapter("claude", "Claude Code", false, true, async (req) => {
+        claudeRequests.push(req);
+        if (req.prompt.includes("Summarize this coding/brainstorming session")) {
+          return { agent: "claude", text: "**Goal:** Ship capacity switcher\n**Next Steps:** Wire the banner" };
+        }
+        return { agent: "claude", text: "claude turn", conversationId: "claude-sess-new" };
+      });
+      const srv = await startTestServer({ adapters: [claude, agy], accounts });
+      const threadRes = await fetch(`${srv.baseUrl}/api/threads`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ workspaceId: "global", title: "Capacity", activeAgent: "antigravity" })
+      });
+      const { thread } = (await threadRes.json()) as { thread: { id: string } };
+      const turn = await fetch(`${srv.baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: thread.id, agent: "antigravity", prompt: "Build the switcher" })
+      });
+      expect(turn.status).toBe(200);
+      const switchCapacity = (body: unknown) =>
+        fetch(`${srv.baseUrl}/api/threads/${thread.id}/switch-capacity`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body)
+        });
+      return { ...srv, accounts, thread, agyRequests, claudeRequests, switchCapacity };
+    }
+
+    type SwitchBody = {
+      switchType: "pool_hop" | "cross_agent" | "account_switch";
+      fromAgent: string;
+      summary: string | null;
+      thread: {
+        activeAgent: string;
+        agentSessions: Record<string, string>;
+        compactedSummary: string | null;
+      };
+      account: { agent: string; selection: { model: string }; quota: { activeGroup: string | null } } | null;
+      message: { role: string; metadata: { compacted?: boolean } } | null;
+    };
+
+    it("hops agy quota pools in place, keeping the same agy --conversation session", async () => {
+      const { switchCapacity, accounts, agyRequests, baseUrl, thread, db } = await setup();
+      const res = await switchCapacity({ targetAgent: "antigravity", model: "claude-opus-5-5", effort: "medium" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as SwitchBody;
+      expect(body.switchType).toBe("pool_hop");
+      expect(body.summary).toBeNull();
+      expect(body.thread.activeAgent).toBe("antigravity");
+      expect(body.thread.agentSessions.antigravity).toBe("agy-conv-1");
+      expect(body.account?.selection.model).toBe("claude-opus-5-5");
+      expect(body.account?.quota.activeGroup).toBe("Claude and GPT models");
+      expect(accounts.getSelection("antigravity")).toEqual({ model: "claude-opus-5-5", effort: "medium" });
+      // No compaction divider was added.
+      expect(db.listMessages(thread.id).some((m) => m.metadata?.compacted)).toBe(false);
+
+      // The next turn resumes the same conversation (zero context loss).
+      await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: thread.id, agent: "antigravity", prompt: "Keep going" })
+      });
+      expect(agyRequests.at(-1)?.conversationId).toBe("agy-conv-1");
+      expect(agyRequests.at(-1)?.context ?? "").not.toContain("=== COMPACTED SESSION HANDOFF ===");
+      // A brief rides along, used only if agy refuses the resume.
+      expect(agyRequests.at(-1)?.resumeFallbackContext).toContain("=== COMPACTED SESSION HANDOFF ===");
+    });
+
+    it("switches Google accounts in place: keeps the conversation and carries a handoff brief for a refused resume", async () => {
+      const { switchCapacity, accounts, agyRequests, baseUrl, thread, db } = await setup();
+      const stateDir = (accounts as unknown as { stateDir: string }).stateDir;
+      await fs.mkdir(path.join(stateDir, "agy-accounts", "2"), { recursive: true });
+
+      // Not set up, wrong agent, and junk are refused before anything changes.
+      expect((await switchCapacity({ targetAgent: "antigravity", account: 3 })).status).toBe(400);
+      expect((await switchCapacity({ targetAgent: "claude", account: 2 })).status).toBe(400);
+      expect((await switchCapacity({ targetAgent: "antigravity", account: "two" })).status).toBe(400);
+      expect(accounts.activeAgySlot()).toBeNull();
+
+      const res = await switchCapacity({ targetAgent: "antigravity", account: 2 });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as SwitchBody & { account: { activeAccount: number | null } };
+      expect(body.switchType).toBe("account_switch");
+      expect(body.account.activeAccount).toBe(2);
+      expect(body.thread.agentSessions.antigravity).toBe("agy-conv-1");
+      expect(accounts.activeAgySlot()).toBe(2);
+      expect(db.listMessages(thread.id).some((m) => m.metadata?.compacted)).toBe(false);
+
+      await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: thread.id, agent: "antigravity", prompt: "Keep going on A2" })
+      });
+      const next = agyRequests.at(-1)!;
+      expect(next.conversationId).toBe("agy-conv-1");
+      expect(next.resumeFallbackContext).toContain("Build the switcher");
+
+      // Picking the same account again is a no-op switch, not an error.
+      const again = (await (await switchCapacity({ targetAgent: "antigravity", account: 2 })).json()) as SwitchBody;
+      expect(again.switchType).toBe("pool_hop");
+    });
+
+    it("validates input: unknown agent, unknown model, and an empty same-agent switch", async () => {
+      const { switchCapacity, db, thread } = await setup();
+      expect((await switchCapacity({})).status).toBe(400);
+      expect((await switchCapacity({ targetAgent: "grok" })).status).toBe(400);
+      expect((await switchCapacity({ targetAgent: "antigravity" })).status).toBe(400);
+      const badModel = await switchCapacity({ targetAgent: "claude", model: "gpt-9" });
+      expect(badModel.status).toBe(400);
+      // A rejected pick never compacts or moves the thread.
+      expect(db.getThread(thread.id)?.activeAgent).toBe("antigravity");
+      expect(db.getThread(thread.id)?.agentSessions.antigravity).toBe("agy-conv-1");
+    });
+
+    it("hands off across agents: compacts with the incoming agent, switches activeAgent, injects the brief", async () => {
+      const { switchCapacity, claudeRequests, agyRequests, db, thread, baseUrl, accounts } = await setup();
+      // A stale Claude session from earlier in the thread must not swallow the handoff brief.
+      db.updateThread(thread.id, {
+        agentSessions: { ...db.getThread(thread.id)!.agentSessions, claude: "claude-stale" }
+      });
+      const agyCallsBefore = agyRequests.length;
+
+      const res = await switchCapacity({ targetAgent: "claude", model: "sonnet", effort: "high" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as SwitchBody;
+      expect(body.switchType).toBe("cross_agent");
+      expect(body.fromAgent).toBe("antigravity");
+      expect(body.summary).toContain("Ship capacity switcher");
+      expect(body.thread.activeAgent).toBe("claude");
+      expect(body.thread.agentSessions.antigravity).toBeUndefined();
+      expect(body.thread.agentSessions.claude).toBeUndefined();
+      expect(body.thread.compactedSummary).toContain("Ship capacity switcher");
+      expect(body.message?.role).toBe("system");
+      expect(body.message?.metadata.compacted).toBe(true);
+      expect(body.account?.agent).toBe("claude");
+      expect(accounts.getSelection("claude")).toEqual({ model: "sonnet", effort: "high" });
+      // The out-of-quota agy pool was not used to summarize.
+      expect(agyRequests.length).toBe(agyCallsBefore);
+
+      await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt: "Continue" })
+      });
+      const next = claudeRequests.at(-1)!;
+      expect(next.prompt).toBe("Continue");
+      expect(next.conversationId).toBeUndefined();
+      expect(next.context).toContain("=== COMPACTED SESSION HANDOFF ===");
+      expect(next.context).toContain("Ship capacity switcher");
+    });
   });
 });

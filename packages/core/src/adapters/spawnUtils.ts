@@ -7,6 +7,7 @@ import type {
   AgentEvent,
   AgentId,
   AgentResponse,
+  ContextWindowUsage,
   FileChangeSummary,
   GrokPersonaMeta,
   HandoffPayload,
@@ -62,6 +63,38 @@ export async function defaultCheckBinary(bin: string): Promise<boolean> {
 export function formatPromptWithContext(prompt: string, context?: string): string {
   if (!context?.trim()) return prompt;
   return `Shared hub context:\n${context.trim()}\n\nUser request:\n${prompt}`;
+}
+
+/**
+ * Extracts a concise preview from a tool's output payload (string or Claude content blocks),
+ * keeping the tail lines when long so recent command results stay readable.
+ */
+export function clipToolOutput(raw: unknown, max = 500): string | undefined {
+  let text = "";
+  if (typeof raw === "string") {
+    text = raw;
+  } else if (Array.isArray(raw)) {
+    text = raw
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object" && "text" in item && typeof (item as { text?: unknown }).text === "string") {
+          return (item as { text: string }).text;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  } else if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.message === "string") text = obj.message;
+    else if (typeof obj.output === "string") text = obj.output;
+  }
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const tail = lines.length > 8 ? `…\n${lines.slice(-8).join("\n")}` : lines.join("\n");
+  if (tail.length <= max) return tail;
+  return `…${tail.slice(-(max - 1))}`;
 }
 
 export function formatHandoffPrompt(from: AgentId, payload: HandoffPayload): string {
@@ -161,6 +194,7 @@ export async function collectStreamEvents(
   let resultPath: string | undefined;
   let error: string | undefined;
   let usage: UsageSignal | undefined;
+  let contextUsage: ContextWindowUsage | undefined;
   let changedFiles: FileChangeSummary[] | undefined;
   let worktreePath: string | undefined;
   let worktreeBranch: string | undefined;
@@ -171,6 +205,13 @@ export async function collectStreamEvents(
     if (ev.conversationId) conversationId = ev.conversationId;
     if (ev.resultPath) resultPath = ev.resultPath;
     if (ev.usage) usage = ev.usage;
+    if (ev.contextUsage) {
+      contextUsage = {
+        ...contextUsage,
+        ...ev.contextUsage,
+        contextWindow: ev.contextUsage.contextWindow ?? contextUsage?.contextWindow
+      };
+    }
     if (ev.changedFiles) changedFiles = ev.changedFiles;
     if (ev.worktreePath) worktreePath = ev.worktreePath;
     if (ev.worktreeBranch) worktreeBranch = ev.worktreeBranch;
@@ -205,6 +246,7 @@ export async function collectStreamEvents(
         pending,
         error
       }),
+    ...(contextUsage ? { contextUsage } : {}),
     changedFiles,
     worktreePath,
     worktreeBranch,

@@ -44,7 +44,7 @@ describe("git worktree & safety helpers", () => {
       threadTitle: "Build Worktree Diff"
     });
     expect(wt.created).toBe(true);
-    expect(wt.worktreeBranch).toBe("hub/build-worktree-diff-thread-a");
+    expect(wt.worktreeBranch).toBe("feat/build-worktree-diff");
     expect(wt.worktreePath).toContain(path.join(".hub", "worktrees", "thread-abc12345"));
 
     // Main repo remains clean even with .hub/worktrees inside it (.git/info/exclude)
@@ -60,6 +60,9 @@ describe("git worktree & safety helpers", () => {
       worktreeBranch: wt.worktreeBranch
     });
     expect(wtStatus.changedCount).toBe(2);
+    expect(wtStatus.totalAdditions).toBe(2);
+    expect(wtStatus.totalDeletions).toBe(0);
+    expect(wtStatus.files.find((f) => f.path === "temp.txt")?.additions).toBe(1);
 
     const diff = await getGitDiff(wt.worktreePath);
     expect(diff.diff).toContain("+Updated in worktree");
@@ -172,5 +175,41 @@ describe("git worktree & safety helpers", () => {
     expect(lsTree.stdout).toContain("STATE.md");
     expect(lsTree.stdout).not.toContain(".env");
     expect(lsTree.stdout).not.toContain("hub.sqlite");
+  });
+
+  it("uses clean -2 collision suffixes and auto-upgrades placeholder branches on first substantive prompt", async () => {
+    const repo = await initTempRepo();
+
+    const first = await ensureThreadWorktree({
+      repoPath: repo,
+      threadId: "thread-collision-1",
+      threadTitle: "Add mascot animations"
+    });
+    expect(first.worktreeBranch).toBe("feat/add-mascot-animations");
+
+    const second = await ensureThreadWorktree({
+      repoPath: repo,
+      threadId: "thread-collision-2",
+      threadTitle: "Add mascot animations"
+    });
+    expect(second.worktreeBranch).toBe("feat/add-mascot-animations-2");
+
+    const placeholder = await ensureThreadWorktree({
+      repoPath: repo,
+      threadId: "thread-placeholder",
+      threadTitle: "New thread"
+    });
+    expect(placeholder.worktreeBranch).toBe("chore/new-session");
+
+    const upgraded = await ensureThreadWorktree({
+      repoPath: repo,
+      threadId: "thread-placeholder",
+      threadTitle: "New thread",
+      prompt: "Fix Safari refresh bug on iOS",
+      existingWorktreePath: placeholder.worktreePath,
+      existingWorktreeBranch: placeholder.worktreeBranch
+    });
+    expect(upgraded.created).toBe(false);
+    expect(upgraded.worktreeBranch).toBe("fix/safari-refresh-bug-ios");
   });
 });

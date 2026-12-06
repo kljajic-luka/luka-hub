@@ -6,11 +6,13 @@ import type {
   AgentId,
   AgentRequest,
   AgentResponse,
+  ContextWindowUsage,
   EffortLevel,
   HandoffPayload,
   ModelSelection
 } from "../types.js";
 import {
+  clipToolOutput,
   collectStreamEvents,
   defaultCheckBinary,
   defaultSpawn,
@@ -28,7 +30,13 @@ export interface AntigravityConfig {
   bin?: string;
   model?: string;
   workspace?: string;
-  geminiApiKey?: string;
+  /**
+   * Resolved once at the start of every turn: the home folder of the Google account the
+   * turn runs on (ADR 0013, `.hub/agy-accounts/<n>/`). agy keeps its login per home
+   * folder. Undefined = the host's own login. The hub also copies the conversation's
+   * local files into that folder before answering, so `--conversation` can resume there.
+   */
+  resolveAccountHome?: (req: AgentRequest) => string | undefined | Promise<string | undefined>;
   askMode?: string;
   editMode?: string;
   /**
@@ -110,13 +118,13 @@ function defaultProbeHelp(bin: string): Promise<string> {
 }
 
 /**
- * Scrubs work/company credentials and ambient Gemini/Google API keys before
- * spawning `agy`, applying at most a single explicit `GEMINI_API_KEY` (never
- * multi-account key rotation, per Google APIs ToS 2(d) and AGENTS.md Rule 4).
+ * Scrubs work/company credentials and every ambient Gemini/Google API key before
+ * spawning `agy`, so turns always run on a Google AI Pro login (ADR 0013: no paid key).
+ * `home` points the turn at one account's own home folder, where agy keeps that login.
  */
 export function buildAntigravityChildEnv(
   baseEnv: NodeJS.ProcessEnv,
-  config: Pick<AntigravityConfig, "geminiApiKey">
+  config: { home?: string } = {}
 ): NodeJS.ProcessEnv {
   const clean = scrubPersonalEnv(baseEnv, [
     /^(ANTHROPIC|CLAUDE)_/i,
@@ -124,10 +132,113 @@ export function buildAntigravityChildEnv(
     /^(GEMINI|GOOGLE)_API_KEY$/i,
     /^AGY_ACCOUNT$/i
   ]);
-  if (config.geminiApiKey) {
-    clean.GEMINI_API_KEY = config.geminiApiKey;
+  if (config.home) {
+    clean.HOME = config.home;
   }
   return clean;
+}
+
+/**
+ * agy's answer when this login can't resume a conversation: `conversation "<id>" not
+ * found` (checked on agy 1.5.25), or a permission error for another account's conversation.
+ */
+export function isAgyResumeRefusal(error: string | undefined): boolean {
+  if (!error) return false;
+  return (
+    /conversation/i.test(error) &&
+    /not found|no such|unknown|does not exist|permission|denied|forbidden|unauthori[sz]ed|not authori[sz]ed|\b40[34]\b/i.test(error)
+  );
+}
+
+/** The `error` field of agy's JSON result, when stdout holds one. */
+function agyJsonError(stdout: string): string | undefined {
+  try {
+    const parsed = JSON.parse(stdout.trim()) as { error?: unknown };
+    return typeof parsed.error === "string" && parsed.error.trim() ? parsed.error.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const RESUME_FALLBACK_NOTE =
+  "This account could not resume the saved agy conversation, so the turn continues in a fresh conversation with a handoff brief.";
+
+function shortAgyPath(rawPath: string): string {
+  const parts = rawPath.split(/[\\/]/).filter(Boolean);
+  return parts.length <= 2 ? rawPath : parts.slice(-2).join("/");
+}
+
+function clipAgyLine(text: string, max = 64): string {
+  const clean = text.trim().split(/\r?\n/)[0] ?? "";
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function formatAgyToolDetail(toolInfo: unknown): string | undefined {
+  if (!toolInfo || typeof toolInfo !== "object" || Array.isArray(toolInfo)) return undefined;
+  const info = toolInfo as Record<string, unknown>;
+  const params =
+    info.parameters && typeof info.parameters === "object" && !Array.isArray(info.parameters)
+      ? (info.parameters as Record<string, unknown>)
+      : info;
+  const pathVal =
+    typeof params.Path === "string"
+      ? params.Path
+      : typeof params.TargetFile === "string"
+        ? params.TargetFile
+        : typeof params.SearchPath === "string"
+          ? params.SearchPath
+          : typeof params.DirectoryPath === "string"
+            ? params.DirectoryPath
+            : undefined;
+  if (pathVal?.trim()) return shortAgyPath(pathVal.trim());
+  const cmdVal =
+    typeof params.CommandLine === "string"
+      ? params.CommandLine
+      : typeof params.Query === "string"
+        ? params.Query
+        : typeof params.Url === "string"
+          ? params.Url
+          : undefined;
+  if (cmdVal?.trim()) return clipAgyLine(cmdVal, 64);
+  return undefined;
+}
+
+function extractAgyContextUsage(usageObj: unknown): ContextWindowUsage | undefined {
+  if (!usageObj || typeof usageObj !== "object" || Array.isArray(usageObj)) return undefined;
+  const u = usageObj as Record<string, unknown>;
+  const input =
+    typeof u.input_tokens === "number"
+      ? u.input_tokens
+      : typeof u.inputTokens === "number"
+        ? u.inputTokens
+        : 0;
+  const cacheRead =
+    typeof u.cache_read_tokens === "number"
+      ? u.cache_read_tokens
+      : typeof u.cacheReadTokens === "number"
+        ? u.cacheReadTokens
+        : 0;
+  const usedTokens = Math.max(0, input + cacheRead);
+  if (usedTokens <= 0) return undefined;
+  const outputTokens =
+    typeof u.output_tokens === "number"
+      ? u.output_tokens
+      : typeof u.outputTokens === "number"
+        ? u.outputTokens
+        : undefined;
+  const contextWindow =
+    typeof u.context_window === "number" && u.context_window > 0
+      ? u.context_window
+      : typeof u.contextWindow === "number" && u.contextWindow > 0
+        ? u.contextWindow
+        : undefined;
+  return {
+    usedTokens,
+    ...(contextWindow ? { contextWindow } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+    source: "antigravity"
+  };
 }
 
 function extractAgyRawUsage(data: Record<string, unknown>): {
@@ -175,7 +286,8 @@ export function interpretAgyResult(result: Record<string, unknown>): {
     : "";
   const text = `${response.trimEnd()}${note}`.trim();
   if (status !== "SUCCESS") {
-    return { text, error: `Antigravity finished with status ${status}`, conversationId };
+    const detail = typeof result.error === "string" && result.error.trim() ? `: ${result.error.trim()}` : "";
+    return { text, error: `Antigravity finished with status ${status}${detail}`, conversationId };
   }
   return { text, conversationId };
 }
@@ -207,16 +319,117 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
     const step = data.step_update as Record<string, unknown>;
     const stepConversation =
       typeof step.conversation_id === "string" ? step.conversation_id : conversationId;
+    const contextUsage = extractAgyContextUsage(step.usage);
+
+    if (step.step_type === "tool" && typeof step.tool_name === "string") {
+      const toolId = step.step_index !== undefined ? String(step.step_index) : undefined;
+      const toolDetail = formatAgyToolDetail(step.tool_info);
+      if (step.state === "ACTIVE") {
+        return [
+          {
+            type: "tool",
+            agent: agentId,
+            text: step.tool_name,
+            ...(toolDetail ? { toolDetail } : {}),
+            ...(toolId ? { toolId } : {}),
+            toolStatus: "running",
+            conversationId: stepConversation,
+            ...(contextUsage ? { contextUsage } : {}),
+            raw: data
+          }
+        ];
+      }
+      if (step.state === "DONE" || step.state === "ERROR" || step.state === "FAILED") {
+        const toolInfo =
+          step.tool_info && typeof step.tool_info === "object" && !Array.isArray(step.tool_info)
+            ? (step.tool_info as Record<string, unknown>)
+            : undefined;
+        const toolDurationMs =
+          typeof step.duration_seconds === "number" && Number.isFinite(step.duration_seconds)
+            ? Math.max(0, Math.round(step.duration_seconds * 1000))
+            : undefined;
+        const toolOutput = clipToolOutput(toolInfo?.output ?? toolInfo?.error);
+        return [
+          {
+            type: "tool",
+            agent: agentId,
+            text: step.tool_name,
+            ...(toolDetail ? { toolDetail } : {}),
+            ...(toolId ? { toolId } : {}),
+            toolStatus: step.state === "DONE" ? "done" : "error",
+            ...(toolDurationMs !== undefined ? { toolDurationMs } : {}),
+            ...(toolOutput ? { toolOutput } : {}),
+            conversationId: stepConversation,
+            ...(contextUsage ? { contextUsage } : {}),
+            raw: data
+          }
+        ];
+      }
+      return [
+        {
+          type: "delta",
+          agent: agentId,
+          text: "",
+          conversationId: stepConversation,
+          ...(contextUsage ? { contextUsage } : {}),
+          raw: data
+        }
+      ];
+    }
+
+    const thinkingText =
+      typeof step.thinking_delta === "string"
+        ? step.thinking_delta
+        : typeof step.thought === "string"
+          ? step.thought
+          : step.step_type === "thinking" && typeof step.text_delta === "string"
+            ? step.text_delta
+            : "";
+    if (thinkingText) {
+      return [
+        {
+          type: "thinking",
+          agent: agentId,
+          text: thinkingText,
+          conversationId: stepConversation,
+          ...(contextUsage ? { contextUsage } : {}),
+          raw: data
+        }
+      ];
+    }
+
     const text =
       step.step_type === "agent_response" && typeof step.text_delta === "string"
         ? step.text_delta
         : "";
-    return [{ type: "delta", agent: agentId, text, conversationId: stepConversation, raw: data }];
+    if (step.step_type === "agent_response" && step.state === "DONE" && text) {
+      return [
+        {
+          type: "message",
+          agent: agentId,
+          text,
+          conversationId: stepConversation,
+          ...(contextUsage ? { contextUsage } : {}),
+          raw: data
+        }
+      ];
+    }
+    return [
+      {
+        type: "delta",
+        agent: agentId,
+        text,
+        conversationId: stepConversation,
+        ...(contextUsage ? { contextUsage } : {}),
+        raw: data
+      }
+    ];
   }
   if (data.event === "result" && data.result && typeof data.result === "object") {
     const result = data.result as Record<string, unknown>;
     const interpreted = interpretAgyResult(result);
     const rawUsage = extractAgyRawUsage(result);
+    const contextUsage = extractAgyContextUsage(result.usage);
     if (interpreted.error) {
       return [
         {
@@ -225,6 +438,7 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
           error: interpreted.error,
           conversationId: interpreted.conversationId,
           usage: classifyUsageSignal({ agentId, error: interpreted.error, rawUsage }),
+          ...(contextUsage ? { contextUsage } : {}),
           raw: data
         }
       ];
@@ -236,12 +450,26 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
         text: interpreted.text,
         conversationId: interpreted.conversationId,
         usage: classifyUsageSignal({ agentId, rawUsage }),
+        ...(contextUsage ? { contextUsage } : {}),
         raw: data
       }
     ];
   }
   if (data.event === "init") {
-    return [{ type: "delta", agent: agentId, text: "", conversationId, raw: data }];
+    const initObj =
+      data.init && typeof data.init === "object" && !Array.isArray(data.init)
+        ? (data.init as Record<string, unknown>)
+        : undefined;
+    const initModel = typeof initObj?.model === "string" ? initObj.model : undefined;
+    return [
+      {
+        type: "start",
+        agent: agentId,
+        conversationId,
+        ...(initModel ? { model: initModel } : {}),
+        raw: data
+      }
+    ];
   }
 
   if (data.type === "error" || typeof data.error === "string") {
@@ -306,7 +534,7 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly bin: string;
   private readonly model: string;
   private readonly workspace?: string;
-  private readonly geminiApiKey?: string;
+  private readonly resolveAccountHome?: AntigravityConfig["resolveAccountHome"];
   private readonly askCliMode: string;
   private readonly editCliMode: string;
   private readonly editSkipPermissions: boolean;
@@ -322,7 +550,7 @@ export class AntigravityAdapter implements AgentAdapter {
     // Empty = let agy pick its own default model (no guessed model names).
     this.model = config.model ?? process.env.AGY_MODEL ?? "";
     this.workspace = config.workspace || process.env.AGY_WORKSPACE || undefined;
-    this.geminiApiKey = config.geminiApiKey ?? process.env.GEMINI_API_KEY;
+    this.resolveAccountHome = config.resolveAccountHome;
     this.askCliMode = config.askMode || process.env.AGY_ASK_MODE || "plan";
     this.editCliMode = config.editMode || process.env.AGY_EDIT_MODE || "accept-edits";
     this.editSkipPermissions =
@@ -410,17 +638,34 @@ export class AntigravityAdapter implements AgentAdapter {
     return args;
   }
 
-  private buildEnv(req: AgentRequest): NodeJS.ProcessEnv {
-    return applyAgentGuards(
-      buildAntigravityChildEnv(this.baseEnv, {
-        geminiApiKey: this.geminiApiKey
-      }),
-      { gitIdentity: req.gitIdentity }
-    );
+  private buildEnv(req: AgentRequest, home: string | undefined): NodeJS.ProcessEnv {
+    return applyAgentGuards(buildAntigravityChildEnv(this.baseEnv, { home }), {
+      gitIdentity: req.gitIdentity
+    });
+  }
+
+  /** The account home for this turn, or an error that refuses the turn (never a silent fallback). */
+  private async accountHome(req: AgentRequest): Promise<{ home?: string; error?: string }> {
+    if (!this.resolveAccountHome) return {};
+    try {
+      const home = await this.resolveAccountHome(req);
+      return home ? { home } : {};
+    } catch (err) {
+      return { error: `Could not prepare the Google account for this turn: ${(err as Error).message}` };
+    }
   }
 
   private async refusal(req: AgentRequest): Promise<string | undefined> {
     return (await this.supportError()) ?? editModeIdentityError(req.executionMode, req.gitIdentity);
+  }
+
+  /** The same turn in a fresh conversation, carrying the handoff brief instead of the resume. */
+  private freshRetry(req: AgentRequest): AgentRequest {
+    return { ...req, conversationId: undefined, context: req.resumeFallbackContext };
+  }
+
+  private canRetryFresh(req: AgentRequest): boolean {
+    return Boolean(req.conversationId) && req.resumeFallbackContext !== undefined;
   }
 
   stream(req: AgentRequest): AsyncIterable<AgentEvent> {
@@ -433,17 +678,64 @@ export class AntigravityAdapter implements AgentAdapter {
       yield* refusedStream(this.id, refusal);
       return;
     }
+    const account = await this.accountHome(req);
+    if (account.error) {
+      yield* refusedStream(this.id, account.error);
+      return;
+    }
     const support = await this.getCliSupport();
-    yield* streamChildProcessNdjson({
-      agentId: this.id,
-      command: this.bin,
-      args: this.buildArgs(req, "stream-json", support),
-      cwd: req.cwd ?? this.workspace,
-      env: this.buildEnv(req),
-      signal: req.signal,
-      spawnFn: this.spawnFn,
-      parseLine: (line) => parseAntigravityNdjsonLine(line, this.id)
-    });
+    const env = this.buildEnv(req, account.home);
+    const run = (r: AgentRequest) =>
+      streamChildProcessNdjson({
+        agentId: this.id,
+        command: this.bin,
+        args: this.buildArgs(r, "stream-json", support),
+        cwd: r.cwd ?? this.workspace,
+        env,
+        signal: r.signal,
+        spawnFn: this.spawnFn,
+        parseLine: (line) => parseAntigravityNdjsonLine(line, this.id)
+      });
+
+    if (!this.canRetryFresh(req)) {
+      yield* run(req);
+      return;
+    }
+
+    // Hold events until the resume is clearly accepted: a refusal arrives before any
+    // output, and then the turn reruns fresh instead of failing.
+    const held: AgentEvent[] = [];
+    let accepted = false;
+    let refused = false;
+    for await (const ev of run(req)) {
+      if (accepted) {
+        yield ev;
+        continue;
+      }
+      const error = ev.type === "error" || ev.type === "done" ? ev.error : undefined;
+      if (error && isAgyResumeRefusal(error)) {
+        refused = true;
+        break;
+      }
+      held.push(ev);
+      if (ev.type !== "start") {
+        accepted = true;
+        for (const h of held) yield h;
+        held.length = 0;
+      }
+    }
+    if (!refused) {
+      for (const h of held) yield h;
+      return;
+    }
+    yield {
+      type: "tool",
+      agent: this.id,
+      text: "Fresh conversation",
+      toolDetail: RESUME_FALLBACK_NOTE,
+      toolStatus: "done"
+    };
+    yield* run(this.freshRetry(req));
   }
 
   async send(req: AgentRequest): Promise<AgentResponse> {
@@ -451,11 +743,24 @@ export class AntigravityAdapter implements AgentAdapter {
     if (refusal) {
       return collectStreamEvents(this.id, refusedStream(this.id, refusal));
     }
+    const account = await this.accountHome(req);
+    if (account.error) {
+      return collectStreamEvents(this.id, refusedStream(this.id, account.error));
+    }
     const support = await this.getCliSupport();
+    const env = this.buildEnv(req, account.home);
+    const first = await this.sendOnce(req, env, support);
+    if (this.canRetryFresh(req) && isAgyResumeRefusal(first.error)) {
+      return this.sendOnce(this.freshRetry(req), env, support);
+    }
+    return first;
+  }
+
+  private sendOnce(req: AgentRequest, env: NodeJS.ProcessEnv, support: AgyCliSupport): Promise<AgentResponse> {
     return new Promise<AgentResponse>((resolve) => {
       const child = this.spawnFn(this.bin, this.buildArgs(req, "json", support), {
         cwd: req.cwd ?? this.workspace,
-        env: this.buildEnv(req),
+        env,
         stdio: ["ignore", "pipe", "pipe"]
       });
 
@@ -497,7 +802,7 @@ export class AntigravityAdapter implements AgentAdapter {
       });
       child.on("close", (code) => {
         if (code !== 0 && code !== null) {
-          const errText = stderr.trim() || `${this.bin} exited with code ${code}`;
+          const errText = agyJsonError(stdout) || stderr.trim() || `${this.bin} exited with code ${code}`;
           finish({
             agent: this.id,
             text: stdout.trim(),

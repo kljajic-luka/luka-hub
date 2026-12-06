@@ -26,6 +26,17 @@ export interface UpsertWorkspaceInput {
   defaultAgent?: string;
 }
 
+export interface ThreadContextUsage {
+  usedTokens: number;
+  contextWindow?: number | null;
+  outputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  cacheCreationTokens?: number | null;
+  model?: string | null;
+  agent: string;
+  updatedAt: string;
+}
+
 export interface ThreadRecord {
   id: string;
   workspaceId: string;
@@ -34,6 +45,10 @@ export interface ThreadRecord {
   mode: ThreadMode;
   worktreePath: string | null;
   worktreeBranch: string | null;
+  agentSessions: Record<string, string>;
+  contextUsage: ThreadContextUsage | null;
+  compactedSummary: string | null;
+  compactedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,6 +61,10 @@ export interface CreateThreadInput {
   mode?: ThreadMode;
   worktreePath?: string | null;
   worktreeBranch?: string | null;
+  agentSessions?: Record<string, string>;
+  contextUsage?: ThreadContextUsage | null;
+  compactedSummary?: string | null;
+  compactedAt?: string | null;
 }
 
 export interface UpdateThreadInput {
@@ -54,6 +73,24 @@ export interface UpdateThreadInput {
   mode?: ThreadMode;
   worktreePath?: string | null;
   worktreeBranch?: string | null;
+  agentSessions?: Record<string, string>;
+  contextUsage?: ThreadContextUsage | null;
+  compactedSummary?: string | null;
+  compactedAt?: string | null;
+}
+
+export type RunCheckpointStatus = "running" | "completed" | "interrupted" | "cancelled" | "error";
+
+export interface RunCheckpointInput {
+  id: string;
+  threadId: string;
+  workspaceId: string;
+  agent: string;
+  model?: string | null;
+  prompt: string;
+  partialText?: string;
+  activity?: unknown[];
+  startedAt?: string;
 }
 
 export interface MessageRecord {
@@ -137,6 +174,72 @@ export interface CreateGrokRequestInput {
   webhookTriggered?: boolean;
 }
 
+export type ReviewItemKind = "decision" | "idea" | "lesson";
+export type ReviewItemOrigin = "distill" | "after_turn";
+export type ReviewItemStatus = "pending" | "approved" | "dropped";
+
+export interface ReviewItemRecord {
+  id: string;
+  workspaceId: string;
+  threadId: string | null;
+  kind: ReviewItemKind;
+  origin: ReviewItemOrigin;
+  status: ReviewItemStatus;
+  title: string;
+  payload: Record<string, unknown>;
+  proposedBy: string | null;
+  sourceMessageId: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface CreateReviewItemInput {
+  id?: string;
+  workspaceId: string;
+  threadId?: string | null;
+  kind: ReviewItemKind;
+  origin: ReviewItemOrigin;
+  title: string;
+  payload: Record<string, unknown>;
+  proposedBy?: string | null;
+  sourceMessageId?: string | null;
+}
+
+export type RunOutputKind = "image" | "mockup" | "report" | "file";
+
+export interface RunOutputRecord {
+  id: string;
+  runId: string;
+  workspaceId: string;
+  threadId: string | null;
+  messageId: string | null;
+  agent: string | null;
+  kind: RunOutputKind;
+  title: string;
+  filename: string;
+  relPath: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewText: string | null;
+  createdAt: string;
+}
+
+export interface AddRunOutputInput {
+  id?: string;
+  runId: string;
+  workspaceId: string;
+  threadId?: string | null;
+  messageId?: string | null;
+  agent?: string | null;
+  kind: RunOutputKind;
+  title: string;
+  filename: string;
+  relPath: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewText?: string | null;
+}
+
 interface WorkspaceRow {
   id: string;
   name: string;
@@ -155,6 +258,10 @@ interface ThreadRow {
   mode: ThreadMode;
   worktree_path: string | null;
   worktree_branch: string | null;
+  agent_sessions_json: string | null;
+  context_usage_json: string | null;
+  compacted_summary: string | null;
+  compacted_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -186,6 +293,38 @@ interface MessageRow {
   created_at: string;
 }
 
+interface ReviewItemRow {
+  id: string;
+  workspace_id: string;
+  thread_id: string | null;
+  kind: ReviewItemKind;
+  origin: ReviewItemOrigin;
+  status: ReviewItemStatus;
+  title: string;
+  payload_json: string;
+  proposed_by: string | null;
+  source_message_id: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+interface RunOutputRow {
+  id: string;
+  run_id: string;
+  workspace_id: string;
+  thread_id: string | null;
+  message_id: string | null;
+  agent: string | null;
+  kind: RunOutputKind;
+  title: string;
+  filename: string;
+  rel_path: string;
+  mime_type: string;
+  size_bytes: number;
+  preview_text: string | null;
+  created_at: string;
+}
+
 function mapWorkspace(row: WorkspaceRow): WorkspaceRecord {
   return {
     id: row.id,
@@ -199,6 +338,28 @@ function mapWorkspace(row: WorkspaceRow): WorkspaceRecord {
 }
 
 function mapThread(row: ThreadRow): ThreadRecord {
+  let agentSessions: Record<string, string> = {};
+  if (row.agent_sessions_json) {
+    try {
+      const parsed: unknown = JSON.parse(row.agent_sessions_json);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        agentSessions = parsed as Record<string, string>;
+      }
+    } catch {
+      agentSessions = {};
+    }
+  }
+  let contextUsage: ThreadContextUsage | null = null;
+  if (row.context_usage_json) {
+    try {
+      const parsed: unknown = JSON.parse(row.context_usage_json);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        contextUsage = parsed as ThreadContextUsage;
+      }
+    } catch {
+      contextUsage = null;
+    }
+  }
   return {
     id: row.id,
     workspaceId: row.workspace_id,
@@ -207,6 +368,10 @@ function mapThread(row: ThreadRow): ThreadRecord {
     mode: row.mode,
     worktreePath: row.worktree_path ?? null,
     worktreeBranch: row.worktree_branch ?? null,
+    agentSessions,
+    contextUsage,
+    compactedSummary: row.compacted_summary ?? null,
+    compactedAt: row.compacted_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -247,6 +412,51 @@ function mapMessage(row: MessageRow): MessageRecord {
     agent: row.agent,
     content: row.content,
     metadata,
+    createdAt: row.created_at
+  };
+}
+
+function mapReviewItem(row: ReviewItemRow): ReviewItemRecord {
+  let payload: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(row.payload_json);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      payload = parsed as Record<string, unknown>;
+    }
+  } catch {
+    payload = {};
+  }
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    threadId: row.thread_id ?? null,
+    kind: row.kind,
+    origin: row.origin,
+    status: row.status,
+    title: row.title,
+    payload,
+    proposedBy: row.proposed_by ?? null,
+    sourceMessageId: row.source_message_id ?? null,
+    createdAt: row.created_at,
+    resolvedAt: row.resolved_at ?? null
+  };
+}
+
+function mapRunOutput(row: RunOutputRow): RunOutputRecord {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    workspaceId: row.workspace_id,
+    threadId: row.thread_id ?? null,
+    messageId: row.message_id ?? null,
+    agent: row.agent ?? null,
+    kind: row.kind,
+    title: row.title,
+    filename: row.filename,
+    relPath: row.rel_path,
+    mimeType: row.mime_type,
+    sizeBytes: Number(row.size_bytes),
+    previewText: row.preview_text ?? null,
     createdAt: row.created_at
   };
 }
@@ -356,10 +566,70 @@ export class HubDatabase {
         ON usage_events(agent, created_at);
       CREATE INDEX IF NOT EXISTS idx_grok_requests_workspace_status
         ON grok_requests(workspace_id, status, created_at);
+
+      CREATE TABLE IF NOT EXISTS review_items (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('decision', 'idea', 'lesson')),
+        origin TEXT NOT NULL CHECK(origin IN ('distill', 'after_turn')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'dropped')),
+        title TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        proposed_by TEXT,
+        source_message_id TEXT,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_review_items_workspace_status
+        ON review_items(workspace_id, status, created_at);
+
+      CREATE TABLE IF NOT EXISTS run_outputs (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
+        message_id TEXT,
+        agent TEXT,
+        kind TEXT NOT NULL CHECK(kind IN ('image', 'mockup', 'report', 'file')),
+        title TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        preview_text TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_run_outputs_workspace_created
+        ON run_outputs(workspace_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS run_checkpoints (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        workspace_id TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        model TEXT,
+        prompt TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('running', 'completed', 'interrupted', 'cancelled', 'error')),
+        partial_text TEXT NOT NULL DEFAULT '',
+        activity_json TEXT,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_run_checkpoints_status
+        ON run_checkpoints(status, updated_at);
     `);
 
     this.ensureColumn("threads", "worktree_path", "TEXT");
     this.ensureColumn("threads", "worktree_branch", "TEXT");
+    this.ensureColumn("threads", "agent_sessions_json", "TEXT");
+    this.ensureColumn("threads", "context_usage_json", "TEXT");
+    this.ensureColumn("threads", "compacted_summary", "TEXT");
+    this.ensureColumn("threads", "compacted_at", "TEXT");
     this.ensureColumn("usage_events", "signal_code", "TEXT");
     this.ensureColumn("usage_events", "cooldown_until", "TEXT");
     this.ensureColumn("usage_events", "hint", "TEXT");
@@ -426,10 +696,12 @@ export class HubDatabase {
     const id = input.id ?? randomUUID();
     const activeAgent = input.activeAgent ?? "claude";
     const mode = input.mode ?? "ask";
+    const agentSessionsJson = input.agentSessions ? JSON.stringify(input.agentSessions) : null;
+    const contextUsageJson = input.contextUsage ? JSON.stringify(input.contextUsage) : null;
     this.db
       .prepare(
-        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, compacted_summary, compacted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -439,6 +711,10 @@ export class HubDatabase {
         mode,
         input.worktreePath ?? null,
         input.worktreeBranch ?? null,
+        agentSessionsJson,
+        contextUsageJson,
+        input.compactedSummary ?? null,
+        input.compactedAt ?? null,
         now,
         now
       );
@@ -455,14 +731,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, compacted_summary, compacted_at, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, compacted_summary, compacted_at, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -474,7 +750,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, compacted_summary, compacted_at, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -493,14 +769,34 @@ export class HubDatabase {
       patch.worktreePath !== undefined ? patch.worktreePath : existing.worktreePath;
     const worktreeBranch =
       patch.worktreeBranch !== undefined ? patch.worktreeBranch : existing.worktreeBranch;
+    const agentSessions =
+      patch.agentSessions !== undefined ? patch.agentSessions : existing.agentSessions;
+    const contextUsage =
+      patch.contextUsage !== undefined ? patch.contextUsage : existing.contextUsage;
+    const compactedSummary =
+      patch.compactedSummary !== undefined ? patch.compactedSummary : existing.compactedSummary;
+    const compactedAt =
+      patch.compactedAt !== undefined ? patch.compactedAt : existing.compactedAt;
 
     this.db
       .prepare(
         `UPDATE threads
-         SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, updated_at = ?
+         SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, compacted_summary = ?, compacted_at = ?, updated_at = ?
          WHERE id = ?`
       )
-      .run(title, activeAgent, mode, worktreePath, worktreeBranch, now, id);
+      .run(
+        title,
+        activeAgent,
+        mode,
+        worktreePath,
+        worktreeBranch,
+        Object.keys(agentSessions).length > 0 ? JSON.stringify(agentSessions) : null,
+        contextUsage ? JSON.stringify(contextUsage) : null,
+        compactedSummary,
+        compactedAt,
+        now,
+        id
+      );
 
     return this.getThread(id);
   }
@@ -542,6 +838,26 @@ export class HubDatabase {
       )
       .all(threadId) as unknown as MessageRow[];
     return rows.map(mapMessage);
+  }
+
+  getMessage(id: string): MessageRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, thread_id, role, agent, content, metadata_json, created_at
+         FROM messages WHERE id = ?`
+      )
+      .get(id) as unknown as MessageRow | undefined;
+    return row ? mapMessage(row) : null;
+  }
+
+  updateMessageMetadata(id: string, patch: Record<string, unknown>): MessageRecord | null {
+    const existing = this.getMessage(id);
+    if (!existing) return null;
+    const merged = { ...(existing.metadata ?? {}), ...patch };
+    this.db
+      .prepare(`UPDATE messages SET metadata_json = ? WHERE id = ?`)
+      .run(JSON.stringify(merged), id);
+    return this.getMessage(id);
   }
 
   recordUsage(input: UsageEventInput): void {
@@ -764,5 +1080,342 @@ export class HubDatabase {
             .get()
     ) as unknown as { cnt: number };
     return Number(row?.cnt ?? 0);
+  }
+
+  // ---- Review Queue (Distill + After-Turn Lesson Proposals) ----
+
+  addReviewItem(input: CreateReviewItemInput): ReviewItemRecord {
+    const id = input.id ?? randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO review_items (
+           id, workspace_id, thread_id, kind, origin, status, title, payload_json,
+           proposed_by, source_message_id, created_at, resolved_at
+         ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, NULL)`
+      )
+      .run(
+        id,
+        input.workspaceId,
+        input.threadId ?? null,
+        input.kind,
+        input.origin,
+        input.title,
+        JSON.stringify(input.payload),
+        input.proposedBy ?? null,
+        input.sourceMessageId ?? null,
+        now
+      );
+    const created = this.getReviewItem(id);
+    if (!created) {
+      throw new Error(`Failed to read back review item: ${id}`);
+    }
+    return created;
+  }
+
+  getReviewItem(id: string): ReviewItemRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, workspace_id, thread_id, kind, origin, status, title, payload_json,
+                proposed_by, source_message_id, created_at, resolved_at
+         FROM review_items WHERE id = ?`
+      )
+      .get(id) as unknown as ReviewItemRow | undefined;
+    return row ? mapReviewItem(row) : null;
+  }
+
+  listReviewItems(opts?: {
+    workspaceId?: string;
+    threadId?: string;
+    status?: ReviewItemStatus | "all";
+  }): ReviewItemRecord[] {
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (opts?.workspaceId) {
+      clauses.push("workspace_id = ?");
+      params.push(opts.workspaceId);
+    }
+    if (opts?.threadId) {
+      clauses.push("thread_id = ?");
+      params.push(opts.threadId);
+    }
+    if (opts?.status && opts.status !== "all") {
+      clauses.push("status = ?");
+      params.push(opts.status);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT id, workspace_id, thread_id, kind, origin, status, title, payload_json,
+                proposed_by, source_message_id, created_at, resolved_at
+         FROM review_items
+         ${whereSql}
+         ORDER BY created_at DESC, rowid DESC`
+      )
+      .all(...params) as unknown as ReviewItemRow[];
+    return rows.map(mapReviewItem);
+  }
+
+  updateReviewItem(
+    id: string,
+    patch: {
+      title?: string;
+      payload?: Record<string, unknown>;
+      status?: ReviewItemStatus;
+      resolvedAt?: string | null;
+    }
+  ): ReviewItemRecord | null {
+    const existing = this.getReviewItem(id);
+    if (!existing) return null;
+    const title = patch.title ?? existing.title;
+    const payload = patch.payload ?? existing.payload;
+    const status = patch.status ?? existing.status;
+    const resolvedAt =
+      patch.resolvedAt !== undefined ? patch.resolvedAt : existing.resolvedAt;
+    this.db
+      .prepare(
+        `UPDATE review_items
+         SET title = ?, payload_json = ?, status = ?, resolved_at = ?
+         WHERE id = ?`
+      )
+      .run(title, JSON.stringify(payload), status, resolvedAt, id);
+    return this.getReviewItem(id);
+  }
+
+  countPendingReviewItems(workspaceId?: string): number {
+    const row = (
+      workspaceId
+        ? this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM review_items WHERE status = 'pending' AND workspace_id = ?`
+            )
+            .get(workspaceId)
+        : this.db
+            .prepare(`SELECT COUNT(*) AS cnt FROM review_items WHERE status = 'pending'`)
+            .get()
+    ) as unknown as { cnt: number };
+    return Number(row?.cnt ?? 0);
+  }
+
+  // ---- Per-Run Outputs ----
+
+  addRunOutput(input: AddRunOutputInput): RunOutputRecord {
+    const id = input.id ?? randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO run_outputs (
+           id, run_id, workspace_id, thread_id, message_id, agent, kind, title,
+           filename, rel_path, mime_type, size_bytes, preview_text, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.runId,
+        input.workspaceId,
+        input.threadId ?? null,
+        input.messageId ?? null,
+        input.agent ?? null,
+        input.kind,
+        input.title,
+        input.filename,
+        input.relPath,
+        input.mimeType,
+        input.sizeBytes,
+        input.previewText ?? null,
+        now
+      );
+    const created = this.getRunOutput(id);
+    if (!created) {
+      throw new Error(`Failed to read back run output: ${id}`);
+    }
+    return created;
+  }
+
+  getRunOutput(id: string): RunOutputRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, run_id, workspace_id, thread_id, message_id, agent, kind, title,
+                filename, rel_path, mime_type, size_bytes, preview_text, created_at
+         FROM run_outputs WHERE id = ?`
+      )
+      .get(id) as unknown as RunOutputRow | undefined;
+    return row ? mapRunOutput(row) : null;
+  }
+
+  listRunOutputs(opts?: {
+    workspaceId?: string;
+    threadId?: string;
+    runId?: string;
+    kind?: RunOutputKind;
+  }): RunOutputRecord[] {
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (opts?.workspaceId) {
+      clauses.push("workspace_id = ?");
+      params.push(opts.workspaceId);
+    }
+    if (opts?.threadId) {
+      clauses.push("thread_id = ?");
+      params.push(opts.threadId);
+    }
+    if (opts?.runId) {
+      clauses.push("run_id = ?");
+      params.push(opts.runId);
+    }
+    if (opts?.kind) {
+      clauses.push("kind = ?");
+      params.push(opts.kind);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT id, run_id, workspace_id, thread_id, message_id, agent, kind, title,
+                filename, rel_path, mime_type, size_bytes, preview_text, created_at
+         FROM run_outputs
+         ${whereSql}
+         ORDER BY created_at DESC, rowid DESC`
+      )
+      .all(...params) as unknown as RunOutputRow[];
+    return rows.map(mapRunOutput);
+  }
+
+  deleteRunOutput(id: string): boolean {
+    const res = this.db.prepare(`DELETE FROM run_outputs WHERE id = ?`).run(id);
+    return Number(res.changes) > 0;
+  }
+
+  // ---- Run Checkpoints & Restart Recovery ----
+
+  upsertRunCheckpoint(input: RunCheckpointInput): void {
+    const now = new Date().toISOString();
+    const startedAt = input.startedAt ?? now;
+    const activityJson = input.activity ? JSON.stringify(input.activity) : null;
+    this.db
+      .prepare(
+        `INSERT INTO run_checkpoints (
+           id, thread_id, workspace_id, agent, model, prompt, status, partial_text, activity_json, started_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           model = COALESCE(excluded.model, run_checkpoints.model),
+           partial_text = excluded.partial_text,
+           activity_json = excluded.activity_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        input.id,
+        input.threadId,
+        input.workspaceId,
+        input.agent,
+        input.model ?? null,
+        input.prompt,
+        input.partialText ?? "",
+        activityJson,
+        startedAt,
+        now
+      );
+  }
+
+  finishRunCheckpoint(
+    id: string,
+    status: Exclude<RunCheckpointStatus, "running">,
+    opts?: { partialText?: string; activity?: unknown[]; model?: string | null }
+  ): void {
+    const now = new Date().toISOString();
+    if (opts) {
+      this.db
+        .prepare(
+          `UPDATE run_checkpoints
+           SET status = ?,
+               partial_text = COALESCE(?, partial_text),
+               activity_json = COALESCE(?, activity_json),
+               model = COALESCE(?, model),
+               updated_at = ?,
+               finished_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          status,
+          opts.partialText ?? null,
+          opts.activity ? JSON.stringify(opts.activity) : null,
+          opts.model ?? null,
+          now,
+          now,
+          id
+        );
+      return;
+    }
+    this.db
+      .prepare(
+        `UPDATE run_checkpoints
+         SET status = ?, updated_at = ?, finished_at = ?
+         WHERE id = ?`
+      )
+      .run(status, now, now, id);
+  }
+
+  markOrphanedRunsInterrupted(): number {
+    const rows = this.db
+      .prepare(
+        `SELECT id, thread_id, workspace_id, agent, model, prompt, partial_text, activity_json, started_at
+         FROM run_checkpoints
+         WHERE status = 'running'
+         ORDER BY started_at ASC`
+      )
+      .all() as unknown as Array<{
+      id: string;
+      thread_id: string;
+      workspace_id: string;
+      agent: string;
+      model: string | null;
+      prompt: string;
+      partial_text: string;
+      activity_json: string | null;
+      started_at: string;
+    }>;
+
+    if (rows.length === 0) return 0;
+    const now = new Date().toISOString();
+    let recovered = 0;
+
+    for (const row of rows) {
+      this.db
+        .prepare(
+          `UPDATE run_checkpoints
+           SET status = 'interrupted', updated_at = ?, finished_at = ?
+           WHERE id = ?`
+        )
+        .run(now, now, row.id);
+
+      const thread = this.getThread(row.thread_id);
+      if (!thread) continue;
+
+      let activity: unknown[] | undefined;
+      if (row.activity_json) {
+        try {
+          const parsed: unknown = JSON.parse(row.activity_json);
+          if (Array.isArray(parsed) && parsed.length > 0) activity = parsed;
+        } catch {
+          activity = undefined;
+        }
+      }
+
+      this.addMessage({
+        threadId: row.thread_id,
+        role: "assistant",
+        agent: row.agent,
+        content: row.partial_text || "",
+        metadata: {
+          interrupted: true,
+          interruptedRunId: row.id,
+          interruptedPrompt: row.prompt,
+          ...(row.model ? { model: row.model } : {}),
+          ...(activity ? { activity } : {})
+        }
+      });
+      recovered += 1;
+    }
+
+    return recovered;
   }
 }

@@ -14,12 +14,34 @@ npm run dev:server
 
 Open `http://127.0.0.1:3001` locally (or `npm run dev:web` at `http://127.0.0.1:5173` during frontend dev). For always-on WSL2 + Tailscale Serve HTTPS + Mac Mini migration, see [docs/deployment-wsl2-tailscale.md](docs/deployment-wsl2-tailscale.md).
 
+## Desktop App (Safari Dock App, Start/Stop by Hand)
+
+On the MacBook, the hub runs manually (no `launchd` service by design) and opens as a standalone Safari Dock app:
+
+1. **Start the hub** on `http://127.0.0.1:3001` with personal credentials and registered repo roots:
+
+   ```bash
+   PATH="$HOME/.local/bin:$PATH" \
+   CLAUDE_CONFIG_DIR="$HOME/.claude-personal" \
+   PERSONAL_GIT_NAME='Luka Kljajic' \
+   PERSONAL_GIT_EMAIL='luka.kljajic@outlook.com' \
+   HUB_WORKSPACE_ROOTS="$HOME/Desktop/MaliRitam" \
+   npm run dev:server
+   ```
+
+2. **Install as a Dock app (one-time)**: open `http://127.0.0.1:3001` in Safari → **File → Add to Dock…** → name it `Luka Hub`.
+3. **Stop the hub**: press `Ctrl-C` in the terminal running `dev:server`, or run:
+
+   ```bash
+   lsof -tiTCP:3001 -sTCP:LISTEN | xargs kill
+   ```
+
 ## Agents: Real vs Async Bridge (`$0` Extra Spend in v1)
 
 | Agent | ID | Status | How it connects & boundaries |
 | --- | --- | --- | --- |
 | **Claude Code** | `claude` | **REAL** | Spawns unmodified `claude` CLI (`claude -p ... --output-format stream-json --verbose`) using Luka's personal login or `PERSONAL_ANTHROPIC_API_KEY` (all other `ANTHROPIC_*` / `CLAUDE_*` vars scrubbed). **Never** uses HireAI company credentials or stores Claude.ai OAuth tokens. |
-| **Antigravity** | `antigravity` | **REAL** | Spawns `agy` CLI (flags verified via `agy --help` at startup, model only if `AGY_MODEL` is set; `ask` plan vs `edit` inside isolated `.hub/worktrees/<thread-id>` git worktrees) using Luka's single primary Google login (or single paid `GEMINI_API_KEY`). No multi-account key rotation (Google APIs ToS 2(d)). |
+| **Antigravity** | `antigravity` | **REAL** | Spawns `agy` CLI (flags verified via `agy --help` at startup, model only if `AGY_MODEL` is set; `ask` plan vs `edit` inside isolated `.hub/worktrees/<thread-id>` git worktrees) using up to three of Luka's Google AI Pro accounts, one hub folder each, switched with one click when the active one runs low (ADR 0013). |
 | **Grok Bot** | `grok` | **Async Multi-Persona Bridge** | Custom Grok Bots have no public API. Supports named personas (`@grok-pm`, `@grok-critic`, `@grok-ops` + custom files in `BRAIN_DIR/personas/`), optional routine webhooks (`GROK_BOT_WEBHOOK_URL*`), 1-tap **Copy Context-Packed Prompt**, and **Paste / Log Reply** directly into the thread. |
 | **Grok Model** | `grok-model` | **Optional (`responses-api`)** | Calls `https://api.x.ai/v1/responses` with `XAI_API_KEY` (disabled unless key is set). |
 

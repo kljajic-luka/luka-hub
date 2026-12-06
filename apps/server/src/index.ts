@@ -42,7 +42,9 @@ async function main() {
     askMode: config.agyAskMode,
     editMode: config.agyEditMode,
     editSkipPermissions: config.agyEditSkipPermissions,
-    geminiApiKey: config.geminiApiKey,
+    // ADR 0013: every turn runs on the Google account Luka picked (its own home folder),
+    // with the conversation's local files copied there first so it can resume.
+    resolveAccountHome: (req) => late.accounts?.prepareAgyTurn(req.conversationId),
     getSelection: () => late.accounts?.getSelection("antigravity") ?? {}
   });
 
@@ -50,7 +52,8 @@ async function main() {
   const accounts = new AccountsService({
     stateDir,
     agyBin: config.agyBin,
-    agyEnv: () => buildAntigravityChildEnv(process.env, { geminiApiKey: config.geminiApiKey }),
+    // Each Google account's own login (its home folder), never an API key.
+    agyEnv: (home) => buildAntigravityChildEnv(process.env, { home }),
     claudeBin: config.claudeBin,
     // Only ever the personal CLAUDE_CONFIG_DIR; never the host default ~/.claude.
     claudeEnv: claudeIsolated
@@ -110,6 +113,7 @@ async function main() {
     trustTailscaleHeader: config.trustTailscaleHeader,
     allowedHosts: config.allowedHosts,
     alwaysEdit: config.alwaysEdit,
+    hubDir: config.hubDir,
     dbPath: config.dbPath,
     brainDir: config.brainDir,
     projectsRoot: config.projectsRoot,

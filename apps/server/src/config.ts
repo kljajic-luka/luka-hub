@@ -30,7 +30,6 @@ export interface ServerConfig {
   agyWorkspace: string;
   agyAskMode: string;
   agyEditMode: string;
-  geminiApiKey?: string;
   grokBotWebhookUrl?: string;
   grokBotWebhookSecret?: string;
   grokPersonaWebhookUrls: Record<string, string>;
@@ -145,7 +144,6 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     agyWorkspace: path.resolve(expandHome(process.env.AGY_WORKSPACE || hubDir)),
     agyAskMode: process.env.AGY_ASK_MODE || "plan",
     agyEditMode: process.env.AGY_EDIT_MODE || "accept-edits",
-    geminiApiKey: process.env.GEMINI_API_KEY || undefined,
     grokBotWebhookUrl:
       process.env.GROK_BOT_WEBHOOK_URL || process.env.GROK_WEBHOOK_URL || undefined,
     grokBotWebhookSecret: process.env.GROK_BOT_WEBHOOK_SECRET || undefined,

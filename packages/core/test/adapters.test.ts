@@ -9,9 +9,11 @@ import {
   AntigravityAdapter,
   interpretAgyResult,
   buildAntigravityChildEnv,
+  isAgyResumeRefusal,
   parseAgyHelp,
   parseAntigravityNdjsonLine
 } from "../src/adapters/antigravityAdapter.js";
+import { inferContextWindow } from "../src/adapters/usageParser.js";
 import {
   applyAgentGuards,
   BLOCKED_PUSH_SCHEME,
@@ -305,22 +307,166 @@ describe("agent guards", () => {
 });
 
 describe("AntigravityAdapter", () => {
-  it("scrubs company env and AGY_ACCOUNT on Antigravity child processes", () => {
+  it("scrubs company env, AGY_ACCOUNT and every ambient Google key on Antigravity child processes", () => {
     const clean = buildAntigravityChildEnv(
       {
         PATH: "/usr/bin",
+        HOME: "/Users/luka",
         HIREAI_TOKEN: "company",
         NEBGUARD_KEY: "company",
         GEMINI_API_KEY: "ambient-key",
+        GOOGLE_API_KEY: "ambient-google",
         AGY_ACCOUNT: "alt-account"
       },
-      { geminiApiKey: "single-personal-key" }
+      { home: "/hub/.hub/agy-accounts/2" }
     );
     expect(clean.PATH).toBe("/usr/bin");
+    expect(clean.HOME).toBe("/hub/.hub/agy-accounts/2");
     expect(clean.HIREAI_TOKEN).toBeUndefined();
     expect(clean.NEBGUARD_KEY).toBeUndefined();
     expect(clean.AGY_ACCOUNT).toBeUndefined();
-    expect(clean.GEMINI_API_KEY).toBe("single-personal-key");
+    expect(clean.GEMINI_API_KEY).toBeUndefined();
+    expect(clean.GOOGLE_API_KEY).toBeUndefined();
+    // No account folder: the host login (HOME untouched).
+    expect(buildAntigravityChildEnv({ HOME: "/Users/luka" }).HOME).toBe("/Users/luka");
+  });
+
+  it("runs every turn in the account home resolved for that turn (ADR 0013)", async () => {
+    let active: string | undefined = "/hub/agy-accounts/1";
+    const seen: Array<string | undefined> = [];
+    const { spawnFn, calls } = createFakeSpawn([JSON.stringify({ text: "ok", conversationId: "conv-1" })]);
+    const adapter = new AntigravityAdapter({
+      bin: "agy",
+      helpText: AGY_HELP,
+      spawnFn,
+      checkBinary: async () => true,
+      baseEnv: { PATH: "/usr/bin", HOME: "/Users/luka", GEMINI_API_KEY: "ambient" },
+      resolveAccountHome: async (req) => {
+        seen.push(req.conversationId);
+        return active;
+      }
+    });
+
+    await adapter.send({ prompt: "one", executionMode: "ask", conversationId: "conv-1" });
+    expect(calls[0].env?.HOME).toBe("/hub/agy-accounts/1");
+    expect(calls[0].env?.GEMINI_API_KEY).toBeUndefined();
+    active = "/hub/agy-accounts/3";
+    await adapter.send({ prompt: "two", executionMode: "ask" });
+    expect(calls[1].env?.HOME).toBe("/hub/agy-accounts/3");
+    active = undefined;
+    await adapter.send({ prompt: "three", executionMode: "ask" });
+    expect(calls[2].env?.HOME).toBe("/Users/luka");
+    // The resolver sees the conversation, so the hub can copy its files first.
+    expect(seen).toEqual(["conv-1", undefined, undefined]);
+  });
+
+  it("refuses the turn instead of silently using another login when the account can't be prepared", async () => {
+    const { spawnFn, calls } = createFakeSpawn([JSON.stringify({ text: "ok" })]);
+    const adapter = new AntigravityAdapter({
+      helpText: AGY_HELP,
+      spawnFn,
+      checkBinary: async () => true,
+      resolveAccountHome: () => {
+        throw new Error("account 2 is not signed in");
+      }
+    });
+    const res = await adapter.send({ prompt: "hi", executionMode: "ask" });
+    expect(res.error).toMatch(/account 2 is not signed in/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("recognizes agy's resume refusals", () => {
+    expect(isAgyResumeRefusal('conversation "0b5e2c1e" not found')).toBe(true);
+    expect(isAgyResumeRefusal('Antigravity finished with status ERROR: conversation "x" not found')).toBe(true);
+    expect(isAgyResumeRefusal("conversation belongs to another user: permission denied")).toBe(true);
+    expect(isAgyResumeRefusal("quota exceeded")).toBe(false);
+    expect(isAgyResumeRefusal("file not found")).toBe(false);
+    expect(isAgyResumeRefusal(undefined)).toBe(false);
+  });
+
+  it("reruns once fresh with the handoff brief when agy refuses to resume (send)", async () => {
+    const outputs = [
+      {
+        stdout: JSON.stringify({ conversation_id: "old", status: "ERROR", response: "", error: 'conversation "old" not found' }),
+        code: 1
+      },
+      { stdout: JSON.stringify({ conversation_id: "new-conv", status: "SUCCESS", response: "Continuing." }), code: 0 }
+    ];
+    const calls: string[][] = [];
+    const spawnFn: SpawnLike = (_command, args) => {
+      calls.push(args);
+      const out = outputs[calls.length - 1]!;
+      const emitter = new EventEmitter();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      queueMicrotask(() => {
+        stdout.end(out.stdout);
+        stderr.end();
+        emitter.emit("close", out.code, null);
+      });
+      return Object.assign(emitter, { stdout, stderr, kill: () => true }) as unknown as ChildProcessLike;
+    };
+    const adapter = new AntigravityAdapter({ helpText: AGY_HELP, spawnFn, checkBinary: async () => true });
+    const res = await adapter.send({
+      prompt: "next step",
+      context: "resumed context",
+      conversationId: "old",
+      resumeFallbackContext: "=== COMPACTED SESSION HANDOFF ===\nGoal: ship it",
+      executionMode: "ask"
+    });
+    expect(res.error).toBeUndefined();
+    expect(res.text).toBe("Continuing.");
+    expect(res.conversationId).toBe("new-conv");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain("--conversation");
+    expect(calls[1]).not.toContain("--conversation");
+    expect(calls[1].at(-1)).toContain("Goal: ship it");
+  });
+
+  it("reruns fresh when the streamed result refuses the resume, and leaves other errors alone", async () => {
+    const refusal = JSON.stringify({
+      event: "result",
+      result: { conversation_id: "old", status: "ERROR", response: "", error: 'conversation "old" not found' }
+    });
+    const ok = JSON.stringify({ event: "result", result: { conversation_id: "new-conv", status: "SUCCESS", response: "Fresh answer." } });
+    const scripts = [[refusal], [ok]];
+    const calls: string[][] = [];
+    const spawnFn: SpawnLike = (_command, args) => {
+      calls.push(args);
+      const lines = scripts[calls.length - 1] ?? [];
+      const emitter = new EventEmitter();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      queueMicrotask(() => {
+        stdout.end(lines.map((l) => `${l}\n`).join(""));
+        stderr.end();
+        emitter.emit("close", calls.length === 1 ? 1 : 0, null);
+      });
+      return Object.assign(emitter, { stdout, stderr, kill: () => true }) as unknown as ChildProcessLike;
+    };
+    const adapter = new AntigravityAdapter({ helpText: AGY_HELP, spawnFn, checkBinary: async () => true });
+    const events: AgentEvent[] = [];
+    for await (const ev of adapter.stream({
+      prompt: "go",
+      conversationId: "old",
+      resumeFallbackContext: "brief",
+      executionMode: "ask"
+    })) {
+      events.push(ev);
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).not.toContain("--conversation");
+    expect(events.some((e) => e.type === "tool" && e.text === "Fresh conversation")).toBe(true);
+    expect(events.some((e) => e.error && /not found/.test(e.error))).toBe(false);
+    expect(events.find((e) => e.conversationId === "new-conv")).toBeTruthy();
+
+    // Without a fallback brief the refusal is reported as is (no silent retry).
+    scripts.splice(0, scripts.length, [refusal]);
+    calls.length = 0;
+    const plain: AgentEvent[] = [];
+    for await (const ev of adapter.stream({ prompt: "go", conversationId: "old", executionMode: "ask" })) plain.push(ev);
+    expect(calls).toHaveLength(1);
+    expect(plain.some((e) => e.error && /not found/.test(e.error))).toBe(true);
   });
 
   it("parses JSON response on send() and passes ask vs edit mode + cwd", async () => {
@@ -559,5 +705,209 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
     const okRes = await enabled.send({ prompt: "hi" });
     expect(authHeader).toBe("Bearer xai-test-key");
     expect(okRes.text).toBe("Grok API reply");
+  });
+
+  it("extracts Claude thinking, toolDetail, and contextUsage from stream-json lines", () => {
+    const deltaThink = parseClaudeNdjsonLine(
+      JSON.stringify({
+        type: "content_block_delta",
+        session_id: "sess-42",
+        delta: { type: "thinking_delta", thinking: "Inspecting package.json" }
+      })
+    );
+    expect(deltaThink[0].type).toBe("thinking");
+    expect(deltaThink[0].text).toBe("Inspecting package.json");
+    expect(deltaThink[0].conversationId).toBe("sess-42");
+
+    const assistantTool = parseClaudeNdjsonLine(
+      JSON.stringify({
+        type: "assistant",
+        session_id: "sess-42",
+        message: {
+          content: [
+            { type: "thinking", thinking: "Checking config first." },
+            { type: "tool_use", name: "Read", input: { file_path: "/Users/luka/app/src/App.tsx" } }
+          ],
+          usage: {
+            input_tokens: 10,
+            cache_read_input_tokens: 20000,
+            cache_creation_input_tokens: 5000,
+            output_tokens: 80
+          }
+        }
+      })
+    );
+    expect(assistantTool).toHaveLength(2);
+    expect(assistantTool[0].type).toBe("thinking");
+    expect(assistantTool[1].type).toBe("tool");
+    expect(assistantTool[1].toolDetail).toBe("src/App.tsx");
+    expect(assistantTool[1].contextUsage?.usedTokens).toBe(25010);
+
+    const resultEvents = parseClaudeNdjsonLine(
+      JSON.stringify({
+        type: "result",
+        session_id: "sess-42",
+        result: "Done.",
+        usage: {
+          input_tokens: 4,
+          output_tokens: 100,
+          iterations: [
+            { input_tokens: 2, cache_read_input_tokens: 24000, cache_creation_input_tokens: 2000 }
+          ]
+        },
+        modelUsage: {
+          "claude-sonnet-5-5": { contextWindow: 1000000 }
+        }
+      })
+    );
+    expect(resultEvents[0].type).toBe("done");
+    expect(resultEvents[0].contextUsage).toEqual({
+      usedTokens: 26002,
+      contextWindow: 1000000,
+      outputTokens: 100,
+      cacheReadTokens: 24000,
+      cacheCreationTokens: 2000,
+      model: "claude-sonnet-5-5",
+      source: "claude"
+    });
+  });
+
+  it("extracts Antigravity toolDetail and contextUsage from stream-json step_update", () => {
+    const toolEvs = parseAntigravityNdjsonLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          conversation_id: "agy-conv-1",
+          step_index: 2,
+          state: "ACTIVE",
+          step_type: "tool",
+          tool_name: "read_file",
+          tool_info: { parameters: { Path: "/Users/luka/Desktop/luka-ai-hub/package.json" } }
+        }
+      })
+    );
+    expect(toolEvs[0].type).toBe("tool");
+    expect(toolEvs[0].text).toBe("read_file");
+    expect(toolEvs[0].toolDetail).toBe("luka-ai-hub/package.json");
+    expect(toolEvs[0].toolId).toBe("2");
+    expect(toolEvs[0].toolStatus).toBe("running");
+    expect(toolEvs[0].conversationId).toBe("agy-conv-1");
+
+    const usageEvs = parseAntigravityNdjsonLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          conversation_id: "agy-conv-1",
+          step_index: 3,
+          state: "DONE",
+          step_type: "agent_response",
+          usage: { input_tokens: 10000, cache_read_tokens: 2500, output_tokens: 300 }
+        }
+      })
+    );
+    expect(usageEvs[0].contextUsage).toEqual({
+      usedTokens: 12500,
+      outputTokens: 300,
+      cacheReadTokens: 2500,
+      source: "antigravity"
+    });
+  });
+
+  it("extracts Antigravity init model, tool completion duration/output, and interim messages", () => {
+    const initEvs = parseAntigravityNdjsonLine(
+      JSON.stringify({
+        event: "init",
+        conversation_id: "agy-conv-2",
+        init: { model: "gemini-4-hydrogen" }
+      })
+    );
+    expect(initEvs[0].type).toBe("start");
+    expect(initEvs[0].model).toBe("gemini-4-hydrogen");
+
+    const doneToolEvs = parseAntigravityNdjsonLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          conversation_id: "agy-conv-2",
+          step_index: 7,
+          state: "DONE",
+          step_type: "tool",
+          tool_name: "run_command",
+          duration_seconds: 2.345,
+          tool_info: {
+            parameters: { CommandLine: "npm test" },
+            output: "line1\nAll 42 tests passed"
+          }
+        }
+      })
+    );
+    expect(doneToolEvs[0]).toMatchObject({
+      type: "tool",
+      text: "run_command",
+      toolDetail: "npm test",
+      toolId: "7",
+      toolStatus: "done",
+      toolDurationMs: 2345,
+      toolOutput: "line1\nAll 42 tests passed"
+    });
+
+    const interimEvs = parseAntigravityNdjsonLine(
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          conversation_id: "agy-conv-2",
+          step_index: 8,
+          state: "DONE",
+          step_type: "agent_response",
+          text_delta: "Finished step 1, moving to tests."
+        }
+      })
+    );
+    expect(interimEvs[0].type).toBe("message");
+    expect(interimEvs[0].text).toBe("Finished step 1, moving to tests.");
+  });
+
+  it("extracts Claude tool_use id/status and tool_result completion", () => {
+    const useEvs = parseClaudeNdjsonLine(
+      JSON.stringify({
+        type: "assistant",
+        session_id: "sess-99",
+        message: {
+          content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "ls -la" } }]
+        }
+      })
+    );
+    expect(useEvs[0]).toMatchObject({
+      type: "tool",
+      text: "Bash",
+      toolId: "toolu_1",
+      toolStatus: "running"
+    });
+
+    const resultEvs = parseClaudeNdjsonLine(
+      JSON.stringify({
+        type: "user",
+        session_id: "sess-99",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "file1.ts\nfile2.ts" }]
+        }
+      })
+    );
+    expect(resultEvs[0]).toMatchObject({
+      type: "tool",
+      text: "tool_result",
+      toolId: "toolu_1",
+      toolStatus: "done",
+      toolOutput: "file1.ts\nfile2.ts"
+    });
+  });
+
+  it("infers context windows accurately by agent and model", () => {
+    expect(inferContextWindow("antigravity", "gemini-4-hydrogen")).toBe(1_000_000);
+    expect(inferContextWindow("antigravity")).toBe(1_000_000);
+    expect(inferContextWindow("claude", "claude-opus-5-5")).toBe(1_000_000);
+    expect(inferContextWindow("claude", "claude-sonnet-4-5")).toBe(200_000);
+    expect(inferContextWindow("claude")).toBe(200_000);
+    expect(inferContextWindow("grok")).toBeUndefined();
   });
 });

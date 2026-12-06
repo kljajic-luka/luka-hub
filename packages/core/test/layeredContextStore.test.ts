@@ -198,6 +198,8 @@ describe("seedGlobalBrain & LayeredContextStore", () => {
       openQuestionsCount: 0,
       ideasCount: 0,
       adrsCount: 0,
+      decisionsCount: 0,
+      lessonsCount: 0,
       lastUpdated: null
     });
 

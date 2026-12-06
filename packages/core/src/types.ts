@@ -82,6 +82,12 @@ export interface AgentRequest {
   model?: string;
   /** Reasoning effort for this turn (`--effort`). Unset = the adapter's selection or CLI default. */
   effort?: EffortLevel;
+  /**
+   * Antigravity only (ADR 0013): when the CLI refuses to resume `conversationId` (unknown
+   * on the account this turn runs on), rerun the turn once in a fresh conversation with
+   * this context (a handoff brief) instead of failing.
+   */
+  resumeFallbackContext?: string;
 }
 
 /** Reasoning effort levels shared by `claude --effort` and `agy --effort`. */
@@ -109,6 +115,33 @@ export interface QuotaWindow {
   status?: string;
 }
 
+export interface ContextWindowUsage {
+  /** Current context tokens occupied in the active turn/session (input + cache read + cache creation). */
+  usedTokens: number;
+  /** Total context window reported by the CLI/provider, when known. */
+  contextWindow?: number;
+  /** Output tokens produced on the latest step/turn, when reported. */
+  outputTokens?: number;
+  /** Cached input tokens read on the latest step/turn, when reported. */
+  cacheReadTokens?: number;
+  /** Cache creation input tokens on the latest step/turn, when reported. */
+  cacheCreationTokens?: number;
+  /** Model id associated with this usage snapshot, when reported. */
+  model?: string;
+  /** Provider that reported the reading. */
+  source: string;
+}
+
+export interface AgentActivityItem {
+  id?: string;
+  kind: "thinking" | "tool";
+  title: string;
+  detail?: string;
+  status?: "running" | "done" | "error";
+  durationMs?: number;
+  outputPreview?: string;
+}
+
 export interface AgentResponse {
   agent: string;
   text: string;
@@ -118,6 +151,8 @@ export interface AgentResponse {
   raw?: unknown;
   error?: string;
   usage?: UsageSignal;
+  contextUsage?: ContextWindowUsage;
+  activity?: AgentActivityItem[];
   changedFiles?: FileChangeSummary[];
   worktreePath?: string;
   worktreeBranch?: string;
@@ -128,6 +163,7 @@ export interface AgentResponse {
 
 export type AgentEventType =
   | "start"
+  | "thinking"
   | "delta"
   | "message"
   | "tool"
@@ -139,11 +175,18 @@ export interface AgentEvent {
   type: AgentEventType;
   agent: string;
   text?: string;
+  toolDetail?: string;
+  toolId?: string;
+  toolStatus?: "running" | "done" | "error";
+  toolDurationMs?: number;
+  toolOutput?: string;
+  model?: string;
   conversationId?: string;
   resultPath?: string;
   error?: string;
   raw?: unknown;
   usage?: UsageSignal;
+  contextUsage?: ContextWindowUsage;
   changedFiles?: FileChangeSummary[];
   worktreePath?: string;
   worktreeBranch?: string;
@@ -236,6 +279,62 @@ export interface TurnRecord {
 export interface RepoStoreLayout {
   ideasDir?: string;
   adrDir?: string;
+  decisionsDir?: string;
+  lessonsDir?: string;
+}
+
+export type DecisionStatus = "current" | "superseded";
+
+export interface DecisionRecord {
+  id: string;
+  topic: string;
+  topicSlug: string;
+  decision: string;
+  why: string;
+  date: string;
+  status: DecisionStatus;
+  supersedes: string | null;
+  supersededBy: string | null;
+  changeSummary: string | null;
+  source: string | null;
+  filename: string;
+  path: string;
+}
+
+export interface CreateDecisionInput {
+  id?: string;
+  topic: string;
+  decision: string;
+  why: string;
+  date?: string;
+  supersedes?: string | null;
+  changeSummary?: string | null;
+  source?: string | null;
+}
+
+export interface AddDecisionResult {
+  record: DecisionRecord;
+  superseded?: DecisionRecord;
+}
+
+export interface LessonRecord {
+  id: string;
+  title: string;
+  lesson: string;
+  context: string | null;
+  date: string;
+  source: string | null;
+  filename: string;
+  path: string;
+}
+
+export interface CreateLessonInput {
+  id?: string;
+  title: string;
+  lesson: string;
+  context?: string | null;
+  date?: string;
+  source?: string | null;
 }
 
 export interface AdrEntry {
@@ -259,7 +358,16 @@ export interface PersonaEntry {
 
 export interface ContextBundleSource {
   layer: "global" | "project";
-  kind: "rules" | "profile" | "state" | "ideas" | "adrs" | "personas" | "turns";
+  kind:
+    | "rules"
+    | "profile"
+    | "state"
+    | "ideas"
+    | "adrs"
+    | "decisions"
+    | "lessons"
+    | "personas"
+    | "turns";
   label: string;
   path: string;
   chars: number;
@@ -279,6 +387,8 @@ export interface WorkspaceContextSummary {
   openQuestionsCount: number;
   ideasCount: number;
   adrsCount: number;
+  decisionsCount: number;
+  lessonsCount: number;
   lastUpdated: string | null;
 }
 

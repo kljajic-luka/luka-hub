@@ -13,7 +13,7 @@ This repository is the shared hub for Luka's personal AI agents (`Claude Code`, 
    - Capture brainstorms, research notes, and proposals in `docs/ideas/YYYY-MM-DD-slug.md` with agent attribution.
 4. **Account & Policy Boundaries**
    - **Claude Code**: Use Luka's personal Anthropic account only (unmodified host `claude` CLI login or `PERSONAL_ANTHROPIC_API_KEY`). **NEVER** use the HireAI company Claude login or store Claude.ai subscription OAuth tokens.
-   - **Antigravity**: Use Luka's Google login in `agy` CLI or a single paid `GEMINI_API_KEY`. No multi-account key rotation (Google APIs ToS 2(d)).
+   - **Antigravity**: Up to three of Luka's own Google AI Pro accounts, each signed in once in its own hub folder (`.hub/agy-accounts/<n>/`). The hub suggests a switch when the active account runs low and Luka confirms it with one click; the hub never switches accounts silently. No paid `GEMINI_API_KEY`. Luka accepts the risk that Google may restrict accounts used this way (ADR 0013).
    - **Grok Bot**: Custom Grok Bots have no public API; treat as async webhook + `.hub/outbox` / `.hub/inbox` file exchange.
 5. **Brainstorming = interactive questions**
    - When Luka says "brainstorm", or whenever something is being decided, proposed or just thought through, ask him interactive multiple-choice questions (the question tool where the agent has one). Every question offers at least one recommended option, listed first and marked "(Recommended)".
@@ -21,3 +21,12 @@ This repository is the shared hub for Luka's personal AI agents (`Claude Code`, 
 6. **Security**
    - Single-user hub bound to `127.0.0.1` by default. Set `HUB_TOKEN` before exposing over Tailscale or LAN.
    - Never commit `.env`, `.hub/`, or real API keys.
+7. **Source control (ADR 0015)**
+   - Remote: `github.com/kljajic-luka/luka-hub`, private, on Luka's personal GitHub account. Never the HireAI company GitHub or NebCore GitHub App tokens.
+   - `main` changes only through a pull request. Never commit on `main`, push to it directly or force-push it.
+   - Work on a branch named `<type>/<slug>` (types from ADR 0011). Commit with Conventional Commits (`feat(web): ...`), in small logical commits.
+   - Before pushing, run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`; CI runs the same on every PR.
+   - Push the branch and open a PR (template in `.github/`) when Luka asks. Merging is Luka's decision: squash merge, then delete the branch.
+   - Commit as Luka's personal git identity; `gh` signed in as `kljajic-luka`.
+8. **Personal Claude profile**
+   - Claude Code sessions in this repo and in `~/Desktop/MaliRitam` run with `CLAUDE_CONFIG_DIR=~/.claude-personal` (Luka's personal login, no company plugins). The work profile `~/.claude` is not used here.

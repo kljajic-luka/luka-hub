@@ -1,5 +1,6 @@
 export * from "./types.js";
 export * from "./store/contextStore.js";
+export * from "./store/frontmatter.js";
 export * from "./store/repoHubStore.js";
 export * from "./store/layeredContextStore.js";
 export * from "./store/notionStore.js";

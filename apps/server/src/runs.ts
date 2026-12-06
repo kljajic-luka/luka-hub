@@ -15,6 +15,7 @@ export interface RunEventRecord {
   seq: number;
   event: string;
   data: string;
+  ts?: number;
 }
 
 export interface RunMeta {
@@ -57,7 +58,8 @@ class AgentRun {
     const rec: RunEventRecord = {
       seq: this.seq,
       event,
-      data: typeof data === "string" ? data : JSON.stringify(data)
+      data: typeof data === "string" ? data : JSON.stringify(data),
+      ts: Date.now()
     };
     this.events.push(rec);
     if (this.events.length > MAX_EVENTS_PER_RUN) {
@@ -127,6 +129,22 @@ export class RunManager {
       if (run.status === "running" && run.meta.threadId === threadId) return run.snapshot();
     }
     return undefined;
+  }
+
+  /** Returns snapshots of every currently running agent task. */
+  listActive(): RunSnapshot[] {
+    this.prune();
+    const active: RunSnapshot[] = [];
+    for (const run of this.runs.values()) {
+      if (run.status === "running") active.push(run.snapshot());
+    }
+    return active;
+  }
+
+  /** Returns a shallow copy of the buffered events for a run. */
+  getEvents(id: string): RunEventRecord[] {
+    const run = this.runs.get(id);
+    return run ? [...run.events] : [];
   }
 
   cancel(id: string): boolean {

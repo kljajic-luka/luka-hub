@@ -1,0 +1,192 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { Download, Monitor, Smartphone, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { fetchOutputText, getOutputContentUrl } from "../api.ts";
+import type { RunOutputRecord } from "../types.ts";
+import { Markdown } from "./Markdown.tsx";
+
+interface OutputPreviewModalProps {
+  output: RunOutputRecord | null;
+  onClose: () => void;
+  onDelete?: (id: string) => Promise<void>;
+}
+
+export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewModalProps) {
+  const [textContent, setTextContent] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!output) {
+      setTextContent(null);
+      setError(null);
+      return;
+    }
+    setViewport("desktop");
+    if (output.kind === "report") {
+      setLoading(true);
+      setError(null);
+      void fetchOutputText(output.id)
+        .then(setTextContent)
+        .catch((err) => setError(err instanceof Error ? err.message : "Failed to load report"))
+        .finally(() => setLoading(false));
+    } else {
+      setTextContent(null);
+      setError(null);
+    }
+  }, [output]);
+
+  if (!output) return null;
+
+  const contentUrl = getOutputContentUrl(output.id);
+  const isMarkdown = output.filename.toLowerCase().endsWith(".md");
+
+  async function handleDelete() {
+    if (!output || !onDelete || deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete(output.id);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete output");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <Dialog.Root open={Boolean(output)} onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="anim-dialog fixed inset-3 z-50 flex flex-col overflow-hidden rounded-2xl bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] sm:inset-8"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3 sm:px-5">
+            <div className="min-w-0">
+              <Dialog.Title className="truncate text-[15px] font-semibold text-[var(--text-primary)]">
+                {output.title}
+              </Dialog.Title>
+              <p className="truncate font-mono text-[11.5px] text-[var(--text-muted)]">
+                {output.filename} · {output.kind}
+                {output.agent ? ` · ${output.agent}` : ""}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {output.kind === "mockup" && (
+                <div className="segmented mr-1 hidden sm:inline-flex">
+                  <button
+                    type="button"
+                    data-active={viewport === "desktop" ? "true" : undefined}
+                    onClick={() => setViewport("desktop")}
+                    title="Desktop width"
+                  >
+                    <Monitor className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-active={viewport === "mobile" ? "true" : undefined}
+                    onClick={() => setViewport("mobile")}
+                    title="Mobile width (390px)"
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <a
+                href={contentUrl}
+                download={output.filename}
+                className="btn btn-ghost btn-sm"
+                title="Download output"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Download</span>
+              </a>
+
+              {onDelete && (
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleDelete()}
+                  className="btn btn-ghost btn-sm text-[var(--status-err)]"
+                  title="Delete output"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              <Dialog.Close asChild>
+                <button type="button" aria-label="Close preview" className="btn-icon btn-icon-sm">
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-auto bg-[var(--bg-canvas)] p-4 sm:p-6">
+            {error && (
+              <div className="rounded-xl bg-[var(--bg-card)] px-4 py-3 text-[13px] text-[var(--status-err)]">
+                {error}
+              </div>
+            )}
+
+            {output.kind === "image" && (
+              <div className="flex h-full items-center justify-center">
+                <img
+                  src={contentUrl}
+                  alt={output.title}
+                  className="max-h-full max-w-full rounded-xl object-contain shadow-[var(--shadow-soft)]"
+                />
+              </div>
+            )}
+
+            {output.kind === "mockup" && (
+              <div className="flex h-full justify-center">
+                <iframe
+                  title={output.title}
+                  src={contentUrl}
+                  sandbox="allow-scripts"
+                  className={`h-full rounded-xl bg-white shadow-[var(--shadow-soft)] transition-[width] duration-200 ${
+                    viewport === "mobile" ? "w-[390px] max-w-full" : "w-full"
+                  }`}
+                />
+              </div>
+            )}
+
+            {output.kind === "report" && (
+              <div className="mx-auto max-w-3xl rounded-xl bg-[var(--bg-surface)] p-5 hairline">
+                {loading ? (
+                  <p className="text-[13px] text-[var(--text-muted)]">Loading report…</p>
+                ) : textContent !== null ? (
+                  isMarkdown ? (
+                    <Markdown>{textContent}</Markdown>
+                  ) : (
+                    <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[12.5px] leading-relaxed text-[var(--text-primary)]">
+                      {textContent}
+                    </pre>
+                  )
+                ) : null}
+              </div>
+            )}
+
+            {output.kind === "file" && (
+              <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+                <p className="text-[14px] text-[var(--text-secondary)]">
+                  Binary/custom output ({output.mimeType})
+                </p>
+                <a href={contentUrl} download={output.filename} className="btn btn-primary btn-sm">
+                  <Download className="h-3.5 w-3.5" />
+                  Download {output.filename}
+                </a>
+              </div>
+            )}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

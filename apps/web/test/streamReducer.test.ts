@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import type { ThreadMessage } from "../src/types.ts";
+import { applyStreamEventToMessage, upsertActivityItem } from "../src/utils/streamReducer.ts";
+
+function makeMsg(overrides: Partial<ThreadMessage> = {}): ThreadMessage {
+  return {
+    id: "m-1",
+    threadId: "t-1",
+    role: "assistant",
+    agent: "antigravity",
+    content: "",
+    metadata: null,
+    createdAt: "2026-12-06T18:00:00.000Z",
+    ...overrides
+  };
+}
+
+describe("streamReducer", () => {
+  it("updates a running tool in place to done/error with durationMs and outputPreview", () => {
+    let items = upsertActivityItem(
+      [],
+      {
+        text: "run_command",
+        toolDetail: "npm test",
+        toolId: "step-5",
+        toolStatus: "running"
+      },
+      "tool"
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: "step-5",
+      kind: "tool",
+      title: "run_command",
+      detail: "npm test",
+      status: "running"
+    });
+
+    items = upsertActivityItem(
+      items,
+      {
+        text: "tool_result",
+        toolId: "step-5",
+        toolStatus: "done",
+        toolDurationMs: 1450,
+        toolOutput: "121 passed"
+      },
+      "tool"
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: "step-5",
+      kind: "tool",
+      title: "run_command",
+      detail: "npm test",
+      status: "done",
+      durationMs: 1450,
+      outputPreview: "121 passed"
+    });
+  });
+
+  it("handles 60+ tool items without freezing at 40 and rolls smoothly at maxItems", () => {
+    let items = upsertActivityItem([], { text: "step_0", toolId: "0", toolStatus: "running" }, "tool");
+    for (let i = 1; i <= 75; i += 1) {
+      items = upsertActivityItem(
+        items,
+        { text: `step_${i}`, toolId: String(i), toolStatus: "running" },
+        "tool",
+        200
+      );
+    }
+    expect(items).toHaveLength(76);
+    expect(items.at(-1)?.title).toBe("step_75");
+
+    // Rolling window trims oldest when exceeding maxItems
+    let rolled = items;
+    for (let i = 76; i < 210; i += 1) {
+      rolled = upsertActivityItem(
+        rolled,
+        { text: `step_${i}`, toolId: String(i), toolStatus: "running" },
+        "tool",
+        200
+      );
+    }
+    expect(rolled).toHaveLength(200);
+    expect(rolled[0]?.title).toBe("step_10");
+    expect(rolled.at(-1)?.title).toBe("step_209");
+  });
+
+  it("reduces route, start, context, git_dirty, tool, message, and done events", () => {
+    let msg = makeMsg();
+
+    let res = applyStreamEventToMessage(msg, {
+      type: "route",
+      data: { agentId: "antigravity", reason: "Explicit selection", model: "gemini-4-neon", effort: "high" }
+    });
+    msg = res.msg;
+    expect(msg.metadata?.model).toBe("gemini-4-neon");
+    expect(msg.metadata?.effort).toBe("high");
+
+    res = applyStreamEventToMessage(msg, {
+      type: "start",
+      data: { model: "gemini-4-hydrogen" }
+    });
+    msg = res.msg;
+    expect(msg.metadata?.model).toBe("gemini-4-hydrogen");
+
+    res = applyStreamEventToMessage(msg, {
+      type: "context",
+      data: {
+        agent: "antigravity",
+        contextUsage: {
+          usedTokens: 250_000,
+          contextWindow: 1_000_000,
+          outputTokens: 900,
+          cacheReadTokens: 180_000,
+          source: "antigravity"
+        }
+      }
+    });
+    msg = res.msg;
+    expect(res.liveContextUsage).toMatchObject({
+      usedTokens: 250_000,
+      contextWindow: 1_000_000,
+      cacheReadTokens: 180_000,
+      agent: "antigravity"
+    });
+
+    res = applyStreamEventToMessage(msg, {
+      type: "git_dirty",
+      data: { workspaceId: "rhythm" }
+    });
+    expect(res.gitDirty).toBe(true);
+
+    res = applyStreamEventToMessage(msg, {
+      type: "tool",
+      data: { text: "edit_file", toolDetail: "App.tsx", toolId: "t1", toolStatus: "running" }
+    });
+    msg = res.msg;
+    res = applyStreamEventToMessage(msg, {
+      type: "tool",
+      data: { text: "edit_file", toolId: "t1", toolStatus: "done", toolDurationMs: 320 }
+    });
+    msg = res.msg;
+    expect(msg.metadata?.activity).toHaveLength(1);
+    expect(msg.metadata?.activity?.[0]).toMatchObject({ status: "done", durationMs: 320 });
+
+    res = applyStreamEventToMessage(msg, {
+      type: "message",
+      data: { text: "First step." }
+    });
+    msg = res.msg;
+    res = applyStreamEventToMessage(msg, {
+      type: "message",
+      data: { text: "Second step." }
+    });
+    msg = res.msg;
+    expect(msg.content).toBe("First step.\n\nSecond step.");
+
+    res = applyStreamEventToMessage(msg, {
+      type: "done",
+      data: { text: "Final summary.", worktreeBranch: "feat/polish" }
+    });
+    msg = res.msg;
+    expect(msg.content).toBe("Final summary.");
+    expect(res.worktreeBranch).toBe("feat/polish");
+  });
+});
