@@ -1,0 +1,172 @@
+# Luka AI Hub — Phase 4 UX/UI Blueprint (`docs/ui-spec.md`)
+
+Date: 2026-12-06
+References: `ADR-0003`, `ADR-0004`, `ADR-0005`
+
+This specification defines the single unified PWA frontend (`apps/web`) served over Tailscale HTTPS across Laptop/Desktop, iPad, and iPhone.
+
+---
+
+## 1. Design System: "Quiet Studio" (revised 2026-12-06)
+
+Supersedes the original "Monochrome Studio" tokens and the per-agent accent colours. The aim is a calm, premium tool: monochrome surfaces, one accent, almost no borders, readable type. Tokens live in `apps/web/src/styles.css` (`:root` / `:root.light`).
+
+### Palette (monochrome + one accent)
+| Token | Dark | Light |
+|---|---|---|
+| Canvas `--bg-canvas` | `#0b0b0d` | `#fbfbfa` |
+| Sidebar `--bg-sidebar` | `#0e0e11` | `#f6f6f4` |
+| Card / tonal surface `--bg-card` | `#1b1b20` | `#f2f2f0` |
+| Hover / active | `#222228` / `#2a2a31` | tonal equivalents |
+| Text primary / secondary / muted / subtle | `#ededef` / `#b4b4bb` / `#8b8b94` / `#5f5f68` | dark equivalents |
+| **Accent (iris)** `--accent` | `#8b8cff` | `#5450e0` |
+
+- **One accent only**, used for focus rings, the current selection where needed, and **Edit mode** (Edit segment, worktree branch, composer border). Buttons are monochrome; the primary button is text-on-inverse.
+- **Status colour only on 7px dots** (`--status-ok/warn/err/idle`), never on text blocks, pills or borders. The one exception is the amber `unavailableReason` line, which is a warning the user must read.
+- **Agents are monograms** (`C`, `A`, `G`, `L`) on a neutral tile. There are no agent colours.
+- **Borders are rare.** Hierarchy comes from tonal surfaces. Hairlines (`--border-hairline`) only separate list rows and the shell zones.
+- **Honest health dots (ADR-0005) still apply**: Ready → ok, Pending/Cooldown → warn, Rate-limited/Error → err, Unavailable → idle. Never show invented quota percentages.
+
+### Type scale
+System SF stack (`-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI"`); mono `ui-monospace, "SF Mono"`.
+- `12` eyebrows, metadata, timestamps
+- `13`–`13.5` UI chrome (rows, menus, buttons)
+- `15 / 1.68` message body (Markdown), `16` inputs on phones (prevents iOS zoom)
+- `17` sheet and panel titles
+- `24–30` page titles (Company Hub greeting)
+- Headings use `-0.01em` to `-0.02em` tracking. Code is `13px` mono.
+
+### Spacing, radii, elevation
+- 4px grid; content column `max-w-3xl`, comfortable gutters (`px-4` phone, `px-6`+ larger).
+- Radii: `8` (chips, small buttons), `12` (cards, menus, inputs), `20` (composer, sheets).
+- Two shadows only: `--shadow-soft` (composer, cards on hover) and `--shadow-elevated` (popovers, dialogs, sheets).
+
+### Motion
+- 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
+- Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).
+- `prefers-reduced-motion` turns all of it off.
+
+### Iconography
+- lucide-react only, 16px (`h-4 w-4`) in chrome and 14px in dense rows, stroke default, colour `--text-muted` until hover.
+- Icon-only buttons always have `aria-label` and are 32–36px hit targets (40px+ on touch for primary actions).
+
+### Progressive disclosure
+- **Composer**: one agent chip (dot + name, plus "· N waiting" for Grok) and an `Ask | Edit` segmented control. Per-agent status, `unavailableReason`, handoff, Grok personas, context gauge and host tools live in the chip's popover.
+- **Messages**: Copy, Hand off and `⋯` (Save as idea, Draft ADR, Update STATE.md, Copy for Grok). Revealed on hover on desktop; always visible on touch and on the latest assistant message.
+- **Inspector** is collapsed by default on desktop (state persisted). It opens as a bottom sheet on phone and a right sheet on iPad.
+- **Company Hub**: discovered repos are a collapsed disclosure; brain push needs a second confirm.
+- **Access token** (HUB_TOKEN) sits in a `<details>` under Inspector → Status.
+
+### Markdown
+Assistant messages and STATE.md render through `react-markdown` + `remark-gfm` (no raw HTML). Code blocks get a language label and a copy button, links open in a new tab, and tables scroll horizontally.
+
+### Frontend stack
+- React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown`.
+- iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.
+
+---
+
+## 2. Responsive Adaptive 3-Zone Shell (Single Frontend)
+
+### Breakpoints & Layout
+- **Laptop / Desktop (`>= 1024px`)**:
+  - **Left Rail (`248px`)**: Home ("Company Hub") button, Workspace switcher (`Global Brain` + registered repos), `+ New Thread`, thread list, theme toggle, Tailscale identity/connection pill (`/api/me`).
+  - **Center Canvas (`flex-1`, `max-w-3xl` stream)**: Active thread header (`workspace · branch/mode`) + unified multi-agent timeline + floating composer with Agent Status Bar.
+  - **Collapsible Right Inspector (`340px`)**: Three tabs:
+    1. **Brain** (`STATE.md`, Ideas, ADRs, manual `Sync Brain` button)
+    2. **Diff / Worktree** (changed files, unified hunks, `Discard`, `Local Commit`, `Merge worktree → main`)
+    3. **Usage & Tools** (honest agent status, turn counts, context bundle sources, host tools `gh` & Cloudflare)
+- **iPad (`768px–1023px`)**:
+  - Full-width centered conversation canvas with slide-over Left Drawer (Workspaces + Threads) and slide-over Right Sheet (Brain / Diff / Usage).
+- **iPhone (`< 768px`) — iOS-Native Thumb Ergonomics**:
+  - **Slim Top Bar (`52px` + safe-area-top)**: Sidebar icon · title button (Home or `workspace / thread`, opens the command palette) · New thread · Inspector icon. Changes badge only when there are changes.
+  - **Full-Height Thread Stream**: Smooth touch scrolling, no permanent sidebars or cramped 4-tab bottom bar.
+  - **Floating Bottom Composer (`safe-area-bottom`)**: A single card: auto-growing input on top; `+` (quick actions), agent chip, `Ask | Edit` and a round Send/Stop button underneath.
+  - **Native-Feeling Bottom Sheets**: Workspaces, Decision Popover, Brain, Diff/Worktree, and Quick Actions.
+
+### Launch Behavior
+- Open directly into the **last active thread** (saved locally + synced from `/api/threads`), with a **1-tap Home icon** to open the **Company Hub** board.
+
+---
+
+## 3. Core Views & Signature Interactions
+
+### A. Visual "Company Hub" Home
+- **Global Brain Hero Card (`~/luka-brain`)**:
+  - Displays Global Brain summary, total ideas/ADRs, and an explicit user-triggered **`Sync Brain (Pull / Push)`** action (Markdown only; never SQLite or `.env`).
+- **Personal Repo Cards (`GET /api/workspaces?discover=1` + per-workspace context summaries)**:
+  - Each registered personal repo card shows: repo name, `stateHeadline`, `ideasCount`, `openQuestionsCount`, uncommitted diff / active worktree count, pending Grok reply badge, and 1-tap jump into its latest thread.
+  - Discovered `.git` folders under `~/projects` appear cleanly with a 1-tap **`+ Register`** action.
+
+### B. Honest Agent Status Chip & Decision Popover
+- *Revised 2026-12-06*: the three always-on pills are now **one agent chip** inside the composer (health dot + `Claude` / `Antigravity` / `Grok · PM`, plus `· N waiting` when Grok replies are pending). Tapping it opens the decision popover with all three agents, their status, `unavailableReason`, turn counts, Grok persona pills and per-agent Hand off.
+- Right side of bar:
+  - **Real Context Gauge**: `usedChars / maxChars` from `/api/context/bundle` (e.g. `4.2k / 16k`).
+  - **`Ask/Plan` vs `Edit` Toggle**: Shows the isolated worktree branch pill (e.g. `hub/thread-slug`) when `Edit` mode is active.
+- **Decision Popover** (on tap/hover):
+  - Per-agent honest status (`Ready`, `Pending`, `Rate-limited`, `Cooldown until HH:MM`), local session turn counts, recommended role fit, and personal host tool health (`gh` as `kljajic-luka`, Cloudflare `wrangler`/MCP).
+  - **1-tap Cross-Agent Handoff** button when an agent is rate-limited or cooling down.
+
+### C. 1-Tap In-Thread Message Actions
+- Subtle inline action strip on assistant messages (tap/hover):
+  - `Hand off →` (choose target agent or Grok persona)
+  - `Save Idea` (calls `POST /api/context/capture` or `/api/context/ideas` with inline toast)
+  - `Draft ADR` (captures architectural decision directly to active workspace or Global Brain)
+  - `Update STATE` (refreshes `STATE.md` for the workspace)
+  - `Copy for Grok` (copies context-packed persona prompt for the iOS Grok app)
+- **Inline Grok Pending Card**: Displays `Copy Context-Packed Prompt` + compact `Paste / Log Reply` box returning answers directly into the thread.
+
+### D. 2-Step Review Chains
+- Triggered from `⌘K` or composer `+` menu with starter presets:
+  - `Claude UX → Antigravity Code`
+  - `Grok Critic → Claude Architecture`
+  - `Antigravity Plan → Antigravity Edit`
+- Shows a slim 2-step progress strip above the composer and **always pauses between Step 1 and Step 2** for 1-tap `Approve & Continue`, `Edit Prompt`, or `Cancel`.
+
+### E. Global `⌘K` Command Palette & Mobile Quick-Action Sheet
+- Instant keyboard palette (`⌘K` on laptop) / 1-tap `+` Quick Action Sheet (iPhone/iPad) for:
+  - Switch Workspace / Open Company Hub
+  - New Thread
+  - Switch Agent / Grok Persona (`@grok-pm`, `@grok-critic`, `@grok-ops`)
+  - Start 2-Step Chain
+  - Capture Idea / Draft ADR / Update STATE
+  - Open Diff / Worktree Drawer
+  - `Sync Brain` / Toggle Dark-Light Theme
+
+### F. Inline File-Change Pills → Slide-Over Diff & Worktree Drawer
+- Coding turns render compact file-change pills (e.g. `M apps/server/src/server.ts +14 -3`).
+- Tapping any pill opens the **Diff & Worktree Drawer**:
+  - Active branch / isolated `.hub/worktrees/<thread-id>` indicator
+  - Unified file hunks in monospace
+  - `Discard`, `Local Commit` (with commit message input), and `Merge worktree → main`
+  - **Safety**: Never auto-push from the UI; remote pushes require explicit confirmation outside the automatic loop.
+
+---
+
+## 4. API Wiring Map (Phases 1–3)
+
+### Existing Endpoints (Phases 1 & 2)
+- Auth & Health: `GET /api/health`, `GET /api/me`
+- Agents & Chat: `GET /api/agents`, `POST /api/route`, `POST /api/chat`, `POST /api/chat/stream` (SSE: `route`, `start`, `delta`, `message`, `tool`, `pending`, `done`, `error`)
+- Orchestration & Grok: `POST /api/handoff`, `POST /api/plan`, `POST /api/agents/grok/reply`
+- Workspaces & Threads: `GET /api/workspaces?discover=1`, `POST /api/workspaces`, `DELETE /api/workspaces/:id`, `GET /api/threads`, `POST /api/threads`, `GET /api/threads/:id`, `PATCH /api/threads/:id`, `DELETE /api/threads/:id`
+- Context & Usage: `GET /api/context?workspaceId=...`, `GET /api/context/bundle?workspaceId=...`, `POST /api/context/state`, `POST /api/context/ideas`, `POST /api/context/adr`, `POST /api/context/capture`, `GET /api/usage?workspaceId=...`
+
+### Phase 3 Endpoints (Consume with Graceful Fallback if Unconfigured)
+- Git / Worktree operations: thread worktree status, unified diff, discard, local commit, and merge-to-main endpoints.
+- Multi-persona Grok prompt-pack & persona listing (`BRAIN_DIR/personas/`).
+- Honest agent cooldown/status + host tool telemetry (`gh`, Cloudflare `wrangler`/MCP).
+- Manual `POST /api/brain/sync` (pull/push Markdown only for `~/luka-brain`).
+
+---
+
+## 5. Phase 4 Acceptance Checklist
+
+1. `export PATH="$HOME/.local/bin:$PATH" && npm run typecheck && npm run lint && npm test && npm run build` all pass cleanly.
+2. Verified visually and functionally at:
+   - iPhone (`390×844`, safe-area padding, thumb composer, bottom sheets)
+   - iPad (`820×1180`, slide-over drawers)
+   - Laptop (`1440×900`, 3-zone shell + `⌘K` palette)
+   in both **Dark Graphite** and **Light Mode**.
+3. No `localStorage` bearer-token prompt required when authenticated via Tailscale Serve (`GET /api/me` succeeds cleanly; optional `HUB_TOKEN` setting stays tucked in Settings for non-Tailscale dev).
+4. Zero fake quota percentage bars, zero work-account references, zero auto-push behavior.
