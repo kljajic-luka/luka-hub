@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-06T22:00:00.000Z
+Updated: 2026-12-06T20:34:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -71,27 +71,53 @@ Updated: 2026-12-06T22:00:00.000Z
   - Browser-checked on a throwaway hub (port 3011, scratch `.hub`, stand-in agy usage for A2/A3): popover rows, badge, low-quota strip on A2 with "Switch to A3 · Claude Opus 5.5" recommended, click switched to A3 with toast and badge. Live `.hub/` untouched
   - `npm run typecheck`, `npm run lint`, `npm test` (22 files, 160/160), `npm run build` green
 - **Source control (ADR 0015, Claude Code):** remote `github.com/kljajic-luka/luka-hub` (private, personal account); `main` changes only by PR (branch `<type>/<slug>`, Conventional Commits, squash merge); CI `verify` workflow (typecheck, lint, test, build on Node 22), PR template, Dependabot; `AGENTS.md` rules 7 (source control) and 8 (personal Claude profile). All earlier uncommitted work committed on `feat/session-tools-and-google-accounts` in six logical commits
+- **ADR 0014 roadmap executed (Claude Code, 2026-12-06), all local, nothing pushed:**
+  - Step 1 backup: hub already on `kljajic-luka/luka-hub` (PR #1 squash-merged, main checkout back on `main`, merged local branch deleted). `~/luka-brain` git-initialized with Luka's personal identity and `.hub/` ignored: `5a7db1e` snapshot, `346f139` cross-project only, `764d1e8` first lesson
+  - Step 2 Rhythm lessons: `docs/LESSONS.md` + 2 `AGENTS.md` lines on `docs/lessons-file` (`782cce7`)
+  - Steps 3-4 on `feat/repo-owned-loop`: `workspaceMap.ts` (role paths `state`/`handoff`/`decisions`/`lessons` in `workspaces.role_paths_json`, Rhythm preset, path checks, `PATCH /api/workspaces/:id`, folder-cog form in `CompanyHub`); no context-bundle prefix for repos with `AGENTS.md`; decisions/lessons views read the mapped files (file-mapped roles are read-only, 409 on writes); per-turn `hub-lessons` removed; Distill drafts up to 3 lessons `- YYYY-MM-DD: mistake → rule` into `review_items`, approve appends to the mapped lessons file in the thread's worktree (409 without one); HTML comments ignored when parsing lessons
+  - `auth.ts:139` must-fix on `fix/tailscale-loopback-auth`: `Tailscale-User-Login` trusted only with a `*.ts.net` Host and a Tailscale-range last `X-Forwarded-For` hop; startup warning when `TAILSCALE_ALLOWED_USER` is set without `HUB_TOKEN`
+  - Step 5 global brain (decision 11): deleted the 15 hub-only decision records (all covered by ADRs 0001-0009) and the 1970 `STATE.md`; brain `AGENTS.md`/`PROFILE.md` now say ADR 0013 "no silent pooling" and ADR 0015 push rule; `chore/brain-cross-project-only` stops seeding `STATE.md`, refreshes the starter text and removes `ops/migrate-adrs-to-decisions.mjs`
+  - Hub repo registered as workspace `hub` on the live hub, so hub threads stop writing into `~/luka-brain`
+  - Choices: mapped decision files stay read-only in the hub; state/handoff paths are stored but the STATE view is unchanged until the 12-20 check; `grok-ops` persona left as is
+  - Checks green on every hub branch (`feat/repo-owned-loop` 23 files 175/175, `fix/tailscale-loopback-auth` 23 files 182/182, `chore/brain-cross-project-only` 22 files 160/160)
+
+- **Pixel buddy (ADR 0016, Claude Code, branch `feat/rive-pixel-buddy`):** [docs/adr/0016-pixel-buddy-rig-ts-renderer-rive-ready.md](docs/adr/0016-pixel-buddy-rig-ts-renderer-rive-ready.md)
+  - Layered 64×64 rig cut from `design/mascot/pixel-pack` with no new art (`extract-art.mjs` → `apps/web/src/mascot/rig/atlas.png` 2.9 KB + `parts.ts`)
+  - Shared motion spec `apps/web/src/mascot/rig/motion.ts`: breathing squash, single/double blinks, gaze wander, enter anticipation/settle, per-state loops (typing key taps, waiting dots, celebrate burst, dizzy wobble), boop; pixel-snapped
+  - Event-driven TS canvas renderer (`rig/pose.ts`, `rig/renderer.ts`, `PixelBuddyCanvas.tsx`): pauses when hidden or off-screen, 3–6 redraws/s at idle, boop draws in the same frame; reduced motion = static pose per state; crisp scaling only at whole device pixels, smooth on 1× screens
+  - `MascotSprite` tiers: pixel rig → custom PNG strip → SVG (same props, optional `renderer`); adapter + 700 ms dwell in `apps/web/src/utils/mascotRig.ts`
+  - Mascot Lab: renderer toggle, pixel zoom 1×/2×/4×/8×, Boop / Blink / Double blink, Look, Motion (system/full/reduced), redraws/s readout
+  - Rive-ready: `build-rml.mjs` writes `design/mascot/rive/buddy/buddy.rml` from the same spec (6 layers, view model `state`/`stateChanged`/`boop`/`reducedMotion`/`gaze`); local build 34.8 KB, 0 errors; 8 stills match the TS renderer pixel for pixel. One approved `--publish` showed the Free-plan watermark, so the TS renderer ships
+  - `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` green; browser-checked at 52 px in the app and 32–256 px in the Lab
 
 ## In flight
-- PR from `feat/session-tools-and-google-accounts` into `main` on GitHub, waiting for CI and Luka's squash merge (once `gh` is signed in as `kljajic-luka` and the repo is private and pushed).
-- Live hub server on `http://127.0.0.1:3001` restarted with the ADR 0013 build (no accounts added yet, so it still uses the host `~/.gemini` login).
-- iPhone voice: waiting for Luka to install Tailscale on this Mac and sign in (Mac + iPhone), then `tailscale serve --bg http://127.0.0.1:3001` and `TAILSCALE_ALLOWED_USER` in the hub's env.
+- Local commits waiting for Luka to push and open PRs (hub `main` is PR-only):
+  - hub `feat/repo-owned-loop`: `3f91893`, `5869b5f`, `2290d8b`, `b20c26f` + the `chore(state)` commit with this file
+  - hub `fix/tailscale-loopback-auth`: `aafdef2`, `909dd4a`
+  - hub `chore/brain-cross-project-only`: `e49a5e0`, `5f85f77`
+  - hub `feat/rive-pixel-buddy` (worktree `.claude/worktrees/rive-pixel-buddy`): 4 commits rebased on `main` (`34acebf`), waiting for Luka to push and open a PR
+  - Rhythm `docs/lessons-file`: `782cce7` (Rhythm's own PR flow)
+- `~/luka-brain`: waiting for Luka to create the private repo `kljajic-luka/luka-brain`, add the remote and push `main`
+- Live hub on `http://127.0.0.1:3001` still runs the pre-roadmap build. Until `chore/brain-cross-project-only` is merged and the hub restarted, it re-creates `~/luka-brain/STATE.md` (untracked; delete it after the restart)
+- iPhone voice: waiting for Tailscale on this Mac (Mac + iPhone), then `tailscale serve --bg http://127.0.0.1:3001`, `TAILSCALE_ALLOWED_USER` and `HUB_TOKEN`
+- Dependabot PRs #2-#8 open (major bumps: TypeScript 7, Vite 8, Vitest 5, ESLint 10, `@types/node` 26)
 
 ## Next
-Roadmap from ADR 0014 (approved order):
-1. **Backup:** `git init` `~/luka-brain`; create private personal GitHub repos for the hub and the brain; commit the hub working tree in logical chunks after Luka confirms; Luka pushes
-2. **Rhythm lessons:** `docs/LESSONS.md` + 2 `AGENTS.md` lines in `~/Desktop/MaliRitam`, on a feature branch
-3. **Workspace map:** per-workspace role paths (state, handoff, decisions, lessons); stop prompt-prefix injection (`server.ts:609`) for repos with `AGENTS.md`
-4. **Lesson approval:** agent-drafted lesson → review queue → approve writes the repo's lessons file (replaces per-turn `hub-lessons`)
-5. **Brief + global brain:** amend the brief to "no silent pooling"; move hub-specific decisions out of `~/luka-brain/decisions/` into `docs/adr`, fix the stale `~/luka-brain/AGENTS.md`, delete the 1970 `STATE.md`
-6. **Check 2026-12-20:** lessons added, proposals approved, repeated mistakes in the friction log
-- Before Tailscale: fix `apps/server/src/auth.ts:139` (trusts `Tailscale-User-Login` from loopback)
-- Sign in A1, A2, A3 with **Add Google account** in the usage popover, then try a real account switch mid-conversation (answers the resume question below)
-- Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move
+1. Luka: push the four branches, open PRs, create and push `luka-brain`
+2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
+3. **Check on 2026-12-20** (ADR 0014 step 6): lessons added, proposals approved, repeated mistakes in the friction log; improve what got used; decide on the state/handoff view
+4. Once Tailscale is up: confirm `tailscale serve` passes the `*.ts.net` Host and appends the client IP to `X-Forwarded-For`; set `HUB_TOKEN` (needed for the Mac's own browser once `TAILSCALE_ALLOWED_USER` is set)
+5. Sign in A1, A2, A3 with **Add Google account**, then try a real account switch mid-conversation
+- Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move; triage the Dependabot majors
+- Pixel buddy: Luka pushes `feat/rive-pixel-buddy` and opens a PR; after merging, watch the 26/28 px placements (activity panel, roaming dock) during a real run
+- Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
 ## Open questions
-- Multi-account: does `agy --conversation <id>` from one Google account resume on another? ADR 0013 tries it first and falls back to a handoff; first real switch will tell.
-- Usage bars: should Claude's reading also update from Luka's own interactive `claude` sessions via a status-line script in `~/.claude-personal/settings.json`?
-- Deferred from earlier brainstorms: menu-bar wrapper after a week with the Safari Dock app; Web Push on iPhone; Grok routine webhook URLs; which repos the Claude GitHub App may see.
+- Global lessons no longer reach repos with an `AGENTS.md` (side effect of decision 9). Put cross-project rules in each repo's `AGENTS.md`, or inject only the global lessons?
+- Should the Global Brain workspace also drop the context prefix? (it has an `AGENTS.md`, but it's the brain itself)
+- The context ring still counts the context bundle for `AGENTS.md` repos, so it may overstate fill
+- Multi-account: does `agy --conversation <id>` from one Google account resume on another? First real switch will tell
+- Usage bars: update Claude's reading from Luka's interactive `claude` sessions via a status-line script in `~/.claude-personal/settings.json`?
+- Pixel buddy: move to a paid Rive plan later to ship the `.riv` without the splash, or keep the TS renderer?
 - Where does Luka's brief (with the "no pooling quotas" rule) live? It isn't on disk; amend it to "no silent pooling" wherever it is
-- Which `~/luka-brain` lessons and preferences count as cross-project (decision 11) once hub-specific decisions move out?
+- Deferred: menu-bar wrapper after a week with the Safari Dock app; Web Push on iPhone; Grok routine webhook URLs; which repos the Claude GitHub App may see

@@ -34,7 +34,8 @@ describe("seedGlobalBrain & LayeredContextStore", () => {
 
     const first = await seedGlobalBrain(brainDir);
     expect(first.created).toContain("PROFILE.md");
-    expect(first.created).toContain("STATE.md");
+    // The global brain is cross-project only (ADR 0014 d11): no global STATE.md seed.
+    expect(first.created).not.toContain("STATE.md");
     expect(first.created).toContain("personas/grok-critic.md");
     expect(first.created).toContain("personas/grok-ops.md");
     expect(first.skipped).toContain("AGENTS.md");
@@ -49,7 +50,7 @@ describe("seedGlobalBrain & LayeredContextStore", () => {
     // Re-seeding skips everything
     const second = await seedGlobalBrain(brainDir);
     expect(second.created).toHaveLength(0);
-    expect(second.skipped.length).toBeGreaterThanOrEqual(6);
+    expect(second.skipped.length).toBeGreaterThanOrEqual(5);
   });
 
   it("lists starter personas plus custom personas", async () => {
@@ -187,6 +188,28 @@ describe("seedGlobalBrain & LayeredContextStore", () => {
     expect(capped.usedChars).toBeLessThanOrEqual(1000);
     expect(capped.bundle).toContain("Critical Project State Item");
     expect(capped.sources.some((s) => s.layer === "project" && s.kind === "state")).toBe(true);
+  });
+
+  it("keeps project decision and lesson records in the folders the workspace map names", async () => {
+    const brainDir = await makeTempDir("luka-brain-");
+    const projectDir = await makeTempDir("luka-proj-");
+    const store = new LayeredContextStore({
+      brainDir,
+      projectDir,
+      projectLayout: { decisionsDir: "notes/decisions", lessonsDir: "notes/lessons" }
+    });
+
+    await store.addLesson({ title: "Pushed to main", lesson: "Open a PR" });
+    await store.addDecision({ topic: "Branching", decision: "Feature branches", why: "Reviews" });
+
+    expect(await fs.readdir(path.join(projectDir, "notes", "lessons"))).toHaveLength(1);
+    expect(await fs.readdir(path.join(projectDir, "notes", "decisions"))).toHaveLength(1);
+    await expect(fs.stat(path.join(projectDir, "docs", "lessons"))).rejects.toThrow();
+
+    const bundle = await store.buildContextBundleWithMeta();
+    expect(bundle.sources.map((s) => s.path)).toEqual(
+      expect.arrayContaining(["notes/decisions", "notes/lessons"])
+    );
   });
 
   it("computes accurate summary metadata for empty repos and placeholder STATE sections", async () => {

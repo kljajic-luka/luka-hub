@@ -78,7 +78,7 @@ Before starting the server on any host:
    tailscale serve status
    ```
    - `tailscale serve` terminates TLS on `https://<host>.<tailnet>.ts.net` and proxies to `http://127.0.0.1:3001` with the verified `Tailscale-User-Login` header.
-   - `apps/server` only trusts `Tailscale-User-Login` when the TCP socket is loopback (`127.0.0.1` / `::1`) and matches `TAILSCALE_ALLOWED_USER`.
+   - `apps/server` only trusts `Tailscale-User-Login` when the TCP socket is loopback (`127.0.0.1` / `::1`), the request carries the `tailscale serve` markers (`*.ts.net` Host, last `X-Forwarded-For` hop in 100.64.0.0/10 or fd7a:115c:a1e0::/48) and the user matches `TAILSCALE_ALLOWED_USER`. A plain `127.0.0.1` request with the header is not trusted.
 3. **iPhone & iPad Verification Checklist**:
    - Open `https://<host>.<tailnet>.ts.net` in iOS/iPadOS Safari.
    - Confirm `/api/me` succeeds automatically with no `localStorage` bearer-token prompt.

@@ -1,0 +1,719 @@
+{
+  "grid": 64,
+  "baselineY": 56,
+  "centreX": 32,
+  "parts": {
+    "eyes_idle": {
+      "file": "art/eyes_idle.png",
+      "x": 18,
+      "y": 27,
+      "width": 28,
+      "height": 12
+    },
+    "eyes_idle_half": {
+      "file": "art/eyes_idle_half.png",
+      "x": 18,
+      "y": 32,
+      "width": 28,
+      "height": 7
+    },
+    "eyes_idle_line": {
+      "file": "art/eyes_idle_line.png",
+      "x": 19,
+      "y": 31,
+      "width": 26,
+      "height": 4
+    },
+    "hand_idle_l": {
+      "file": "art/hand_idle_l.png",
+      "x": 2,
+      "y": 41,
+      "width": 12,
+      "height": 12
+    },
+    "hand_idle_r": {
+      "file": "art/hand_idle_r.png",
+      "x": 50,
+      "y": 41,
+      "width": 12,
+      "height": 12
+    },
+    "body_thinking": {
+      "file": "art/body_thinking.png",
+      "x": 6,
+      "y": 10,
+      "width": 50,
+      "height": 49
+    },
+    "eyes_thinking": {
+      "file": "art/eyes_thinking.png",
+      "x": 18,
+      "y": 27,
+      "width": 28,
+      "height": 12
+    },
+    "eyes_thinking_half": {
+      "file": "art/eyes_thinking_half.png",
+      "x": 18,
+      "y": 32,
+      "width": 28,
+      "height": 7
+    },
+    "eyes_thinking_line": {
+      "file": "art/eyes_thinking_line.png",
+      "x": 19,
+      "y": 31,
+      "width": 26,
+      "height": 4
+    },
+    "hand_thinking_r": {
+      "file": "art/hand_thinking_r.png",
+      "x": 50,
+      "y": 41,
+      "width": 11,
+      "height": 12
+    },
+    "fx_thinking_0": {
+      "file": "art/fx_thinking_0.png",
+      "x": 26,
+      "y": 5,
+      "width": 8,
+      "height": 7
+    },
+    "keys_typing_l": {
+      "file": "art/keys_typing_l.png",
+      "x": 20,
+      "y": 51,
+      "width": 7,
+      "height": 5
+    },
+    "keys_typing_r": {
+      "file": "art/keys_typing_r.png",
+      "x": 38,
+      "y": 51,
+      "width": 7,
+      "height": 5
+    },
+    "body_typing": {
+      "file": "art/body_typing.png",
+      "x": 7,
+      "y": 7,
+      "width": 49,
+      "height": 50
+    },
+    "eyes_typing": {
+      "file": "art/eyes_typing.png",
+      "x": 19,
+      "y": 24,
+      "width": 28,
+      "height": 13
+    },
+    "eyes_typing_half": {
+      "file": "art/eyes_typing_half.png",
+      "x": 19,
+      "y": 29,
+      "width": 28,
+      "height": 8
+    },
+    "eyes_typing_line": {
+      "file": "art/eyes_typing_line.png",
+      "x": 20,
+      "y": 28,
+      "width": 26,
+      "height": 4
+    },
+    "fx_typing_0": {
+      "file": "art/fx_typing_0.png",
+      "x": 26,
+      "y": 51,
+      "width": 13,
+      "height": 3
+    },
+    "eyes_terminal": {
+      "file": "art/eyes_terminal.png",
+      "x": 26,
+      "y": 27,
+      "width": 26,
+      "height": 12
+    },
+    "eyes_terminal_half": {
+      "file": "art/eyes_terminal_half.png",
+      "x": 26,
+      "y": 32,
+      "width": 26,
+      "height": 7
+    },
+    "eyes_terminal_line": {
+      "file": "art/eyes_terminal_line.png",
+      "x": 27,
+      "y": 31,
+      "width": 24,
+      "height": 4
+    },
+    "hand_terminal_l": {
+      "file": "art/hand_terminal_l.png",
+      "x": 2,
+      "y": 41,
+      "width": 12,
+      "height": 12
+    },
+    "hand_terminal_r": {
+      "file": "art/hand_terminal_r.png",
+      "x": 50,
+      "y": 41,
+      "width": 11,
+      "height": 12
+    },
+    "fx_terminal_0": {
+      "file": "art/fx_terminal_0.png",
+      "x": 48,
+      "y": 8,
+      "width": 11,
+      "height": 10
+    },
+    "body_searching": {
+      "file": "art/body_searching.png",
+      "x": 4,
+      "y": 9,
+      "width": 53,
+      "height": 50
+    },
+    "eyes_searching": {
+      "file": "art/eyes_searching.png",
+      "x": 16,
+      "y": 25,
+      "width": 31,
+      "height": 14
+    },
+    "eyes_searching_half": {
+      "file": "art/eyes_searching_half.png",
+      "x": 16,
+      "y": 31,
+      "width": 31,
+      "height": 8
+    },
+    "eyes_searching_line": {
+      "file": "art/eyes_searching_line.png",
+      "x": 17,
+      "y": 30,
+      "width": 29,
+      "height": 5
+    },
+    "hand_searching_l": {
+      "file": "art/hand_searching_l.png",
+      "x": 4,
+      "y": 45,
+      "width": 11,
+      "height": 10
+    },
+    "hand_searching_r": {
+      "file": "art/hand_searching_r.png",
+      "x": 51,
+      "y": 38,
+      "width": 12,
+      "height": 13
+    },
+    "fx_searching_0": {
+      "file": "art/fx_searching_0.png",
+      "x": 4,
+      "y": 21,
+      "width": 4,
+      "height": 4
+    },
+    "fx_searching_1": {
+      "file": "art/fx_searching_1.png",
+      "x": 14,
+      "y": 21,
+      "width": 10,
+      "height": 8
+    },
+    "fx_searching_2": {
+      "file": "art/fx_searching_2.png",
+      "x": 18,
+      "y": 5,
+      "width": 4,
+      "height": 4
+    },
+    "fx_searching_3": {
+      "file": "art/fx_searching_3.png",
+      "x": 44,
+      "y": 7,
+      "width": 5,
+      "height": 4
+    },
+    "fx_searching_4": {
+      "file": "art/fx_searching_4.png",
+      "x": 48,
+      "y": 11,
+      "width": 5,
+      "height": 4
+    },
+    "fx_searching_5": {
+      "file": "art/fx_searching_5.png",
+      "x": 49,
+      "y": 51,
+      "width": 6,
+      "height": 6
+    },
+    "fx_searching_6": {
+      "file": "art/fx_searching_6.png",
+      "x": 57,
+      "y": 23,
+      "width": 4,
+      "height": 4
+    },
+    "eyes_waiting": {
+      "file": "art/eyes_waiting.png",
+      "x": 18,
+      "y": 31,
+      "width": 28,
+      "height": 8
+    },
+    "eyes_waiting_half": {
+      "file": "art/eyes_waiting_half.png",
+      "x": 18,
+      "y": 34,
+      "width": 28,
+      "height": 5
+    },
+    "eyes_waiting_line": {
+      "file": "art/eyes_waiting_line.png",
+      "x": 19,
+      "y": 33,
+      "width": 26,
+      "height": 4
+    },
+    "hand_waiting_l": {
+      "file": "art/hand_waiting_l.png",
+      "x": 2,
+      "y": 41,
+      "width": 11,
+      "height": 12
+    },
+    "hand_waiting_r": {
+      "file": "art/hand_waiting_r.png",
+      "x": 51,
+      "y": 41,
+      "width": 11,
+      "height": 12
+    },
+    "fx_waiting_0": {
+      "file": "art/fx_waiting_0.png",
+      "x": 24,
+      "y": 3,
+      "width": 4,
+      "height": 4
+    },
+    "fx_waiting_1": {
+      "file": "art/fx_waiting_1.png",
+      "x": 30,
+      "y": 3,
+      "width": 4,
+      "height": 4
+    },
+    "fx_waiting_2": {
+      "file": "art/fx_waiting_2.png",
+      "x": 36,
+      "y": 3,
+      "width": 4,
+      "height": 4
+    },
+    "eyes_celebrating": {
+      "file": "art/eyes_celebrating.png",
+      "x": 18,
+      "y": 27,
+      "width": 30,
+      "height": 9
+    },
+    "hand_celebrating_l": {
+      "file": "art/hand_celebrating_l.png",
+      "x": -1,
+      "y": 18,
+      "width": 11,
+      "height": 18
+    },
+    "hand_celebrating_r": {
+      "file": "art/hand_celebrating_r.png",
+      "x": 54,
+      "y": 17,
+      "width": 11,
+      "height": 19
+    },
+    "fx_celebrating_0": {
+      "file": "art/fx_celebrating_0.png",
+      "x": 5,
+      "y": 46,
+      "width": 3,
+      "height": 4
+    },
+    "fx_celebrating_1": {
+      "file": "art/fx_celebrating_1.png",
+      "x": 8,
+      "y": 6,
+      "width": 4,
+      "height": 4
+    },
+    "fx_celebrating_2": {
+      "file": "art/fx_celebrating_2.png",
+      "x": 8,
+      "y": 53,
+      "width": 4,
+      "height": 4
+    },
+    "fx_celebrating_3": {
+      "file": "art/fx_celebrating_3.png",
+      "x": 10,
+      "y": 15,
+      "width": 3,
+      "height": 4
+    },
+    "fx_celebrating_4": {
+      "file": "art/fx_celebrating_4.png",
+      "x": 16,
+      "y": 6,
+      "width": 4,
+      "height": 4
+    },
+    "fx_celebrating_5": {
+      "file": "art/fx_celebrating_5.png",
+      "x": 25,
+      "y": 0,
+      "width": 4,
+      "height": 4
+    },
+    "fx_celebrating_6": {
+      "file": "art/fx_celebrating_6.png",
+      "x": 42,
+      "y": 5,
+      "width": 4,
+      "height": 3
+    },
+    "fx_celebrating_7": {
+      "file": "art/fx_celebrating_7.png",
+      "x": 45,
+      "y": 8,
+      "width": 4,
+      "height": 4
+    },
+    "fx_celebrating_8": {
+      "file": "art/fx_celebrating_8.png",
+      "x": 52,
+      "y": 4,
+      "width": 4,
+      "height": 4
+    },
+    "fx_celebrating_9": {
+      "file": "art/fx_celebrating_9.png",
+      "x": 52,
+      "y": 11,
+      "width": 4,
+      "height": 4
+    },
+    "fx_celebrating_10": {
+      "file": "art/fx_celebrating_10.png",
+      "x": 56,
+      "y": 46,
+      "width": 4,
+      "height": 4
+    },
+    "eyes_dizzy": {
+      "file": "art/eyes_dizzy.png",
+      "x": 17,
+      "y": 24,
+      "width": 29,
+      "height": 17
+    },
+    "hand_dizzy_l": {
+      "file": "art/hand_dizzy_l.png",
+      "x": 2,
+      "y": 41,
+      "width": 10,
+      "height": 10
+    },
+    "hand_dizzy_r": {
+      "file": "art/hand_dizzy_r.png",
+      "x": 54,
+      "y": 35,
+      "width": 9,
+      "height": 11
+    },
+    "fx_dizzy_0": {
+      "file": "art/fx_dizzy_0.png",
+      "x": 4,
+      "y": 21,
+      "width": 4,
+      "height": 5
+    },
+    "fx_dizzy_1": {
+      "file": "art/fx_dizzy_1.png",
+      "x": 6,
+      "y": 9,
+      "width": 7,
+      "height": 7
+    },
+    "fx_dizzy_2": {
+      "file": "art/fx_dizzy_2.png",
+      "x": 16,
+      "y": 4,
+      "width": 7,
+      "height": 7
+    },
+    "fx_dizzy_3": {
+      "file": "art/fx_dizzy_3.png",
+      "x": 17,
+      "y": 19,
+      "width": 6,
+      "height": 5
+    },
+    "fx_dizzy_4": {
+      "file": "art/fx_dizzy_4.png",
+      "x": 26,
+      "y": 1,
+      "width": 5,
+      "height": 5
+    },
+    "fx_dizzy_5": {
+      "file": "art/fx_dizzy_5.png",
+      "x": 40,
+      "y": 3,
+      "width": 6,
+      "height": 6
+    },
+    "fx_dizzy_6": {
+      "file": "art/fx_dizzy_6.png",
+      "x": 43,
+      "y": 15,
+      "width": 5,
+      "height": 5
+    },
+    "fx_dizzy_7": {
+      "file": "art/fx_dizzy_7.png",
+      "x": 46,
+      "y": 3,
+      "width": 4,
+      "height": 4
+    },
+    "fx_dizzy_8": {
+      "file": "art/fx_dizzy_8.png",
+      "x": 48,
+      "y": 7,
+      "width": 7,
+      "height": 8
+    },
+    "fx_dizzy_9": {
+      "file": "art/fx_dizzy_9.png",
+      "x": 54,
+      "y": 16,
+      "width": 5,
+      "height": 5
+    },
+    "body_core": {
+      "file": "art/body_core.png",
+      "x": 6,
+      "y": 9,
+      "width": 50,
+      "height": 50
+    }
+  },
+  "states": {
+    "idle": {
+      "body": "body_core",
+      "handL": "hand_idle_l",
+      "handR": "hand_idle_r",
+      "eyes": "eyes_idle",
+      "blink": {
+        "half": "eyes_idle_half",
+        "line": "eyes_idle_line"
+      },
+      "fx": [],
+      "fxReveal": [],
+      "keys": null,
+      "strayEyePixels": 0,
+      "diffVsComposite": 0
+    },
+    "thinking": {
+      "body": "body_thinking",
+      "handL": null,
+      "handR": "hand_thinking_r",
+      "eyes": "eyes_thinking",
+      "blink": {
+        "half": "eyes_thinking_half",
+        "line": "eyes_thinking_line"
+      },
+      "fx": [
+        "fx_thinking_0"
+      ],
+      "fxReveal": [
+        0
+      ],
+      "keys": null,
+      "strayEyePixels": 13,
+      "diffVsComposite": 0
+    },
+    "typing": {
+      "body": "body_typing",
+      "handL": null,
+      "handR": null,
+      "eyes": "eyes_typing",
+      "blink": {
+        "half": "eyes_typing_half",
+        "line": "eyes_typing_line"
+      },
+      "fx": [
+        "fx_typing_0"
+      ],
+      "fxReveal": [
+        0
+      ],
+      "keys": {
+        "l": "keys_typing_l",
+        "r": "keys_typing_r"
+      },
+      "strayEyePixels": 11,
+      "diffVsComposite": 0
+    },
+    "terminal": {
+      "body": "body_core",
+      "handL": "hand_terminal_l",
+      "handR": "hand_terminal_r",
+      "eyes": "eyes_terminal",
+      "blink": {
+        "half": "eyes_terminal_half",
+        "line": "eyes_terminal_line"
+      },
+      "fx": [
+        "fx_terminal_0"
+      ],
+      "fxReveal": [
+        0
+      ],
+      "keys": null,
+      "strayEyePixels": 4,
+      "diffVsComposite": 73
+    },
+    "searching": {
+      "body": "body_searching",
+      "handL": "hand_searching_l",
+      "handR": "hand_searching_r",
+      "eyes": "eyes_searching",
+      "blink": {
+        "half": "eyes_searching_half",
+        "line": "eyes_searching_line"
+      },
+      "fx": [
+        "fx_searching_0",
+        "fx_searching_1",
+        "fx_searching_2",
+        "fx_searching_3",
+        "fx_searching_4",
+        "fx_searching_5",
+        "fx_searching_6"
+      ],
+      "fxReveal": [
+        1,
+        4,
+        0,
+        5,
+        6,
+        3,
+        2
+      ],
+      "keys": null,
+      "strayEyePixels": 16,
+      "diffVsComposite": 0
+    },
+    "waiting": {
+      "body": "body_core",
+      "handL": "hand_waiting_l",
+      "handR": "hand_waiting_r",
+      "eyes": "eyes_waiting",
+      "blink": {
+        "half": "eyes_waiting_half",
+        "line": "eyes_waiting_line"
+      },
+      "fx": [
+        "fx_waiting_0",
+        "fx_waiting_1",
+        "fx_waiting_2"
+      ],
+      "fxReveal": [
+        1,
+        0,
+        2
+      ],
+      "keys": null,
+      "strayEyePixels": 0,
+      "diffVsComposite": 31
+    },
+    "celebrating": {
+      "body": "body_core",
+      "handL": "hand_celebrating_l",
+      "handR": "hand_celebrating_r",
+      "eyes": "eyes_celebrating",
+      "blink": null,
+      "fx": [
+        "fx_celebrating_0",
+        "fx_celebrating_1",
+        "fx_celebrating_2",
+        "fx_celebrating_3",
+        "fx_celebrating_4",
+        "fx_celebrating_5",
+        "fx_celebrating_6",
+        "fx_celebrating_7",
+        "fx_celebrating_8",
+        "fx_celebrating_9",
+        "fx_celebrating_10"
+      ],
+      "fxReveal": [
+        3,
+        7,
+        0,
+        4,
+        10,
+        6,
+        2,
+        9,
+        5,
+        1,
+        8
+      ],
+      "keys": null,
+      "strayEyePixels": 0,
+      "diffVsComposite": 300
+    },
+    "dizzy": {
+      "body": "body_core",
+      "handL": "hand_dizzy_l",
+      "handR": "hand_dizzy_r",
+      "eyes": "eyes_dizzy",
+      "blink": null,
+      "fx": [
+        "fx_dizzy_0",
+        "fx_dizzy_1",
+        "fx_dizzy_2",
+        "fx_dizzy_3",
+        "fx_dizzy_4",
+        "fx_dizzy_5",
+        "fx_dizzy_6",
+        "fx_dizzy_7",
+        "fx_dizzy_8",
+        "fx_dizzy_9"
+      ],
+      "fxReveal": [
+        3,
+        6,
+        0,
+        9,
+        2,
+        5,
+        8,
+        4,
+        1,
+        7
+      ],
+      "keys": null,
+      "strayEyePixels": 11,
+      "diffVsComposite": 240
+    }
+  }
+}

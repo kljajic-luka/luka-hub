@@ -43,6 +43,7 @@ import {
   getSavedToken,
   packGrokPrompt,
   registerWorkspace,
+  updateWorkspaceRoles,
   resetThreadSession,
   runHandoff,
   setSavedToken,
@@ -96,6 +97,7 @@ import type {
   LessonRecord,
   MascotManifestResponse,
   ReviewItemRecord,
+  RoleSourceView,
   RunOutputRecord,
   RunSnapshot,
   TelemetryPayload,
@@ -103,6 +105,7 @@ import type {
   ThreadMode,
   ThreadRecord,
   TwoStepChainPreset,
+  WorkspaceRolePaths,
   WorkspaceWithMeta
 } from "./types.ts";
 import {
@@ -195,6 +198,8 @@ export function App() {
   const [contextData, setContextData] = useState<ContextPayload | null>(null);
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [lessons, setLessons] = useState<LessonRecord[]>([]);
+  const [decisionsSource, setDecisionsSource] = useState<RoleSourceView | null>(null);
+  const [lessonsSource, setLessonsSource] = useState<RoleSourceView | null>(null);
   const [reviewItems, setReviewItems] = useState<ReviewItemRecord[]>([]);
   const [outputs, setOutputs] = useState<RunOutputRecord[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
@@ -366,8 +371,11 @@ export function App() {
           fetchGrokPersonas(wsId),
           fetchGrokPending({ workspaceId: wsId, status: "pending" }),
           fetchBrainSyncStatus().catch(() => null),
-          fetchDecisions({ workspaceId: wsId, status: "current" }).catch(() => []),
-          fetchLessons(wsId).catch(() => []),
+          fetchDecisions({ workspaceId: wsId, status: "current" }).catch(() => ({
+            decisions: [],
+            source: null
+          })),
+          fetchLessons(wsId).catch(() => ({ lessons: [], source: null })),
           fetchReviewItems({ workspaceId: wsId, status: "pending" }).catch(() => []),
           fetchOutputs({ workspaceId: wsId }).catch(() => [])
         ]);
@@ -375,8 +383,10 @@ export function App() {
       setTelemetry(tel);
       setPersonas(personaList);
       setPendingGrokRequests(pendingReqs);
-      setDecisions(decList);
-      setLessons(lessonList);
+      setDecisions(decList.decisions);
+      setDecisionsSource(decList.source);
+      setLessons(lessonList.lessons);
+      setLessonsSource(lessonList.source);
       setReviewItems(revList);
       setOutputs(outList);
       if (syncSt) setBrainSyncStatus(syncSt);
@@ -787,11 +797,6 @@ export function App() {
               prev.map((m) => (m.id === assistantId ? nextMsg : m))
             );
 
-            if (res.proposedLessonsCount && res.proposedLessonsCount > 0) {
-              showToast(
-                `Proposed ${res.proposedLessonsCount} lesson${res.proposedLessonsCount === 1 ? "" : "s"} — ready to review`
-              );
-            }
             if (res.worktreeBranch || res.liveContextUsage) {
               setThreads((prev) =>
                 prev.map((t) =>
@@ -1357,6 +1362,15 @@ export function App() {
     }
   }
 
+  async function handleSaveWorkspaceRoles(workspaceId: string, roles: WorkspaceRolePaths | null) {
+    const updated = await updateWorkspaceRoles(workspaceId, roles);
+    await refreshAll();
+    if (workspaceId === activeWorkspaceId) {
+      await loadWorkspaceDetails(workspaceId, activeThreadId);
+    }
+    showToast(roles ? `Saved file map for ${updated.name}` : `Reset file map for ${updated.name}`);
+  }
+
   async function handleRegisterRepo(repo: DiscoveredRepo) {
     try {
       const created = await registerWorkspace({
@@ -1615,6 +1629,8 @@ export function App() {
       contextData={contextData}
       decisions={decisions}
       lessons={lessons}
+      decisionsSource={decisionsSource}
+      lessonsSource={lessonsSource}
       outputs={outputs}
       pendingReviewCount={reviewItems.length}
       telemetry={telemetry}
@@ -1855,6 +1871,7 @@ export function App() {
             onOpenWorkspace={(wsId) => void handleOpenWorkspace(wsId)}
             onNewThread={(wsId) => void handleNewThread(wsId)}
             onRegisterRepo={handleRegisterRepo}
+            onSaveRoles={handleSaveWorkspaceRoles}
             onOpenBrainTab={() => {
               setActiveWorkspaceId("global");
               setActiveThreadId(null);
@@ -2310,6 +2327,7 @@ export function App() {
         workspaceId={activeWorkspaceId}
         workspaceName={activeWorkspace.name}
         initialTopic={decisionModalTopic}
+        fileSource={decisionsSource?.kind === "file" ? decisionsSource : null}
         onSaved={async (msg) => {
           await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
           showToast(msg);

@@ -22,8 +22,9 @@ interface DraftEdits {
   supersedes: string;
   title: string;
   body: string;
-  lesson: string;
-  context: string;
+  date: string;
+  mistake: string;
+  rule: string;
 }
 
 function toDraftEdits(item: ReviewItemRecord): DraftEdits {
@@ -36,8 +37,11 @@ function toDraftEdits(item: ReviewItemRecord): DraftEdits {
     supersedes: typeof p.supersedes === "string" ? p.supersedes : "",
     title: typeof p.title === "string" ? p.title : item.title,
     body: typeof p.body === "string" ? p.body : "",
-    lesson: typeof p.lesson === "string" ? p.lesson : "",
-    context: typeof p.context === "string" ? p.context : ""
+    // Session-end drafts carry mistake/rule; older per-turn items carry title/lesson.
+    date: typeof p.date === "string" ? p.date : "",
+    mistake:
+      typeof p.mistake === "string" ? p.mistake : typeof p.title === "string" ? p.title : item.title,
+    rule: typeof p.rule === "string" ? p.rule : typeof p.lesson === "string" ? p.lesson : ""
   };
 }
 
@@ -114,10 +118,11 @@ export function DistillReviewSheet({
           agent: typeof item.payload.agent === "string" ? item.payload.agent : item.proposedBy || "luka"
         };
       } else {
+        title = d.mistake.trim() || title;
         payload = {
-          title,
-          lesson: d.lesson.trim(),
-          context: d.context.trim() || null
+          ...(d.date ? { date: d.date } : {}),
+          mistake: title,
+          rule: d.rule.trim()
         };
       }
       await approveReviewItem({ id: item.id, title, payload });
@@ -181,7 +186,8 @@ export function DistillReviewSheet({
           </div>
 
           <p className="text-[12.5px] text-[var(--text-muted)]">
-            {workspaceName} · Approve, edit, or drop proposals before they enter the brain.
+            {workspaceName} · Approve, edit, or drop proposals. An approved lesson is added to the
+            repo's lessons file in this thread's worktree, so it's committed with the work.
           </p>
 
           {error && (
@@ -194,7 +200,7 @@ export function DistillReviewSheet({
             {items.length === 0 ? (
               <div className="rounded-xl bg-[var(--bg-card)] p-6 text-center text-[13px] text-[var(--text-muted)]">
                 {threadId
-                  ? 'No pending proposals yet. Click "Distill thread" to extract decisions, ideas, and lessons.'
+                  ? 'No pending proposals yet. Click "Distill thread" to draft decisions, ideas, and lessons.'
                   : "No pending proposals for this workspace."}
               </div>
             ) : (
@@ -297,24 +303,21 @@ export function DistillReviewSheet({
                     {item.kind === "lesson" && (
                       <div className="space-y-2">
                         <input
-                          value={d.title}
-                          onChange={(e) => patchDraft(item.id, { title: e.target.value })}
-                          placeholder="Lesson title"
+                          value={d.mistake}
+                          onChange={(e) => patchDraft(item.id, { mistake: e.target.value })}
+                          placeholder="Mistake (what went wrong)"
                           className="field"
                         />
                         <textarea
                           rows={2}
-                          value={d.lesson}
-                          onChange={(e) => patchDraft(item.id, { lesson: e.target.value })}
-                          placeholder="Actionable rule / lesson"
+                          value={d.rule}
+                          onChange={(e) => patchDraft(item.id, { rule: e.target.value })}
+                          placeholder="Rule (what to do instead)"
                           className="field resize-none"
                         />
-                        <input
-                          value={d.context}
-                          onChange={(e) => patchDraft(item.id, { context: e.target.value })}
-                          placeholder="Context (optional)"
-                          className="field"
-                        />
+                        <p className="font-mono text-[11px] text-[var(--text-subtle)]">
+                          - {d.date || "today"}: {d.mistake.trim() || "…"} → {d.rule.trim() || "…"}
+                        </p>
                       </div>
                     )}
                   </article>
