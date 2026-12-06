@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" shape-rendering="crispEdges">
+<g id="hand_r">
+<path id="hand_r_outline" fill="#0e0e11" d="M58 42h2v2h-2zM59 44h3v4h-3zM56 48h4v1h-4zM55 49h5v1h-5z"/>
+<path id="hand_r_base" fill="#3d3c42" d="M58 44h1v2h-1zM57 46h2v2h-2z"/>
+</g>
+</svg>

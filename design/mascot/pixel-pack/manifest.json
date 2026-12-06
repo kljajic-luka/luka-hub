@@ -1,0 +1,2004 @@
+{
+ "name": "luka-ai-hub pixel buddy (P06 Pixel brain dot) - Rive-ready pack",
+ "generated_by": "pipeline/build_pack.py",
+ "canvas": [
+  64,
+  64
+ ],
+ "grid": "64x64 logical pixels, integer, no anti-aliasing",
+ "coordinate_system": "64-grid units, origin top-left, +y down; pixel centres at +0.5",
+ "baseline_y": 56,
+ "body_centre_x": 32,
+ "master_scale_note": "S1 idle is the master: 1 source cell = 2 logical px; other states are scaled so the body (area-equivalent) matches S1",
+ "palette": {
+  "outline": "#0e0e11",
+  "shadow": "#24242a",
+  "base": "#3d3c42",
+  "light": "#54545b",
+  "violet": "#8b8cff",
+  "violet_dk": "#6364cd",
+  "glint": "#cdceff",
+  "white": "#f6f6ff"
+ },
+ "layer_order_bottom_to_top": [
+  "body",
+  "hand_l",
+  "hand_r",
+  "eyes_l",
+  "eyes_r",
+  "fx"
+ ],
+ "states": [
+  {
+   "id": "S1",
+   "key": "idle",
+   "label": "Idle",
+   "source": "S1_idle.png",
+   "composite": "states/S1_idle/composite_64.png",
+   "composite_8x": "states/S1_idle/composite_512_8x.png",
+   "composite_16x": "states/S1_idle/composite_1024_16x.png",
+   "composite_svg": "states/S1_idle/composite.svg",
+   "layers": {
+    "body": "states/S1_idle/layers/body",
+    "hand_l": "states/S1_idle/layers/hand_l",
+    "hand_r": "states/S1_idle/layers/hand_r",
+    "eyes_l": "states/S1_idle/layers/eyes_l",
+    "eyes_r": "states/S1_idle/layers/eyes_r"
+   },
+   "fx_parts": [],
+   "anchors": {
+    "body_centre": [
+     32.0,
+     34.0
+    ],
+    "baseline_y": 56,
+    "body_bbox": [
+     9,
+     12,
+     55,
+     56
+    ],
+    "eye_l": [
+     24.0,
+     33.0
+    ],
+    "eye_r": [
+     40.0,
+     33.0
+    ],
+    "eye_l_bbox": [
+     19,
+     28,
+     29,
+     38
+    ],
+    "eye_r_bbox": [
+     35,
+     28,
+     45,
+     38
+    ],
+    "hand_l": [
+     6.2,
+     49.0
+    ],
+    "hand_r": [
+     57.8,
+     49.0
+    ],
+    "hand_l_bbox": [
+     3,
+     44,
+     11,
+     52
+    ],
+    "hand_r_bbox": [
+     53,
+     44,
+     61,
+     52
+    ],
+    "hand_l_pivot": [
+     10.5,
+     51.5
+    ],
+    "hand_r_pivot": [
+     53.5,
+     51.5
+    ]
+   },
+   "scale_info": {
+    "scale_src_px_per_logical": 35.5,
+    "body_ratio_vs_S1": 1.0,
+    "aspect_WoverH": 1.041,
+    "touches_frame_edge": false,
+    "recompose_diff_px": 0
+   },
+   "component_classes": [
+    {
+     "cls": "hand_l",
+     "area": 32,
+     "bbox": [
+      3,
+      44,
+      11,
+      52
+     ]
+    },
+    {
+     "cls": "hand_r",
+     "area": 32,
+     "bbox": [
+      53,
+      44,
+      61,
+      52
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S2",
+   "key": "thinking",
+   "label": "Thinking",
+   "source": "S2_thinking.png",
+   "composite": "states/S2_thinking/composite_64.png",
+   "composite_8x": "states/S2_thinking/composite_512_8x.png",
+   "composite_16x": "states/S2_thinking/composite_1024_16x.png",
+   "composite_svg": "states/S2_thinking/composite.svg",
+   "layers": {
+    "body": "states/S2_thinking/layers/body",
+    "hand_r": "states/S2_thinking/layers/hand_r",
+    "eyes_l": "states/S2_thinking/layers/eyes_l",
+    "eyes_r": "states/S2_thinking/layers/eyes_r",
+    "fx": "states/S2_thinking/layers/fx"
+   },
+   "fx_parts": [
+    {
+     "file": "states/S2_thinking/fx_parts/fx_01.png",
+     "bbox": [
+      27,
+      6,
+      33,
+      8
+     ],
+     "centre": [
+      30.0,
+      7.0
+     ],
+     "area": 8
+    }
+   ],
+   "anchors": {
+    "body_centre": [
+     32.0,
+     33.5
+    ],
+    "baseline_y": 56,
+    "body_bbox": [
+     9,
+     11,
+     55,
+     56
+    ],
+    "eye_l": [
+     24.9,
+     29.8
+    ],
+    "eye_r": [
+     39.9,
+     33.0
+    ],
+    "eye_l_bbox": [
+     19,
+     8,
+     33,
+     38
+    ],
+    "eye_r_bbox": [
+     35,
+     28,
+     45,
+     38
+    ],
+    "hand_l": null,
+    "hand_r": [
+     57.3,
+     49.1
+    ],
+    "hand_l_bbox": null,
+    "hand_r_bbox": [
+     53,
+     44,
+     60,
+     52
+    ],
+    "hand_l_pivot": null,
+    "hand_r_pivot": [
+     53.5,
+     51.5
+    ]
+   },
+   "scale_info": {
+    "scale_src_px_per_logical": 36.04,
+    "body_ratio_vs_S1": 1.015,
+    "aspect_WoverH": 1.01,
+    "touches_frame_edge": false,
+    "recompose_diff_px": 0
+   },
+   "component_classes": [
+    {
+     "cls": "fx",
+     "area": 8,
+     "bbox": [
+      27,
+      6,
+      33,
+      8
+     ]
+    },
+    {
+     "cls": "hand_r",
+     "area": 29,
+     "bbox": [
+      53,
+      44,
+      60,
+      52
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S3",
+   "key": "typing",
+   "label": "Editing / typing",
+   "source": "S3_typing.png",
+   "composite": "states/S3_typing/composite_64.png",
+   "composite_8x": "states/S3_typing/composite_512_8x.png",
+   "composite_16x": "states/S3_typing/composite_1024_16x.png",
+   "composite_svg": "states/S3_typing/composite.svg",
+   "layers": {
+    "body": "states/S3_typing/layers/body",
+    "hand_l": "states/S3_typing/layers/hand_l",
+    "hand_r": "states/S3_typing/layers/hand_r",
+    "eyes_l": "states/S3_typing/layers/eyes_l",
+    "eyes_r": "states/S3_typing/layers/eyes_r"
+   },
+   "fx_parts": [],
+   "anchors": {
+    "body_centre": [
+     32.0,
+     33.0
+    ],
+    "baseline_y": 56,
+    "body_bbox": [
+     10,
+     10,
+     54,
+     56
+    ],
+    "eye_l": [
+     25.8,
+     32.8
+    ],
+    "eye_r": [
+     40.5,
+     30.5
+    ],
+    "eye_l_bbox": [
+     20,
+     25,
+     38,
+     53
+    ],
+    "eye_r_bbox": [
+     35,
+     25,
+     46,
+     36
+    ],
+    "hand_l": [
+     19.8,
+     54.9
+    ],
+    "hand_r": [
+     45.2,
+     54.9
+    ],
+    "hand_l_bbox": [
+     18,
+     53,
+     22,
+     56
+    ],
+    "hand_r_bbox": [
+     43,
+     53,
+     47,
+     56
+    ],
+    "hand_l_pivot": [
+     19.5,
+     53.5
+    ],
+    "hand_r_pivot": [
+     45.5,
+     53.5
+    ]
+   },
+   "scale_info": {
+    "scale_src_px_per_logical": 34.78,
+    "body_ratio_vs_S1": 0.98,
+    "aspect_WoverH": 0.945,
+    "touches_frame_edge": false,
+    "recompose_diff_px": 0
+   },
+   "component_classes": [
+    {
+     "cls": "hand_l",
+     "area": 8,
+     "bbox": [
+      18,
+      53,
+      22,
+      56
+     ]
+    },
+    {
+     "cls": "hand_r",
+     "area": 8,
+     "bbox": [
+      43,
+      53,
+      47,
+      56
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S4",
+   "key": "terminal",
+   "label": "Terminal / build",
+   "source": "S4_terminal.png",
+   "composite": "states/S4_terminal/composite_64.png",
+   "composite_8x": "states/S4_terminal/composite_512_8x.png",
+   "composite_16x": "states/S4_terminal/composite_1024_16x.png",
+   "composite_svg": "states/S4_terminal/composite.svg",
+   "layers": {
+    "body": "states/S4_terminal/layers/body",
+    "hand_l": "states/S4_terminal/layers/hand_l",
+    "hand_r": "states/S4_terminal/layers/hand_r",
+    "eyes_l": "states/S4_terminal/layers/eyes_l",
+    "eyes_r": "states/S4_terminal/layers/eyes_r",
+    "fx": "states/S4_terminal/layers/fx"
+   },
+   "fx_parts": [
+    {
+     "file": "states/S4_terminal/fx_parts/fx_01.png",
+     "bbox": [
+      49,
+      9,
+      58,
+      17
+     ],
+     "centre": [
+      53.5,
+      13.0
+     ],
+     "area": 31
+    }
+   ],
+   "anchors": {
+    "body_centre": [
+     32.0,
+     34.0
+    ],
+    "baseline_y": 56,
+    "body_bbox": [
+     9,
+     12,
+     55,
+     56
+    ],
+    "eye_l": [
+     32.0,
+     33.0
+    ],
+    "eye_r": [
+     46.1,
+     32.3
+    ],
+    "eye_l_bbox": [
+     27,
+     28,
+     37,
+     38
+    ],
+    "eye_r_bbox": [
+     41,
+     14,
+     51,
+     38
+    ],
+    "hand_l": [
+     6.3,
+     48.9
+    ],
+    "hand_r": [
+     57.3,
+     49.1
+    ],
+    "hand_l_bbox": [
+     3,
+     44,
+     11,
+     52
+    ],
+    "hand_r_bbox": [
+     53,
+     44,
+     60,
+     52
+    ],
+    "hand_l_pivot": [
+     10.5,
+     51.5
+    ],
+    "hand_r_pivot": [
+     53.5,
+     51.5
+    ]
+   },
+   "scale_info": {
+    "scale_src_px_per_logical": 35.72,
+    "body_ratio_vs_S1": 1.006,
+    "aspect_WoverH": 1.054,
+    "touches_frame_edge": false,
+    "recompose_diff_px": 0
+   },
+   "component_classes": [
+    {
+     "cls": "fx",
+     "area": 31,
+     "bbox": [
+      49,
+      9,
+      58,
+      17
+     ]
+    },
+    {
+     "cls": "hand_l",
+     "area": 33,
+     "bbox": [
+      3,
+      44,
+      11,
+      52
+     ]
+    },
+    {
+     "cls": "hand_r",
+     "area": 29,
+     "bbox": [
+      53,
+      44,
+      60,
+      52
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S5",
+   "key": "searching",
+   "label": "Searching",
+   "source": "S5_searching.png",
+   "composite": "states/S5_searching/composite_64.png",
+   "composite_8x": "states/S5_searching/composite_512_8x.png",
+   "composite_16x": "states/S5_searching/composite_1024_16x.png",
+   "composite_svg": "states/S5_searching/composite.svg",
+   "layers": {
+    "body": "states/S5_searching/layers/body",
+    "hand_l": "states/S5_searching/layers/hand_l",
+    "hand_r": "states/S5_searching/layers/hand_r",
+    "eyes_l": "states/S5_searching/layers/eyes_l",
+    "eyes_r": "states/S5_searching/layers/eyes_r",
+    "fx": "states/S5_searching/layers/fx"
+   },
+   "fx_parts": [
+    {
+     "file": "states/S5_searching/fx_parts/fx_01.png",
+     "bbox": [
+      19,
+      6,
+      21,
+      8
+     ],
+     "centre": [
+      20.0,
+      7.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S5_searching/fx_parts/fx_02.png",
+     "bbox": [
+      45,
+      8,
+      48,
+      10
+     ],
+     "centre": [
+      46.5,
+      9.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S5_searching/fx_parts/fx_03.png",
+     "bbox": [
+      49,
+      12,
+      52,
+      14
+     ],
+     "centre": [
+      50.5,
+      13.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S5_searching/fx_parts/fx_04.png",
+     "bbox": [
+      5,
+      22,
+      7,
+      24
+     ],
+     "centre": [
+      6.0,
+      23.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S5_searching/fx_parts/fx_05.png",
+     "bbox": [
+      58,
+      24,
+      60,
+      26
+     ],
+     "centre": [
+      59.0,
+      25.0
+     ],
+     "area": 3
+    },
+    {
+     "file": "states/S5_searching/fx_parts/fx_06.png",
+     "bbox": [
+      50,
+      52,
+      54,
+      56
+     ],
+     "centre": [
+      52.0,
+      54.0
+     ],
+     "area": 9
+    }
+   ],
+   "anchors": {
+    "body_centre": [
+     32.5,
+     34.0
+    ],
+    "baseline_y": 56,
+    "body_bbox": [
+     9,
+     11,
+     56,
+     57
+    ],
+    "eye_l": [
+     23.0,
+     31.2
+    ],
+    "eye_r": [
+     40.4,
+     32.9
+    ],
+    "eye_l_bbox": [
+     15,
+     22,
+     30,
+     38
+    ],
+    "eye_r_bbox": [
+     35,
+     28,
+     46,
+     38
+    ],
+    "hand_l": [
+     7.8,
+     51.6
+    ],
+    "hand_r": [
+     59.0,
+     46.6
+    ],
+    "hand_l_bbox": [
+     5,
+     49,
+     11,
+     54
+    ],
+    "hand_r_bbox": [
+     55,
+     42,
+     62,
+     50
+    ],
+    "hand_l_pivot": [
+     10.5,
+     52.5
+    ],
+    "hand_r_pivot": [
+     58.5,
+     42.5
+    ]
+   },
+   "scale_info": {
+    "scale_src_px_per_logical": 31.2,
+    "body_ratio_vs_S1": 0.879,
+    "aspect_WoverH": 1.014,
+    "touches_frame_edge": false,
+    "recompose_diff_px": 0
+   },
+   "component_classes": [
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      19,
+      6,
+      21,
+      8
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      45,
+      8,
+      48,
+      10
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      49,
+      12,
+      52,
+      14
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      5,
+      22,
+      7,
+      24
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 3,
+     "bbox": [
+      58,
+      24,
+      60,
+      26
+     ]
+    },
+    {
+     "cls": "body(speck)",
+     "area": 4,
+     "bbox": [
+      5,
+      42,
+      6,
+      46
+     ]
+    },
+    {
+     "cls": "hand_r",
+     "area": 31,
+     "bbox": [
+      55,
+      42,
+      62,
+      50
+     ]
+    },
+    {
+     "cls": "hand_l",
+     "area": 16,
+     "bbox": [
+      5,
+      49,
+      11,
+      54
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 9,
+     "bbox": [
+      50,
+      52,
+      54,
+      56
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S6",
+   "key": "waiting",
+   "label": "Waiting for you",
+   "source": "S6_waiting.png",
+   "composite": "states/S6_waiting/composite_64.png",
+   "composite_8x": "states/S6_waiting/composite_512_8x.png",
+   "composite_16x": "states/S6_waiting/composite_1024_16x.png",
+   "composite_svg": "states/S6_waiting/composite.svg",
+   "layers": {
+    "body": "states/S6_waiting/layers/body",
+    "hand_l": "states/S6_waiting/layers/hand_l",
+    "hand_r": "states/S6_waiting/layers/hand_r",
+    "eyes_l": "states/S6_waiting/layers/eyes_l",
+    "eyes_r": "states/S6_waiting/layers/eyes_r",
+    "fx": "states/S6_waiting/layers/fx"
+   },
+   "fx_parts": [
+    {
+     "file": "states/S6_waiting/fx_parts/fx_01.png",
+     "bbox": [
+      25,
+      4,
+      27,
+      6
+     ],
+     "centre": [
+      26.0,
+      5.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S6_waiting/fx_parts/fx_02.png",
+     "bbox": [
+      31,
+      4,
+      33,
+      6
+     ],
+     "centre": [
+      32.0,
+      5.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S6_waiting/fx_parts/fx_03.png",
+     "bbox": [
+      37,
+      4,
+      39,
+      6
+     ],
+     "centre": [
+      38.0,
+      5.0
+     ],
+     "area": 4
+    }
+   ],
+   "anchors": {
+    "body_centre": [
+     32.0,
+     34.0
+    ],
+    "baseline_y": 56,
+    "body_bbox": [
+     9,
+     12,
+     55,
+     56
+    ],
+    "eye_l": [
+     24.1,
+     34.7
+    ],
+    "eye_r": [
+     39.9,
+     34.7
+    ],
+    "eye_l_bbox": [
+     19,
+     32,
+     29,
+     38
+    ],
+    "eye_r_bbox": [
+     35,
+     32,
+     45,
+     38
+    ],
+    "hand_l": [
+     5.9,
+     48.7
+    ],
+    "hand_r": [
+     58.1,
+     48.7
+    ],
+    "hand_l_bbox": [
+     3,
+     44,
+     9,
+     52
+    ],
+    "hand_r_bbox": [
+     55,
+     44,
+     61,
+     52
+    ],
+    "hand_l_pivot": [
+     8.5,
+     49.5
+    ],
+    "hand_r_pivot": [
+     55.5,
+     49.5
+    ]
+   },
+   "scale_info": {
+    "scale_src_px_per_logical": 31.51,
+    "body_ratio_vs_S1": 0.888,
+    "aspect_WoverH": 1.017,
+    "touches_frame_edge": false,
+    "recompose_diff_px": 0
+   },
+   "component_classes": [
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      25,
+      4,
+      27,
+      6
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      31,
+      4,
+      33,
+      6
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      37,
+      4,
+      39,
+      6
+     ]
+    },
+    {
+     "cls": "hand_l",
+     "area": 29,
+     "bbox": [
+      3,
+      44,
+      9,
+      52
+     ]
+    },
+    {
+     "cls": "hand_r",
+     "area": 29,
+     "bbox": [
+      55,
+      44,
+      61,
+      52
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S7",
+   "key": "celebrating",
+   "label": "Celebrating",
+   "source": "S7_celebrating.png",
+   "composite": "states/S7_celebrating/composite_64.png",
+   "composite_8x": "states/S7_celebrating/composite_512_8x.png",
+   "composite_16x": "states/S7_celebrating/composite_1024_16x.png",
+   "composite_svg": "states/S7_celebrating/composite.svg",
+   "layers": {
+    "body": "states/S7_celebrating/layers/body",
+    "hand_l": "states/S7_celebrating/layers/hand_l",
+    "hand_r": "states/S7_celebrating/layers/hand_r",
+    "eyes_l": "states/S7_celebrating/layers/eyes_l",
+    "eyes_r": "states/S7_celebrating/layers/eyes_r",
+    "fx": "states/S7_celebrating/layers/fx"
+   },
+   "fx_parts": [
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_01.png",
+     "bbox": [
+      26,
+      1,
+      28,
+      3
+     ],
+     "centre": [
+      27.0,
+      2.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_02.png",
+     "bbox": [
+      53,
+      5,
+      55,
+      7
+     ],
+     "centre": [
+      54.0,
+      6.0
+     ],
+     "area": 3
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_03.png",
+     "bbox": [
+      43,
+      6,
+      45,
+      7
+     ],
+     "centre": [
+      44.0,
+      6.5
+     ],
+     "area": 2
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_04.png",
+     "bbox": [
+      9,
+      7,
+      11,
+      9
+     ],
+     "centre": [
+      10.0,
+      8.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_05.png",
+     "bbox": [
+      17,
+      7,
+      19,
+      9
+     ],
+     "centre": [
+      18.0,
+      8.0
+     ],
+     "area": 3
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_06.png",
+     "bbox": [
+      46,
+      9,
+      48,
+      11
+     ],
+     "centre": [
+      47.0,
+      10.0
+     ],
+     "area": 3
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_07.png",
+     "bbox": [
+      53,
+      12,
+      55,
+      14
+     ],
+     "centre": [
+      54.0,
+      13.0
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_08.png",
+     "bbox": [
+      11,
+      16,
+      12,
+      18
+     ],
+     "centre": [
+      11.5,
+      17.0
+     ],
+     "area": 2
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_09.png",
+     "bbox": [
+      6,
+      47,
+      7,
+      49
+     ],
+     "centre": [
+      6.5,
+      48.0
+     ],
+     "area": 2
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_10.png",
+     "bbox": [
+      57,
+      47,
+      59,
+      49
+     ],
+     "centre": [
+      58.0,
+      48.0
+     ],
+     "area": 3
+    },
+    {
+     "file": "states/S7_celebrating/fx_parts/fx_11.png",
+     "bbox": [
+      9,
+      54,
+      11,
+      56
+     ],
+     "centre": [
+      10.0,
+      55.0
+     ],
+     "area": 3
+    }
+   ],
+   "anchors": {
+    "body_centre": [
+     32.5,
+     34.0
+    ],
+    "baseline_y": 56,
+    "body_bbox": [
+     10,
+     12,
+     55,
+     56
+    ],
+    "eye_l": [
+     23.8,
+     31.4
+    ],
+    "eye_r": [
+     41.2,
+     31.4
+    ],
+    "eye_l_bbox": [
+     19,
+     28,
+     29,
+     35
+    ],
+    "eye_r_bbox": [
+     36,
+     28,
+     47,
+     35
+    ],
+    "hand_l": [
+     4.0,
+     25.6
+    ],
+    "hand_r": [
+     60.4,
+     24.4
+    ],
+    "hand_l_bbox": [
+     0,
+     19,
+     8,
+     33
+    ],
+    "hand_r_bbox": [
+     56,
+     18,
+     64,
+     32
+    ],
+    "hand_l_pivot": [
+     6.5,
+     32.5
+    ],
+    "hand_r_pivot": [
+     56.5,
+     24.5
+    ]
+   },
+   "scale_info": {
+    "scale_src_px_per_logical": 28.57,
+    "body_ratio_vs_S1": 0.805,
+    "aspect_WoverH": 1.058,
+    "touches_frame_edge": true,
+    "recompose_diff_px": 0
+   },
+   "component_classes": [
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      26,
+      1,
+      28,
+      3
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 3,
+     "bbox": [
+      53,
+      5,
+      55,
+      7
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 2,
+     "bbox": [
+      43,
+      6,
+      45,
+      7
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      9,
+      7,
+      11,
+      9
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 3,
+     "bbox": [
+      17,
+      7,
+      19,
+      9
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 3,
+     "bbox": [
+      46,
+      9,
+      48,
+      11
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      53,
+      12,
+      55,
+      14
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 2,
+     "bbox": [
+      11,
+      16,
+      12,
+      18
+     ]
+    },
+    {
+     "cls": "hand_r",
+     "area": 73,
+     "bbox": [
+      56,
+      18,
+      64,
+      32
+     ]
+    },
+    {
+     "cls": "hand_l",
+     "area": 79,
+     "bbox": [
+      0,
+      19,
+      8,
+      33
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 2,
+     "bbox": [
+      6,
+      47,
+      7,
+      49
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 3,
+     "bbox": [
+      57,
+      47,
+      59,
+      49
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 3,
+     "bbox": [
+      9,
+      54,
+      11,
+      56
+     ]
+    }
+   ]
+  },
+  {
+   "id": "S8",
+   "key": "dizzy",
+   "label": "Hit a snag (dizzy)",
+   "source": "S8_dizzy.png",
+   "composite": "states/S8_dizzy/composite_64.png",
+   "composite_8x": "states/S8_dizzy/composite_512_8x.png",
+   "composite_16x": "states/S8_dizzy/composite_1024_16x.png",
+   "composite_svg": "states/S8_dizzy/composite.svg",
+   "layers": {
+    "body": "states/S8_dizzy/layers/body",
+    "hand_l": "states/S8_dizzy/layers/hand_l",
+    "hand_r": "states/S8_dizzy/layers/hand_r",
+    "eyes_l": "states/S8_dizzy/layers/eyes_l",
+    "eyes_r": "states/S8_dizzy/layers/eyes_r",
+    "fx": "states/S8_dizzy/layers/fx"
+   },
+   "fx_parts": [
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_01.png",
+     "bbox": [
+      27,
+      2,
+      30,
+      5
+     ],
+     "centre": [
+      28.5,
+      3.5
+     ],
+     "area": 5
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_02.png",
+     "bbox": [
+      41,
+      4,
+      45,
+      8
+     ],
+     "centre": [
+      43.0,
+      6.0
+     ],
+     "area": 12
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_03.png",
+     "bbox": [
+      47,
+      4,
+      49,
+      6
+     ],
+     "centre": [
+      48.0,
+      5.0
+     ],
+     "area": 3
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_04.png",
+     "bbox": [
+      17,
+      5,
+      22,
+      10
+     ],
+     "centre": [
+      19.5,
+      7.5
+     ],
+     "area": 11
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_05.png",
+     "bbox": [
+      49,
+      8,
+      54,
+      14
+     ],
+     "centre": [
+      51.5,
+      11.0
+     ],
+     "area": 13
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_06.png",
+     "bbox": [
+      8,
+      10,
+      10,
+      11
+     ],
+     "centre": [
+      9.0,
+      10.5
+     ],
+     "area": 2
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_07.png",
+     "bbox": [
+      11,
+      11,
+      12,
+      14
+     ],
+     "centre": [
+      11.5,
+      12.5
+     ],
+     "area": 3
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_08.png",
+     "bbox": [
+      7,
+      12,
+      10,
+      15
+     ],
+     "centre": [
+      8.5,
+      13.5
+     ],
+     "area": 4
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_09.png",
+     "bbox": [
+      55,
+      17,
+      58,
+      20
+     ],
+     "centre": [
+      56.5,
+      18.5
+     ],
+     "area": 5
+    },
+    {
+     "file": "states/S8_dizzy/fx_parts/fx_10.png",
+     "bbox": [
+      5,
+      22,
+      7,
+      25
+     ],
+     "centre": [
+      6.0,
+      23.5
+     ],
+     "area": 4
+    }
+   ],
+   "anchors": {
+    "body_centre": [
+     32.0,
+     34.0
+    ],
+    "baseline_y": 56,
+    "body_bbox": [
+     9,
+     12,
+     55,
+     56
+    ],
+    "eye_l": [
+     23.3,
+     33.1
+    ],
+    "eye_r": [
+     39.9,
+     30.2
+    ],
+    "eye_l_bbox": [
+     18,
+     20,
+     29,
+     40
+    ],
+    "eye_r_bbox": [
+     34,
+     16,
+     47,
+     37
+    ],
+    "hand_l": [
+     5.3,
+     47.1
+    ],
+    "hand_r": [
+     59.5,
+     41.0
+    ],
+    "hand_l_bbox": [
+     3,
+     43,
+     8,
+     50
+    ],
+    "hand_r_bbox": [
+     57,
+     37,
+     62,
+     45
+    ],
+    "hand_l_pivot": [
+     5.5,
+     43.5
+    ],
+    "hand_r_pivot": [
+     58.5,
+     37.5
+    ]
+   },
+   "scale_info": {
+    "scale_src_px_per_logical": 27.74,
+    "body_ratio_vs_S1": 0.781,
+    "aspect_WoverH": 1.023,
+    "touches_frame_edge": false,
+    "recompose_diff_px": 0
+   },
+   "component_classes": [
+    {
+     "cls": "fx",
+     "area": 5,
+     "bbox": [
+      27,
+      2,
+      30,
+      5
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 12,
+     "bbox": [
+      41,
+      4,
+      45,
+      8
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 3,
+     "bbox": [
+      47,
+      4,
+      49,
+      6
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 11,
+     "bbox": [
+      17,
+      5,
+      22,
+      10
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 13,
+     "bbox": [
+      49,
+      8,
+      54,
+      14
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 2,
+     "bbox": [
+      8,
+      10,
+      10,
+      11
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 3,
+     "bbox": [
+      11,
+      11,
+      12,
+      14
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      7,
+      12,
+      10,
+      15
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 5,
+     "bbox": [
+      55,
+      17,
+      58,
+      20
+     ]
+    },
+    {
+     "cls": "fx",
+     "area": 4,
+     "bbox": [
+      5,
+      22,
+      7,
+      25
+     ]
+    },
+    {
+     "cls": "hand_r",
+     "area": 23,
+     "bbox": [
+      57,
+      37,
+      62,
+      45
+     ]
+    },
+    {
+     "cls": "hand_l",
+     "area": 22,
+     "bbox": [
+      3,
+      43,
+      8,
+      50
+     ]
+    }
+   ]
+  }
+ ],
+ "rig": {
+  "base_body": "rig/base/body_neutral",
+  "eyes": {
+   "open_round": {
+    "from_state": "S1",
+    "synthesised": false,
+    "files": "rig/eyes/open_round_{l,r,pair}",
+    "bbox": [
+     19,
+     28,
+     45,
+     38
+    ]
+   },
+   "thinking_uneven": {
+    "from_state": "S2",
+    "synthesised": false,
+    "files": "rig/eyes/thinking_uneven_{l,r,pair}",
+    "bbox": [
+     19,
+     8,
+     45,
+     38
+    ]
+   },
+   "typing": {
+    "from_state": "S3",
+    "synthesised": false,
+    "files": "rig/eyes/typing_{l,r,pair}",
+    "bbox": [
+     20,
+     25,
+     46,
+     53
+    ]
+   },
+   "terminal": {
+    "from_state": "S4",
+    "synthesised": false,
+    "files": "rig/eyes/terminal_{l,r,pair}",
+    "bbox": [
+     27,
+     14,
+     51,
+     38
+    ]
+   },
+   "searching": {
+    "from_state": "S5",
+    "synthesised": false,
+    "files": "rig/eyes/searching_{l,r,pair}",
+    "bbox": [
+     15,
+     22,
+     46,
+     38
+    ]
+   },
+   "sleepy_halflid": {
+    "from_state": "S6",
+    "synthesised": false,
+    "files": "rig/eyes/sleepy_halflid_{l,r,pair}",
+    "bbox": [
+     19,
+     32,
+     45,
+     38
+    ]
+   },
+   "happy_arcs": {
+    "from_state": "S7",
+    "synthesised": false,
+    "files": "rig/eyes/happy_arcs_{l,r,pair}",
+    "bbox": [
+     19,
+     28,
+     47,
+     35
+    ]
+   },
+   "spirals": {
+    "from_state": "S8",
+    "synthesised": false,
+    "files": "rig/eyes/spirals_{l,r,pair}",
+    "bbox": [
+     18,
+     16,
+     47,
+     40
+    ]
+   },
+   "blink_line": {
+    "from_state": "S1",
+    "synthesised": true,
+    "files": "rig/eyes/blink_line_{l,r,pair}",
+    "bbox": [
+     20,
+     32,
+     44,
+     34
+    ]
+   },
+   "blink_half": {
+    "from_state": "S1",
+    "synthesised": true,
+    "files": "rig/eyes/blink_half_{l,r,pair}",
+    "bbox": [
+     19,
+     33,
+     45,
+     38
+    ]
+   },
+   "glance_up": {
+    "from_state": "S1",
+    "synthesised": true,
+    "files": "rig/eyes/glance_up_{l,r,pair}",
+    "bbox": [
+     19,
+     26,
+     45,
+     36
+    ]
+   },
+   "glance_left": {
+    "from_state": "S1",
+    "synthesised": true,
+    "files": "rig/eyes/glance_left_{l,r,pair}",
+    "bbox": [
+     17,
+     28,
+     43,
+     38
+    ]
+   },
+   "glance_right": {
+    "from_state": "S1",
+    "synthesised": true,
+    "files": "rig/eyes/glance_right_{l,r,pair}",
+    "bbox": [
+     21,
+     28,
+     47,
+     38
+    ]
+   }
+  },
+  "hands": {
+   "idle_hand_l": {
+    "from_state": "S1",
+    "pivot": [
+     10.5,
+     51.5
+    ]
+   },
+   "idle_hand_r": {
+    "from_state": "S1",
+    "pivot": [
+     53.5,
+     51.5
+    ]
+   },
+   "thinking_hand_r": {
+    "from_state": "S2",
+    "pivot": [
+     53.5,
+     51.5
+    ]
+   },
+   "typing_hand_l": {
+    "from_state": "S3",
+    "pivot": [
+     19.5,
+     53.5
+    ]
+   },
+   "typing_hand_r": {
+    "from_state": "S3",
+    "pivot": [
+     45.5,
+     53.5
+    ]
+   },
+   "terminal_hand_l": {
+    "from_state": "S4",
+    "pivot": [
+     10.5,
+     51.5
+    ]
+   },
+   "terminal_hand_r": {
+    "from_state": "S4",
+    "pivot": [
+     53.5,
+     51.5
+    ]
+   },
+   "searching_hand_l": {
+    "from_state": "S5",
+    "pivot": [
+     10.5,
+     52.5
+    ]
+   },
+   "searching_hand_r": {
+    "from_state": "S5",
+    "pivot": [
+     58.5,
+     42.5
+    ]
+   },
+   "waiting_hand_l": {
+    "from_state": "S6",
+    "pivot": [
+     8.5,
+     49.5
+    ]
+   },
+   "waiting_hand_r": {
+    "from_state": "S6",
+    "pivot": [
+     55.5,
+     49.5
+    ]
+   },
+   "celebrating_hand_l": {
+    "from_state": "S7",
+    "pivot": [
+     6.5,
+     32.5
+    ]
+   },
+   "celebrating_hand_r": {
+    "from_state": "S7",
+    "pivot": [
+     56.5,
+     24.5
+    ]
+   },
+   "dizzy_hand_l": {
+    "from_state": "S8",
+    "pivot": [
+     5.5,
+     43.5
+    ]
+   },
+   "dizzy_hand_r": {
+    "from_state": "S8",
+    "pivot": [
+     58.5,
+     37.5
+    ]
+   }
+  },
+  "fx_clean": {
+   "sparkle_plus_3": {
+    "size": [
+     3,
+     3
+    ],
+    "colour": "glint",
+    "files": "rig/fx_clean/sparkle_plus_3_{1x.png,16x.png,svg}"
+   },
+   "sparkle_star_5": {
+    "size": [
+     5,
+     5
+    ],
+    "colour": "glint",
+    "files": "rig/fx_clean/sparkle_star_5_{1x.png,16x.png,svg}"
+   },
+   "sparkle_dot_2": {
+    "size": [
+     2,
+     2
+    ],
+    "colour": "violet",
+    "files": "rig/fx_clean/sparkle_dot_2_{1x.png,16x.png,svg}"
+   },
+   "sparkle_dot_1": {
+    "size": [
+     1,
+     1
+    ],
+    "colour": "violet",
+    "files": "rig/fx_clean/sparkle_dot_1_{1x.png,16x.png,svg}"
+   },
+   "thought_dots_3": {
+    "size": [
+     8,
+     2
+    ],
+    "colour": "violet",
+    "files": "rig/fx_clean/thought_dots_3_{1x.png,16x.png,svg}"
+   },
+   "prompt_gt_underscore": {
+    "size": [
+     8,
+     9
+    ],
+    "colour": "glint",
+    "files": "rig/fx_clean/prompt_gt_underscore_{1x.png,16x.png,svg}"
+   },
+   "exclaim": {
+    "size": [
+     2,
+     6
+    ],
+    "colour": "violet",
+    "files": "rig/fx_clean/exclaim_{1x.png,16x.png,svg}"
+   },
+   "question": {
+    "size": [
+     5,
+     6
+    ],
+    "colour": "violet",
+    "files": "rig/fx_clean/question_{1x.png,16x.png,svg}"
+   },
+   "ring_6": {
+    "size": [
+     6,
+     6
+    ],
+    "colour": "violet_dk",
+    "files": "rig/fx_clean/ring_6_{1x.png,16x.png,svg}"
+   }
+  }
+ },
+ "quality_notes": {
+  "S1": "Master. Exact 2x2 per source cell (cell fit 71px). Source hands touch the left/right image edge so the outer hand outline pixel is clipped by about half a cell; hands are small triangles.",
+  "S2": "New redo (edited from S1, so scale/position match). The chin hand is now a charcoal blob merged into the lower-left body, so it lives in the body layer (no hand_l layer; only hand_r). Floating sparkle above the head is the only fx. Eyes = S1 eyes with highlights shifted up-left (fine).",
+  "S3": "Source is on a finer, mixed grid (cell ~20/41px), so keyboard keys and the thin hand strokes are re-quantised and slightly noisy. Hands are thin outline strokes drawn ON the body, so they stay in the body layer (hand_l/hand_r layers only hold the tiny outer slivers). The keyboard plate and its violet keys sit in the BODY layer (they overlap the body zone; no fx layer). Weakest state for rigging - recommend animating typing procedurally (body squash + eye + key flicker) instead of using the hands from this frame.",
+  "S4": "New redo (edited from S1). Gaze-aside eyes originally poked through the right face outline. The pipeline moves BOTH eyes inward (left) by 8 logical px (4 source cells; 1 cell still overlapped the outline) and restores the outline and background underneath by column extrapolation. Eyes still read as looking right toward the prompt. The `>_` prompt glyph is slightly ragged after re-quantising: use rig/fx_clean/prompt_gt_underscore instead.",
+  "S5": "Magnifier ring around the left eye is only a dark outline ring (no handle, no glass fill) and it lives in the BODY layer, not a separate lens layer; the eye behind it is separable. A couple of stray violet specks near the lens rim belong to the eye layer. Sparkles = fx parts. If you want a movable lens, redraw it as its own layer.",
+  "S6": "Clean. Half-lid eyes are separable. The three violet dots above the head are small (fx parts); rig/fx_clean/thought_dots_3 is a larger drop-in.",
+  "S7": "Clean split. Raised arms are the hand layers. Body is slightly squashed (intended). Many scattered 1-3px fx pixels (11 parts); some sparkles are 1px, so thin them out or replace with rig/fx_clean sparkles.",
+  "S8": "Spiral eyes separable (left and right). 10 fx parts (plus signs, rings). Right hand is a larger blob than the left (off-model by a little). Source grid is finer (cell ~20px), so spirals are re-quantised and look busier than the other eyes."
+ }
+}

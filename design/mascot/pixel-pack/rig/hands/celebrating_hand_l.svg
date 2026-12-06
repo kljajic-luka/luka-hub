@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" shape-rendering="crispEdges">
+<g id="hand_l">
+<path id="hand_l_outline" fill="#0e0e11" d="M2 19h3v1h-3zM2 20h4v1h-4zM5 21h2v1h-2zM0 21h2v2h-2zM6 22h1v1h-1zM7 23h1v2h-1zM0 23h1v3h-1zM0 26h2v2h-2zM2 28h2v3h-2zM4 31h3v2h-3z"/>
+<path id="hand_l_shadow" fill="#24242a" d="M6 23h1v1h-1zM4 30h2v1h-2z"/>
+<path id="hand_l_base" fill="#3d3c42" d="M2 21h3v1h-3zM2 22h4v1h-4zM1 23h5v1h-5zM1 24h6v2h-6zM2 26h5v2h-5zM4 28h3v2h-3zM6 30h1v1h-1z"/>
+</g>
+</svg>
