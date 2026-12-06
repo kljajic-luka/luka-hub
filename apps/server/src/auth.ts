@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { BlockList, isIP } from "node:net";
 
 export interface AuthConfig {
   tailscaleAllowedUser?: string;
@@ -99,6 +100,47 @@ function safeTokenEqual(provided: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+/** Tailscale's address ranges: CGNAT IPv4 100.64.0.0/10 and the tailnet IPv6 ULA fd7a:115c:a1e0::/48. */
+const TAILSCALE_RANGES = new BlockList();
+TAILSCALE_RANGES.addSubnet("100.64.0.0", 10, "ipv4");
+TAILSCALE_RANGES.addSubnet("fd7a:115c:a1e0::", 48, "ipv6");
+
+/**
+ * Returns true when `address` is a Tailscale node address: IPv4 in 100.64.0.0/10
+ * (also as `::ffff:`-mapped IPv6) or IPv6 in fd7a:115c:a1e0::/48. Whitespace, case,
+ * IPv6 brackets and zone ids are tolerated; anything that is not an IP is false.
+ */
+export function isTailscaleAddress(address?: string | null): boolean {
+  let raw = address?.trim().toLowerCase();
+  if (!raw) return false;
+  if (raw.startsWith("[") && raw.endsWith("]")) raw = raw.slice(1, -1);
+  const zone = raw.indexOf("%");
+  if (zone >= 0) raw = raw.slice(0, zone);
+  const family = isIP(raw);
+  if (family === 4) return TAILSCALE_RANGES.check(raw, "ipv4");
+  if (family === 6) return TAILSCALE_RANGES.check(raw, "ipv6");
+  return false;
+}
+
+/**
+ * Returns true when the request carries the markers `tailscale serve` adds when it
+ * proxies to the hub: a MagicDNS Host (`*.ts.net`) and an `X-Forwarded-For` whose
+ * LAST entry (the hop the proxy appended) is a Tailscale address. Plain loopback
+ * clients (curl to 127.0.0.1, the local browser) do not carry these.
+ *
+ * This only raises the bar against accidental or careless header injection: a
+ * deliberate local process can still forge Host and X-Forwarded-For. `HUB_TOKEN`
+ * is the hard guard against other processes on the same machine.
+ */
+export function cameThroughTailscaleServe(headers: Headers): boolean {
+  const host = parseHostHeader(headers.get("host"));
+  if (!host || isLoopbackHostname(host) || !host.endsWith(".ts.net")) return false;
+  const forwardedFor = headers.get("x-forwarded-for");
+  if (!forwardedFor) return false;
+  const lastHop = forwardedFor.split(",").pop();
+  return isTailscaleAddress(lastHop);
+}
+
 /**
  * True when the request clearly came through a proxy (e.g. `tailscale serve`)
  * rather than directly from a local client.
@@ -113,8 +155,16 @@ function looksProxied(headers: Headers): boolean {
 }
 
 /**
- * Evaluates Tailscale identity headers (`Tailscale-User-Login`) on loopback sockets
- * and optional `HUB_TOKEN` bearer/header authentication.
+ * Evaluates Tailscale identity headers (`Tailscale-User-Login`) and optional
+ * `HUB_TOKEN` bearer/header authentication.
+ *
+ * `Tailscale-User-Login` is trusted only when ALL hold: the socket is loopback,
+ * `trustTailscaleHeader` is not false, the user matches `tailscaleAllowedUser`, and
+ * the request carries the `tailscale serve` markers (see `cameThroughTailscaleServe`).
+ * A plain loopback request with the header (e.g. `curl -H 'Tailscale-User-Login: x'
+ * http://127.0.0.1:3001`) is not authenticated by it; it can still pass via HUB_TOKEN.
+ * A deliberate local process can forge all of these headers, so set HUB_TOKEN when
+ * other local processes are not trusted.
  *
  * With no auth configured, the hub is open ONLY to direct local clients
  * (loopback socket + loopback Host + not proxied). Anything arriving through
@@ -136,7 +186,12 @@ export function evaluateAuth(
     return directLocal ? { authenticated: true, authMethod: "open", user: "local" } : null;
   }
 
-  if (allowedUser && config.trustTailscaleHeader !== false && isLoopbackAddress(remoteAddress)) {
+  if (
+    allowedUser &&
+    config.trustTailscaleHeader !== false &&
+    isLoopbackAddress(remoteAddress) &&
+    cameThroughTailscaleServe(headers)
+  ) {
     const tailscaleUser = headers.get("tailscale-user-login")?.trim();
     if (tailscaleUser && tailscaleUser.toLowerCase() === allowedUser.toLowerCase()) {
       return {
