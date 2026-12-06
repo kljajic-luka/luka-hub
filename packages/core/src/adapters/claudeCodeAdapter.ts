@@ -201,31 +201,39 @@ function sumClaudeContextTokens(usageObj: Record<string, unknown> | undefined): 
   return Math.max(0, input + cacheRead + cacheCreate);
 }
 
+function extractClaudeMessageContextUsage(
+  message: { model?: string; usage?: Record<string, unknown> } | undefined
+): ContextWindowUsage | undefined {
+  const usedTokens = sumClaudeContextTokens(message?.usage);
+  if (usedTokens <= 0) return undefined;
+  const outputTokens =
+    typeof message?.usage?.output_tokens === "number" ? message.usage.output_tokens : undefined;
+  const cacheReadTokens =
+    typeof message?.usage?.cache_read_input_tokens === "number" &&
+    message.usage.cache_read_input_tokens > 0
+      ? message.usage.cache_read_input_tokens
+      : undefined;
+  const cacheCreationTokens =
+    typeof message?.usage?.cache_creation_input_tokens === "number" &&
+    message.usage.cache_creation_input_tokens > 0
+      ? message.usage.cache_creation_input_tokens
+      : undefined;
+  const model = typeof message?.model === "string" ? message.model : undefined;
+  return {
+    usedTokens,
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
+    ...(model ? { model } : {}),
+    source: "claude"
+  };
+}
+
 function extractClaudeContextUsage(data: Record<string, unknown>): ContextWindowUsage | undefined {
   if (data.type === "assistant") {
-    const message = data.message as { model?: string; usage?: Record<string, unknown> } | undefined;
-    const usedTokens = sumClaudeContextTokens(message?.usage);
-    if (usedTokens <= 0) return undefined;
-    const outputTokens =
-      typeof message?.usage?.output_tokens === "number" ? message.usage.output_tokens : undefined;
-    const cacheReadTokens =
-      typeof message?.usage?.cache_read_input_tokens === "number" && message.usage.cache_read_input_tokens > 0
-        ? message.usage.cache_read_input_tokens
-        : undefined;
-    const cacheCreationTokens =
-      typeof message?.usage?.cache_creation_input_tokens === "number" &&
-      message.usage.cache_creation_input_tokens > 0
-        ? message.usage.cache_creation_input_tokens
-        : undefined;
-    const model = typeof message?.model === "string" ? message.model : undefined;
-    return {
-      usedTokens,
-      ...(outputTokens !== undefined ? { outputTokens } : {}),
-      ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
-      ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
-      ...(model ? { model } : {}),
-      source: "claude"
-    };
+    return extractClaudeMessageContextUsage(
+      data.message as { model?: string; usage?: Record<string, unknown> } | undefined
+    );
   }
 
   if (data.type === "result") {
@@ -317,6 +325,160 @@ function extractClaudeRawUsage(data: Record<string, unknown>): {
   return { inputTokens, outputTokens, costUsd };
 }
 
+function parseClaudeStreamEvent(
+  ev: Record<string, unknown>,
+  agentId: string,
+  sessionId: string | undefined,
+  raw: Record<string, unknown>
+): AgentEvent[] {
+  if (ev.type === "message_start") {
+    const message = ev.message as { model?: string; usage?: Record<string, unknown> } | undefined;
+    const model = typeof message?.model === "string" ? message.model : undefined;
+    const contextUsage = extractClaudeMessageContextUsage(message);
+    if (!model && !contextUsage) return [];
+    return [
+      {
+        type: "start",
+        agent: agentId,
+        conversationId: sessionId,
+        ...(model ? { model } : {}),
+        ...(contextUsage ? { contextUsage } : {}),
+        raw
+      }
+    ];
+  }
+
+  if (ev.type === "content_block_delta") {
+    const delta = ev.delta as { type?: string; text?: string; thinking?: string } | undefined;
+    if (delta?.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking) {
+      return [{ type: "thinking", agent: agentId, text: delta.thinking, conversationId: sessionId, raw }];
+    }
+    if (
+      typeof delta?.text === "string" &&
+      (delta.type === undefined || delta.type === "text_delta")
+    ) {
+      if (delta.text === "" && raw !== ev) return [];
+      return [{ type: "delta", agent: agentId, text: delta.text, conversationId: sessionId, raw }];
+    }
+    return [];
+  }
+
+  return [];
+}
+
+/**
+ * Stateful filter over one Claude CLI process stream: tracks partial-message
+ * deltas so trailing `assistant` summary blocks do not duplicate streamed
+ * text or thinking, while preserving tool calls, context usage, and a
+ * paragraph break between multi-step text outputs.
+ */
+function createClaudeStreamDeduper(agentId: string): (events: AgentEvent[]) => AgentEvent[] {
+  let streamedTextInStep = false;
+  let streamedThinkingInStep = false;
+  let hasEmittedText = false;
+  let gapPending = false;
+  let tailNewlines = 0;
+
+  const updateTail = (text: string) => {
+    hasEmittedText = true;
+    const match = text.match(/\n+$/);
+    tailNewlines = match ? Math.min(2, match[0].length) : 0;
+  };
+
+  return (events) => {
+    if (events.length === 0) return events;
+    const out: AgentEvent[] = [];
+    let preservedUsage = false;
+
+    for (const ev of events) {
+      const raw = ev.raw as { type?: string; event?: { type?: string; content_block?: { type?: string } } } | undefined;
+      const rawType = raw?.type;
+      const innerType = rawType === "stream_event" ? raw?.event?.type : rawType;
+
+      if (innerType === "message_start") {
+        streamedTextInStep = false;
+        streamedThinkingInStep = false;
+        if (hasEmittedText) gapPending = true;
+        out.push(ev);
+        continue;
+      }
+
+      if (rawType === "stream_event" || rawType === "content_block_delta") {
+        if (ev.type === "thinking" && ev.text) {
+          streamedThinkingInStep = true;
+          out.push(ev);
+        } else if (ev.type === "delta" && ev.text) {
+          streamedTextInStep = true;
+          let text = ev.text;
+          if (gapPending) {
+            const leading = text.match(/^\n+/)?.[0].length ?? 0;
+            const needed = Math.max(0, 2 - tailNewlines - leading);
+            if (needed > 0) text = `${"\n".repeat(needed)}${text}`;
+            gapPending = false;
+          }
+          updateTail(text);
+          out.push(text === ev.text ? ev : { ...ev, text });
+        } else {
+          out.push(ev);
+        }
+        continue;
+      }
+
+      if (rawType === "assistant") {
+        const dropThinking = ev.type === "thinking" && streamedThinkingInStep;
+        const dropMessage = ev.type === "message" && streamedTextInStep;
+        if (dropThinking || dropMessage) {
+          // If nothing else in this assistant message carries its contextUsage/model,
+          // retain a metadata-only empty delta so telemetry still updates live.
+          const hasSiblingKeeper = events.some(
+            (other) =>
+              other !== ev &&
+              !(other.type === "thinking" && streamedThinkingInStep) &&
+              !(other.type === "message" && streamedTextInStep)
+          );
+          if (!hasSiblingKeeper && !preservedUsage && (ev.contextUsage || ev.model)) {
+            preservedUsage = true;
+            out.push({
+              type: "delta",
+              agent: agentId,
+              text: "",
+              conversationId: ev.conversationId,
+              ...(ev.contextUsage ? { contextUsage: ev.contextUsage } : {}),
+              ...(ev.model ? { model: ev.model } : {}),
+              raw: ev.raw
+            });
+          }
+          continue;
+        }
+        if (ev.type === "message" && ev.text) {
+          updateTail(ev.text);
+        }
+        out.push(ev);
+        continue;
+      }
+
+      if (rawType === "user") {
+        streamedTextInStep = false;
+        streamedThinkingInStep = false;
+        if (hasEmittedText) gapPending = true;
+        out.push(ev);
+        continue;
+      }
+
+      out.push(ev);
+    }
+
+    const sawAssistantLine = events.some((ev) => (ev.raw as { type?: string } | undefined)?.type === "assistant");
+    if (sawAssistantLine) {
+      streamedTextInStep = false;
+      streamedThinkingInStep = false;
+      if (hasEmittedText) gapPending = true;
+    }
+
+    return out;
+  };
+}
+
 /**
  * Parses one NDJSON line emitted by `claude -p --output-format stream-json --verbose`.
  */
@@ -333,6 +495,12 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
 
   const sessionId =
     typeof data.session_id === "string" ? data.session_id : undefined;
+
+  if (data.type === "stream_event") {
+    const inner = data.event as Record<string, unknown> | undefined;
+    if (!inner || typeof inner !== "object" || Array.isArray(inner)) return [];
+    return parseClaudeStreamEvent(inner, agentId, sessionId, data);
+  }
 
   if (data.type === "error") {
     const errMsg =
@@ -354,13 +522,7 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
   }
 
   if (data.type === "content_block_delta") {
-    const delta = data.delta as { type?: string; text?: string; thinking?: string } | undefined;
-    if (delta?.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking) {
-      return [{ type: "thinking", agent: agentId, text: delta.thinking, conversationId: sessionId, raw: data }];
-    }
-    if (typeof delta?.text === "string") {
-      return [{ type: "delta", agent: agentId, text: delta.text, conversationId: sessionId, raw: data }];
-    }
+    return parseClaudeStreamEvent(data, agentId, sessionId, data);
   }
 
   if (data.type === "assistant") {
@@ -572,6 +734,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       "--output-format",
       "stream-json",
       "--verbose",
+      "--include-partial-messages",
       "--permission-mode",
       permissionMode,
       "--disallowedTools",
@@ -603,8 +766,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }),
       { gitIdentity: req.gitIdentity }
     );
-    const run = (r: AgentRequest) =>
-      streamChildProcessNdjson({
+    const run = (r: AgentRequest) => {
+      const dedupeEvents = createClaudeStreamDeduper(this.id);
+      return streamChildProcessNdjson({
         agentId: this.id,
         command: this.bin,
         args: this.buildArgs(r),
@@ -626,9 +790,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
               }
             }
           }
-          return events;
+          return dedupeEvents(events);
         }
       });
+    };
 
     return streamWithFreshResumeRetry({
       agentId: this.id,
