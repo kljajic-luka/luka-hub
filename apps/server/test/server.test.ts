@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AccountsService, type CommandRunner } from "../src/accounts.js";
 import { HubDatabase } from "../src/db.js";
 import { runGit } from "../src/git.js";
+import { RunManager } from "../src/runs.js";
 import { createAppServer, type AppServerDeps } from "../src/server.js";
 import { PersonalToolsMonitor } from "../src/tools.js";
 
@@ -1848,5 +1849,102 @@ describe("HTTP/SSE Hono server", () => {
     const refreshed = db.getThread(abortedThread.id)!;
     expect(refreshed.agentContextUsage?.claude?.usedTokens).toBe(48_000);
     expect(refreshed.agentContextUsage?.antigravity?.usedTokens).toBe(160_000);
+  });
+
+  it("accumulates run snapshot state past 5000 events, embeds activeRun in GET /api/threads/:id, and returns persisted messageId in done SSE", async () => {
+    const runs = new RunManager();
+    const mgrSnap = runs.start({ workspaceId: "global", agent: "claude", threadId: "t-big" }, async (emit) => {
+      emit("route", { agent: "claude", model: "claude-sonnet-4-6" });
+      emit("thinking", { type: "thinking", text: "Planning..." });
+      for (let i = 0; i < 5200; i += 1) {
+        emit("delta", { type: "delta", text: i === 0 ? "HEAD:" : i === 5199 ? ":TAIL" : "x" });
+      }
+      emit("done", { type: "done", messageId: "db-msg-999" });
+    });
+    for (let i = 0; i < 30; i += 1) {
+      if (runs.get(mgrSnap.id)?.status !== "running") break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const bigRun = runs.getWithState(mgrSnap.id)!;
+    expect(bigRun.state.partialText.startsWith("HEAD:")).toBe(true);
+    expect(bigRun.state.partialText.endsWith(":TAIL")).toBe(true);
+    expect(bigRun.state.partialText).toHaveLength(5 + 5198 + 5);
+    expect(bigRun.state.model).toBe("claude-sonnet-4-6");
+    expect(bigRun.state.activity[0]?.title).toBe("Planning...");
+    expect(bigRun.state.messageId).toBe("db-msg-999");
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    class QuestionStreamAdapter extends MockAdapter {
+      override async *stream(): AsyncIterable<AgentEvent> {
+        yield { type: "start", agent: this.id, model: "claude-sonnet-4-6" };
+        yield { type: "thinking", agent: this.id, text: "Comparing options" };
+        yield { type: "delta", agent: this.id, text: "Pick one below:" };
+        await gate;
+        const body =
+          'Pick one below:\n```hub-questions\n[{"id":"q1","question":"Mode?","options":[{"label":"Fast"},{"label":"Balanced"}]}]\n```';
+        yield { type: "done", agent: this.id, text: body };
+      }
+    }
+
+    const { baseUrl, db } = await startTestServer({
+      adapters: [new QuestionStreamAdapter("claude", "Claude Code", false, true)]
+    });
+    const thread = db.createThread({ workspaceId: "global", title: "Live hydration", activeAgent: "claude" });
+
+    const streamReq = fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt: "Help decide" })
+    });
+
+    // Wait until delta has streamed into RunManager
+    let midData:
+      | {
+          messages: Array<{ id: string; role: string }>;
+          activeRun: {
+            id: string;
+            userMessageId?: string | null;
+            lastSeq: number;
+            state: { partialText: string; model?: string; activity: Array<{ kind: string; title: string }> };
+          } | null;
+        }
+      | undefined;
+    for (let i = 0; i < 40; i += 1) {
+      const res = await fetch(`${baseUrl}/api/threads/${thread.id}`);
+      const candidate = (await res.json()) as NonNullable<typeof midData>;
+      if (candidate.activeRun?.state.partialText === "Pick one below:") {
+        midData = candidate;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    expect(midData?.activeRun).toBeTruthy();
+    expect(midData?.activeRun?.userMessageId).toBe(midData?.messages[0]?.id);
+    expect(midData?.activeRun?.state.model).toBe("claude-sonnet-4-6");
+    expect(midData?.activeRun?.state.activity[0]).toMatchObject({ kind: "thinking", title: "Comparing options" });
+
+    release();
+    const sseText = await (await streamReq).text();
+    const runMatch = /event: run\ndata: ([^\n]+)/.exec(sseText);
+    const doneMatch = /event: done\ndata: ([^\n]+)/.exec(sseText);
+    expect(runMatch).toBeTruthy();
+    expect(doneMatch).toBeTruthy();
+    const runPayload = JSON.parse(runMatch![1]) as { userMessageId?: string };
+    const donePayload = JSON.parse(doneMatch![1]) as { messageId?: string; questions?: unknown[] };
+    expect(runPayload.userMessageId).toBe(midData?.messages[0]?.id);
+    expect(donePayload.messageId).toBeTruthy();
+    expect(donePayload.questions).toHaveLength(1);
+
+    // Persisted messageId from done event immediately saves answers in SQLite
+    const ansRes = await fetch(`${baseUrl}/api/messages/${donePayload.messageId}/answers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ answers: { q1: ["Fast"] } })
+    });
+    expect(ansRes.status).toBe(200);
   });
 });

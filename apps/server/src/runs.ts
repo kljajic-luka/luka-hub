@@ -1,4 +1,12 @@
 import { randomUUID } from "node:crypto";
+import {
+  appendProgressText,
+  finalTurnText,
+  type AgentActivityItem,
+  type ContextWindowUsage
+} from "@luka-ai-hub/core";
+import type { RunOutputRecord } from "./db.js";
+import type { InteractiveQuestion } from "./distill.js";
 
 /**
  * Server-side agent runs that outlive the HTTP request that started them.
@@ -22,6 +30,23 @@ export interface RunMeta {
   threadId?: string | null;
   workspaceId: string;
   agent: string;
+  userMessageId?: string | null;
+}
+
+export interface RunAccumulatedState {
+  partialText: string;
+  activity: AgentActivityItem[];
+  model?: string;
+  effort?: string;
+  contextUsage?: ContextWindowUsage;
+  worktreeBranch?: string;
+  gitDirty?: boolean;
+  pending?: boolean;
+  error?: string;
+  done?: boolean;
+  messageId?: string;
+  outputs?: RunOutputRecord[];
+  questions?: InteractiveQuestion[];
 }
 
 export interface RunSnapshot extends RunMeta {
@@ -30,6 +55,97 @@ export interface RunSnapshot extends RunMeta {
   startedAt: string;
   finishedAt?: string;
   lastSeq: number;
+}
+
+export interface RunSnapshotWithState extends RunSnapshot {
+  state: RunAccumulatedState;
+}
+
+/**
+ * Updates an activity list in place from a `thinking` or `tool` event while keeping
+ * rolling bounds so long tool-heavy runs stay compact.
+ */
+export function upsertRunActivity(
+  list: AgentActivityItem[],
+  ev: {
+    type?: string;
+    text?: string;
+    toolId?: string;
+    toolDetail?: string;
+    toolStatus?: string;
+    toolDurationMs?: number;
+    toolOutput?: string;
+  },
+  maxItems = 200
+): void {
+  if (ev.type === "thinking" && ev.text) {
+    const last = list[list.length - 1];
+    if (last && last.kind === "thinking") {
+      if (last.title.length < 1600) {
+        last.title = `${last.title}${ev.text}`.slice(0, 1600);
+      }
+      return;
+    }
+    list.push({ kind: "thinking", title: ev.text.slice(0, 1600) });
+    if (list.length > maxItems) list.splice(0, list.length - maxItems);
+    return;
+  }
+
+  if (ev.type === "tool") {
+    const title = ev.text ?? "";
+    const status =
+      ev.toolStatus === "running" || ev.toolStatus === "done" || ev.toolStatus === "error"
+        ? ev.toolStatus
+        : undefined;
+    if (status === "done" || status === "error") {
+      let matchIdx = -1;
+      if (ev.toolId) {
+        matchIdx = list.findIndex((a) => a.kind === "tool" && a.id === ev.toolId);
+      } else if (title && title !== "tool_result") {
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          if (list[i]!.kind === "tool" && list[i]!.title === title && list[i]!.status === "running") {
+            matchIdx = i;
+            break;
+          }
+        }
+      }
+      if (matchIdx >= 0) {
+        list[matchIdx] = {
+          ...list[matchIdx]!,
+          status,
+          ...(ev.toolDurationMs !== undefined ? { durationMs: ev.toolDurationMs } : {}),
+          ...(ev.toolOutput ? { outputPreview: ev.toolOutput } : {})
+        };
+        return;
+      }
+    }
+    if (!title || title === "tool_result") return;
+    list.push({
+      ...(ev.toolId ? { id: ev.toolId } : {}),
+      kind: "tool",
+      title,
+      ...(ev.toolDetail ? { detail: ev.toolDetail } : {}),
+      status: status ?? "running",
+      ...(ev.toolDurationMs !== undefined ? { durationMs: ev.toolDurationMs } : {}),
+      ...(ev.toolOutput ? { outputPreview: ev.toolOutput } : {})
+    });
+    if (list.length > maxItems) list.splice(0, list.length - maxItems);
+  }
+}
+
+function parseContextUsagePayload(raw: unknown): ContextWindowUsage | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const u = raw as Record<string, unknown>;
+  if (typeof u.usedTokens !== "number" || !Number.isFinite(u.usedTokens)) return undefined;
+  return {
+    usedTokens: u.usedTokens,
+    ...(typeof u.contextWindow === "number" && u.contextWindow > 0 ? { contextWindow: u.contextWindow } : {}),
+    ...(typeof u.outputTokens === "number" ? { outputTokens: u.outputTokens } : {}),
+    ...(typeof u.cacheReadTokens === "number" ? { cacheReadTokens: u.cacheReadTokens } : {}),
+    ...(typeof u.cacheCreationTokens === "number" ? { cacheCreationTokens: u.cacheCreationTokens } : {}),
+    ...(typeof u.model === "string" && u.model ? { model: u.model } : {}),
+    source: typeof u.source === "string" && u.source ? u.source : "unknown"
+  };
 }
 
 type Listener = (ev: RunEventRecord | null) => void;
@@ -50,15 +166,24 @@ class AgentRun {
   status: RunStatus = "running";
   finishedAt?: string;
   private seq = 0;
+  private progressText = "";
+  private doneText: string | undefined;
+  private pendingText: string | undefined;
+  private readonly state: RunAccumulatedState = {
+    partialText: "",
+    activity: []
+  };
 
   constructor(readonly meta: RunMeta) {}
 
   emit(event: string, data: unknown): void {
     this.seq += 1;
+    const rawStr = typeof data === "string" ? data : JSON.stringify(data);
+    this.updateState(event, data, rawStr);
     const rec: RunEventRecord = {
       seq: this.seq,
       event,
-      data: typeof data === "string" ? data : JSON.stringify(data),
+      data: rawStr,
       ts: Date.now()
     };
     this.events.push(rec);
@@ -76,6 +201,102 @@ class AgentRun {
       }
     }
     for (const listener of this.listeners) listener(rec);
+  }
+
+  private updateState(event: string, data: unknown, rawStr: string): void {
+    let payload: Record<string, unknown> | undefined;
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      payload = data as Record<string, unknown>;
+    } else if (typeof data === "string") {
+      try {
+        const parsed = JSON.parse(rawStr) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          payload = parsed as Record<string, unknown>;
+        }
+      } catch {
+        payload = undefined;
+      }
+    }
+    if (!payload) return;
+
+    const ctx = parseContextUsagePayload(payload.contextUsage);
+    if (ctx) {
+      this.state.contextUsage = ctx;
+      if (ctx.model) this.state.model = ctx.model;
+    }
+
+    switch (event) {
+      case "route":
+      case "start": {
+        if (typeof payload.model === "string" && payload.model) this.state.model = payload.model;
+        if (typeof payload.effort === "string" && payload.effort) this.state.effort = payload.effort;
+        if (typeof payload.worktreeBranch === "string" && payload.worktreeBranch) {
+          this.state.worktreeBranch = payload.worktreeBranch;
+        }
+        break;
+      }
+      case "git_dirty": {
+        this.state.gitDirty = true;
+        break;
+      }
+      case "thinking":
+      case "tool": {
+        upsertRunActivity(this.state.activity, {
+          type: event,
+          text: typeof payload.text === "string" ? payload.text : undefined,
+          toolId: typeof payload.toolId === "string" ? payload.toolId : undefined,
+          toolDetail: typeof payload.toolDetail === "string" ? payload.toolDetail : undefined,
+          toolStatus: typeof payload.toolStatus === "string" ? payload.toolStatus : undefined,
+          toolDurationMs: typeof payload.toolDurationMs === "number" ? payload.toolDurationMs : undefined,
+          toolOutput: typeof payload.toolOutput === "string" ? payload.toolOutput : undefined
+        });
+        break;
+      }
+      case "delta":
+      case "message": {
+        const text = typeof payload.text === "string" ? payload.text : "";
+        if (text) {
+          this.progressText = appendProgressText(this.progressText, { type: event, text });
+          this.state.partialText = finalTurnText(this.progressText, this.doneText) || this.pendingText || "";
+        }
+        break;
+      }
+      case "pending": {
+        this.state.pending = true;
+        if (typeof payload.text === "string" && payload.text) {
+          this.pendingText = payload.text;
+          this.state.partialText = finalTurnText(this.progressText, this.doneText) || this.pendingText || "";
+        }
+        break;
+      }
+      case "error": {
+        if (typeof payload.error === "string" && payload.error) {
+          this.state.error = payload.error;
+        }
+        break;
+      }
+      case "done": {
+        this.state.done = true;
+        if (typeof payload.model === "string" && payload.model) this.state.model = payload.model;
+        if (typeof payload.effort === "string" && payload.effort) this.state.effort = payload.effort;
+        if (typeof payload.messageId === "string" && payload.messageId) {
+          this.state.messageId = payload.messageId;
+        }
+        if (Array.isArray(payload.outputs)) {
+          this.state.outputs = payload.outputs as RunOutputRecord[];
+        }
+        if (Array.isArray(payload.questions)) {
+          this.state.questions = payload.questions as InteractiveQuestion[];
+        }
+        if (typeof payload.text === "string" && payload.text.trim()) {
+          this.doneText = payload.text;
+          this.state.partialText = payload.text;
+        }
+        break;
+      }
+      default:
+        break;
+    }
   }
 
   finish(status: RunStatus): void {
@@ -99,6 +320,19 @@ class AgentRun {
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
       lastSeq: this.seq
+    };
+  }
+
+  snapshotWithState(): RunSnapshotWithState {
+    return {
+      ...this.snapshot(),
+      state: {
+        ...this.state,
+        activity: this.state.activity.map((item) => ({ ...item })),
+        ...(this.state.contextUsage ? { contextUsage: { ...this.state.contextUsage } } : {}),
+        ...(this.state.outputs ? { outputs: [...this.state.outputs] } : {}),
+        ...(this.state.questions ? { questions: [...this.state.questions] } : {})
+      }
     };
   }
 }
@@ -151,9 +385,22 @@ export class RunManager {
     return this.runs.get(id)?.snapshot();
   }
 
+  getWithState(id: string): RunSnapshotWithState | undefined {
+    return this.runs.get(id)?.snapshotWithState();
+  }
+
   activeForThread(threadId: string): RunSnapshot | undefined {
     for (const run of this.runs.values()) {
       if (run.status === "running" && run.meta.threadId === threadId) return run.snapshot();
+    }
+    return undefined;
+  }
+
+  activeForThreadWithState(threadId: string): RunSnapshotWithState | undefined {
+    for (const run of this.runs.values()) {
+      if (run.status === "running" && run.meta.threadId === threadId) {
+        return run.snapshotWithState();
+      }
     }
     return undefined;
   }
