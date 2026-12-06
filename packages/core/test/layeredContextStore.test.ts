@@ -189,6 +189,28 @@ describe("seedGlobalBrain & LayeredContextStore", () => {
     expect(capped.sources.some((s) => s.layer === "project" && s.kind === "state")).toBe(true);
   });
 
+  it("keeps project decision and lesson records in the folders the workspace map names", async () => {
+    const brainDir = await makeTempDir("luka-brain-");
+    const projectDir = await makeTempDir("luka-proj-");
+    const store = new LayeredContextStore({
+      brainDir,
+      projectDir,
+      projectLayout: { decisionsDir: "notes/decisions", lessonsDir: "notes/lessons" }
+    });
+
+    await store.addLesson({ title: "Pushed to main", lesson: "Open a PR" });
+    await store.addDecision({ topic: "Branching", decision: "Feature branches", why: "Reviews" });
+
+    expect(await fs.readdir(path.join(projectDir, "notes", "lessons"))).toHaveLength(1);
+    expect(await fs.readdir(path.join(projectDir, "notes", "decisions"))).toHaveLength(1);
+    await expect(fs.stat(path.join(projectDir, "docs", "lessons"))).rejects.toThrow();
+
+    const bundle = await store.buildContextBundleWithMeta();
+    expect(bundle.sources.map((s) => s.path)).toEqual(
+      expect.arrayContaining(["notes/decisions", "notes/lessons"])
+    );
+  });
+
   it("computes accurate summary metadata for empty repos and placeholder STATE sections", async () => {
     const emptyDir = await makeTempDir("luka-empty-");
     const emptyStore = new RepoHubStore(emptyDir);

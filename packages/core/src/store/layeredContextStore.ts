@@ -15,6 +15,7 @@ import type {
   IdeaInput,
   LessonRecord,
   PersonaEntry,
+  RepoStoreLayout,
   SeedGlobalBrainResult,
   SessionSummary,
   TurnRecord,
@@ -258,6 +259,12 @@ function packLayerSections(
 export interface LayeredContextStoreOptions {
   brainDir: string;
   projectDir?: string;
+  /**
+   * Where the project layer keeps its decision and lesson records (repo-relative
+   * directories). Defaults to the hub conventions `docs/decisions` and `docs/lessons`;
+   * the workspace map (ADR 0014) can point them elsewhere.
+   */
+  projectLayout?: Pick<RepoStoreLayout, "decisionsDir" | "lessonsDir">;
   defaultMaxChars?: number;
   autoSeed?: boolean;
 }
@@ -291,8 +298,8 @@ export class LayeredContextStore implements ContextStore {
       ? new RepoHubStore(this.projectDir, {
           ideasDir: "docs/ideas",
           adrDir: "docs/adr",
-          decisionsDir: "docs/decisions",
-          lessonsDir: "docs/lessons"
+          decisionsDir: options.projectLayout?.decisionsDir ?? "docs/decisions",
+          lessonsDir: options.projectLayout?.lessonsDir ?? "docs/lessons"
         })
       : undefined;
   }
@@ -685,7 +692,7 @@ export class LayeredContextStore implements ContextStore {
         layer: "project",
         kind: "decisions",
         label: "Project Current Decisions",
-        path: "docs/decisions",
+        path: projectStore.decisionsDir,
         text: `=== PROJECT CURRENT DECISIONS ===\n${lines}`
       });
     }
@@ -698,7 +705,7 @@ export class LayeredContextStore implements ContextStore {
         layer: "project",
         kind: "lessons",
         label: "Project Lessons",
-        path: "docs/lessons",
+        path: projectStore.lessonsDir,
         text: `=== PROJECT LESSONS ===\n${lines}`
       });
     }
