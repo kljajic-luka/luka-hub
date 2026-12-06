@@ -4,15 +4,20 @@ import {
   Brain,
   FileCode2,
   FileText,
+  FlaskConical,
   FolderGit2,
   Home,
+  Image as ImageIcon,
   Layers,
   MessageSquarePlus,
   Moon,
   Play,
   RefreshCw,
   Search,
+  Sparkles,
   Sun,
+  Volume2,
+  VolumeX,
   X
 } from "lucide-react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
@@ -35,9 +40,16 @@ interface CommandPaletteProps {
   onNewThread: () => void;
   onSelectAgent: (agentId: string, personaId?: string) => void;
   onOpenCapture: (kind: "idea" | "adr" | "state") => void;
+  onOpenDistillReview: () => void;
+  onNewDecision: () => void;
+  onOpenOutputs: () => void;
+  pendingReviewCount: number;
   onOpenDiffDrawer: () => void;
   onSyncBrain: () => void;
   onToggleTheme: () => void;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  onOpenMascotLab: () => void;
   onStartChain: (preset: TwoStepChainPreset, prompt: string) => void;
 }
 
@@ -53,9 +65,16 @@ export function CommandPalette({
   onNewThread,
   onSelectAgent,
   onOpenCapture,
+  onOpenDistillReview,
+  onNewDecision,
+  onOpenOutputs,
+  pendingReviewCount,
   onOpenDiffDrawer,
   onSyncBrain,
   onToggleTheme,
+  soundEnabled,
+  onToggleSound,
+  onOpenMascotLab,
   onStartChain
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
@@ -164,6 +183,39 @@ export function CommandPalette({
           onOpenCapture("state");
         }
       },
+      {
+        id: "distill-review",
+        group: "Capture",
+        label:
+          pendingReviewCount > 0
+            ? `Distill & review (${pendingReviewCount} pending)`
+            : "Distill thread & review",
+        icon: Sparkles,
+        run: () => {
+          closeAndReset();
+          onOpenDistillReview();
+        }
+      },
+      {
+        id: "new-decision",
+        group: "Capture",
+        label: "Record decision",
+        icon: FileText,
+        run: () => {
+          closeAndReset();
+          onNewDecision();
+        }
+      },
+      {
+        id: "open-outputs",
+        group: "Navigation",
+        label: "Open Outputs panel",
+        icon: ImageIcon,
+        run: () => {
+          closeAndReset();
+          onOpenOutputs();
+        }
+      },
       ...(activeWorkspaceKind === "repo"
         ? [
             {
@@ -196,6 +248,27 @@ export function CommandPalette({
         run: () => {
           onToggleTheme();
           closeAndReset();
+        }
+      },
+      {
+        id: "toggle-sound",
+        group: "Preferences",
+        label: soundEnabled ? "Mute companion sounds" : "Enable companion sounds",
+        icon: soundEnabled ? VolumeX : Volume2,
+        run: () => {
+          onToggleSound();
+          closeAndReset();
+        }
+      },
+      {
+        id: "mascot-lab",
+        group: "Preferences",
+        label: "Open Mascot Lab",
+        hint: "Sprites & prompts",
+        icon: FlaskConical,
+        run: () => {
+          closeAndReset();
+          onOpenMascotLab();
         }
       },
       ...workspaces.map((ws) => ({
@@ -233,9 +306,16 @@ export function CommandPalette({
     onNewThread,
     onSelectAgent,
     onOpenCapture,
+    onOpenDistillReview,
+    onNewDecision,
+    onOpenOutputs,
+    pendingReviewCount,
     onOpenDiffDrawer,
     onSyncBrain,
-    onToggleTheme
+    onToggleTheme,
+    soundEnabled,
+    onToggleSound,
+    onOpenMascotLab
   ]);
 
   const showChains = !query.trim();

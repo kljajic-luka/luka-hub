@@ -798,3 +798,174 @@
 .voice-dot {
   animation: voice-pulse 1.2s ease-in-out infinite;
 }
+
+/* ---------- Obsidian Soot-Sprite Mascot & Tactile Feedback ---------- */
+
+@keyframes spring-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.anim-spring-in {
+  animation: spring-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes mascot-strip-play {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+@keyframes mascot-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes mascot-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+  30% {
+    transform: translateY(1.5px) scaleY(0.93) scaleX(1.05);
+  }
+  65% {
+    transform: translateY(-4.5px) scaleY(1.05) scaleX(0.96);
+  }
+}
+
+@keyframes mascot-wobble {
+  0%,
+  100% {
+    transform: rotate(0deg) translateX(0px);
+  }
+  25% {
+    transform: rotate(-6deg) translateX(-1.5px);
+  }
+  75% {
+    transform: rotate(6deg) translateX(1.5px);
+  }
+}
+
+@keyframes mascot-blink {
+  0%,
+  88%,
+  100% {
+    transform: scaleY(1);
+  }
+  94% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes mascot-tap-l {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes mascot-tap-r {
+  0%,
+  100% {
+    transform: translateY(-2.5px);
+  }
+  50% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes mascot-orbit {
+  0% {
+    transform: rotate(0deg) translateX(4px) rotate(0deg);
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(360deg) translateX(4px) rotate(-360deg);
+    opacity: 0.9;
+  }
+}
+
+@keyframes mascot-spark {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes mascot-steam {
+  0% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  45% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+}
+
+.mascot-float {
+  animation: mascot-float 2.8s ease-in-out infinite;
+}
+.mascot-bounce {
+  animation: mascot-bounce 0.85s ease-in-out infinite;
+}
+.mascot-wobble {
+  animation: mascot-wobble 1.2s ease-in-out infinite;
+}
+.mascot-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-blink 4.2s ease-in-out infinite;
+}
+.mascot-tap-l {
+  animation: mascot-tap-l 0.36s ease-in-out infinite;
+}
+.mascot-tap-r {
+  animation: mascot-tap-r 0.36s ease-in-out infinite;
+}
+.mascot-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-orbit 2.4s linear infinite;
+}
+.mascot-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-spark 0.95s ease-in-out infinite;
+}
+.mascot-steam {
+  animation: mascot-steam 1.8s ease-out infinite;
+}

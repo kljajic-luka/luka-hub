@@ -13,7 +13,78 @@ export interface WorkspaceContextSummary {
   openQuestionsCount: number;
   ideasCount: number;
   adrsCount: number;
+  decisionsCount: number;
+  lessonsCount: number;
   lastUpdated: string | null;
+}
+
+export type DecisionStatus = "current" | "superseded";
+
+export interface DecisionRecord {
+  id: string;
+  topic: string;
+  topicSlug: string;
+  decision: string;
+  why: string;
+  date: string;
+  status: DecisionStatus;
+  supersedes: string | null;
+  supersededBy: string | null;
+  changeSummary: string | null;
+  source: string | null;
+  filename: string;
+  path: string;
+  historyCount?: number;
+  supersededCount?: number;
+}
+
+export interface LessonRecord {
+  id: string;
+  title: string;
+  lesson: string;
+  context: string | null;
+  date: string;
+  source: string | null;
+  filename: string;
+  path: string;
+}
+
+export type ReviewItemKind = "decision" | "idea" | "lesson";
+export type ReviewItemOrigin = "distill" | "after_turn";
+export type ReviewItemStatus = "pending" | "approved" | "dropped";
+
+export interface ReviewItemRecord {
+  id: string;
+  workspaceId: string;
+  threadId: string | null;
+  kind: ReviewItemKind;
+  origin: ReviewItemOrigin;
+  status: ReviewItemStatus;
+  title: string;
+  payload: Record<string, unknown>;
+  proposedBy: string | null;
+  sourceMessageId: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export type RunOutputKind = "image" | "mockup" | "report" | "file";
+
+export interface RunOutputRecord {
+  id: string;
+  runId: string;
+  workspaceId: string;
+  threadId: string | null;
+  messageId: string | null;
+  agent: string | null;
+  kind: RunOutputKind;
+  title: string;
+  filename: string;
+  relPath: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewText: string | null;
+  createdAt: string;
 }
 
 export interface WorkspaceWithMeta {
@@ -36,6 +107,17 @@ export interface DiscoveredRepo {
   workspaceId?: string;
 }
 
+export interface ThreadContextUsage {
+  usedTokens: number;
+  contextWindow?: number | null;
+  outputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  cacheCreationTokens?: number | null;
+  model?: string | null;
+  agent: string;
+  updatedAt: string;
+}
+
 export interface ThreadRecord {
   id: string;
   workspaceId: string;
@@ -44,6 +126,10 @@ export interface ThreadRecord {
   mode: ThreadMode;
   worktreePath: string | null;
   worktreeBranch: string | null;
+  agentSessions?: Record<string, string>;
+  contextUsage?: ThreadContextUsage | null;
+  compactedSummary?: string | null;
+  compactedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -70,8 +156,43 @@ export interface UsageSignal {
   outputTokens?: number;
 }
 
+export interface InteractiveQuestionOption {
+  label: string;
+  reason?: string;
+  recommended?: boolean;
+}
+
+export interface InteractiveQuestion {
+  id: string;
+  question: string;
+  multiSelect?: boolean;
+  options: InteractiveQuestionOption[];
+}
+
+export interface ContextWindowUsage {
+  usedTokens: number;
+  contextWindow?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+  model?: string;
+  source: string;
+}
+
+export interface AgentActivityItem {
+  id?: string;
+  kind: "thinking" | "tool";
+  title: string;
+  detail?: string;
+  status?: "running" | "done" | "error";
+  durationMs?: number;
+  outputPreview?: string;
+}
+
 export interface MessageMetadata {
   routeReason?: string;
+  model?: string;
+  effort?: string;
   pending?: boolean;
   resultPath?: string;
   grokRequestId?: string;
@@ -83,9 +204,23 @@ export interface MessageMetadata {
   worktreePath?: string;
   worktreeBranch?: string;
   usage?: UsageSignal;
+  contextUsage?: ContextWindowUsage;
+  activity?: AgentActivityItem[];
   error?: string;
   bridge?: string;
   chainStep?: string;
+  outputs?: RunOutputRecord[];
+  proposedLessonsCount?: number;
+  questions?: InteractiveQuestion[];
+  questionAnswers?: Record<string, string | string[]>;
+  questionAnsweredAt?: string;
+  interrupted?: boolean;
+  interruptedRunId?: string;
+  interruptedPrompt?: string;
+  compacted?: boolean;
+  compactedBy?: string;
+  compactedAgent?: string;
+  previousUsedTokens?: number;
 }
 
 export interface ThreadMessage {
@@ -154,7 +289,16 @@ export interface GrokRequestRecord {
 
 export interface ContextBundleSource {
   layer: "global" | "project";
-  kind: "rules" | "profile" | "state" | "ideas" | "adrs" | "personas" | "turns";
+  kind:
+    | "rules"
+    | "profile"
+    | "state"
+    | "ideas"
+    | "adrs"
+    | "decisions"
+    | "lessons"
+    | "personas"
+    | "turns";
   label: string;
   path: string;
   chars: number;
@@ -243,6 +387,8 @@ export interface ContextPayload {
   state: string;
   ideas: IdeaEntry[];
   adrs: AdrEntry[];
+  decisions?: DecisionRecord[];
+  lessons?: LessonRecord[];
   personas: GrokPersonaInfo[];
   summary: WorkspaceContextSummary;
   bundle: string;
@@ -261,6 +407,8 @@ export interface GitStatusResult {
   isWorktree: boolean;
   files: FileChangeSummary[];
   changedCount: number;
+  totalAdditions?: number;
+  totalDeletions?: number;
 }
 
 export interface GitDiffResult {
@@ -302,9 +450,12 @@ export interface StreamEvent {
   type:
     | "route"
     | "start"
+    | "thinking"
     | "delta"
     | "message"
     | "tool"
+    | "context"
+    | "git_dirty"
     | "pending"
     | "done"
     | "error"
@@ -378,6 +529,16 @@ export interface AccountModelOption {
   quotaGroup?: string;
 }
 
+export interface AccountQuota {
+  source: "live" | "last_run" | "none";
+  observedAt: string | null;
+  groups: Array<{ name: string; windows: QuotaWindow[] }>;
+  activeGroup: string | null;
+  note?: string;
+  error?: string;
+  refreshCost?: string;
+}
+
 export interface AccountSnapshot {
   agent: AccountAgentId;
   displayName: string;
@@ -394,4 +555,106 @@ export interface AccountSnapshot {
   selection: { model: string; effort: EffortLevel | null };
   cliDefault: { model: string; label: string; effort: EffortLevel | null } | null;
   modelsError?: string;
+  /**
+   * Antigravity only (ADR 0013): Luka's Google accounts, one row per set-up slot.
+   * `quota` above is the active account's (or the host login's when none is active).
+   */
+  agyAccounts?: AgyAccountInfo[];
+  /** Slot agy turns run on; null = the host's own login. */
+  activeAccount?: number | null;
+}
+
+export interface AgyAccountInfo {
+  slot: number;
+  /** A1, A2, A3. */
+  label: string;
+  email: string | null;
+  signedIn: boolean;
+  active: boolean;
+  quota: AccountQuota;
+}
+
+export interface AddAgyAccountResult {
+  slot: number;
+  label: string;
+  /** Run this in a terminal if the hub could not open Terminal. */
+  command: string;
+  opened: boolean;
+  snapshot: AccountSnapshot;
+}
+
+export interface SwitchCapacityResult {
+  switchType: "pool_hop" | "account_switch" | "cross_agent";
+  fromAgent: string;
+  thread: ThreadRecord;
+  account: AccountSnapshot | null;
+  summary: string | null;
+  message: ThreadMessage | null;
+}
+
+// ---- Obsidian Soot-Sprite Mascot & Side-Channel /btw ----
+
+export type MascotState =
+  | "idle"
+  | "thinking"
+  | "typing"
+  | "terminal"
+  | "searching"
+  | "waiting"
+  | "celebrating"
+  | "dizzy";
+
+export interface MascotStateSpec {
+  label: string;
+  fps?: number;
+  frames?: number;
+  frameWidth?: number;
+  frameHeight?: number;
+  pixelated?: boolean;
+}
+
+export interface MascotManifest {
+  version: number;
+  name: string;
+  frameWidth: number;
+  frameHeight: number;
+  frames: number;
+  fps: number;
+  pixelated: boolean;
+  states: Record<MascotState, MascotStateSpec>;
+}
+
+export interface MascotStateAsset {
+  custom: boolean;
+  url: string;
+  mtimeMs: number | null;
+}
+
+export interface MascotManifestResponse {
+  manifest: MascotManifest;
+  states: Record<MascotState, MascotStateAsset>;
+}
+
+export type BtwPreset = "doing" | "stuck" | "summary";
+
+export interface BtwRequest {
+  threadId?: string | null;
+  runId?: string | null;
+  workspaceId?: string;
+  agent?: string | null;
+  preset?: BtwPreset;
+  question?: string;
+  activity?: AgentActivityItem[];
+  partialText?: string;
+  startedAt?: string;
+  forceModel?: boolean;
+}
+
+export interface BtwResponse {
+  mode: "instant" | "model";
+  preset?: BtwPreset;
+  status: "active" | "slow" | "idle" | "error";
+  answer: string;
+  agent: string | null;
+  durationMs?: number;
 }

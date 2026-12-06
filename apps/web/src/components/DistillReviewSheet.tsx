@@ -1,0 +1,329 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { Check, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { approveReviewItem, distillThread, dropReviewItem } from "../api.ts";
+import type { ReviewItemRecord } from "../types.ts";
+
+interface DistillReviewSheetProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  workspaceName: string;
+  threadId: string | null;
+  items: ReviewItemRecord[];
+  onRefresh: () => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+interface DraftEdits {
+  topic: string;
+  decision: string;
+  why: string;
+  changeSummary: string;
+  supersedes: string;
+  title: string;
+  body: string;
+  lesson: string;
+  context: string;
+}
+
+function toDraftEdits(item: ReviewItemRecord): DraftEdits {
+  const p = item.payload;
+  return {
+    topic: typeof p.topic === "string" ? p.topic : item.title,
+    decision: typeof p.decision === "string" ? p.decision : "",
+    why: typeof p.why === "string" ? p.why : "",
+    changeSummary: typeof p.changeSummary === "string" ? p.changeSummary : "",
+    supersedes: typeof p.supersedes === "string" ? p.supersedes : "",
+    title: typeof p.title === "string" ? p.title : item.title,
+    body: typeof p.body === "string" ? p.body : "",
+    lesson: typeof p.lesson === "string" ? p.lesson : "",
+    context: typeof p.context === "string" ? p.context : ""
+  };
+}
+
+export function DistillReviewSheet({
+  open,
+  onOpenChange,
+  workspaceName,
+  threadId,
+  items,
+  onRefresh,
+  onToast
+}: DistillReviewSheetProps) {
+  const [drafts, setDrafts] = useState<Record<string, DraftEdits>>({});
+  const [distilling, setDistilling] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDrafts((prev) => {
+      const next: Record<string, DraftEdits> = {};
+      for (const item of items) {
+        next[item.id] = prev[item.id] ?? toDraftEdits(item);
+      }
+      return next;
+    });
+  }, [items]);
+
+  function patchDraft(id: string, patch: Partial<DraftEdits>) {
+    setDrafts((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] ?? ({} as DraftEdits)), ...patch }
+    }));
+  }
+
+  async function handleDistill() {
+    if (!threadId || distilling) return;
+    setDistilling(true);
+    setError(null);
+    try {
+      const res = await distillThread({ threadId });
+      await onRefresh();
+      onToast(
+        res.items.length > 0
+          ? `Distilled ${res.items.length} proposal${res.items.length === 1 ? "" : "s"} (${res.distilledBy})`
+          : `Nothing new to capture (${res.distilledBy})`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to distill thread");
+    } finally {
+      setDistilling(false);
+    }
+  }
+
+  async function handleApprove(item: ReviewItemRecord) {
+    const d = drafts[item.id] ?? toDraftEdits(item);
+    setBusyId(item.id);
+    setError(null);
+    try {
+      let title = d.title.trim() || item.title;
+      let payload: Record<string, unknown>;
+      if (item.kind === "decision") {
+        title = d.topic.trim() || title;
+        payload = {
+          topic: title,
+          decision: d.decision.trim(),
+          why: d.why.trim(),
+          supersedes: d.supersedes.trim() || null,
+          changeSummary: d.changeSummary.trim() || null
+        };
+      } else if (item.kind === "idea") {
+        payload = {
+          title,
+          body: d.body.trim(),
+          agent: typeof item.payload.agent === "string" ? item.payload.agent : item.proposedBy || "luka"
+        };
+      } else {
+        payload = {
+          title,
+          lesson: d.lesson.trim(),
+          context: d.context.trim() || null
+        };
+      }
+      await approveReviewItem({ id: item.id, title, payload });
+      await onRefresh();
+      onToast(`Approved ${item.kind}: ${title}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Approval failed");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDrop(item: ReviewItemRecord) {
+    setBusyId(item.id);
+    setError(null);
+    try {
+      await dropReviewItem(item.id);
+      await onRefresh();
+      onToast(`Dropped "${item.title}"`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to drop item");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-20rem)] sm:top-[8vh] sm:w-[40rem] sm:rounded-2xl sm:pt-5"
+        >
+          <div className="sheet-grabber sm:hidden" />
+          <div className="flex items-center justify-between gap-2 pb-2 pt-2 sm:pt-0">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+              <Dialog.Title className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                Distill & Review
+              </Dialog.Title>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {threadId && (
+                <button
+                  type="button"
+                  disabled={distilling}
+                  onClick={() => void handleDistill()}
+                  className="btn btn-primary btn-sm"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${distilling ? "animate-spin" : ""}`} />
+                  {distilling ? "Distilling…" : "Distill thread"}
+                </button>
+              )}
+              <Dialog.Close asChild>
+                <button type="button" aria-label="Close dialog" className="btn-icon btn-icon-sm">
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+          </div>
+
+          <p className="text-[12.5px] text-[var(--text-muted)]">
+            {workspaceName} · Approve, edit, or drop proposals before they enter the brain.
+          </p>
+
+          {error && (
+            <div className="mt-3 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[12.5px] text-[var(--status-err)]">
+              {error}
+            </div>
+          )}
+
+          <div className="safe-pb mt-4 space-y-3 overflow-y-auto thin-scroll pb-5">
+            {items.length === 0 ? (
+              <div className="rounded-xl bg-[var(--bg-card)] p-6 text-center text-[13px] text-[var(--text-muted)]">
+                {threadId
+                  ? 'No pending proposals yet. Click "Distill thread" to extract decisions, ideas, and lessons.'
+                  : "No pending proposals for this workspace."}
+              </div>
+            ) : (
+              items.map((item) => {
+                const d = drafts[item.id] ?? toDraftEdits(item);
+                const isBusy = busyId === item.id;
+                return (
+                  <article
+                    key={item.id}
+                    className="space-y-2.5 rounded-xl bg-[var(--bg-card)] p-4 hairline"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full bg-[var(--bg-active)] px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-[var(--text-primary)]">
+                          {item.kind}
+                        </span>
+                        <span className="text-[11.5px] text-[var(--text-muted)]">
+                          {item.origin === "after_turn" ? "After turn" : "Distilled"}
+                          {item.proposedBy ? ` · ${item.proposedBy}` : ""}
+                        </span>
+                        {item.kind === "decision" && d.supersedes && (
+                          <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-primary)]">
+                            Supersedes {d.supersedes}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDrop(item)}
+                          className="btn btn-ghost btn-sm text-[var(--text-muted)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Drop
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleApprove(item)}
+                          className="btn btn-primary btn-sm"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {isBusy ? "Saving…" : "Approve"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {item.kind === "decision" && (
+                      <div className="space-y-2">
+                        <input
+                          value={d.topic}
+                          onChange={(e) => patchDraft(item.id, { topic: e.target.value })}
+                          placeholder="Topic"
+                          className="field"
+                        />
+                        <textarea
+                          rows={2}
+                          value={d.decision}
+                          onChange={(e) => patchDraft(item.id, { decision: e.target.value })}
+                          placeholder="Decision"
+                          className="field resize-none"
+                        />
+                        <textarea
+                          rows={2}
+                          value={d.why}
+                          onChange={(e) => patchDraft(item.id, { why: e.target.value })}
+                          placeholder="Why"
+                          className="field resize-none"
+                        />
+                        {d.supersedes && (
+                          <input
+                            value={d.changeSummary}
+                            onChange={(e) => patchDraft(item.id, { changeSummary: e.target.value })}
+                            placeholder="What changed and why?"
+                            className="field"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {item.kind === "idea" && (
+                      <div className="space-y-2">
+                        <input
+                          value={d.title}
+                          onChange={(e) => patchDraft(item.id, { title: e.target.value })}
+                          placeholder="Idea title"
+                          className="field"
+                        />
+                        <textarea
+                          rows={3}
+                          value={d.body}
+                          onChange={(e) => patchDraft(item.id, { body: e.target.value })}
+                          placeholder="Idea details"
+                          className="field resize-none"
+                        />
+                      </div>
+                    )}
+
+                    {item.kind === "lesson" && (
+                      <div className="space-y-2">
+                        <input
+                          value={d.title}
+                          onChange={(e) => patchDraft(item.id, { title: e.target.value })}
+                          placeholder="Lesson title"
+                          className="field"
+                        />
+                        <textarea
+                          rows={2}
+                          value={d.lesson}
+                          onChange={(e) => patchDraft(item.id, { lesson: e.target.value })}
+                          placeholder="Actionable rule / lesson"
+                          className="field resize-none"
+                        />
+                        <input
+                          value={d.context}
+                          onChange={(e) => patchDraft(item.id, { context: e.target.value })}
+                          placeholder="Context (optional)"
+                          className="field"
+                        />
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            )}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

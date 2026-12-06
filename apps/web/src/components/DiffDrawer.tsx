@@ -5,6 +5,7 @@ import {
   GitBranch,
   GitCommit,
   GitMerge,
+  Pencil,
   RefreshCw,
   Trash2,
   X
@@ -15,7 +16,8 @@ import {
   discardGitChanges,
   fetchGitDiff,
   fetchGitStatus,
-  mergeWorktreeToMain
+  mergeWorktreeToMain,
+  renameWorktreeBranch
 } from "../api.ts";
 import type { GitDiffResult, GitStatusResult } from "../types.ts";
 
@@ -46,6 +48,8 @@ export function DiffDrawer({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editingBranch, setEditingBranch] = useState(false);
+  const [branchDraft, setBranchDraft] = useState("");
 
   useEffect(() => {
     setSelectedFile(initialFilePath ?? null);
@@ -76,6 +80,7 @@ export function DiffDrawer({
     if (open) {
       setNotice(null);
       setConfirmDiscard(false);
+      setEditingBranch(false);
       void loadGit(selectedFile);
     }
   }, [open, workspaceId, threadId, selectedFile]);
@@ -128,6 +133,28 @@ export function DiffDrawer({
     }
   }
 
+  async function handleRenameBranch() {
+    if (!threadId || !branchDraft.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await renameWorktreeBranch({
+        workspaceId,
+        threadId,
+        branch: branchDraft.trim()
+      });
+      setEditingBranch(false);
+      setNotice(res.renamed ? `Renamed branch to ${res.branch}` : `Branch is already ${res.branch}`);
+      await loadGit(selectedFile);
+      await onAfterMutate();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rename branch");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleMergeToMain() {
     if (!threadId) return;
     setBusy(true);
@@ -153,6 +180,10 @@ export function DiffDrawer({
 
   const diffLines = (diffResult?.diff ?? "").split("\n");
   const files = status?.files ?? [];
+  const totalAdd =
+    status?.totalAdditions ?? files.reduce((sum, f) => sum + (f.additions ?? 0), 0);
+  const totalDel =
+    status?.totalDeletions ?? files.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -167,17 +198,82 @@ export function DiffDrawer({
           {/* Header */}
           <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-3 md:pt-[max(1.25rem,env(safe-area-inset-top))]">
             <div className="min-w-0">
-              <Dialog.Title className="truncate text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-                Review changes
-              </Dialog.Title>
-              <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <Dialog.Title className="truncate text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+                  Review changes
+                </Dialog.Title>
+                {files.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[12px]">
+                    <span className="text-[var(--text-muted)]">
+                      {files.length} {files.length === 1 ? "file" : "files"}
+                    </span>
+                    <span className="text-[var(--diff-add-fg)]">+{totalAdd}</span>
+                    <span className="text-[var(--diff-del-fg)]">−{totalDel}</span>
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
                 <span className="truncate">{workspaceName}</span>
                 <span>·</span>
                 <GitBranch className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate font-mono text-[12px]">
-                  {status?.worktreeBranch || status?.branch || "—"}
-                </span>
-                {status?.isWorktree && (
+                {editingBranch && status?.isWorktree && threadId ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleRenameBranch();
+                    }}
+                    className="flex items-center gap-1"
+                  >
+                    <input
+                      type="text"
+                      value={branchDraft}
+                      onChange={(e) => setBranchDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setEditingBranch(false);
+                        }
+                      }}
+                      autoFocus
+                      aria-label="New branch name"
+                      placeholder="feat/concise-slug"
+                      className="h-8 w-48 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 font-mono text-[16px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none sm:h-7 sm:text-[12px]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || !branchDraft.trim()}
+                      aria-label="Save branch name"
+                      className="btn-icon btn-icon-sm !h-7 !w-7 text-[var(--status-ok)]"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingBranch(false)}
+                      aria-label="Cancel rename"
+                      className="btn-icon btn-icon-sm !h-7 !w-7"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                ) : status?.isWorktree && threadId ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBranchDraft(status.worktreeBranch || status.branch || "");
+                      setEditingBranch(true);
+                    }}
+                    title="Click to rename session branch"
+                    className="inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[12px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <span className="truncate">{status.worktreeBranch || status.branch || "—"}</span>
+                    <Pencil className="h-3 w-3 shrink-0 opacity-65" />
+                  </button>
+                ) : (
+                  <span className="truncate font-mono text-[12px]">
+                    {status?.worktreeBranch || status?.branch || "—"}
+                  </span>
+                )}
+                {status?.isWorktree && !editingBranch && (
                   <span className="shrink-0 rounded-md bg-[var(--accent-soft)] px-1.5 py-px text-[11px] font-medium text-[var(--accent-fg)]">
                     worktree
                   </span>

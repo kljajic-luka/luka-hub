@@ -5,26 +5,37 @@ import {
   Check,
   ChevronDown,
   GitBranch,
+  Minimize2,
   PanelLeft,
   PanelRight,
   Plus,
+  Send,
+  Sparkles,
   Square,
   SquarePen,
+  Volume2,
+  VolumeX,
   X
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
   captureContext,
+  compactThreadSession,
   createThread,
+  deleteOutput,
   deleteThread,
   ensureWorktree,
   fetchBrainSyncStatus,
   fetchContext,
+  fetchDecisions,
   fetchGitStatus,
   fetchGrokPending,
   fetchGrokPersonas,
+  fetchLessons,
   fetchMeWithPolicy,
+  fetchOutputs,
+  fetchReviewItems,
   fetchTelemetry,
   fetchThread,
   fetchThreads,
@@ -32,13 +43,18 @@ import {
   getSavedToken,
   packGrokPrompt,
   registerWorkspace,
+  resetThreadSession,
   runHandoff,
   setSavedToken,
   cancelRun,
   fetchActiveRun,
+  fetchActiveRuns,
+  fetchMascotManifest,
   streamChat,
   streamRun,
   submitGrokReply,
+  submitMessageQuestionAnswers,
+  switchThreadCapacity,
   triggerBrainSync,
   updateThread
 } from "./api.ts";
@@ -47,16 +63,23 @@ import {
   isAccountAgent,
   ModelPicker,
   ThinkingPicker,
-  UsageStrip,
+  UsageHeaderPill,
   useAccounts
 } from "./components/AccountControls.tsx";
+import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
 import { CaptureModal, type CaptureDraft } from "./components/CaptureModal.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
+import { ContextRing } from "./components/ContextRing.tsx";
+import { DecisionHistoryModal } from "./components/DecisionHistoryModal.tsx";
 import { DiffDrawer } from "./components/DiffDrawer.tsx";
+import { DistillReviewSheet } from "./components/DistillReviewSheet.tsx";
 import { InspectorPanel, type InspectorTab } from "./components/InspectorPanel.tsx";
+import { MascotLabModal } from "./components/MascotLabModal.tsx";
 import { MessageList } from "./components/MessageList.tsx";
+import { OutputPreviewModal } from "./components/OutputPreviewModal.tsx";
+import { RoamingMascotDock } from "./components/RoamingMascotDock.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import type {
@@ -65,10 +88,16 @@ import type {
   BrainSyncResult,
   BrainSyncStatus,
   ContextPayload,
+  DecisionRecord,
   DiscoveredRepo,
   GitStatusResult,
   GrokPersonaInfo,
   GrokRequestRecord,
+  LessonRecord,
+  MascotManifestResponse,
+  ReviewItemRecord,
+  RunOutputRecord,
+  RunSnapshot,
   TelemetryPayload,
   ThreadMessage,
   ThreadMode,
@@ -76,7 +105,22 @@ import type {
   TwoStepChainPreset,
   WorkspaceWithMeta
 } from "./types.ts";
-import { copyToClipboard } from "./utils/format.ts";
+import {
+  isSoundEnabled,
+  playSound,
+  setSoundEnabled as persistSoundEnabled,
+  triggerHaptic
+} from "./utils/feedback.ts";
+import {
+  capacityTrigger,
+  loadDismissedCapacityKeys,
+  rankCapacityOptions,
+  saveDismissedCapacityKeys,
+  type CapacityOption
+} from "./utils/capacity.ts";
+import { copyToClipboard, inferContextWindowClient } from "./utils/format.ts";
+import { deriveMascotMood } from "./utils/mascot.ts";
+import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
 const THEME_KEY = "luka_hub_theme";
@@ -149,6 +193,10 @@ export function App() {
   const [pendingGrokRequests, setPendingGrokRequests] = useState<GrokRequestRecord[]>([]);
 
   const [contextData, setContextData] = useState<ContextPayload | null>(null);
+  const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
+  const [lessons, setLessons] = useState<LessonRecord[]>([]);
+  const [reviewItems, setReviewItems] = useState<ReviewItemRecord[]>([]);
+  const [outputs, setOutputs] = useState<RunOutputRecord[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
   const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
   const [brainSyncStatus, setBrainSyncStatus] = useState<BrainSyncStatus | null>(null);
@@ -173,12 +221,61 @@ export function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [captureModalOpen, setCaptureModalOpen] = useState(false);
   const [captureDraft, setCaptureDraft] = useState<CaptureDraft | null>(null);
+  const [decisionModalOpen, setDecisionModalOpen] = useState(false);
+  const [decisionModalTopic, setDecisionModalTopic] = useState<string | null>(null);
+  const [distillSheetOpen, setDistillSheetOpen] = useState(false);
+  const [previewOutput, setPreviewOutput] = useState<RunOutputRecord | null>(null);
+  const [mascotManifest, setMascotManifest] = useState<MascotManifestResponse | null>(null);
+  const [mascotLabOpen, setMascotLabOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("lab") === "mascot";
+    } catch {
+      return false;
+    }
+  });
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(isSoundEnabled);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [compacting, setCompacting] = useState(false);
+  const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
+  const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
+  const [dismissedNudgeKey, setDismissedNudgeKey] = useState<string | null>(null);
+  const [queuedPrompts, setQueuedPrompts] = useState<
+    Array<{ id: string; text: string; agent: string; persona?: string; threadId: string }>
+  >([]);
+  const [finishedDockBanner, setFinishedDockBanner] = useState<{
+    threadId: string | null;
+    title: string;
+  } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const runIdRef = useRef<string | null>(null);
+  const streamingIdRef = useRef<string | null>(null);
+  const streamingThreadRef = useRef<string | null>(null);
+  const lastGitRefreshRef = useRef<number>(0);
+  const isNearBottomRef = useRef<boolean>(true);
+  const autoPopOnStopRef = useRef<boolean>(false);
+  const skipNextAutoQueueRef = useRef<boolean>(false);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const prevActiveRunsRef = useRef<RunSnapshot[]>([]);
   const [alwaysEdit, setAlwaysEdit] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const reloadMascotManifest = useCallback(async () => {
+    const data = await fetchMascotManifest();
+    setMascotManifest(data);
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    setSoundEnabledState((prev) => {
+      const next = !prev;
+      persistSoundEnabled(next);
+      if (next) playSound("pop", true);
+      return next;
+    });
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -245,6 +342,8 @@ export function App() {
           openQuestionsCount: 0,
           ideasCount: 0,
           adrsCount: 0,
+          decisionsCount: 0,
+          lessonsCount: 0,
           lastUpdated: null
         },
         pendingGrokCount: 0,
@@ -260,17 +359,26 @@ export function App() {
 
   const loadWorkspaceDetails = useCallback(
     async (wsId: string, threadId?: string | null, wsKindHint?: "brain" | "repo") => {
-      const [ctx, tel, personaList, pendingReqs, syncSt] = await Promise.all([
-        fetchContext(wsId),
-        fetchTelemetry(wsId),
-        fetchGrokPersonas(wsId),
-        fetchGrokPending({ workspaceId: wsId, status: "pending" }),
-        fetchBrainSyncStatus().catch(() => null)
-      ]);
+      const [ctx, tel, personaList, pendingReqs, syncSt, decList, lessonList, revList, outList] =
+        await Promise.all([
+          fetchContext(wsId),
+          fetchTelemetry(wsId),
+          fetchGrokPersonas(wsId),
+          fetchGrokPending({ workspaceId: wsId, status: "pending" }),
+          fetchBrainSyncStatus().catch(() => null),
+          fetchDecisions({ workspaceId: wsId, status: "current" }).catch(() => []),
+          fetchLessons(wsId).catch(() => []),
+          fetchReviewItems({ workspaceId: wsId, status: "pending" }).catch(() => []),
+          fetchOutputs({ workspaceId: wsId }).catch(() => [])
+        ]);
       setContextData(ctx);
       setTelemetry(tel);
       setPersonas(personaList);
       setPendingGrokRequests(pendingReqs);
+      setDecisions(decList);
+      setLessons(lessonList);
+      setReviewItems(revList);
+      setOutputs(outList);
       if (syncSt) setBrainSyncStatus(syncSt);
 
       const kind = wsKindHint ?? ctx.workspace.kind;
@@ -293,7 +401,16 @@ export function App() {
 
   const loadThreadMessages = useCallback(async (threadId: string) => {
     const data = await fetchThread(threadId);
-    setMessages(data.messages);
+    setMessages((prev) => {
+      const liveId = streamingIdRef.current;
+      if (liveId && streamingThreadRef.current === threadId) {
+        const liveMsg = prev.find((m) => m.id === liveId);
+        if (liveMsg && !data.messages.some((m) => m.id === liveMsg.id)) {
+          return [...data.messages, liveMsg];
+        }
+      }
+      return data.messages;
+    });
     setSelectedAgent(data.thread.activeAgent || "claude");
     return data.thread;
   }, []);
@@ -361,11 +478,75 @@ export function App() {
     if (initialBootedRef.current) return;
     initialBootedRef.current = true;
     void refreshAll({ initialBoot: true });
-  }, [refreshAll]);
+    void reloadMascotManifest().catch(() => undefined);
+  }, [refreshAll, reloadMascotManifest]);
+
+  // Poll active runs lightly when busy, watching background runs, or on CompanyHub
+  useEffect(() => {
+    let cancelled = false;
+    async function poll() {
+      try {
+        const current = await fetchActiveRuns();
+        if (cancelled) return;
+        const prev = prevActiveRunsRef.current;
+        const endedBg = prev.find(
+          (p) =>
+            !current.some((c) => c.id === p.id) &&
+            (p.threadId !== activeThreadId || viewMode !== "thread")
+        );
+        if (endedBg) {
+          const matchedThread = endedBg.threadId
+            ? threads.find((t) => t.id === endedBg.threadId)
+            : undefined;
+          setFinishedDockBanner({
+            threadId: endedBg.threadId ?? null,
+            title: matchedThread ? `${matchedThread.title} finished!` : "Background run finished!"
+          });
+          playSound("success");
+          triggerHaptic("success");
+        }
+        prevActiveRunsRef.current = current;
+        setActiveRuns(current);
+      } catch {
+        // Ignore transient polling failures
+      }
+    }
+    void poll();
+    const shouldPollFast = busy || activeRuns.length > 0 || viewMode === "hub";
+    const interval = window.setInterval(poll, shouldPollFast ? 3500 : 12000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [busy, activeRuns.length, viewMode, activeThreadId, threads]);
 
   useEffect(() => {
+    if (!finishedDockBanner) return;
+    const t = window.setTimeout(() => setFinishedDockBanner(null), 8500);
+    return () => window.clearTimeout(t);
+  }, [finishedDockBanner]);
+
+  const streamingMsgSnapshot = useMemo(
+    () => (streamingMessageId ? messages.find((m) => m.id === streamingMessageId) ?? null : null),
+    [messages, streamingMessageId]
+  );
+  const streamingContentLen = streamingMsgSnapshot?.content.length ?? 0;
+  const streamingActivityLen = Array.isArray(streamingMsgSnapshot?.metadata?.activity)
+    ? streamingMsgSnapshot.metadata.activity.length
+    : 0;
+
+  useEffect(() => {
+    if (!isNearBottomRef.current) return;
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, streamingMessageId]);
+
+  useEffect(() => {
+    if (!streamingMessageId || !isNearBottomRef.current) return;
+    const raf = window.requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [streamingMessageId, streamingContentLen, streamingActivityLen]);
 
   const handleSelectThread = useCallback(
     async (thread: ThreadRecord) => {
@@ -519,6 +700,15 @@ export function App() {
     }
   }
 
+  const refreshGitStatusDebounced = useCallback((workspaceId: string, threadId: string) => {
+    const now = Date.now();
+    if (now - lastGitRefreshRef.current < 2500) return;
+    lastGitRefreshRef.current = now;
+    void fetchGitStatus({ workspaceId, threadId })
+      .then((git) => setGitStatus(git))
+      .catch(() => undefined);
+  }, []);
+
   const runStreamingTurn = useCallback(
     async (opts: {
       promptText: string;
@@ -553,11 +743,14 @@ export function App() {
         createdAt: new Date().toISOString()
       };
 
+      streamingIdRef.current = assistantId;
+      streamingThreadRef.current = opts.threadId;
       setMessages((prev) => [...prev, userMsg, placeholder]);
       setStreamingMessageId(assistantId);
       const ac = new AbortController();
       abortRef.current = ac;
 
+      let currentMsg: ThreadMessage = placeholder;
       let finalText = "";
       let streamErr: string | undefined;
 
@@ -574,95 +767,51 @@ export function App() {
           ac.signal
         )) {
           if (ev.type === "run") {
-            if (typeof ev.data.runId === "string") runIdRef.current = ev.data.runId;
+            if (typeof ev.data.runId === "string") {
+              runIdRef.current = ev.data.runId;
+              setActiveRunId(ev.data.runId);
+            }
           } else if (ev.type === "reconnecting") {
             showToast("Connection dropped — the agent keeps running, reconnecting…");
           } else if (ev.type === "end") {
             if (ev.data.status === "expired") {
               streamErr = "Lost track of this run; reloading the thread from the server.";
             }
-          } else if (ev.type === "route") {
-            const routedAgent = String(ev.data.agentId ?? opts.agent);
-            const reason = String(ev.data.reason ?? "");
+          } else {
+            const res = applyStreamEventToMessage(currentMsg, ev);
+            currentMsg = res.msg;
+            const nextMsg = currentMsg;
+            if (nextMsg.content) finalText = nextMsg.content;
+
             setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      agent: routedAgent,
-                      metadata: { ...m.metadata, routeReason: reason }
-                    }
-                  : m
-              )
+              prev.map((m) => (m.id === assistantId ? nextMsg : m))
             );
-          } else if (ev.type === "delta") {
-            const chunk = String(ev.data.text ?? "");
-            finalText += chunk;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, content: m.content + chunk } : m
-              )
-            );
-          } else if (ev.type === "message" || ev.type === "done") {
-            const txt = typeof ev.data.text === "string" ? ev.data.text : "";
-            // `message` = one finished step (append); `done` text = the CLI's final
-            // answer, which replaces step-by-step narration.
-            const isFinal = ev.type === "done" && txt.trim().length > 0;
-            if (ev.type === "message" && txt) {
-              finalText = finalText ? `${finalText.replace(/\n?$/, "\n")}\n${txt}` : txt;
-            } else if (isFinal) {
-              finalText = txt;
+
+            if (res.proposedLessonsCount && res.proposedLessonsCount > 0) {
+              showToast(
+                `Proposed ${res.proposedLessonsCount} lesson${res.proposedLessonsCount === 1 ? "" : "s"} — ready to review`
+              );
             }
-            const nextContent = finalText;
-            const changedFiles = Array.isArray(ev.data.changedFiles)
-              ? (ev.data.changedFiles as NonNullable<ThreadMessage["metadata"]>["changedFiles"])
-              : undefined;
-            const worktreeBranch =
-              typeof ev.data.worktreeBranch === "string" ? ev.data.worktreeBranch : undefined;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      content: nextContent || m.content,
-                      metadata: {
-                        ...m.metadata,
-                        ...(changedFiles ? { changedFiles } : {}),
-                        ...(worktreeBranch ? { worktreeBranch } : {})
+            if (res.worktreeBranch || res.liveContextUsage) {
+              setThreads((prev) =>
+                prev.map((t) =>
+                  t.id === opts.threadId
+                    ? {
+                        ...t,
+                        ...(res.worktreeBranch ? { worktreeBranch: res.worktreeBranch } : {}),
+                        ...(res.liveContextUsage ? { contextUsage: res.liveContextUsage } : {})
                       }
-                    }
-                  : m
-              )
-            );
-          } else if (ev.type === "pending") {
-            const txt = String(ev.data.text ?? "");
-            finalText = txt;
-            const grokRequestId =
-              typeof ev.data.conversationId === "string" ? ev.data.conversationId : undefined;
-            const resultPath =
-              typeof ev.data.resultPath === "string" ? ev.data.resultPath : undefined;
-            const packedPrompt =
-              typeof ev.data.packedPrompt === "string" ? ev.data.packedPrompt : undefined;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      content: txt,
-                      metadata: {
-                        ...m.metadata,
-                        pending: true,
-                        grokRequestId,
-                        resultPath,
-                        packedPrompt
-                      }
-                    }
-                  : m
-              )
-            );
-          } else if (ev.type === "error") {
-            streamErr = String(ev.data.error ?? "Agent error");
-            setError(streamErr);
+                    : t
+                )
+              );
+            }
+            if (res.gitDirty) {
+              refreshGitStatusDebounced(opts.workspaceId, opts.threadId);
+            }
+            if (res.error) {
+              streamErr = res.error;
+              setError(res.error);
+            }
           }
         }
       } catch (err) {
@@ -671,9 +820,22 @@ export function App() {
           setError(streamErr);
         }
       } finally {
+        if (streamingIdRef.current === assistantId) {
+          streamingIdRef.current = null;
+          streamingThreadRef.current = null;
+        }
         setStreamingMessageId(null);
         abortRef.current = null;
         runIdRef.current = null;
+        setActiveRunId(null);
+      }
+
+      if (streamErr) {
+        playSound("error");
+        triggerHaptic("error");
+      } else if (!ac.signal.aborted) {
+        playSound("success");
+        triggerHaptic("success");
       }
 
       // Sync persisted DB messages, thread metadata, git status & telemetry
@@ -685,84 +847,199 @@ export function App() {
       setThreads(refreshedThreadList);
       return { text: finalText, error: streamErr };
     },
-    [loadThreadMessages, loadWorkspaceDetails, showToast]
+    [loadThreadMessages, loadWorkspaceDetails, refreshGitStatusDebounced, showToast]
   );
 
   // Re-attach to a run that is still going on the server (e.g. the PWA was reloaded
-  // after an iPhone screen lock). Replays the run's buffered events from the start.
+  // after an iPhone screen lock or thread switch). Replays the run's buffered events.
   useEffect(() => {
     if (!activeThreadId || abortRef.current) return;
     const threadId = activeThreadId;
     const ac = new AbortController();
     let cancelled = false;
+    let reattachedBusy = false;
+
     void (async () => {
       const run = await fetchActiveRun(threadId).catch(() => null);
       if (!run || cancelled || abortRef.current) return;
       abortRef.current = ac;
       runIdRef.current = run.id;
       const assistantId = `local-run-${run.id}`;
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: assistantId,
-          threadId,
-          role: "assistant",
-          agent: run.agent,
-          content: "",
-          metadata: null,
-          createdAt: run.startedAt
-        }
-      ]);
+      streamingIdRef.current = assistantId;
+      streamingThreadRef.current = threadId;
+      reattachedBusy = true;
+      setBusy(true);
+      setActiveRunId(run.id);
       setStreamingMessageId(assistantId);
-      let text = "";
+      const initialMsg: ThreadMessage = {
+        id: assistantId,
+        threadId,
+        role: "assistant",
+        agent: run.agent,
+        content: "",
+        metadata: null,
+        createdAt: run.startedAt
+      };
+      let currentMsg: ThreadMessage = initialMsg;
+      setMessages((prev) => (prev.some((m) => m.id === assistantId) ? prev : [...prev, initialMsg]));
+
       try {
         for await (const ev of streamRun(run.id, ac.signal)) {
-          if (ev.type === "delta") text += String(ev.data.text ?? "");
-          else if (ev.type === "message" && typeof ev.data.text === "string" && ev.data.text) {
-            text = text ? `${text.replace(/\n?$/, "\n")}\n${ev.data.text}` : ev.data.text;
-          } else if (ev.type === "done" && typeof ev.data.text === "string" && ev.data.text.trim()) {
-            text = ev.data.text;
-          } else if (ev.type === "error") setError(String(ev.data.error ?? "Agent error"));
-          else continue;
-          const snapshot = text;
+          if (ev.type === "reconnecting") {
+            showToast("Connection dropped — the agent keeps running, reconnecting…");
+            continue;
+          }
+          if (ev.type === "end" || ev.type === "run" || ev.type === "ping") {
+            continue;
+          }
+          const res = applyStreamEventToMessage(currentMsg, ev);
+          currentMsg = res.msg;
+          const nextMsg = currentMsg;
+
           setMessages((prev) =>
-            prev.map((m) => (m.id === assistantId ? { ...m, content: snapshot } : m))
+            prev.some((m) => m.id === assistantId)
+              ? prev.map((m) => (m.id === assistantId ? nextMsg : m))
+              : [...prev, nextMsg]
           );
+
+          if (res.worktreeBranch || res.liveContextUsage) {
+            setThreads((prev) =>
+              prev.map((t) =>
+                t.id === threadId
+                  ? {
+                      ...t,
+                      ...(res.worktreeBranch ? { worktreeBranch: res.worktreeBranch } : {}),
+                      ...(res.liveContextUsage ? { contextUsage: res.liveContextUsage } : {})
+                    }
+                  : t
+              )
+            );
+          }
+          if (res.gitDirty) {
+            refreshGitStatusDebounced(run.workspaceId, threadId);
+          }
+          if (res.error) {
+            setError(res.error);
+          }
         }
       } catch (err) {
         if ((err as Error).name !== "AbortError") setError((err as Error).message);
       } finally {
+        if (streamingIdRef.current === assistantId) {
+          streamingIdRef.current = null;
+          streamingThreadRef.current = null;
+        }
         if (abortRef.current === ac) {
           abortRef.current = null;
           runIdRef.current = null;
+          setActiveRunId(null);
           setStreamingMessageId(null);
         }
+        if (reattachedBusy) {
+          setBusy(false);
+        }
       }
-      if (!cancelled) await loadThreadMessages(threadId).catch(() => undefined);
+      if (!cancelled) {
+        await Promise.all([
+          loadThreadMessages(threadId).catch(() => undefined),
+          loadWorkspaceDetails(run.workspaceId, threadId).catch(() => undefined)
+        ]);
+      }
     })();
+
     return () => {
       cancelled = true;
       if (abortRef.current === ac) {
         ac.abort();
         abortRef.current = null;
         runIdRef.current = null;
+        if (streamingIdRef.current?.startsWith("local-run-")) {
+          streamingIdRef.current = null;
+          streamingThreadRef.current = null;
+        }
+        setActiveRunId(null);
         setStreamingMessageId(null);
+        if (reattachedBusy) setBusy(false);
       }
     };
-  }, [activeThreadId, loadThreadMessages]);
+  }, [activeThreadId, loadThreadMessages, loadWorkspaceDetails, refreshGitStatusDebounced, showToast]);
 
-  function stopGeneration() {
+  function stopGeneration(allowAutoQueue = false) {
     // Closing the stream alone no longer stops the agent (runs survive disconnects),
     // so cancel the server-side run explicitly.
+    if (!allowAutoQueue) {
+      skipNextAutoQueueRef.current = true;
+    }
     const runId = runIdRef.current;
     if (runId) void cancelRun(runId).catch(() => undefined);
     abortRef.current?.abort();
   }
 
+  const executePromptInThread = useCallback(
+    async (opts: {
+      promptText: string;
+      agent: string;
+      persona?: string;
+      threadId: string;
+      workspaceId: string;
+      mode: ThreadMode;
+    }) => {
+      setBusy(true);
+      setError(null);
+      try {
+        await runStreamingTurn(opts);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [runStreamingTurn]
+  );
+
+  // Auto-pop next queued follow-up prompt when current turn finishes
+  useEffect(() => {
+    if (busy || abortRef.current || !activeThreadId) return;
+    if (skipNextAutoQueueRef.current && !autoPopOnStopRef.current) {
+      skipNextAutoQueueRef.current = false;
+      return;
+    }
+    skipNextAutoQueueRef.current = false;
+    autoPopOnStopRef.current = false;
+
+    const next = queuedPrompts.find((q) => q.threadId === activeThreadId);
+    if (!next) return;
+    const thread = threads.find((t) => t.id === activeThreadId);
+    if (!thread) return;
+
+    setQueuedPrompts((prev) => prev.filter((q) => q.id !== next.id));
+    void executePromptInThread({
+      promptText: next.text,
+      agent: next.agent,
+      persona: next.persona,
+      threadId: thread.id,
+      workspaceId: thread.workspaceId,
+      mode: thread.mode
+    });
+  }, [busy, activeThreadId, queuedPrompts, threads, executePromptInThread]);
+
   async function handleSend(e?: FormEvent) {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed) return;
+
+    if (busy) {
+      if (!activeThread) return;
+      const queuedItem = {
+        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: trimmed,
+        agent: selectedAgent,
+        persona: selectedAgent === "grok" ? selectedPersona : undefined,
+        threadId: activeThread.id
+      };
+      setQueuedPrompts((prev) => [...prev, queuedItem]);
+      setPrompt("");
+      showToast("Queued — will send when current turn finishes");
+      return;
+    }
 
     setBusy(true);
     setError(null);
@@ -795,6 +1072,34 @@ export function App() {
         workspaceId: thread.workspaceId,
         mode: thread.mode
       });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAnswerQuestions(
+    messageId: string,
+    answers: Record<string, string | string[]>,
+    formattedReply: string
+  ) {
+    if (busy || !activeThread) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (!messageId.startsWith("local-")) {
+        const updated = await submitMessageQuestionAnswers(messageId, answers);
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      }
+      await runStreamingTurn({
+        promptText: formattedReply,
+        agent: selectedAgent,
+        persona: selectedAgent === "grok" ? selectedPersona : undefined,
+        threadId: activeThread.id,
+        workspaceId: activeThread.workspaceId,
+        mode: activeThread.mode
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to submit answer");
     } finally {
       setBusy(false);
     }
@@ -1087,6 +1392,182 @@ export function App() {
 
   const changedCount =
     activeWorkspace.kind === "repo" ? (gitStatus?.changedCount ?? 0) : 0;
+  const totalAdditions =
+    activeWorkspace.kind === "repo"
+      ? (gitStatus?.totalAdditions ??
+        (gitStatus?.files ?? []).reduce((sum, f) => sum + (f.additions ?? 0), 0))
+      : 0;
+  const totalDeletions =
+    activeWorkspace.kind === "repo"
+      ? (gitStatus?.totalDeletions ??
+        (gitStatus?.files ?? []).reduce((sum, f) => sum + (f.deletions ?? 0), 0))
+      : 0;
+
+  const handleResetSession = useCallback(async () => {
+    if (!activeThread) return;
+    try {
+      const updated = await resetThreadSession(activeThread.id, selectedAgent);
+      setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      showToast("Started fresh CLI session for next turn");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset CLI session");
+    }
+  }, [activeThread, selectedAgent, showToast]);
+
+  const handleCompactSession = useCallback(async () => {
+    if (!activeThread || compacting) return;
+    setCompacting(true);
+    setError(null);
+    try {
+      const res = await compactThreadSession(activeThread.id, selectedAgent);
+      setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
+      await loadThreadMessages(activeThread.id);
+      showToast("Session compacted — fresh CLI context ready");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to compact session");
+    } finally {
+      setCompacting(false);
+    }
+  }, [activeThread, compacting, loadThreadMessages, selectedAgent, showToast]);
+
+  // Smart Capacity Switcher (ADR 0012): ranked ways to keep going when a quota pool runs low.
+  const capacityOptions = useMemo(
+    () =>
+      rankCapacityOptions({
+        accounts: accountsState.accounts,
+        selectedAgent,
+        hasThread: Boolean(activeThread),
+        isAgentAvailable: (id) => telemetry?.agents.find((a) => a.id === id)?.available ?? true
+      }),
+    [accountsState.accounts, activeThread, selectedAgent, telemetry?.agents]
+  );
+  const capacityAlert = useMemo(
+    () =>
+      capacityTrigger({
+        accounts: accountsState.accounts,
+        selectedAgent,
+        threadId: activeThread?.id ?? null,
+        messages: activeThread ? messages : []
+      }),
+    [accountsState.accounts, activeThread, messages, selectedAgent]
+  );
+  const showCapacityBanner =
+    capacityAlert !== null && !busy && !dismissedCapacityKeys.includes(capacityAlert.dismissKey);
+
+  const dismissCapacityBanner = useCallback(() => {
+    if (!capacityAlert) return;
+    setDismissedCapacityKeys((prev) => {
+      const next = [...prev.filter((k) => k !== capacityAlert.dismissKey), capacityAlert.dismissKey];
+      saveDismissedCapacityKeys(next);
+      return next;
+    });
+  }, [capacityAlert]);
+
+  const handlePickCapacity = useCallback(
+    async (option: CapacityOption) => {
+      if (option.disabled || capacityBusyId) return;
+      if (busy) {
+        showToast("Wait for the current turn to finish, then switch");
+        return;
+      }
+      setCapacityBusyId(option.id);
+      setError(null);
+      try {
+        // No thread on agy yet: a pool hop is a model pick, an account switch just the account.
+        if (option.kind !== "cross_agent" && (!activeThread || activeThread.activeAgent !== "antigravity")) {
+          if (option.account !== undefined && !(await accountsState.pickAgyAccount(option.account))) return;
+          if (option.model) await accountsState.select("antigravity", { model: option.model, effort: option.effort });
+          showToast(`${option.label} (${option.detail})`);
+          return;
+        }
+        if (!activeThread) return;
+        const res = await switchThreadCapacity(activeThread.id, {
+          targetAgent: option.targetAgent,
+          ...(option.model ? { model: option.model } : {}),
+          ...(option.effort !== undefined ? { effort: option.effort } : {}),
+          ...(option.account !== undefined ? { account: option.account } : {})
+        });
+        setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
+        if (res.account) accountsState.apply(res.account);
+        if (res.switchType === "cross_agent") {
+          setSelectedAgent(res.thread.activeAgent);
+          await loadThreadMessages(activeThread.id);
+          showToast(`Handed off to ${option.label.replace(/^Hand off to /, "")}: same thread and worktree, with a compacted brief`);
+        } else if (res.switchType === "account_switch") {
+          showToast(`${option.label}: the next turn picks up this conversation (or a handoff brief if agy can't resume it)`);
+        } else {
+          showToast(`${option.label}: same agy session, nothing lost`);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Capacity switch failed");
+      } finally {
+        setCapacityBusyId(null);
+      }
+    },
+    [accountsState, activeThread, busy, capacityBusyId, loadThreadMessages, showToast]
+  );
+
+  const handleContinueInterrupted = useCallback(
+    async (interruptedPrompt?: string) => {
+      if (!activeThread || busy) return;
+      const resumeText = interruptedPrompt?.trim()
+        ? `Continue from the interrupted turn. Original request: ${interruptedPrompt.trim().slice(0, 350)}`
+        : "Continue where you left off from the interrupted turn.";
+      await executePromptInThread({
+        promptText: resumeText,
+        agent: selectedAgent,
+        persona: selectedAgent === "grok" ? selectedPersona : undefined,
+        threadId: activeThread.id,
+        workspaceId: activeThread.workspaceId,
+        mode: activeThread.mode
+      });
+    },
+    [activeThread, busy, executePromptInThread, selectedAgent, selectedPersona]
+  );
+
+  const handleOpenWorkspaceFile = useCallback(
+    (relPath: string) => {
+      const hasDiff = gitStatus?.files.some((f) => f.path === relPath);
+      if (hasDiff) {
+        openDiff(relPath);
+        return;
+      }
+      void copyToClipboard(relPath).then((ok) => {
+        showToast(ok ? `Copied path: ${relPath}` : relPath);
+      });
+    },
+    [gitStatus?.files, openDiff, showToast]
+  );
+
+  const activeAccountModel = useMemo(() => {
+    if (!isAccountAgent(selectedAgent)) return undefined;
+    return accountsState.accounts?.find((a) => a.agent === selectedAgent)?.selection.model;
+  }, [accountsState.accounts, selectedAgent]);
+
+  const activeCtxUsage =
+    activeThread?.contextUsage && activeThread.contextUsage.agent === selectedAgent
+      ? activeThread.contextUsage
+      : null;
+  const activeEffectiveWindow =
+    activeCtxUsage?.contextWindow && activeCtxUsage.contextWindow > 0
+      ? activeCtxUsage.contextWindow
+      : inferContextWindowClient(selectedAgent, activeCtxUsage?.model ?? activeAccountModel);
+  const contextFraction =
+    activeCtxUsage && activeEffectiveWindow && activeEffectiveWindow > 0
+      ? activeCtxUsage.usedTokens / activeEffectiveWindow
+      : 0;
+  const currentNudgeKey = activeThread
+    ? `${activeThread.id}:${activeThread.agentSessions?.[selectedAgent] ?? "fresh"}`
+    : null;
+  const showContextNudge =
+    Boolean(activeThread) &&
+    contextFraction >= 0.75 &&
+    !compacting &&
+    currentNudgeKey !== null &&
+    dismissedNudgeKey !== currentNudgeKey;
+  const threadQueue = activeThreadId
+    ? queuedPrompts.filter((q) => q.threadId === activeThreadId)
+    : [];
   const agentDisplayName =
     selectedAgent === "grok"
       ? `@${selectedPersona}`
@@ -1132,6 +1613,10 @@ export function App() {
       tab={inspectorTab}
       onTabChange={setInspectorTab}
       contextData={contextData}
+      decisions={decisions}
+      lessons={lessons}
+      outputs={outputs}
+      pendingReviewCount={reviewItems.length}
       telemetry={telemetry}
       gitStatus={gitStatus}
       brainSyncStatus={brainSyncStatus}
@@ -1139,6 +1624,7 @@ export function App() {
       lastBrainSyncResult={lastBrainSyncResult}
       identity={identity}
       theme={theme}
+      alwaysEdit={alwaysEdit}
       savedToken={getSavedToken()}
       onSyncBrain={handleSyncBrain}
       onOpenDiffDrawer={() => openDiff(null)}
@@ -1146,6 +1632,12 @@ export function App() {
         setCaptureDraft({ kind });
         setCaptureModalOpen(true);
       }}
+      onOpenDecisionHistory={(topic) => {
+        setDecisionModalTopic(topic);
+        setDecisionModalOpen(true);
+      }}
+      onOpenDistillReview={() => setDistillSheetOpen(true)}
+      onOpenOutput={(out) => setPreviewOutput(out)}
       onToggleTheme={toggleTheme}
       onSaveToken={(token) => {
         setSavedToken(token);
@@ -1211,16 +1703,65 @@ export function App() {
             </button>
 
             <div className="ml-auto flex items-center gap-0.5">
+              {showAccountControls && (
+                <UsageHeaderPill
+                  state={accountsState}
+                  selectedAgent={selectedAgent}
+                  capacityOptions={capacityOptions}
+                  capacityBusyId={capacityBusyId}
+                  onPickCapacity={(o) => void handlePickCapacity(o)}
+                />
+              )}
+
+              <button
+                type="button"
+                onClick={toggleSound}
+                aria-label={soundEnabled ? "Mute companion sounds" : "Enable companion sounds"}
+                title={soundEnabled ? "Companion sounds: On" : "Companion sounds: Muted"}
+                className="btn-icon"
+              >
+                {soundEnabled ? (
+                  <Volume2 className="h-[17px] w-[17px]" />
+                ) : (
+                  <VolumeX className="h-[17px] w-[17px] text-[var(--text-subtle)]" />
+                )}
+              </button>
+
+              {viewMode === "thread" && (
+                <button
+                  type="button"
+                  onClick={() => setDistillSheetOpen(true)}
+                  title="Distill thread and review proposals"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span className="hidden sm:inline">Distill</span>
+                  {reviewItems.length > 0 && (
+                    <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
+                      {reviewItems.length}
+                    </span>
+                  )}
+                </button>
+              )}
+
               {viewMode === "thread" && changedCount > 0 && (
                 <button
                   type="button"
                   onClick={() => openDiff(null)}
-                  title="Review changes"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  title={`Review ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${totalAdditions} −${totalDeletions})`}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[10px] bg-[var(--bg-card)] px-2.5 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 >
-                  <GitBranch className="h-4 w-4" />
+                  <GitBranch className="h-3.5 w-3.5 shrink-0" />
                   <span>{changedCount}</span>
-                  <span className="hidden sm:inline">changed</span>
+                  <span className="hidden sm:inline">
+                    {changedCount === 1 ? "file" : "files"}
+                  </span>
+                  <span className="font-mono text-[11.5px] text-[var(--diff-add-fg)]">
+                    +{totalAdditions}
+                  </span>
+                  <span className="hidden font-mono text-[11.5px] text-[var(--diff-del-fg)] sm:inline">
+                    −{totalDeletions}
+                  </span>
                 </button>
               )}
 
@@ -1314,25 +1855,52 @@ export function App() {
             onOpenWorkspace={(wsId) => void handleOpenWorkspace(wsId)}
             onNewThread={(wsId) => void handleNewThread(wsId)}
             onRegisterRepo={handleRegisterRepo}
-            onOpenBrainTab={() => openInspector("brain")}
+            onOpenBrainTab={() => {
+              setActiveWorkspaceId("global");
+              setActiveThreadId(null);
+              void loadWorkspaceDetails("global", null, "brain");
+              openInspector("brain");
+            }}
           />
         ) : (
           <>
-            <main className="flex-1 overflow-y-auto thin-scroll">
+            <main
+              ref={mainScrollRef}
+              onScroll={() => {
+                const el = mainScrollRef.current;
+                if (!el) return;
+                const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                const near = distFromBottom < 110;
+                isNearBottomRef.current = near;
+                setIsNearBottom(near);
+              }}
+              className="flex-1 overflow-y-auto thin-scroll"
+            >
               <MessageList
                 messages={messages}
                 pendingGrokRequests={pendingGrokRequests}
                 personas={personas}
                 busy={busy}
                 streamingMessageId={streamingMessageId}
+                activeRunId={activeRunId}
+                threadId={activeThreadId}
+                workspaceId={activeWorkspaceId}
                 workspaceName={activeWorkspace.name}
+                workspacePath={activeWorkspace.path}
+                worktreePath={activeThread?.worktreePath}
                 agentName={agentDisplayName}
                 canEdit={activeWorkspace.kind === "repo"}
+                mascotManifest={mascotManifest}
+                onOpenMascotLab={() => setMascotLabOpen(true)}
+                onOpenWorkspaceFile={(rel) => handleOpenWorkspaceFile(rel)}
+                onContinueInterrupted={handleContinueInterrupted}
                 onHandoff={handleHandoff}
                 onCaptureFromMessage={handleCaptureFromMessage}
                 onCopyForGrok={handleCopyForGrok}
                 onSubmitGrokReply={handleSubmitGrokReply}
                 onOpenFileDiff={(filePath) => openDiff(filePath)}
+                onOpenOutput={(out) => setPreviewOutput(out)}
+                onAnswerQuestions={handleAnswerQuestions}
               />
               <div ref={messagesEndRef} />
             </main>
@@ -1348,7 +1916,85 @@ export function App() {
                   />
                 )}
 
-                {showAccountControls && <UsageStrip state={accountsState} selectedAgent={selectedAgent} />}
+                {threadQueue.length > 0 && (
+                  <div className="mb-2 space-y-1.5">
+                    {threadQueue.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] hairline anim-rise"
+                      >
+                        <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">
+                          Queued {threadQueue.length > 1 ? `#${idx + 1}` : ""}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">
+                          {item.text}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQueuedPrompts((prev) => [
+                              item,
+                              ...prev.filter((q) => q.id !== item.id)
+                            ]);
+                            autoPopOnStopRef.current = true;
+                            stopGeneration(true);
+                          }}
+                          className="btn btn-ghost btn-sm !h-6 !px-2 !text-[11.5px] text-[var(--accent-fg)]"
+                        >
+                          <Send className="h-3 w-3" />
+                          Send now
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Remove queued message"
+                          onClick={() =>
+                            setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
+                          }
+                          className="btn-icon btn-icon-sm !h-6 !w-6"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {showCapacityBanner && capacityAlert && (
+                  <CapacitySwitcherBanner
+                    trigger={capacityAlert}
+                    options={capacityOptions}
+                    busyId={capacityBusyId}
+                    onPick={(o) => void handlePickCapacity(o)}
+                    onDismiss={dismissCapacityBanner}
+                  />
+                )}
+
+                {showContextNudge && (
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hairline anim-rise">
+                    <span className="flex items-center gap-2">
+                      <span className="dot bg-[var(--status-warn)]" />
+                      Context at {Math.round(contextFraction * 100)}% — compact to keep answers fast and sharp.
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleCompactSession()}
+                        className="btn btn-sm !h-6 !px-2.5 !text-[11.5px]"
+                      >
+                        <Minimize2 className="h-3 w-3" />
+                        Compact session
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Dismiss context nudge"
+                        onClick={() => setDismissedNudgeKey(currentNudgeKey)}
+                        className="btn-icon btn-icon-sm !h-6 !w-6"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <form
                   onSubmit={handleSend}
@@ -1418,12 +2064,32 @@ export function App() {
                       }
                     />
 
-                    <div className="ml-auto flex items-center">
+                    <div className="ml-auto flex items-center gap-0.5">
+                      <ContextRing
+                        thread={activeThread}
+                        selectedAgent={selectedAgent}
+                        activeModel={activeAccountModel}
+                        contextBudget={telemetry?.contextBudget ?? null}
+                        hasMessages={messages.length > 0}
+                        compacting={compacting}
+                        onCompactSession={handleCompactSession}
+                        onResetSession={handleResetSession}
+                      />
                       <VoiceButton onTranscript={handleVoiceTranscript} onError={showToast} />
+                      {busy && prompt.trim() && (
+                        <button
+                          type="submit"
+                          aria-label="Queue follow-up message"
+                          title="Queue follow-up"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-fg)] transition-opacity hover:opacity-85"
+                        >
+                          <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
+                        </button>
+                      )}
                       {busy ? (
                         <button
                           type="button"
-                          onClick={stopGeneration}
+                          onClick={() => stopGeneration(false)}
                           aria-label="Stop generation"
                           title="Stop"
                           className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-85"
@@ -1512,10 +2178,118 @@ export function App() {
           setCaptureDraft({ kind });
           setCaptureModalOpen(true);
         }}
+        onOpenDistillReview={() => setDistillSheetOpen(true)}
+        onNewDecision={() => {
+          setDecisionModalTopic(null);
+          setDecisionModalOpen(true);
+        }}
+        onOpenOutputs={() => openInspector("outputs")}
+        pendingReviewCount={reviewItems.length}
         onOpenDiffDrawer={() => openDiff(null)}
         onSyncBrain={() => void handleSyncBrain("sync", false)}
         onToggleTheme={toggleTheme}
+        soundEnabled={soundEnabled}
+        onToggleSound={toggleSound}
+        onOpenMascotLab={() => setMascotLabOpen(true)}
         onStartChain={(preset, goal) => void handleStartChain(preset, goal)}
+      />
+
+      {(() => {
+        const streamingMsg = streamingMessageId
+          ? messages.find((m) => m.id === streamingMessageId) ?? null
+          : null;
+        const bgRun = activeRuns.find(
+          (r) => r.threadId !== activeThreadId || viewMode !== "thread"
+        );
+        const showScrolledCurrent = Boolean(
+          viewMode === "thread" && streamingMsg && !isNearBottom
+        );
+        const showBg = Boolean(!showScrolledCurrent && bgRun);
+        const showFinished = Boolean(!showScrolledCurrent && !showBg && finishedDockBanner);
+
+        const bgThread = bgRun?.threadId
+          ? threads.find((t) => t.id === bgRun.threadId) ?? null
+          : null;
+
+        const currentMood = streamingMsg
+          ? deriveMascotMood({
+              streaming: true,
+              activity: Array.isArray(streamingMsg.metadata?.activity)
+                ? streamingMsg.metadata.activity
+                : [],
+              elapsedSec: Math.max(
+                0,
+                Math.floor((Date.now() - Date.parse(streamingMsg.createdAt)) / 1000)
+              )
+            })
+          : null;
+
+        const dockVisible = showScrolledCurrent || showBg || showFinished;
+        const dockState = showScrolledCurrent && currentMood
+          ? currentMood.state
+          : showBg
+            ? "terminal"
+            : "celebrating";
+        const dockTitle = showScrolledCurrent && currentMood
+          ? currentMood.narration
+          : showBg
+            ? bgThread
+              ? `Working in ${bgThread.title}`
+              : `${bgRun?.agent ?? "Agent"} is running`
+            : finishedDockBanner?.title ?? "Run finished!";
+        const dockSubtitle = showScrolledCurrent
+          ? "Jump back to live stream"
+          : showBg
+            ? "Switch to running thread"
+            : "Click to view reply";
+
+        const targetThreadId = showScrolledCurrent
+          ? activeThreadId
+          : showBg
+            ? bgRun?.threadId ?? null
+            : finishedDockBanner?.threadId ?? null;
+
+        return (
+          <RoamingMascotDock
+            visible={dockVisible}
+            state={dockState}
+            title={dockTitle}
+            subtitle={dockSubtitle}
+            isFinishedBanner={showFinished}
+            isCurrentThread={showScrolledCurrent}
+            manifest={mascotManifest}
+            threadId={targetThreadId}
+            workspaceId={bgRun?.workspaceId ?? activeWorkspaceId}
+            agent={showScrolledCurrent ? streamingMsg?.agent : bgRun?.agent ?? selectedAgent}
+            runId={showScrolledCurrent ? activeRunId : bgRun?.id ?? null}
+            activity={
+              showScrolledCurrent && Array.isArray(streamingMsg?.metadata?.activity)
+                ? streamingMsg.metadata.activity
+                : []
+            }
+            partialText={showScrolledCurrent ? streamingMsg?.content : undefined}
+            startedAt={showScrolledCurrent ? streamingMsg?.createdAt : bgRun?.startedAt}
+            onOpenMascotLab={() => setMascotLabOpen(true)}
+            onDismiss={() => setFinishedDockBanner(null)}
+            onJump={() => {
+              if (showScrolledCurrent) {
+                messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+              } else if (targetThreadId) {
+                const t = threads.find((th) => th.id === targetThreadId);
+                if (t) void handleSelectThread(t);
+                setFinishedDockBanner(null);
+              }
+            }}
+          />
+        );
+      })()}
+
+      <MascotLabModal
+        open={mascotLabOpen}
+        onOpenChange={setMascotLabOpen}
+        manifest={mascotManifest}
+        onReloadManifest={reloadMascotManifest}
+        onToast={showToast}
       />
 
       <CaptureModal
@@ -1527,6 +2301,41 @@ export function App() {
         onSaved={async (msg) => {
           await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
           showToast(msg);
+        }}
+      />
+
+      <DecisionHistoryModal
+        open={decisionModalOpen}
+        onOpenChange={setDecisionModalOpen}
+        workspaceId={activeWorkspaceId}
+        workspaceName={activeWorkspace.name}
+        initialTopic={decisionModalTopic}
+        onSaved={async (msg) => {
+          await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
+          showToast(msg);
+        }}
+      />
+
+      <DistillReviewSheet
+        open={distillSheetOpen}
+        onOpenChange={setDistillSheetOpen}
+        workspaceName={activeWorkspace.name}
+        threadId={activeThreadId}
+        items={reviewItems}
+        onRefresh={async () => {
+          await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
+        }}
+        onToast={showToast}
+      />
+
+      <OutputPreviewModal
+        output={previewOutput}
+        onClose={() => setPreviewOutput(null)}
+        onDelete={async (id) => {
+          await deleteOutput(id);
+          await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
+          if (activeThreadId) await loadThreadMessages(activeThreadId);
+          showToast("Deleted output");
         }}
       />
     </div>

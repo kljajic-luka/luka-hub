@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Obsidian Soot-Sprite",
+  "frameWidth": 64,
+  "frameHeight": 64,
+  "frames": 6,
+  "fps": 8,
+  "pixelated": true,
+  "states": {
+    "idle": { "label": "Idle", "fps": 6, "frames": 6 },
+    "thinking": { "label": "Thinking", "fps": 8, "frames": 6 },
+    "typing": { "label": "Editing", "fps": 12, "frames": 6 },
+    "terminal": { "label": "Terminal / Build", "fps": 10, "frames": 6 },
+    "searching": { "label": "Searching", "fps": 8, "frames": 6 },
+    "waiting": { "label": "Waiting", "fps": 6, "frames": 6 },
+    "celebrating": { "label": "Celebrating", "fps": 12, "frames": 6 },
+    "dizzy": { "label": "Hit a Snag", "fps": 8, "frames": 6 }
+  }
+}

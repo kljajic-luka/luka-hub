@@ -71,6 +71,60 @@ export function getAgentVisual(agentId: string | null | undefined): AgentVisualM
   return { id: norm, shortName: norm, roleHint: "Agent", monogram: norm.slice(0, 1).toUpperCase() || "?" };
 }
 
+/**
+ * Infers a model's context window size (in tokens) when the CLI does not report it.
+ */
+export function inferContextWindowClient(agentId: string | null | undefined, model?: string | null): number | undefined {
+  const normAgent = (agentId ?? "").toLowerCase();
+  const normModel = (model ?? "").toLowerCase();
+  if (/gemini-(?:2\.5|3|4)|orchestrator/i.test(normModel) || normAgent === "antigravity") {
+    return 1_000_000;
+  }
+  if (/claude-(?:opus|sonnet)-5|1m/i.test(normModel)) {
+    return 1_000_000;
+  }
+  if (normAgent === "claude") {
+    return 200_000;
+  }
+  return undefined;
+}
+
+const CLAUDE_ALIAS_LABELS: Record<string, string> = {
+  opus: "Opus 5.5",
+  fable: "Fable 5.2",
+  sonnet: "Sonnet 5.5",
+  haiku: "Haiku 5.5",
+  opusplan: "Opus Plan"
+};
+
+const EFFORT_SHORT_LABELS: Record<string, string> = {
+  low: "Low",
+  medium: "Med",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max"
+};
+
+/**
+ * Formats a CLI model id + optional effort into a concise human-readable pill label.
+ */
+export function formatModelBadge(model?: string | null, effort?: string | null): string | null {
+  const raw = model?.trim();
+  if (!raw) return null;
+  const low = raw.toLowerCase();
+  let label = CLAUDE_ALIAS_LABELS[low];
+  if (!label) {
+    label = raw
+      .replace(/^gemini-pro-orchestrator(?:-([a-z]+))?$/i, (_, t) => (t ? `Orchestrator ${t}` : "Orchestrator"))
+      .replace(/-(low|medium|high|xhigh|max)$/i, "")
+      .replace(/-/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  const eff = effort?.trim().toLowerCase();
+  const effLabel = eff ? EFFORT_SHORT_LABELS[eff] : undefined;
+  return effLabel ? `${label} · ${effLabel}` : label;
+}
+
 export type HealthTone = "ok" | "warn" | "err" | "idle";
 
 export function getHonestTone(statusLabel: string, available: boolean): HealthTone {

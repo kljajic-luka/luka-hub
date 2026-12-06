@@ -1,11 +1,22 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Brain, Check, ChevronDown, Loader2, RefreshCw } from "lucide-react";
+import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchAccounts, refreshAccount, saveAccountSelection } from "../api.ts";
+import {
+  addAgyAccount as addAgyAccountRequest,
+  fetchAccounts,
+  refreshAccount,
+  saveAccountSelection,
+  setActiveAgyAccount
+} from "../api.ts";
+import type { CapacityOption } from "../utils/capacity.ts";
+import { activeAgyAccount, pct } from "../utils/capacity.ts";
+import { CapacityOptionIcon } from "./CapacitySwitcherBanner.tsx";
 import type {
   AccountAgentId,
   AccountModelOption,
   AccountSnapshot,
+  AddAgyAccountResult,
+  AgyAccountInfo,
   EffortLevel,
   QuotaWindow
 } from "../types.ts";
@@ -53,6 +64,21 @@ export interface AccountsState {
   refreshing: AccountAgentId | null;
   refresh: (agent: AccountAgentId) => Promise<void>;
   select: (agent: AccountAgentId, pick: { model?: string; effort?: EffortLevel | null }) => Promise<void>;
+  /** Puts a snapshot the hub returned (e.g. from a capacity switch) in place. */
+  apply: (snap: AccountSnapshot) => void;
+  /** Google account being switched to or added (ADR 0013). */
+  accountBusy: number | "add" | null;
+  /** Runs agy turns on this Google account. Resolves true when the hub accepted it. */
+  pickAgyAccount: (slot: number) => Promise<boolean>;
+  /** Opens agy's sign-in for the next free account (or `slot`, to redo one). */
+  addAgyAccount: (slot?: number) => Promise<AddAgyAccountResult | null>;
+  /** The sign-in started from this browser, while it is still pending. */
+  signIn: AddAgyAccountResult | null;
+}
+
+/** The active Google account's badge (A1..A3), when agy runs on one of the hub's accounts. */
+export function activeAgyAccountLabel(accounts: AccountSnapshot[] | null | undefined): string | null {
+  return activeAgyAccount(accounts?.find((a) => a.agent === "antigravity"))?.label ?? null;
 }
 
 export function useAccounts({
@@ -143,7 +169,66 @@ export function useAccounts({
     [load, onError, replace]
   );
 
-  return { accounts, refreshing, refresh, select };
+  const [accountBusy, setAccountBusy] = useState<number | "add" | null>(null);
+  const [signIn, setSignIn] = useState<AddAgyAccountResult | null>(null);
+
+  const pickAgyAccount = useCallback(
+    async (slot: number) => {
+      setAccountBusy(slot);
+      try {
+        replace(await setActiveAgyAccount(slot));
+        return true;
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Could not switch the Google account");
+        return false;
+      } finally {
+        setAccountBusy(null);
+      }
+    },
+    [onError, replace]
+  );
+
+  const addAgyAccount = useCallback(
+    async (slot?: number) => {
+      setAccountBusy("add");
+      try {
+        const res = await addAgyAccountRequest(slot);
+        replace(res.snapshot);
+        setSignIn({ ...res, snapshot: res.snapshot });
+        return res;
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Could not start the Google sign-in");
+        return null;
+      } finally {
+        setAccountBusy(null);
+      }
+    },
+    [onError, replace]
+  );
+
+  // While a sign-in started here is pending, check every few seconds (free, no model
+  // turn) so the row fills in by itself once Luka finishes in Terminal.
+  const agySnap = accounts?.find((a) => a.agent === "antigravity");
+  const pendingSlot = signIn ? agySnap?.agyAccounts?.find((a) => a.slot === signIn.slot) : undefined;
+  const signInDone = Boolean(pendingSlot?.signedIn);
+  useEffect(() => {
+    if (!signIn) return;
+    if (signInDone) {
+      setSignIn(null);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      if (Date.now() - startedAt > 15 * 60_000) {
+        window.clearInterval(timer);
+        return;
+      }
+      if (document.visibilityState === "visible") refreshAccount("antigravity").then(replace, () => undefined);
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [replace, signIn, signInDone]);
+
+  return { accounts, refreshing, refresh, select, apply: replace, accountBusy, pickAgyAccount, addAgyAccount, signIn };
 }
 
 // ---- formatting ----------------------------------------------------------
@@ -324,6 +409,7 @@ export function AccountUsageList({
         >
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-medium text-[var(--text-primary)]">{snap.displayName}</span>
+            {activeAgyAccount(snap) && <AgyAccountBadge label={activeAgyAccount(snap)!.label} active />}
             <span className="truncate text-[11.5px] text-[var(--text-muted)]">{sourceText(snap)}</span>
             <RefreshButton
               snap={snap}
@@ -366,6 +452,338 @@ export function AccountUsageList({
         </section>
       ))}
     </div>
+  );
+}
+
+/** Which Google account agy runs on (ADR 0013): A1, A2 or A3. */
+export function AgyAccountBadge({
+  label,
+  active = false,
+  title,
+  className = ""
+}: {
+  label: string;
+  active?: boolean;
+  title?: string;
+  className?: string;
+}) {
+  return (
+    <span
+      title={title ?? `Antigravity runs on Google account ${label}`}
+      className={`inline-flex h-[16px] shrink-0 items-center rounded-[5px] px-1 text-[10px] font-semibold leading-none tabular-nums ${
+        active
+          ? "bg-[var(--text-primary)] text-[var(--bg-surface)]"
+          : "border border-[var(--border-hairline)] text-[var(--text-secondary)]"
+      } ${className}`}
+    >
+      {label}
+    </span>
+  );
+}
+
+/** One pool's 5-hour bar, small enough to put three accounts side by side. */
+function PoolBar({ name, w }: { name: string; w: QuotaWindow | undefined }) {
+  const s = w ? meterState(w) : null;
+  const used = s && !s.rolledOver ? s.pct : 0;
+  return (
+    <span className="min-w-0 flex-1" title={s ? `${name} 5-hour: ${used}% used, ${s.resetText}` : `${name}: no reading`}>
+      <span className="flex items-baseline justify-between gap-1.5 text-[11px]">
+        <span className="truncate text-[var(--text-muted)]">{shortGroupName(name)}</span>
+        <span className="shrink-0 tabular-nums" style={{ color: used >= 75 ? fillColor(used) : "var(--text-secondary)" }}>
+          {s ? (s.rolledOver ? "—" : `${used}%`) : "?"}
+        </span>
+      </span>
+      <span className="mt-0.5 block h-[4px] overflow-hidden rounded-full bg-[var(--bg-active)]">
+        <span
+          className="block h-full rounded-full transition-[width] duration-500 ease-out"
+          style={{ width: `${Math.max(used, used > 0 ? 4 : 0)}%`, background: fillColor(used) }}
+        />
+      </span>
+    </span>
+  );
+}
+
+function AgyAccountRow({ account, state }: { account: AgyAccountInfo; state: AccountsState }) {
+  const busy = state.accountBusy !== null;
+  return (
+    <div className={`flex items-center gap-2.5 rounded-[10px] px-2 py-1.5 ${account.active ? "bg-[var(--bg-card)]" : ""}`}>
+      <AgyAccountBadge label={account.label} active={account.active} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[12.5px] text-[var(--text-primary)]">
+          {account.email ?? (account.signedIn ? "Signed in" : "Waiting for sign-in")}
+        </div>
+        {account.signedIn ? (
+          <div className="mt-1 flex gap-3">
+            {account.quota.groups.map((g) => (
+              <PoolBar key={g.name} name={g.name} w={g.windows.find((w) => w.window === "5h")} />
+            ))}
+          </div>
+        ) : (
+          <div className="text-[11.5px] leading-snug text-[var(--text-muted)]">
+            Finish the sign-in in its Terminal window.{" "}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void state.addAgyAccount(account.slot)}
+              className="underline decoration-dotted underline-offset-2 hover:text-[var(--text-primary)]"
+            >
+              Open it again
+            </button>
+          </div>
+        )}
+      </div>
+      {account.active ? (
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-[var(--text-secondary)]">
+          <Check className="h-3.5 w-3.5" /> In use
+        </span>
+      ) : (
+        <button
+          type="button"
+          disabled={!account.signedIn || busy}
+          onClick={() => void state.pickAgyAccount(account.slot)}
+          className="btn btn-sm btn-ghost !h-6 shrink-0 !px-2.5 !text-[11.5px]"
+          aria-label={`Use Google account ${account.label}${account.email ? ` (${account.email})` : ""} for Antigravity`}
+        >
+          {state.accountBusy === account.slot ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+          Use
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Luka's Google AI Pro accounts side by side (ADR 0013): bars, active marker, switch, add. */
+function GoogleAccountsSection({ state }: { state: AccountsState }) {
+  const agy = state.accounts?.find((a) => a.agent === "antigravity");
+  if (!agy) return null;
+  const rows = agy.agyAccounts ?? [];
+  const signedIn = rows.filter((r) => r.signedIn).length;
+  const pending = state.signIn;
+  return (
+    <section className="mx-1 mt-1 border-t border-[var(--border-hairline)] px-1 pb-1 pt-2">
+      <div className="menu-label !px-1 !pt-0">Google accounts</div>
+      {rows.length === 0 ? (
+        <p className="px-1 pb-1 text-[11.5px] leading-snug text-[var(--text-muted)]">
+          Add your Google AI Pro accounts to run Antigravity on any of them. Each one signs in once, in its own hub folder.
+        </p>
+      ) : (
+        agy.activeAccount == null &&
+        signedIn > 0 && (
+          <p className="px-1 pb-1 text-[11.5px] leading-snug text-[var(--text-muted)]">
+            Antigravity still runs on this Mac&apos;s own login. Pick an account to switch.
+          </p>
+        )
+      )}
+      <div className="space-y-0.5">
+        {rows.map((r) => (
+          <AgyAccountRow key={r.slot} account={r} state={state} />
+        ))}
+      </div>
+      {pending && !pending.opened && (
+        <div className="mx-1 mt-1.5 rounded-[8px] bg-[var(--bg-card)] px-2 py-1.5 text-[11.5px] leading-snug text-[var(--text-muted)]">
+          Terminal did not open. Run this to sign in {pending.label}:
+          <code className="mt-1 block select-all break-all text-[11px] text-[var(--text-secondary)]">{pending.command}</code>
+        </div>
+      )}
+      {signedIn < 3 && (
+        <button
+          type="button"
+          disabled={state.accountBusy !== null}
+          onClick={() => void state.addAgyAccount()}
+          className="menu-item mt-0.5 !px-2"
+        >
+          {state.accountBusy === "add" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--text-muted)]" />
+          ) : (
+            <Plus className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">Add Google account</span>
+            <span className="block text-[11.5px] leading-snug text-[var(--text-muted)]">
+              Opens agy&apos;s sign-in in Terminal ({signedIn} of 3 signed in)
+            </span>
+          </span>
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** Quick switches for the selected agent (ADR 0012 + 0013). */
+function CapacitySection({
+  options,
+  busyId,
+  onPick
+}: {
+  options: CapacityOption[];
+  busyId: string | null;
+  onPick?: (option: CapacityOption) => void;
+}) {
+  const actions = onPick ? options.filter((o) => !o.disabled) : [];
+  if (actions.length === 0) return null;
+  return (
+    <section className="mx-1 mt-1 border-t border-[var(--border-hairline)] px-2 pb-1 pt-2">
+      <div className="menu-label !px-0 !pt-0">Keep working</div>
+      <div className="space-y-0.5">
+        {actions.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            disabled={busyId !== null}
+            onClick={() => onPick?.(o)}
+            className="menu-item !items-start !px-2"
+          >
+            <span className="mt-0.5 text-[var(--text-muted)]">
+              {busyId === o.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CapacityOptionIcon kind={o.kind} className="h-3.5 w-3.5" />}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2">
+                <span className="font-medium">{o.label}</span>
+                {o.recommended && (
+                  <span className="rounded-full bg-[var(--bg-active)] px-1.5 text-[10.5px] text-[var(--text-secondary)]">
+                    Recommended
+                  </span>
+                )}
+              </span>
+              <span className="block text-[11.5px] leading-snug text-[var(--text-muted)]">{o.detail}</span>
+            </span>
+            {o.remaining !== null && (
+              <span className="mt-0.5 shrink-0 text-[11.5px] tabular-nums text-[var(--text-muted)]">{pct(o.remaining)}%</span>
+            )}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Compact usage pill in the top header bar: shows mini 5h/W bars and opens the full accounts popover. */
+export function UsageHeaderPill({
+  state,
+  selectedAgent,
+  capacityOptions = [],
+  capacityBusyId = null,
+  onPickCapacity
+}: {
+  state: AccountsState;
+  selectedAgent: string;
+  /** Ranked recovery options for the selected agent (see utils/capacity.ts). */
+  capacityOptions?: CapacityOption[];
+  capacityBusyId?: string | null;
+  onPickCapacity?: (option: CapacityOption) => void;
+}) {
+  const snap = state.accounts?.find((a) => a.agent === selectedAgent);
+  const account = selectedAgent === "antigravity" ? activeAgyAccount(snap) : null;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = window.setInterval(() => tick((n) => n + 1), 60_000);
+    return () => window.clearInterval(t);
+  }, []);
+  if (!snap || !state.accounts) return null;
+
+  const { group, five, week } = windowsOf(snap);
+  const fiveState = five ? meterState(five) : null;
+  const weekState = week ? meterState(week) : null;
+  const groupLabel = snap.quota.groups.length > 1 && group ? shortGroupName(group.name) : null;
+
+  const tooltip = [
+    `${snap.displayName}${account ? ` on ${account.label}${account.email ? ` (${account.email})` : ""}` : ""}${groupLabel ? ` (${groupLabel})` : ""}`,
+    fiveState ? `5-hour: ${fiveState.rolledOver ? "reset" : `${fiveState.pct}%`} (${fiveState.resetText})` : null,
+    weekState ? `Weekly: ${weekState.rolledOver ? "reset" : `${weekState.pct}%`} (${weekState.resetText})` : null
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          title={tooltip}
+          aria-label={`${snap.displayName} usage${account ? ` on Google account ${account.label}` : ""}. Show all accounts`}
+          className="inline-flex h-8 shrink-0 items-center gap-2 rounded-[10px] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--bg-hover)]"
+        >
+          {account && <AgyAccountBadge label={account.label} active title={account.email ?? undefined} />}
+          {fiveState || weekState ? (
+            <>
+              {fiveState && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="hidden text-[11px] text-[var(--text-subtle)] sm:inline">5h</span>
+                  <span className="h-[4px] w-5 overflow-hidden rounded-full bg-[var(--bg-active)] sm:w-7">
+                    <span
+                      className="block h-full rounded-full transition-[width] duration-500 ease-out"
+                      style={{
+                        width: `${Math.max(fiveState.pct, fiveState.pct > 0 ? 6 : 0)}%`,
+                        background: fillColor(fiveState.pct)
+                      }}
+                    />
+                  </span>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      color: fiveState.pct >= 75 ? fillColor(fiveState.pct) : "var(--text-primary)"
+                    }}
+                  >
+                    {fiveState.rolledOver ? "—" : `${fiveState.pct}%`}
+                  </span>
+                </span>
+              )}
+              {weekState && (
+                <span className="hidden items-center gap-1.5 sm:inline-flex">
+                  <span className="text-[var(--text-subtle)]">·</span>
+                  <span className="text-[11px] text-[var(--text-subtle)]">W</span>
+                  <span className="h-[4px] w-7 overflow-hidden rounded-full bg-[var(--bg-active)]">
+                    <span
+                      className="block h-full rounded-full transition-[width] duration-500 ease-out"
+                      style={{
+                        width: `${Math.max(weekState.pct, weekState.pct > 0 ? 6 : 0)}%`,
+                        background: fillColor(weekState.pct)
+                      }}
+                    />
+                  </span>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      color: weekState.pct >= 75 ? fillColor(weekState.pct) : "var(--text-secondary)"
+                    }}
+                  >
+                    {weekState.rolledOver ? "—" : `${weekState.pct}%`}
+                  </span>
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+              <span className="dot bg-[var(--text-subtle)]" />
+              Usage
+            </span>
+          )}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="bottom"
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          className="menu anim-pop w-[min(26rem,calc(100vw-24px))] p-1.5"
+        >
+          <div className="menu-label">Usage across accounts</div>
+          <AccountUsageList
+            accounts={state.accounts}
+            refreshing={state.refreshing}
+            onRefresh={(a) => void state.refresh(a)}
+            highlight={snap.agent}
+          />
+          <GoogleAccountsSection state={state} />
+          <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
+          <p className="px-3 pb-1.5 pt-1 text-[11px] leading-snug text-[var(--text-subtle)]">
+            Numbers come from each provider: Antigravity from <code>agy usage</code>, Claude from the rate-limit report
+            Claude Code sends with every run.
+          </p>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

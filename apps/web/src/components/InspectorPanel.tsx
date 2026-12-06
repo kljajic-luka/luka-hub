@@ -1,11 +1,15 @@
-import { ChevronRight, Moon, RefreshCw, Sun, UploadCloud, X } from "lucide-react";
+import { ChevronRight, Moon, Plus, RefreshCw, Sparkles, Sun, UploadCloud, X, Zap } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type {
   AuthIdentity,
   BrainSyncResult,
   BrainSyncStatus,
   ContextPayload,
+  DecisionRecord,
   GitStatusResult,
+  LessonRecord,
+  RunOutputKind,
+  RunOutputRecord,
   TelemetryPayload
 } from "../types.ts";
 import {
@@ -15,13 +19,18 @@ import {
   getToolDotClass
 } from "../utils/format.ts";
 import { Markdown } from "./Markdown.tsx";
+import { OutputCard } from "./OutputCard.tsx";
 
-export type InspectorTab = "brain" | "diff" | "usage";
+export type InspectorTab = "brain" | "outputs" | "diff" | "usage";
 
 interface InspectorPanelProps {
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   contextData: ContextPayload | null;
+  decisions: DecisionRecord[];
+  lessons: LessonRecord[];
+  outputs: RunOutputRecord[];
+  pendingReviewCount: number;
   telemetry: TelemetryPayload | null;
   gitStatus: GitStatusResult | null;
   brainSyncStatus: BrainSyncStatus | null;
@@ -29,10 +38,14 @@ interface InspectorPanelProps {
   lastBrainSyncResult: BrainSyncResult | null;
   identity: AuthIdentity | null;
   theme: "dark" | "light";
+  alwaysEdit?: boolean;
   savedToken: string;
   onSyncBrain: (action: "pull" | "push" | "sync", confirmPush?: boolean) => Promise<void>;
   onOpenDiffDrawer: () => void;
   onOpenCapture: (kind: "idea" | "adr" | "state") => void;
+  onOpenDecisionHistory: (topic: string | null) => void;
+  onOpenDistillReview: () => void;
+  onOpenOutput: (output: RunOutputRecord) => void;
   onToggleTheme: () => void;
   onSaveToken: (token: string) => void;
   onRefreshTools: () => Promise<void>;
@@ -71,6 +84,10 @@ export function InspectorPanel({
   tab,
   onTabChange,
   contextData,
+  decisions,
+  lessons,
+  outputs,
+  pendingReviewCount,
   telemetry,
   gitStatus,
   brainSyncStatus,
@@ -78,10 +95,14 @@ export function InspectorPanel({
   lastBrainSyncResult,
   identity,
   theme,
+  alwaysEdit = false,
   savedToken,
   onSyncBrain,
   onOpenDiffDrawer,
   onOpenCapture,
+  onOpenDecisionHistory,
+  onOpenDistillReview,
+  onOpenOutput,
   onToggleTheme,
   onSaveToken,
   onRefreshTools,
@@ -89,6 +110,7 @@ export function InspectorPanel({
 }: InspectorPanelProps) {
   const [tokenDraft, setTokenDraft] = useState(savedToken);
   const [confirmPush, setConfirmPush] = useState(false);
+  const [outputFilter, setOutputFilter] = useState<RunOutputKind | "all">("all");
 
   const canPushBrain =
     Boolean(brainSyncStatus?.remoteConfigured) &&
@@ -97,6 +119,8 @@ export function InspectorPanel({
       Boolean(lastBrainSyncResult?.pushSkippedReason?.includes("confirmPush")));
 
   const changedCount = gitStatus?.changedCount ?? 0;
+  const filteredOutputs =
+    outputFilter === "all" ? outputs : outputs.filter((o) => o.kind === outputFilter);
 
   return (
     <div className="flex h-full flex-col bg-[var(--bg-sidebar)]">
@@ -106,6 +130,7 @@ export function InspectorPanel({
           {(
             [
               { id: "brain", label: "Brain" },
+              { id: "outputs", label: outputs.length > 0 ? `Outputs ${outputs.length}` : "Outputs" },
               { id: "diff", label: changedCount > 0 ? `Changes ${changedCount}` : "Changes" },
               { id: "usage", label: "Status" }
             ] as const
@@ -133,6 +158,20 @@ export function InspectorPanel({
       <div className="safe-pb flex-1 space-y-6 overflow-y-auto thin-scroll px-4 pt-3">
         {tab === "brain" && (
           <>
+            {pendingReviewCount > 0 && (
+              <button
+                type="button"
+                onClick={onOpenDistillReview}
+                className="flex w-full items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3.5 py-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] transition-opacity hover:opacity-90"
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+                  {pendingReviewCount} proposal{pendingReviewCount === 1 ? "" : "s"} to review
+                </span>
+                <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+              </button>
+            )}
+
             <Section
               title="STATE.md"
               aside={formatRelativeTime(contextData?.summary.lastUpdated)}
@@ -172,16 +211,62 @@ export function InspectorPanel({
               )}
             </Section>
 
-            <Section title="Decisions" aside={contextData?.adrs.length ?? 0}>
-              {(contextData?.adrs.length ?? 0) === 0 ? (
-                <p className="text-[13px] text-[var(--text-muted)]">No ADRs recorded yet.</p>
+            <Section
+              title="Decisions"
+              aside={
+                <div className="flex items-center gap-1.5">
+                  <span>{decisions.length}</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDecisionHistory(null)}
+                    className="btn btn-ghost btn-sm !h-6 !px-1.5 text-[11.5px]"
+                  >
+                    <Plus className="h-3 w-3" />
+                    New
+                  </button>
+                </div>
+              }
+            >
+              {decisions.length === 0 ? (
+                <p className="text-[13px] text-[var(--text-muted)]">No decisions recorded yet.</p>
               ) : (
                 <Group>
-                  {(contextData?.adrs ?? []).slice(0, 8).map((adr) => (
-                    <Row key={adr.path}>
-                      <span className="min-w-0 truncate text-[var(--text-primary)]">{adr.title}</span>
+                  {decisions.slice(0, 14).map((d) => (
+                    <Row key={d.id} onClick={() => onOpenDecisionHistory(d.topicSlug)}>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-[var(--text-primary)]">
+                          {d.topic}
+                        </span>
+                        <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                          {d.decision}
+                        </span>
+                      </span>
                       <span className="shrink-0 font-mono text-[11px] text-[var(--text-subtle)]">
-                        {String(adr.number).padStart(4, "0")}
+                        {(d.historyCount ?? 1) > 1 ? `${d.historyCount} rev` : d.date.slice(5)}
+                      </span>
+                    </Row>
+                  ))}
+                </Group>
+              )}
+            </Section>
+
+            <Section title="Lessons" aside={lessons.length}>
+              {lessons.length === 0 ? (
+                <p className="text-[13px] text-[var(--text-muted)]">No lessons captured yet.</p>
+              ) : (
+                <Group>
+                  {lessons.slice(0, 8).map((l) => (
+                    <Row key={l.id}>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-[var(--text-primary)]">
+                          {l.title}
+                        </span>
+                        <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                          {l.lesson}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[11px] text-[var(--text-subtle)]">
+                        {l.date.slice(5)}
                       </span>
                     </Row>
                   ))}
@@ -235,6 +320,46 @@ export function InspectorPanel({
                 </div>
               )}
             </Section>
+          </>
+        )}
+
+        {tab === "outputs" && (
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "image", label: "Images" },
+                  { id: "mockup", label: "Mockups" },
+                  { id: "report", label: "Reports" }
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setOutputFilter(chip.id)}
+                  className={`rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                    outputFilter === chip.id
+                      ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                      : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            {filteredOutputs.length === 0 ? (
+              <p className="rounded-xl bg-[var(--bg-card)] p-4 text-[13px] leading-relaxed text-[var(--text-muted)]">
+                No outputs recorded yet. Screenshots, HTML mockups, and reports saved by agents during runs appear here.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredOutputs.map((out) => (
+                  <OutputCard key={out.id} output={out} onOpen={onOpenOutput} />
+                ))}
+              </div>
+            )}
           </>
         )}
 
@@ -386,6 +511,17 @@ export function InspectorPanel({
                     <ChevronRight className="h-3.5 w-3.5" />
                   </span>
                 </Row>
+                {alwaysEdit && (
+                  <Row>
+                    <span className="text-[var(--text-primary)]">Edit permissions</span>
+                    <span className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent-fg)]">
+                      <Zap className="h-3.5 w-3.5" />
+                      {contextData?.workspace.kind === "brain"
+                        ? "Full access · in place"
+                        : "Full access · worktree"}
+                    </span>
+                  </Row>
+                )}
               </Group>
 
               <details className="group mt-3">

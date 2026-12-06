@@ -1,18 +1,30 @@
 import type {
   AccountAgentId,
   AccountSnapshot,
+  AddAgyAccountResult,
+  SwitchCapacityResult,
   EffortLevel,
   AuthIdentity,
   BrainSyncResult,
   BrainSyncStatus,
+  BtwRequest,
+  BtwResponse,
   ContextBudgetMeta,
   ContextPayload,
+  DecisionRecord,
+  DecisionStatus,
   DiscoveredRepo,
   GitDiffResult,
   GitStatusResult,
   GrokPersonaInfo,
   GrokRequestRecord,
+  LessonRecord,
+  MascotManifestResponse,
   PersonalToolsSnapshot,
+  ReviewItemRecord,
+  ReviewItemStatus,
+  RunOutputKind,
+  RunOutputRecord,
   RunSnapshot,
   StreamEvent,
   TelemetryPayload,
@@ -180,6 +192,32 @@ export async function deleteThread(id: string): Promise<void> {
   });
 }
 
+export async function resetThreadSession(id: string, agent?: string): Promise<ThreadRecord> {
+  const data = await apiJson<{ thread: ThreadRecord }>(
+    `/api/threads/${encodeURIComponent(id)}/reset-session`,
+    {
+      method: "POST",
+      body: JSON.stringify(agent ? { agent } : {})
+    }
+  );
+  return data.thread;
+}
+
+export async function compactThreadSession(
+  id: string,
+  agent?: string
+): Promise<{
+  thread: ThreadRecord;
+  summary: string;
+  message: ThreadMessage;
+  method: "model" | "fallback";
+}> {
+  return apiJson(`/api/threads/${encodeURIComponent(id)}/compact`, {
+    method: "POST",
+    body: JSON.stringify(agent ? { agent } : {})
+  });
+}
+
 export async function fetchContext(workspaceId: string): Promise<ContextPayload> {
   return apiJson<ContextPayload>(`/api/context?workspaceId=${encodeURIComponent(workspaceId)}`);
 }
@@ -260,6 +298,157 @@ export async function addAdrDirect(payload: {
     method: "POST",
     body: JSON.stringify(payload)
   });
+}
+
+// ---- Decisions (with supersede history), Lessons, Distill & Review Queue, Outputs ----
+
+export async function fetchDecisions(opts: {
+  workspaceId: string;
+  status?: DecisionStatus | "all";
+}): Promise<DecisionRecord[]> {
+  const params = new URLSearchParams({ workspaceId: opts.workspaceId });
+  if (opts.status) params.set("status", opts.status);
+  const data = await apiJson<{ decisions: DecisionRecord[] }>(`/api/decisions?${params.toString()}`);
+  return data.decisions;
+}
+
+export async function fetchDecisionHistory(opts: {
+  workspaceId: string;
+  topic: string;
+}): Promise<DecisionRecord[]> {
+  const params = new URLSearchParams({ workspaceId: opts.workspaceId, topic: opts.topic });
+  const data = await apiJson<{ records: DecisionRecord[] }>(`/api/decisions/history?${params.toString()}`);
+  return data.records;
+}
+
+export async function createDecision(payload: {
+  workspaceId: string;
+  topic: string;
+  decision: string;
+  why: string;
+  supersedes?: string | null;
+  changeSummary?: string | null;
+  source?: string | null;
+}): Promise<{
+  record: DecisionRecord;
+  superseded?: DecisionRecord;
+  summary: WorkspaceContextSummary;
+}> {
+  return apiJson("/api/decisions", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchLessons(workspaceId: string): Promise<LessonRecord[]> {
+  const data = await apiJson<{ lessons: LessonRecord[] }>(
+    `/api/lessons?workspaceId=${encodeURIComponent(workspaceId)}`
+  );
+  return data.lessons;
+}
+
+export async function createLesson(payload: {
+  workspaceId: string;
+  title: string;
+  lesson: string;
+  context?: string | null;
+}): Promise<{ record: LessonRecord; summary: WorkspaceContextSummary }> {
+  return apiJson("/api/lessons", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchReviewItems(opts: {
+  workspaceId?: string;
+  threadId?: string;
+  status?: ReviewItemStatus | "all";
+}): Promise<ReviewItemRecord[]> {
+  const params = new URLSearchParams();
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  if (opts.status) params.set("status", opts.status);
+  const data = await apiJson<{ items: ReviewItemRecord[] }>(`/api/review-items?${params.toString()}`);
+  return data.items;
+}
+
+export async function distillThread(opts: {
+  threadId: string;
+  agent?: string;
+}): Promise<{
+  workspaceId: string;
+  threadId: string;
+  distilledBy: string;
+  items: ReviewItemRecord[];
+}> {
+  return apiJson(`/api/threads/${encodeURIComponent(opts.threadId)}/distill`, {
+    method: "POST",
+    body: JSON.stringify({ agent: opts.agent })
+  });
+}
+
+export async function approveReviewItem(opts: {
+  id: string;
+  title?: string;
+  payload?: Record<string, unknown>;
+}): Promise<{ item: ReviewItemRecord; written: unknown; summary: WorkspaceContextSummary }> {
+  return apiJson(`/api/review-items/${encodeURIComponent(opts.id)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ title: opts.title, payload: opts.payload })
+  });
+}
+
+export async function dropReviewItem(id: string): Promise<{ item: ReviewItemRecord }> {
+  return apiJson(`/api/review-items/${encodeURIComponent(id)}/drop`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export async function fetchOutputs(opts: {
+  workspaceId?: string;
+  threadId?: string;
+  kind?: RunOutputKind;
+}): Promise<RunOutputRecord[]> {
+  const params = new URLSearchParams();
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  if (opts.kind) params.set("kind", opts.kind);
+  const data = await apiJson<{ outputs: RunOutputRecord[] }>(`/api/outputs?${params.toString()}`);
+  return data.outputs;
+}
+
+export function getOutputContentUrl(id: string): string {
+  return `/api/outputs/${encodeURIComponent(id)}/content`;
+}
+
+export async function fetchOutputText(id: string): Promise<string> {
+  const token = getSavedToken();
+  const res = await fetch(getOutputContentUrl(id), {
+    headers: token ? { authorization: `Bearer ${token}` } : undefined
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await readErrorText(res));
+  }
+  return res.text();
+}
+
+export async function deleteOutput(id: string): Promise<void> {
+  await apiJson(`/api/outputs/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function submitMessageQuestionAnswers(
+  messageId: string,
+  answers: Record<string, string | string[]>
+): Promise<ThreadMessage> {
+  const data = await apiJson<{ message: ThreadMessage }>(
+    `/api/messages/${encodeURIComponent(messageId)}/answers`,
+    {
+      method: "POST",
+      body: JSON.stringify({ answers })
+    }
+  );
+  return data.message;
 }
 
 export async function fetchTelemetry(
@@ -394,6 +583,8 @@ export async function fetchGitDiff(opts: {
 export async function ensureWorktree(payload: {
   workspaceId?: string;
   threadId: string;
+  prompt?: string;
+  branch?: string;
 }): Promise<{
   thread: ThreadRecord | null;
   worktreePath: string;
@@ -402,6 +593,23 @@ export async function ensureWorktree(payload: {
   created: boolean;
 }> {
   return apiJson("/api/git/worktree", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function renameWorktreeBranch(payload: {
+  workspaceId?: string;
+  threadId: string;
+  branch: string;
+}): Promise<{
+  ok: boolean;
+  oldBranch: string;
+  branch: string;
+  renamed: boolean;
+  thread: ThreadRecord | null;
+}> {
+  return apiJson("/api/git/branch/rename", {
     method: "POST",
     body: JSON.stringify(payload)
   });
@@ -728,4 +936,52 @@ export async function saveAccountSelection(
     method: "PUT",
     body: JSON.stringify(selection)
   });
+}
+
+/** ADR 0013: run agy turns on this Google account (only on Luka's click). */
+export async function setActiveAgyAccount(slot: number): Promise<AccountSnapshot> {
+  return apiJson<AccountSnapshot>("/api/accounts/antigravity/active-account", {
+    method: "PUT",
+    body: JSON.stringify({ slot })
+  });
+}
+
+/** ADR 0013: prepare the next account folder and open agy's sign-in in Terminal. */
+export async function addAgyAccount(slot?: number): Promise<AddAgyAccountResult> {
+  return apiJson<AddAgyAccountResult>("/api/accounts/antigravity/add-account", {
+    method: "POST",
+    body: JSON.stringify(slot ? { slot } : {})
+  });
+}
+
+/**
+ * Smart Capacity Switcher (ADR 0012 + 0013): agy pool hop or Google account switch in
+ * place, or a compacted cross-agent handoff.
+ */
+export async function switchThreadCapacity(
+  threadId: string,
+  opts: { targetAgent: AccountAgentId; model?: string; effort?: EffortLevel | null; account?: number }
+): Promise<SwitchCapacityResult> {
+  return apiJson<SwitchCapacityResult>(`/api/threads/${encodeURIComponent(threadId)}/switch-capacity`, {
+    method: "POST",
+    body: JSON.stringify(opts)
+  });
+}
+
+// ---- Mascot & Side-Channel /btw ----
+
+export async function askBtw(req: BtwRequest): Promise<BtwResponse> {
+  return apiJson<BtwResponse>("/api/btw", {
+    method: "POST",
+    body: JSON.stringify(req)
+  });
+}
+
+export async function fetchActiveRuns(): Promise<RunSnapshot[]> {
+  const data = await apiJson<{ runs?: RunSnapshot[] }>("/api/runs/active");
+  return data.runs ?? [];
+}
+
+export async function fetchMascotManifest(): Promise<MascotManifestResponse> {
+  return apiJson<MascotManifestResponse>("/api/mascot/manifest");
 }
