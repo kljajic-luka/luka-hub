@@ -185,8 +185,29 @@ describe("HTTP/SSE Hono server", () => {
     expect(auth.status).toBe(200);
   });
 
-  it("enforces Tailscale-User-Login on loopback and honors trustTailscaleHeader=false", async () => {
+  it("trusts Tailscale-User-Login only via tailscale serve and honors trustTailscaleHeader=false", async () => {
     const { baseUrl } = await startTestServer({ tailscaleAllowedUser: "kljajic-luka@github" });
+    const port = Number(new URL(baseUrl).port);
+    const get = (targetPort: number, headers: Record<string, string>) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = http.request(
+          { host: "127.0.0.1", port: targetPort, path: "/api/me", method: "GET", headers },
+          (res) => {
+            let body = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk: string) => (body += chunk));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+          }
+        );
+        req.on("error", reject);
+        req.end();
+      });
+    // What `tailscale serve` sends to the hub on 127.0.0.1
+    const serve = {
+      host: "mac-mini.tail1234.ts.net",
+      "x-forwarded-for": "100.101.102.103",
+      "tailscale-user-login": "kljajic-luka@github"
+    };
 
     // Health stays public
     const health = await fetch(`${baseUrl}/api/health`);
@@ -197,17 +218,18 @@ describe("HTTP/SSE Hono server", () => {
     expect(missing.status).toBe(401);
 
     // Wrong user -> 401
-    const wrong = await fetch(`${baseUrl}/api/me`, {
-      headers: { "tailscale-user-login": "work-user@company" }
-    });
-    expect(wrong.status).toBe(401);
+    expect((await get(port, { ...serve, "tailscale-user-login": "work-user@company" })).status).toBe(401);
 
-    // Matching user on loopback -> 200
-    const ok = await fetch(`${baseUrl}/api/me`, {
-      headers: { "tailscale-user-login": "kljajic-luka@github" }
-    });
+    // Plain loopback request with a forged header (no serve markers) -> 401
+    expect(
+      (await get(port, { host: `127.0.0.1:${port}`, "tailscale-user-login": "kljajic-luka@github" }))
+        .status
+    ).toBe(401);
+
+    // Matching user through tailscale serve -> 200
+    const ok = await get(port, serve);
     expect(ok.status).toBe(200);
-    const me = (await ok.json()) as { identity: { authMethod: string; user: string } };
+    const me = JSON.parse(ok.body) as { identity: { authMethod: string; user: string } };
     expect(me.identity.authMethod).toBe("tailscale");
     expect(me.identity.user).toBe("kljajic-luka@github");
 
@@ -216,10 +238,7 @@ describe("HTTP/SSE Hono server", () => {
       tailscaleAllowedUser: "kljajic-luka@github",
       trustTailscaleHeader: false
     });
-    const rejected = await fetch(`${untrusted.baseUrl}/api/me`, {
-      headers: { "tailscale-user-login": "kljajic-luka@github" }
-    });
-    expect(rejected.status).toBe(401);
+    expect((await get(Number(new URL(untrusted.baseUrl).port), serve)).status).toBe(401);
   });
 
   it("manages workspaces, persists thread messages on chat/stream, and tracks usage", async () => {
