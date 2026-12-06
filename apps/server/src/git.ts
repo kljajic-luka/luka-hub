@@ -3,6 +3,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { scrubPersonalEnv, type FileChangeSummary } from "@luka-ai-hub/core";
+import {
+  deriveBranchName,
+  isPlaceholderBranch,
+  validateBranchName
+} from "./branchName.js";
+
+export { deriveBranchName, isPlaceholderBranch, validateBranchName };
 
 const execFileAsync = promisify(execFile);
 
@@ -39,6 +46,8 @@ export interface GitStatusResult {
   isWorktree: boolean;
   files: FileChangeSummary[];
   changedCount: number;
+  totalAdditions: number;
+  totalDeletions: number;
 }
 
 export interface BrainSyncStatus {
@@ -139,21 +148,63 @@ export async function assertPersonalGitIdentity(
   return { name, email };
 }
 
-function slugifyBranchPart(input: string): string {
-  const slug = input
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
-  return slug || "thread";
-}
-
 function sanitizeThreadId(threadId: string): string {
   const clean = threadId.replace(/[^a-zA-Z0-9_-]/g, "");
   if (!clean) {
     throw new GitError(400, "Invalid threadId for worktree");
   }
   return clean;
+}
+
+/**
+ * Resolves a collision-free local branch name (`baseBranch`, or `baseBranch-2`, `-3`, ...).
+ */
+export async function resolveUniqueBranchName(repoPath: string, baseBranch: string): Promise<string> {
+  const realRepo = await fs.realpath(repoPath);
+  for (let suffix = 1; suffix <= 99; suffix += 1) {
+    const candidate = suffix === 1 ? baseBranch : `${baseBranch}-${suffix}`;
+    const check = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${candidate}`], {
+      cwd: realRepo,
+      allowFailure: true
+    });
+    if (check.exitCode !== 0) {
+      return candidate;
+    }
+  }
+  throw new GitError(409, `Too many colliding branches starting with "${baseBranch}".`);
+}
+
+/**
+ * Renames a thread's worktree branch (`git branch -m`) after validating Git/GitHub ref rules.
+ */
+export async function renameWorktreeBranch(opts: {
+  repoPath: string;
+  worktreePath: string;
+  currentBranch: string;
+  newBranch: string;
+}): Promise<{ oldBranch: string; branch: string; renamed: boolean }> {
+  const validation = validateBranchName(opts.newBranch);
+  if (!validation.ok) {
+    throw new GitError(400, validation.error);
+  }
+  const targetBranch = validation.branch;
+  const oldBranch = opts.currentBranch.trim();
+  if (targetBranch === oldBranch) {
+    return { oldBranch, branch: targetBranch, renamed: false };
+  }
+
+  const realRepo = await fs.realpath(opts.repoPath);
+  const exists = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${targetBranch}`], {
+    cwd: realRepo,
+    allowFailure: true
+  });
+  if (exists.exitCode === 0) {
+    throw new GitError(409, `Branch "${targetBranch}" already exists.`);
+  }
+
+  const realWorktree = await fs.realpath(opts.worktreePath);
+  await runGit(["branch", "-m", oldBranch, targetBranch], { cwd: realWorktree });
+  return { oldBranch, branch: targetBranch, renamed: true };
 }
 
 function validateRepoRelativePath(repoRoot: string, relPath: string): string {
@@ -196,12 +247,14 @@ async function ensureGitExcludeHasHub(repoPath: string): Promise<void> {
 
 /**
  * Ensures an Edit-mode thread has its own isolated git worktree under
- * `.hub/worktrees/<thread-id>` on a dedicated `hub/<slug>-<short-id>` branch.
+ * `.hub/worktrees/<thread-id>` on a Conventional GitHub branch (`<type>/<slug>`).
  */
 export async function ensureThreadWorktree(opts: {
   repoPath: string;
   threadId: string;
   threadTitle: string;
+  prompt?: string | null;
+  requestedBranch?: string | null;
   existingWorktreePath?: string | null;
   existingWorktreeBranch?: string | null;
 }): Promise<{ worktreePath: string; worktreeBranch: string; baseBranch: string; created: boolean }> {
@@ -216,9 +269,21 @@ export async function ensureThreadWorktree(opts: {
   await ensureGitExcludeHasHub(realRepoPath);
 
   const safeId = sanitizeThreadId(opts.threadId);
-  const shortId = safeId.slice(0, 8);
-  const defaultBranchName = `hub/${slugifyBranchPart(opts.threadTitle)}-${shortId}`;
   const targetWorktreePath = path.join(realRepoPath, ".hub", "worktrees", safeId);
+
+  let derivedBranch: string;
+  if (opts.requestedBranch?.trim()) {
+    const validated = validateBranchName(opts.requestedBranch);
+    if (!validated.ok) {
+      throw new GitError(400, validated.error);
+    }
+    derivedBranch = validated.branch;
+  } else {
+    derivedBranch = deriveBranchName({
+      prompt: opts.prompt,
+      title: opts.threadTitle
+    });
+  }
 
   const headRes = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: realRepoPath });
   const baseBranch = headRes.stdout.trim() || "main";
@@ -233,9 +298,24 @@ export async function ensureThreadWorktree(opts: {
         allowFailure: true
       });
       if (check.exitCode === 0) {
-        const activeBranch = check.stdout.trim() || opts.existingWorktreeBranch || defaultBranchName;
+        const realExisting = await fs.realpath(existingPath);
+        let activeBranch = check.stdout.trim() || opts.existingWorktreeBranch || derivedBranch;
+        if (
+          !opts.requestedBranch &&
+          isPlaceholderBranch(activeBranch) &&
+          !isPlaceholderBranch(derivedBranch)
+        ) {
+          const uniqueTarget = await resolveUniqueBranchName(realRepoPath, derivedBranch);
+          const renamed = await renameWorktreeBranch({
+            repoPath: realRepoPath,
+            worktreePath: realExisting,
+            currentBranch: activeBranch,
+            newBranch: uniqueTarget
+          });
+          activeBranch = renamed.branch;
+        }
         return {
-          worktreePath: await fs.realpath(existingPath),
+          worktreePath: realExisting,
           worktreeBranch: activeBranch,
           baseBranch,
           created: false
@@ -247,7 +327,16 @@ export async function ensureThreadWorktree(opts: {
   }
 
   await fs.mkdir(path.dirname(targetWorktreePath), { recursive: true });
-  const branchName = opts.existingWorktreeBranch || defaultBranchName;
+  const keepExisting =
+    opts.existingWorktreeBranch &&
+    (Boolean(opts.requestedBranch) ||
+      !isPlaceholderBranch(opts.existingWorktreeBranch) ||
+      isPlaceholderBranch(derivedBranch));
+
+  const branchName = keepExisting
+    ? opts.existingWorktreeBranch!
+    : await resolveUniqueBranchName(realRepoPath, derivedBranch);
+
   const branchExists = await runGit(["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`], {
     cwd: realRepoPath,
     allowFailure: true
@@ -296,6 +385,18 @@ function normalizePorcelainStatus(code: string): FileChangeSummary["status"] {
   return "M";
 }
 
+function countUntrackedLines(buf: Buffer): number {
+  if (buf.length === 0) return 0;
+  // Skip binary files containing NUL bytes.
+  if (buf.includes(0)) return 0;
+  let lines = 1;
+  for (let i = 0; i < buf.length; i += 1) {
+    if (buf[i] === 10) lines += 1;
+  }
+  if (buf[buf.length - 1] === 10) lines -= 1;
+  return lines;
+}
+
 export async function getGitStatus(
   targetDir: string,
   meta?: { worktreePath?: string | null; worktreeBranch?: string | null }
@@ -311,7 +412,9 @@ export async function getGitStatus(
       worktreeBranch: meta?.worktreeBranch ?? null,
       isWorktree: Boolean(meta?.worktreePath),
       files: [],
-      changedCount: 0
+      changedCount: 0,
+      totalAdditions: 0,
+      totalDeletions: 0
     };
   }
 
@@ -358,6 +461,20 @@ export async function getGitStatus(
     const unstaged = !untracked && workCode !== " ";
     const st = unstagedStats.get(relPath);
     const sc = stagedStats.get(relPath);
+    let additions = (st?.additions ?? 0) + (sc?.additions ?? 0);
+    const deletions = (st?.deletions ?? 0) + (sc?.deletions ?? 0);
+
+    if (untracked && additions === 0) {
+      try {
+        const absFile = path.resolve(realDir, relPath);
+        const stat = await fs.lstat(absFile);
+        if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= 512 * 1024) {
+          additions = countUntrackedLines(await fs.readFile(absFile));
+        }
+      } catch {
+        // Ignore unreadable untracked entries
+      }
+    }
 
     files.push({
       path: relPath,
@@ -365,10 +482,13 @@ export async function getGitStatus(
       staged,
       unstaged,
       untracked,
-      additions: (st?.additions ?? 0) + (sc?.additions ?? 0),
-      deletions: (st?.deletions ?? 0) + (sc?.deletions ?? 0)
+      additions,
+      deletions
     });
   }
+
+  const totalAdditions = files.reduce((sum, f) => sum + f.additions, 0);
+  const totalDeletions = files.reduce((sum, f) => sum + f.deletions, 0);
 
   return {
     branch,
@@ -379,7 +499,9 @@ export async function getGitStatus(
     worktreeBranch: meta?.worktreeBranch ?? null,
     isWorktree: Boolean(meta?.worktreePath),
     files,
-    changedCount: files.length
+    changedCount: files.length,
+    totalAdditions,
+    totalDeletions
   };
 }
 

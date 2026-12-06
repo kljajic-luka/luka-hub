@@ -177,3 +177,214 @@ describe("/api/accounts", () => {
     expect((await fetch(`${base}/api/accounts/grok`)).status).toBe(404);
   });
 });
+
+describe("Google accounts (ADR 0013)", () => {
+  const usageWith = (geminiLeft: number) =>
+    JSON.stringify({
+      command: {
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              description: "Models within this group: Gemini 4 Neon",
+              buckets: [{ window: "5h", remaining_fraction: geminiLeft, reset_time: "2099-01-01T00:00:00Z" }]
+            },
+            {
+              name: "Claude and GPT models",
+              description: "Models within this group: Claude Opus 5.5",
+              buckets: [{ window: "5h", remaining_fraction: 1, reset_time: "2099-01-01T00:00:00Z" }]
+            }
+          ]
+        }
+      }
+    });
+
+  /** agy as the hub sees it: one login per HOME. Unknown homes are the host login. */
+  async function setup(opts: { signedIn?: Record<string, number> } = {}) {
+    const stateDir = await tmpDir();
+    const realHome = await tmpDir();
+    await fs.writeFile(path.join(realHome, ".gitconfig"), "[user]\n  name = Luka\n");
+    await fs.mkdir(path.join(realHome, ".ssh"));
+    await fs.mkdir(path.join(realHome, "Library", "Keychains"), { recursive: true });
+    const accountsDir = path.join(stateDir, "agy-accounts");
+    const signedIn: Record<string, number> = { ...(opts.signedIn ?? {}) };
+    const homes: string[] = [];
+    const opened: string[] = [];
+    const run: CommandRunner = async (_bin, args, env) => {
+      const home = env.HOME ?? "";
+      homes.push(home);
+      const slot = home.startsWith(accountsDir) ? path.basename(home) : "host";
+      const left = slot === "host" ? 0.5 : signedIn[slot];
+      if (args[0] === "usage") {
+        if (left === undefined) {
+          return { stdout: "", stderr: "Please sign in to view account usage. Launch the CLI without arguments to sign in.", code: 1 };
+        }
+        return { stdout: usageWith(left), stderr: "", code: 0 };
+      }
+      if (args[0] === "models") return { stdout: AGY_MODELS, stderr: "", code: 0 };
+      return { stdout: AGY_MODEL_DEFAULT, stderr: "", code: 0 };
+    };
+    const make = () =>
+      new AccountsService({
+        stateDir,
+        realHome,
+        agyBin: "/opt/agy/bin/agy",
+        run,
+        openSignIn: async (script) => {
+          opened.push(script);
+        }
+      });
+    return { service: make(), make, stateDir, realHome, accountsDir, signedIn, homes, opened };
+  }
+
+  it("starts on the host login with no accounts set up", async () => {
+    const { service } = await setup();
+    const snap = await service.snapshot("antigravity");
+    expect(snap.activeAccount).toBeNull();
+    expect(snap.agyAccounts).toEqual([]);
+    expect(snap.quota.source).toBe("live");
+    expect(service.prepareAgyTurn("conv-123456")).toBeUndefined();
+    expect((await service.snapshot("claude")).agyAccounts).toBeUndefined();
+  });
+
+  it("Add account prepares a private folder with Luka's git setup (never the keychain) and opens sign-in", async () => {
+    const { service, accountsDir, realHome, opened } = await setup();
+    const added = await service.addAgyAccount();
+    expect(added).toMatchObject({ slot: 1, label: "A1", opened: true });
+    const home = path.join(accountsDir, "1");
+    expect(added.command).toBe(`HOME='${home}' '/opt/agy/bin/agy'`);
+    expect((await fs.stat(home)).mode & 0o777).toBe(0o700);
+    expect(await fs.readlink(path.join(home, ".gitconfig"))).toBe(path.join(realHome, ".gitconfig"));
+    expect(await fs.readlink(path.join(home, ".ssh"))).toBe(path.join(realHome, ".ssh"));
+    await expect(fs.lstat(path.join(home, "Library", "Keychains"))).rejects.toThrow();
+    expect(opened).toHaveLength(1);
+    const script = await fs.readFile(opened[0]!, "utf8");
+    expect(script).toContain(`export HOME='${home}'`);
+    expect(script).toContain("exec '/opt/agy/bin/agy'");
+    // Waiting for sign-in: listed, not usable yet.
+    expect(added.snapshot.agyAccounts).toEqual([
+      expect.objectContaining({ slot: 1, label: "A1", signedIn: false, active: false, email: null })
+    ]);
+    await expect(service.setActiveAgyAccount(1)).rejects.toThrow(/not signed in/);
+    // Retrying the same unfinished slot is allowed; it does not skip ahead.
+    expect((await service.addAgyAccount()).slot).toBe(1);
+  });
+
+  it("lists every account side by side, switches only on request and remembers the choice", async () => {
+    const { service, make, accountsDir, signedIn, stateDir, homes } = await setup({ signedIn: { 1: 0.1, 2: 0.9 } });
+    await service.addAgyAccount();
+    await service.addAgyAccount(2);
+    const logDir = path.join(accountsDir, "2", ".gemini", "antigravity-cli");
+    await fs.mkdir(logDir, { recursive: true });
+    await fs.writeFile(
+      path.join(logDir, "cli.log"),
+      "I1206 server_oauth.go:226] OAuth: authenticated successfully as luka.two@gmail.com\n"
+    );
+
+    let snap = await service.refresh("antigravity");
+    expect(snap.activeAccount).toBeNull();
+    expect(snap.agyAccounts?.map((a) => [a.label, a.signedIn, a.active, a.email])).toEqual([
+      ["A1", true, false, null],
+      ["A2", true, false, "luka.two@gmail.com"]
+    ]);
+    expect(snap.agyAccounts?.[0]?.quota.groups[0]?.windows[0]?.usedFraction).toBeCloseTo(0.9);
+    expect(snap.agyAccounts?.[1]?.quota.groups[0]?.windows[0]?.usedFraction).toBeCloseTo(0.1);
+    // Nothing above switched on its own.
+    expect(service.activeAgySlot()).toBeNull();
+
+    snap = await service.setActiveAgyAccount(2);
+    expect(snap.activeAccount).toBe(2);
+    expect(snap.quota.groups[0]?.windows[0]?.usedFraction).toBeCloseTo(0.1);
+    expect(snap.agyAccounts?.find((a) => a.active)?.slot).toBe(2);
+    expect(homes).toContain(path.join(accountsDir, "2"));
+    expect(JSON.parse(await fs.readFile(path.join(stateDir, "agy-accounts.json"), "utf8"))).toEqual({
+      active: 2,
+      emails: { 2: "luka.two@gmail.com" }
+    });
+    expect(make().activeAgySlot()).toBe(2);
+    // agy rewrites its log on every run; the hub keeps the email it saw.
+    await fs.writeFile(path.join(logDir, "cli.log"), "I1206 a run without a sign-in line\n");
+    expect((await make().snapshot("antigravity")).agyAccounts?.[1]?.email).toBe("luka.two@gmail.com");
+    expect(service.prepareAgyTurn()).toBe(path.join(accountsDir, "2"));
+
+    await expect(service.setActiveAgyAccount(4)).rejects.toThrow(/Unknown Google account slot/);
+    await expect(service.setActiveAgyAccount(3)).rejects.toThrow(/not set up/);
+    signedIn[3] = 1;
+    await service.addAgyAccount();
+    await expect(service.addAgyAccount()).rejects.toThrow(/All three/);
+  });
+
+  it("copies the newest local copy of a conversation into the active account before a turn", async () => {
+    const { service, accountsDir, realHome } = await setup({ signedIn: { 1: 1, 2: 1 } });
+    await service.addAgyAccount();
+    await service.addAgyAccount();
+    const id = "0b5e2c1e-1111-4000-8000-000000000000";
+    const cli = (home: string) => path.join(home, ".gemini", "antigravity-cli");
+    const write = async (home: string, text: string, when: Date) => {
+      const files = [
+        path.join(cli(home), "conversations", `${id}.db`),
+        path.join(cli(home), "brain", id, "task.md"),
+        path.join(cli(home), "annotations", `${id}.pbtxt`)
+      ];
+      for (const f of files) {
+        await fs.mkdir(path.dirname(f), { recursive: true });
+        await fs.writeFile(f, text);
+        await fs.utimes(f, when, when);
+      }
+    };
+    // Started on the host login before the accounts existed.
+    await write(realHome, "host", new Date("2026-12-06T10:00:00Z"));
+    await service.setActiveAgyAccount(1);
+    const a1 = path.join(accountsDir, "1");
+    expect(service.prepareAgyTurn(id)).toBe(a1);
+    expect(await fs.readFile(path.join(cli(a1), "conversations", `${id}.db`), "utf8")).toBe("host");
+    expect(await fs.readFile(path.join(cli(a1), "brain", id, "task.md"), "utf8")).toBe("host");
+
+    // Continued on A2 later; switching back to A1 brings A2's newer copy.
+    const a2 = path.join(accountsDir, "2");
+    await write(a2, "a2", new Date("2026-12-06T12:00:00Z"));
+    await fs.writeFile(path.join(cli(a1), "conversations", `${id}.db-wal`), "stale wal");
+    service.prepareAgyTurn(id);
+    expect(await fs.readFile(path.join(cli(a1), "conversations", `${id}.db`), "utf8")).toBe("a2");
+    await expect(fs.stat(path.join(cli(a1), "conversations", `${id}.db-wal`))).rejects.toThrow();
+    expect(await fs.readFile(path.join(cli(a1), "annotations", `${id}.pbtxt`), "utf8")).toBe("a2");
+
+    // Path tricks never leave the folder.
+    expect(() => service.prepareAgyTurn("../../etc")).not.toThrow();
+  });
+
+  it("PUT active-account and POST add-account: 200 on a valid pick, 400 otherwise", async () => {
+    const root = await tmpDir();
+    const { service } = await setup({ signedIn: { 1: 0.6 } });
+    const { server, db } = createAppServer({
+      adapters: [],
+      brainDir: path.join(root, "brain"),
+      projectsRoot: path.join(root, "projects"),
+      accounts: service
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      db.close();
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("no address");
+    const base = `http://127.0.0.1:${addr.port}`;
+    const call = (method: string, route: string, body: unknown) =>
+      fetch(`${base}/api/accounts/antigravity/${route}`, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body)
+      });
+
+    expect((await call("PUT", "active-account", { slot: 1 })).status).toBe(400);
+    const added = await call("POST", "add-account", {});
+    expect(added.status).toBe(200);
+    expect(await added.json()).toMatchObject({ slot: 1, label: "A1", opened: true });
+    const active = await call("PUT", "active-account", { slot: 1 });
+    expect(active.status).toBe(200);
+    expect(((await active.json()) as { activeAccount: number }).activeAccount).toBe(1);
+    expect((await call("PUT", "active-account", { slot: "1" })).status).toBe(400);
+    expect((await call("POST", "add-account", { slot: 9 })).status).toBe(400);
+  });
+});

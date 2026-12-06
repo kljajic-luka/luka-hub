@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   EFFORT_LEVELS,
@@ -15,13 +16,25 @@ import {
   type ModelSelection,
   type QuotaWindow
 } from "@luka-ai-hub/core";
+import {
+  AGY_ACCOUNT_SLOTS,
+  agyAccountHome,
+  agyAccountLabel,
+  ensureAgyAccountHome,
+  isAgyAccountSlot,
+  readAgyAccountEmail,
+  syncAgyConversation,
+  writeAgySignInScript,
+  type AgyAccountSlot
+} from "./agyAccounts.js";
 
 /**
  * Subscription accounts (Claude Code, Antigravity): live 5-hour / weekly usage,
  * the model catalog, and the user's saved model + thinking (effort) pick.
  *
  * Honesty rules (ADR 0004/0005/0008): every percentage comes from the provider.
- * - Antigravity: `agy usage --json`, read-only, no model turn.
+ * - Antigravity: `agy usage --json`, read-only, no model turn, once per Google account
+ *   (ADR 0013: up to three accounts, each in its own `.hub/agy-accounts/<n>/` folder).
  * - Claude: the `rate_limit_event` Claude Code emits on every run, saved as the
  *   last reading with its time. "Check now" spends one tiny Haiku turn to get a
  *   fresh one; nothing calls Anthropic APIs directly or reads OAuth tokens.
@@ -68,6 +81,34 @@ export interface AccountSnapshot {
   /** What the CLI itself uses when the hub passes no --model. */
   cliDefault: { model: string; label: string; effort: EffortLevel | null } | null;
   modelsError?: string;
+  /**
+   * Antigravity only (ADR 0013): the hub's Google accounts, one row per set-up slot.
+   * `quota` above is the active account's (or the host login's when none is active).
+   */
+  agyAccounts?: AgyAccountInfo[];
+  /** Slot agy turns run on; null = the host's own `~/.gemini` login. */
+  activeAccount?: number | null;
+}
+
+export interface AgyAccountInfo {
+  slot: number;
+  /** Short badge: A1, A2, A3. */
+  label: string;
+  /** From agy's own sign-in log line; null until known. */
+  email: string | null;
+  signedIn: boolean;
+  active: boolean;
+  quota: AccountQuota;
+}
+
+export interface AddAgyAccountResult {
+  slot: number;
+  label: string;
+  /** Run this in a terminal to sign in, if Terminal did not open. */
+  command: string;
+  /** Whether the hub opened a Terminal window for it. */
+  opened: boolean;
+  snapshot: AccountSnapshot;
 }
 
 export type CommandRunner = (
@@ -121,7 +162,14 @@ export interface AccountsServiceOptions {
   /** Where selections and the last Claude reading are saved (`.hub/`). */
   stateDir: string;
   agyBin?: string;
-  agyEnv?: () => NodeJS.ProcessEnv;
+  /** Child env for `agy`, pointed at one account's home folder (undefined = host login). */
+  agyEnv?: (home?: string) => NodeJS.ProcessEnv;
+  /** Where the account folders live. Default: `<stateDir>/agy-accounts`. */
+  agyAccountsDir?: string;
+  /** Luka's real home, whose git/ssh setup is linked into each account folder. */
+  realHome?: string;
+  /** Opens the sign-in script in a Terminal window. */
+  openSignIn?: (scriptPath: string) => Promise<void>;
   claudeBin?: string;
   claudeEnv?: () => NodeJS.ProcessEnv;
   /** Runs one minimal Claude turn so Claude Code emits a fresh rate_limit_event. */
@@ -133,20 +181,55 @@ export interface AccountsServiceOptions {
 }
 
 type SelectionFile = Partial<Record<AccountAgentId, ModelSelection>>;
+interface AgyAccountsFile {
+  active?: number | null;
+  /** Emails seen in agy's sign-in log, kept because agy rewrites its log on every run. */
+  emails?: Record<string, string>;
+}
+
+type AgyUsage = { groups: AgyQuotaGroup[]; error?: string; signedOut?: boolean };
+/** Cache key for one agy login: "host" or the slot number. */
+type AgyKey = "host" | `${AgyAccountSlot}`;
+
+const defaultOpenSignIn = (scriptPath: string) =>
+  new Promise<void>((resolve, reject) => {
+    execFile("open", ["-a", "Terminal", scriptPath], { timeout: 15_000 }, (err) => (err ? reject(err) : resolve()));
+  });
+
+/** An absolute path for `bin`, so the sign-in script works whatever PATH its shell gets. */
+function resolveBin(bin: string, envPath = process.env.PATH ?? ""): string {
+  if (bin.includes("/")) return bin;
+  for (const dir of envPath.split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, bin);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // keep looking
+    }
+  }
+  return bin;
+}
 
 export class AccountsService {
   private readonly stateDir: string;
   private readonly selectionPath: string;
   private readonly claudeUsagePath: string;
+  private readonly agyAccountsPath: string;
+  private readonly agyAccountsDir: string;
+  private readonly realHome: string;
+  private activeAgy: AgyAccountSlot | null;
+  private agyEmails: Record<string, string>;
   private readonly run: CommandRunner;
   private readonly now: () => number;
   private readonly usageTtlMs: number;
   private readonly catalogTtlMs: number;
   private selections: SelectionFile;
   private claudeReading: ClaudeRateLimitSnapshot | null;
-  private agyUsage: Cached<{ groups: AgyQuotaGroup[]; error?: string }> | null = null;
-  private agyModels: Cached<{ models: AgyModelOption[]; error?: string }> | null = null;
-  private agyDefault: Cached<{ id: string; label: string } | null> | null = null;
+  private agyUsage = new Map<AgyKey, Cached<AgyUsage>>();
+  private agyModels = new Map<AgyKey, Cached<{ models: AgyModelOption[]; error?: string }>>();
+  private agyDefault = new Map<AgyKey, Cached<{ id: string; label: string } | null>>();
   private claudeDefault: Cached<string | null> | null = null;
   private inflight = new Map<string, Promise<unknown>>();
 
@@ -154,12 +237,18 @@ export class AccountsService {
     this.stateDir = opts.stateDir;
     this.selectionPath = path.join(opts.stateDir, "agent-models.json");
     this.claudeUsagePath = path.join(opts.stateDir, "claude-usage.json");
+    this.agyAccountsPath = path.join(opts.stateDir, "agy-accounts.json");
+    this.agyAccountsDir = opts.agyAccountsDir ?? path.join(opts.stateDir, "agy-accounts");
+    this.realHome = opts.realHome ?? os.homedir();
     this.run = opts.run ?? defaultRunner;
     this.now = opts.now ?? Date.now;
     this.usageTtlMs = opts.usageTtlMs ?? 60_000;
     this.catalogTtlMs = opts.catalogTtlMs ?? 30 * 60_000;
     this.selections = this.readJson<SelectionFile>(this.selectionPath) ?? {};
     this.claudeReading = this.readJson<ClaudeRateLimitSnapshot>(this.claudeUsagePath);
+    const savedAccounts = this.readJson<AgyAccountsFile>(this.agyAccountsPath);
+    this.activeAgy = isAgyAccountSlot(savedAccounts?.active) ? savedAccounts.active : null;
+    this.agyEmails = { ...(savedAccounts?.emails ?? {}) };
   }
 
   private readJson<T>(file: string): T | null {
@@ -200,45 +289,122 @@ export class AccountsService {
     this.writeJson(this.claudeUsagePath, snapshot);
   }
 
-  // ---- Antigravity -------------------------------------------------------
+  // ---- Antigravity accounts (ADR 0013) -----------------------------------
 
-  private agyEnv(): NodeJS.ProcessEnv {
-    return this.opts.agyEnv?.() ?? process.env;
+  private saveAgyAccounts(): void {
+    this.writeJson(this.agyAccountsPath, {
+      active: this.activeAgy,
+      ...(Object.keys(this.agyEmails).length > 0 ? { emails: this.agyEmails } : {})
+    } satisfies AgyAccountsFile);
   }
 
-  private async loadAgyUsage(force: boolean): Promise<{ groups: AgyQuotaGroup[]; error?: string }> {
-    if (!force && this.agyUsage && this.now() - this.agyUsage.at < this.usageTtlMs) return this.agyUsage.value;
-    return this.once("agy-usage", async () => {
+  /** The account's email from agy's log, remembered once seen. */
+  private agyAccountEmail(slot: AgyAccountSlot): string | null {
+    const seen = readAgyAccountEmail(this.slotHome(slot));
+    if (seen && this.agyEmails[slot] !== seen) {
+      this.agyEmails = { ...this.agyEmails, [slot]: seen };
+      this.saveAgyAccounts();
+    }
+    return seen ?? this.agyEmails[slot] ?? null;
+  }
+
+  private slotHome(slot: AgyAccountSlot): string {
+    return agyAccountHome(this.agyAccountsDir, slot);
+  }
+
+  private homeFor(key: AgyKey): string | undefined {
+    return key === "host" ? undefined : this.slotHome(Number(key) as AgyAccountSlot);
+  }
+
+  /** Slots with a folder, i.e. "Add Google account" was used for them. */
+  private addedSlots(): AgyAccountSlot[] {
+    return AGY_ACCOUNT_SLOTS.filter((slot) => fs.existsSync(this.slotHome(slot)));
+  }
+
+  /** The active slot, if its folder still exists. */
+  activeAgySlot(): AgyAccountSlot | null {
+    return this.activeAgy && fs.existsSync(this.slotHome(this.activeAgy)) ? this.activeAgy : null;
+  }
+
+  private activeKey(): AgyKey {
+    const slot = this.activeAgySlot();
+    return slot ? (`${slot}` as AgyKey) : "host";
+  }
+
+  private agyEnv(home?: string): NodeJS.ProcessEnv {
+    if (this.opts.agyEnv) return this.opts.agyEnv(home);
+    return home ? { ...process.env, HOME: home } : process.env;
+  }
+
+  /** Child env for agy housekeeping (e.g. `conversations compact`) on the active account. */
+  agyTurnEnv(): NodeJS.ProcessEnv {
+    return this.agyEnv(this.homeFor(this.activeKey()));
+  }
+
+  /**
+   * Called by the Antigravity adapter at the start of every turn: the active account's
+   * home folder (undefined = host login), with the conversation's newest local files
+   * copied in first so `--conversation` can try to resume there.
+   */
+  prepareAgyTurn(conversationId?: string): string | undefined {
+    const slot = this.activeAgySlot();
+    if (!slot) return undefined;
+    const home = this.slotHome(slot);
+    if (conversationId) {
+      const sources = [this.realHome, ...this.addedSlots().filter((s) => s !== slot).map((s) => this.slotHome(s))];
+      syncAgyConversation(conversationId, home, sources);
+    }
+    return home;
+  }
+
+  private async loadAgyUsage(key: AgyKey, force: boolean): Promise<AgyUsage> {
+    const cached = this.agyUsage.get(key);
+    if (!force && cached && this.now() - cached.at < this.usageTtlMs) return cached.value;
+    return this.once(`agy-usage:${key}`, async () => {
       const bin = this.opts.agyBin ?? "agy";
-      const res = await this.run(bin, ["usage", "--json"], this.agyEnv());
-      let value: { groups: AgyQuotaGroup[]; error?: string };
+      const res = await this.run(bin, ["usage", "--json"], this.agyEnv(this.homeFor(key)));
+      let value: AgyUsage;
+      const signedOut = /sign in/i.test(`${res.stdout}\n${res.stderr}`);
       try {
         const groups = parseAgyUsage(JSON.parse(res.stdout));
-        value = groups.length > 0 ? { groups } : { groups: [], error: firstLine(res.stderr) || "agy usage returned no quota groups" };
+        value =
+          groups.length > 0
+            ? { groups }
+            : { groups: [], signedOut, error: firstLine(res.stderr) || "agy usage returned no quota groups" };
       } catch {
-        value = { groups: [], error: firstLine(res.stderr) || firstLine(res.stdout) || `agy usage exited ${res.code}` };
+        value = {
+          groups: [],
+          signedOut,
+          error: firstLine(res.stderr) || firstLine(res.stdout) || `agy usage exited ${res.code}`
+        };
       }
-      this.agyUsage = { at: this.now(), value };
+      this.agyUsage.set(key, { at: this.now(), value });
       return value;
     });
   }
 
-  private async loadAgyModels(force: boolean): Promise<{ models: AgyModelOption[]; error?: string }> {
-    if (!force && this.agyModels && this.now() - this.agyModels.at < this.catalogTtlMs) return this.agyModels.value;
-    return this.once("agy-models", async () => {
-      const res = await this.run(this.opts.agyBin ?? "agy", ["models"], this.agyEnv());
+  private async loadAgyModels(key: AgyKey, force: boolean): Promise<{ models: AgyModelOption[]; error?: string }> {
+    const cached = this.agyModels.get(key);
+    if (!force && cached && this.now() - cached.at < this.catalogTtlMs) return cached.value;
+    return this.once(`agy-models:${key}`, async () => {
+      const res = await this.run(this.opts.agyBin ?? "agy", ["models"], this.agyEnv(this.homeFor(key)));
       const models = parseAgyModels(res.stdout);
       const value = models.length > 0 ? { models } : { models: [], error: firstLine(res.stderr) || "agy models returned no models" };
       // Retry failures sooner than the full catalog TTL.
-      this.agyModels = { at: models.length > 0 ? this.now() : this.now() - this.catalogTtlMs + 60_000, value };
+      this.agyModels.set(key, { at: models.length > 0 ? this.now() : this.now() - this.catalogTtlMs + 60_000, value });
       return value;
     });
   }
 
-  private async loadAgyDefault(force: boolean): Promise<{ id: string; label: string } | null> {
-    if (!force && this.agyDefault && this.now() - this.agyDefault.at < this.catalogTtlMs) return this.agyDefault.value;
-    return this.once("agy-default", async () => {
-      const res = await this.run(this.opts.agyBin ?? "agy", ["-p", "/model", "--output-format", "json"], this.agyEnv());
+  private async loadAgyDefault(key: AgyKey, force: boolean): Promise<{ id: string; label: string } | null> {
+    const cached = this.agyDefault.get(key);
+    if (!force && cached && this.now() - cached.at < this.catalogTtlMs) return cached.value;
+    return this.once(`agy-default:${key}`, async () => {
+      const res = await this.run(
+        this.opts.agyBin ?? "agy",
+        ["-p", "/model", "--output-format", "json"],
+        this.agyEnv(this.homeFor(key))
+      );
       let value: { id: string; label: string } | null = null;
       try {
         const data = (JSON.parse(res.stdout) as { command?: { data?: { id?: unknown; label?: unknown } } }).command?.data;
@@ -246,17 +412,36 @@ export class AccountsService {
       } catch {
         value = null;
       }
-      this.agyDefault = { at: this.now(), value };
+      this.agyDefault.set(key, { at: this.now(), value });
       return value;
     });
   }
 
+  private agyQuota(key: AgyKey, usage: AgyUsage, activeGroup: string | null): AccountQuota {
+    const at = this.agyUsage.get(key)?.at;
+    return {
+      source: usage.groups.length > 0 ? "live" : "none",
+      observedAt: usage.groups.length > 0 && at !== undefined ? new Date(at).toISOString() : null,
+      groups: usage.groups.map((g) => ({ name: g.name, windows: g.windows })),
+      activeGroup: usage.groups.some((g) => g.name === activeGroup) ? activeGroup : (usage.groups[0]?.name ?? null),
+      ...(usage.error ? { error: usage.error } : {})
+    };
+  }
+
   private async antigravitySnapshot(refresh: boolean): Promise<AccountSnapshot> {
-    const [usage, catalog, def] = await Promise.all([
-      this.loadAgyUsage(refresh),
-      this.loadAgyModels(false),
-      this.loadAgyDefault(false)
+    const key = this.activeKey();
+    const slots = this.addedSlots();
+    const [usage, activeCatalog, activeDef, slotUsages] = await Promise.all([
+      this.loadAgyUsage(key, refresh),
+      this.loadAgyModels(key, false),
+      this.loadAgyDefault(key, false),
+      Promise.all(slots.map((slot) => this.loadAgyUsage(`${slot}` as AgyKey, refresh)))
     ]);
+    // Every account sees the same catalog: if the active one can't list it right now,
+    // the host login's list keeps the pickers working.
+    const catalog =
+      activeCatalog.models.length === 0 && key !== "host" ? await this.loadAgyModels("host", false) : activeCatalog;
+    const def = activeDef ?? (key !== "host" ? await this.loadAgyDefault("host", false) : null);
     const models: AccountModelOption[] = catalog.models.map((m) => ({
       id: m.id,
       label: m.label,
@@ -279,20 +464,93 @@ export class AccountsService {
     const model = models.find((m) => m.id === modelId);
     const effort = model ? fitEffort(saved.effort ?? model.defaultEffort, model.efforts) : (saved.effort ?? null);
     const activeGroup = model?.quotaGroup ?? usage.groups[0]?.name ?? null;
+    const activeSlot = this.activeAgySlot();
+    const agyAccounts: AgyAccountInfo[] = slots.map((slot, i) => {
+      const slotUsage = slotUsages[i]!;
+      return {
+        slot,
+        label: agyAccountLabel(slot),
+        email: this.agyAccountEmail(slot),
+        signedIn: slotUsage.groups.length > 0,
+        active: slot === activeSlot,
+        quota: this.agyQuota(`${slot}` as AgyKey, slotUsage, activeGroup)
+      };
+    });
     return {
       agent: "antigravity",
       displayName: "Antigravity",
-      quota: {
-        source: usage.groups.length > 0 ? "live" : "none",
-        observedAt: usage.groups.length > 0 && this.agyUsage ? new Date(this.agyUsage.at).toISOString() : null,
-        groups: usage.groups.map((g) => ({ name: g.name, windows: g.windows })),
-        activeGroup,
-        error: usage.error
-      },
+      quota: this.agyQuota(key, usage, activeGroup),
       models,
       selection: { model: modelId, effort },
       cliDefault,
-      modelsError: catalog.error
+      modelsError: catalog.error,
+      agyAccounts,
+      activeAccount: activeSlot
+    };
+  }
+
+  /**
+   * Makes `slot` the account agy turns run on. Only a signed-in account can be picked,
+   * and only by Luka: nothing in the hub calls this on its own (ADR 0013).
+   */
+  async setActiveAgyAccount(slot: unknown): Promise<AccountSnapshot> {
+    if (!isAgyAccountSlot(slot)) throw new SelectionError(`Unknown Google account slot: ${String(slot)}`);
+    if (!fs.existsSync(this.slotHome(slot))) {
+      throw new SelectionError(`${agyAccountLabel(slot)} is not set up yet. Use Add Google account first.`);
+    }
+    const usage = await this.loadAgyUsage(`${slot}` as AgyKey, true);
+    if (usage.groups.length === 0) {
+      throw new SelectionError(
+        `${agyAccountLabel(slot)} is not signed in${usage.error ? ` (${usage.error})` : ""}. Finish its sign-in first.`
+      );
+    }
+    this.activeAgy = slot;
+    this.saveAgyAccounts();
+    return this.snapshot("antigravity");
+  }
+
+  /**
+   * Prepares the next free slot (or `slot`, to redo a sign-in) and opens a Terminal
+   * window running agy's own sign-in in that account's folder.
+   */
+  async addAgyAccount(slotInput?: unknown): Promise<AddAgyAccountResult> {
+    let slot: AgyAccountSlot | undefined;
+    if (slotInput !== undefined && slotInput !== null) {
+      if (!isAgyAccountSlot(slotInput)) throw new SelectionError(`Unknown Google account slot: ${String(slotInput)}`);
+      slot = slotInput;
+    } else {
+      for (const candidate of AGY_ACCOUNT_SLOTS) {
+        if (!fs.existsSync(this.slotHome(candidate))) {
+          slot = candidate;
+          break;
+        }
+        const usage = await this.loadAgyUsage(`${candidate}` as AgyKey, true);
+        if (usage.groups.length === 0) {
+          slot = candidate;
+          break;
+        }
+      }
+    }
+    if (!slot) throw new SelectionError("All three Google accounts are already signed in.");
+    const home = this.slotHome(slot);
+    ensureAgyAccountHome(home, this.realHome);
+    const agyBin = resolveBin(this.opts.agyBin ?? "agy");
+    const script = writeAgySignInScript({ accountsDir: this.agyAccountsDir, slot, home, agyBin });
+    let opened = false;
+    try {
+      await (this.opts.openSignIn ?? defaultOpenSignIn)(script);
+      opened = true;
+    } catch {
+      opened = false;
+    }
+    this.agyUsage.delete(`${slot}` as AgyKey);
+    const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+    return {
+      slot,
+      label: agyAccountLabel(slot),
+      command: `HOME=${q(home)} ${q(agyBin)}`,
+      opened,
+      snapshot: await this.snapshot("antigravity")
     };
   }
 
