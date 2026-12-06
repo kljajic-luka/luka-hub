@@ -11,8 +11,16 @@ import {
 } from "@luka-ai-hub/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  buildBtwModelPrompt,
+  buildBtwSteps,
   buildInstantBtwSummary,
-  extractRunActivitySnapshot
+  classifyTool,
+  extractRunActivitySnapshot,
+  friendlyBtwError,
+  resolveFastBtwModel,
+  summarizeCommand,
+  type BtwActivitySnapshot,
+  type BtwModelCatalog
 } from "../src/btw.js";
 import { RunManager } from "../src/runs.js";
 import { createAppServer } from "../src/server.js";
@@ -21,6 +29,11 @@ class CapturingAdapter implements AgentAdapter {
   readonly capabilities = ["code", "chat"] as const;
   readonly mode = "mock";
   readonly capturedRequests: AgentRequest[] = [];
+
+  /** Set to make `send` fail the way agy does when it rejects the model flags. */
+  failWith?: string;
+  /** Set to make `send` wait until the request is aborted. */
+  hang = false;
 
   constructor(
     readonly id: string,
@@ -38,6 +51,14 @@ class CapturingAdapter implements AgentAdapter {
 
   async send(req: AgentRequest): Promise<AgentResponse> {
     this.capturedRequests.push(req);
+    if (this.hang) {
+      await new Promise<void>((resolve) => {
+        if (req.signal?.aborted) resolve();
+        req.signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return { agent: this.id, text: "", error: "Aborted" };
+    }
+    if (this.failWith) return { agent: this.id, text: "", error: this.failWith };
     return { agent: this.id, text: this.replyText };
   }
 
@@ -61,7 +82,12 @@ afterEach(async () => {
   }
 });
 
-async function createTestHub(opts?: { adapter?: CapturingAdapter; webPublicDir?: string; runs?: RunManager }) {
+async function createTestHub(opts?: {
+  adapter?: CapturingAdapter;
+  adapters?: CapturingAdapter[];
+  webPublicDir?: string;
+  runs?: RunManager;
+}) {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-btw-"));
   const hubDir = path.join(rootDir, "hub");
   const brainDir = path.join(rootDir, "luka-brain");
@@ -73,7 +99,7 @@ async function createTestHub(opts?: { adapter?: CapturingAdapter; webPublicDir?:
   const adapter = opts?.adapter ?? new CapturingAdapter("claude", "Claude Code");
   const runs = opts?.runs ?? new RunManager();
   const { app, db } = createAppServer({
-    adapters: [adapter],
+    adapters: opts?.adapters ?? [adapter],
     hubDir,
     brainDir,
     projectsRoot,
@@ -129,15 +155,18 @@ describe("btw snapshot and instant summaries", () => {
 
     const doing = buildInstantBtwSummary("doing", snap);
     expect(doing.verdict).toBe("active");
-    expect(doing.answer).toContain("Bash");
-    expect(doing.answer).toContain("npm test");
+    // The newest event is reply text, so the card says so and still lists the trail.
+    expect(doing.card.headline).toBe("Writing its reply");
+    expect(doing.answer).toContain("Working on tests");
+    expect(doing.answer).toContain("`npm test`");
 
     const stuck = buildInstantBtwSummary("stuck", snap);
     expect(stuck.verdict).toBe("slow");
+    expect(stuck.card.headline).toBe("Possibly going in circles");
     expect(stuck.answer).toContain("3 times in a row");
 
     const summary = buildInstantBtwSummary("summary", snap);
-    expect(summary.answer).toContain("4 tool steps");
+    expect(summary.card.headline).toBe("4 steps so far");
     expect(summary.answer).toContain("Working on tests");
   });
 
@@ -160,7 +189,222 @@ describe("btw snapshot and instant summaries", () => {
     });
     const stuck = buildInstantBtwSummary("stuck", snap);
     expect(stuck.verdict).toBe("slow");
-    expect(stuck.answer).toContain("slow build/test command");
+    expect(stuck.card.headline).toContain("long command");
+    expect(stuck.answer).toContain("`vitest run`");
+  });
+});
+
+const NOW = Date.UTC(2026, 11, 6, 21, 0, 0);
+
+function agySnapshot(partial: Partial<Parameters<typeof extractRunActivitySnapshot>[0]> = {}): BtwActivitySnapshot {
+  // The run from the first bug report: two shell commands, then a read of ios/CHANGELOG.md.
+  return extractRunActivitySnapshot({
+    run: {
+      id: "run-agy",
+      threadId: "t-agy",
+      workspaceId: "global",
+      agent: "antigravity",
+      status: "running",
+      startedAt: new Date(NOW - 37_000).toISOString(),
+      lastSeq: 6
+    },
+    events: [
+      {
+        seq: 1,
+        event: "tool",
+        data: JSON.stringify({
+          text: "run_command",
+          toolId: "1",
+          toolStatus: "running",
+          toolDetail: 'git worktree list && echo "--- REMOTES ---" && …'
+        }),
+        ts: NOW - 36_000
+      },
+      { seq: 2, event: "tool", data: JSON.stringify({ text: "run_command", toolId: "1", toolStatus: "done" }), ts: NOW - 30_000 },
+      {
+        seq: 3,
+        event: "tool",
+        data: JSON.stringify({
+          text: "run_command",
+          toolId: "2",
+          toolStatus: "running",
+          toolDetail: 'git show 1c3f611 && echo "--- PR2 COMMITS ---" …'
+        }),
+        ts: NOW - 24_000
+      },
+      { seq: 4, event: "tool", data: JSON.stringify({ text: "run_command", toolId: "2", toolStatus: "done" }), ts: NOW - 20_000 },
+      {
+        seq: 5,
+        event: "tool",
+        data: JSON.stringify({ text: "read_file", toolId: "3", toolStatus: "running", toolDetail: "ios/CHANGELOG.md" }),
+        ts: NOW - 11_000
+      }
+    ],
+    nowMs: NOW,
+    ...partial
+  });
+}
+
+describe("btw plain-English answers", () => {
+  it("describes the reported agy run as steps, not raw tool names", () => {
+    const snap = agySnapshot();
+    const doing = buildInstantBtwSummary("doing", snap);
+    expect(doing.verdict).toBe("active");
+    expect(doing.card.headline).toBe("Reading `ios/CHANGELOG.md`");
+    expect(doing.card.facts).toEqual(["37s elapsed", "3 steps", "updated 11s ago"]);
+    expect(doing.card.steps.map((s) => `${s.verb} ${s.target ?? ""}`.trim())).toEqual([
+      "Ran git worktree list",
+      "Ran git show 1c3f611",
+      "Reading ios/CHANGELOG.md"
+    ]);
+    // Neither raw tool names nor the `echo` filler leak into the answer.
+    expect(doing.answer).not.toContain("run_command");
+    expect(doing.answer).not.toContain("read_file");
+    expect(doing.answer).not.toContain("--- REMOTES ---");
+
+    const stuck = buildInstantBtwSummary("stuck", snap);
+    expect(stuck.verdict).toBe("active");
+    expect(stuck.card.headline).toBe("Not stuck: it's making progress");
+
+    const summary = buildInstantBtwSummary("summary", snap);
+    expect(summary.card.headline).toBe("3 steps so far");
+    expect(summary.card.facts).toContain("2 commands");
+    expect(summary.answer).toContain("`ios/CHANGELOG.md`");
+  });
+
+  it("treats client-reported running steps as a live run when the hub has no run", () => {
+    const snap = extractRunActivitySnapshot({
+      fallbackActivity: [
+        { kind: "tool", title: "run_command", detail: "npm test", status: "done" },
+        { kind: "tool", title: "read_file", detail: "ios/CHANGELOG.md", status: "running" }
+      ],
+      fallbackStartedAt: new Date(NOW - 37_000).toISOString(),
+      nowMs: NOW
+    });
+    expect(snap.status).toBe("running");
+    expect(buildInstantBtwSummary("doing", snap).card.headline).toBe("Reading `ios/CHANGELOG.md`");
+  });
+
+  it("classifies both agents' tool names", () => {
+    expect(classifyTool("Bash")).toBe("command");
+    expect(classifyTool("run_command")).toBe("command");
+    expect(classifyTool("Read")).toBe("read");
+    expect(classifyTool("read_file")).toBe("read");
+    expect(classifyTool("view_file")).toBe("read");
+    expect(classifyTool("Edit")).toBe("edit");
+    expect(classifyTool("write_to_file")).toBe("edit");
+    expect(classifyTool("Grep")).toBe("search");
+    expect(classifyTool("grep_search")).toBe("search");
+    expect(classifyTool("WebFetch")).toBe("web");
+    expect(classifyTool("TodoWrite")).toBe("plan");
+    expect(classifyTool("Task")).toBe("agent");
+    expect(classifyTool("mystery_tool")).toBe("other");
+  });
+
+  it("keeps the first real command and drops cd/echo filler", () => {
+    expect(summarizeCommand('git worktree list && echo "--- REMOTES ---" && git remote -v')).toBe("git worktree list (+1 more)");
+    expect(summarizeCommand("cd apps/web && npm run build")).toBe("npm run build");
+    expect(summarizeCommand("npm test")).toBe("npm test");
+  });
+
+  it("folds identical finished steps into one row", () => {
+    const snap = extractRunActivitySnapshot({
+      run: { id: "r", threadId: "t", workspaceId: "g", agent: "claude", status: "done", startedAt: new Date(NOW - 9_000).toISOString(), lastSeq: 3 },
+      events: [1, 2, 3].map((seq) => ({
+        seq,
+        event: "tool",
+        data: JSON.stringify({ text: "Read", toolDetail: "a.ts", toolStatus: "done", toolId: `${seq}` }),
+        ts: NOW - 3_000
+      })),
+      nowMs: NOW
+    });
+    const steps = buildBtwSteps(snap);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ verb: "Read", target: "a.ts", repeat: 3 });
+  });
+
+  it("answers an idle thread with its last request, not a dead end", () => {
+    const snap = extractRunActivitySnapshot({ nowMs: NOW });
+    const doing = buildInstantBtwSummary("doing", snap, [{ role: "user", content: "Fix the footer padding" }]);
+    expect(doing.verdict).toBe("idle");
+    expect(doing.card.headline).toBe("Nothing is running right now");
+    expect(doing.answer).toContain("Fix the footer padding");
+  });
+
+  it("turns an error run into an error card with the reason", () => {
+    const snap = extractRunActivitySnapshot({
+      run: { id: "r", threadId: "t", workspaceId: "g", agent: "claude", status: "error", startedAt: new Date(NOW - 5_000).toISOString(), lastSeq: 1 },
+      events: [{ seq: 1, event: "error", data: JSON.stringify({ error: "Rate limit reached" }), ts: NOW - 1_000 }],
+      nowMs: NOW
+    });
+    for (const preset of ["doing", "stuck", "summary"] as const) {
+      const card = buildInstantBtwSummary(preset, snap).card;
+      expect(card.verdict).toBe("error");
+    }
+    expect(buildInstantBtwSummary("doing", snap).answer).toContain("Rate limit reached");
+  });
+
+  it("builds a model prompt that asks for a short, grounded answer", () => {
+    const prompt = buildBtwModelPrompt({
+      question: "Why is it reading the changelog?",
+      snapshot: agySnapshot(),
+      recentMessages: [
+        { role: "user", agent: null, content: "Prepare the PR for iOS release 2.4" },
+        { role: "assistant", agent: "antigravity", content: "On it." }
+      ],
+      workspaceName: "MaliRitam"
+    });
+    expect(prompt).toContain("Antigravity");
+    expect(prompt).toContain("Stay under 110 words");
+    expect(prompt).toContain("Prepare the PR for iOS release 2.4");
+    expect(prompt).toContain("Reading `ios/CHANGELOG.md`");
+    expect(prompt).toContain("Why is it reading the changelog?");
+    expect(prompt).not.toContain("cozy");
+  });
+});
+
+describe("btw fast model choice", () => {
+  const agyCatalog: BtwModelCatalog = {
+    models: [
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+      { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
+      { id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)", efforts: [] },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: ["low", "medium", "high"] }
+    ]
+  };
+
+  it("never sends --effort to an Antigravity orchestrator (the reported failure)", () => {
+    const pick = resolveFastBtwModel("antigravity", {
+      ...agyCatalog,
+      selection: { model: "gemini-pro-orchestrator-neon" }
+    });
+    expect(pick.model).toBe("gemini-4-neon");
+    expect(pick.effort).toBe("low");
+    expect(pick.label).toBe("Gemini 4 Neon · low");
+  });
+
+  it("uses the saved Antigravity model at its lowest level when it has levels", () => {
+    const pick = resolveFastBtwModel("antigravity", { ...agyCatalog, selection: { model: "gemini-4-hydrogen", effort: "high" } });
+    expect(pick).toMatchObject({ model: "gemini-4-hydrogen", effort: "low" });
+  });
+
+  it("sends nothing for Antigravity when the model list is unknown", () => {
+    expect(resolveFastBtwModel("antigravity")).toEqual({});
+    expect(resolveFastBtwModel("antigravity", { models: [] })).toEqual({});
+  });
+
+  it("answers with Claude Haiku at low effort", () => {
+    expect(resolveFastBtwModel("claude")).toMatchObject({ model: "haiku", effort: "low" });
+  });
+
+  it("turns raw CLI failures into a short human reason", () => {
+    expect(friendlyBtwError("antigravity", '{"status":"ERROR","error":"invalid model selection (--model x --effort low): --effort is not supported for model x"}')).toBe(
+      "Antigravity rejected the model or thinking level picked for side questions."
+    );
+    expect(friendlyBtwError("claude", "You've hit your usage limit")).toBe("Claude Code is out of quota right now. Try the other agent.");
+    expect(friendlyBtwError("claude", "timed out")).toContain("took too long");
+    expect(friendlyBtwError("claude", "Aborted")).toBe("Cancelled.");
+    expect(friendlyBtwError("claude", "boom\nsecond line")).toBe("Claude Code couldn't answer: boom");
   });
 });
 
@@ -219,6 +463,98 @@ describe("btw, active runs, and mascot endpoints", () => {
 
     // Must not pollute thread messages
     expect(db.listMessages(thread.id)).toHaveLength(beforeMessages.length);
+  });
+
+  it("asks Claude with no tools and no saved session, and labels the answer", async () => {
+    const adapter = new CapturingAdapter("claude", "Claude Code", "It is reading `server.ts`.");
+    const { db, req } = await createTestHub({ adapter });
+    const thread = db.createThread({ workspaceId: "global", title: "Main chat", activeAgent: "claude" });
+    const res = await req("/api/btw", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, question: "What is it reading?" })
+    });
+    const body = (await res.json()) as { mode: string; agentName: string; modelLabel: string; durationMs: number };
+    expect(body).toMatchObject({ mode: "model", agentName: "Claude Code", modelLabel: "Haiku · low" });
+    expect(adapter.capturedRequests[0]).toMatchObject({ sideQuestion: true, executionMode: "ask", model: "haiku", effort: "low" });
+    expect(adapter.capturedRequests[0]!.prompt).toContain("What is it reading?");
+  });
+
+  it("lets the user pick which agent answers, and says so when it had to fall back", async () => {
+    const claude = new CapturingAdapter("claude", "Claude Code", "From Claude.");
+    const agy = new CapturingAdapter("antigravity", "Antigravity", "From Antigravity.");
+    const { db, req } = await createTestHub({ adapters: [claude, agy] });
+    const thread = db.createThread({ workspaceId: "global", title: "Main chat", activeAgent: "claude" });
+    const ask = async (extra: Record<string, unknown>) =>
+      (await (
+        await req("/api/btw", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ threadId: thread.id, question: "Status?", ...extra })
+        })
+      ).json()) as { agent: string; answer: string; requestedAgent?: string };
+
+    const viaAgy = await ask({ answerAgent: "antigravity" });
+    expect(viaAgy).toMatchObject({ agent: "antigravity", answer: "From Antigravity." });
+    expect(agy.capturedRequests[0]!.sideQuestion).toBe(true);
+    expect(claude.capturedRequests).toHaveLength(0);
+
+    const fallback = await ask({ answerAgent: "grok" });
+    expect(fallback).toMatchObject({ agent: "claude", requestedAgent: "grok" });
+  });
+
+  it("returns a short reason and the live card when the agent fails, never raw CLI JSON", async () => {
+    const adapter = new CapturingAdapter("antigravity", "Antigravity");
+    adapter.failWith =
+      'invalid model selection (--model "gemini-pro-orchestrator-neon" --effort "low"): --effort is not supported for model "gemini-pro-orchestrator-neon"';
+    const { db, req } = await createTestHub({ adapter });
+    const thread = db.createThread({ workspaceId: "global", title: "Agy chat", activeAgent: "antigravity" });
+    const res = await req("/api/btw", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        question: "what is going on",
+        activity: [{ kind: "tool", title: "read_file", detail: "ios/CHANGELOG.md" }]
+      })
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      status: string;
+      answer: string;
+      error: string;
+      errorDetail: string;
+      card: { headline: string; body?: string };
+    };
+    expect(body.status).toBe("error");
+    expect(body.answer).toBe("");
+    expect(body.error).toBe("Antigravity rejected the model or thinking level picked for side questions.");
+    expect(body.error).not.toContain("{");
+    expect(body.errorDetail).toContain("--effort is not supported");
+    expect(body.card.body).toContain("ios/CHANGELOG.md");
+  });
+
+  it("stops the agent call when the browser cancels", async () => {
+    const adapter = new CapturingAdapter("claude", "Claude Code");
+    adapter.hang = true;
+    const { req } = await createTestHub({ adapter });
+    // The hub's handler must see the client go away and abort the agent call.
+    const controller = new AbortController();
+    const pending = req("/api/btw", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ question: "Still there?" }),
+      signal: controller.signal
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    controller.abort();
+    const outcome = await pending.then(
+      () => "resolved",
+      () => "rejected"
+    );
+    expect(["resolved", "rejected"]).toContain(outcome);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(adapter.capturedRequests[0]!.signal?.aborted).toBe(true);
   });
 
   it("lists currently active runs via GET /api/runs/active", async () => {

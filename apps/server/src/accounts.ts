@@ -617,6 +617,23 @@ export class AccountsService {
     return agent === "claude" ? this.claudeSnapshot() : this.antigravitySnapshot(Boolean(opts.refresh));
   }
 
+  /**
+   * The model list and saved pick, without the quota reads `snapshot` does. `/btw` uses
+   * it to pick a fast model the CLI accepts.
+   */
+  async modelCatalog(agent: AccountAgentId): Promise<{ models: AccountModelOption[]; selection: ModelSelection }> {
+    if (agent === "claude") {
+      return { models: CLAUDE_MODELS.map((m) => ({ ...m, efforts: [...m.efforts] })), selection: this.getSelection("claude") };
+    }
+    const key = this.activeKey();
+    const active = await this.loadAgyModels(key, false);
+    const catalog = active.models.length === 0 && key !== "host" ? await this.loadAgyModels("host", false) : active;
+    return {
+      models: catalog.models.map((m) => ({ id: m.id, label: m.label, efforts: [...m.efforts] })),
+      selection: this.getSelection("antigravity")
+    };
+  }
+
   async snapshots(): Promise<AccountSnapshot[]> {
     return Promise.all(ACCOUNT_AGENTS.map((a) => this.snapshot(a)));
   }
