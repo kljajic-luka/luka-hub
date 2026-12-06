@@ -63,6 +63,7 @@ export function RoamingMascotDock({
         onOpenMascotLab={onOpenMascotLab}
         side="top"
         align="end"
+        surface="dock"
         trigger={
           <button
             type="button"

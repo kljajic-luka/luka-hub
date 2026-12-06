@@ -178,3 +178,48 @@ describe("Antigravity model/effort flags", () => {
     expect(args).not.toContain("--effort");
   });
 });
+
+describe("/btw side questions", () => {
+  it("runs Claude with no tools and no saved session", () => {
+    const adapter = new ClaudeCodeAdapter({ claudeConfigDir: "/x" });
+    const args = adapter.buildArgs({ prompt: "What is it doing?", sideQuestion: true, model: "haiku", effort: "low" });
+    const toolsAt = args.indexOf("--tools");
+    expect(toolsAt).toBeGreaterThan(-1);
+    expect(args[toolsAt + 1]).toBe("");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain("--no-session-persistence");
+    expect(adapter.buildArgs({ prompt: "Normal turn" })).not.toContain("--tools");
+  });
+
+  it("never returns agy's raw JSON as the answer when agy exits with an error", async () => {
+    const failure = {
+      conversation_id: "",
+      status: "ERROR",
+      response: "",
+      error:
+        'invalid model selection (--model "gemini-pro-orchestrator-neon" --effort "low"): --effort is not supported for model "gemini-pro-orchestrator-neon"',
+      finished_reason: "error"
+    };
+    const spawnFn: SpawnLike = () => {
+      const emitter = new EventEmitter();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      queueMicrotask(() => {
+        stdout.write(`${JSON.stringify(failure)}\n`);
+        stdout.end();
+        stderr.end();
+        emitter.emit("close", 1, null);
+      });
+      return Object.assign(emitter, { stdout, stderr, kill: () => true }) as unknown as ChildProcessLike;
+    };
+    const adapter = new AntigravityAdapter({
+      spawnFn,
+      checkBinary: async () => true,
+      helpText: "Usage of agy:\n  -p\n  --model\n  --effort\n  --mode (accept-edits, auto, plan)\n  --output-format (text, json, stream-json)\n",
+      baseEnv: { PATH: "/usr/bin" }
+    });
+    const res = await adapter.send({ prompt: "What is going on?", sideQuestion: true });
+    expect(res.text).toBe("");
+    expect(res.error).toContain("--effort is not supported");
+  });
+});

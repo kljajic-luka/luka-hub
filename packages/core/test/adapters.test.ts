@@ -322,13 +322,16 @@ describe("AntigravityAdapter", () => {
     );
     expect(clean.PATH).toBe("/usr/bin");
     expect(clean.HOME).toBe("/hub/.hub/agy-accounts/2");
+    expect(clean.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
     expect(clean.HIREAI_TOKEN).toBeUndefined();
     expect(clean.NEBGUARD_KEY).toBeUndefined();
     expect(clean.AGY_ACCOUNT).toBeUndefined();
     expect(clean.GEMINI_API_KEY).toBeUndefined();
     expect(clean.GOOGLE_API_KEY).toBeUndefined();
-    // No account folder: the host login (HOME untouched).
-    expect(buildAntigravityChildEnv({ HOME: "/Users/luka" }).HOME).toBe("/Users/luka");
+    // No account folder: the host login (HOME untouched, host keychain left enabled).
+    const hostEnv = buildAntigravityChildEnv({ HOME: "/Users/luka" });
+    expect(hostEnv.HOME).toBe("/Users/luka");
+    expect(hostEnv.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
   });
 
   it("runs every turn in the account home resolved for that turn (ADR 0013)", async () => {
@@ -349,13 +352,16 @@ describe("AntigravityAdapter", () => {
 
     await adapter.send({ prompt: "one", executionMode: "ask", conversationId: "conv-1" });
     expect(calls[0].env?.HOME).toBe("/hub/agy-accounts/1");
+    expect(calls[0].env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
     expect(calls[0].env?.GEMINI_API_KEY).toBeUndefined();
     active = "/hub/agy-accounts/3";
     await adapter.send({ prompt: "two", executionMode: "ask" });
     expect(calls[1].env?.HOME).toBe("/hub/agy-accounts/3");
+    expect(calls[1].env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
     active = undefined;
     await adapter.send({ prompt: "three", executionMode: "ask" });
     expect(calls[2].env?.HOME).toBe("/Users/luka");
+    expect(calls[2].env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
     // The resolver sees the conversation, so the hub can copy its files first.
     expect(seen).toEqual(["conv-1", undefined, undefined]);
   });

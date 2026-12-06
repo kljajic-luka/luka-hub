@@ -991,10 +991,11 @@ export async function switchThreadCapacity(
 
 // ---- Mascot & Side-Channel /btw ----
 
-export async function askBtw(req: BtwRequest): Promise<BtwResponse> {
+export async function askBtw(req: BtwRequest, signal?: AbortSignal): Promise<BtwResponse> {
   return apiJson<BtwResponse>("/api/btw", {
     method: "POST",
-    body: JSON.stringify(req)
+    body: JSON.stringify(req),
+    signal
   });
 }
 

@@ -209,11 +209,13 @@ describe("Google accounts (ADR 0013)", () => {
     const accountsDir = path.join(stateDir, "agy-accounts");
     const signedIn: Record<string, number> = { ...(opts.signedIn ?? {}) };
     const homes: string[] = [];
+    const seenEnvs: Array<{ slot: string; forceFile?: string }> = [];
     const opened: string[] = [];
     const run: CommandRunner = async (_bin, args, env) => {
       const home = env.HOME ?? "";
       homes.push(home);
       const slot = home.startsWith(accountsDir) ? path.basename(home) : "host";
+      seenEnvs.push({ slot, forceFile: env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE });
       const left = slot === "host" ? 0.5 : signedIn[slot];
       if (args[0] === "usage") {
         if (left === undefined) {
@@ -234,7 +236,7 @@ describe("Google accounts (ADR 0013)", () => {
           opened.push(script);
         }
       });
-    return { service: make(), make, stateDir, realHome, accountsDir, signedIn, homes, opened };
+    return { service: make(), make, stateDir, realHome, accountsDir, signedIn, homes, seenEnvs, opened };
   }
 
   it("starts on the host login with no accounts set up", async () => {
@@ -248,11 +250,11 @@ describe("Google accounts (ADR 0013)", () => {
   });
 
   it("Add account prepares a private folder with Luka's git setup (never the keychain) and opens sign-in", async () => {
-    const { service, accountsDir, realHome, opened } = await setup();
+    const { service, accountsDir, realHome, opened, seenEnvs } = await setup();
     const added = await service.addAgyAccount();
     expect(added).toMatchObject({ slot: 1, label: "A1", opened: true });
     const home = path.join(accountsDir, "1");
-    expect(added.command).toBe(`HOME='${home}' '/opt/agy/bin/agy'`);
+    expect(added.command).toBe(`HOME='${home}' AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 '/opt/agy/bin/agy'`);
     expect((await fs.stat(home)).mode & 0o777).toBe(0o700);
     expect(await fs.readlink(path.join(home, ".gitconfig"))).toBe(path.join(realHome, ".gitconfig"));
     expect(await fs.readlink(path.join(home, ".ssh"))).toBe(path.join(realHome, ".ssh"));
@@ -260,7 +262,10 @@ describe("Google accounts (ADR 0013)", () => {
     expect(opened).toHaveLength(1);
     const script = await fs.readFile(opened[0]!, "utf8");
     expect(script).toContain(`export HOME='${home}'`);
+    expect(script).toContain("export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1");
     expect(script).toContain("exec '/opt/agy/bin/agy'");
+    expect(seenEnvs.some((e) => e.slot === "1" && e.forceFile === "1")).toBe(true);
+    expect(seenEnvs.some((e) => e.slot === "host" && e.forceFile === undefined)).toBe(true);
     // Waiting for sign-in: listed, not usable yet.
     expect(added.snapshot.agyAccounts).toEqual([
       expect.objectContaining({ slot: 1, label: "A1", signedIn: false, active: false, email: null })

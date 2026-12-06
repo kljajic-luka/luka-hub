@@ -1,15 +1,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { AGY_FORCE_FILE_TOKEN_STORAGE_ENV } from "@luka-ai-hub/core";
 
 /**
  * One home folder per Google AI Pro account (ADR 0013): `.hub/agy-accounts/<slot>/`.
  *
- * agy keeps its login per home folder. On macOS it first tries the login keychain
- * through `/usr/bin/security`; with HOME pointed at one of these folders `security`
- * finds no keychain (checked on macOS 27 with agy 1.5.25), so agy falls back to its
- * file store inside the folder and the three logins stay apart. That is why
- * `Library/Keychains` is never linked in here.
+ * agy keeps its login per home folder. On macOS it tries `/usr/bin/security` unless
+ * `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` is set; with HOME pointed at one of these
+ * folders (where `Library/Keychains` is never linked), `security` writes pop up a
+ * system "Keychain Not Found" dialog and time out after 5s. Setting that env var
+ * forces agy directly to its in-folder file store so the logins stay apart quietly.
  */
 
 export const AGY_ACCOUNT_SLOTS = [1, 2, 3] as const;
@@ -174,6 +175,15 @@ export function syncAgyConversation(id: string, targetHome: string, sourceHomes:
   return best.home;
 }
 
+export function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Manual shell command to sign one isolated account folder in without macOS Keychain prompts. */
+export function formatAgySignInCommand(home: string, agyBin: string): string {
+  return `HOME=${shellQuote(home)} ${AGY_FORCE_FILE_TOKEN_STORAGE_ENV}=1 ${shellQuote(agyBin)}`;
+}
+
 /** A double-clickable script that signs one account folder in to agy. */
 export function writeAgySignInScript(opts: {
   accountsDir: string;
@@ -182,15 +192,15 @@ export function writeAgySignInScript(opts: {
   agyBin: string;
 }): string {
   const file = path.join(opts.accountsDir, `sign-in-${opts.slot}.command`);
-  const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
   const script = [
     "#!/bin/zsh",
     `# Luka AI Hub: sign Google account ${agyAccountLabel(opts.slot)} in to Antigravity (ADR 0013).`,
-    `export HOME=${q(opts.home)}`,
+    `export HOME=${shellQuote(opts.home)}`,
+    `export ${AGY_FORCE_FILE_TOKEN_STORAGE_ENV}=1`,
     'cd "$HOME"',
     `echo "Signing in Google account ${agyAccountLabel(opts.slot)} for the hub."`,
     'echo "Pick the Google account in the browser. When agy shows its prompt you are done: type /exit or close this window."',
-    `exec ${q(opts.agyBin)}`,
+    `exec ${shellQuote(opts.agyBin)}`,
     ""
   ].join("\n");
   fs.mkdirSync(opts.accountsDir, { recursive: true, mode: 0o700 });

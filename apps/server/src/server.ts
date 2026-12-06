@@ -19,6 +19,7 @@ import {
   type AdrInput,
   type AgentActivityItem,
   type AgentAdapter,
+  type AgentResponse,
   type AgentEvent,
   type AgentSummary,
   type ContextStore,
@@ -84,10 +85,14 @@ import {
 } from "./git.js";
 import { SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
 import {
+  btwAgentName,
+  btwPresetQuestion,
   buildBtwModelPrompt,
   buildInstantBtwSummary,
   extractRunActivitySnapshot,
+  friendlyBtwError,
   resolveFastBtwModel,
+  type BtwModelCatalog,
   type BtwPreset
 } from "./btw.js";
 import { buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
@@ -208,6 +213,9 @@ const DEFAULT_MASCOT_MANIFEST = {
     dizzy: { label: "Hit a Snag", fps: 8, frames: 6 }
   }
 };
+
+/** A `/btw` model question is dropped after this long. */
+const BTW_MODEL_TIMEOUT_MS = 120_000;
 
 function isValidBtwPreset(value: unknown): value is BtwPreset {
   return value === "doing" || value === "stuck" || value === "summary";
@@ -1650,6 +1658,8 @@ export function createAppServer(deps: AppServerDeps) {
       runId?: string;
       workspaceId?: string;
       agent?: string;
+      /** Which agent should answer a model question; defaults to the run's agent. */
+      answerAgent?: string;
       preset?: string;
       question?: string;
       activity?: AgentActivityItem[];
@@ -1659,7 +1669,7 @@ export function createAppServer(deps: AppServerDeps) {
     }>(c);
 
     const preset = isValidBtwPreset(body.preset) ? body.preset : undefined;
-    const question = typeof body.question === "string" ? body.question.trim() : "";
+    const question = typeof body.question === "string" ? body.question.trim().slice(0, 2000) : "";
     if (!preset && !question) {
       throw new HttpError(400, "Either preset ('doing' | 'stuck' | 'summary') or question is required");
     }
@@ -1677,28 +1687,30 @@ export function createAppServer(deps: AppServerDeps) {
     const snapshot = extractRunActivitySnapshot({
       run: activeRun,
       events,
-      fallbackActivity: body.activity,
+      fallbackActivity: Array.isArray(body.activity) ? body.activity : undefined,
       fallbackPartialText: body.partialText,
       fallbackStartedAt: body.startedAt,
       fallbackAgent: body.agent ?? thread?.activeAgent ?? null
     });
 
     const recentMessages = thread ? db.listMessages(thread.id).slice(-6) : [];
+    const fallback = buildInstantBtwSummary(preset ?? "doing", snapshot, recentMessages);
 
     if (preset && !body.forceModel) {
-      const instant = buildInstantBtwSummary(preset, snapshot, recentMessages);
       return c.json({
         mode: "instant" as const,
         preset,
-        status: instant.verdict,
-        answer: instant.answer,
-        agent: snapshot.agent,
-        snapshot
+        status: fallback.verdict,
+        answer: fallback.answer,
+        card: fallback.card,
+        agent: snapshot.agent
       });
     }
 
     const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
+    const wanted = typeof body.answerAgent === "string" && body.answerAgent ? body.answerAgent : undefined;
     const candidateIds = [
+      wanted,
       body.agent,
       snapshot.agent ?? undefined,
       thread?.activeAgent,
@@ -1707,44 +1719,33 @@ export function createAppServer(deps: AppServerDeps) {
     ].filter((id): id is string => Boolean(id));
 
     let chosenAdapter: AgentAdapter | undefined;
-    for (const id of candidateIds) {
+    for (const id of [...new Set(candidateIds)]) {
       const candidate = adapterMap.get(id);
       if (candidate && !candidate.stub && (await candidate.available())) {
         chosenAdapter = candidate;
         break;
       }
     }
-    if (!chosenAdapter) {
-      for (const candidate of adapterMap.values()) {
-        if (!candidate.stub && (await candidate.available())) {
-          chosenAdapter = candidate;
-          break;
-        }
-      }
-    }
 
-    const effectiveQuestion =
-      question ||
-      (preset === "doing"
-        ? "What is the agent doing right now?"
-        : preset === "stuck"
-          ? "Does the current run look stuck or healthy?"
-          : "Summarize what has happened so far.");
+    const effectiveQuestion = question || btwPresetQuestion(preset ?? "doing");
 
     if (!chosenAdapter) {
-      const fallback = buildInstantBtwSummary(preset ?? "doing", snapshot, recentMessages);
       return c.json({
-        mode: "instant" as const,
+        mode: "model" as const,
         ...(preset ? { preset } : {}),
-        status: fallback.verdict,
-        answer: `${fallback.answer} (No live model adapter is currently available for a deeper /btw check.)`,
-        agent: snapshot.agent,
-        snapshot
+        status: "error" as const,
+        answer: "",
+        error: "No agent is available to answer right now (Claude Code and Antigravity both look offline).",
+        card: fallback.card,
+        agent: null
       });
     }
 
-    const startedAt = Date.now();
-    const fastOverrides = resolveFastBtwModel(chosenAdapter.id);
+    const catalog: BtwModelCatalog | undefined =
+      deps.accounts && isAccountAgent(chosenAdapter.id)
+        ? await deps.accounts.modelCatalog(chosenAdapter.id).catch(() => undefined)
+        : undefined;
+    const fast = resolveFastBtwModel(chosenAdapter.id, catalog);
     const prompt = buildBtwModelPrompt({
       question: effectiveQuestion,
       snapshot,
@@ -1752,23 +1753,53 @@ export function createAppServer(deps: AppServerDeps) {
       workspaceName: workspace.name
     });
 
-    const response = await chosenAdapter.send({
-      prompt,
-      cwd: workspace.path,
-      executionMode: "ask",
-      workspaceName: workspace.name,
-      ...fastOverrides
-    });
+    // Side questions are short: stop after two minutes, or as soon as the browser gives up.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error("timed out")), BTW_MODEL_TIMEOUT_MS);
+    const onClientGone = () => abort.abort(new Error("cancelled"));
+    c.req.raw.signal?.addEventListener("abort", onClientGone, { once: true });
+    const startedAt = Date.now();
+    let response: AgentResponse;
+    try {
+      response = await chosenAdapter.send({
+        prompt,
+        cwd: workspace.path,
+        executionMode: "ask",
+        workspaceName: workspace.name,
+        sideQuestion: true,
+        signal: abort.signal,
+        ...(fast.model ? { model: fast.model } : {}),
+        ...(fast.effort ? { effort: fast.effort } : {})
+      });
+    } catch (err) {
+      response = { agent: chosenAdapter.id, text: "", error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      clearTimeout(timer);
+      c.req.raw.signal?.removeEventListener("abort", onClientGone);
+    }
+    if (response.error && abort.signal.aborted) {
+      const reason = abort.signal.reason instanceof Error ? abort.signal.reason.message : "cancelled";
+      response = { ...response, error: reason };
+    }
 
-    if (response.error && !response.text.trim()) {
-      const fallback = buildInstantBtwSummary(preset ?? "doing", snapshot, recentMessages);
+    const meta = {
+      agent: chosenAdapter.id,
+      agentName: btwAgentName(chosenAdapter.id),
+      ...(fast.label ? { modelLabel: fast.label } : {}),
+      ...(wanted && wanted !== chosenAdapter.id ? { requestedAgent: wanted } : {}),
+      durationMs: Date.now() - startedAt
+    };
+    const text = response.text.trim();
+    if (response.error && !text) {
       return c.json({
-        mode: "instant" as const,
+        mode: "model" as const,
         ...(preset ? { preset } : {}),
-        status: fallback.verdict,
-        answer: `${fallback.answer} (/btw model call hit an error: ${response.error})`,
-        agent: chosenAdapter.id,
-        snapshot
+        status: "error" as const,
+        answer: "",
+        error: friendlyBtwError(chosenAdapter.id, response.error),
+        errorDetail: response.error.slice(0, 600),
+        card: fallback.card,
+        ...meta
       });
     }
 
@@ -1776,10 +1807,9 @@ export function createAppServer(deps: AppServerDeps) {
       mode: "model" as const,
       ...(preset ? { preset } : {}),
       status: snapshot.hasError ? ("error" as const) : ("active" as const),
-      answer: response.text.trim(),
-      agent: chosenAdapter.id,
-      durationMs: Date.now() - startedAt,
-      snapshot
+      answer: text || "(The agent returned an empty answer.)",
+      ...(response.error ? { warning: friendlyBtwError(chosenAdapter.id, response.error) } : {}),
+      ...meta
     });
   });
 
