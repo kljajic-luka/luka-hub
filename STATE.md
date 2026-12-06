@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-06T20:39:00.000Z
+Updated: 2026-12-06T22:41:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -90,6 +90,11 @@ Updated: 2026-12-06T20:39:00.000Z
   - Rive-ready: `build-rml.mjs` writes `design/mascot/rive/buddy/buddy.rml` from the same spec (6 layers, view model `state`/`stateChanged`/`boop`/`reducedMotion`/`gaze`); local build 34.8 KB, 0 errors; 8 stills match the TS renderer pixel for pixel. One approved `--publish` showed the Free-plan watermark, so the TS renderer ships
   - `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` green; browser-checked at 52 px in the app and 32–256 px in the Lab
 - **`/btw` side questions reworked (ADR 0017, Claude Code):** fixed the Antigravity `--effort` rejection (fast model now comes from the real `agy models` catalog), side-question mode for both agents (Claude with no tools or connectors), clean error handling with Retry / ask-the-other-agent, structured instant cards, strict concise model prompt, answer-agent toggle, per-thread history store with Cancel. Verified live on both Claude and Antigravity in an isolated server on port 3055; typecheck, lint (excluding gitignored worktrees), 232 tests and build green
+- **Multi-session parallelism & session context accuracy (Antigravity):**
+  - Core: stopped overwriting per-step `contextUsage` with cumulative `result.usage` in `antigravityAdapter.ts` (`2M/1M` and `15.9M/1M` bug) and multi-turn `claudeCodeAdapter.ts`, added `sanitizeContextUsage` + model-first `inferContextWindow`, shared `streamWithFreshResumeRetry` (`ClaudeCodeAdapter` + `AntigravityAdapter`), and fixed `onAbort` waking/double-error
+  - Server: added per-agent `agent_context_usage_json` + DB sanitization, `RunManager.tryReserveThread` (`409` on same-thread overlap while running different threads concurrently), per-repo `withRepoGitLock` for parallel Edit worktrees, `buildPriorThreadContext` continuation after aborted Turn 1 or composer agent switches, explicit SSE `end` on finished replays, and `contextBudget.injected` / `rootHasAgentsMd` telemetry
+  - Web: replaced global single-stream refs in `App.tsx` with per-thread `messagesByThread`/`runsByThread`/`draftsByThread`/`errorsByThread` maps (`threadSessions.ts`), persistent background SSE streams + clean EOF handling (`api.ts`), thread-pinned question cards (`MessageList.tsx`), sidebar running indicators, in-column `RoamingMascotDock` placement, boot hydration gate, and clamped per-agent `ContextRing` (`AGENTS.md` shows `0 hub prefix injected`)
+  - Checked: `npm run typecheck`, `npm run lint`, `npm test` (26 files, 241/241 tests), `npm run build`, and headless browser verification on `127.0.0.1:3011` all green
 
 ## In flight
 - hub `fix/btw-side-questions`: `/btw` rework committed locally, waiting for Luka to push and open a PR; the live hub on 3001 needs `npm run build` and a restart to pick it up
@@ -116,7 +121,6 @@ Updated: 2026-12-06T20:39:00.000Z
 ## Open questions
 - Global lessons no longer reach repos with an `AGENTS.md` (side effect of decision 9). Put cross-project rules in each repo's `AGENTS.md`, or inject only the global lessons?
 - Should the Global Brain workspace also drop the context prefix? (it has an `AGENTS.md`, but it's the brain itself)
-- The context ring still counts the context bundle for `AGENTS.md` repos, so it may overstate fill
 - Multi-account: does `agy --conversation <id>` from one Google account resume on another? First real switch will tell
 - Usage bars: update Claude's reading from Luka's interactive `claude` sessions via a status-line script in `~/.claude-personal/settings.json`?
 - Pixel buddy: move to a paid Rive plan later to ship the `.riv` without the splash, or keep the TS renderer?
