@@ -6,6 +6,7 @@ import type { Readable, Writable } from "node:stream";
 import type {
   AgentEvent,
   AgentId,
+  AgentRequest,
   AgentResponse,
   ContextWindowUsage,
   FileChangeSummary,
@@ -13,7 +14,7 @@ import type {
   HandoffPayload,
   UsageSignal
 } from "../types.js";
-import { classifyUsageSignal } from "./usageParser.js";
+import { classifyUsageSignal, sanitizeContextUsage } from "./usageParser.js";
 
 export interface ChildProcessLike {
   stdin?: Writable | null;
@@ -195,6 +196,8 @@ export async function collectStreamEvents(
   let error: string | undefined;
   let usage: UsageSignal | undefined;
   let contextUsage: ContextWindowUsage | undefined;
+  let model: string | undefined;
+  let contextWindow: number | undefined;
   let changedFiles: FileChangeSummary[] | undefined;
   let worktreePath: string | undefined;
   let worktreeBranch: string | undefined;
@@ -205,11 +208,22 @@ export async function collectStreamEvents(
     if (ev.conversationId) conversationId = ev.conversationId;
     if (ev.resultPath) resultPath = ev.resultPath;
     if (ev.usage) usage = ev.usage;
+    if (ev.model) model = ev.model;
+    if (typeof ev.contextWindow === "number" && ev.contextWindow > 0) {
+      contextWindow = ev.contextWindow;
+    }
     if (ev.contextUsage) {
       contextUsage = {
         ...contextUsage,
         ...ev.contextUsage,
-        contextWindow: ev.contextUsage.contextWindow ?? contextUsage?.contextWindow
+        contextWindow: ev.contextUsage.contextWindow ?? contextUsage?.contextWindow ?? contextWindow,
+        model: ev.contextUsage.model ?? contextUsage?.model ?? model
+      };
+    } else if (contextUsage && (ev.contextWindow || ev.model)) {
+      contextUsage = {
+        ...contextUsage,
+        ...(ev.contextWindow && !contextUsage.contextWindow ? { contextWindow: ev.contextWindow } : {}),
+        ...(ev.model && !contextUsage.model ? { model: ev.model } : {})
       };
     }
     if (ev.changedFiles) changedFiles = ev.changedFiles;
@@ -232,6 +246,10 @@ export async function collectStreamEvents(
 
   const text = finalTurnText(progressText, doneText) || pendingText || "";
 
+  const safeContextUsage = contextUsage
+    ? (sanitizeContextUsage(contextUsage, agentId, model) ?? undefined)
+    : undefined;
+
   return {
     agent: agentId,
     text,
@@ -246,7 +264,7 @@ export async function collectStreamEvents(
         pending,
         error
       }),
-    ...(contextUsage ? { contextUsage } : {}),
+    ...(safeContextUsage ? { contextUsage: safeContextUsage } : {}),
     changedFiles,
     worktreePath,
     worktreeBranch,
@@ -274,11 +292,20 @@ export async function* streamChildProcessNdjson(opts: {
   const queue: AgentEvent[] = [{ type: "start", agent: opts.agentId }];
   let wake: (() => void) | null = null;
   let finished = false;
+  let aborted = false;
   let stdoutBuf = "";
   let stderrBuf = "";
   let lastUsage: UsageSignal | undefined;
   let emittedError = false;
   let emittedDone = false;
+
+  const wakeWaiter = () => {
+    if (wake) {
+      const fn = wake;
+      wake = null;
+      fn();
+    }
+  };
 
   const push = (...items: AgentEvent[]) => {
     if (items.length === 0) return;
@@ -288,15 +315,16 @@ export async function* streamChildProcessNdjson(opts: {
       if (item.type === "done") emittedDone = true;
     }
     queue.push(...items);
-    if (wake) {
-      const fn = wake;
-      wake = null;
-      fn();
-    }
+    wakeWaiter();
   };
 
   const onAbort = () => {
-    child.kill("SIGTERM");
+    aborted = true;
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // Child may already have exited.
+    }
     const errMsg = "Aborted";
     push({
       type: "error",
@@ -305,10 +333,12 @@ export async function* streamChildProcessNdjson(opts: {
       usage: classifyUsageSignal({ agentId: opts.agentId, error: errMsg })
     });
     finished = true;
+    wakeWaiter();
   };
   opts.signal?.addEventListener("abort", onAbort, { once: true });
 
   child.stdout?.on("data", (chunk: Buffer | string) => {
+    if (aborted) return;
     stdoutBuf += chunk.toString();
     const lines = stdoutBuf.split(/\r?\n/);
     stdoutBuf = lines.pop() ?? "";
@@ -319,10 +349,12 @@ export async function* streamChildProcessNdjson(opts: {
   });
 
   child.stderr?.on("data", (chunk: Buffer | string) => {
+    if (aborted) return;
     stderrBuf += chunk.toString();
   });
 
   child.on("error", (err: Error) => {
+    if (aborted) return;
     push({
       type: "error",
       agent: opts.agentId,
@@ -334,14 +366,15 @@ export async function* streamChildProcessNdjson(opts: {
       })
     });
     finished = true;
-    if (wake) {
-      const fn = wake;
-      wake = null;
-      fn();
-    }
+    wakeWaiter();
   });
 
   child.on("close", (code) => {
+    if (aborted) {
+      finished = true;
+      wakeWaiter();
+      return;
+    }
     if (stdoutBuf.trim()) {
       push(...opts.parseLine(stdoutBuf));
       stdoutBuf = "";
@@ -367,11 +400,7 @@ export async function* streamChildProcessNdjson(opts: {
       });
     }
     finished = true;
-    if (wake) {
-      const fn = wake;
-      wake = null;
-      fn();
-    }
+    wakeWaiter();
   });
 
   try {
@@ -387,4 +416,56 @@ export async function* streamChildProcessNdjson(opts: {
   } finally {
     opts.signal?.removeEventListener("abort", onAbort);
   }
+}
+
+/**
+ * Streams a turn that tries to resume a saved CLI conversation, holding initial
+ * `start` events until the resume is accepted or refused. On refusal, emits a
+ * single fallback notice and reruns once cleanly with `resumeFallbackContext`.
+ */
+export async function* streamWithFreshResumeRetry(opts: {
+  agentId: string;
+  req: AgentRequest;
+  isRefusal: (error: string | undefined) => boolean;
+  fallbackNote: string;
+  run: (req: AgentRequest) => AsyncIterable<AgentEvent>;
+}): AsyncIterable<AgentEvent> {
+  const { agentId, req, isRefusal, fallbackNote, run } = opts;
+  if (!req.conversationId || req.resumeFallbackContext === undefined) {
+    yield* run(req);
+    return;
+  }
+
+  const held: AgentEvent[] = [];
+  let accepted = false;
+  let refused = false;
+  for await (const ev of run(req)) {
+    if (accepted) {
+      yield ev;
+      continue;
+    }
+    const error = ev.type === "error" || ev.type === "done" ? ev.error : undefined;
+    if (error && isRefusal(error)) {
+      refused = true;
+      break;
+    }
+    held.push(ev);
+    if (ev.type !== "start") {
+      accepted = true;
+      for (const h of held) yield h;
+      held.length = 0;
+    }
+  }
+  if (!refused) {
+    for (const h of held) yield h;
+    return;
+  }
+  yield {
+    type: "tool",
+    agent: agentId,
+    text: "Fresh conversation",
+    toolDetail: fallbackNote,
+    toolStatus: "done"
+  };
+  yield* run({ ...req, conversationId: undefined, context: req.resumeFallbackContext });
 }

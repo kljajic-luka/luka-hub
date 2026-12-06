@@ -113,6 +113,35 @@ export function buildResumeHandoffBrief(thread: ThreadRecord, messages: MessageR
   return thread.compactedSummary?.trim() || buildFallbackCompactSummary({ thread, messages: messages.slice(-24), changedFiles: [] });
 }
 
+/**
+ * Formats recent thread turns into a compact continuation block when a fresh CLI
+ * session starts on an existing thread that has no compacted handoff (e.g. after an
+ * aborted first turn or switching coding agents in the composer).
+ */
+export function buildPriorThreadContext(
+  messages: MessageRecord[],
+  opts: { maxMessages?: number; maxChars?: number } = {}
+): string | undefined {
+  const maxMessages = opts.maxMessages ?? 12;
+  const maxChars = opts.maxChars ?? 4000;
+  const candidates = messages
+    .filter((m) => m.content.trim() && (m.role !== "system" || !m.metadata?.compacted))
+    .slice(-maxMessages);
+  if (candidates.length === 0) return undefined;
+
+  const lines: string[] = [];
+  let total = 0;
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const m = candidates[i];
+    const speaker = m.role === "user" ? "Luka" : m.agent ?? m.role;
+    const entry = `[${speaker}]: ${clipText(m.content, 500)}`;
+    if (lines.length > 0 && total + entry.length + 2 > maxChars) break;
+    lines.unshift(entry);
+    total += entry.length + 2;
+  }
+  return lines.length > 0 ? lines.join("\n\n") : undefined;
+}
+
 function compactAgyCliConversationInBackground(conversationId: string, env: NodeJS.ProcessEnv): void {
   const bin = process.env.AGY_BIN || "agy";
   try {
@@ -144,10 +173,10 @@ export async function compactThreadSession(opts: {
 }): Promise<CompactSessionResult> {
   const targetAgent = opts.agent?.trim() || opts.thread.activeAgent;
   const previousSessionId = opts.thread.agentSessions?.[targetAgent];
-  const previousUsedTokens =
-    opts.thread.contextUsage && opts.thread.contextUsage.agent === targetAgent
-      ? opts.thread.contextUsage.usedTokens
-      : null;
+  const agentEntry =
+    opts.thread.agentContextUsage?.[targetAgent] ??
+    (opts.thread.contextUsage?.agent === targetAgent ? opts.thread.contextUsage : null);
+  const previousUsedTokens = agentEntry ? agentEntry.usedTokens : null;
 
   const allMessages = opts.db.listMessages(opts.thread.id);
   const recentMessages = allMessages.slice(-24);
@@ -225,12 +254,15 @@ export async function compactThreadSession(opts: {
 
   const nextSessions = { ...opts.thread.agentSessions };
   delete nextSessions[targetAgent];
+  const nextAgentContextUsage = { ...opts.thread.agentContextUsage };
+  delete nextAgentContextUsage[targetAgent];
   const clearContext = !opts.thread.contextUsage || opts.thread.contextUsage.agent === targetAgent;
   const now = new Date().toISOString();
 
   const updatedThread =
     opts.db.updateThread(opts.thread.id, {
       agentSessions: nextSessions,
+      agentContextUsage: nextAgentContextUsage,
       ...(clearContext ? { contextUsage: null } : {}),
       compactedSummary: summary,
       compactedAt: now

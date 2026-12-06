@@ -165,4 +165,30 @@ describe("streamReducer", () => {
     expect(msg.content).toBe("Final summary.");
     expect(res.worktreeBranch).toBe("feat/polish");
   });
+
+  it("ignores impossible cumulative contextUsage readings in streamReducer", () => {
+    const base: ThreadMessage = {
+      id: "a1",
+      threadId: "t1",
+      role: "assistant",
+      agent: "antigravity",
+      content: "",
+      metadata: null,
+      createdAt: new Date().toISOString()
+    };
+
+    const res = applyStreamEventToMessage(base, {
+      type: "context",
+      data: {
+        agent: "antigravity",
+        contextUsage: {
+          usedTokens: 15_935_878,
+          contextWindow: 1_000_000,
+          source: "antigravity"
+        }
+      }
+    });
+    expect(res.liveContextUsage).toBeUndefined();
+    expect(res.msg.metadata?.contextUsage).toBeUndefined();
+  });
 });

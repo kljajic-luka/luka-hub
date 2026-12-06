@@ -16,6 +16,7 @@ import {
   LayeredContextStore,
   Orchestrator,
   routePrompt,
+  sanitizeContextUsage,
   type AdrInput,
   type AgentActivityItem,
   type AgentAdapter,
@@ -95,7 +96,7 @@ import {
   type BtwModelCatalog,
   type BtwPreset
 } from "./btw.js";
-import { buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
+import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { RunManager } from "./runs.js";
 import {
   RolePathError,
@@ -650,6 +651,7 @@ export function createAppServer(deps: AppServerDeps) {
     runId: string;
     resumedSession?: boolean;
     compactedSummary?: string | null;
+    priorThreadContext?: string | null;
   }): Promise<{ context?: string; usedChars: number }> => {
     const injectBundle = shouldInjectContextBundle({
       workspaceKind: opts.workspace.kind,
@@ -662,6 +664,10 @@ export function createAppServer(deps: AppServerDeps) {
     const baseParts: string[] = [];
     if (!opts.resumedSession && opts.compactedSummary?.trim()) {
       baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.compactedSummary.trim()}`);
+    } else if (!opts.resumedSession && opts.priorThreadContext?.trim()) {
+      baseParts.push(
+        `=== PRIOR THREAD CONTEXT ===\n(Continuing this thread in a fresh CLI session. Earlier messages in this thread:)\n${opts.priorThreadContext.trim()}`
+      );
     }
     if (bundleResult?.bundle) {
       baseParts.push(bundleResult.bundle);
@@ -686,9 +692,9 @@ export function createAppServer(deps: AppServerDeps) {
   };
 
   /**
-   * ADR 0013: an agy turn that resumes a conversation may land on another Google account.
-   * If agy refuses the resume, the adapter reruns the turn fresh with this context: the
-   * thread's handoff brief plus the normal context bundle.
+   * When a CLI session (`agy --conversation` or `claude --resume`) cannot be resumed,
+   * the adapter reruns the turn fresh with this context: the thread's handoff brief
+   * plus the normal workspace context bundle.
    */
   const buildResumeFallbackContext = async (opts: {
     adapter: AgentAdapter;
@@ -699,7 +705,7 @@ export function createAppServer(deps: AppServerDeps) {
     includeContext?: boolean;
     runId: string;
   }): Promise<string | undefined> => {
-    if (opts.adapter.stub || opts.adapter.id !== "antigravity" || !opts.savedConversationId || !opts.thread) {
+    if (opts.adapter.stub || !opts.savedConversationId || !opts.thread) {
       return undefined;
     }
     const brief = buildResumeHandoffBrief(opts.thread, db.listMessages(opts.thread.id));
@@ -768,15 +774,30 @@ export function createAppServer(deps: AppServerDeps) {
           agent: opts.agentId
         });
 
+    const safeContextUsage = opts.contextUsage
+      ? (sanitizeContextUsage(opts.contextUsage, opts.agentId, opts.contextUsage.model ?? opts.model) ?? undefined)
+      : undefined;
+
     if (threadId && (cleanedText || opts.errorMsg)) {
+      const errorContent =
+        opts.errorMsg === "Aborted" && cleanedText.trim()
+          ? `${cleanedText}\n\n_(Stopped)_`
+          : `Error: ${opts.errorMsg}`;
       db.addMessage({
         id: messageId ?? undefined,
         threadId,
         role: "assistant",
         agent: opts.agentId,
-        content: opts.errorMsg ? `Error: ${opts.errorMsg}` : cleanedText,
+        content: opts.errorMsg ? errorContent : cleanedText,
         metadata: opts.errorMsg
-          ? { error: opts.errorMsg, usage: opts.usageSignal }
+          ? {
+              error: opts.errorMsg,
+              ...(opts.errorMsg === "Aborted" && cleanedText.trim()
+                ? { partialText: cleanedText }
+                : {}),
+              ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
+              usage: opts.usageSignal
+            }
           : {
               ...(opts.pending
                 ? {
@@ -803,7 +824,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(outputs.length > 0 ? { outputs } : {}),
               ...(questions.length > 0 ? { questions } : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
-              ...(opts.contextUsage ? { contextUsage: opts.contextUsage } : {}),
+              ...(safeContextUsage ? { contextUsage: safeContextUsage } : {}),
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
               usage: opts.usageSignal
@@ -815,32 +836,43 @@ export function createAppServer(deps: AppServerDeps) {
       if (
         opts.errorMsg &&
         opts.usedSavedSessionId &&
-        /no conversation found|conversation\b.*\bnot found|session.*not found|invalid session|unknown conversation/i.test(
+        /no conversation found|conversation\b.*\bnot found|session.*not found|invalid session|unknown conversation|could not find session/i.test(
           opts.errorMsg
         )
       ) {
         const nextSessions = { ...opts.thread.agentSessions };
         delete nextSessions[opts.agentId];
-        db.updateThread(opts.thread.id, { agentSessions: nextSessions, contextUsage: null });
-      } else if (!opts.errorMsg && (opts.sessionConversationId || opts.contextUsage || opts.thread.compactedSummary)) {
+        const nextAgentContextUsage = { ...opts.thread.agentContextUsage };
+        delete nextAgentContextUsage[opts.agentId];
+        const clearLegacy = opts.thread.contextUsage?.agent === opts.agentId;
+        db.updateThread(opts.thread.id, {
+          agentSessions: nextSessions,
+          agentContextUsage: nextAgentContextUsage,
+          ...(clearLegacy ? { contextUsage: null } : {})
+        });
+      } else if (!opts.errorMsg && (opts.sessionConversationId || safeContextUsage || opts.thread.compactedSummary)) {
         const nextSessions = opts.sessionConversationId
           ? { ...opts.thread.agentSessions, [opts.agentId]: opts.sessionConversationId }
           : opts.thread.agentSessions;
-        const nextContextUsage = opts.contextUsage
+        const nextContextUsage = safeContextUsage
           ? {
-              usedTokens: opts.contextUsage.usedTokens,
-              contextWindow: opts.contextUsage.contextWindow ?? null,
-              outputTokens: opts.contextUsage.outputTokens ?? null,
-              cacheReadTokens: opts.contextUsage.cacheReadTokens ?? null,
-              cacheCreationTokens: opts.contextUsage.cacheCreationTokens ?? null,
-              model: opts.contextUsage.model ?? opts.model ?? null,
+              usedTokens: safeContextUsage.usedTokens,
+              contextWindow: safeContextUsage.contextWindow ?? null,
+              outputTokens: safeContextUsage.outputTokens ?? null,
+              cacheReadTokens: safeContextUsage.cacheReadTokens ?? null,
+              cacheCreationTokens: safeContextUsage.cacheCreationTokens ?? null,
+              model: safeContextUsage.model ?? opts.model ?? null,
               agent: opts.agentId,
               updatedAt: new Date().toISOString()
             }
           : opts.thread.contextUsage;
+        const nextAgentContextUsage = safeContextUsage && nextContextUsage
+          ? { ...opts.thread.agentContextUsage, [opts.agentId]: nextContextUsage }
+          : opts.thread.agentContextUsage;
         db.updateThread(opts.thread.id, {
           agentSessions: nextSessions,
           contextUsage: nextContextUsage,
+          agentContextUsage: nextAgentContextUsage,
           ...(opts.thread.compactedSummary ? { compactedSummary: null } : {})
         });
       }
@@ -941,27 +973,43 @@ export function createAppServer(deps: AppServerDeps) {
       }
       await new Promise<void>((resolve) => {
         let writing: Promise<unknown> = Promise.resolve();
+        let endSent = false;
         const heartbeat = setInterval(() => {
           writing = writing
             .then(() => stream.writeSSE({ event: "ping", data: "{}" }))
             .catch(() => undefined);
         }, heartbeatMs);
-        const finish = () => {
+        const finish = (emitEndIfMissing: boolean) => {
           clearInterval(heartbeat);
+          if (emitEndIfMissing && !endSent) {
+            endSent = true;
+            const latest = runs.get(runId);
+            if (latest && latest.status !== "running") {
+              writing = writing
+                .then(() =>
+                  stream.writeSSE({
+                    event: "end",
+                    data: JSON.stringify({ runId, status: latest.status })
+                  })
+                )
+                .catch(() => undefined);
+            }
+          }
           void writing.finally(() => resolve());
         };
         const unsubscribe = runs.subscribe(runId, afterSeq, (rec) => {
           if (!rec) {
-            finish();
+            finish(true);
             return;
           }
+          if (rec.event === "end") endSent = true;
           writing = writing
             .then(() => stream.writeSSE({ event: rec.event, data: rec.data, id: String(rec.seq) }))
             .catch(() => undefined);
         });
         stream.onAbort(() => {
           unsubscribe();
-          finish();
+          finish(false);
         });
       });
     });
@@ -1043,193 +1091,218 @@ export function createAppServer(deps: AppServerDeps) {
     if (body.threadId && !thread) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
     }
-    const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
-    const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
-
-    const { agentInput, explicitPersona } = resolveGrokAgentInput(
-      body.agent || thread?.activeAgent,
-      body.persona
-    );
-    const requested = agentInput || "auto";
-    const [availableAgents, personas] = await Promise.all([
-      orchestrator.getAvailableAgentIds(),
-      store.listPersonas()
-    ]);
-
-    const route =
-      requested === "auto"
-        ? routePrompt(body.prompt, {
-            availableAgents,
-            knownPersonaIds: personas.map((p) => p.id)
-          })
-        : {
-            agentId: requested,
-            reason: "Explicit selection",
-            scores: {},
-            explicitOverride: true,
-            personaId: explicitPersona,
-            personaHandle: explicitPersona ? `@${explicitPersona}` : undefined
-          };
-    const adapter = adapterMap.get(route.agentId);
-    if (!adapter) {
-      throw new HttpError(404, `Unknown agent: ${route.agentId}`);
+    if (thread && !runs.tryReserveThread(thread.id)) {
+      throw new HttpError(
+        409,
+        "This thread already has an active run in progress. Wait for it to finish or stop it first."
+      );
     }
+    try {
+      const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
+      const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
-    const personaMeta =
-      adapter.id === "grok"
-        ? resolvePersonaMeta(explicitPersona ?? route.personaId ?? "grok-pm", personas)
+      const { agentInput, explicitPersona } = resolveGrokAgentInput(
+        body.agent || thread?.activeAgent,
+        body.persona
+      );
+      const requested = agentInput || "auto";
+      const [availableAgents, personas] = await Promise.all([
+        orchestrator.getAvailableAgentIds(),
+        store.listPersonas()
+      ]);
+
+      const route =
+        requested === "auto"
+          ? routePrompt(body.prompt, {
+              availableAgents,
+              knownPersonaIds: personas.map((p) => p.id)
+            })
+          : {
+              agentId: requested,
+              reason: "Explicit selection",
+              scores: {},
+              explicitOverride: true,
+              personaId: explicitPersona,
+              personaHandle: explicitPersona ? `@${explicitPersona}` : undefined
+            };
+      const adapter = adapterMap.get(route.agentId);
+      if (!adapter) {
+        throw new HttpError(404, `Unknown agent: ${route.agentId}`);
+      }
+
+      const personaMeta =
+        adapter.id === "grok"
+          ? resolvePersonaMeta(explicitPersona ?? route.personaId ?? "grok-pm", personas)
+          : undefined;
+
+      const target = await resolveExecutionTarget({
+        workspace,
+        thread,
+        requestedMode: body.mode,
+        adapterIsStub: adapter.stub,
+        prompt: body.prompt
+      });
+
+      const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
+
+      if (target.activeThread) {
+        db.addMessage({
+          threadId: target.activeThread.id,
+          role: "user",
+          content: body.prompt
+        });
+      }
+
+      const chatRunId = randomUUID();
+      const savedConversationId = !adapter.stub
+        ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
+        : body.conversationId;
+      const savedSelection =
+        deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
+      const priorThreadContext =
+        !adapter.stub &&
+        !savedConversationId &&
+        target.activeThread &&
+        !target.activeThread.compactedSummary
+          ? buildPriorThreadContext(priorMessages)
+          : undefined;
+      const { context, usedChars: contextChars } = await buildTurnContext({
+        store,
+        workspace,
+        includeContext: body.includeContext,
+        adapterIsStub: adapter.stub,
+        runId: chatRunId,
+        resumedSession: Boolean(!adapter.stub && savedConversationId),
+        compactedSummary: target.activeThread?.compactedSummary,
+        priorThreadContext
+      });
+      const resumeFallbackContext = await buildResumeFallbackContext({
+        adapter,
+        savedConversationId,
+        thread: target.activeThread,
+        store,
+        workspace,
+        includeContext: body.includeContext,
+        runId: chatRunId
+      });
+      const startedAt = Date.now();
+      const rawResponse = await adapter.send({
+        prompt: body.prompt,
+        context,
+        conversationId: savedConversationId,
+        ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
+        cwd: target.cwd,
+        executionMode: target.executionMode,
+        persona: personaMeta,
+        workspaceName: workspace.name,
+        threadId: target.activeThread?.id,
+        gitIdentity: target.gitIdentity
+      });
+      const durationMs = Date.now() - startedAt;
+
+      let changedFiles: FileChangeSummary[] | undefined;
+      if (
+        target.executionMode === "edit" &&
+        target.cwd &&
+        !adapter.stub &&
+        (await isGitRepoWithHead(target.cwd))
+      ) {
+        const gitStat = await getGitStatus(target.cwd, {
+          worktreePath: target.worktreePath,
+          worktreeBranch: target.worktreeBranch
+        });
+        changedFiles = gitStat.files;
+      }
+
+      const usageSignal =
+        rawResponse.usage ??
+        classifyUsageSignal({
+          agentId: adapter.id,
+          pending: rawResponse.pending,
+          error: rawResponse.error
+        });
+
+      if (adapter.id === "grok" && rawResponse.pending && rawResponse.conversationId && rawResponse.resultPath) {
+        db.createGrokRequest({
+          id: rawResponse.conversationId,
+          workspaceId: workspace.id,
+          threadId: target.activeThread?.id ?? null,
+          personaId: personaMeta?.id ?? "grok-pm",
+          personaHandle: personaMeta?.handle ?? "@grok-pm",
+          personaRole: personaMeta?.role ?? "Product Manager",
+          prompt: body.prompt,
+          packedPrompt:
+            rawResponse.packedPrompt ??
+            formatGrokPackedPrompt({
+              prompt: body.prompt,
+              context,
+              persona: personaMeta,
+              workspaceName: workspace.name,
+              conversationId: rawResponse.conversationId
+            }),
+          resultPath: rawResponse.resultPath,
+          webhookTriggered: rawResponse.webhookTriggered
+        });
+      }
+
+      const chatModel = rawResponse.contextUsage?.model ?? savedSelection?.model;
+      const chatContextUsage = rawResponse.contextUsage
+        ? (sanitizeContextUsage(
+            {
+              ...rawResponse.contextUsage,
+              contextWindow:
+                rawResponse.contextUsage.contextWindow ?? inferContextWindow(adapter.id, chatModel),
+              ...(chatModel ? { model: chatModel } : {})
+            },
+            adapter.id,
+            chatModel
+          ) ?? undefined)
         : undefined;
 
-    const target = await resolveExecutionTarget({
-      workspace,
-      thread,
-      requestedMode: body.mode,
-      adapterIsStub: adapter.stub,
-      prompt: body.prompt
-    });
-
-    if (target.activeThread) {
-      db.addMessage({
-        threadId: target.activeThread.id,
-        role: "user",
-        content: body.prompt
-      });
-    }
-
-    const chatRunId = randomUUID();
-    const savedConversationId = !adapter.stub
-      ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
-      : body.conversationId;
-    const savedSelection =
-      deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
-    const { context, usedChars: contextChars } = await buildTurnContext({
-      store,
-      workspace,
-      includeContext: body.includeContext,
-      adapterIsStub: adapter.stub,
-      runId: chatRunId,
-      resumedSession: Boolean(!adapter.stub && savedConversationId),
-      compactedSummary: target.activeThread?.compactedSummary
-    });
-    const resumeFallbackContext = await buildResumeFallbackContext({
-      adapter,
-      savedConversationId,
-      thread: target.activeThread,
-      store,
-      workspace,
-      includeContext: body.includeContext,
-      runId: chatRunId
-    });
-    const startedAt = Date.now();
-    const rawResponse = await adapter.send({
-      prompt: body.prompt,
-      context,
-      conversationId: savedConversationId,
-      ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
-      cwd: target.cwd,
-      executionMode: target.executionMode,
-      persona: personaMeta,
-      workspaceName: workspace.name,
-      threadId: target.activeThread?.id,
-      gitIdentity: target.gitIdentity
-    });
-    const durationMs = Date.now() - startedAt;
-
-    let changedFiles: FileChangeSummary[] | undefined;
-    if (
-      target.executionMode === "edit" &&
-      target.cwd &&
-      !adapter.stub &&
-      (await isGitRepoWithHead(target.cwd))
-    ) {
-      const gitStat = await getGitStatus(target.cwd, {
-        worktreePath: target.worktreePath,
-        worktreeBranch: target.worktreeBranch
-      });
-      changedFiles = gitStat.files;
-    }
-
-    const usageSignal =
-      rawResponse.usage ??
-      classifyUsageSignal({
+      const finalized = await finalizeCompletedTurn({
+        workspace,
+        store,
+        thread: target.activeThread,
         agentId: adapter.id,
+        adapterIsStub: adapter.stub,
+        personaMeta,
+        promptText: body.prompt,
+        rawText: rawResponse.text,
+        errorMsg: rawResponse.error,
+        runId: chatRunId,
         pending: rawResponse.pending,
-        error: rawResponse.error
-      });
-
-    if (adapter.id === "grok" && rawResponse.pending && rawResponse.conversationId && rawResponse.resultPath) {
-      db.createGrokRequest({
-        id: rawResponse.conversationId,
-        workspaceId: workspace.id,
-        threadId: target.activeThread?.id ?? null,
-        personaId: personaMeta?.id ?? "grok-pm",
-        personaHandle: personaMeta?.handle ?? "@grok-pm",
-        personaRole: personaMeta?.role ?? "Product Manager",
-        prompt: body.prompt,
-        packedPrompt:
-          rawResponse.packedPrompt ??
-          formatGrokPackedPrompt({
-            prompt: body.prompt,
-            context,
-            persona: personaMeta,
-            workspaceName: workspace.name,
-            conversationId: rawResponse.conversationId
-          }),
         resultPath: rawResponse.resultPath,
-        webhookTriggered: rawResponse.webhookTriggered
+        grokRequestId: rawResponse.conversationId,
+        packedPrompt: rawResponse.packedPrompt,
+        changedFiles,
+        worktreePath: target.worktreePath,
+        worktreeBranch: target.worktreeBranch,
+        usageSignal,
+        contextChars,
+        durationMs,
+        sessionConversationId: !adapter.stub ? rawResponse.conversationId : undefined,
+        usedSavedSessionId: savedConversationId,
+        contextUsage: chatContextUsage,
+        model: chatModel,
+        effort: savedSelection?.effort
       });
+
+      const response = {
+        ...rawResponse,
+        ...(chatContextUsage ? { contextUsage: chatContextUsage } : {}),
+        text: finalized.cleanedText,
+        usage: usageSignal,
+        changedFiles: changedFiles ?? rawResponse.changedFiles,
+        worktreePath: target.worktreePath ?? rawResponse.worktreePath,
+        worktreeBranch: target.worktreeBranch ?? rawResponse.worktreeBranch,
+        persona: personaMeta ?? rawResponse.persona,
+        ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+        ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {})
+      };
+      return c.json({ route, response }, response.error ? 502 : 200);
+    } finally {
+      if (thread) runs.releaseReservation(thread.id);
     }
-
-    const chatModel = rawResponse.contextUsage?.model ?? savedSelection?.model;
-    const chatContextUsage = rawResponse.contextUsage
-      ? {
-          ...rawResponse.contextUsage,
-          contextWindow:
-            rawResponse.contextUsage.contextWindow ?? inferContextWindow(adapter.id, chatModel),
-          ...(chatModel ? { model: chatModel } : {})
-        }
-      : undefined;
-
-    const finalized = await finalizeCompletedTurn({
-      workspace,
-      store,
-      thread: target.activeThread,
-      agentId: adapter.id,
-      adapterIsStub: adapter.stub,
-      personaMeta,
-      promptText: body.prompt,
-      rawText: rawResponse.text,
-      errorMsg: rawResponse.error,
-      runId: chatRunId,
-      pending: rawResponse.pending,
-      resultPath: rawResponse.resultPath,
-      grokRequestId: rawResponse.conversationId,
-      packedPrompt: rawResponse.packedPrompt,
-      changedFiles,
-      worktreePath: target.worktreePath,
-      worktreeBranch: target.worktreeBranch,
-      usageSignal,
-      contextChars,
-      durationMs,
-      sessionConversationId: !adapter.stub ? rawResponse.conversationId : undefined,
-      usedSavedSessionId: savedConversationId,
-      contextUsage: chatContextUsage,
-      model: chatModel,
-      effort: savedSelection?.effort
-    });
-
-    const response = {
-      ...rawResponse,
-      text: finalized.cleanedText,
-      usage: usageSignal,
-      changedFiles: changedFiles ?? rawResponse.changedFiles,
-      worktreePath: target.worktreePath ?? rawResponse.worktreePath,
-      worktreeBranch: target.worktreeBranch ?? rawResponse.worktreeBranch,
-      persona: personaMeta ?? rawResponse.persona,
-      ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
-      ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {})
-    };
-    return c.json({ route, response }, response.error ? 502 : 200);
   });
 
   app.post("/api/chat/stream", async (c) => {
@@ -1251,91 +1324,110 @@ export function createAppServer(deps: AppServerDeps) {
     if (body.threadId && !thread) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
     }
-    const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
-    const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
-
-    const { agentInput, explicitPersona } = resolveGrokAgentInput(
-      body.agent || thread?.activeAgent,
-      body.persona
-    );
-    const requested = agentInput || "auto";
-    const [availableAgents, personas] = await Promise.all([
-      orchestrator.getAvailableAgentIds(),
-      store.listPersonas()
-    ]);
-
-    const route =
-      requested === "auto"
-        ? routePrompt(body.prompt, {
-            availableAgents,
-            knownPersonaIds: personas.map((p) => p.id)
-          })
-        : {
-            agentId: requested,
-            reason: "Explicit selection",
-            scores: {},
-            explicitOverride: true,
-            personaId: explicitPersona,
-            personaHandle: explicitPersona ? `@${explicitPersona}` : undefined
-          };
-    const adapter = adapterMap.get(route.agentId);
-    if (!adapter) {
-      throw new HttpError(404, `Unknown agent: ${route.agentId}`);
+    if (thread && !runs.tryReserveThread(thread.id)) {
+      throw new HttpError(
+        409,
+        "This thread already has an active run in progress. Wait for it to finish or stop it first."
+      );
     }
 
-    const personaMeta =
-      adapter.id === "grok"
-        ? resolvePersonaMeta(explicitPersona ?? route.personaId ?? "grok-pm", personas)
-        : undefined;
+    let run;
+    try {
+      const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
+      const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
-    const target = await resolveExecutionTarget({
-      workspace,
-      thread,
-      requestedMode: body.mode,
-      adapterIsStub: adapter.stub,
-      prompt: body.prompt
-    });
+      const { agentInput, explicitPersona } = resolveGrokAgentInput(
+        body.agent || thread?.activeAgent,
+        body.persona
+      );
+      const requested = agentInput || "auto";
+      const [availableAgents, personas] = await Promise.all([
+        orchestrator.getAvailableAgentIds(),
+        store.listPersonas()
+      ]);
 
-    const promptText = body.prompt;
-    if (target.activeThread) {
-      db.addMessage({
-        threadId: target.activeThread.id,
-        role: "user",
-        content: promptText
+      const route =
+        requested === "auto"
+          ? routePrompt(body.prompt, {
+              availableAgents,
+              knownPersonaIds: personas.map((p) => p.id)
+            })
+          : {
+              agentId: requested,
+              reason: "Explicit selection",
+              scores: {},
+              explicitOverride: true,
+              personaId: explicitPersona,
+              personaHandle: explicitPersona ? `@${explicitPersona}` : undefined
+            };
+      const adapter = adapterMap.get(route.agentId);
+      if (!adapter) {
+        throw new HttpError(404, `Unknown agent: ${route.agentId}`);
+      }
+
+      const personaMeta =
+        adapter.id === "grok"
+          ? resolvePersonaMeta(explicitPersona ?? route.personaId ?? "grok-pm", personas)
+          : undefined;
+
+      const target = await resolveExecutionTarget({
+        workspace,
+        thread,
+        requestedMode: body.mode,
+        adapterIsStub: adapter.stub,
+        prompt: body.prompt
       });
-    }
 
-    const streamRunId = randomUUID();
-    const savedConversationId = !adapter.stub
-      ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
-      : body.conversationId;
-    const savedSelection =
-      deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
-    const { context, usedChars: contextChars } = await buildTurnContext({
-      store,
-      workspace,
-      includeContext: body.includeContext,
-      adapterIsStub: adapter.stub,
-      runId: streamRunId,
-      resumedSession: Boolean(!adapter.stub && savedConversationId),
-      compactedSummary: target.activeThread?.compactedSummary
-    });
-    const resumeFallbackContext = await buildResumeFallbackContext({
-      adapter,
-      savedConversationId,
-      thread: target.activeThread,
-      store,
-      workspace,
-      includeContext: body.includeContext,
-      runId: streamRunId
-    });
+      const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
 
-    const run = runs.start(
-      {
-        threadId: target.activeThread?.id ?? null,
-        workspaceId: workspace.id,
-        agent: adapter.id
-      },
+      const promptText = body.prompt;
+      if (target.activeThread) {
+        db.addMessage({
+          threadId: target.activeThread.id,
+          role: "user",
+          content: promptText
+        });
+      }
+
+      const streamRunId = randomUUID();
+      const savedConversationId = !adapter.stub
+        ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
+        : body.conversationId;
+      const savedSelection =
+        deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
+      const priorThreadContext =
+        !adapter.stub &&
+        !savedConversationId &&
+        target.activeThread &&
+        !target.activeThread.compactedSummary
+          ? buildPriorThreadContext(priorMessages)
+          : undefined;
+      const { context, usedChars: contextChars } = await buildTurnContext({
+        store,
+        workspace,
+        includeContext: body.includeContext,
+        adapterIsStub: adapter.stub,
+        runId: streamRunId,
+        resumedSession: Boolean(!adapter.stub && savedConversationId),
+        compactedSummary: target.activeThread?.compactedSummary,
+        priorThreadContext
+      });
+      const resumeFallbackContext = await buildResumeFallbackContext({
+        adapter,
+        savedConversationId,
+        thread: target.activeThread,
+        store,
+        workspace,
+        includeContext: body.includeContext,
+        runId: streamRunId
+      });
+
+      run = runs.start(
+        {
+          threadId: target.activeThread?.id ?? null,
+          workspaceId: workspace.id,
+          agent: adapter.id
+        },
       async (emitRaw, signal) => {
         const emit = async (frame: { event: string; data: string }) => {
           emitRaw(frame.event, frame.data);
@@ -1412,22 +1504,55 @@ export function createAppServer(deps: AppServerDeps) {
             if (ev.contextUsage) {
               const effectiveModel = ev.contextUsage.model ?? resolvedModel;
               if (effectiveModel) resolvedModel = effectiveModel;
-              latestContextUsage = {
+              const explicitWindow =
+                ev.contextUsage.contextWindow ?? latestContextUsage?.contextWindow ?? ev.contextWindow;
+              const fallbackWindow = inferContextWindow(adapter.id, effectiveModel);
+              const candidateContext: ContextWindowUsage = {
                 ...latestContextUsage,
                 ...ev.contextUsage,
-                contextWindow:
-                  ev.contextUsage.contextWindow ??
-                  latestContextUsage?.contextWindow ??
-                  inferContextWindow(adapter.id, effectiveModel),
+                contextWindow: explicitWindow ?? fallbackWindow,
                 ...(effectiveModel ? { model: effectiveModel } : {})
               };
-              emit({
-                event: "context",
-                data: JSON.stringify({
-                  agent: adapter.id,
-                  contextUsage: latestContextUsage
-                })
-              });
+              const safeMax = explicitWindow
+                ? explicitWindow * 1.05
+                : Math.max(fallbackWindow ?? 0, 1_000_000) * 1.05;
+              if (candidateContext.usedTokens <= safeMax) {
+                latestContextUsage = candidateContext;
+                emit({
+                  event: "context",
+                  data: JSON.stringify({
+                    agent: adapter.id,
+                    contextUsage: latestContextUsage
+                  })
+                });
+              }
+            } else if (latestContextUsage && (ev.contextWindow || ev.model)) {
+              const effectiveModel = latestContextUsage.model ?? ev.model ?? resolvedModel;
+              const nextWindow =
+                ev.contextWindow && ev.contextWindow > 0
+                  ? ev.contextWindow
+                  : latestContextUsage.contextWindow ?? inferContextWindow(adapter.id, effectiveModel);
+              if (
+                nextWindow !== latestContextUsage.contextWindow ||
+                (effectiveModel && effectiveModel !== latestContextUsage.model)
+              ) {
+                const updated: ContextWindowUsage = {
+                  ...latestContextUsage,
+                  ...(nextWindow ? { contextWindow: nextWindow } : {}),
+                  ...(effectiveModel ? { model: effectiveModel } : {})
+                };
+                latestContextUsage =
+                  sanitizeContextUsage(updated, adapter.id, effectiveModel) ?? undefined;
+                if (latestContextUsage) {
+                  emit({
+                    event: "context",
+                    data: JSON.stringify({
+                      agent: adapter.id,
+                      contextUsage: latestContextUsage
+                    })
+                  });
+                }
+              }
             }
             if (ev.type === "thinking" || ev.type === "tool") {
               upsertActivity(activity, ev, 200);
@@ -1553,6 +1678,15 @@ export function createAppServer(deps: AppServerDeps) {
           });
         }
 
+        if (latestContextUsage) {
+          latestContextUsage =
+            sanitizeContextUsage(
+              latestContextUsage,
+              adapter.id,
+              latestContextUsage.model ?? resolvedModel
+            ) ?? undefined;
+        }
+
         const finalized = await finalizeCompletedTurn({
           workspace,
           store,
@@ -1617,7 +1751,10 @@ export function createAppServer(deps: AppServerDeps) {
           });
         }
       }
-    );
+      );
+    } finally {
+      if (thread) runs.releaseReservation(thread.id);
+    }
 
     return pipeRunToSSE(c, run.id, 0);
   });
@@ -2834,21 +2971,32 @@ export function createAppServer(deps: AppServerDeps) {
     if (!existing) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
-    const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
-    const nextSessions = { ...existing.agentSessions };
-    if (body.agent) {
-      delete nextSessions[body.agent];
-    } else {
-      for (const k of Object.keys(nextSessions)) delete nextSessions[k];
+    if (!runs.tryReserveThread(id)) {
+      throw new HttpError(409, "Cannot reset session while a run is active on this thread.");
     }
-    const clearContext = !body.agent || existing.contextUsage?.agent === body.agent;
-    const thread = db.updateThread(id, {
-      agentSessions: nextSessions,
-      ...(clearContext ? { contextUsage: null } : {}),
-      compactedSummary: null,
-      compactedAt: null
-    });
-    return c.json({ thread });
+    try {
+      const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
+      const nextSessions = { ...existing.agentSessions };
+      const nextAgentContextUsage = { ...existing.agentContextUsage };
+      if (body.agent) {
+        delete nextSessions[body.agent];
+        delete nextAgentContextUsage[body.agent];
+      } else {
+        for (const k of Object.keys(nextSessions)) delete nextSessions[k];
+        for (const k of Object.keys(nextAgentContextUsage)) delete nextAgentContextUsage[k];
+      }
+      const clearContext = !body.agent || existing.contextUsage?.agent === body.agent;
+      const thread = db.updateThread(id, {
+        agentSessions: nextSessions,
+        agentContextUsage: nextAgentContextUsage,
+        ...(clearContext ? { contextUsage: null } : {}),
+        compactedSummary: null,
+        compactedAt: null
+      });
+      return c.json({ thread });
+    } finally {
+      runs.releaseReservation(id);
+    }
   });
 
   app.post("/api/threads/:id/compact", async (c) => {
@@ -2857,17 +3005,24 @@ export function createAppServer(deps: AppServerDeps) {
     if (!existing) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
-    const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
-    const { workspace } = resolveWorkspaceContext(existing.workspaceId);
-    const result = await compactThreadSession({
-      db,
-      thread: existing,
-      workspace,
-      agent: body.agent,
-      adapters: deps.adapters,
-      agyEnv: () => deps.accounts?.agyTurnEnv() ?? process.env
-    });
-    return c.json(result);
+    if (!runs.tryReserveThread(id)) {
+      throw new HttpError(409, "Cannot compact session while a run is active on this thread.");
+    }
+    try {
+      const body = await readJsonBody<{ agent?: string }>(c).catch(() => ({ agent: undefined }));
+      const { workspace } = resolveWorkspaceContext(existing.workspaceId);
+      const result = await compactThreadSession({
+        db,
+        thread: existing,
+        workspace,
+        agent: body.agent,
+        adapters: deps.adapters,
+        agyEnv: () => deps.accounts?.agyTurnEnv() ?? process.env
+      });
+      return c.json(result);
+    } finally {
+      runs.releaseReservation(id);
+    }
   });
 
   /**
@@ -2887,81 +3042,91 @@ export function createAppServer(deps: AppServerDeps) {
     if (!existing) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
-    const body = await readJsonBody<{ targetAgent?: unknown; model?: unknown; effort?: unknown; account?: unknown }>(c);
-    const targetAgent = typeof body.targetAgent === "string" ? body.targetAgent.trim() : "";
-    if (!targetAgent) throw new HttpError(400, "targetAgent is required");
-    if (!isAccountAgent(targetAgent)) {
-      throw new HttpError(400, `Capacity switch supports claude and antigravity, not: ${targetAgent}`);
+    if (!runs.tryReserveThread(id)) {
+      throw new HttpError(409, "Cannot switch capacity while a run is active on this thread.");
     }
-    if (!deps.adapters.some((a) => a.id === targetAgent)) {
-      throw new HttpError(400, `Agent is not configured on this hub: ${targetAgent}`);
-    }
-    const wantsAccount = body.account !== undefined && body.account !== null;
-    if (wantsAccount && targetAgent !== "antigravity") {
-      throw new HttpError(400, "Only Antigravity has more than one Google account to switch to");
-    }
-    const accounts = requireAccounts();
-    const hasPick = (body.model !== undefined && body.model !== null && body.model !== "") ||
-      (body.effort !== undefined && body.effort !== null);
-    const fromAgent = existing.activeAgent;
-
-    // Validate and apply the account and the pick first, so a bad choice never costs a compaction.
-    let account = null;
-    let accountChanged = false;
     try {
-      if (wantsAccount) {
-        const before = accounts.activeAgySlot();
-        account = await accounts.setActiveAgyAccount(body.account);
-        accountChanged = before !== accounts.activeAgySlot();
+      const body = await readJsonBody<{ targetAgent?: unknown; model?: unknown; effort?: unknown; account?: unknown }>(c);
+      const targetAgent = typeof body.targetAgent === "string" ? body.targetAgent.trim() : "";
+      if (!targetAgent) throw new HttpError(400, "targetAgent is required");
+      if (!isAccountAgent(targetAgent)) {
+        throw new HttpError(400, `Capacity switch supports claude and antigravity, not: ${targetAgent}`);
       }
-      if (hasPick) {
-        account = await accounts.setSelection(targetAgent, { model: body.model || undefined, effort: body.effort ?? undefined });
+      if (!deps.adapters.some((a) => a.id === targetAgent)) {
+        throw new HttpError(400, `Agent is not configured on this hub: ${targetAgent}`);
       }
-    } catch (err) {
-      if (err instanceof SelectionError) throw new HttpError(400, err.message);
-      throw err;
-    }
+      const wantsAccount = body.account !== undefined && body.account !== null;
+      if (wantsAccount && targetAgent !== "antigravity") {
+        throw new HttpError(400, "Only Antigravity has more than one Google account to switch to");
+      }
+      const accounts = requireAccounts();
+      const hasPick = (body.model !== undefined && body.model !== null && body.model !== "") ||
+        (body.effort !== undefined && body.effort !== null);
+      const fromAgent = existing.activeAgent;
 
-    if (fromAgent === targetAgent) {
-      if (!hasPick && !wantsAccount) {
-        throw new HttpError(400, "Nothing to switch: pass an account, a model or an effort for the current agent");
+      // Validate and apply the account and the pick first, so a bad choice never costs a compaction.
+      let account = null;
+      let accountChanged = false;
+      try {
+        if (wantsAccount) {
+          const before = accounts.activeAgySlot();
+          account = await accounts.setActiveAgyAccount(body.account);
+          accountChanged = before !== accounts.activeAgySlot();
+        }
+        if (hasPick) {
+          account = await accounts.setSelection(targetAgent, { model: body.model || undefined, effort: body.effort ?? undefined });
+        }
+      } catch (err) {
+        if (err instanceof SelectionError) throw new HttpError(400, err.message);
+        throw err;
       }
-      return c.json({
-        switchType: accountChanged ? ("account_switch" as const) : ("pool_hop" as const),
-        fromAgent,
+
+      if (fromAgent === targetAgent) {
+        if (!hasPick && !wantsAccount) {
+          throw new HttpError(400, "Nothing to switch: pass an account, a model or an effort for the current agent");
+        }
+        return c.json({
+          switchType: accountChanged ? ("account_switch" as const) : ("pool_hop" as const),
+          fromAgent,
+          thread: existing,
+          account,
+          summary: null,
+          message: null
+        });
+      }
+
+      const { workspace } = resolveWorkspaceContext(existing.workspaceId);
+      const compacted = await compactThreadSession({
+        db,
         thread: existing,
-        account,
-        summary: null,
-        message: null
+        workspace,
+        agent: fromAgent,
+        adapters: deps.adapters,
+        summarizeWith: targetAgent,
+        agyEnv: () => accounts.agyTurnEnv()
       });
+      const nextSessions = { ...compacted.thread.agentSessions };
+      delete nextSessions[targetAgent];
+      const nextAgentContextUsage = { ...compacted.thread.agentContextUsage };
+      delete nextAgentContextUsage[targetAgent];
+      const thread =
+        db.updateThread(id, {
+          activeAgent: targetAgent,
+          agentSessions: nextSessions,
+          agentContextUsage: nextAgentContextUsage,
+          ...(compacted.thread.contextUsage?.agent === targetAgent ? { contextUsage: null } : {})
+        }) ?? compacted.thread;
+      return c.json({
+        switchType: "cross_agent" as const,
+        fromAgent,
+        thread,
+        account: account ?? (await accounts.snapshot(targetAgent).catch(() => null)),
+        summary: compacted.summary,
+        message: compacted.message
+      });
+    } finally {
+      runs.releaseReservation(id);
     }
-
-    const { workspace } = resolveWorkspaceContext(existing.workspaceId);
-    const compacted = await compactThreadSession({
-      db,
-      thread: existing,
-      workspace,
-      agent: fromAgent,
-      adapters: deps.adapters,
-      summarizeWith: targetAgent,
-      agyEnv: () => accounts.agyTurnEnv()
-    });
-    const nextSessions = { ...compacted.thread.agentSessions };
-    delete nextSessions[targetAgent];
-    const thread =
-      db.updateThread(id, {
-        activeAgent: targetAgent,
-        agentSessions: nextSessions,
-        ...(compacted.thread.contextUsage?.agent === targetAgent ? { contextUsage: null } : {})
-      }) ?? compacted.thread;
-    return c.json({
-      switchType: "cross_agent" as const,
-      fromAgent,
-      thread,
-      account: account ?? (await accounts.snapshot(targetAgent).catch(() => null)),
-      summary: compacted.summary,
-      message: compacted.message
-    });
   });
 
   app.get("/api/usage", (c) => {
@@ -3201,13 +3366,18 @@ export function createAppServer(deps: AppServerDeps) {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const refreshTools = c.req.query("refresh") === "1";
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const [agentSummaries, usageSummary, bundleMeta, personas, tools] = await Promise.all([
+    const [agentSummaries, usageSummary, bundleMeta, hasRootAgentsMd, personas, tools] = await Promise.all([
       listAgentSummaries(),
       Promise.resolve(db.getUsageSummary(workspace.id)),
       store.buildContextBundleWithMeta(),
+      workspace.kind === "repo" ? rootHasAgentsMd(workspace.path) : Promise.resolve(false),
       store.listPersonas(),
       toolsMonitor.getStatus(refreshTools)
     ]);
+    const bundleInjected = shouldInjectContextBundle({
+      workspaceKind: workspace.kind,
+      rootHasAgentsMd: hasRootAgentsMd
+    });
 
     const usageByAgent = new Map(usageSummary.map((u) => [u.agent, u]));
     const pendingGrokCount = db.countPendingGrokRequests(workspace.id);
@@ -3243,10 +3413,12 @@ export function createAppServer(deps: AppServerDeps) {
       workspaceId: workspace.id,
       agents,
       contextBudget: {
-        usedChars: bundleMeta.usedChars,
+        usedChars: bundleInjected ? bundleMeta.usedChars : 0,
         maxChars: bundleMeta.maxChars,
-        truncated: bundleMeta.truncated,
-        sources: bundleMeta.sources
+        truncated: bundleInjected ? bundleMeta.truncated : false,
+        sources: bundleInjected ? bundleMeta.sources : [],
+        injected: bundleInjected,
+        rootHasAgentsMd: hasRootAgentsMd
       },
       grok: {
         pendingCount: pendingGrokCount,

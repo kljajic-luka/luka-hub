@@ -1,4 +1,4 @@
-import type { TwoStepChainPreset } from "../types.ts";
+import type { ThreadContextUsage, ThreadRecord, TwoStepChainPreset } from "../types.ts";
 
 export function formatChars(chars: number): string {
   if (chars >= 1000) {
@@ -77,16 +77,77 @@ export function getAgentVisual(agentId: string | null | undefined): AgentVisualM
 export function inferContextWindowClient(agentId: string | null | undefined, model?: string | null): number | undefined {
   const normAgent = (agentId ?? "").toLowerCase();
   const normModel = (model ?? "").toLowerCase();
-  if (/gemini-(?:2\.5|3|4)|orchestrator/i.test(normModel) || normAgent === "antigravity") {
+  if (/gemini-(?:2\.5|3|4)|orchestrator/i.test(normModel)) {
     return 1_000_000;
   }
-  if (/claude-(?:opus|sonnet)-5|1m/i.test(normModel)) {
+  if (/claude-(?:opus|sonnet)-5|(?:\[1m\]|\b1m\b)/i.test(normModel)) {
+    return 1_000_000;
+  }
+  if (normModel.startsWith("claude-")) {
+    return 200_000;
+  }
+  if (normAgent === "antigravity") {
     return 1_000_000;
   }
   if (normAgent === "claude") {
     return 200_000;
   }
   return undefined;
+}
+
+/**
+ * Validates a single-step context usage snapshot on the client, rejecting
+ * cumulative/corrupt readings above 105% of the effective context window.
+ */
+export function sanitizeContextUsageClient(
+  usage: ThreadContextUsage | null | undefined,
+  agentId?: string | null,
+  activeModel?: string | null
+): ThreadContextUsage | null {
+  if (!usage || typeof usage.usedTokens !== "number" || !Number.isFinite(usage.usedTokens)) {
+    return null;
+  }
+  if (usage.usedTokens < 0) return null;
+  const effectiveWindow =
+    usage.contextWindow && usage.contextWindow > 0
+      ? usage.contextWindow
+      : inferContextWindowClient(agentId ?? usage.agent, usage.model ?? activeModel);
+  if (effectiveWindow && effectiveWindow > 0 && usage.usedTokens > effectiveWindow * 1.05) {
+    return null;
+  }
+  return usage;
+}
+
+/**
+ * Resolves the active per-agent context window reading and clamped fill fraction
+ * (`0..1`) for a thread + selected agent.
+ */
+export function resolveThreadContextUsage(
+  thread: ThreadRecord | null,
+  selectedAgent: string,
+  activeModel?: string | null
+): {
+  usage: ThreadContextUsage | null;
+  effectiveWindow: number | undefined;
+  fraction: number;
+  isEstimated: boolean;
+} {
+  const rawUsage =
+    thread?.agentContextUsage?.[selectedAgent] ??
+    (thread?.contextUsage && thread.contextUsage.agent === selectedAgent ? thread.contextUsage : null);
+  const usage = sanitizeContextUsageClient(rawUsage, selectedAgent, activeModel);
+  const effectiveWindow =
+    usage?.contextWindow && usage.contextWindow > 0
+      ? usage.contextWindow
+      : inferContextWindowClient(selectedAgent, usage?.model ?? activeModel);
+  const isEstimated = !(usage?.contextWindow && usage.contextWindow > 0);
+  const fraction =
+    usage && usage.usedTokens > 0 && effectiveWindow && effectiveWindow > 0
+      ? Math.min(1, Math.max(0, usage.usedTokens / effectiveWindow))
+      : usage && usage.usedTokens > 0
+        ? Math.min(0.85, Math.max(0.08, usage.usedTokens / 1_000_000))
+        : 0;
+  return { usage, effectiveWindow, fraction, isEstimated };
 }
 
 const CLAUDE_ALIAS_LABELS: Record<string, string> = {

@@ -60,6 +60,7 @@ interface MessageListProps {
   onOpenFileDiff: (filePath: string | null) => void;
   onOpenOutput: (output: RunOutputRecord) => void;
   onAnswerQuestions: (
+    threadId: string,
     messageId: string,
     answers: Record<string, string | string[]>,
     formattedReply: string
@@ -99,11 +100,19 @@ export function MessageList({
   const [celebratingMessageId, setCelebratingMessageId] = useState<string | null>(null);
   const [expandedCompacts, setExpandedCompacts] = useState<Record<string, boolean>>({});
   const prevStreamingIdRef = useRef<string | null>(null);
+  const prevThreadIdRef = useRef<string | null | undefined>(threadId);
 
   const pendingById = new Map(pendingGrokRequests.map((r) => [r.id, r]));
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
   useEffect(() => {
+    const prevThread = prevThreadIdRef.current;
+    prevThreadIdRef.current = threadId;
+    if (prevThread !== threadId) {
+      prevStreamingIdRef.current = streamingMessageId;
+      setCelebratingMessageId(null);
+      return undefined;
+    }
     const prev = prevStreamingIdRef.current;
     prevStreamingIdRef.current = streamingMessageId;
     if (prev && !streamingMessageId && lastAssistantId) {
@@ -115,7 +124,7 @@ export function MessageList({
       }
     }
     return undefined;
-  }, [streamingMessageId, lastAssistantId, messages]);
+  }, [threadId, streamingMessageId, lastAssistantId, messages]);
 
   async function handleCopy(id: string, text: string) {
     const ok = await copyToClipboard(text);
@@ -365,7 +374,9 @@ export function MessageList({
                 questions={questions}
                 savedAnswers={meta.questionAnswers}
                 busy={busy}
-                onSubmitAnswers={onAnswerQuestions}
+                onSubmitAnswers={(messageId, answers, formattedReply) =>
+                  onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
+                }
               />
             )}
 

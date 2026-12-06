@@ -212,4 +212,30 @@ describe("git worktree & safety helpers", () => {
     expect(upgraded.created).toBe(false);
     expect(upgraded.worktreeBranch).toBe("fix/safari-refresh-bug-ios");
   });
+
+  it("serializes concurrent worktree creation on the same repo without collisions or lock errors", async () => {
+    const repo = await initTempRepo();
+    const [a, b, c] = await Promise.all([
+      ensureThreadWorktree({
+        repoPath: repo,
+        threadId: "parallel-1",
+        threadTitle: "Implement metrics"
+      }),
+      ensureThreadWorktree({
+        repoPath: repo,
+        threadId: "parallel-2",
+        threadTitle: "Implement metrics"
+      }),
+      ensureThreadWorktree({
+        repoPath: repo,
+        threadId: "parallel-3",
+        threadTitle: "Implement metrics"
+      })
+    ]);
+    const branches = new Set([a.worktreeBranch, b.worktreeBranch, c.worktreeBranch]);
+    expect(branches.size).toBe(3);
+    expect(a.created).toBe(true);
+    expect(b.created).toBe(true);
+    expect(c.created).toBe(true);
+  });
 });

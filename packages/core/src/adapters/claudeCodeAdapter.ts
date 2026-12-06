@@ -22,10 +22,11 @@ import {
   formatHandoffPrompt,
   formatPromptWithContext,
   streamChildProcessNdjson,
+  streamWithFreshResumeRetry,
   type BinaryChecker,
   type SpawnLike
 } from "./spawnUtils.js";
-import { classifyUsageSignal, scrubPersonalEnv } from "./usageParser.js";
+import { classifyUsageSignal, sanitizeContextUsage, scrubPersonalEnv } from "./usageParser.js";
 import {
   applyAgentGuards,
   CLAUDE_DISALLOWED_TOOLS,
@@ -233,47 +234,73 @@ function extractClaudeContextUsage(data: Record<string, unknown>): ContextWindow
       ? (usageObj.iterations as Array<Record<string, unknown>>)
       : [];
     const lastIter = iterations.length > 0 ? iterations[iterations.length - 1] : undefined;
-    const refUsage = lastIter && sumClaudeContextTokens(lastIter) > 0 ? lastIter : usageObj;
+    const hasSingleIterFallback = !lastIter && data.num_turns === 1;
+    const refUsage =
+      lastIter && sumClaudeContextTokens(lastIter) > 0
+        ? lastIter
+        : hasSingleIterFallback
+          ? usageObj
+          : undefined;
     const usedTokens = sumClaudeContextTokens(refUsage);
 
-    let contextWindow: number | undefined;
-    let model: string | undefined;
-    const modelUsage = data.modelUsage as Record<string, Record<string, unknown> | undefined> | undefined;
-    if (modelUsage && typeof modelUsage === "object") {
-      for (const [key, entry] of Object.entries(modelUsage)) {
-        if (!model && key) model = key;
-        if (entry && typeof entry.contextWindow === "number" && entry.contextWindow > 0) {
-          contextWindow = entry.contextWindow;
-          model = key || model;
-          break;
-        }
-      }
-    }
+    const { contextWindow, model } = extractClaudeResultMeta(data);
 
-    if (usedTokens <= 0 && !contextWindow) return undefined;
-    const outputTokens =
-      typeof usageObj?.output_tokens === "number" ? usageObj.output_tokens : undefined;
-    const cacheReadTokens =
-      typeof refUsage?.cache_read_input_tokens === "number" && refUsage.cache_read_input_tokens > 0
-        ? refUsage.cache_read_input_tokens
-        : undefined;
-    const cacheCreationTokens =
-      typeof refUsage?.cache_creation_input_tokens === "number" &&
-      refUsage.cache_creation_input_tokens > 0
-        ? refUsage.cache_creation_input_tokens
-        : undefined;
-    return {
+    if (usedTokens <= 0) return undefined;
+    const candidate: ContextWindowUsage = {
       usedTokens,
       ...(contextWindow ? { contextWindow } : {}),
-      ...(outputTokens !== undefined ? { outputTokens } : {}),
-      ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
-      ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
+      ...(typeof usageObj?.output_tokens === "number" ? { outputTokens: usageObj.output_tokens } : {}),
+      ...(typeof refUsage?.cache_read_input_tokens === "number" && refUsage.cache_read_input_tokens > 0
+        ? { cacheReadTokens: refUsage.cache_read_input_tokens }
+        : {}),
+      ...(typeof refUsage?.cache_creation_input_tokens === "number" &&
+      refUsage.cache_creation_input_tokens > 0
+        ? { cacheCreationTokens: refUsage.cache_creation_input_tokens }
+        : {}),
       ...(model ? { model } : {}),
       source: "claude"
     };
+    return sanitizeContextUsage(candidate, "claude", model) ?? undefined;
   }
 
   return undefined;
+}
+
+function extractClaudeResultMeta(data: Record<string, unknown>): {
+  contextWindow?: number;
+  model?: string;
+} {
+  let contextWindow: number | undefined;
+  let model: string | undefined;
+  const modelUsage = data.modelUsage as Record<string, Record<string, unknown> | undefined> | undefined;
+  if (modelUsage && typeof modelUsage === "object") {
+    for (const [key, entry] of Object.entries(modelUsage)) {
+      if (!model && key) model = key;
+      if (entry && typeof entry.contextWindow === "number" && entry.contextWindow > 0) {
+        contextWindow = entry.contextWindow;
+        model = key || model;
+        break;
+      }
+    }
+  }
+  return { contextWindow, model };
+}
+
+const CLAUDE_RESUME_REFUSAL_PATTERNS: readonly RegExp[] = [
+  /no conversation found/i,
+  /conversation\b[^.\n]*\bnot found/i,
+  /session\b[^.\n]*\bnot found/i,
+  /could not find session/i,
+  /invalid session id/i
+];
+
+const CLAUDE_RESUME_FALLBACK_NOTE =
+  "The saved Claude session could not be resumed, so the turn continues in a fresh session with thread context.";
+
+/** True when Claude CLI refused to resume the saved `--resume` session id. */
+export function isClaudeResumeRefusal(error: string | undefined): boolean {
+  if (!error) return false;
+  return CLAUDE_RESUME_REFUSAL_PATTERNS.some((re) => re.test(error));
 }
 
 function extractClaudeRawUsage(data: Record<string, unknown>): {
@@ -427,6 +454,7 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
     const resultText = typeof data.result === "string" ? data.result : undefined;
     const rawUsage = extractClaudeRawUsage(data);
     const contextUsage = extractClaudeContextUsage(data);
+    const { contextWindow, model } = extractClaudeResultMeta(data);
     if (data.is_error === true) {
       const errMsg = resultText || "Claude CLI returned an error result";
       return [
@@ -437,6 +465,8 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
           conversationId: sessionId,
           usage: classifyUsageSignal({ agentId, error: errMsg, rawUsage }),
           ...(contextUsage ? { contextUsage } : {}),
+          ...(contextWindow ? { contextWindow } : {}),
+          ...(model ? { model } : {}),
           raw: data
         }
       ];
@@ -449,6 +479,8 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
         conversationId: sessionId,
         usage: classifyUsageSignal({ agentId, rawUsage }),
         ...(contextUsage ? { contextUsage } : {}),
+        ...(contextWindow ? { contextWindow } : {}),
+        ...(model ? { model } : {}),
         raw: data
       }
     ];
@@ -571,30 +603,39 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }),
       { gitIdentity: req.gitIdentity }
     );
-    return streamChildProcessNdjson({
-      agentId: this.id,
-      command: this.bin,
-      args: this.buildArgs(req),
-      cwd: req.cwd ?? this.defaultCwd,
-      env,
-      signal: req.signal,
-      spawnFn: this.spawnFn,
-      parseLine: (line) => {
-        const events = parseClaudeNdjsonLine(line, this.id);
-        if (this.onRateLimit) {
-          for (const ev of events) {
-            const snapshot = parseClaudeRateLimitEvent(ev.raw);
-            if (snapshot) {
-              try {
-                this.onRateLimit(snapshot);
-              } catch {
-                // Usage capture must never break a turn.
+    const run = (r: AgentRequest) =>
+      streamChildProcessNdjson({
+        agentId: this.id,
+        command: this.bin,
+        args: this.buildArgs(r),
+        cwd: r.cwd ?? this.defaultCwd,
+        env,
+        signal: r.signal,
+        spawnFn: this.spawnFn,
+        parseLine: (line) => {
+          const events = parseClaudeNdjsonLine(line, this.id);
+          if (this.onRateLimit) {
+            for (const ev of events) {
+              const snapshot = parseClaudeRateLimitEvent(ev.raw);
+              if (snapshot) {
+                try {
+                  this.onRateLimit(snapshot);
+                } catch {
+                  // Usage capture must never break a turn.
+                }
               }
             }
           }
+          return events;
         }
-        return events;
-      }
+      });
+
+    return streamWithFreshResumeRetry({
+      agentId: this.id,
+      req,
+      isRefusal: isClaudeResumeRefusal,
+      fallbackNote: CLAUDE_RESUME_FALLBACK_NOTE,
+      run
     });
   }
 

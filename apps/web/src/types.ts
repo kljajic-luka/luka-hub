@@ -153,6 +153,7 @@ export interface ThreadRecord {
   worktreeBranch: string | null;
   agentSessions?: Record<string, string>;
   contextUsage?: ThreadContextUsage | null;
+  agentContextUsage?: Record<string, ThreadContextUsage>;
   compactedSummary?: string | null;
   compactedAt?: string | null;
   createdAt: string;
@@ -335,6 +336,8 @@ export interface ContextBudgetMeta {
   maxChars: number;
   truncated: boolean;
   sources: ContextBundleSource[];
+  injected?: boolean;
+  rootHasAgentsMd?: boolean;
 }
 
 export type ToolHealthStatus = "ok" | "blocked" | "unauthenticated" | "unconfigured" | "missing";
