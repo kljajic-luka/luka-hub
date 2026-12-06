@@ -26,6 +26,7 @@ import type {
   RunOutputKind,
   RunOutputRecord,
   RunSnapshot,
+  RunSnapshotWithState,
   StreamEvent,
   TelemetryPayload,
   ThreadMessage,
@@ -188,6 +189,7 @@ export async function createThread(payload: {
 export async function fetchThread(id: string): Promise<{
   thread: ThreadRecord;
   messages: ThreadMessage[];
+  activeRun?: RunSnapshotWithState | null;
 }> {
   return apiJson(`/api/threads/${encodeURIComponent(id)}`);
 }
@@ -772,7 +774,12 @@ async function* readSseFrames(res: Response, signal?: AbortSignal): AsyncIterabl
         }
         if (dataStr) {
           if (eventType === "end") seenEnd = true;
-          yield { type: eventType, data: JSON.parse(dataStr) as Record<string, unknown>, id };
+          try {
+            const parsed = JSON.parse(dataStr) as Record<string, unknown>;
+            yield { type: eventType, data: parsed, id };
+          } catch {
+            // Skip malformed or keepalive SSE payloads without aborting stream
+          }
         }
       }
     }
@@ -929,8 +936,8 @@ export async function cancelRun(runId: string): Promise<void> {
   });
 }
 
-export async function fetchActiveRun(threadId: string): Promise<RunSnapshot | null> {
-  const data = await apiJson<{ run: RunSnapshot | null }>(
+export async function fetchActiveRun(threadId: string): Promise<RunSnapshotWithState | null> {
+  const data = await apiJson<{ run: RunSnapshotWithState | null }>(
     `/api/threads/${encodeURIComponent(threadId)}/run`
   );
   return data.run;
