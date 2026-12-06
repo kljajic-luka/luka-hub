@@ -1,10 +1,16 @@
 import type {
+  AddDecisionResult,
   AdrEntry,
   AdrInput,
   AdrResult,
   ContextBundleResult,
+  CreateDecisionInput,
+  CreateLessonInput,
+  DecisionRecord,
+  DecisionStatus,
   IdeaEntry,
   IdeaInput,
+  LessonRecord,
   PersonaEntry,
   SessionSummary,
   TurnRecord,
@@ -20,6 +26,11 @@ export interface ContextStore {
   listIdeas(): Promise<IdeaEntry[]>;
   addAdr(adr: AdrInput): Promise<AdrResult>;
   listAdrs?(): Promise<AdrEntry[]>;
+  addDecision?(input: CreateDecisionInput): Promise<AddDecisionResult>;
+  listDecisions?(opts?: { status?: DecisionStatus | "all"; topic?: string }): Promise<DecisionRecord[]>;
+  getDecisionHistory?(topicOrSlug: string): Promise<DecisionRecord[]>;
+  addLesson?(input: CreateLessonInput): Promise<LessonRecord>;
+  listLessons?(): Promise<LessonRecord[]>;
   listPersonas?(): Promise<PersonaEntry[]>;
   buildContextBundle(maxChars?: number): Promise<string>;
   buildContextBundleWithMeta?(maxChars?: number): Promise<ContextBundleResult>;

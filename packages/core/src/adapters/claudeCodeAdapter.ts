@@ -7,12 +7,14 @@ import type {
   AgentId,
   AgentRequest,
   AgentResponse,
+  ContextWindowUsage,
   EffortLevel,
   HandoffPayload,
   ModelSelection,
   QuotaWindow
 } from "../types.js";
 import {
+  clipToolOutput,
   collectStreamEvents,
   defaultCheckBinary,
   refusedStream,
@@ -144,6 +146,136 @@ export function buildClaudeChildEnv(
   return clean;
 }
 
+function shortTailPath(rawPath: string): string {
+  const parts = rawPath.split(/[\\/]/).filter(Boolean);
+  return parts.length <= 2 ? rawPath : parts.slice(-2).join("/");
+}
+
+function clipOneLine(text: string, max = 64): string {
+  const clean = text.trim().split(/\r?\n/)[0] ?? "";
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function formatClaudeToolDetail(input: unknown): string | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const obj = input as Record<string, unknown>;
+  const filePath =
+    typeof obj.file_path === "string"
+      ? obj.file_path
+      : typeof obj.path === "string"
+        ? obj.path
+        : typeof obj.notebook_path === "string"
+          ? obj.notebook_path
+          : undefined;
+  if (filePath?.trim()) return shortTailPath(filePath.trim());
+  if (typeof obj.command === "string" && obj.command.trim()) {
+    return clipOneLine(obj.command, 64);
+  }
+  if (typeof obj.pattern === "string" && obj.pattern.trim()) {
+    return clipOneLine(obj.pattern, 48);
+  }
+  if (typeof obj.query === "string" && obj.query.trim()) {
+    return clipOneLine(obj.query, 48);
+  }
+  if (typeof obj.url === "string" && obj.url.trim()) {
+    try {
+      const u = new URL(obj.url.trim());
+      return clipOneLine(`${u.hostname}${u.pathname}`, 64);
+    } catch {
+      return clipOneLine(obj.url, 64);
+    }
+  }
+  return undefined;
+}
+
+function sumClaudeContextTokens(usageObj: Record<string, unknown> | undefined): number {
+  if (!usageObj) return 0;
+  const input = typeof usageObj.input_tokens === "number" ? usageObj.input_tokens : 0;
+  const cacheRead =
+    typeof usageObj.cache_read_input_tokens === "number" ? usageObj.cache_read_input_tokens : 0;
+  const cacheCreate =
+    typeof usageObj.cache_creation_input_tokens === "number"
+      ? usageObj.cache_creation_input_tokens
+      : 0;
+  return Math.max(0, input + cacheRead + cacheCreate);
+}
+
+function extractClaudeContextUsage(data: Record<string, unknown>): ContextWindowUsage | undefined {
+  if (data.type === "assistant") {
+    const message = data.message as { model?: string; usage?: Record<string, unknown> } | undefined;
+    const usedTokens = sumClaudeContextTokens(message?.usage);
+    if (usedTokens <= 0) return undefined;
+    const outputTokens =
+      typeof message?.usage?.output_tokens === "number" ? message.usage.output_tokens : undefined;
+    const cacheReadTokens =
+      typeof message?.usage?.cache_read_input_tokens === "number" && message.usage.cache_read_input_tokens > 0
+        ? message.usage.cache_read_input_tokens
+        : undefined;
+    const cacheCreationTokens =
+      typeof message?.usage?.cache_creation_input_tokens === "number" &&
+      message.usage.cache_creation_input_tokens > 0
+        ? message.usage.cache_creation_input_tokens
+        : undefined;
+    const model = typeof message?.model === "string" ? message.model : undefined;
+    return {
+      usedTokens,
+      ...(outputTokens !== undefined ? { outputTokens } : {}),
+      ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+      ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
+      ...(model ? { model } : {}),
+      source: "claude"
+    };
+  }
+
+  if (data.type === "result") {
+    const usageObj = data.usage as Record<string, unknown> | undefined;
+    const iterations = Array.isArray(usageObj?.iterations)
+      ? (usageObj.iterations as Array<Record<string, unknown>>)
+      : [];
+    const lastIter = iterations.length > 0 ? iterations[iterations.length - 1] : undefined;
+    const refUsage = lastIter && sumClaudeContextTokens(lastIter) > 0 ? lastIter : usageObj;
+    const usedTokens = sumClaudeContextTokens(refUsage);
+
+    let contextWindow: number | undefined;
+    let model: string | undefined;
+    const modelUsage = data.modelUsage as Record<string, Record<string, unknown> | undefined> | undefined;
+    if (modelUsage && typeof modelUsage === "object") {
+      for (const [key, entry] of Object.entries(modelUsage)) {
+        if (!model && key) model = key;
+        if (entry && typeof entry.contextWindow === "number" && entry.contextWindow > 0) {
+          contextWindow = entry.contextWindow;
+          model = key || model;
+          break;
+        }
+      }
+    }
+
+    if (usedTokens <= 0 && !contextWindow) return undefined;
+    const outputTokens =
+      typeof usageObj?.output_tokens === "number" ? usageObj.output_tokens : undefined;
+    const cacheReadTokens =
+      typeof refUsage?.cache_read_input_tokens === "number" && refUsage.cache_read_input_tokens > 0
+        ? refUsage.cache_read_input_tokens
+        : undefined;
+    const cacheCreationTokens =
+      typeof refUsage?.cache_creation_input_tokens === "number" &&
+      refUsage.cache_creation_input_tokens > 0
+        ? refUsage.cache_creation_input_tokens
+        : undefined;
+    return {
+      usedTokens,
+      ...(contextWindow ? { contextWindow } : {}),
+      ...(outputTokens !== undefined ? { outputTokens } : {}),
+      ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+      ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
+      ...(model ? { model } : {}),
+      source: "claude"
+    };
+  }
+
+  return undefined;
+}
+
 function extractClaudeRawUsage(data: Record<string, unknown>): {
   inputTokens?: number;
   outputTokens?: number;
@@ -195,21 +327,97 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
   }
 
   if (data.type === "content_block_delta") {
-    const delta = data.delta as { text?: string } | undefined;
+    const delta = data.delta as { type?: string; text?: string; thinking?: string } | undefined;
+    if (delta?.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking) {
+      return [{ type: "thinking", agent: agentId, text: delta.thinking, conversationId: sessionId, raw: data }];
+    }
     if (typeof delta?.text === "string") {
       return [{ type: "delta", agent: agentId, text: delta.text, conversationId: sessionId, raw: data }];
     }
   }
 
   if (data.type === "assistant") {
-    const message = data.message as { content?: Array<{ type?: string; text?: string; name?: string }> } | undefined;
+    const message = data.message as
+      | {
+          content?: Array<{
+            id?: string;
+            type?: string;
+            text?: string;
+            thinking?: string;
+            name?: string;
+            input?: unknown;
+          }>;
+        }
+      | undefined;
+    const blocks = Array.isArray(message?.content) ? message.content : [];
+    const contextUsage = extractClaudeContextUsage(data);
+    const events: AgentEvent[] = [];
+    for (const block of blocks) {
+      if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()) {
+        events.push({
+          type: "thinking",
+          agent: agentId,
+          text: block.thinking,
+          conversationId: sessionId,
+          ...(contextUsage ? { contextUsage } : {}),
+          raw: data
+        });
+      } else if (block.type === "text" && typeof block.text === "string") {
+        events.push({
+          type: "message",
+          agent: agentId,
+          text: block.text,
+          conversationId: sessionId,
+          ...(contextUsage ? { contextUsage } : {}),
+          raw: data
+        });
+      } else if (block.type === "tool_use" && typeof block.name === "string") {
+        const toolDetail = formatClaudeToolDetail(block.input);
+        events.push({
+          type: "tool",
+          agent: agentId,
+          text: block.name,
+          ...(toolDetail ? { toolDetail } : {}),
+          ...(typeof block.id === "string" ? { toolId: block.id } : {}),
+          toolStatus: "running",
+          conversationId: sessionId,
+          ...(contextUsage ? { contextUsage } : {}),
+          raw: data
+        });
+      }
+    }
+    if (events.length > 0) return events;
+    if (contextUsage) {
+      return [{ type: "delta", agent: agentId, text: "", conversationId: sessionId, contextUsage, raw: data }];
+    }
+  }
+
+  if (data.type === "user") {
+    const message = data.message as
+      | {
+          content?: Array<{
+            type?: string;
+            tool_use_id?: string;
+            is_error?: boolean;
+            content?: unknown;
+          }>;
+        }
+      | undefined;
     const blocks = Array.isArray(message?.content) ? message.content : [];
     const events: AgentEvent[] = [];
     for (const block of blocks) {
-      if (block.type === "text" && typeof block.text === "string") {
-        events.push({ type: "message", agent: agentId, text: block.text, conversationId: sessionId, raw: data });
-      } else if (block.type === "tool_use" && typeof block.name === "string") {
-        events.push({ type: "tool", agent: agentId, text: block.name, conversationId: sessionId, raw: data });
+      if (block.type === "tool_result") {
+        const toolOutput = clipToolOutput(block.content);
+        events.push({
+          type: "tool",
+          agent: agentId,
+          text: "tool_result",
+          ...(typeof block.tool_use_id === "string" ? { toolId: block.tool_use_id } : {}),
+          toolStatus: block.is_error ? "error" : "done",
+          ...(toolOutput ? { toolOutput } : {}),
+          conversationId: sessionId,
+          raw: data
+        });
       }
     }
     if (events.length > 0) return events;
@@ -218,6 +426,7 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
   if (data.type === "result") {
     const resultText = typeof data.result === "string" ? data.result : undefined;
     const rawUsage = extractClaudeRawUsage(data);
+    const contextUsage = extractClaudeContextUsage(data);
     if (data.is_error === true) {
       const errMsg = resultText || "Claude CLI returned an error result";
       return [
@@ -227,6 +436,7 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
           error: errMsg,
           conversationId: sessionId,
           usage: classifyUsageSignal({ agentId, error: errMsg, rawUsage }),
+          ...(contextUsage ? { contextUsage } : {}),
           raw: data
         }
       ];
@@ -238,13 +448,15 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
         text: resultText,
         conversationId: sessionId,
         usage: classifyUsageSignal({ agentId, rawUsage }),
+        ...(contextUsage ? { contextUsage } : {}),
         raw: data
       }
     ];
   }
 
   if (data.type === "system") {
-    return [{ type: "start", agent: agentId, conversationId: sessionId, raw: data }];
+    const model = typeof data.model === "string" ? data.model : undefined;
+    return [{ type: "start", agent: agentId, conversationId: sessionId, ...(model ? { model } : {}), raw: data }];
   }
 
   return [{ type: "delta", agent: agentId, text: "", conversationId: sessionId, raw: data }];
