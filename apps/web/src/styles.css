@@ -838,6 +838,18 @@
   background: var(--border-strong);
 }
 /* The whole strip above a sheet's content drags it (swipe down to close). */
+/* Pull to refresh at the top of the thread list (phone). */
+.pull-indicator {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  margin-block-end: 0 !important;
+  padding-bottom: 6px;
+  color: var(--text-muted);
+  transition: height var(--dur-select) var(--ease-sheet);
+}
+
 .sheet-grab-zone {
   display: flex;
   height: 22px;

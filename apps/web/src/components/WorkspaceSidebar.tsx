@@ -3,13 +3,14 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Home,
+  Loader2,
   Moon,
   Plus,
   Search,
   Sun,
   Trash2
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   AuthIdentity,
   MascotState,
@@ -19,6 +20,7 @@ import type {
 } from "../types.ts";
 import { formatRelativeTime } from "../utils/format.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
+import { usePullToRefresh } from "../utils/pullToRefresh.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 
 interface WorkspaceSidebarProps {
@@ -41,6 +43,8 @@ interface WorkspaceSidebarProps {
   onDeleteThread: (threadId: string) => void;
   onToggleTheme: () => void;
   onOpenCommandPalette: () => void;
+  /** Touch pull at the top of the list (phone). Resolves when the lists are fresh. */
+  onRefresh?: () => Promise<unknown>;
 }
 
 function rowClass(active: boolean): string {
@@ -119,8 +123,11 @@ export function WorkspaceSidebar({
   onNewThread,
   onDeleteThread,
   onToggleTheme,
-  onOpenCommandPalette
+  onOpenCommandPalette,
+  onRefresh
 }: WorkspaceSidebarProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const pull = usePullToRefresh(listRef, collapsed ? undefined : onRefresh);
   const workspaceThreads = threads.filter((t) => t.workspaceId === activeWorkspaceId);
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
   const runningByThreadId = new Map<string, RunSnapshot>();
@@ -355,7 +362,19 @@ export function WorkspaceSidebar({
         </button>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto thin-scroll px-3 pb-4 pt-1">
+      <div ref={listRef} className="flex-1 space-y-5 overflow-y-auto thin-scroll px-3 pb-4 pt-1">
+        {(pull.offset > 0 || pull.refreshing) && (
+          <div
+            className="pull-indicator"
+            style={{ height: pull.offset, transitionDuration: pull.dragging ? "0ms" : undefined }}
+            aria-hidden
+          >
+            <Loader2
+              className={`h-4 w-4 ${pull.refreshing ? "animate-spin" : ""}`}
+              style={pull.refreshing ? undefined : { transform: `rotate(${pull.offset * 3.75}deg)`, opacity: Math.min(1, pull.offset / 64) }}
+            />
+          </div>
+        )}
         <nav className="space-y-0.5">
           <button type="button" onClick={onGoHome} className={rowClass(viewMode === "hub")}>
             <Home className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />

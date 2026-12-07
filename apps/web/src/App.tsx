@@ -2742,6 +2742,7 @@ export function App() {
         setMobileNavOpen(false);
         setCommandOpen(true);
       }}
+      onRefresh={() => refreshAll()}
     />
   );
 
