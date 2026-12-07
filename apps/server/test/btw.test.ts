@@ -85,7 +85,6 @@ afterEach(async () => {
 async function createTestHub(opts?: {
   adapter?: CapturingAdapter;
   adapters?: CapturingAdapter[];
-  webPublicDir?: string;
   runs?: RunManager;
 }) {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-btw-"));
@@ -104,7 +103,6 @@ async function createTestHub(opts?: {
     brainDir,
     projectsRoot,
     extraAllowedRoots: [hubDir],
-    webPublicDir: opts?.webPublicDir,
     runs,
     getRemoteAddress: () => "127.0.0.1"
   });
@@ -581,40 +579,13 @@ describe("btw, active runs, and mascot endpoints", () => {
     expect(afterData.runs.some((r) => r.id === snap.id)).toBe(false);
   });
 
-  it("serves mascot manifest, detects custom PNG drop-ins, and blocks path traversal", async () => {
-    const publicDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-mascot-pub-"));
-    cleanups.push(async () => {
-      await fs.rm(publicDir, { recursive: true, force: true });
-    });
-    const mascotDir = path.join(publicDir, "mascot");
-    await fs.mkdir(mascotDir, { recursive: true });
-    await fs.writeFile(
-      path.join(mascotDir, "manifest.json"),
-      JSON.stringify({ version: 1, name: "Custom Test", fps: 10 }),
-      "utf8"
-    );
-    const fakePng = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-    await fs.writeFile(path.join(mascotDir, "idle.png"), fakePng);
-
-    const { req } = await createTestHub({ webPublicDir: publicDir });
+  it("no longer exposes the legacy mascot manifest or PNG drop-in routes", async () => {
+    const { req } = await createTestHub();
 
     const manifestRes = await req("/api/mascot/manifest");
-    expect(manifestRes.status).toBe(200);
-    const manifestBody = (await manifestRes.json()) as {
-      manifest: { fps: number };
-      states: Record<string, { custom: boolean; url: string }>;
-    };
-    expect(manifestBody.manifest.fps).toBe(10);
-    expect(manifestBody.states.idle.custom).toBe(true);
-    expect(manifestBody.states.idle.url).toMatch(/^\/mascot\/idle\.png\?v=\d+$/);
-    expect(manifestBody.states.terminal.custom).toBe(false);
+    expect(manifestRes.status).toBe(404);
 
     const imgRes = await req("/mascot/idle.png");
-    expect(imgRes.status).toBe(200);
-    expect(imgRes.headers.get("content-type")).toBe("image/png");
-    expect(imgRes.headers.get("cache-control")).toBe("no-cache");
-
-    const traversalRes = await req("/mascot/..%2Fsecret.png");
-    expect(traversalRes.status).toBe(404);
+    expect(imgRes.status).toBe(404);
   });
 });

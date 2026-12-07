@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUpRight, X } from "lucide-react";
-import type { AgentActivityItem, MascotManifestResponse, MascotState } from "../types.ts";
+import type { AgentActivityItem, MascotState } from "../types.ts";
 import { MascotBtwPopover } from "./MascotBtwPopover.tsx";
 import { MascotSprite } from "./MascotSprite.tsx";
 
@@ -10,7 +10,6 @@ interface RoamingMascotDockProps {
   subtitle: string;
   isFinishedBanner?: boolean;
   isCurrentThread?: boolean;
-  manifest?: MascotManifestResponse | null;
   threadId?: string | null;
   workspaceId?: string;
   agent?: string | null;
@@ -30,7 +29,6 @@ export function RoamingMascotDock({
   subtitle,
   isFinishedBanner,
   isCurrentThread,
-  manifest,
   threadId,
   workspaceId,
   agent,
@@ -52,7 +50,6 @@ export function RoamingMascotDock({
       <MascotBtwPopover
         state={state}
         narration={title}
-        manifest={manifest}
         threadId={threadId}
         workspaceId={workspaceId}
         agent={agent}
@@ -75,7 +72,7 @@ export function RoamingMascotDock({
                 : "bg-[var(--accent-soft)] ring-1 ring-[rgba(139,140,255,0.3)]"
             }`}
           >
-            <MascotSprite state={state} size={28} manifest={manifest} />
+            <MascotSprite state={state} size={28} />
           </button>
         }
       />

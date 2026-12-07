@@ -30,7 +30,6 @@ import type {
   BtwStep,
   BtwStepKind,
   BtwVerdict,
-  MascotManifestResponse,
   MascotState
 } from "../types.ts";
 import {
@@ -53,7 +52,6 @@ interface MascotBtwPopoverProps {
   trigger: ReactNode;
   state: MascotState;
   narration: string;
-  manifest?: MascotManifestResponse | null;
   threadId?: string | null;
   workspaceId?: string;
   agent?: string | null;
@@ -436,7 +434,6 @@ export function MascotBtwPopover({
   trigger,
   state,
   narration,
-  manifest,
   threadId,
   workspaceId,
   agent,
@@ -536,7 +533,7 @@ export function MascotBtwPopover({
           {/* Header */}
           <div className="flex shrink-0 items-start gap-2.5">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-card)] hairline">
-              <MascotSprite state={state} size={32} manifest={manifest} />
+              <MascotSprite state={state} size={32} />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
@@ -655,7 +652,7 @@ export function MascotBtwPopover({
           {/* Footer */}
           {onOpenMascotLab && (
             <div className="mt-2.5 flex shrink-0 items-center justify-between border-t border-[var(--border-hairline)] pt-2">
-              <span className="text-[10.5px] text-[var(--text-subtle)]">Swap custom sprites anytime</span>
+              <span className="text-[10.5px] text-[var(--text-subtle)]">Pixel rig &amp; motion lab</span>
               <Popover.Close asChild>
                 <button
                   type="button"

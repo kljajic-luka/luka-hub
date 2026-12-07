@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deriveMascotMood, MASCOT_PROMPT_PACK, MASCOT_STATES } from "../src/utils/mascot.ts";
+import { deriveMascotMood, MASCOT_STATE_LABELS, MASCOT_STATES } from "../src/utils/mascot.ts";
 
 describe("mascot mood derivation", () => {
   it("maps idle, celebrating, pending Grok, and error states", () => {
@@ -67,11 +67,11 @@ describe("mascot mood derivation", () => {
     expect(longTest.narration).toContain("coffee");
   });
 
-  it("includes prompt pack entries for master + all 8 states", () => {
+  it("defines labels for all 8 mascot states", () => {
     expect(MASCOT_STATES).toHaveLength(8);
-    expect(MASCOT_PROMPT_PACK.find((p) => p.id === "master")).toBeTruthy();
     for (const st of MASCOT_STATES) {
-      expect(MASCOT_PROMPT_PACK.some((p) => p.id === st)).toBe(true);
+      expect(typeof MASCOT_STATE_LABELS[st]).toBe("string");
+      expect(MASCOT_STATE_LABELS[st].length).toBeGreaterThan(0);
     }
   });
 });

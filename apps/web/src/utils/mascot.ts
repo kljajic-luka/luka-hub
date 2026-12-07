@@ -1,4 +1,4 @@
-import type { AgentActivityItem, MascotManifest, MascotState } from "../types.ts";
+import type { AgentActivityItem, MascotState } from "../types.ts";
 
 export const MASCOT_STATES: MascotState[] = [
   "idle",
@@ -11,24 +11,15 @@ export const MASCOT_STATES: MascotState[] = [
   "dizzy"
 ];
 
-export const DEFAULT_MASCOT_MANIFEST: MascotManifest = {
-  version: 1,
-  name: "Obsidian Soot-Sprite",
-  frameWidth: 64,
-  frameHeight: 64,
-  frames: 6,
-  fps: 8,
-  pixelated: true,
-  states: {
-    idle: { label: "Idle", fps: 6, frames: 6 },
-    thinking: { label: "Thinking", fps: 8, frames: 6 },
-    typing: { label: "Editing", fps: 12, frames: 6 },
-    terminal: { label: "Terminal / Build", fps: 10, frames: 6 },
-    searching: { label: "Searching", fps: 8, frames: 6 },
-    waiting: { label: "Waiting", fps: 6, frames: 6 },
-    celebrating: { label: "Celebrating", fps: 12, frames: 6 },
-    dizzy: { label: "Hit a Snag", fps: 8, frames: 6 }
-  }
+export const MASCOT_STATE_LABELS: Record<MascotState, string> = {
+  idle: "Idle",
+  thinking: "Thinking",
+  typing: "Editing",
+  terminal: "Terminal / Build",
+  searching: "Searching",
+  waiting: "Waiting",
+  celebrating: "Celebrating",
+  dizzy: "Hit a Snag"
 };
 
 export interface MascotMood {
@@ -230,85 +221,3 @@ export function deriveMascotMood(opts: {
     tone: "iris"
   };
 }
-
-export interface MascotPromptEntry {
-  id: "master" | MascotState;
-  title: string;
-  filename?: string;
-  subtitle: string;
-  prompt: string;
-}
-
-export const MASCOT_PROMPT_PACK: MascotPromptEntry[] = [
-  {
-    id: "master",
-    title: "Master Character Style Prompt",
-    subtitle: "Use as base / character consistency reference",
-    prompt:
-      "Cute cozy obsidian soot-sprite / ink-blob coding companion character, matte charcoal-black fuzzy ink silhouette (#141418) with soft subtle violet-iris (#8b8cff) rim glow on the upper edge, two large expressive glowing iris-violet eyes (#8b8cff with #ededef pinpoint highlights), tiny detached floating obsidian hands, minimalist indie-game aesthetic (Hollow Knight meets Playdate / Studio Ghibli soot sprite), crisp clean silhouette readable at 24px, transparent background, consistent character proportions across every frame, no text, no watermark."
-  },
-  {
-    id: "idle",
-    title: "Idle",
-    filename: "idle.png",
-    subtitle: "Calm breathing bob & gentle blink",
-    prompt:
-      "Horizontal 6-frame pixel/illustrated sprite sheet strip (384x64 or 768x128, single row, 6 equal frames left to right, transparent PNG background). Cute cozy obsidian soot-sprite coding buddy with glowing violet-iris eyes (#8b8cff) and tiny hands: gentle idle breathing bob up and down 1-2px, soft ear-tuft sway, blinking cleanly on frame 4-5, calm friendly posture, centered in each cell, consistent proportions, no text."
-  },
-  {
-    id: "thinking",
-    title: "Thinking",
-    filename: "thinking.png",
-    subtitle: "Head tilt & orbiting iris spark",
-    prompt:
-      "Horizontal 6-frame sprite sheet strip (single row, 6 equal frames left to right, transparent PNG background). Same cozy obsidian soot-sprite with glowing violet-iris eyes (#8b8cff): tilting head thoughtfully, one tiny hand tucked near chin, eyes glancing up-right, a tiny glowing iris-violet thought spark orbiting gently above its head across the 6 frames, centered per cell, no text."
-  },
-  {
-    id: "typing",
-    title: "Editing / Coding",
-    filename: "typing.png",
-    subtitle: "Rapid coding paws on mini keys",
-    prompt:
-      "Horizontal 6-frame sprite sheet strip (single row, 6 equal frames left to right, transparent PNG background). Same cozy obsidian soot-sprite with glowing violet-iris eyes (#8b8cff): leaning slightly forward enthusiastically, tiny hands alternating rapidly tapping an invisible/minimal glowing miniature keyboard bar beneath its paws, focused determined eyes with subtle screen-glow reflection, centered per cell, no text."
-  },
-  {
-    id: "terminal",
-    title: "Terminal / Build",
-    filename: "terminal.png",
-    subtitle: "Safety visor & tiny welding sparks",
-    prompt:
-      "Horizontal 6-frame sprite sheet strip (single row, 6 equal frames left to right, transparent PNG background). Same cozy obsidian soot-sprite with glowing violet-iris eyes (#8b8cff): wearing tiny translucent iris-tinted safety goggles pushed onto its forehead/eyes, operating a tiny terminal spark/wrench with 1-2 crisp violet and green (#4ade80) micro-sparks popping across the 6 frames, energetic studio vibe, centered per cell, no text."
-  },
-  {
-    id: "searching",
-    title: "Searching",
-    filename: "searching.png",
-    subtitle: "Sweeping magnifying glass",
-    prompt:
-      "Horizontal 6-frame sprite sheet strip (single row, 6 equal frames left to right, transparent PNG background). Same cozy obsidian soot-sprite with glowing violet-iris eyes (#8b8cff): holding a tiny glowing-rimmed magnifying glass in one hand, leaning left-to-right scanning carefully across frames 1-6, eyes widening slightly when spotting a clue on frame 5, centered per cell, no text."
-  },
-  {
-    id: "waiting",
-    title: "Waiting",
-    filename: "waiting.png",
-    subtitle: "Sipping coffee while tests run",
-    prompt:
-      "Horizontal 6-frame sprite sheet strip (single row, 6 equal frames left to right, transparent PNG background). Same cozy obsidian soot-sprite with glowing violet-iris eyes (#8b8cff): holding a tiny warm mug with a subtle wisp of steam rising across the 6 frames, relaxed patient half-lidded eyes, occasional gentle foot/body tap, cozy late-night coder vibe, centered per cell, no text."
-  },
-  {
-    id: "celebrating",
-    title: "Celebrating",
-    filename: "celebrating.png",
-    subtitle: "Happy ^_^ hop & emerald/iris confetti",
-    prompt:
-      "Horizontal 6-frame sprite sheet strip (single row, 6 equal frames left to right, transparent PNG background). Same cozy obsidian soot-sprite with glowing violet-iris eyes (#8b8cff): joyful bouncy hop in the air, happy curved ^_^ eyes, both tiny hands raised cheering, 3 tiny emerald (#4ade80) and iris (#8b8cff) pixel-sparkles bursting around it across frames 2-5, centered per cell, no text."
-  },
-  {
-    id: "dizzy",
-    title: "Hit a Snag",
-    filename: "dizzy.png",
-    subtitle: "Gentle wobble & comical dizzy eyes",
-    prompt:
-      "Horizontal 6-frame sprite sheet strip (single row, 6 equal frames left to right, transparent PNG background). Same cozy obsidian soot-sprite with glowing violet-iris eyes (#8b8cff): gentle comical wobble side-to-side, cute spiral/crossed eyes tinted warm amber-coral (#f87171), tiny sweat drop or crooked little antenna spark, endearing oops expression rather than scary, centered per cell, no text."
-  }
-];
