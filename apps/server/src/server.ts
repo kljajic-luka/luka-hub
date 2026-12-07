@@ -98,6 +98,7 @@ import {
   type BtwModelCatalog,
   type BtwPreset
 } from "./btw.js";
+import { MAX_TIDY_CHARS, buildVoiceTidyPrompt, cleanTidyOutput } from "./voiceTidy.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
@@ -185,6 +186,7 @@ const MIME_TYPES: Record<string, string> = {
 
 /** A `/btw` model question is dropped after this long. */
 const BTW_MODEL_TIMEOUT_MS = 120_000;
+const VOICE_TIDY_TIMEOUT_MS = 180_000;
 
 function isValidBtwPreset(value: unknown): value is BtwPreset {
   return value === "doing" || value === "stuck" || value === "summary";
@@ -1923,6 +1925,65 @@ export function createAppServer(deps: AppServerDeps) {
       answer: text || "(The agent returned an empty answer.)",
       ...(response.error ? { warning: friendlyBtwError(chosenAdapter.id, response.error) } : {}),
       ...meta
+    });
+  });
+
+  // ADR 0021: tidy a long voice transcript into a clean prompt with a fast model.
+  app.post("/api/voice/tidy", async (c) => {
+    const body = await readJsonBody<{ text?: string; agent?: string; workspaceId?: string; threadId?: string }>(c);
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text) throw new HttpError(400, "text is required");
+    if (text.length > MAX_TIDY_CHARS) throw new HttpError(413, "Transcript too long to tidy");
+    const thread = body.threadId ? db.getThread(body.threadId) : null;
+    const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
+
+    let adapter: AgentAdapter | undefined;
+    for (const id of [...new Set([body.agent, "claude", "antigravity"].filter((v): v is string => Boolean(v)))]) {
+      const candidate = adapterMap.get(id);
+      if (candidate && !candidate.stub && (await candidate.available())) {
+        adapter = candidate;
+        break;
+      }
+    }
+    if (!adapter) throw new HttpError(503, "No agent is available to tidy right now");
+
+    const catalog: BtwModelCatalog | undefined =
+      deps.accounts && isAccountAgent(adapter.id)
+        ? await deps.accounts.modelCatalog(adapter.id).catch(() => undefined)
+        : undefined;
+    const fast = resolveFastBtwModel(adapter.id, catalog);
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error("timed out")), VOICE_TIDY_TIMEOUT_MS);
+    const onClientGone = () => abort.abort(new Error("cancelled"));
+    c.req.raw.signal?.addEventListener("abort", onClientGone, { once: true });
+    const startedAt = Date.now();
+    let response: AgentResponse;
+    try {
+      response = await adapter.send({
+        prompt: buildVoiceTidyPrompt(text, workspace.name),
+        cwd: workspace.path,
+        executionMode: "ask",
+        workspaceName: workspace.name,
+        sideQuestion: true,
+        signal: abort.signal,
+        ...(fast.model ? { model: fast.model } : {}),
+        ...(fast.effort ? { effort: fast.effort } : {})
+      });
+    } catch (err) {
+      response = { agent: adapter.id, text: "", error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      clearTimeout(timer);
+      c.req.raw.signal?.removeEventListener("abort", onClientGone);
+    }
+    const tidied = cleanTidyOutput(response.text ?? "");
+    if (!tidied) {
+      throw new HttpError(502, friendlyBtwError(adapter.id, response.error ?? "The model returned nothing"));
+    }
+    return c.json({
+      text: tidied,
+      agent: adapter.id,
+      ...(fast.label ? { modelLabel: fast.label } : {}),
+      durationMs: Date.now() - startedAt
     });
   });
 

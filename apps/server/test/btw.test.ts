@@ -23,6 +23,7 @@ import {
   type BtwModelCatalog
 } from "../src/btw.js";
 import { RunManager } from "../src/runs.js";
+import { MAX_TIDY_CHARS, buildVoiceTidyPrompt, cleanTidyOutput } from "../src/voiceTidy.js";
 import { createAppServer } from "../src/server.js";
 
 class CapturingAdapter implements AgentAdapter {
@@ -587,5 +588,56 @@ describe("btw, active runs, and mascot endpoints", () => {
 
     const imgRes = await req("/mascot/idle.png");
     expect(imgRes.status).toBe(404);
+  });
+});
+
+describe("voice tidy-up (ADR 0021)", () => {
+  it("builds a prompt that keeps every idea and adds none", () => {
+    const prompt = buildVoiceTidyPrompt("  um so like the buddy should wave  ", "Rhythm");
+    expect(prompt).toContain('"Rhythm" workspace');
+    expect(prompt).toContain("Keep every idea");
+    expect(prompt).toContain("Do not answer the questions");
+    expect(prompt).toContain("um so like the buddy should wave");
+  });
+
+  it("strips fences, preambles and quote wrappers", () => {
+    expect(cleanTidyOutput("```markdown\n## Ideas\n- one\n```")).toBe("## Ideas\n- one");
+    expect(cleanTidyOutput("Here's the rewritten prompt:\n\n## Ideas")).toBe("## Ideas");
+    expect(cleanTidyOutput('"""\n## Ideas\n"""')).toBe("## Ideas");
+    expect(cleanTidyOutput("  plain  ")).toBe("plain");
+  });
+
+  it("tidies through the fast side channel without touching threads", async () => {
+    const adapter = new CapturingAdapter("claude", "Claude Code", "```\n## Buddy\n- It should wave\n```");
+    const { db, req } = await createTestHub({ adapter });
+    const thread = db.createThread({ workspaceId: "global", title: "Walk", activeAgent: "claude" });
+    const res = await req("/api/voice/tidy", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "um so the buddy should like wave", agent: "claude", threadId: thread.id })
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { text: string; agent: string };
+    expect(body).toMatchObject({ text: "## Buddy\n- It should wave", agent: "claude" });
+    expect(adapter.capturedRequests).toHaveLength(1);
+    const sent = adapter.capturedRequests[0];
+    expect(sent).toMatchObject({ executionMode: "ask", sideQuestion: true, model: "haiku", effort: "low" });
+    expect(sent.prompt).toContain("um so the buddy should like wave");
+    expect(sent.conversationId).toBeUndefined();
+    expect(db.listMessages(thread.id)).toHaveLength(0);
+  });
+
+  it("refuses empty or oversized transcripts and reports an empty model reply", async () => {
+    const adapter = new CapturingAdapter("claude", "Claude Code", "   ");
+    const { req } = await createTestHub({ adapter });
+    const post = (text: string) =>
+      req("/api/voice/tidy", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text })
+      });
+    expect((await post("   ")).status).toBe(400);
+    expect((await post("x".repeat(MAX_TIDY_CHARS + 1))).status).toBe(413);
+    expect((await post("a real ramble")).status).toBe(502);
   });
 });

@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-07T16:10:00.000Z
+Updated: 2026-12-07T20:10:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -103,6 +103,8 @@ Updated: 2026-12-07T16:10:00.000Z
 - **Native Mac app wrapper (`docs/adr/0019-native-mac-app-wrapper.md`, Antigravity, 2026-12-07):**
   - Added native Swift + `WKWebView` launcher (`apps/mac/Sources/main.swift`) and build script (`ops/build-mac-app.mjs`, `npm run build:mac`) installing `/Applications/Luka Hub.app` with an `.icns` icon matching `icon.svg`.
   - Starts `node apps/server/dist/index.js` automatically with personal credentials on launch (`127.0.0.1:3001`), hides window on red X / `Command + W` while background runs keep running, confirms before quitting if `/api/runs/active` has running tasks, and cleanly stops port `3001` on `Command + Q`.
+- **Phone access (ADR 0020, Claude Code, on `feat/native-mac-app`, uncommitted):** 4 answers (Tailscale Serve, keep awake while app open, Tailscale login only, no auto-start). `auth.ts`: without `HUB_TOKEN`, direct local clients stay open even with `TAILSCALE_ALLOWED_USER` (the Mac app would have got 401). `Luka Hub.app` holds a `PreventUserIdleSystemSleep` assertion until quit (IOKit linked; rebuilt and installed, not yet relaunched). `npm run setup:phone` (`ops/setup-phone-access.mjs`, `--check` read-only) + guide `docs/phone-access.md`. typecheck, lint, 281/281 tests, build green; setup script dry-run against a fake Tailscale
+- **Walking voice notes + phone composer (ADR 0021, Claude Code, `feat/native-mac-app`, uncommitted):** phone composer shows one "model · thinking" chip, pickers moved into the agent sheet (desktop unchanged); voice up to 30 min, split at quiet points into ≤4 min pieces with n/total progress; every chunk saved to IndexedDB until its text is in the composer, saved recordings badge on the mic with Transcribe/Delete; Pocket mode (wake lock, black screen, hold ring 1.5 s); lock detection toast; Tidy-up bar + `POST /api/voice/tidy` (btw fast model, side question). typecheck, lint, 289/289 tests, build green. Browser-checked on a 375 px viewport: chip, sheet, nested model menu, saved-recording badge/menu and failed-retry keeps the recording. Not checked: real mic recording, Pocket mode on an iPhone, Tidy-up live (server needs a restart)
 
 ## In flight
 - Local branch `feat/native-mac-app`: ADR 0019 native Mac app (`apps/mac/Sources/main.swift`, `ops/build-mac-app.mjs`, `npm run build:mac`, `README.md`), ready to commit/PR when Luka asks; `/Applications/Luka Hub.app` installed and running on `127.0.0.1:3001`.
@@ -114,14 +116,15 @@ Updated: 2026-12-07T16:10:00.000Z
   - Rhythm `docs/lessons-file`: `782cce7` (Rhythm's own PR flow)
 - `~/luka-brain`: waiting for Luka to create the private repo `kljajic-luka/luka-brain`, add the remote and push `main`
 - Live hub on `http://127.0.0.1:3001` still runs the pre-roadmap build. Until `chore/brain-cross-project-only` is merged and the hub restarted, it re-creates `~/luka-brain/STATE.md` (untracked; delete it after the restart)
-- iPhone voice: waiting for Tailscale on this Mac (Mac + iPhone), then `tailscale serve --bg http://127.0.0.1:3001`, `TAILSCALE_ALLOWED_USER` and `HUB_TOKEN`
+- Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
 - Dependabot PRs #2-#8 open (major bumps: TypeScript 7, Vite 8, Vitest 5, ESLint 10, `@types/node` 26)
 
 ## Next
+0. Luka: ⌘Q + reopen Luka Hub (loads `/api/voice/tidy`), then on the iPhone: a 5+ min walk with Pocket mode, Tidy up, send. Next build: the iPhone app for truly locked recording (free Apple ID, 7-day reinstall), see `docs/ideas/2026-12-07-walking-voice-and-talk-back.md`
 1. Luka: push the four branches, open PRs, create and push `luka-brain`
 2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
 3. **Check on 2026-12-20** (ADR 0014 step 6): lessons added, proposals approved, repeated mistakes in the friction log; improve what got used; decide on the state/handoff view
-4. Once Tailscale is up: confirm `tailscale serve` passes the `*.ts.net` Host and appends the client IP to `X-Forwarded-For`; set `HUB_TOKEN` (needed for the Mac's own browser once `TAILSCALE_ALLOWED_USER` is set)
+4. Once Tailscale is up: `npm run setup:phone -- --check` all ✓ (its end-to-end line confirms the `*.ts.net` Host and `X-Forwarded-For` hop); then add to iPhone home screen per `docs/phone-access.md`. `HUB_TOKEN` no longer needed for the Mac app (ADR 0020)
 5. Sign in A1, A2, A3 with **Add Google account**, then try a real account switch mid-conversation
 - Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move; triage the Dependabot majors
 - **ADR 0018 built & merged to `main` (PRs #17, #18, #19):** test one live Claude `TodoWrite` run once quota resets after `5:30pm`.

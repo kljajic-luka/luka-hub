@@ -149,6 +149,8 @@ function buildApp() {
     "Cocoa",
     "-framework",
     "WebKit",
+    "-framework",
+    "IOKit",
     swiftSrc,
     "-o",
     binaryOut

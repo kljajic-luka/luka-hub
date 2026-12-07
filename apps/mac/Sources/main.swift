@@ -1,4 +1,5 @@
 import Cocoa
+import IOKit.pwr_mgt
 import WebKit
 
 private let hubPort = 3001
@@ -27,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   private var startupDeadline: Date = .distantFuture
   private var serverLaunched = false
   private var pendingErrorShown = false
+  private var sleepAssertionID: IOPMAssertionID = 0
 
   private var repoRoot: String {
     if let envRoot = ProcessInfo.processInfo.environment["LUKA_HUB_ROOT"], !envRoot.isEmpty {
@@ -59,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     setupMainMenu()
     setupWindowAndWebView()
     NSApp.activate(ignoringOtherApps: true)
+    preventIdleSleep()
     ensureServerAndLoad()
   }
 
@@ -93,6 +96,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     healthPollTimer?.invalidate()
     healthPollTimer = nil
     stopServer()
+    allowIdleSleep()
+  }
+
+  // MARK: - Keep Awake (ADR 0020)
+
+  /// While the app is open the Mac does not idle-sleep, so the phone can reach the hub
+  /// over Tailscale. The display may still sleep, and closing the lid still sleeps the Mac.
+  /// The assertion is released on quit (and by macOS if the app crashes).
+  private func preventIdleSleep() {
+    guard sleepAssertionID == 0 else { return }
+    let result = IOPMAssertionCreateWithName(
+      kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+      IOPMAssertionLevel(kIOPMAssertionLevelOn),
+      "Luka Hub is open so your phone can reach it" as CFString,
+      &sleepAssertionID
+    )
+    if result != kIOReturnSuccess {
+      sleepAssertionID = 0
+      NSLog("Luka Hub: could not prevent idle sleep (IOReturn \(result))")
+    }
+  }
+
+  private func allowIdleSleep() {
+    guard sleepAssertionID != 0 else { return }
+    IOPMAssertionRelease(sleepAssertionID)
+    sleepAssertionID = 0
   }
 
   // MARK: - Window & WebView Setup

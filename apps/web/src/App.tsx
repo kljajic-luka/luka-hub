@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   GitBranch,
+  Loader2,
   Minimize2,
   PanelLeft,
   PanelRight,
@@ -12,6 +13,7 @@ import {
   Send,
   Square,
   SquarePen,
+  Sparkles,
   Volume2,
   VolumeX,
   X
@@ -55,6 +57,7 @@ import {
   submitGrokReply,
   submitMessageQuestionAnswers,
   switchThreadCapacity,
+  tidyVoiceTranscript,
   triggerBrainSync,
   updateThread
 } from "./api.ts";
@@ -63,6 +66,7 @@ import {
   isAccountAgent,
   ModelPicker,
   ThinkingPicker,
+  compactSelectionLabel,
   UsageHeaderPill,
   useAccounts
 } from "./components/AccountControls.tsx";
@@ -148,6 +152,8 @@ import {
 } from "./utils/threadSessions.ts";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
+/** Voice notes this long get a Tidy-up offer (ADR 0021). */
+const VOICE_TIDY_MIN_WORDS = 25;
 const THEME_KEY = "luka_hub_theme";
 
 function getInitialTheme(): "dark" | "light" {
@@ -1155,8 +1161,14 @@ export function App() {
   const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, onError: showToast });
   const showAccountControls = isAccountAgent(selectedAgent);
 
+  // ADR 0021: the last voice note, so a long one can be tidied (and switched back).
+  const [voiceNote, setVoiceNote] = useState<{ raw: string; tidy?: string; showing: "raw" | "tidy"; busy?: boolean } | null>(
+    null
+  );
+
   const handleVoiceTranscript = useCallback(
     (text: string) => {
+      setVoiceNote(text.split(/\s+/).length >= VOICE_TIDY_MIN_WORDS ? { raw: text, showing: "raw" } : null);
       setPrompt((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text));
       requestAnimationFrame(() => {
         const el = composerRef.current;
@@ -1167,6 +1179,44 @@ export function App() {
     },
     [setPrompt]
   );
+
+  // Forget the voice note once its text has left the composer (sent or deleted).
+  useEffect(() => {
+    if (!voiceNote) return;
+    const shown = voiceNote.showing === "tidy" && voiceNote.tidy ? voiceNote.tidy : voiceNote.raw;
+    if (!prompt.includes(shown)) setVoiceNote(null);
+  }, [prompt, voiceNote]);
+
+  const handleTidyVoice = useCallback(async () => {
+    const note = voiceNote;
+    if (!note || note.busy) return;
+    if (note.tidy) {
+      setPrompt((cur) => (cur.includes(note.raw) ? cur.replace(note.raw, note.tidy as string) : cur));
+      setVoiceNote({ ...note, showing: "tidy" });
+      return;
+    }
+    setVoiceNote({ ...note, busy: true });
+    try {
+      const res = await tidyVoiceTranscript({
+        text: note.raw,
+        agent: selectedAgent === "grok" ? undefined : selectedAgent,
+        workspaceId: activeWorkspace.id,
+        threadId: activeThreadIdRef.current ?? undefined
+      });
+      setPrompt((cur) => (cur.includes(note.raw) ? cur.replace(note.raw, res.text) : `${cur.replace(/\s+$/, "")}\n\n${res.text}`));
+      setVoiceNote({ raw: note.raw, tidy: res.text, showing: "tidy" });
+    } catch (err) {
+      setVoiceNote({ ...note, busy: false });
+      showToast(err instanceof Error ? `Tidy-up: ${err.message}` : "Tidy-up failed");
+    }
+  }, [voiceNote, setPrompt, selectedAgent, activeWorkspace.id, showToast]);
+
+  const handleUseOriginalVoice = useCallback(() => {
+    const note = voiceNote;
+    if (!note?.tidy) return;
+    setPrompt((cur) => (cur.includes(note.tidy as string) ? cur.replace(note.tidy as string, note.raw) : cur));
+    setVoiceNote({ ...note, showing: "raw" });
+  }, [voiceNote, setPrompt]);
 
   // Auto-detect @grok-<persona> in prompt input for smooth persona switching
   function handlePromptChange(value: string) {
@@ -3057,6 +3107,42 @@ export function App() {
                   </div>
                 )}
 
+                {voiceNote && (
+                  <div className="mb-2 flex items-center gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1.5 text-[12.5px] text-[var(--text-secondary)]">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {voiceNote.busy
+                        ? "Tidying your voice note…"
+                        : voiceNote.showing === "tidy"
+                          ? "Tidied voice note in the box"
+                          : `Voice note · ${voiceNote.raw.split(/\s+/).length} words`}
+                    </span>
+                    {voiceNote.showing === "tidy" ? (
+                      <button type="button" className="btn btn-sm !h-7 !px-2.5 !text-[12px]" onClick={handleUseOriginalVoice}>
+                        Use original
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm !h-7 !px-2.5 !text-[12px]"
+                        disabled={voiceNote.busy}
+                        onClick={() => void handleTidyVoice()}
+                      >
+                        {voiceNote.busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                        {voiceNote.tidy ? "Use tidied" : "Tidy up"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Dismiss"
+                      className="btn-icon btn-icon-sm !h-7 !w-7"
+                      onClick={() => setVoiceNote(null)}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 {showCapacityBanner && capacityAlert && (
                   <CapacitySwitcherBanner
                     trigger={capacityAlert}
@@ -3152,6 +3238,7 @@ export function App() {
                       onQuickHandoff={(to) => void handleQuickHandoff(to)}
                       onOpenWorktreeDiff={() => openDiff(null)}
                       accounts={accountsState.accounts ?? []}
+                      compactLabel={showAccountControls ? compactSelectionLabel(accountsState, selectedAgent) : null}
                       pickers={
                         showAccountControls ? (
                           <>

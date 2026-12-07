@@ -12,7 +12,7 @@ npm run verify:host
 npm run dev:server
 ```
 
-Open `http://127.0.0.1:3001` locally (or `npm run dev:web` at `http://127.0.0.1:5173` during frontend dev). For always-on WSL2 + Tailscale Serve HTTPS + Mac Mini migration, see [docs/deployment-wsl2-tailscale.md](docs/deployment-wsl2-tailscale.md).
+Open `http://127.0.0.1:3001` locally (or `npm run dev:web` at `http://127.0.0.1:5173` during frontend dev). For always-on WSL2 + Tailscale Serve HTTPS + Mac Mini migration, see [docs/deployment-wsl2-tailscale.md](docs/deployment-wsl2-tailscale.md). To use the hub from your iPhone while the MacBook runs it, see [docs/phone-access.md](docs/phone-access.md) (`npm run setup:phone`).
 
 ## Desktop App (Safari Dock App, Start/Stop by Hand)
 

@@ -43,6 +43,11 @@ interface AgentStatusBarProps {
   accounts?: AccountSnapshot[];
   /** Model + thinking pickers for the selected agent, right after the agent chip. */
   pickers?: ReactNode;
+  /**
+   * Phone only (below `sm`): the chip shows this "model · thinking" label instead of
+   * the agent name, and the pickers move into the agent sheet (ADR 0021).
+   */
+  compactLabel?: string | null;
 }
 
 const AGENT_ORDER = ["claude", "antigravity", "grok"] as const;
@@ -72,7 +77,8 @@ export function AgentStatusBar({
   onQuickHandoff,
   onOpenWorktreeDiff,
   accounts = [],
-  pickers
+  pickers,
+  compactLabel
 }: AgentStatusBarProps) {
   const activePersona =
     personas.find((p) => p.id === selectedPersona) ??
@@ -119,11 +125,23 @@ export function AgentStatusBar({
           >
             <AgentIcon agentId={selectedAgent} size={18} />
             <span className={`dot ${toneDotClass(activeTone)}`} />
-            <span className="truncate">{chipLabel}</span>
-            {selectedAgent === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} active />}
+            {compactLabel ? (
+              <>
+                <span className="max-w-[54vw] truncate sm:hidden">{compactLabel}</span>
+                <span className="hidden truncate sm:inline">{chipLabel}</span>
+              </>
+            ) : (
+              <span className="truncate">{chipLabel}</span>
+            )}
+            {selectedAgent === "antigravity" && agyAccount && (
+              <span className={compactLabel ? "hidden sm:inline-flex" : "inline-flex"}>
+                <AgyAccountBadge label={agyAccount} active />
+              </span>
+            )}
             {pendingGrokCount > 0 && (
               <span className="text-[11.5px] font-normal text-[var(--text-muted)]">· {pendingGrokCount} waiting</span>
             )}
+            {compactLabel && <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] sm:hidden" />}
             <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] sm:block" />
           </button>
         </Popover.Trigger>
@@ -133,8 +151,15 @@ export function AgentStatusBar({
             align="start"
             sideOffset={10}
             collisionPadding={12}
-            className="menu anim-pop w-[min(22rem,calc(100vw-24px))] p-1.5"
+            className="menu anim-pop max-h-[min(78vh,40rem)] w-[min(22rem,calc(100vw-16px))] overflow-y-auto p-1.5"
           >
+            {pickers && (
+              <div className="sm:hidden">
+                <div className="menu-label">Model &amp; thinking</div>
+                <div className="flex flex-wrap items-center gap-1 px-1 pb-1">{pickers}</div>
+                <div className="menu-sep" />
+              </div>
+            )}
             <div className="menu-label">Agents</div>
             {rows.map(({ id, visual: v, telemetry: t }) => {
               const tone = t ? getHonestTone(t.statusLabel, t.available) : "ok";
@@ -288,7 +313,7 @@ export function AgentStatusBar({
         </Popover.Portal>
       </Popover.Root>
 
-      {pickers}
+      {pickers && <div className={compactLabel ? "hidden min-w-0 items-center sm:flex" : "flex min-w-0 items-center"}>{pickers}</div>}
 
       {!alwaysEdit && (
       <div

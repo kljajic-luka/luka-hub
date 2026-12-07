@@ -2,7 +2,10 @@
 
 Decision: ADR 0007. The mic button sits next to Send in every hub chat.
 
-- **Use:** tap the mic (or press ⌘⇧Space / Ctrl⇧Space while the hub is focused), speak, then tap again. The text lands in the composer and nothing is sent until you press Send. Recordings stop on their own after 5 minutes.
+- **Use:** tap the mic (or press ⌘⇧Space / Ctrl⇧Space while the hub is focused), speak, then tap again. The text lands in the composer and nothing is sent until you press Send. Recordings stop on their own after 30 minutes and are transcribed in pieces of up to 4 minutes (ADR 0021).
+- **Walking with the phone (ADR 0021):** after starting, tap **Pocket**: the screen goes black, stays awake and ignores touches; hold the ring for 1.5 s to come back. Don't lock the phone: iOS stops a web app's microphone when it locks (the hub then tells you where it was cut, and keeps everything up to there).
+- **Never lose a recording:** audio is saved on the device as you talk and deleted only once its text is in the composer. A recording that failed shows as a number on the mic: tap it to **Transcribe** again or delete it.
+- **Tidy up:** after a voice note of 25+ words, **Tidy up** rewrites it into a clean prompt with a fast model (`POST /api/voice/tidy`); **Use original** switches back.
 - **How it works:** the browser records (webm/opus in Chrome, mp4/AAC in Safari and iOS), converts the recording to 16 kHz mono WAV and posts it to `POST /api/transcribe`. The hub starts `whisper-server` on demand, on a unix socket at `.hub/whisper.sock` (no TCP port), and unloads the model after `WHISPER_IDLE_MINUTES` (default 15) without use. Pressing the mic also calls `POST /api/transcribe/warm`, so the model loads while you talk. Audio never leaves the host.
 - **Auth:** the same as every other `/api/*` route. On iPhone the microphone needs HTTPS, so open the hub through `tailscale serve` (`https://<host>.<tailnet>.ts.net`). A plain `http://` LAN address shows the mic as disabled, with the reason in its tooltip.
 

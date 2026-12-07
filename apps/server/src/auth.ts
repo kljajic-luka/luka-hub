@@ -150,7 +150,7 @@ export function authStartupWarnings(config: AuthConfig): string[] {
   const warnings: string[] = [];
   if (config.tailscaleAllowedUser?.trim() && config.trustTailscaleHeader !== false && !config.hubToken?.trim()) {
     warnings.push(
-      "TAILSCALE_ALLOWED_USER is set without HUB_TOKEN: a local process could forge the tailscale serve headers. Set HUB_TOKEN to guard against that."
+      "TAILSCALE_ALLOWED_USER is set without HUB_TOKEN: local processes on this machine are trusted (direct 127.0.0.1 access, and they could forge the tailscale serve headers). Set HUB_TOKEN to guard against that."
     );
   }
   return warnings;
@@ -181,9 +181,11 @@ function looksProxied(headers: Headers): boolean {
  * A deliberate local process can forge all of these headers, so set HUB_TOKEN when
  * other local processes are not trusted.
  *
- * With no auth configured, the hub is open ONLY to direct local clients
- * (loopback socket + loopback Host + not proxied). Anything arriving through
- * `tailscale serve` is rejected until TAILSCALE_ALLOWED_USER or HUB_TOKEN is set.
+ * Without HUB_TOKEN, the hub is open to direct local clients (loopback socket +
+ * loopback Host + not proxied), with or without TAILSCALE_ALLOWED_USER. Anything
+ * arriving through `tailscale serve` is rejected unless it matches
+ * TAILSCALE_ALLOWED_USER or carries HUB_TOKEN. With HUB_TOKEN set, every client
+ * needs the token or the Tailscale identity.
  */
 export function evaluateAuth(
   headers: Headers,
@@ -193,12 +195,17 @@ export function evaluateAuth(
   const allowedUser = config.tailscaleAllowedUser?.trim();
   const hubToken = config.hubToken?.trim();
 
-  if (!allowedUser && !hubToken) {
+  // Without HUB_TOKEN, direct local clients (the Mac app, Safari on this Mac) stay
+  // open even when TAILSCALE_ALLOWED_USER is set: such a process could forge the
+  // `tailscale serve` markers anyway, so refusing it only locks out the Mac app.
+  // Proxied requests never take this path; they must match the Tailscale user.
+  if (!hubToken) {
     const directLocal =
       isLoopbackAddress(remoteAddress) &&
       isLoopbackHostname(parseHostHeader(headers.get("host"))) &&
       !looksProxied(headers);
-    return directLocal ? { authenticated: true, authMethod: "open", user: "local" } : null;
+    if (directLocal) return { authenticated: true, authMethod: "open", user: "local" };
+    if (!allowedUser) return null;
   }
 
   if (
