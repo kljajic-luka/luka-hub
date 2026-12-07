@@ -35,7 +35,18 @@ function openDb(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(RECORDINGS)) db.createObjectStore(RECORDINGS, { keyPath: "id" });
         if (!db.objectStoreNames.contains(CHUNKS)) db.createObjectStore(CHUNKS);
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        // WebKit drops the connection when a suspended page (locked iPhone) wakes up: reopen next time.
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
       req.onerror = () => {
         dbPromise = null;
         reject(req.error ?? new Error("Could not open voice storage"));
