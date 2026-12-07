@@ -1,4 +1,10 @@
-import type { AgentActivityItem, AgentAdapter } from "@luka-ai-hub/core";
+import type {
+  AgentActivityItem,
+  AgentAdapter,
+  FileChangeSummary,
+  RunSummaryCheck,
+  RunSummaryData
+} from "@luka-ai-hub/core";
 import type { AccountsService } from "./accounts.js";
 import {
   buildBtwSteps,
@@ -341,4 +347,184 @@ export function createRunNarrator(opts: CreateRunNarratorOptions): RunNarratorCo
       activeAbort = null;
     }
   };
+}
+
+const CHECK_CMD_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\b(typecheck|tsc)\b/i, label: "Typecheck" },
+  { pattern: /\b(lint|eslint)\b/i, label: "Lint" },
+  { pattern: /\b(vitest|jest|pytest|node\s+--test|npm\s+test|tests?)\b/i, label: "Tests" },
+  { pattern: /\b(build|vite\s+build)\b/i, label: "Build" }
+];
+
+/** Extracts passed/failed check status from the latest test/build/lint/typecheck steps. */
+export function extractRunChecks(activity: AgentActivityItem[]): RunSummaryCheck[] {
+  const latestByLabel = new Map<string, "passed" | "failed">();
+  for (const item of activity) {
+    if (item.kind !== "tool") continue;
+    if (classifyTool(item.title) !== "command") continue;
+    const detail = (item.detail ?? "").trim();
+    if (!detail) continue;
+    const status: "passed" | "failed" = item.status === "error" ? "failed" : "passed";
+    let matchedAny = false;
+    for (const rule of CHECK_CMD_PATTERNS) {
+      if (rule.pattern.test(detail)) {
+        latestByLabel.set(rule.label, status);
+        matchedAny = true;
+      }
+    }
+    if (!matchedAny && /\bcheck\b/i.test(detail)) {
+      latestByLabel.set("Checks", status);
+    }
+  }
+  return Array.from(latestByLabel.entries()).map(([label, status]) => ({ label, status }));
+}
+
+function summarizeFileListPlain(files: Array<{ path: string }>): string {
+  const names = files.map((f) => f.path.split("/").pop() || f.path);
+  if (names.length === 0) return "";
+  if (names.length === 1) return names[0]!;
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names[0]}, ${names[1]}, and ${names.length - 2} more`;
+}
+
+/** Deterministic free fallback summary (2-3 plain sentences) built from files, phases and checks. */
+export function buildFallbackRunSummary(opts: {
+  changedFiles: FileChangeSummary[];
+  checks: RunSummaryCheck[];
+  stepCount: number;
+  userRequest: string;
+}): string {
+  const parts: string[] = [];
+  if (opts.changedFiles.length > 0) {
+    const names = summarizeFileListPlain(opts.changedFiles);
+    const totalAdd = opts.changedFiles.reduce((sum, f) => sum + f.additions, 0);
+    const totalDel = opts.changedFiles.reduce((sum, f) => sum + f.deletions, 0);
+    parts.push(
+      `I updated ${names} (${totalAdd} lines added, ${totalDel} removed) across ${opts.stepCount} steps.`
+    );
+  } else {
+    parts.push(`I checked the workspace across ${opts.stepCount} steps without modifying files.`);
+  }
+
+  if (opts.checks.length > 0) {
+    const passed = opts.checks.filter((c) => c.status === "passed").map((c) => c.label.toLowerCase());
+    const failed = opts.checks.filter((c) => c.status === "failed").map((c) => c.label.toLowerCase());
+    if (failed.length > 0) {
+      parts.push(`Some checks need attention: ${failed.join(", ")} failed.`);
+    } else if (passed.length > 0) {
+      parts.push(`All checks passed (${passed.join(", ")}).`);
+    }
+  }
+  return parts.join(" ");
+}
+
+function cleanRunSummaryText(raw: string): string | null {
+  const stripped = raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/[*_~]+/g, "")
+    .replace(EMOJI_RE, "")
+    .replace(/[—–]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped || /^(error|sorry|i cannot|i can't|unable to|as an ai)\b/i.test(stripped)) {
+    return null;
+  }
+  const sentences = stripped
+    .split(/(?<=[.!?])\s+(?=[A-Z])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const joined = (sentences.length > 0 ? sentences : [stripped]).slice(0, 3).join(" ").trim();
+  return joined.length >= 16 ? joined.slice(0, 420) : null;
+}
+
+/**
+ * Generates an end-of-run summary for qualifying runs (files changed or > 6 tool steps).
+ * Uses Gemini Flash once with a deterministic free fallback if unavailable or slow.
+ */
+export async function summarizeCompletedRun(opts: {
+  getAntigravityAdapter: () => AgentAdapter | undefined;
+  accounts?: AccountsService;
+  userRequest: string;
+  finalResponseText: string;
+  activity: AgentActivityItem[];
+  changedFiles: FileChangeSummary[];
+  cwd?: string;
+  workspaceName?: string;
+  timeoutMs?: number;
+}): Promise<RunSummaryData | null> {
+  const toolCount = opts.activity.filter((a) => a.kind === "tool").length;
+  if (opts.changedFiles.length === 0 && toolCount <= 6) {
+    return null;
+  }
+
+  const checks = extractRunChecks(opts.activity);
+  const stepCount = opts.activity.length;
+  const files = opts.changedFiles.map((f) => ({
+    path: f.path,
+    additions: f.additions,
+    deletions: f.deletions
+  }));
+  const fallback = buildFallbackRunSummary({
+    changedFiles: opts.changedFiles,
+    checks,
+    stepCount,
+    userRequest: opts.userRequest
+  });
+
+  const adapter = opts.getAntigravityAdapter();
+  const canUseFlash =
+    adapter &&
+    !adapter.stub &&
+    !(opts.accounts?.isAgyGeminiLowQuota() ?? false);
+
+  if (!canUseFlash) {
+    return { summary: fallback, source: "rules", files, checks, stepCount };
+  }
+
+  const ac = new AbortController();
+  const timeout = setTimeout(() => ac.abort(new Error("summary timed out")), opts.timeoutMs ?? NARRATOR_TIMEOUT_MS);
+  try {
+    const available = await adapter.available();
+    if (!available) {
+      return { summary: fallback, source: "rules", files, checks, stepCount };
+    }
+    const catalog: BtwModelCatalog | undefined = opts.accounts
+      ? await opts.accounts.modelCatalog("antigravity").catch(() => undefined)
+      : undefined;
+    const flash = resolveFlashNarratorModel(catalog);
+    const fileLines = files.slice(0, 8).map((f) => `- ${f.path} (+${f.additions}/-${f.deletions})`).join("\n");
+    const checkLines = checks.map((c) => `- ${c.label}: ${c.status}`).join("\n");
+    const prompt = [
+      "Summarize what was just done in 2 or 3 short plain sentences for the user.",
+      "Rules: friendly first person (\"I ...\"), focus on what changed and why, no jargon, no raw CLI commands, no bullet lists, no markdown, no emoji, and no em dashes.",
+      `User request: ${opts.userRequest.slice(0, 260)}`,
+      fileLines ? `Changed files:\n${fileLines}` : "Changed files: none",
+      checkLines ? `Checks:\n${checkLines}` : "",
+      opts.finalResponseText ? `Agent reply excerpt:\n${opts.finalResponseText.slice(0, 500)}` : "",
+      "Return ONLY the 2 or 3 sentence summary."
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const res = await adapter.send({
+      prompt,
+      cwd: opts.cwd,
+      executionMode: "ask",
+      workspaceName: opts.workspaceName,
+      sideQuestion: true,
+      signal: ac.signal,
+      ...(flash.model ? { model: flash.model } : {}),
+      ...(flash.effort ? { effort: flash.effort } : {})
+    });
+    const cleaned = !res.error ? cleanRunSummaryText(res.text) : null;
+    if (cleaned) {
+      return { summary: cleaned, source: "flash", files, checks, stepCount };
+    }
+  } catch {
+    // Fall back silently so completed turns never delay or fail on summary errors.
+  } finally {
+    clearTimeout(timeout);
+  }
+  return { summary: fallback, source: "rules", files, checks, stepCount };
 }

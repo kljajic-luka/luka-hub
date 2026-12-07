@@ -24,6 +24,7 @@ import {
   createThread,
   deleteOutput,
   deleteThread,
+  distillThread,
   ensureWorktree,
   fetchBrainSyncStatus,
   fetchContext,
@@ -122,8 +123,23 @@ import {
 } from "./utils/capacity.ts";
 import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
+import {
+  markDistillOfferDismissed,
+  markThreadDistilled,
+  readDistillOfferState,
+  shouldOfferDistill
+} from "./utils/distillOffer.ts";
+import {
+  getNotificationPermission,
+  readNotificationsEnabled,
+  shouldFireDesktopNotification,
+  showRunNotification,
+  type NotificationMoment
+} from "./utils/notifications.ts";
+import { type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
+import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
   mergeFetchedMessagesWithLive,
@@ -259,6 +275,9 @@ export function App() {
   >([]);
   const [recentlyFinishedThreadId, setRecentlyFinishedThreadId] = useState<string | null>(null);
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
+  const [errorThreadIds, setErrorThreadIds] = useState<Set<string>>(() => new Set());
+  const [distillBusy, setDistillBusy] = useState(false);
+  const [distillOfferTick, setDistillOfferTick] = useState(0);
 
   const activeWorkspaceIdRef = useRef(activeWorkspaceId);
   activeWorkspaceIdRef.current = activeWorkspaceId;
@@ -285,6 +304,7 @@ export function App() {
   const skipNextAutoQueueByThreadRef = useRef<Record<string, boolean>>({});
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const prevActiveRunsRef = useRef<RunSnapshot[]>([]);
+  const selectThreadRef = useRef<(thread: ThreadRecord) => Promise<void>>(async () => undefined);
   const [alwaysEdit, setAlwaysEdit] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -829,11 +849,31 @@ export function App() {
           if (endedBg.threadId) {
             void loadThreadMessages(endedBg.threadId).catch(() => undefined);
             const tid = endedBg.threadId;
+            const threadTitle = threadsRef.current.find((t) => t.id === tid)?.title ?? "Thread";
             setUnreadDoneThreadIds((prevUnread) => {
               const next = new Set(prevUnread);
               next.add(tid);
               return next;
             });
+            if (
+              typeof document !== "undefined" &&
+              shouldFireDesktopNotification({
+                permission: getNotificationPermission(),
+                enabled: readNotificationsEnabled(),
+                documentHidden: document.hidden,
+                moment: "done"
+              })
+            ) {
+              showRunNotification({
+                title: `${threadTitle} finished`,
+                body: "Ready for your review.",
+                threadId: tid,
+                onFocusThread: (targetId) => {
+                  const found = threadsRef.current.find((t) => t.id === targetId);
+                  if (found) void selectThreadRef.current(found);
+                }
+              });
+            }
           }
           playSound("success");
           triggerHaptic("success");
@@ -855,7 +895,15 @@ export function App() {
 
   useEffect(() => {
     if (!recentlyFinishedThreadId) return;
-    const t = window.setTimeout(() => setRecentlyFinishedThreadId(null), 6500);
+    const tid = recentlyFinishedThreadId;
+    const t = window.setTimeout(() => {
+      const count = (messagesByThreadRef.current[tid] ?? []).length;
+      if (count > 0) {
+        markDistillOfferDismissed(tid, count);
+        setDistillOfferTick((n) => n + 1);
+      }
+      setRecentlyFinishedThreadId(null);
+    }, 6500);
     return () => window.clearTimeout(t);
   }, [recentlyFinishedThreadId]);
 
@@ -937,6 +985,12 @@ export function App() {
         next.delete(thread.id);
         return next;
       });
+      setErrorThreadIds((prev) => {
+        if (!prev.has(thread.id)) return prev;
+        const next = new Set(prev);
+        next.delete(thread.id);
+        return next;
+      });
       saveLastThreadId(thread.id);
       if (prevWs !== thread.workspaceId) {
         setGitStatus(null);
@@ -958,6 +1012,8 @@ export function App() {
       setThreadError
     ]
   );
+
+  selectThreadRef.current = handleSelectThread;
 
   const handleNewThread = useCallback(
     async (workspaceId: string) => {
@@ -1362,6 +1418,12 @@ export function App() {
         return { text: "", error: msg };
       }
       setThreadError(opts.threadId, null);
+      setErrorThreadIds((prev) => {
+        if (!prev.has(opts.threadId)) return prev;
+        const next = new Set(prev);
+        next.delete(opts.threadId);
+        return next;
+      });
 
       const userId = `local-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const userMsg: ThreadMessage = {
@@ -1442,16 +1504,55 @@ export function App() {
 
       const viewingThisThread =
         opts.threadId === activeThreadIdRef.current && viewModeRef.current === "thread";
+      const runThreadTitle =
+        threadsRef.current.find((t) => t.id === opts.threadId)?.title ?? "Thread";
+      const notifyRunMoment = (moment: NotificationMoment, bodyText: string) => {
+        if (
+          typeof document === "undefined" ||
+          !shouldFireDesktopNotification({
+            permission: getNotificationPermission(),
+            enabled: readNotificationsEnabled(),
+            documentHidden: document.hidden,
+            moment
+          })
+        ) {
+          return;
+        }
+        const prefix =
+          moment === "needs_you"
+            ? `${runThreadTitle} needs you`
+            : moment === "error"
+              ? `${runThreadTitle} hit a snag`
+              : `${runThreadTitle} finished`;
+        showRunNotification({
+          title: prefix,
+          body: bodyText,
+          threadId: opts.threadId,
+          onFocusThread: (targetId) => {
+            const found = threadsRef.current.find((t) => t.id === targetId);
+            if (found) void selectThreadRef.current(found);
+          }
+        });
+      };
+
       if (streamErr) {
+        setErrorThreadIds((prev) => {
+          const next = new Set(prev);
+          next.add(opts.threadId);
+          return next;
+        });
         playSound("error");
         triggerHaptic("error");
+        notifyRunMoment("error", streamErr.slice(0, 140));
       } else if (!ac.signal.aborted) {
         if (hasPendingQuestions) {
           playSound("attention");
           triggerHaptic("medium");
+          notifyRunMoment("needs_you", "Please answer the pending questions to continue.");
         } else {
           playSound("success");
           triggerHaptic("success");
+          notifyRunMoment("done", "Finished and ready for review.");
         }
         setRecentlyFinishedThreadId(opts.threadId);
         if (!viewingThisThread) {
@@ -1534,7 +1635,8 @@ export function App() {
           ...(run.state?.error ? { error: run.state.error } : {}),
           ...(run.state?.outputs ? { outputs: run.state.outputs } : {}),
           ...(run.state?.questions ? { questions: run.state.questions } : {}),
-          ...(run.state?.narrations ? { narrations: run.state.narrations } : {})
+          ...(run.state?.narrations ? { narrations: run.state.narrations } : {}),
+          ...(run.state?.todos && run.state.todos.length > 0 ? { todos: run.state.todos } : {})
         },
         createdAt: run.startedAt
       };
@@ -2278,6 +2380,138 @@ export function App() {
     [activeThread, executePromptInThread, selectedAgent, selectedPersona]
   );
 
+  const handleSaveWhatWeLearned = useCallback(async () => {
+    const tid = activeThreadIdRef.current;
+    if (!tid || distillBusy) return;
+    const count = (messagesByThreadRef.current[tid] ?? []).length;
+    markDistillOfferDismissed(tid, count);
+    setDistillOfferTick((n) => n + 1);
+    setDistillBusy(true);
+    try {
+      const res = await distillThread({ threadId: tid });
+      markThreadDistilled(tid, count);
+      setDistillOfferTick((n) => n + 1);
+      await loadWorkspaceDetails(activeWorkspaceIdRef.current, tid);
+      setDistillSheetOpen(true);
+      showToast(
+        res.items.length > 0
+          ? `Prepared ${res.items.length} review item${res.items.length === 1 ? "" : "s"}`
+          : "Nothing new to capture"
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to distill thread");
+    } finally {
+      setDistillBusy(false);
+    }
+  }, [distillBusy, loadWorkspaceDetails, showToast]);
+
+  const handleRunErrorAction = useCallback(
+    async (errMsg: ThreadMessage, action: RunErrorAction) => {
+      const targetThread =
+        threadsRef.current.find((t) => t.id === errMsg.threadId) ?? activeThread;
+      if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
+
+      if (action.id === "compact") {
+        await handleCompactSession();
+        return;
+      }
+      if (action.id === "switch_account" && action.targetSlot !== undefined) {
+        await handlePickCapacity({
+          id: `err-switch-${action.targetSlot}`,
+          kind: "account_switch",
+          label: action.label,
+          detail: "",
+          remaining: null,
+          targetAgent: "antigravity",
+          account: action.targetSlot,
+          disabled: false
+        });
+        return;
+      }
+      const list = messagesByThreadRef.current[targetThread.id] ?? [];
+      const errIdx = list.findIndex((m) => m.id === errMsg.id);
+      const prevUser = (errIdx >= 0 ? list.slice(0, errIdx) : list)
+        .reverse()
+        .find((m) => m.role === "user");
+      const retryPrompt =
+        prevUser?.content?.trim() ||
+        errMsg.metadata?.interruptedPrompt?.trim() ||
+        "Please retry the previous step.";
+
+      const nextAgent =
+        action.id === "ask_other_agent" && action.targetAgent
+          ? action.targetAgent
+          : errMsg.agent ?? targetThread.activeAgent ?? selectedAgent;
+      if (action.id === "ask_other_agent" && action.targetAgent) {
+        setSelectedAgentForThread(targetThread.id, action.targetAgent);
+      }
+      await executePromptInThread({
+        promptText: retryPrompt,
+        agent: nextAgent,
+        threadId: targetThread.id,
+        workspaceId: targetThread.workspaceId,
+        mode: targetThread.mode
+      });
+    },
+    [
+      activeThread,
+      executePromptInThread,
+      handleCompactSession,
+      handlePickCapacity,
+      selectedAgent,
+      setSelectedAgentForThread
+    ]
+  );
+
+  const needsYouThreadIds = useMemo(() => {
+    const out = new Set<string>();
+    for (const [tid, list] of Object.entries(messagesByThread)) {
+      if (runsByThread[tid]) continue;
+      const lastA = [...list].reverse().find((m) => m.role === "assistant");
+      if (
+        lastA &&
+        Array.isArray(lastA.metadata?.questions) &&
+        lastA.metadata.questions.length > 0 &&
+        !lastA.metadata.questionAnswers
+      ) {
+        out.add(tid);
+      }
+    }
+    return out;
+  }, [messagesByThread, runsByThread]);
+
+  const agyAccountSnap = useMemo(
+    () => accountsState.accounts?.find((a) => a.agent === "antigravity") ?? null,
+    [accountsState.accounts]
+  );
+
+  const distillOfferState = useMemo(
+    () => (distillOfferTick >= 0 ? readDistillOfferState(activeThreadId) : {}),
+    [activeThreadId, distillOfferTick]
+  );
+
+  const alreadyDistilledOnThread = useMemo(() => {
+    if (!activeThreadId) return false;
+    return (
+      typeof distillOfferState.distilledAtCount === "number" &&
+      distillOfferState.distilledAtCount >= messages.length &&
+      messages.length > 0
+    );
+  }, [activeThreadId, distillOfferState.distilledAtCount, messages.length]);
+
+  useEffect(() => {
+    const threadTitles = new Map(threads.map((t) => [t.id, t.title]));
+    applyTabPresence(
+      deriveTabPresence({
+        activeRuns: combinedActiveRuns,
+        needsYouThreadIds,
+        errorThreadIds,
+        unreadDoneThreadIds,
+        threadTitles
+      })
+    );
+  }, [combinedActiveRuns, errorThreadIds, needsYouThreadIds, threads, unreadDoneThreadIds]);
+
   const handleOpenWorkspaceFile = useCallback(
     (relPath: string) => {
       const hasDiff = gitFilesRef.current?.some((f) => f.path === relPath);
@@ -2364,6 +2598,18 @@ export function App() {
       !streamingMsg &&
       Boolean(activeThreadId && recentlyFinishedThreadId === activeThreadId) &&
       !error;
+    const canOfferDistill =
+      isRecentlyFinished &&
+      pendingQuestionsCount === 0 &&
+      !isPendingGrok &&
+      shouldOfferDistill({
+        threadId: activeThreadId,
+        messageCount: messages.length,
+        hasAssistantMessage: Boolean(lastAssistant && !lastAssistant.metadata?.error),
+        isRunning: Boolean(streamingMsg),
+        lastDistilledMessageCount: distillOfferState.distilledAtCount,
+        dismissedMessageCount: distillOfferState.dismissedAtCount
+      });
 
     return (
       <LivingBuddy
@@ -2384,8 +2630,12 @@ export function App() {
         runId={streamingMsg ? activeRunId : null}
         narrations={contextMsg?.metadata?.narrations}
         changedFiles={contextMsg?.metadata?.changedFiles}
+        todos={contextMsg?.metadata?.todos}
+        gitFiles={gitStatus?.files}
         backgroundRun={bgSummary.primaryRun}
         backgroundThread={bgSummary.primaryThread}
+        wrapUpOfferText={canOfferDistill ? "Done! Save what we learned?" : null}
+        onAcceptWrapUpOffer={() => void handleSaveWhatWeLearned()}
         onJumpToBottom={() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })}
         onJumpToQuestions={() => {
           const el = mainScrollRef.current?.querySelector('[data-question-card="true"]');
@@ -2407,6 +2657,7 @@ export function App() {
       threads={threads}
       activeRuns={combinedActiveRuns}
       unreadDoneThreadIds={unreadDoneThreadIds}
+      needsYouThreadIds={needsYouThreadIds}
       activeWorkspaceId={activeWorkspaceId}
       activeThreadId={activeThreadId}
       viewMode={viewMode}
@@ -2722,6 +2973,13 @@ export function App() {
                 onSubmitGrokReply={handleSubmitGrokReply}
                 onOpenFileDiff={openDiff}
                 onOpenOutput={openOutputPreview}
+                gitFiles={gitStatus?.files}
+                agyAccounts={agyAccountSnap?.agyAccounts}
+                activeAgySlot={agyAccountSnap?.activeAccount ?? null}
+                alreadyDistilled={alreadyDistilledOnThread}
+                distilling={distillBusy}
+                onRunErrorAction={(errMsg, act) => void handleRunErrorAction(errMsg, act)}
+                onSaveWhatWeLearned={() => void handleSaveWhatWeLearned()}
                 onAnswerQuestions={handleAnswerQuestions}
               />
               <div ref={messagesEndRef} />

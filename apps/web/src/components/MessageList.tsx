@@ -1,6 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
 import {
-  AlertTriangle,
   ArrowRightLeft,
   BookmarkPlus,
   Check,
@@ -13,22 +12,26 @@ import {
   Minimize2,
   MoreHorizontal,
   Pencil,
-  Play,
   Send
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AgyAccountInfo,
+  FileChangeSummary,
   GrokPersonaInfo,
   GrokRequestRecord,
   RunOutputRecord,
   ThreadMessage
 } from "../types.ts";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
+import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
+import { RunErrorCard } from "./RunErrorCard.tsx";
+import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { ThinkingActivityPanel } from "./ThinkingActivityPanel.tsx";
 
 interface MessageListProps {
@@ -59,6 +62,13 @@ interface MessageListProps {
   }) => Promise<void>;
   onOpenFileDiff: (filePath: string | null) => void;
   onOpenOutput: (output: RunOutputRecord) => void;
+  gitFiles?: FileChangeSummary[];
+  agyAccounts?: AgyAccountInfo[];
+  activeAgySlot?: number | null;
+  alreadyDistilled?: boolean;
+  distilling?: boolean;
+  onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
+  onSaveWhatWeLearned?: () => void;
   onAnswerQuestions: (
     threadId: string,
     messageId: string,
@@ -99,6 +109,13 @@ interface MessageRowProps {
   }) => Promise<void>;
   onOpenFileDiff: (filePath: string | null) => void;
   onOpenOutput: (output: RunOutputRecord) => void;
+  gitFiles?: FileChangeSummary[];
+  agyAccounts?: AgyAccountInfo[];
+  activeAgySlot?: number | null;
+  alreadyDistilled?: boolean;
+  distilling?: boolean;
+  onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
+  onSaveWhatWeLearned?: () => void;
   onAnswerQuestions: (
     threadId: string,
     messageId: string,
@@ -135,6 +152,13 @@ const MessageRow = memo(function MessageRow({
   onSubmitGrokReply,
   onOpenFileDiff,
   onOpenOutput,
+  gitFiles,
+  agyAccounts,
+  activeAgySlot,
+  alreadyDistilled,
+  distilling,
+  onRunErrorAction,
+  onSaveWhatWeLearned,
   onAnswerQuestions
 }: MessageRowProps) {
   const isUser = msg.role === "user";
@@ -282,6 +306,7 @@ const MessageRow = memo(function MessageRow({
       {/* Live thinking & tool stream (or collapsible summary when done) */}
       {(isStreamingThis ||
         activity.length > 0 ||
+        Boolean(meta.todos?.length) ||
         Boolean(meta.error) ||
         recentlyFinished) && (
         <ThinkingActivityPanel
@@ -289,11 +314,14 @@ const MessageRow = memo(function MessageRow({
           streaming={isStreamingThis}
           hasError={Boolean(meta.error)}
           recentlyFinished={recentlyFinished}
+          todos={meta.todos}
+          gitFiles={isStreamingThis ? gitFiles : changedFiles}
+          onOpenFileDiff={onOpenFileDiff}
         />
       )}
 
-      {/* Body (mask trailing hub-questions JSON while streaming) */}
-      {displayText ? (
+      {/* Body (suppress raw "Error: ..." when shown inside RunErrorCard) */}
+      {displayText && !((meta.error || meta.interrupted) && /^Error:\s/i.test(displayText.trim())) ? (
         <Markdown
           workspacePath={workspacePath}
           worktreePath={worktreePath}
@@ -310,32 +338,35 @@ const MessageRow = memo(function MessageRow({
         </div>
       )}
 
-      {/* Restart-interrupted run recovery banner */}
-      {meta.interrupted && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--status-warn)]/40 bg-[var(--bg-surface)] px-3.5 py-2.5 text-[12.5px]">
-          <div className="flex min-w-0 items-start gap-2 text-[var(--text-secondary)]">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]" />
-            <div className="min-w-0">
-              <div className="font-medium text-[var(--text-primary)]">
-                Run interrupted by server restart
-              </div>
-              <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-                Your CLI session is preserved — continue cleanly from where it left off.
-              </div>
-            </div>
-          </div>
-          {onContinueInterrupted && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onContinueInterrupted(meta.interruptedPrompt)}
-              className="btn btn-primary btn-sm shrink-0"
-            >
-              <Play className="h-3 w-3 fill-current" />
-              Continue session
-            </button>
-          )}
-        </div>
+      {/* Plain-word error / interrupted recovery card */}
+      {(meta.error || meta.interrupted) && (
+        <RunErrorCard
+          rawError={meta.error ?? "Run interrupted by server restart"}
+          agent={msg.agent}
+          usage={meta.usage}
+          interrupted={meta.interrupted}
+          agyAccounts={agyAccounts}
+          activeAgySlot={activeAgySlot}
+          busy={busy}
+          onAction={(action) => {
+            if (action.id === "continue_session" && onContinueInterrupted) {
+              void onContinueInterrupted(meta.interruptedPrompt);
+              return;
+            }
+            onRunErrorAction?.(msg, action);
+          }}
+        />
+      )}
+
+      {/* End-of-run plain-English summary & Distill wrap-up */}
+      {!isStreamingThis && !meta.error && !meta.interrupted && meta.runSummary && (
+        <RunSummaryCard
+          summary={meta.runSummary}
+          alreadyDistilled={alreadyDistilled}
+          distilling={distilling}
+          onOpenFileDiff={onOpenFileDiff}
+          onSaveWhatWeLearned={isLastAssistant ? onSaveWhatWeLearned : undefined}
+        />
       )}
 
       {/* Interactive decision / brainstorm questions */}
@@ -615,6 +646,13 @@ export function MessageList({
   onSubmitGrokReply,
   onOpenFileDiff,
   onOpenOutput,
+  gitFiles,
+  agyAccounts,
+  activeAgySlot,
+  alreadyDistilled,
+  distilling,
+  onRunErrorAction,
+  onSaveWhatWeLearned,
   onAnswerQuestions
 }: MessageListProps) {
   const [grokReplyDrafts, setGrokReplyDrafts] = useState<Record<string, string>>({});
@@ -742,6 +780,13 @@ export function MessageList({
             onSubmitGrokReply={onSubmitGrokReply}
             onOpenFileDiff={onOpenFileDiff}
             onOpenOutput={onOpenOutput}
+            gitFiles={gitFiles}
+            agyAccounts={agyAccounts}
+            activeAgySlot={activeAgySlot}
+            alreadyDistilled={alreadyDistilled}
+            distilling={distilling}
+            onRunErrorAction={onRunErrorAction}
+            onSaveWhatWeLearned={onSaveWhatWeLearned}
             onAnswerQuestions={onAnswerQuestions}
           />
         );

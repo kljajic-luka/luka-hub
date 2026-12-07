@@ -32,6 +32,8 @@ import {
   type IdeaInput,
   type PersonaEntry,
   type Plan,
+  type PlanTodoItem,
+  type RunSummaryData,
   type SessionSummary,
   type UsageSignal
 } from "@luka-ai-hub/core";
@@ -84,7 +86,7 @@ import {
   syncGlobalBrain
 } from "./git.js";
 import { SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
-import { createRunNarrator } from "./narrator.js";
+import { createRunNarrator, summarizeCompletedRun } from "./narrator.js";
 import {
   btwAgentName,
   btwPresetQuestion,
@@ -659,6 +661,8 @@ export function createAppServer(deps: AppServerDeps) {
     usedSavedSessionId?: string;
     contextUsage?: ContextWindowUsage;
     activity?: AgentActivityItem[];
+    todos?: PlanTodoItem[];
+    runSummary?: RunSummaryData;
     model?: string;
     effort?: string;
   }): Promise<{
@@ -739,6 +743,8 @@ export function createAppServer(deps: AppServerDeps) {
               ...(outputs.length > 0 ? { outputs } : {}),
               ...(questions.length > 0 ? { questions } : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
+              ...(opts.todos && opts.todos.length > 0 ? { todos: opts.todos } : {}),
+              ...(opts.runSummary ? { runSummary: opts.runSummary } : {}),
               ...(safeContextUsage ? { contextUsage: safeContextUsage } : {}),
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
@@ -1382,6 +1388,7 @@ export function createAppServer(deps: AppServerDeps) {
         let streamUsage: UsageSignal | undefined;
         let latestContextUsage: ContextWindowUsage | undefined;
         const activity: AgentActivityItem[] = [];
+        let latestTodos: PlanTodoItem[] = [];
         let deferredDoneEvent: Record<string, unknown> | null = null;
         let lastCheckpointAt = 0;
         let lastGitDirtyAt = 0;
@@ -1493,6 +1500,9 @@ export function createAppServer(deps: AppServerDeps) {
             if (ev.type === "thinking" || ev.type === "tool") {
               upsertRunActivity(activity, ev, 200);
             }
+            if (ev.type === "todos" && Array.isArray(ev.todos)) {
+              latestTodos = ev.todos;
+            }
             if (ev.type === "delta" || ev.type === "message") {
               progressText = appendProgressText(progressText, ev);
             }
@@ -1603,6 +1613,20 @@ export function createAppServer(deps: AppServerDeps) {
           postTurnChangedFiles = gitStat.files;
         }
 
+        const runSummary =
+          !errorMsg && !pending && !adapter.stub
+            ? await summarizeCompletedRun({
+                getAntigravityAdapter: () => adapterMap.get("antigravity"),
+                accounts: deps.accounts,
+                userRequest: promptText,
+                finalResponseText: fullText,
+                activity,
+                changedFiles: postTurnChangedFiles ?? [],
+                cwd: target.cwd,
+                workspaceName: workspace.name
+              })
+            : null;
+
         if (adapter.id === "grok" && pending && grokRequestId && resultPath) {
           db.createGrokRequest({
             id: grokRequestId,
@@ -1659,6 +1683,8 @@ export function createAppServer(deps: AppServerDeps) {
           usedSavedSessionId: savedConversationId,
           contextUsage: latestContextUsage,
           activity,
+          todos: latestTodos,
+          ...(runSummary ? { runSummary } : {}),
           model: resolvedModel,
           effort: resolvedEffort
         });
@@ -1691,6 +1717,8 @@ export function createAppServer(deps: AppServerDeps) {
             ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
             ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
             ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
+            ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
+            ...(runSummary ? { runSummary } : {}),
             usage: finalUsage
           };
           emit({

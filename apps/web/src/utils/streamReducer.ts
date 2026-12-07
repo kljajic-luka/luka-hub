@@ -2,7 +2,9 @@ import type {
   AgentActivityItem,
   ContextWindowUsage,
   InteractiveQuestion,
+  PlanTodoItem,
   RunOutputRecord,
+  RunSummaryData,
   StreamEvent,
   ThreadContextUsage,
   ThreadMessage
@@ -246,6 +248,20 @@ export function applyStreamEventToMessage(
     };
   }
 
+  if (ev.type === "todos") {
+    const todos = Array.isArray(ev.data.todos) ? (ev.data.todos as PlanTodoItem[]) : null;
+    if (!todos || todos.length === 0) return { msg };
+    return {
+      msg: {
+        ...msg,
+        metadata: {
+          ...msg.metadata,
+          todos
+        }
+      }
+    };
+  }
+
   if (ev.type === "thinking" || ev.type === "tool") {
     const curActivity = Array.isArray(msg.metadata?.activity) ? msg.metadata.activity : [];
     const nextActivity = upsertActivityItem(curActivity, ev.data, ev.type);
@@ -309,6 +325,11 @@ export function applyStreamEventToMessage(
     const evQuestions = Array.isArray(ev.data.questions)
       ? (ev.data.questions as InteractiveQuestion[])
       : undefined;
+    const evTodos = Array.isArray(ev.data.todos) ? (ev.data.todos as PlanTodoItem[]) : undefined;
+    const evSummary =
+      ev.type === "done" && ev.data.runSummary && typeof ev.data.runSummary === "object"
+        ? (ev.data.runSummary as RunSummaryData)
+        : undefined;
     const model = typeof ev.data.model === "string" ? ev.data.model : undefined;
     const effort = typeof ev.data.effort === "string" ? ev.data.effort : undefined;
     const serverMessageId =
@@ -328,6 +349,8 @@ export function applyStreamEventToMessage(
           ...(worktreeBranch ? { worktreeBranch } : {}),
           ...(evOutputs ? { outputs: evOutputs } : {}),
           ...(evQuestions ? { questions: evQuestions } : {}),
+          ...(evTodos ? { todos: evTodos } : {}),
+          ...(evSummary ? { runSummary: evSummary } : {}),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
           ...(parsedCtx ? { contextUsage: parsedCtx.ctx } : {})

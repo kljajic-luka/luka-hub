@@ -7,8 +7,9 @@
  * - Honest and calm on failure, never blaming: "That test failed. I'm looking at why."
  * - No emoji, no "Let me", at most one exclamation mark and only on finish.
  */
-import type { AgentActivityItem, MascotState } from "../types.ts";
+import type { AgentActivityItem, MascotState, PlanTodoItem } from "../types.ts";
 import { coalesceActivityBurst, extractAgentSentence, sanitizeNarratorLine } from "./narrator.ts";
+import { getActiveTodoNarration } from "./planChecklist.ts";
 
 export const MASCOT_STATES: MascotState[] = [
   "idle",
@@ -91,6 +92,7 @@ export function deriveMascotMood(opts: {
   activity: AgentActivityItem[];
   elapsedSec: number;
   partialText?: string;
+  todos?: PlanTodoItem[];
   hasError?: boolean;
   recentlyFinished?: boolean;
   isPendingGrok?: boolean;
@@ -142,6 +144,7 @@ export function deriveMascotMood(opts: {
   }
 
   const latest = opts.activity[opts.activity.length - 1];
+  const todoLine = getActiveTodoNarration(opts.todos);
   const agentLine = opts.partialText ? extractAgentSentence(opts.partialText) : null;
 
   if (!latest) {
@@ -171,7 +174,7 @@ export function deriveMascotMood(opts: {
   if (/todo|plan|task_boundary|notify_user/.test(lowTitle)) {
     return {
       state: "thinking",
-      narration: agentLine ?? "I'm updating the plan for the next steps.",
+      narration: todoLine ?? agentLine ?? "I'm updating the plan for the next steps.",
       detail: latest.detail,
       tone: "iris"
     };

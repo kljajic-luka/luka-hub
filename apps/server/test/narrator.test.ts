@@ -2,10 +2,13 @@ import type { AgentAdapter, AgentEvent, AgentRequest, AgentResponse } from "@luk
 import { describe, expect, it } from "vitest";
 import { resolveFlashNarratorModel, type BtwModelCatalog } from "../src/btw.js";
 import {
+  buildFallbackRunSummary,
   buildNarratorPrompt,
   cleanServerNarration,
   createRunNarrator,
-  deriveNarratorPhase
+  deriveNarratorPhase,
+  extractRunChecks,
+  summarizeCompletedRun
 } from "../src/narrator.js";
 import { RunManager } from "../src/runs.js";
 
@@ -194,5 +197,61 @@ describe("server Gemini Flash narrator", () => {
     expect(emitted).toHaveLength(0);
     expect(adapter.calls).toHaveLength(1);
     expect(warnings.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("summarizes qualifying completed runs and skips trivial read-only turns", async () => {
+    const adapter = new MockAgyAdapter();
+    adapter.nextText =
+      "I added the helper in math.mjs and unit tests in math.test.mjs. All checks passed.";
+
+    const skipped = await summarizeCompletedRun({
+      getAntigravityAdapter: () => adapter,
+      userRequest: "Read math.mjs",
+      finalResponseText: "Done reading.",
+      activity: [{ kind: "tool", title: "read_file", detail: "math.mjs", status: "done" }],
+      changedFiles: []
+    });
+    expect(skipped).toBeNull();
+
+    const summary = await summarizeCompletedRun({
+      getAntigravityAdapter: () => adapter,
+      userRequest: "Add helper",
+      finalResponseText: "Added it.",
+      activity: [
+        { kind: "tool", title: "edit_file", detail: "math.mjs", status: "done" },
+        { kind: "tool", title: "run_command", detail: "npm test", status: "done" }
+      ],
+      changedFiles: [
+        { path: "math.mjs", status: "M", staged: false, unstaged: true, untracked: false, additions: 5, deletions: 1 }
+      ]
+    });
+    expect(summary?.source).toBe("flash");
+    expect(summary?.summary).toContain("math.test.mjs");
+    expect(summary?.checks).toEqual([{ label: "Tests", status: "passed" }]);
+    expect(summary?.files[0]?.path).toBe("math.mjs");
+
+    // Fallback path when Antigravity is unavailable
+    const fallback = await summarizeCompletedRun({
+      getAntigravityAdapter: () => undefined,
+      userRequest: "Add helper",
+      finalResponseText: "Added it.",
+      activity: [{ kind: "tool", title: "run_command", detail: "npm run typecheck", status: "error" }],
+      changedFiles: [
+        { path: "math.mjs", status: "M", staged: false, unstaged: true, untracked: false, additions: 3, deletions: 0 }
+      ]
+    });
+    expect(fallback?.source).toBe("rules");
+    expect(fallback?.summary).toContain("math.mjs");
+    expect(extractRunChecks([{ kind: "tool", title: "Bash", detail: "npm run lint", status: "done" }])).toEqual([
+      { label: "Lint", status: "passed" }
+    ]);
+    expect(
+      buildFallbackRunSummary({
+        changedFiles: [],
+        checks: [{ label: "Tests", status: "passed" }],
+        stepCount: 8,
+        userRequest: "Investigate"
+      })
+    ).toContain("All checks passed");
   });
 });

@@ -9,13 +9,16 @@ import {
   Sun,
   Trash2
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import type {
   AuthIdentity,
+  MascotState,
   RunSnapshot,
   ThreadRecord,
   WorkspaceWithMeta
 } from "../types.ts";
-import { formatRelativeTime, getAgentVisual } from "../utils/format.ts";
+import { formatRelativeTime } from "../utils/format.ts";
+import { deriveMascotMood } from "../utils/mascot.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 
 interface WorkspaceSidebarProps {
@@ -23,6 +26,7 @@ interface WorkspaceSidebarProps {
   threads: ThreadRecord[];
   activeRuns?: RunSnapshot[];
   unreadDoneThreadIds?: ReadonlySet<string>;
+  needsYouThreadIds?: ReadonlySet<string>;
   activeWorkspaceId: string;
   activeThreadId: string | null;
   viewMode: "hub" | "thread";
@@ -58,11 +62,50 @@ function RailTooltip({ label }: { label: string }) {
   );
 }
 
+function SidebarElapsed({ startedAt }: { startedAt: string }) {
+  const [sec, setSec] = useState(() => {
+    const t = Date.parse(startedAt);
+    return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 1000)) : 0;
+  });
+  useEffect(() => {
+    const base = Date.parse(startedAt);
+    if (!Number.isFinite(base)) return;
+    const tick = () => setSec(Math.max(0, Math.floor((Date.now() - base) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [startedAt]);
+
+  const label = sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  return (
+    <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-subtle)]">
+      {label}
+    </span>
+  );
+}
+
+function describeSidebarRun(run: RunSnapshot): { mood: MascotState; line: string } {
+  const activity = run.latestStep
+    ? [{ kind: run.latestStep.kind, title: run.latestStep.title, detail: run.latestStep.detail }]
+    : [];
+  const derived = deriveMascotMood({
+    streaming: run.status === "running",
+    activity,
+    elapsedSec: Math.max(0, Math.floor((Date.now() - Date.parse(run.startedAt)) / 1000)),
+    todos: run.todos
+  });
+  return {
+    mood: derived.state,
+    line: run.latestNarration?.text || derived.narration
+  };
+}
+
 export function WorkspaceSidebar({
   workspaces,
   threads,
   activeRuns = [],
   unreadDoneThreadIds,
+  needsYouThreadIds,
   activeWorkspaceId,
   activeThreadId,
   viewMode,
@@ -175,25 +218,53 @@ export function WorkspaceSidebar({
               {runningThreads.map((t) => {
                 const active = t.id === activeThreadId && viewMode === "thread";
                 const run = runningByThreadId.get(t.id);
-                const agentName = run ? getAgentVisual(run.agent).shortName : "Agent";
+                const info = run ? describeSidebarRun(run) : { mood: "thinking" as MascotState, line: "Working" };
                 return (
                   <div key={t.id} className="group/rail relative">
                     <button
                       type="button"
                       onClick={() => onSelectThread(t)}
-                      aria-label={`${t.title} (${agentName} running)`}
-                      title={`${t.title} · ${agentName} running`}
+                      aria-label={`${t.title}: ${info.line}`}
+                      title={`${t.title} · ${info.line}`}
                       className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
                         active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
                       }`}
                     >
-                      <MascotSprite state="thinking" size={24} reducedMotionOverride />
+                      <MascotSprite
+                        state={info.mood}
+                        size={24}
+                        mode={active ? "still" : "mini"}
+                        disableBoop
+                      />
                       <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-sidebar)]" />
                     </button>
-                    <RailTooltip label={`${t.title} (${agentName} running)`} />
+                    <RailTooltip label={`${t.title}: ${info.line}`} />
                   </div>
                 );
               })}
+
+              {threads
+                .filter((t) => !runningByThreadId.has(t.id) && needsYouThreadIds?.has(t.id))
+                .map((t) => {
+                  const active = t.id === activeThreadId && viewMode === "thread";
+                  return (
+                    <div key={`need-${t.id}`} className="group/rail relative">
+                      <button
+                        type="button"
+                        onClick={() => onSelectThread(t)}
+                        aria-label={`${t.title} (Needs you)`}
+                        title={`${t.title} · Needs you`}
+                        className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] text-[13px] font-semibold text-[var(--status-warn)] transition-colors ${
+                          active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        ?
+                        <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--status-warn)] ring-2 ring-[var(--bg-sidebar)]" />
+                      </button>
+                      <RailTooltip label={`${t.title} (Needs you)`} />
+                    </div>
+                  );
+                })}
 
               {finishedUnreadThreads.map((t) => {
                 const active = t.id === activeThreadId && viewMode === "thread";
@@ -365,7 +436,9 @@ export function WorkspaceSidebar({
               {workspaceThreads.map((t) => {
                 const active = t.id === activeThreadId && viewMode === "thread";
                 const running = runningByThreadId.get(t.id);
-                const unreadDone = !running && unreadDoneThreadIds?.has(t.id);
+                const runInfo = running ? describeSidebarRun(running) : null;
+                const needsYou = !running && Boolean(needsYouThreadIds?.has(t.id));
+                const unreadDone = !running && !needsYou && unreadDoneThreadIds?.has(t.id);
                 return (
                   <div
                     key={t.id}
@@ -379,11 +452,15 @@ export function WorkspaceSidebar({
                       className="min-w-0 flex-1 py-2 pl-2.5 pr-1 text-left"
                     >
                       <div className="flex items-center gap-1.5">
-                        {running && (
-                          <span
-                            className="dot shrink-0 animate-pulse bg-[var(--accent)]"
-                            title={`${getAgentVisual(running.agent).shortName} is running`}
-                          />
+                        {running && runInfo && (
+                          <span className="shrink-0" title={runInfo.line}>
+                            <MascotSprite
+                              state={runInfo.mood}
+                              size={22}
+                              mode={active ? "still" : "mini"}
+                              disableBoop
+                            />
+                          </span>
                         )}
                         {unreadDone && (
                           <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
@@ -395,23 +472,29 @@ export function WorkspaceSidebar({
                         >
                           {t.title}
                         </span>
+                        {needsYou && (
+                          <span className="shrink-0 rounded-full bg-[var(--status-warn)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-warn)]">
+                            Needs you
+                          </span>
+                        )}
                         {unreadDone && (
                           <span className="dot shrink-0 bg-[var(--status-ok)]" title="Finished" />
                         )}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-subtle)]">
-                        {running && (
-                          <>
-                            <span className="font-medium text-[var(--accent-fg)]">
-                              {getAgentVisual(running.agent).shortName} running
-                            </span>
-                            <span>·</span>
-                          </>
-                        )}
-                        {t.mode === "edit" && <span className="text-[var(--accent-fg)]">Edit</span>}
-                        {t.mode === "edit" && <span>·</span>}
-                        <span>{formatRelativeTime(t.updatedAt)}</span>
-                      </div>
+                      {running && runInfo ? (
+                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-muted)]">
+                          <span className="min-w-0 flex-1 truncate" title={runInfo.line}>
+                            {runInfo.line}
+                          </span>
+                          <SidebarElapsed startedAt={running.startedAt} />
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-subtle)]">
+                          {t.mode === "edit" && <span className="text-[var(--accent-fg)]">Edit</span>}
+                          {t.mode === "edit" && <span>·</span>}
+                          <span>{formatRelativeTime(t.updatedAt)}</span>
+                        </div>
+                      )}
                     </button>
                     <button
                       type="button"
