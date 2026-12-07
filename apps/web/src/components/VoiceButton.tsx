@@ -1,8 +1,15 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Loader2, Mic, Moon, RotateCcw, Square, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchVoiceStatus, transcribeAudio, warmVoice, type VoiceStatus } from "../api.ts";
 import { joinTranscripts, pickRecorderMimeType, recordingToWavSegments } from "../utils/audio.ts";
+import {
+  importNativeRecording,
+  nativeVoice,
+  type ImportStore,
+  type NativeRecording,
+  type NativeVoiceEvent
+} from "../utils/nativeVoice.ts";
 import {
   appendChunk,
   createRecording,
@@ -24,6 +31,11 @@ import { PocketMode } from "./PocketMode.tsx";
  * on the device as it arrives and deleted only once its text is in the composer, so a
  * failed transcription can be retried. Pocket mode keeps the screen awake but black,
  * because iOS stops a web app's microphone when the phone locks.
+ *
+ * Inside the Luka Hub iPhone app (ADR 0022) the app's native recorder is used instead: it
+ * keeps recording while the phone is locked, so Pocket mode is not offered there. The
+ * finished m4a is copied into the same IndexedDB store and goes through the same pieces →
+ * /api/transcribe → composer flow.
  */
 
 type Phase = "idle" | "starting" | "recording" | "transcribing";
@@ -35,6 +47,13 @@ const SILENCE_PEAK = 0.01;
 type WakeLockSentinelLike = { release: () => Promise<void>; released?: boolean };
 type WakeLockNavigator = Navigator & {
   wakeLock?: { request: (type: "screen") => Promise<WakeLockSentinelLike> };
+};
+
+const idbStore: ImportStore = {
+  available: voiceStoreAvailable,
+  create: createRecording,
+  append: appendChunk,
+  update: updateRecording
 };
 
 function unsupportedReason(): string | undefined {
@@ -91,9 +110,12 @@ export function VoiceButton({
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const hiddenAtRef = useRef<number | null>(null);
   const startedAtRef = useRef(0);
+  const nativePollRef = useRef<number | null>(null);
+  const nativeHandledRef = useRef<Set<string>>(new Set());
   phaseRef.current = phase;
 
-  const browserReason = unsupportedReason();
+  const native = useMemo(() => nativeVoice(), []);
+  const browserReason = native ? undefined : unsupportedReason();
 
   const refreshPending = useCallback(async () => {
     try {
@@ -147,9 +169,12 @@ export function VoiceButton({
 
   useEffect(() => releaseMic, [releaseMic]);
 
-  /** Transcribes a recording piece by piece; keeps it on the device if anything fails. */
+  /**
+   * Transcribes a recording piece by piece; keeps it on the device if anything fails.
+   * Resolves true once the recording is no longer needed (text in the composer, or silence).
+   */
   const transcribeStored = useCallback(
-    async (blob: Blob, stored: StoredRecording | null) => {
+    async (blob: Blob, stored: StoredRecording | null): Promise<boolean> => {
       setPhase("transcribing");
       setProgress(null);
       try {
@@ -157,7 +182,7 @@ export function VoiceButton({
         if (seconds < 0.3 || peak < SILENCE_PEAK) {
           if (stored) await deleteRecording(stored.id).catch(() => undefined);
           onError("Didn't catch anything. Check the microphone and try again.");
-          return;
+          return true;
         }
         if (stored) await updateRecording(stored.id, { seconds, status: "recorded" }).catch(() => undefined);
         const parts: string[] = [];
@@ -170,10 +195,11 @@ export function VoiceButton({
         const text = joinTranscripts(parts);
         if (!text) {
           onError("No speech recognised");
-          return;
+          return false;
         }
         onTranscript(text);
         if (stored) await deleteRecording(stored.id).catch(() => undefined);
+        return true;
       } catch (err) {
         const message = err instanceof Error ? err.message : "Voice input failed";
         if (stored) {
@@ -182,6 +208,7 @@ export function VoiceButton({
         } else {
           onError(`Voice: ${message}`);
         }
+        return false;
       } finally {
         setPhase("idle");
         setProgress(null);
@@ -191,12 +218,161 @@ export function VoiceButton({
     [onError, onTranscript, refreshPending]
   );
 
-  const stop = useCallback(() => {
-    const rec = recorderRef.current;
-    if (rec && rec.state !== "inactive") rec.stop();
+  // ---- iPhone app: native recorder (ADR 0022) ----
+  const stopNativePolling = useCallback(() => {
+    if (nativePollRef.current !== null) window.clearInterval(nativePollRef.current);
+    nativePollRef.current = null;
   }, []);
 
+  useEffect(() => stopNativePolling, [stopNativePolling]);
+
+  /** Latest syncNative, so the poll timer and listeners never hold a stale one. */
+  const syncNativeRef = useRef<() => Promise<void>>(async () => undefined);
+  const startNativePolling = useCallback(() => {
+    stopNativePolling();
+    nativePollRef.current = window.setInterval(() => void syncNativeRef.current(), 500);
+  }, [stopNativePolling]);
+
+  /** Copies a finished native recording into IndexedDB, then transcribes it. */
+  const finishNative = useCallback(
+    async (rec: NativeRecording) => {
+      if (!native || nativeHandledRef.current.has(rec.id)) return;
+      nativeHandledRef.current.add(rec.id);
+      stopNativePolling();
+      phaseRef.current = "transcribing"; // before the next render, so a racing sync doesn't finish it twice
+      setPhase("transcribing");
+      try {
+        const imported = await importNativeRecording(native, rec, idbStore);
+        if (!imported) {
+          setPhase("idle");
+          return;
+        }
+        const finished = await transcribeStored(imported.blob, imported.stored);
+        // IndexedDB refused it, so the app kept its copy: drop that too once the text is in.
+        if (finished && !imported.stored) await native.remove(rec.id).catch(() => undefined);
+      } catch (err) {
+        setPhase("idle");
+        onError(
+          `Voice: ${err instanceof Error ? err.message : "could not copy the recording"}. It is still saved in the app.`
+        );
+      }
+    },
+    [native, onError, stopNativePolling, transcribeStored]
+  );
+
+  /** Saved-in-the-app recordings (e.g. the page was reloaded) go to the saved list. */
+  const importNativePending = useCallback(
+    async (pendingNative: NativeRecording[]) => {
+      if (!native) return;
+      let imported = 0;
+      for (const rec of pendingNative) {
+        if (nativeHandledRef.current.has(rec.id)) continue;
+        nativeHandledRef.current.add(rec.id);
+        const result = await importNativeRecording(native, rec, idbStore).catch(() => null);
+        if (result?.stored) imported += 1;
+        else nativeHandledRef.current.delete(rec.id);
+      }
+      if (imported > 0) {
+        void refreshPending();
+        onError(`${imported === 1 ? "A voice note" : `${imported} voice notes`} from the app ${imported === 1 ? "is" : "are"} saved: tap the mic to transcribe.`);
+      }
+    },
+    [native, onError, refreshPending]
+  );
+
+  /** Brings the page in line with the app: adopt a running recording, finish one stopped elsewhere. */
+  const syncNative = useCallback(async () => {
+    if (!native) return;
+    let s;
+    try {
+      s = await native.status();
+    } catch {
+      return;
+    }
+    if (s.state === "recording" || s.state === "paused" || s.state === "starting") {
+      setElapsed(s.elapsed);
+      if (phaseRef.current === "idle") {
+        setPhase("recording");
+        startNativePolling();
+      }
+      return;
+    }
+    if (phaseRef.current === "recording") {
+      // Stopped from the lock screen, by the 30-minute limit or an error: transcribe the newest.
+      const newest = [...s.pending].sort((a, b) => b.createdAt - a.createdAt)[0];
+      if (newest) {
+        void finishNative(newest);
+        await importNativePending(s.pending.filter((r) => r.id !== newest.id));
+      } else {
+        stopNativePolling();
+        setPhase("idle");
+      }
+      return;
+    }
+    if (phaseRef.current === "idle" && s.pending.length > 0) await importNativePending(s.pending);
+  }, [finishNative, importNativePending, native, startNativePolling, stopNativePolling]);
+  syncNativeRef.current = syncNative;
+
+  useEffect(() => {
+    if (!native) return;
+    const syncNative = () => syncNativeRef.current();
+    void syncNative();
+    function onNativeEvent(e: Event) {
+      const detail = (e as CustomEvent<NativeVoiceEvent>).detail;
+      if (detail?.event === "started" || detail?.event === "paused" || detail?.event === "resumed") {
+        setElapsed(detail.elapsed);
+      } else {
+        void syncNative();
+      }
+    }
+    function onVisible() {
+      if (document.visibilityState === "visible") void syncNative();
+    }
+    window.addEventListener("lukavoice", onNativeEvent);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("lukavoice", onNativeEvent);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [native]);
+
+  const stop = useCallback(() => {
+    if (native) {
+      if (phaseRef.current !== "recording") return;
+      stopNativePolling();
+      phaseRef.current = "transcribing";
+      setPhase("transcribing");
+      native
+        .stop()
+        .then((rec) => finishNative(rec))
+        .catch((err: unknown) => {
+          setPhase("idle");
+          onError(`Voice: ${err instanceof Error ? err.message : "could not stop the recorder"}`);
+          void syncNative();
+        });
+      return;
+    }
+    const rec = recorderRef.current;
+    if (rec && rec.state !== "inactive") rec.stop();
+  }, [finishNative, native, onError, stopNativePolling, syncNative]);
+
+  const startNative = useCallback(async () => {
+    if (!native) return;
+    setPhase("starting");
+    void warmVoice();
+    try {
+      await native.start();
+      setElapsed(0);
+      setPhase("recording");
+      startNativePolling();
+    } catch (err) {
+      setPhase("idle");
+      onError(`Microphone: ${err instanceof Error ? err.message : "could not start the recorder"}`);
+    }
+  }, [native, onError, startNativePolling]);
+
   const start = useCallback(async () => {
+    if (native) return startNative();
     setPhase("starting");
     void warmVoice();
     try {
@@ -260,11 +436,12 @@ export function VoiceButton({
             : "Could not start the microphone"
       );
     }
-  }, [acquireWakeLock, onError, releaseMic, stop, transcribeStored]);
+  }, [acquireWakeLock, native, onError, releaseMic, startNative, stop, transcribeStored]);
 
   // Phone locked or app switched mid-recording: re-take the wake lock on return and
   // tell Luka what iOS did to the microphone.
   useEffect(() => {
+    if (native) return; // the app's recorder keeps going while locked
     function onVisibility() {
       if (phaseRef.current !== "recording") return;
       if (document.visibilityState === "hidden") {
@@ -289,7 +466,7 @@ export function VoiceButton({
     }
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [acquireWakeLock, onError, stop]);
+  }, [acquireWakeLock, native, onError, stop]);
 
   const toggle = useCallback(() => {
     if (phaseRef.current === "recording") stop();
@@ -339,7 +516,7 @@ export function VoiceButton({
   if (phase === "recording") {
     return (
       <span className="mr-1 inline-flex items-center gap-1">
-        {isTouchDevice() && (
+        {isTouchDevice() && !native && (
           <button
             type="button"
             onClick={() => setPocket(true)}
