@@ -16,7 +16,14 @@ Open `http://127.0.0.1:3001` locally (or `npm run dev:web` at `http://127.0.0.1:
 
 ## Desktop App (Safari Dock App, Start/Stop by Hand)
 
-On the MacBook, the hub runs manually (no `launchd` service by design) and opens as a standalone Safari Dock app:
+On the MacBook, you can open **Luka Hub.app** directly from `/Applications` (no Terminal needed):
+
+- **Start / Open:** Double-click `/Applications/Luka Hub.app` (starts `http://127.0.0.1:3001` in the background automatically if not already running, then opens the window; logs go to `.hub/server.log`).
+- **Close window:** Click the red close button (or `Command + W`) to hide the window while background agent runs continue. Click the Dock icon to reopen it.
+- **Quit & stop server:** Press `Command + Q` (asks for confirmation if an agent run is currently active, otherwise quits and stops port `3001` cleanly).
+- **Rebuild after pulling changes:** Run `npm run build:mac` from this repo.
+
+For manual Terminal development or a Safari Dock shortcut:
 
 1. **Start the hub** on `http://127.0.0.1:3001` with personal credentials and registered repo roots:
 
