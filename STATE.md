@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-07T14:20:00.000Z
+Updated: 2026-12-07T16:10:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -100,9 +100,12 @@ Updated: 2026-12-07T14:20:00.000Z
   - **PR #17 (`feat/ux-quick-wins` -> `main`)**: Copy + Edit & resend on user messages, desktop slim sidebar rail (`⌘B`, ~56 px, `localStorage`), Distill moved out of the header into Inspector/⌘K, shared Quiet Studio motion tokens, and removal of `docs/mascot-prompts.md` and the PNG sprite-strip pipeline (`MascotSprite` keeps pixel rig + SVG fallback). Verified `typecheck`, `lint`, `test` (28 files, 250/250), `build`, and dark/light `1440x900` + `390x844` browser QA.
   - **PR #18 (`feat/living-buddy-narrator` -> `feat/ux-quick-wins`)**: One floating `<LivingBuddy />` (72 px working, 52 px narrow with speech bubble above, 44 px idle), seeded idle shuffle bag + mood moments (`life.ts`, `BuddyMode`), hybrid first-person narrator (`narrator.ts` on server via `gemini-4-hydrogen` low + `utils/narrator.ts` client rules), `<WhatsHappeningCard />` (replacing `RoamingMascotDock` & `MascotBtwPopover`, keeping ADR 0017 `/btw`), simplified `ThinkingActivityPanel`, attention/done/error sounds, and Mascot Lab "Living buddy" tab. Verified `typecheck`, `lint`, `test` (31 files, 264/264), `build`, real Antigravity multi-step run (`81` SSE events, `2` Flash narrations), and browser QA.
   - **PR #19 (`feat/run-feedback` -> `feat/living-buddy-narrator`)**: 5-step `<PhaseTrack />`, deduplicated `<LiveFileChips />` opening `DiffDrawer`, Claude `TodoWrite` `<PlanChecklist />` (Antigravity `agy` 1.5.x emits no structured todo tool), live sidebar rows (`mode="mini"` background / `mode="still"` open row, elapsed leaf, `"Needs you"` badges, collapsed rail tooltips), Gemini Flash + fallback `<RunSummaryCard />` + buddy `"Done! Save what we learned?"` Distill offer, plain-word `<RunErrorCard />`, live tab title & canvas favicon dot (`tabPresence.ts`), and Inspector-gated desktop notifications (`notifications.ts`). Verified `typecheck`, `lint`, `test` (37 files, 279/279), `build`, real Antigravity + quota-error runs on port `3011`, and dark/light `1440x900` + `390x844` browser QA. Note: personal Claude account hit its 5-hour quota limit until `5:30pm (Europe/Belgrade)` during live QA.
+- **Native Mac app wrapper (`docs/adr/0019-native-mac-app-wrapper.md`, Antigravity, 2026-12-07):**
+  - Added native Swift + `WKWebView` launcher (`apps/mac/Sources/main.swift`) and build script (`ops/build-mac-app.mjs`, `npm run build:mac`) installing `/Applications/Luka Hub.app` with an `.icns` icon matching `icon.svg`.
+  - Starts `node apps/server/dist/index.js` automatically with personal credentials on launch (`127.0.0.1:3001`), hides window on red X / `Command + W` while background runs keep running, confirms before quitting if `/api/runs/active` has running tasks, and cleanly stops port `3001` on `Command + Q`.
 
 ## In flight
-- Stacked ADR 0018 PRs open on `kljajic-luka/luka-hub` (unmerged, per PR-only & Luka-merges rule): PR #17 (`feat/ux-quick-wins` -> `main`), PR #18 (`feat/living-buddy-narrator` -> `feat/ux-quick-wins`), PR #19 (`feat/run-feedback` -> `feat/living-buddy-narrator`). Live hub on `http://127.0.0.1:3001` untouched.
+- Local branch `feat/native-mac-app`: ADR 0019 native Mac app (`apps/mac/Sources/main.swift`, `ops/build-mac-app.mjs`, `npm run build:mac`, `README.md`), ready to commit/PR when Luka asks; `/Applications/Luka Hub.app` installed and running on `127.0.0.1:3001`.
 - hub `fix/btw-side-questions`: `/btw` rework committed locally, waiting for Luka to push and open a PR; the live hub on 3001 needs `npm run build` and a restart to pick it up
 - Local commits waiting for Luka to push and open PRs (hub `main` is PR-only):
   - hub `feat/repo-owned-loop`: `3f91893`, `5869b5f`, `2290d8b`, `b20c26f` + the `chore(state)` commit with this file
@@ -121,7 +124,7 @@ Updated: 2026-12-07T14:20:00.000Z
 4. Once Tailscale is up: confirm `tailscale serve` passes the `*.ts.net` Host and appends the client IP to `X-Forwarded-For`; set `HUB_TOKEN` (needed for the Mac's own browser once `TAILSCALE_ALLOWED_USER` is set)
 5. Sign in A1, A2, A3 with **Add Google account**, then try a real account switch mid-conversation
 - Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move; triage the Dependabot majors
-- **ADR 0018 build:** PRs #17, #18, and #19 are open and ready for Luka to squash-merge in order (#17 -> #18 -> #19), then rebuild and restart the live hub on `127.0.0.1:3001` (and test a live Claude `TodoWrite` run once quota resets after `5:30pm`).
+- **ADR 0018 built & merged to `main` (PRs #17, #18, #19):** test one live Claude `TodoWrite` run once quota resets after `5:30pm`.
 - Pixel buddy: rebuild and restart the live hub to pick up `11332cc` (the 26/28 px placements are replaced by the floating buddy in ADR 0018)
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
