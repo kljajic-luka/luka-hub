@@ -30,4 +30,5 @@ Luka brainstorms by walking with AirPods: start recording, lock the phone, talk 
 
 - iOS 18.4+ is needed for the wake lock in a home-screen app; without it, Pocket mode warns to set Auto-Lock to Never.
 - Pocket mode uses battery for the (black) screen and the mic; 30 minutes is a few percent on a recent iPhone.
+- The iPhone app is built: ADR 0022, `docs/iphone-app.md`.
 - Talk-back (a two-way voice conversation) is planned in `docs/ideas/2026-12-07-walking-voice-and-talk-back.md`.

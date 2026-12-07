@@ -11,6 +11,8 @@ Pocket mode, never-lose recordings, 30-minute talks, Tidy-up. Works from the hom
 
 ## Next: the iPhone app (truly locked)
 
+> Built: `apps/ios`, see ADR 0022 and `docs/iphone-app.md`.
+
 - A small SwiftUI app: `WKWebView` showing `https://<mac>.ts.net` (same hub, same login through Tailscale), plus a native recorder (`AVAudioRecorder`, `AVAudioSession` `.playAndRecord` with AirPods/Bluetooth input, `UIBackgroundModes: audio`), so recording continues when locked.
 - The hub page asks for the native recorder when it exists (`window.webkit.messageHandlers.lukaVoice`), and falls back to the web recorder otherwise. The recorded file goes through the same pieces → `/api/transcribe` → composer flow.
 - Lock-screen **Live Activity** with the timer and a Stop button (App Intent), so you can stop without unlocking.

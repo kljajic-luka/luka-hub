@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-07T20:10:00.000Z
+Updated: 2026-12-07T20:40:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -106,7 +106,10 @@ Updated: 2026-12-07T20:10:00.000Z
 - **Phone access (ADR 0020, Claude Code, on `feat/native-mac-app`, uncommitted):** 4 answers (Tailscale Serve, keep awake while app open, Tailscale login only, no auto-start). `auth.ts`: without `HUB_TOKEN`, direct local clients stay open even with `TAILSCALE_ALLOWED_USER` (the Mac app would have got 401). `Luka Hub.app` holds a `PreventUserIdleSystemSleep` assertion until quit (IOKit linked; rebuilt and installed, not yet relaunched). `npm run setup:phone` (`ops/setup-phone-access.mjs`, `--check` read-only) + guide `docs/phone-access.md`. typecheck, lint, 281/281 tests, build green; setup script dry-run against a fake Tailscale
 - **Walking voice notes + phone composer (ADR 0021, Claude Code, `feat/native-mac-app`, uncommitted):** phone composer shows one "model · thinking" chip, pickers moved into the agent sheet (desktop unchanged); voice up to 30 min, split at quiet points into ≤4 min pieces with n/total progress; every chunk saved to IndexedDB until its text is in the composer, saved recordings badge on the mic with Transcribe/Delete; Pocket mode (wake lock, black screen, hold ring 1.5 s); lock detection toast; Tidy-up bar + `POST /api/voice/tidy` (btw fast model, side question). typecheck, lint, 289/289 tests, build green. Browser-checked on a 375 px viewport: chip, sheet, nested model menu, saved-recording badge/menu and failed-retry keeps the recording. Not checked: real mic recording, Pocket mode on an iPhone, Tidy-up live (server needs a restart)
 
+- **iPhone app (ADR 0022, Claude Code, `feat/iphone-app`, local commits, not pushed):** 4 answers (base commit with the ADR 0020/0021 work, Live Activity now, start/stop chime, Settings screen + Info.plist default). `apps/ios` (XcodeGen): WKWebView on the Tailscale hub, native `AVAudioRecorder` (AirPods HFP, 16 kHz AAC, background audio, 30 min, pauses for calls), `lukaVoice` bridge with Promise replies and 1 MB base64 reads, Live Activity with timer + Stop (App Intent), chime + haptic, Settings (two-finger long press). Web: `VoiceButton` uses the native recorder when the bridge exists (IndexedDB → pieces → `/api/transcribe` → composer), Pocket mode hidden in the app, web fallback unchanged; IndexedDB reopens after a dropped connection. Simulator-checked (iPhone 17): recording keeps growing while locked, Live Activity Stop, auto-import after unlock, app copy deleted. typecheck, lint, 298/298 tests, build, `xcodebuild -sdk iphonesimulator` green. Not checked: a real iPhone, AirPods, a real transcript after a long walk
+
 ## In flight
+- hub `feat/iphone-app`: ADR 0020/0021 base commit + iPhone app commits, waiting for Luka to install on the iPhone, then push and open a PR
 - Local branch `feat/native-mac-app`: ADR 0019 native Mac app (`apps/mac/Sources/main.swift`, `ops/build-mac-app.mjs`, `npm run build:mac`, `README.md`), ready to commit/PR when Luka asks; `/Applications/Luka Hub.app` installed and running on `127.0.0.1:3001`.
 - hub `fix/btw-side-questions`: `/btw` rework committed locally, waiting for Luka to push and open a PR; the live hub on 3001 needs `npm run build` and a restart to pick it up
 - Local commits waiting for Luka to push and open PRs (hub `main` is PR-only):
@@ -120,7 +123,7 @@ Updated: 2026-12-07T20:10:00.000Z
 - Dependabot PRs #2-#8 open (major bumps: TypeScript 7, Vite 8, Vitest 5, ESLint 10, `@types/node` 26)
 
 ## Next
-0. Luka: ⌘Q + reopen Luka Hub (loads `/api/voice/tidy`), then on the iPhone: a 5+ min walk with Pocket mode, Tidy up, send. Next build: the iPhone app for truly locked recording (free Apple ID, 7-day reinstall), see `docs/ideas/2026-12-07-walking-voice-and-talk-back.md`
+0. Luka: install the iPhone app from Xcode (`docs/iphone-app.md`: Developer Mode, personal team, Trust), then a 5+ min locked walk with AirPods: Stop on the lock screen, unlock, check the transcript, Tidy up, send. Restart the hub with this branch's build first (`/api/voice/tidy` and the native-recorder page code). Reinstall every 7 days
 1. Luka: push the four branches, open PRs, create and push `luka-brain`
 2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
 3. **Check on 2026-12-20** (ADR 0014 step 6): lessons added, proposals approved, repeated mistakes in the friction log; improve what got used; decide on the state/handoff view
@@ -132,6 +135,7 @@ Updated: 2026-12-07T20:10:00.000Z
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
 ## Open questions
+- iPhone app: is the 0.8 s two-finger long press for Settings easy enough, or add a small gear in the hub page when inside the app?
 - Global lessons no longer reach repos with an `AGENTS.md` (side effect of decision 9). Put cross-project rules in each repo's `AGENTS.md`, or inject only the global lessons?
 - Should the Global Brain workspace also drop the context prefix? (it has an `AGENTS.md`, but it's the brain itself)
 - Multi-account: does `agy --conversation <id>` from one Google account resume on another? First real switch will tell
