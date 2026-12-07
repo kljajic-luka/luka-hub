@@ -182,19 +182,23 @@ export function InspectorPanel({
       <div className="safe-pb flex-1 space-y-6 overflow-y-auto thin-scroll px-4 pt-3">
         {tab === "brain" && (
           <>
-            {pendingReviewCount > 0 && (
-              <button
-                type="button"
-                onClick={onOpenDistillReview}
-                className="flex w-full items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3.5 py-2.5 text-left text-[13px] font-medium text-[var(--text-primary)] transition-opacity hover:opacity-90"
-              >
-                <span className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-                  {pendingReviewCount} proposal{pendingReviewCount === 1 ? "" : "s"} to review
-                </span>
-                <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onOpenDistillReview}
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-medium transition-colors ${
+                pendingReviewCount > 0
+                  ? "bg-[var(--accent-soft)] text-[var(--text-primary)] hover:opacity-90"
+                  : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+                {pendingReviewCount > 0
+                  ? `${pendingReviewCount} proposal${pendingReviewCount === 1 ? "" : "s"} to review`
+                  : "Distill thread & review"}
+              </span>
+              <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+            </button>
 
             <Section
               title="STATE.md"
