@@ -1,0 +1,69 @@
+import UIKit
+import WebKit
+
+/// `window.webkit.messageHandlers.lukaApp` (ADR 0023): small fire-and-forget calls from the page.
+///
+/// | cmd    | args                                                         | effect                         |
+/// |--------|--------------------------------------------------------------|--------------------------------|
+/// | haptic | `kind`: light, medium, selection, success, warning, error    | plays it if Haptics is on      |
+/// | theme  | `theme`: light or dark                                       | status bar and app background  |
+///
+/// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
+/// web app needs no code for it. Unknown commands are ignored.
+@MainActor
+final class AppBridge: NSObject, WKScriptMessageHandler {
+  static let name = "lukaApp"
+
+  /// Called with "light" or "dark" when the page's theme changes.
+  var onTheme: ((String) -> Void)?
+
+  private let impactLight = UIImpactFeedbackGenerator(style: .light)
+  private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
+  private let selection = UISelectionFeedbackGenerator()
+  private let notification = UINotificationFeedbackGenerator()
+
+  /// Watches the page's theme attribute and reports it once at load and on every change.
+  static let themeScript = WKUserScript(
+    source: """
+    (function () {
+      var root = document.documentElement;
+      if (!root || !window.webkit || !window.webkit.messageHandlers.lukaApp) return;
+      var last = null;
+      function send() {
+        var t = root.getAttribute("data-theme") === "light" ? "light" : "dark";
+        if (t === last) return;
+        last = t;
+        window.webkit.messageHandlers.lukaApp.postMessage({ cmd: "theme", theme: t });
+      }
+      new MutationObserver(send).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+      send();
+    })();
+    """,
+    injectionTime: .atDocumentEnd,
+    forMainFrameOnly: true
+  )
+
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
+    switch cmd {
+    case "haptic":
+      play(body["kind"] as? String ?? "light")
+    case "theme":
+      if let theme = body["theme"] as? String, theme == "light" || theme == "dark" { onTheme?(theme) }
+    default:
+      break
+    }
+  }
+
+  private func play(_ kind: String) {
+    guard HubSettings.hapticsEnabled else { return }
+    switch kind {
+    case "medium": impactMedium.impactOccurred()
+    case "selection": selection.selectionChanged()
+    case "success": notification.notificationOccurred(.success)
+    case "warning": notification.notificationOccurred(.warning)
+    case "error": notification.notificationOccurred(.error)
+    default: impactLight.impactOccurred()
+    }
+  }
+}

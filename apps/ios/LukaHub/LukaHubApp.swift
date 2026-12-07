@@ -28,9 +28,12 @@ struct ContentView: View {
 
   var body: some View {
     ZStack {
-      Color(.systemBackground).ignoresSafeArea()
+      Color("HubBackground").ignoresSafeArea()
+      // Edge to edge (the page pads itself for the notch and home bar), but not under the
+      // keyboard: the web view shrinks above it, so the composer rises with the keyboard
+      // instead of the page scrolling to find the caret.
       HubWebView(model: model)
-        .ignoresSafeArea()
+        .ignoresSafeArea(.container)
         .opacity(model.loadError == nil ? 1 : 0)
 
       if let error = model.loadError {
@@ -42,6 +45,8 @@ struct ContentView: View {
     .sheet(isPresented: $model.showSettings) {
       SettingsView(model: model)
     }
+    // Follows the hub's own theme switch, so the status bar text stays readable.
+    .preferredColorScheme(model.theme == "light" ? .light : model.theme == "dark" ? .dark : nil)
   }
 }
 
@@ -80,6 +85,7 @@ struct SettingsView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var address = HubSettings.hubURL.absoluteString
   @State private var invalid = false
+  @AppStorage(HubSettings.hapticsKey) private var haptics = true
 
   var body: some View {
     NavigationStack {
@@ -104,6 +110,12 @@ struct SettingsView: View {
             model.reload()
             dismiss()
           }
+        }
+
+        Section {
+          Toggle("Haptics", isOn: $haptics)
+        } footer: {
+          Text("Light taps when you send, pick from a menu, and when a run finishes or hits a snag.")
         }
 
         Section("Voice notes") {
