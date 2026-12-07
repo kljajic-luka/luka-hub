@@ -688,17 +688,17 @@ function WhatsHappeningBody({
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+              <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-[var(--text-primary)]">
                 What&apos;s happening
               </span>
               {runAgent && (
-                <span className="flex min-w-0 items-center gap-1 text-[11.5px] font-medium text-[var(--text-muted)]">
+                <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-[var(--text-muted)]">
                   <AgentIcon agentId={runAgent} size={13} />
-                  <span className="truncate">{agentName(runAgent)}</span>
+                  <span>{agentName(runAgent)}</span>
                 </span>
               )}
               {modelBadge && (
-                <span className="hidden rounded-full bg-[var(--bg-card)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] sm:inline">
+                <span className="hidden min-w-0 truncate whitespace-nowrap rounded-full bg-[var(--bg-card)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] sm:inline-block">
                   {modelBadge}
                 </span>
               )}
