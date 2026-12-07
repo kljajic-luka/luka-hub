@@ -219,6 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   private func showErrorPage(title: String, detail: String) {
     pendingErrorShown = true
+    let light = UserDefaults.standard.string(forKey: "hubTheme") == "light"
     let html = """
     <!doctype html>
     <html>
@@ -227,18 +228,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     <style>
       body {
         margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-        background: #0b0b0d; color: #ededef;
+        background: \(light ? "#fbfbfa" : "#0b0b0d"); color: \(light ? "#18181b" : "#ededef");
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
       }
       .box {
-        max-width: 440px; background: #141418; border: 1px solid rgba(255,255,255,0.1);
+        max-width: 440px;
+        background: \(light ? "#ffffff" : "#141418");
+        border: 1px solid \(light ? "rgba(20,20,24,0.1)" : "rgba(255,255,255,0.1)");
         border-radius: 16px; padding: 24px;
       }
       h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
-      p { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: #a8a8b2; white-space: pre-wrap; }
+      p { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: \(light ? "#6b6b73" : "#a8a8b2"); white-space: pre-wrap; }
       button {
         border: 0; border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 600;
-        background: #8b8cff; color: #0b0b0d; cursor: pointer;
+        background: \(light ? "#5450e0" : "#8b8cff"); color: \(light ? "#ffffff" : "#0b0b0d"); cursor: pointer;
       }
     </style>
     </head>
