@@ -9,7 +9,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    DEVELOPMENT_TEAM: TTW5D6J8RQ
+    DEVELOPMENT_TEAM: T6C984AD64
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"

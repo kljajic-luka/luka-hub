@@ -19,7 +19,7 @@ Needs the Mac with Xcode 27.2 and the iPhone on a cable (or the same Wi‑Fi aft
    ```bash
    open apps/ios/LukaHub.xcodeproj
    ```
-3. Xcode → **Settings → Accounts**: add your personal Apple ID (not a work one). It shows as a "Personal Team" (team `TTW5D6J8RQ`, already set in `project.yml`).
+3. Xcode → **Settings → Accounts**: add your personal Apple ID (not a work one). It shows as a "Personal Team" (team `T6C984AD64`, already set in `project.yml`).
 4. Pick your iPhone as the run destination at the top, scheme **LukaHub**, and press **Run** (⌘R). Xcode signs both targets (the app and its Live Activity widget) automatically.
 5. First run only: on the iPhone, **Settings → General → VPN & Device Management → Apple Development: … → Trust**. Run again.
 6. Allow the microphone when asked, and **Always Allow** Live Activities when the lock screen asks.
