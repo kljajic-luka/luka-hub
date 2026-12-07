@@ -137,6 +137,25 @@ export interface ContextWindowUsage {
   source: string;
 }
 
+export interface PlanTodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  activeForm?: string;
+}
+
+export interface RunSummaryCheck {
+  label: string;
+  status: "passed" | "failed";
+}
+
+export interface RunSummaryData {
+  summary: string;
+  source: "flash" | "rules";
+  files: Array<{ path: string; additions: number; deletions: number }>;
+  checks: RunSummaryCheck[];
+  stepCount: number;
+}
+
 export interface AgentActivityItem {
   id?: string;
   kind: "thinking" | "tool";
@@ -172,6 +191,7 @@ export type AgentEventType =
   | "delta"
   | "message"
   | "tool"
+  | "todos"
   | "pending"
   | "done"
   | "error";
@@ -185,6 +205,7 @@ export interface AgentEvent {
   toolStatus?: "running" | "done" | "error";
   toolDurationMs?: number;
   toolOutput?: string;
+  todos?: PlanTodoItem[];
   model?: string;
   contextWindow?: number;
   conversationId?: string;

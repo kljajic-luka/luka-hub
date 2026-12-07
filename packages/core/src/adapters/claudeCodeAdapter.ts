@@ -11,6 +11,7 @@ import type {
   EffortLevel,
   HandoffPayload,
   ModelSelection,
+  PlanTodoItem,
   QuotaWindow
 } from "../types.js";
 import {
@@ -573,6 +574,18 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
           ...(contextUsage ? { contextUsage } : {}),
           raw: data
         });
+        if (block.name === "TodoWrite") {
+          const todos = parseClaudeTodos(block.input);
+          if (todos.length > 0) {
+            events.push({
+              type: "todos",
+              agent: agentId,
+              todos,
+              conversationId: sessionId,
+              raw: data
+            });
+          }
+        }
       }
     }
     if (events.length > 0) return events;
@@ -654,6 +667,33 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
   }
 
   return [{ type: "delta", agent: agentId, text: "", conversationId: sessionId, raw: data }];
+}
+
+/** Extracts structured items from Claude Code's TodoWrite tool input. */
+export function parseClaudeTodos(input: unknown): PlanTodoItem[] {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return [];
+  const raw = (input as { todos?: unknown }).todos;
+  if (!Array.isArray(raw)) return [];
+  const out: PlanTodoItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const content = typeof obj.content === "string" ? obj.content.trim() : "";
+    if (!content) continue;
+    const rawStatus = typeof obj.status === "string" ? obj.status : "pending";
+    const status: PlanTodoItem["status"] =
+      rawStatus === "in_progress" || rawStatus === "completed" ? rawStatus : "pending";
+    const activeForm =
+      typeof obj.activeForm === "string" && obj.activeForm.trim()
+        ? obj.activeForm.trim()
+        : undefined;
+    out.push({
+      content,
+      status,
+      ...(activeForm ? { activeForm } : {})
+    });
+  }
+  return out;
 }
 
 export class ClaudeCodeAdapter implements AgentAdapter {
