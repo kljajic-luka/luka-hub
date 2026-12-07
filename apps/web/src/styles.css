@@ -37,10 +37,20 @@
   --shadow-soft: 0 10px 30px -12px rgba(0, 0, 0, 0.7);
   --shadow-elevated: 0 24px 64px -16px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --scrim: rgba(0, 0, 0, 0.55);
+  /*
+   * Motion tokens (ADR 0023, adapted from MaliRitam ADR-025): no bouncy defaults.
+   * press 80 ms scale 0.97; select 220 ms zero bounce; appear 350 ms light spring
+   * (bounce ~0.16); exit 180 ms ease-out; Reduce Motion: 160 ms cross-fades.
+   */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --spring-soft: cubic-bezier(0.22, 1.15, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --spring-soft: cubic-bezier(0.34, 1.18, 0.64, 1);
   --dur-press: 80ms;
-  --dur-select: 200ms;
+  --dur-select: 220ms;
+  --dur-appear: 350ms;
+  --dur-exit: 180ms;
+  --dur-fade-rm: 160ms;
   --dur-bubble: 170ms;
   --dur-rail: 220ms;
   --dur-buddy-size: 280ms;
@@ -981,4 +991,182 @@
 }
 .mascot-steam {
   animation: mascot-steam 1.8s ease-out infinite;
+}
+
+/* ---------- Composer-edge buddy (ADR 0023) ---------- */
+
+/* The lane sits on the composer card's top edge; the buddy's feet overlap the edge by 3 px. */
+.buddy-lane {
+  position: relative;
+  z-index: 5;
+  height: 30px;
+  margin-bottom: -3px;
+}
+
+.buddy-walker {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  transition-property: transform;
+  transition-timing-function: var(--ease-in-out);
+  will-change: transform;
+}
+
+.buddy-button {
+  position: relative;
+  display: flex;
+  height: 40px;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 12px;
+  background: transparent;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: scale var(--dur-press) ease-out;
+}
+.buddy-button:active {
+  scale: 0.94;
+}
+.buddy-button:focus-visible {
+  outline-offset: 0;
+}
+
+.buddy-facing,
+.buddy-body {
+  display: block;
+  line-height: 0;
+}
+.buddy-facing {
+  transition: transform var(--dur-fade-rm) var(--ease-out);
+}
+.buddy-body {
+  transform-origin: 50% 100%;
+}
+/* Walking: a gentle two-beat step bob, the only loop while moving. */
+.buddy-body.is-walking {
+  animation: buddy-step 340ms var(--ease-in-out) infinite alternate;
+}
+
+@keyframes buddy-step {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-1.5px);
+  }
+}
+
+/* Timer + verb pill beside the buddy; flips to the roomier side. */
+.buddy-side {
+  position: absolute;
+  bottom: 9px;
+  left: calc(100% - 4px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.pill-left .buddy-side {
+  right: calc(100% - 4px);
+  left: auto;
+  flex-direction: row-reverse;
+}
+
+.buddy-timer {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-subtle);
+}
+
+.buddy-pill {
+  display: inline-flex;
+  height: 22px;
+  max-width: min(280px, 58vw);
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  background: var(--bg-elevated);
+  box-shadow:
+    0 0 0 1px var(--border-hairline),
+    0 4px 12px -6px rgba(0, 0, 0, 0.28);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-secondary);
+  transform-origin: 0% 100%;
+  animation: buddy-pill-in var(--dur-appear) var(--spring-soft) both;
+}
+.pill-left .buddy-pill {
+  transform-origin: 100% 100%;
+}
+/* Status colour on a dot only (Quiet Studio). */
+.buddy-pill[data-tone="ok"]::before,
+.buddy-pill[data-tone="warn"]::before,
+.buddy-pill[data-tone="err"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+}
+.buddy-pill[data-tone="ok"]::before {
+  background: var(--status-ok);
+}
+.buddy-pill[data-tone="warn"]::before {
+  background: var(--status-warn);
+}
+.buddy-pill[data-tone="err"]::before {
+  background: var(--status-err);
+}
+.buddy-pill.is-action {
+  color: var(--text-primary);
+  transition:
+    background-color 150ms ease,
+    scale var(--dur-press) ease-out;
+}
+.buddy-pill.is-action:hover {
+  background: var(--bg-hover);
+}
+.buddy-pill.is-action:active {
+  scale: 0.97;
+}
+.buddy-pill.is-leaving {
+  animation: buddy-pill-out var(--dur-exit) ease-out forwards;
+}
+
+@keyframes buddy-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes buddy-pill-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .buddy-walker {
+    transition: none !important;
+  }
+  .buddy-body.is-walking {
+    animation: none !important;
+  }
+  .buddy-pill {
+    animation: fade-in var(--dur-fade-rm) ease-out both !important;
+    animation-duration: var(--dur-fade-rm) !important;
+  }
+  .buddy-pill.is-leaving {
+    animation: fade-out var(--dur-fade-rm) ease-out forwards !important;
+    animation-duration: var(--dur-fade-rm) !important;
+  }
 }

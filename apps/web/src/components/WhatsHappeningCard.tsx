@@ -82,6 +82,8 @@ interface WhatsHappeningCardProps {
   phaseTrackSlot?: ReactNode;
   onOpenFileDiff?: (filePath: string | null) => void;
   onOpenMascotLab?: () => void;
+  /** Popover alignment against the trigger (desktop). */
+  align?: "start" | "center" | "end";
 }
 
 type AnswerAgent = "claude" | "antigravity";
@@ -612,7 +614,7 @@ function WhatsHappeningBody({
   onOpenFileDiff,
   onOpenMascotLab,
   onClose
-}: Omit<WhatsHappeningCardProps, "trigger" | "returnFocusTo" | "onOpenChange"> & {
+}: Omit<WhatsHappeningCardProps, "trigger" | "returnFocusTo" | "onOpenChange" | "align"> & {
   onClose: () => void;
 }) {
   const [question, setQuestion] = useState("");
@@ -926,7 +928,7 @@ export function WhatsHappeningCard(props: WhatsHappeningCardProps) {
       <Popover.Portal>
         <Popover.Content
           side="top"
-          align="end"
+          align={props.align ?? "end"}
           sideOffset={10}
           collisionPadding={12}
           onCloseAutoFocus={(e) => {

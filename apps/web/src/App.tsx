@@ -142,12 +142,12 @@ import {
 } from "./utils/notifications.ts";
 import { type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
+import { haptic } from "./utils/haptics.ts";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
   mergeFetchedMessagesWithLive,
-  summarizeBackgroundRuns,
   type ActiveThreadRun
 } from "./utils/threadSessions.ts";
 
@@ -314,6 +314,14 @@ export function App() {
   const [alwaysEdit, setAlwaysEdit] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  // The composer buddy holds still while Luka types (ADR 0023).
+  const [composerTyping, setComposerTyping] = useState(false);
+  const composerTypingTimerRef = useRef<number | null>(null);
+  const markComposerTyping = useCallback(() => {
+    setComposerTyping(true);
+    if (composerTypingTimerRef.current !== null) window.clearTimeout(composerTypingTimerRef.current);
+    composerTypingTimerRef.current = window.setTimeout(() => setComposerTyping(false), 1500);
+  }, []);
 
   const draftKey = activeThreadId ?? "__hub__";
   const prompt = draftsByThread[draftKey] ?? "";
@@ -1221,6 +1229,7 @@ export function App() {
   // Auto-detect @grok-<persona> in prompt input for smooth persona switching
   function handlePromptChange(value: string) {
     setPrompt(value);
+    markComposerTyping();
     const tid = activeThreadIdRef.current;
     const mention = value.match(/@(grok-[a-z0-9_-]+)/i);
     if (mention) {
@@ -1854,6 +1863,7 @@ export function App() {
     e?.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed) return;
+    haptic("light");
 
     const currentThread = activeThread;
     if (currentThread && runsByThreadRef.current[currentThread.id]) {
@@ -2615,15 +2625,7 @@ export function App() {
     setMobileNavOpen(false);
   }, [saveCurrentScrollState]);
 
-  const renderLivingBuddy = (opts: { hubOnly?: boolean } = {}) => {
-    const bgSummary = summarizeBackgroundRuns(
-      combinedActiveRuns,
-      threads,
-      activeThreadId,
-      viewMode
-    );
-    if (opts.hubOnly && !bgSummary.primaryRun) return null;
-
+  const renderLivingBuddy = () => {
     const streamingMsg =
       viewMode === "thread" && streamingMessageId
         ? (messages.find((m) => m.id === streamingMessageId) ?? null)
@@ -2682,8 +2684,6 @@ export function App() {
         changedFiles={contextMsg?.metadata?.changedFiles}
         todos={contextMsg?.metadata?.todos}
         gitFiles={gitStatus?.files}
-        backgroundRun={bgSummary.primaryRun}
-        backgroundThread={bgSummary.primaryThread}
         wrapUpOfferText={canOfferDistill ? "Done! Save what we learned?" : null}
         onAcceptWrapUpOffer={() => void handleSaveWhatWeLearned()}
         onJumpToBottom={() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })}
@@ -2691,10 +2691,7 @@ export function App() {
           const el = mainScrollRef.current?.querySelector('[data-question-card="true"]');
           if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
         }}
-        onJumpToThread={(tid) => {
-          const target = threads.find((th) => th.id === tid);
-          if (target) void handleSelectThread(target);
-        }}
+        composerTyping={composerTyping}
         onOpenFileDiff={(filePath) => openDiff(filePath)}
         onOpenMascotLab={openMascotLab}
       />
@@ -3038,9 +3035,6 @@ export function App() {
             {/* Composer */}
             <footer className="safe-pb shrink-0 px-3 sm:px-6">
               <div className="relative mx-auto max-w-3xl">
-                <div className="pointer-events-none absolute bottom-[calc(100%+10px)] right-0 z-30 flex justify-end">
-                  {renderLivingBuddy()}
-                </div>
 
                 {activeChain && (
                   <ChainStrip
@@ -3180,6 +3174,8 @@ export function App() {
                   </div>
                 )}
 
+                {renderLivingBuddy()}
+
                 <form
                   onSubmit={handleSend}
                   className={`rounded-[20px] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] transition-[border-color] duration-200 border ${
@@ -3299,16 +3295,6 @@ export function App() {
             </footer>
           </>
         )}
-        {!booting &&
-          viewMode === "hub" &&
-          (() => {
-            const buddy = renderLivingBuddy({ hubOnly: true });
-            return buddy ? (
-              <div className="pointer-events-none sticky bottom-4 z-30 flex justify-end px-4 sm:px-6">
-                {buddy}
-              </div>
-            ) : null;
-          })()}
       </div>
 
       {/* Desktop right inspector (>= 1024px), collapsed by default */}
