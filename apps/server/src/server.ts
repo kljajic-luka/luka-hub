@@ -648,6 +648,7 @@ export function createAppServer(deps: AppServerDeps) {
     promptText: string;
     rawText: string;
     errorMsg?: string;
+    cancelled?: boolean;
     runId: string;
     pending?: boolean;
     resultPath?: string;
@@ -680,7 +681,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? extractHubQuestions(opts.rawText)
         : { cleanedText: opts.rawText, questions: [] };
     const cleanedText = extractedQuestions.cleanedText;
-    const questions = extractedQuestions.questions;
+    const questions = opts.cancelled ? [] : extractedQuestions.questions;
 
     const outputs = opts.adapterIsStub
       ? []
@@ -699,7 +700,7 @@ export function createAppServer(deps: AppServerDeps) {
       : undefined;
 
     let savedMessageId: string | null = null;
-    if (threadId && (cleanedText || opts.errorMsg)) {
+    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled)) {
       const errorContent =
         opts.errorMsg === "Aborted" && cleanedText.trim()
           ? `${cleanedText}\n\n_(Stopped)_`
@@ -728,6 +729,7 @@ export function createAppServer(deps: AppServerDeps) {
                     packedPrompt: opts.packedPrompt
                   }
                 : {}),
+              ...(opts.cancelled ? { cancelled: true } : {}),
               ...(opts.personaMeta
                 ? {
                     personaId: opts.personaMeta.id,
@@ -823,7 +825,7 @@ export function createAppServer(deps: AppServerDeps) {
       detail: opts.errorMsg ?? null
     });
 
-    if (!opts.errorMsg && cleanedText) {
+    if (!opts.errorMsg && !opts.cancelled && cleanedText) {
       await storeRecordTurnSafe(opts.store, {
         timestamp: new Date().toISOString(),
         agent: opts.personaMeta ? opts.personaMeta.id : opts.agentId,
@@ -1515,6 +1517,7 @@ export function createAppServer(deps: AppServerDeps) {
               if (ev.text) pendingText = ev.text;
             }
             fullText = finalTurnText(progressText, doneText) || pendingText || "";
+            if (ev.type === "error" && signal.aborted) continue;
             if (ev.type === "error" && ev.error) {
               errorMsg = ev.error;
             }
@@ -1577,17 +1580,19 @@ export function createAppServer(deps: AppServerDeps) {
             });
           }
         } catch (err) {
-          errorMsg = err instanceof Error ? err.message : "Stream error";
-          streamUsage = classifyUsageSignal({ agentId: adapter.id, error: errorMsg });
-          emit({
-            event: "error",
-            data: JSON.stringify({
-              type: "error",
-              agent: adapter.id,
-              error: errorMsg,
-              usage: streamUsage
-            })
-          });
+          if (!signal.aborted) {
+            errorMsg = err instanceof Error ? err.message : "Stream error";
+            streamUsage = classifyUsageSignal({ agentId: adapter.id, error: errorMsg });
+            emit({
+              event: "error",
+              data: JSON.stringify({
+                type: "error",
+                agent: adapter.id,
+                error: errorMsg,
+                usage: streamUsage
+              })
+            });
+          }
         } finally {
           narrator?.stop();
         }
@@ -1616,7 +1621,7 @@ export function createAppServer(deps: AppServerDeps) {
         }
 
         const runSummary =
-          !errorMsg && !pending && !adapter.stub
+          !signal.aborted && !errorMsg && !pending && !adapter.stub
             ? await summarizeCompletedRun({
                 getAntigravityAdapter: () => adapterMap.get("antigravity"),
                 accounts: deps.accounts,
@@ -1629,7 +1634,7 @@ export function createAppServer(deps: AppServerDeps) {
               })
             : null;
 
-        if (adapter.id === "grok" && pending && grokRequestId && resultPath) {
+        if (!signal.aborted && adapter.id === "grok" && pending && grokRequestId && resultPath) {
           db.createGrokRequest({
             id: grokRequestId,
             workspaceId: workspace.id,
@@ -1669,9 +1674,10 @@ export function createAppServer(deps: AppServerDeps) {
           personaMeta,
           promptText,
           rawText: fullText,
-          errorMsg,
+          errorMsg: signal.aborted ? undefined : errorMsg,
+          cancelled: signal.aborted,
           runId: streamRunId,
-          pending,
+          pending: !signal.aborted && pending,
           resultPath,
           grokRequestId,
           packedPrompt,
@@ -1686,7 +1692,7 @@ export function createAppServer(deps: AppServerDeps) {
           contextUsage: latestContextUsage,
           activity,
           todos: latestTodos,
-          ...(runSummary ? { runSummary } : {}),
+          ...(runSummary && !signal.aborted ? { runSummary } : {}),
           model: resolvedModel,
           effort: resolvedEffort
         });

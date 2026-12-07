@@ -1177,6 +1177,7 @@ describe("HTTP/SSE Hono server", () => {
     class HangingAdapter extends MockAdapter {
       override async *stream(req: AgentRequest): AsyncIterable<AgentEvent> {
         yield { type: "start", agent: this.id };
+        yield { type: "delta", agent: this.id, text: "Partial answer" };
         await new Promise<void>((resolve) => {
           if (req.signal?.aborted) resolve();
           req.signal?.addEventListener("abort", () => resolve());
@@ -1184,18 +1185,19 @@ describe("HTTP/SSE Hono server", () => {
         yield { type: "error", agent: this.id, error: "aborted" };
       }
     }
-    const { baseUrl } = await startTestServer({
+    const { baseUrl, db } = await startTestServer({
       adapters: [new HangingAdapter("claude", "Claude Code", false, true)]
     });
+    const thread = db.createThread({ workspaceId: "global", title: "Cancellable turn", activeAgent: "claude", mode: "ask" });
     const streamRes = await fetch(`${baseUrl}/api/chat/stream`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ agent: "claude", prompt: "hang" })
+      body: JSON.stringify({ agent: "claude", prompt: "hang", threadId: thread.id })
     });
     const reader = streamRes.body!.getReader();
     const decoder = new TextDecoder();
     let seen = "";
-    while (!/"runId":"([^"]+)"/.test(seen)) {
+    while (!seen.includes("Partial answer")) {
       const { value, done } = await reader.read();
       if (done) break;
       seen += decoder.decode(value, { stream: true });
@@ -1211,6 +1213,10 @@ describe("HTTP/SSE Hono server", () => {
     }
     expect(rest).toContain("event: end");
     expect(rest).toContain('"status":"cancelled"');
+    expect(rest).not.toContain("event: error");
+    const reply = db.listMessages(thread.id).at(-1);
+    expect(reply).toMatchObject({ role: "assistant", content: "Partial answer", metadata: { cancelled: true } });
+    expect(reply?.metadata).not.toHaveProperty("error");
   });
 
   it("alwaysEdit runs every turn in Edit with full access (worktree for repos, brain in place)", async () => {
