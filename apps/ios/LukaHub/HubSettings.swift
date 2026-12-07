@@ -20,6 +20,19 @@ enum HubSettings {
     }
   }
 
+  /// The Haptics switch in Settings (on by default).
+  static var hapticsEnabled: Bool {
+    get { UserDefaults.standard.object(forKey: hapticsKey) as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: hapticsKey) }
+  }
+  static let hapticsKey = "hapticsEnabled"
+
+  /// The page's last theme ("light" or "dark"), so the next launch starts in the same colours.
+  static var lastTheme: String? {
+    get { UserDefaults.standard.string(forKey: "hubTheme") }
+    set { UserDefaults.standard.set(newValue, forKey: "hubTheme") }
+  }
+
   static func reset() {
     UserDefaults.standard.removeObject(forKey: key)
   }

@@ -852,7 +852,7 @@
 
 .sheet-grab-zone {
   display: flex;
-  height: 22px;
+  height: 34px;
   align-items: center;
   justify-content: center;
   cursor: grab;

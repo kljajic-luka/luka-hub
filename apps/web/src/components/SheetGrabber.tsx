@@ -25,9 +25,23 @@ export function SheetGrabber({ className = "" }: { className?: string }) {
     }, 260);
   };
 
+  const finishDrag = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    if (shouldDismissSheet(d.dy, d.velocity, d.sheet.getBoundingClientRect().height)) {
+      d.sheet.style.transition = "";
+      d.sheet.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })
+      );
+    } else {
+      settleBack(d.sheet);
+    }
+  };
+
   return (
     <div
-      className={`sheet-grab-zone ${className}`}
+      className={`sheet-grab-zone shrink-0 ${className}`}
       aria-hidden
       onPointerDown={(e) => {
         const sheet = (e.currentTarget as HTMLElement).closest<HTMLElement>('[role="dialog"]');
@@ -46,20 +60,8 @@ export function SheetGrabber({ className = "" }: { className?: string }) {
         d.dy = e.clientY - d.startY;
         d.sheet.style.transform = `translate3d(0, ${rubberBand(d.dy)}px, 0)`;
       }}
-      onLostPointerCapture={(e) => {
-        if (drag.current) e.currentTarget.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-      }}
-      onPointerUp={() => {
-        const d = drag.current;
-        drag.current = null;
-        if (!d) return;
-        if (shouldDismissSheet(d.dy, d.velocity, d.sheet.getBoundingClientRect().height)) {
-          d.sheet.style.transition = "";
-          d.sheet.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-        } else {
-          settleBack(d.sheet);
-        }
-      }}
+      onLostPointerCapture={finishDrag}
+      onPointerUp={finishDrag}
       onPointerCancel={() => {
         const d = drag.current;
         drag.current = null;

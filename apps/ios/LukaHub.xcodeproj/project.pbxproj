@@ -16,6 +16,7 @@
 		86166F50C0311E73E0B8E0BD /* SigningInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8B5534888767E9DD73AC853 /* SigningInfo.swift */; };
 		89149F2D31ABE95F011F3901 /* RecordingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFB0ED803DBFB351895649B /* RecordingActivity.swift */; };
 		9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66873CEA950702B57D573122 /* HubSettings.swift */; };
+		91A2396339B8F39F398E084F /* AppBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */; };
 		C362A540675A25072217F3A4 /* LukaHubApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 521CD3D8B03E1F12E7D202F5 /* LukaHubApp.swift */; };
 		DE69ABA5FE2E2455E7A38940 /* VoiceRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F81880A811C8C3D53C96A2 /* VoiceRecorder.swift */; };
 		ECB049F2A8445F6E0B44F297 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 03E64955BEBBD3452C83021E /* Assets.xcassets */; };
@@ -57,6 +58,7 @@
 		95C30664777D1730C91EE8FC /* LukaHubWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = LukaHubWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B5F81880A811C8C3D53C96A2 /* VoiceRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRecorder.swift; sourceTree = "<group>"; };
 		CC08A44D9B06AE0150CB406D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBridge.swift; sourceTree = "<group>"; };
 		F44D9ABAC044296CD529EF92 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F54DCFD998E703450F9D52F5 /* LukaHubWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukaHubWidget.swift; sourceTree = "<group>"; };
 		F8B5534888767E9DD73AC853 /* SigningInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningInfo.swift; sourceTree = "<group>"; };
@@ -102,6 +104,7 @@
 		CB0E9954234A50461760201E /* LukaHub */ = {
 			isa = PBXGroup;
 			children = (
+				E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */,
 				03E64955BEBBD3452C83021E /* Assets.xcassets */,
 				7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */,
 				66873CEA950702B57D573122 /* HubSettings.swift */,
@@ -210,6 +213,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				91A2396339B8F39F398E084F /* AppBridge.swift in Sources */,
 				35B0E7EE87490100B81BD9B0 /* Chime.swift in Sources */,
 				9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */,
 				61DE392AB5F7B7F589BA66DB /* HubWebView.swift in Sources */,

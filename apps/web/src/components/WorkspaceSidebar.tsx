@@ -362,7 +362,7 @@ export function WorkspaceSidebar({
         </button>
       </div>
 
-      <div ref={listRef} className="flex-1 space-y-5 overflow-y-auto thin-scroll px-3 pb-4 pt-1">
+      <div ref={listRef} className="flex-1 overflow-y-auto thin-scroll px-3 pb-4 pt-1">
         {(pull.offset > 0 || pull.refreshing) && (
           <div
             className="pull-indicator"
@@ -375,6 +375,7 @@ export function WorkspaceSidebar({
             />
           </div>
         )}
+        <div className="space-y-5">
         <nav className="space-y-0.5">
           <button type="button" onClick={onGoHome} className={rowClass(viewMode === "hub")}>
             <Home className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
@@ -529,6 +530,7 @@ export function WorkspaceSidebar({
             </div>
           )}
         </section>
+        </div>
       </div>
 
       {/* Identity + theme */}
