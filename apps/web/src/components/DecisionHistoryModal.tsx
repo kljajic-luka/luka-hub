@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { createDecision, fetchDecisionHistory } from "../api.ts";
 import type { DecisionRecord } from "../types.ts";
 import { Markdown } from "./Markdown.tsx";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DecisionHistoryModalProps {
   open: boolean;
@@ -116,7 +117,7 @@ export function DecisionHistoryModal({
           aria-describedby={undefined}
           className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-18rem)] sm:top-[9vh] sm:w-[36rem] sm:rounded-2xl sm:pt-5"
         >
-          <div className="sheet-grabber sm:hidden" />
+          <SheetGrabber className="sm:hidden" />
           <div className="flex items-center justify-between gap-2 pb-2 pt-2 sm:pt-0">
             <div className="flex min-w-0 items-center gap-2">
               <History className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />

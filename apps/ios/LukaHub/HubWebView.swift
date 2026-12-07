@@ -10,9 +10,12 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   /// False until a page has finished loading once: the web view stays blank until then.
   @Published private(set) var hasLoaded = false
   @Published var showSettings = false
+  /// The page's theme ("light" or "dark"); drives the status bar and the app background.
+  @Published private(set) var theme: String? = HubSettings.lastTheme
 
   let webView: WKWebView
   let bridge = VoiceBridge()
+  let appBridge = AppBridge()
 
   override init() {
     let config = WKWebViewConfiguration()
@@ -21,6 +24,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     config.mediaTypesRequiringUserActionForPlayback = []
     config.applicationNameForUserAgent = "LukaHubApp/1.0"
     config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: VoiceBridge.name)
+    config.userContentController.add(appBridge, contentWorld: .page, name: AppBridge.name)
+    config.userContentController.addUserScript(AppBridge.themeScript)
     webView = WKWebView(frame: .zero, configuration: config)
     super.init()
 
@@ -29,14 +34,20 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     webView.allowsBackForwardNavigationGestures = false
     webView.scrollView.contentInsetAdjustmentBehavior = .never // the page pads itself (viewport-fit=cover)
     webView.scrollView.bounces = false
+    // Same colour as the page and the launch screen, so there is no white flash in dark.
     webView.isOpaque = false
-    webView.backgroundColor = .systemBackground
+    webView.backgroundColor = UIColor(named: "HubBackground")
+    webView.scrollView.backgroundColor = UIColor(named: "HubBackground")
     #if DEBUG
     webView.isInspectable = true // Safari → Develop → Simulator/iPhone
     #endif
 
     bridge.webView = webView
     bridge.openSettings = { [weak self] in self?.showSettings = true }
+    appBridge.onTheme = { [weak self] theme in
+      HubSettings.lastTheme = theme
+      if self?.theme != theme { self?.theme = theme }
+    }
 
     let settingsGesture = UILongPressGestureRecognizer(target: self, action: #selector(onSettingsGesture(_:)))
     settingsGesture.numberOfTouchesRequired = 2

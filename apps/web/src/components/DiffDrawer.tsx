@@ -20,6 +20,7 @@ import {
   renameWorktreeBranch
 } from "../api.ts";
 import type { GitDiffResult, GitStatusResult } from "../types.ts";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DiffDrawerProps {
   open: boolean;
@@ -193,7 +194,7 @@ export function DiffDrawer({
           aria-describedby={undefined}
           className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-[20px] bg-[var(--bg-surface)] shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-full md:max-w-2xl md:rounded-none md:border-l md:border-[var(--border-hairline)]"
         >
-          <div className="sheet-grabber md:hidden" />
+          <SheetGrabber className="md:hidden" />
 
           {/* Header */}
           <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-3 md:pt-[max(1.25rem,env(safe-area-inset-top))]">

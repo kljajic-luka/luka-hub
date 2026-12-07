@@ -142,14 +142,15 @@ import {
 } from "./utils/notifications.ts";
 import { type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
+import { haptic, hasNativeApp } from "./utils/haptics.ts";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
   mergeFetchedMessagesWithLive,
-  summarizeBackgroundRuns,
   type ActiveThreadRun
 } from "./utils/threadSessions.ts";
+import { SheetGrabber } from "./components/SheetGrabber.tsx";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
 /** Voice notes this long get a Tidy-up offer (ADR 0021). */
@@ -314,6 +315,25 @@ export function App() {
   const [alwaysEdit, setAlwaysEdit] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  // iPhone app: a selection tick when a menu item or option is picked (ADR 0023).
+  useEffect(() => {
+    if (!hasNativeApp()) return;
+    const onClick = (e: MouseEvent) => {
+      const el = e.target instanceof Element ? e.target.closest('[role^="menuitem"], [role="option"], [role="tab"]') : null;
+      if (el && el.getAttribute("aria-disabled") !== "true") haptic("selection");
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
+
+  // The composer buddy holds still while Luka types (ADR 0023).
+  const [composerTyping, setComposerTyping] = useState(false);
+  const composerTypingTimerRef = useRef<number | null>(null);
+  const markComposerTyping = useCallback(() => {
+    setComposerTyping(true);
+    if (composerTypingTimerRef.current !== null) window.clearTimeout(composerTypingTimerRef.current);
+    composerTypingTimerRef.current = window.setTimeout(() => setComposerTyping(false), 1500);
+  }, []);
 
   const draftKey = activeThreadId ?? "__hub__";
   const prompt = draftsByThread[draftKey] ?? "";
@@ -1221,6 +1241,7 @@ export function App() {
   // Auto-detect @grok-<persona> in prompt input for smooth persona switching
   function handlePromptChange(value: string) {
     setPrompt(value);
+    markComposerTyping();
     const tid = activeThreadIdRef.current;
     const mention = value.match(/@(grok-[a-z0-9_-]+)/i);
     if (mention) {
@@ -1854,6 +1875,7 @@ export function App() {
     e?.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed) return;
+    haptic("light");
 
     const currentThread = activeThread;
     if (currentThread && runsByThreadRef.current[currentThread.id]) {
@@ -2615,15 +2637,7 @@ export function App() {
     setMobileNavOpen(false);
   }, [saveCurrentScrollState]);
 
-  const renderLivingBuddy = (opts: { hubOnly?: boolean } = {}) => {
-    const bgSummary = summarizeBackgroundRuns(
-      combinedActiveRuns,
-      threads,
-      activeThreadId,
-      viewMode
-    );
-    if (opts.hubOnly && !bgSummary.primaryRun) return null;
-
+  const renderLivingBuddy = () => {
     const streamingMsg =
       viewMode === "thread" && streamingMessageId
         ? (messages.find((m) => m.id === streamingMessageId) ?? null)
@@ -2682,8 +2696,6 @@ export function App() {
         changedFiles={contextMsg?.metadata?.changedFiles}
         todos={contextMsg?.metadata?.todos}
         gitFiles={gitStatus?.files}
-        backgroundRun={bgSummary.primaryRun}
-        backgroundThread={bgSummary.primaryThread}
         wrapUpOfferText={canOfferDistill ? "Done! Save what we learned?" : null}
         onAcceptWrapUpOffer={() => void handleSaveWhatWeLearned()}
         onJumpToBottom={() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })}
@@ -2691,10 +2703,7 @@ export function App() {
           const el = mainScrollRef.current?.querySelector('[data-question-card="true"]');
           if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
         }}
-        onJumpToThread={(tid) => {
-          const target = threads.find((th) => th.id === tid);
-          if (target) void handleSelectThread(target);
-        }}
+        composerTyping={composerTyping}
         onOpenFileDiff={(filePath) => openDiff(filePath)}
         onOpenMascotLab={openMascotLab}
       />
@@ -2733,6 +2742,7 @@ export function App() {
         setMobileNavOpen(false);
         setCommandOpen(true);
       }}
+      onRefresh={() => refreshAll()}
     />
   );
 
@@ -3038,9 +3048,6 @@ export function App() {
             {/* Composer */}
             <footer className="safe-pb shrink-0 px-3 sm:px-6">
               <div className="relative mx-auto max-w-3xl">
-                <div className="pointer-events-none absolute bottom-[calc(100%+10px)] right-0 z-30 flex justify-end">
-                  {renderLivingBuddy()}
-                </div>
 
                 {activeChain && (
                   <ChainStrip
@@ -3180,6 +3187,8 @@ export function App() {
                   </div>
                 )}
 
+                {renderLivingBuddy()}
+
                 <form
                   onSubmit={handleSend}
                   className={`rounded-[20px] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] transition-[border-color] duration-200 border ${
@@ -3267,7 +3276,7 @@ export function App() {
                           type="submit"
                           aria-label="Queue follow-up message"
                           title="Queue follow-up"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-fg)] transition-opacity hover:opacity-85"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-fg)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -3278,7 +3287,7 @@ export function App() {
                           onClick={() => stopGeneration(activeThreadId, false)}
                           aria-label="Stop generation"
                           title="Stop"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-85"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95"
                         >
                           <Square className="h-3 w-3 fill-current" />
                         </button>
@@ -3287,7 +3296,7 @@ export function App() {
                           type="submit"
                           disabled={!prompt.trim()}
                           aria-label="Send message"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-subtle)] disabled:opacity-100"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-subtle)] disabled:opacity-100"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -3299,16 +3308,6 @@ export function App() {
             </footer>
           </>
         )}
-        {!booting &&
-          viewMode === "hub" &&
-          (() => {
-            const buddy = renderLivingBuddy({ hubOnly: true });
-            return buddy ? (
-              <div className="pointer-events-none sticky bottom-4 z-30 flex justify-end px-4 sm:px-6">
-                {buddy}
-              </div>
-            ) : null;
-          })()}
       </div>
 
       {/* Desktop right inspector (>= 1024px), collapsed by default */}
@@ -3340,7 +3339,7 @@ export function App() {
             aria-describedby={undefined}
             className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[86dvh] flex-col overflow-hidden rounded-t-[20px] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[380px] md:rounded-none md:border-l md:border-[var(--border-hairline)] md:pt-[env(safe-area-inset-top)] lg:hidden"
           >
-            <div className="sheet-grabber shrink-0 md:hidden" />
+            <SheetGrabber className="shrink-0 md:hidden" />
             <Dialog.Title className="sr-only">Inspector</Dialog.Title>
             <div className="min-h-0 flex-1">{renderInspector(() => setMobileInspectorOpen(false))}</div>
           </Dialog.Content>
