@@ -1,0 +1,198 @@
+import type { AgentAdapter, AgentEvent, AgentRequest, AgentResponse } from "@luka-ai-hub/core";
+import { describe, expect, it } from "vitest";
+import { resolveFlashNarratorModel, type BtwModelCatalog } from "../src/btw.js";
+import {
+  buildNarratorPrompt,
+  cleanServerNarration,
+  createRunNarrator,
+  deriveNarratorPhase
+} from "../src/narrator.js";
+import { RunManager } from "../src/runs.js";
+
+class MockAgyAdapter implements AgentAdapter {
+  readonly id = "antigravity";
+  readonly displayName = "Antigravity";
+  readonly capabilities = ["chat"] as const;
+  readonly stub = false;
+  readonly mode = "plan";
+  calls: AgentRequest[] = [];
+  nextText = "I'm reading the sidebar code to see how it collapses.";
+  nextError?: string;
+  delayMs = 0;
+
+  async available(): Promise<boolean> {
+    return true;
+  }
+
+  async send(req: AgentRequest): Promise<AgentResponse> {
+    this.calls.push(req);
+    if (this.delayMs > 0) {
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, this.delayMs);
+        req.signal?.addEventListener("abort", () => {
+          clearTimeout(t);
+          reject(new Error("aborted"));
+        });
+      });
+    }
+    if (this.nextError) {
+      return { agent: "antigravity", text: "", error: this.nextError };
+    }
+    return { agent: "antigravity", text: this.nextText };
+  }
+
+  async *stream(): AsyncIterable<AgentEvent> {
+    // Not used in narrator unit tests
+  }
+
+  async handoff(): Promise<AgentResponse> {
+    return { agent: "antigravity", text: "" };
+  }
+}
+
+describe("server Gemini Flash narrator", () => {
+  it("picks flash/lite if in catalog, else lightest non-orchestrator Gemini at lowest effort", () => {
+    const withFlash: BtwModelCatalog = {
+      models: [
+        { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "high"] },
+        { id: "gemini-3-flash", label: "Gemini 3 Flash", efforts: [] }
+      ]
+    };
+    expect(resolveFlashNarratorModel(withFlash)).toEqual({
+      model: "gemini-3-flash",
+      label: "Gemini 3 Flash"
+    });
+
+    const realAgyCatalog: BtwModelCatalog = {
+      models: [
+        { id: "gemini-4-neon", label: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "medium", "high"] },
+        { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
+        { id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)", efforts: [] }
+      ]
+    };
+    expect(resolveFlashNarratorModel(realAgyCatalog)).toEqual({
+      model: "gemini-4-hydrogen",
+      effort: "low",
+      label: "Gemini 4 Hydrogen · low"
+    });
+
+    expect(resolveFlashNarratorModel(undefined)).toEqual({});
+  });
+
+  it("cleans narration to one concise first-person sentence without emoji or commands", () => {
+    expect(cleanServerNarration('"Let me check the sidebar." ✨')).toBe("I'm checking the sidebar.");
+    expect(cleanServerNarration("Sorry, I cannot help with that.")).toBeNull();
+    const prompt = buildNarratorPrompt({
+      userRequest: "Make the sidebar collapsible",
+      stepsText: "1. Read WorkspaceSidebar.tsx [done]",
+      latestSentence: "Checking width classes"
+    });
+    expect(prompt).toContain("Make the sidebar collapsible");
+    expect(prompt).toContain("Read WorkspaceSidebar.tsx");
+    expect(prompt).toContain("Checking width classes");
+  });
+
+  it("derives narrator phases from activity items", () => {
+    expect(deriveNarratorPhase([{ kind: "tool", title: "Read", detail: "a.ts" }])).toBe("understanding");
+    expect(deriveNarratorPhase([{ kind: "thinking", title: "Planning" }])).toBe("planning");
+    expect(deriveNarratorPhase([{ kind: "tool", title: "Edit", detail: "a.ts" }])).toBe("changing");
+    expect(
+      deriveNarratorPhase([{ kind: "tool", title: "Bash", detail: "npm test" }])
+    ).toBe("checking");
+  });
+
+  it("emits SSE narration once per step batch, skips duplicates, times out safely, and saves on RunManager", async () => {
+    const adapter = new MockAgyAdapter();
+    const emitted: Array<{ runId: string; text: string; phase: string; at: string }> = [];
+    let clock = 10_000;
+
+    const narrator = createRunNarrator({
+      getRunId: () => "run-123",
+      userRequest: "Add sidebar collapse",
+      workspaceName: "luka-hub",
+      cwd: "/tmp",
+      antigravityAdapter: adapter,
+      emitNarration: (p) => emitted.push(p),
+      now: () => clock,
+      intervalMs: 25_000,
+      phaseCooldownMs: 5_000
+    });
+
+    narrator.notifyActivity([{ kind: "tool", title: "Read", detail: "WorkspaceSidebar.tsx", status: "running" }], "");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0]?.sideQuestion).toBe(true);
+    expect(adapter.calls[0]?.executionMode).toBe("ask");
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.phase).toBe("understanding");
+
+    // No new steps: should not re-call even after time passes.
+    clock += 30_000;
+    narrator.notifyActivity([{ kind: "tool", title: "Read", detail: "WorkspaceSidebar.tsx", status: "running" }], "");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(adapter.calls).toHaveLength(1);
+
+    // Phase change with new edit step triggers update.
+    clock += 10_000;
+    adapter.nextText = "I'm updating the sidebar width classes.";
+    narrator.notifyActivity(
+      [
+        { kind: "tool", title: "Read", detail: "WorkspaceSidebar.tsx", status: "done" },
+        { kind: "tool", title: "Edit", detail: "WorkspaceSidebar.tsx", status: "running" }
+      ],
+      ""
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(adapter.calls).toHaveLength(2);
+    expect(emitted).toHaveLength(2);
+    expect(emitted[1]?.phase).toBe("changing");
+
+    narrator.stop();
+
+    // RunManager persists narration in snapshot and state.
+    const runs = new RunManager();
+    let release!: () => void;
+    const snap = runs.start({ threadId: "t-1", workspaceId: "ws-1", agent: "claude" }, async (emit) => {
+      emit("narration", {
+        runId: "r-1",
+        text: "I'm reading the sidebar code.",
+        phase: "understanding",
+        at: "2026-12-07T12:00:00.000Z"
+      });
+      await new Promise<void>((r) => {
+        release = r;
+      });
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(runs.get(snap.id)?.latestNarration?.text).toBe("I'm reading the sidebar code.");
+    expect(runs.getWithState(snap.id)?.state.narrations).toHaveLength(1);
+    release();
+  });
+
+  it("handles narrator timeouts cleanly without throwing or retrying", async () => {
+    const adapter = new MockAgyAdapter();
+    adapter.delayMs = 500;
+    const warnings: string[] = [];
+    const emitted: unknown[] = [];
+
+    const narrator = createRunNarrator({
+      getRunId: () => "run-timeout",
+      userRequest: "Test timeout",
+      workspaceName: "hub",
+      cwd: "/tmp",
+      antigravityAdapter: adapter,
+      emitNarration: (p) => emitted.push(p),
+      timeoutMs: 30,
+      logWarn: (m) => warnings.push(m)
+    });
+
+    narrator.notifyActivity([{ kind: "tool", title: "Read", detail: "a.ts", status: "running" }], "");
+    await new Promise((r) => setTimeout(r, 120));
+    narrator.stop();
+
+    expect(emitted).toHaveLength(0);
+    expect(adapter.calls).toHaveLength(1);
+    expect(warnings.length).toBeGreaterThanOrEqual(1);
+  });
+});

@@ -84,6 +84,7 @@ import {
   syncGlobalBrain
 } from "./git.js";
 import { SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
+import { createRunNarrator } from "./narrator.js";
 import {
   btwAgentName,
   btwPresetQuestion,
@@ -96,7 +97,7 @@ import {
   type BtwPreset
 } from "./btw.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
-import { RunManager, upsertRunActivity } from "./runs.js";
+import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
   RolePathError,
   assertRolePathsInsideRoot,
@@ -1251,7 +1252,7 @@ export function createAppServer(deps: AppServerDeps) {
       );
     }
 
-    let run;
+    let run: RunSnapshot | undefined;
     try {
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
@@ -1399,6 +1400,20 @@ export function createAppServer(deps: AppServerDeps) {
           lastCheckpointAt = Date.now();
         }
 
+        const narrator = !adapter.stub
+          ? createRunNarrator({
+              getRunId: () => run?.id ?? streamRunId,
+              userRequest: promptText,
+              workspaceName: workspace.name,
+              cwd: workspace.path,
+              antigravityAdapter: adapterMap.get("antigravity"),
+              accounts: deps.accounts,
+              emitNarration: (payload) => {
+                emitRaw("narration", JSON.stringify(payload));
+              }
+            })
+          : null;
+
         try {
           for await (const ev of adapter.stream({
             prompt: promptText,
@@ -1491,6 +1506,15 @@ export function createAppServer(deps: AppServerDeps) {
             if (ev.type === "error" && ev.error) {
               errorMsg = ev.error;
             }
+            if (
+              narrator &&
+              (ev.type === "thinking" ||
+                ev.type === "tool" ||
+                ev.type === "delta" ||
+                ev.type === "message")
+            ) {
+              narrator.notifyActivity(activity, fullText);
+            }
 
             if (
               checkpointThreadId &&
@@ -1552,6 +1576,8 @@ export function createAppServer(deps: AppServerDeps) {
               usage: streamUsage
             })
           });
+        } finally {
+          narrator?.stop();
         }
 
         const durationMs = Date.now() - startedAt;
