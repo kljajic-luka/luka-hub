@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { addAdrDirect, appendIdeaDirect, captureContext, updateStateDirect } from "../api.ts";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 export interface CaptureDraft {
   kind: "idea" | "adr" | "state";
@@ -130,7 +131,7 @@ export function CaptureModal({
           aria-describedby={undefined}
           className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-15rem)] sm:top-[12vh] sm:w-[30rem] sm:rounded-2xl sm:pt-5"
         >
-          <div className="sheet-grabber sm:hidden" />
+          <SheetGrabber className="sm:hidden" />
           <div className="flex items-center justify-between pb-2 pt-2 sm:pt-0">
             <Dialog.Title className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
               {kind === "idea"

@@ -52,6 +52,7 @@ import { Markdown } from "./Markdown.tsx";
 import { MascotSprite } from "./MascotSprite.tsx";
 import { PhaseTrack } from "./PhaseTrack.tsx";
 import { PlanChecklist } from "./PlanChecklist.tsx";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 export interface SoFarLine {
   status: "done" | "now" | "next";
@@ -912,7 +913,7 @@ export function WhatsHappeningCard(props: WhatsHappeningCardProps) {
               }}
               className="anim-sheet safe-pb fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-4 pb-4 pt-1 shadow-[var(--shadow-elevated)] outline-none"
             >
-              <div className="sheet-grabber mb-2 shrink-0" />
+              <SheetGrabber className="mb-1 shrink-0" />
               <Dialog.Title className="sr-only">What&apos;s happening</Dialog.Title>
               <WhatsHappeningBody {...props} onClose={() => onOpenChange(false)} />
             </Dialog.Content>

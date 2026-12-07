@@ -8,6 +8,7 @@ import type { MascotState } from "../types.ts";
 import { playSound, triggerHaptic } from "../utils/feedback.ts";
 import { MASCOT_STATE_LABELS, MASCOT_STATES } from "../utils/mascot.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 type LabRenderer = "rig" | "svg";
 const LAB_RENDERERS: { id: LabRenderer; label: string }[] = [
@@ -142,7 +143,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
       <Dialog.Portal>
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-[20px] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] outline-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[86dvh] sm:w-[min(780px,calc(100vw-32px))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
-          <div className="sheet-grabber shrink-0 sm:hidden" />
+          <SheetGrabber className="shrink-0 sm:hidden" />
 
           {/* Header */}
           <div className="flex shrink-0 flex-col gap-2.5 border-b border-[var(--border-hairline)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
