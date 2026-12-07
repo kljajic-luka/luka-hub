@@ -125,6 +125,17 @@
   button {
     cursor: pointer;
   }
+  /* No double-tap zoom delay on touch controls. */
+  button,
+  a,
+  [role="button"],
+  [role="menuitem"],
+  [role="option"],
+  input,
+  textarea,
+  select {
+    touch-action: manipulation;
+  }
   button:disabled {
     cursor: default;
   }
@@ -188,6 +199,7 @@
 }
 
 .thin-scroll {
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
@@ -236,7 +248,8 @@
     background: var(--bg-hover);
   }
   .btn:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.97);
+    transition-duration: var(--dur-press);
   }
   .btn:disabled {
     opacity: 0.4;
@@ -275,6 +288,7 @@
     color: #fff;
   }
   .btn-icon {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -286,11 +300,15 @@
     background: transparent;
     transition:
       background-color 150ms ease,
-      color 150ms ease;
+      color 150ms ease,
+      scale var(--dur-press) ease-out;
   }
   .btn-icon:hover:not(:disabled) {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+  .btn-icon:active:not(:disabled) {
+    scale: 0.94;
   }
   .btn-icon:disabled {
     opacity: 0.35;
@@ -396,8 +414,12 @@
     transition: background-color 120ms ease;
   }
   .menu-item:hover:not(:disabled),
-  .menu-item[data-active="true"] {
+  .menu-item[data-active="true"],
+  .menu-item[data-highlighted] {
     background: var(--bg-hover);
+  }
+  .menu-item:active:not(:disabled) {
+    background: var(--bg-active);
   }
   /* Keyboard-driven lists (command palette): only the roving item highlights. */
   .menu-item-roving:hover:not([data-active="true"]) {
@@ -447,6 +469,32 @@
     background: var(--bg-card);
     font-size: 11px;
     color: var(--text-muted);
+  }
+}
+
+/* Touch: every icon control gets at least a 44 pt hit area without changing its look. */
+@media (pointer: coarse) {
+  .btn-icon::after,
+  .hit-44::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+  }
+  .btn-icon-sm::after {
+    inset: -7px;
+  }
+  .hit-44 {
+    position: relative;
+  }
+  .hit-44.h-8::after,
+  .hit-44.\!h-8::after {
+    inset: -6px;
+  }
+  .menu-item {
+    min-height: 44px;
+  }
+  .segmented > button {
+    height: 34px;
   }
 }
 
@@ -722,7 +770,7 @@
   animation: fade-out 180ms ease-in;
 }
 .anim-pop[data-state="open"] {
-  animation: pop-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: pop-in 180ms var(--ease-out);
 }
 .anim-pop[data-state="closed"] {
   animation: pop-out 120ms ease-in;
@@ -785,9 +833,21 @@
 .sheet-grabber {
   width: 36px;
   height: 5px;
-  margin: 8px auto 2px;
+  margin: 0 auto;
   border-radius: 9999px;
   background: var(--border-strong);
+}
+/* The whole strip above a sheet's content drags it (swipe down to close). */
+.sheet-grab-zone {
+  display: flex;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+}
+.sheet-grab-zone:active {
+  cursor: grabbing;
 }
 
 .typing-dots span {
@@ -814,6 +874,23 @@
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
+  }
+  /* Sheets, drawers, dialogs and menus cross-fade instead of sliding (160 ms). */
+  .anim-sheet[data-state="open"],
+  .anim-dialog[data-state="open"],
+  .anim-drawer-left[data-state="open"],
+  .anim-pop[data-state="open"],
+  .anim-overlay[data-state="open"] {
+    animation-name: fade-in !important;
+    animation-duration: var(--dur-fade-rm) !important;
+  }
+  .anim-sheet[data-state="closed"],
+  .anim-dialog[data-state="closed"],
+  .anim-drawer-left[data-state="closed"],
+  .anim-pop[data-state="closed"],
+  .anim-overlay[data-state="closed"] {
+    animation-name: fade-out !important;
+    animation-duration: var(--dur-fade-rm) !important;
   }
 }
 

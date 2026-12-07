@@ -183,10 +183,10 @@ export function InspectorPanel({
         <div className="segmented flex-1" role="tablist" aria-label="Inspector">
           {(
             [
-              { id: "brain", label: "Brain" },
-              { id: "outputs", label: outputs.length > 0 ? `Outputs ${outputs.length}` : "Outputs" },
-              { id: "diff", label: changedCount > 0 ? `Changes ${changedCount}` : "Changes" },
-              { id: "usage", label: "Status" }
+              { id: "brain", label: "Brain", count: 0 },
+              { id: "outputs", label: "Outputs", count: outputs.length },
+              { id: "diff", label: "Changes", count: changedCount },
+              { id: "usage", label: "Status", count: 0 }
             ] as const
           ).map((item) => (
             <button
@@ -196,9 +196,12 @@ export function InspectorPanel({
               aria-selected={tab === item.id}
               data-active={tab === item.id ? "true" : undefined}
               onClick={() => onTabChange(item.id)}
-              className="flex-1 justify-center"
+              className="min-w-0 flex-1 justify-center whitespace-nowrap !px-1.5"
             >
               {item.label}
+              {item.count > 0 && (
+                <span className="text-[11px] tabular-nums text-[var(--text-subtle)]">{item.count}</span>
+              )}
             </button>
           ))}
         </div>
