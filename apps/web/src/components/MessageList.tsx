@@ -23,13 +23,11 @@ import type {
   RunOutputRecord,
   ThreadMessage
 } from "../types.ts";
-import { playSound, triggerHaptic } from "../utils/feedback.ts";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { Markdown } from "./Markdown.tsx";
-import { MascotSprite } from "./MascotSprite.tsx";
 import { OutputCard } from "./OutputCard.tsx";
 import { ThinkingActivityPanel } from "./ThinkingActivityPanel.tsx";
 
@@ -76,9 +74,6 @@ interface MessageRowProps {
   recentlyFinished: boolean;
   animateRise: boolean;
   busy: boolean;
-  activeRunId?: string | null;
-  threadId?: string | null;
-  workspaceId?: string;
   workspacePath?: string | null;
   worktreePath?: string | null;
   personas: GrokPersonaInfo[];
@@ -88,7 +83,6 @@ interface MessageRowProps {
   copiedPack: boolean;
   compactOpen: boolean;
   capturingKind: "idea" | "adr" | "state" | null;
-  onOpenMascotLab?: () => void;
   onEditResend?: (content: string) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
@@ -120,9 +114,6 @@ const MessageRow = memo(function MessageRow({
   recentlyFinished,
   animateRise,
   busy,
-  activeRunId,
-  threadId,
-  workspaceId,
   workspacePath,
   worktreePath,
   personas,
@@ -132,7 +123,6 @@ const MessageRow = memo(function MessageRow({
   copiedPack,
   compactOpen,
   capturingKind,
-  onOpenMascotLab,
   onEditResend,
   onOpenWorkspaceFile,
   onContinueInterrupted,
@@ -297,16 +287,8 @@ const MessageRow = memo(function MessageRow({
         <ThinkingActivityPanel
           activity={activity}
           streaming={isStreamingThis}
-          startedAt={msg.createdAt}
-          threadId={threadId ?? msg.threadId}
-          workspaceId={workspaceId}
-          agent={msg.agent}
-          runId={isStreamingThis ? activeRunId : null}
-          partialText={msg.content}
           hasError={Boolean(meta.error)}
           recentlyFinished={recentlyFinished}
-          isLastAssistant={isLastAssistant}
-          onOpenMascotLab={onOpenMascotLab}
         />
       )}
 
@@ -358,15 +340,17 @@ const MessageRow = memo(function MessageRow({
 
       {/* Interactive decision / brainstorm questions */}
       {questions.length > 0 && !isStreamingThis && (
-        <InteractiveQuestionCard
-          messageId={msg.id}
-          questions={questions}
-          savedAnswers={meta.questionAnswers}
-          busy={busy}
-          onSubmitAnswers={(messageId, answers, formattedReply) =>
-            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
-          }
-        />
+        <div data-question-card={!meta.questionAnswers ? "true" : undefined}>
+          <InteractiveQuestionCard
+            messageId={msg.id}
+            questions={questions}
+            savedAnswers={meta.questionAnswers}
+            busy={busy}
+            onSubmitAnswers={(messageId, answers, formattedReply) =>
+              onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
+            }
+          />
+        </div>
       )}
 
       {/* Outputs (screenshots, mockups, reports) */}
@@ -616,15 +600,12 @@ export function MessageList({
   personas,
   busy,
   streamingMessageId,
-  activeRunId,
   threadId,
-  workspaceId,
   workspaceName,
   workspacePath,
   worktreePath,
   agentName,
   canEdit,
-  onOpenMascotLab,
   onEditResend,
   onOpenWorkspaceFile,
   onContinueInterrupted,
@@ -642,7 +623,6 @@ export function MessageList({
     messageId: string;
     kind: "idea" | "adr" | "state";
   } | null>(null);
-  const [emptyBoop, setEmptyBoop] = useState(false);
   const [celebratingMessageId, setCelebratingMessageId] = useState<string | null>(null);
   const [expandedCompacts, setExpandedCompacts] = useState<Record<string, boolean>>({});
   const prevStreamingIdRef = useRef<string | null>(null);
@@ -708,23 +688,7 @@ export function MessageList({
 
   if (messages.length === 0) {
     return (
-      <div className="mx-auto flex h-full w-full max-w-2xl flex-col items-center justify-center px-6 pb-10 text-center">
-        <button
-          type="button"
-          onClick={() => {
-            setEmptyBoop(true);
-            playSound("pop");
-            triggerHaptic("light");
-            window.setTimeout(() => setEmptyBoop(false), 1200);
-          }}
-          title="Say hi! (Open Mascot Lab below to customize)"
-          className="group mb-3 inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-[var(--bg-surface)] hairline transition-transform hover:scale-105 active:scale-95"
-        >
-          <MascotSprite
-            state={emptyBoop ? "celebrating" : "idle"}
-            size={52}
-          />
-        </button>
+      <div className="mx-auto flex h-full w-full max-w-2xl flex-col items-center justify-center px-6 pb-24 text-center">
         <h2 className="text-[22px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] sm:text-[26px]">
           What are we working on?
         </h2>
@@ -735,21 +699,12 @@ export function MessageList({
             ? "Switch to Edit to let it work in an isolated worktree; you review the diff before anything merges."
             : "Pick another agent or a Grok persona from the composer at any time."}
         </p>
-        {onOpenMascotLab && (
-          <button
-            type="button"
-            onClick={onOpenMascotLab}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-card)] px-3 py-1 text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <span>Customize companion sprites</span>
-          </button>
-        )}
       </div>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-8 pt-4 sm:px-6 sm:pt-8">
+    <div className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-24 pt-4 sm:px-6 sm:pb-28 sm:pt-8">
       {messages.map((msg) => {
         const isStreamingThis = streamingMessageId === msg.id;
         const grokReqId = msg.metadata?.grokRequestId;
@@ -766,9 +721,6 @@ export function MessageList({
               isStreamingThis || msg.clientKey?.startsWith("local-") || msg.id.startsWith("local-")
             )}
             busy={busy}
-            activeRunId={activeRunId}
-            threadId={threadId}
-            workspaceId={workspaceId}
             workspacePath={workspacePath}
             worktreePath={worktreePath}
             personas={personas}
@@ -778,7 +730,6 @@ export function MessageList({
             copiedPack={copiedId === `pack-${msg.id}`}
             compactOpen={Boolean(expandedCompacts[msg.id])}
             capturingKind={capturingState?.messageId === msg.id ? capturingState.kind : null}
-            onOpenMascotLab={onOpenMascotLab}
             onEditResend={onEditResend}
             onOpenWorkspaceFile={onOpenWorkspaceFile}
             onContinueInterrupted={onContinueInterrupted}

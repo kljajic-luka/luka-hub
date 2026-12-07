@@ -75,10 +75,10 @@ import { DecisionHistoryModal } from "./components/DecisionHistoryModal.tsx";
 import { DiffDrawer } from "./components/DiffDrawer.tsx";
 import { DistillReviewSheet } from "./components/DistillReviewSheet.tsx";
 import { InspectorPanel, type InspectorTab } from "./components/InspectorPanel.tsx";
+import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MascotLabModal } from "./components/MascotLabModal.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { OutputPreviewModal } from "./components/OutputPreviewModal.tsx";
-import { RoamingMascotDock } from "./components/RoamingMascotDock.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import type {
@@ -121,7 +121,6 @@ import {
   type CapacityOption
 } from "./utils/capacity.ts";
 import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
-import { deriveMascotMood } from "./utils/mascot.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
 import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
@@ -258,10 +257,7 @@ export function App() {
   const [queuedPrompts, setQueuedPrompts] = useState<
     Array<{ id: string; text: string; agent: string; persona?: string; threadId: string; paused?: boolean }>
   >([]);
-  const [finishedDockBanner, setFinishedDockBanner] = useState<{
-    threadId: string | null;
-    title: string;
-  } | null>(null);
+  const [recentlyFinishedThreadId, setRecentlyFinishedThreadId] = useState<string | null>(null);
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
 
   const activeWorkspaceIdRef = useRef(activeWorkspaceId);
@@ -460,7 +456,6 @@ export function App() {
     setSoundEnabledState((prev) => {
       const next = !prev;
       persistSoundEnabled(next);
-      if (next) playSound("pop", true);
       return next;
     });
   }, []);
@@ -831,9 +826,6 @@ export function App() {
             (p.threadId !== activeThreadIdRef.current || viewModeRef.current !== "thread")
         );
         if (endedBg && (!endedBg.threadId || !runsByThreadRef.current[endedBg.threadId])) {
-          const matchedThread = endedBg.threadId
-            ? threadsRef.current.find((t) => t.id === endedBg.threadId)
-            : undefined;
           if (endedBg.threadId) {
             void loadThreadMessages(endedBg.threadId).catch(() => undefined);
             const tid = endedBg.threadId;
@@ -843,10 +835,6 @@ export function App() {
               return next;
             });
           }
-          setFinishedDockBanner({
-            threadId: endedBg.threadId ?? null,
-            title: matchedThread ? `${matchedThread.title} finished!` : "Background run finished!"
-          });
           playSound("success");
           triggerHaptic("success");
         }
@@ -866,10 +854,10 @@ export function App() {
   }, [anyRunBusy, viewMode, loadThreadMessages]);
 
   useEffect(() => {
-    if (!finishedDockBanner) return;
-    const t = window.setTimeout(() => setFinishedDockBanner(null), 8500);
+    if (!recentlyFinishedThreadId) return;
+    const t = window.setTimeout(() => setRecentlyFinishedThreadId(null), 6500);
     return () => window.clearTimeout(t);
-  }, [finishedDockBanner]);
+  }, [recentlyFinishedThreadId]);
 
   const streamingMsgSnapshot = useMemo(
     () => (streamingMessageId ? messages.find((m) => m.id === streamingMessageId) ?? null : null),
@@ -1204,7 +1192,7 @@ export function App() {
       workspaceId: string;
       initialMsg: ThreadMessage;
       userMessageLocalId?: string;
-    }): Promise<{ finalText: string; error?: string }> => {
+    }): Promise<{ finalText: string; error?: string; hasPendingQuestions: boolean }> => {
       let currentMsg = opts.initialMsg;
       let activeAssistantId = opts.initialMsg.id;
       let activeUserId = opts.userMessageLocalId;
@@ -1343,7 +1331,10 @@ export function App() {
         clearThreadRun(opts.threadId, activeAssistantId);
       }
 
-      return { finalText, error: streamErr };
+      const hasPendingQuestions = Boolean(
+        currentMsg.metadata?.questions?.length && !currentMsg.metadata?.questionAnswers
+      );
+      return { finalText, error: streamErr, hasPendingQuestions };
     },
     [
       applyThreadLiveUpdates,
@@ -1414,6 +1405,7 @@ export function App() {
 
       let finalText = "";
       let streamErr: string | undefined;
+      let hasPendingQuestions = false;
 
       try {
         const result = await consumeRunEvents({
@@ -1435,6 +1427,7 @@ export function App() {
         });
         finalText = result.finalText;
         streamErr = result.error;
+        hasPendingQuestions = result.hasPendingQuestions;
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
@@ -1453,18 +1446,19 @@ export function App() {
         playSound("error");
         triggerHaptic("error");
       } else if (!ac.signal.aborted) {
-        playSound("success");
-        triggerHaptic("success");
+        if (hasPendingQuestions) {
+          playSound("attention");
+          triggerHaptic("medium");
+        } else {
+          playSound("success");
+          triggerHaptic("success");
+        }
+        setRecentlyFinishedThreadId(opts.threadId);
         if (!viewingThisThread) {
-          const matchedThread = threadsRef.current.find((t) => t.id === opts.threadId);
           setUnreadDoneThreadIds((prev) => {
             const next = new Set(prev);
             next.add(opts.threadId);
             return next;
-          });
-          setFinishedDockBanner({
-            threadId: opts.threadId,
-            title: matchedThread ? `${matchedThread.title} finished!` : "Background run finished!"
           });
         }
       }
@@ -1539,7 +1533,8 @@ export function App() {
           ...(run.state?.pending ? { pending: true } : {}),
           ...(run.state?.error ? { error: run.state.error } : {}),
           ...(run.state?.outputs ? { outputs: run.state.outputs } : {}),
-          ...(run.state?.questions ? { questions: run.state.questions } : {})
+          ...(run.state?.questions ? { questions: run.state.questions } : {}),
+          ...(run.state?.narrations ? { narrations: run.state.narrations } : {})
         },
         createdAt: run.startedAt
       };
@@ -2336,93 +2331,72 @@ export function App() {
     setMobileNavOpen(false);
   }, [saveCurrentScrollState]);
 
-  const renderRoamingDock = () => {
-    const streamingMsg =
-      viewMode === "thread" && streamingMessageId
-        ? (messages.find((m) => m.id === streamingMessageId) ?? null)
-        : null;
+  const renderLivingBuddy = (opts: { hubOnly?: boolean } = {}) => {
     const bgSummary = summarizeBackgroundRuns(
       combinedActiveRuns,
       threads,
       activeThreadId,
       viewMode
     );
-    const bgRun = bgSummary.primaryRun;
-    const bgThread = bgSummary.primaryThread;
-    const showScrolledCurrent = Boolean(viewMode === "thread" && streamingMsg && !isNearBottom);
-    const showBg = Boolean(!showScrolledCurrent && bgRun);
-    const showFinished = Boolean(!showScrolledCurrent && !showBg && finishedDockBanner);
-    const dockVisible = showScrolledCurrent || showBg || showFinished;
-    if (!dockVisible) return null;
+    if (opts.hubOnly && !bgSummary.primaryRun) return null;
 
-    const currentMood = streamingMsg
-      ? deriveMascotMood({
-          streaming: true,
-          activity: Array.isArray(streamingMsg.metadata?.activity)
-            ? streamingMsg.metadata.activity
-            : [],
-          elapsedSec: Math.max(
-            0,
-            Math.floor((Date.now() - Date.parse(streamingMsg.createdAt)) / 1000)
-          )
-        })
-      : null;
-
-    const dockState =
-      showScrolledCurrent && currentMood
-        ? currentMood.state
-        : showBg
-          ? "terminal"
-          : "celebrating";
-    const dockTitle =
-      showScrolledCurrent && currentMood
-        ? currentMood.narration
-        : showBg
-          ? bgThread
-            ? `Working in ${bgThread.title}${bgSummary.extraCount > 0 ? ` (+${bgSummary.extraCount})` : ""}`
-            : `${bgRun?.agent ?? "Agent"} is running`
-          : finishedDockBanner?.title ?? "Run finished!";
-    const dockSubtitle = showScrolledCurrent
-      ? "Jump back to live stream"
-      : showBg
-        ? "Switch to running thread"
-        : "Click to view reply";
-    const targetThreadId = showScrolledCurrent
-      ? activeThreadId
-      : showBg
-        ? (bgRun?.threadId ?? null)
-        : (finishedDockBanner?.threadId ?? null);
+    const streamingMsg =
+      viewMode === "thread" && streamingMessageId
+        ? (messages.find((m) => m.id === streamingMessageId) ?? null)
+        : null;
+    const lastAssistant =
+      viewMode === "thread"
+        ? ([...messages].reverse().find((m) => m.role === "assistant") ?? null)
+        : null;
+    const contextMsg = streamingMsg ?? lastAssistant;
+    const pendingQuestionsCount =
+      !streamingMsg &&
+      lastAssistant &&
+      Array.isArray(lastAssistant.metadata?.questions) &&
+      !lastAssistant.metadata?.questionAnswers
+        ? lastAssistant.metadata.questions.length
+        : 0;
+    const isPendingGrok =
+      !streamingMsg &&
+      pendingGrokRequests.some((r) => r.threadId === activeThreadId && r.status === "pending");
+    const isRecentlyFinished =
+      viewMode === "thread" &&
+      !streamingMsg &&
+      Boolean(activeThreadId && recentlyFinishedThreadId === activeThreadId) &&
+      !error;
 
     return (
-      <RoamingMascotDock
-        visible={dockVisible}
-        state={dockState}
-        title={dockTitle}
-        subtitle={dockSubtitle}
-        isFinishedBanner={showFinished}
-        isCurrentThread={showScrolledCurrent}
-        threadId={targetThreadId}
-        workspaceId={bgRun?.workspaceId ?? activeWorkspaceId}
-        agent={showScrolledCurrent ? streamingMsg?.agent : (bgRun?.agent ?? selectedAgent)}
-        runId={showScrolledCurrent ? activeRunId : (bgRun?.id ?? null)}
-        activity={
-          showScrolledCurrent && Array.isArray(streamingMsg?.metadata?.activity)
-            ? streamingMsg.metadata.activity
-            : []
-        }
-        partialText={showScrolledCurrent ? streamingMsg?.content : undefined}
-        startedAt={showScrolledCurrent ? streamingMsg?.createdAt : bgRun?.startedAt}
-        onOpenMascotLab={() => setMascotLabOpen(true)}
-        onDismiss={() => setFinishedDockBanner(null)}
-        onJump={() => {
-          if (showScrolledCurrent) {
-            messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-          } else if (targetThreadId) {
-            const t = threads.find((th) => th.id === targetThreadId);
-            if (t) void handleSelectThread(t);
-            setFinishedDockBanner(null);
-          }
+      <LivingBuddy
+        streaming={Boolean(streamingMsg)}
+        activity={Array.isArray(contextMsg?.metadata?.activity) ? contextMsg.metadata.activity : []}
+        partialText={contextMsg?.content}
+        startedAt={streamingMsg?.createdAt ?? contextMsg?.createdAt}
+        hasError={Boolean(error || (!streamingMsg && lastAssistant?.metadata?.error))}
+        recentlyFinished={isRecentlyFinished}
+        isPendingGrok={isPendingGrok}
+        pendingQuestionsCount={pendingQuestionsCount}
+        isNearBottom={isNearBottom}
+        threadId={activeThreadId}
+        workspaceId={activeWorkspaceId}
+        agent={contextMsg?.agent ?? selectedAgent}
+        model={contextMsg?.metadata?.model ?? contextMsg?.metadata?.contextUsage?.model}
+        effort={contextMsg?.metadata?.effort}
+        runId={streamingMsg ? activeRunId : null}
+        narrations={contextMsg?.metadata?.narrations}
+        changedFiles={contextMsg?.metadata?.changedFiles}
+        backgroundRun={bgSummary.primaryRun}
+        backgroundThread={bgSummary.primaryThread}
+        onJumpToBottom={() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })}
+        onJumpToQuestions={() => {
+          const el = mainScrollRef.current?.querySelector('[data-question-card="true"]');
+          if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
         }}
+        onJumpToThread={(tid) => {
+          const target = threads.find((th) => th.id === tid);
+          if (target) void handleSelectThread(target);
+        }}
+        onOpenFileDiff={(filePath) => openDiff(filePath)}
+        onOpenMascotLab={openMascotLab}
       />
     );
   };
@@ -2733,15 +2707,12 @@ export function App() {
                 personas={personas}
                 busy={busy}
                 streamingMessageId={streamingMessageId}
-                activeRunId={activeRunId}
                 threadId={activeThreadId}
-                workspaceId={activeWorkspaceId}
                 workspaceName={activeWorkspace.name}
                 workspacePath={activeWorkspace.path}
                 worktreePath={activeThread?.worktreePath}
                 agentName={agentDisplayName}
                 canEdit={activeWorkspace.kind === "repo"}
-                onOpenMascotLab={openMascotLab}
                 onEditResend={handleEditResend}
                 onOpenWorkspaceFile={handleOpenWorkspaceFile}
                 onContinueInterrupted={handleContinueInterrupted}
@@ -2758,11 +2729,10 @@ export function App() {
 
             {/* Composer */}
             <footer className="safe-pb shrink-0 px-3 sm:px-6">
-              <div className="mx-auto max-w-3xl">
-                {(() => {
-                  const dock = renderRoamingDock();
-                  return dock ? <div className="mb-2 flex justify-end">{dock}</div> : null;
-                })()}
+              <div className="relative mx-auto max-w-3xl">
+                <div className="pointer-events-none absolute bottom-[calc(100%+10px)] right-0 z-30 flex justify-end">
+                  {renderLivingBuddy()}
+                </div>
 
                 {activeChain && (
                   <ChainStrip
@@ -2987,10 +2957,10 @@ export function App() {
         {!booting &&
           viewMode === "hub" &&
           (() => {
-            const dock = renderRoamingDock();
-            return dock ? (
+            const buddy = renderLivingBuddy({ hubOnly: true });
+            return buddy ? (
               <div className="pointer-events-none sticky bottom-4 z-30 flex justify-end px-4 sm:px-6">
-                {dock}
+                {buddy}
               </div>
             ) : null;
           })()}

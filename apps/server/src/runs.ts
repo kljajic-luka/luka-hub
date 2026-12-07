@@ -33,6 +33,12 @@ export interface RunMeta {
   userMessageId?: string | null;
 }
 
+export interface RunNarrationEntry {
+  text: string;
+  phase?: string;
+  at: string;
+}
+
 export interface RunAccumulatedState {
   partialText: string;
   activity: AgentActivityItem[];
@@ -47,6 +53,7 @@ export interface RunAccumulatedState {
   messageId?: string;
   outputs?: RunOutputRecord[];
   questions?: InteractiveQuestion[];
+  narrations?: RunNarrationEntry[];
 }
 
 export interface RunSnapshot extends RunMeta {
@@ -55,6 +62,7 @@ export interface RunSnapshot extends RunMeta {
   startedAt: string;
   finishedAt?: string;
   lastSeq: number;
+  latestNarration?: RunNarrationEntry;
 }
 
 export interface RunSnapshotWithState extends RunSnapshot {
@@ -239,6 +247,21 @@ class AgentRun {
         this.state.gitDirty = true;
         break;
       }
+      case "narration": {
+        const text = typeof payload.text === "string" ? payload.text.trim() : "";
+        if (text) {
+          const entry: RunNarrationEntry = {
+            text,
+            ...(typeof payload.phase === "string" && payload.phase ? { phase: payload.phase } : {}),
+            at: typeof payload.at === "string" && payload.at ? payload.at : new Date().toISOString()
+          };
+          const list = this.state.narrations ?? [];
+          list.push(entry);
+          if (list.length > 12) list.splice(0, list.length - 12);
+          this.state.narrations = list;
+        }
+        break;
+      }
       case "thinking":
       case "tool": {
         upsertRunActivity(this.state.activity, {
@@ -313,13 +336,15 @@ class AgentRun {
   }
 
   snapshot(): RunSnapshot {
+    const latestNarration = this.state.narrations?.[this.state.narrations.length - 1];
     return {
       id: this.id,
       ...this.meta,
       status: this.status,
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
-      lastSeq: this.seq
+      lastSeq: this.seq,
+      ...(latestNarration ? { latestNarration: { ...latestNarration } } : {})
     };
   }
 
@@ -331,7 +356,8 @@ class AgentRun {
         activity: this.state.activity.map((item) => ({ ...item })),
         ...(this.state.contextUsage ? { contextUsage: { ...this.state.contextUsage } } : {}),
         ...(this.state.outputs ? { outputs: [...this.state.outputs] } : {}),
-        ...(this.state.questions ? { questions: [...this.state.questions] } : {})
+        ...(this.state.questions ? { questions: [...this.state.questions] } : {}),
+        ...(this.state.narrations ? { narrations: this.state.narrations.map((n) => ({ ...n })) } : {})
       }
     };
   }

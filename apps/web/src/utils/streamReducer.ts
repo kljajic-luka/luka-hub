@@ -225,6 +225,27 @@ export function applyStreamEventToMessage(
     return { msg, gitDirty: true };
   }
 
+  if (ev.type === "narration") {
+    const text = typeof ev.data.text === "string" ? ev.data.text.trim() : "";
+    if (!text) return { msg };
+    const entry = {
+      text,
+      ...(typeof ev.data.phase === "string" && ev.data.phase ? { phase: ev.data.phase } : {}),
+      at: typeof ev.data.at === "string" && ev.data.at ? ev.data.at : new Date().toISOString()
+    };
+    const cur = Array.isArray(msg.metadata?.narrations) ? msg.metadata.narrations : [];
+    const next = [...cur, entry].slice(-12);
+    return {
+      msg: {
+        ...msg,
+        metadata: {
+          ...msg.metadata,
+          narrations: next
+        }
+      }
+    };
+  }
+
   if (ev.type === "thinking" || ev.type === "tool") {
     const curActivity = Array.isArray(msg.metadata?.activity) ? msg.metadata.activity : [];
     const nextActivity = upsertActivityItem(curActivity, ev.data, ev.type);

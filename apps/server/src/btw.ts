@@ -869,6 +869,41 @@ export function resolveFastBtwModel(agentId: string, catalog?: BtwModelCatalog):
   return saved ? { model: saved.id, label: saved.label } : {};
 }
 
+/**
+ * Picks the fastest Flash-class Gemini model found in the real `agy models` catalog
+ * for background run narration. Never guesses an ID outside the catalog and never
+ * passes `--effort` for models that do not advertise effort levels.
+ */
+export function resolveFlashNarratorModel(catalog?: BtwModelCatalog): BtwModelChoice {
+  if (!catalog || catalog.models.length === 0) return {};
+  const nonOrchestrator = catalog.models.filter(
+    (m) => !m.id.toLowerCase().includes("orchestrator") && !m.label.toLowerCase().includes("orchestrator")
+  );
+  const geminiPool = nonOrchestrator.filter(
+    (m) => m.id.toLowerCase().includes("gemini") || m.label.toLowerCase().includes("gemini")
+  );
+  const pool = geminiPool.length > 0 ? geminiPool : nonOrchestrator;
+  if (pool.length === 0) return resolveFastBtwModel("antigravity", catalog);
+
+  const pickLowest = (m: BtwModelOption): BtwModelChoice =>
+    m.efforts.length > 0 ? choice(m) : { model: m.id, label: m.label };
+
+  const flashOrLite = pool.find((m) => /\b(flash|lite)\b/i.test(`${m.id} ${m.label}`));
+  if (flashOrLite) return pickLowest(flashOrLite);
+
+  // Lightest Gemini tiers in current agy catalogs (e.g. Gemini 4 Hydrogen -> Carbon).
+  const hydrogen = pool.find((m) => /hydrogen/i.test(`${m.id} ${m.label}`));
+  if (hydrogen) return pickLowest(hydrogen);
+
+  const carbon = pool.find((m) => /carbon/i.test(`${m.id} ${m.label}`));
+  if (carbon) return pickLowest(carbon);
+
+  const withLevels = pool.filter((m) => m.efforts.length > 0);
+  if (withLevels[0]) return choice(withLevels[0]);
+
+  return pickLowest(pool[0]!);
+}
+
 /** A short, human reason for a failed side question. */
 export function friendlyBtwError(agentId: string, raw: string): string {
   const name = btwAgentName(agentId);

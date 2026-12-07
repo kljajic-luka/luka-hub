@@ -7,8 +7,9 @@ import {
   stepRigDriver,
   type RigDriver
 } from "../utils/mascotRig.ts";
+import type { IdleBehaviour } from "./rig/life.ts";
 import { RIG_ART } from "./rig/parts.ts";
-import { loadRigAtlas, PixelBuddy, type PixelBuddyControls } from "./rig/renderer.ts";
+import { loadRigAtlas, PixelBuddy, type BuddyMode, type PixelBuddyControls } from "./rig/renderer.ts";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
@@ -56,7 +57,14 @@ interface PixelBuddyCanvasProps {
   reducedMotion?: boolean;
   /** Skip the minimum hold between states (Lab buttons switch at once). */
   immediate?: boolean;
+  /** Rendering mode: full living buddy, low-fps mini, or static still. */
+  mode?: BuddyMode;
+  /** Speed multiplier (e.g. 4 for Lab fast-forward). */
+  speedMultiplier?: number;
+  /** Disable pointerdown/key boop on the parent button (ADR 0018). */
+  disableBoop?: boolean;
   controlsRef?: Ref<PixelBuddyControls | null>;
+  onIdleBehaviour?: (behaviour: IdleBehaviour) => void;
   /** Called when the canvas or the atlas is unavailable, so the caller can fall back. */
   onUnavailable: () => void;
 }
@@ -72,7 +80,11 @@ export function PixelBuddyCanvas({
   className = "",
   reducedMotion,
   immediate = false,
+  mode = "full",
+  speedMultiplier,
+  disableBoop = false,
   controlsRef,
+  onIdleBehaviour,
   onUnavailable
 }: PixelBuddyCanvasProps) {
   const boxRef = useRef<HTMLSpanElement | null>(null);
@@ -82,8 +94,8 @@ export function PixelBuddyCanvas({
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const systemReduced = usePrefersReducedMotion();
   const reduced = reducedMotion ?? systemReduced;
-  const latest = useRef({ state, reduced, immediate, onUnavailable });
-  latest.current = { state, reduced, immediate, onUnavailable };
+  const latest = useRef({ state, reduced, immediate, mode, speedMultiplier, onIdleBehaviour, onUnavailable });
+  latest.current = { state, reduced, immediate, mode, speedMultiplier, onIdleBehaviour, onUnavailable };
   const { px, offset } = rigDisplaySize(size);
   const imageRendering = rigImageRendering(px, useDevicePixelRatio());
 
@@ -99,7 +111,13 @@ export function PixelBuddyCanvas({
     loadRigAtlas()
       .then((atlas) => {
         if (cancelled) return;
-        const buddy = new PixelBuddy(ctx, atlas, { state: latest.current.state, reducedMotion: latest.current.reduced });
+        const buddy = new PixelBuddy(ctx, atlas, {
+          state: latest.current.state,
+          reducedMotion: latest.current.reduced,
+          mode: latest.current.mode,
+          speedMultiplier: latest.current.speedMultiplier,
+          onIdleBehaviour: (b) => latest.current.onIdleBehaviour?.(b)
+        });
         buddyRef.current = buddy;
         driverRef.current = createRigDriver(latest.current.state, performance.now());
         assignRef(controlsRef, buddy);
@@ -126,7 +144,12 @@ export function PixelBuddyCanvas({
       if (!buddy || !driver) return;
       if (retryRef.current !== null) clearTimeout(retryRef.current);
       retryRef.current = null;
-      const step = stepRigDriver(driver, latest.current.state, performance.now(), latest.current.immediate ? 0 : undefined);
+      const step = stepRigDriver(
+        driver,
+        latest.current.state,
+        performance.now(),
+        latest.current.immediate ? 0 : undefined
+      );
       driverRef.current = step.driver;
       if (step.apply) buddy.setState(step.apply, !latest.current.reduced);
       if (step.retryInMs !== null) retryRef.current = setTimeout(apply, step.retryInMs);
@@ -137,6 +160,12 @@ export function PixelBuddyCanvas({
   useEffect(() => {
     buddyRef.current?.setReducedMotion(reduced);
   }, [reduced]);
+
+  useEffect(() => {
+    if (speedMultiplier !== undefined) {
+      buddyRef.current?.setSpeedMultiplier(speedMultiplier);
+    }
+  }, [speedMultiplier]);
 
   // Pause while the tab is hidden or the buddy is scrolled out of view.
   useEffect(() => {
@@ -157,8 +186,9 @@ export function PixelBuddyCanvas({
     };
   }, []);
 
-  // Boop when the button the buddy sits in is pressed (pointer or keyboard).
+  // Boop when the button the buddy sits in is pressed (disabled for ADR 0018 LivingBuddy).
   useEffect(() => {
+    if (disableBoop) return;
     const trigger = boxRef.current?.closest("button");
     if (!trigger) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -173,13 +203,17 @@ export function PixelBuddyCanvas({
       trigger.removeEventListener("pointerdown", onPointerDown);
       trigger.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [disableBoop]);
 
   return (
     <span
       ref={boxRef}
       className={`relative inline-block shrink-0 select-none ${className}`}
-      style={{ width: size, height: size }}
+      style={{
+        width: size,
+        height: size,
+        transition: "width var(--dur-buddy-size) var(--ease-out), height var(--dur-buddy-size) var(--ease-out)"
+      }}
       aria-hidden
       data-mascot-renderer="pixel-rig"
     >

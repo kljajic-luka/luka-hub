@@ -1,6 +1,7 @@
 import { useId, useState, type Ref } from "react";
 import { PixelBuddyCanvas } from "../mascot/PixelBuddyCanvas.tsx";
-import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
+import type { IdleBehaviour } from "../mascot/rig/life.ts";
+import type { BuddyMode, PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type { MascotState } from "../types.ts";
 
 /**
@@ -20,8 +21,15 @@ interface MascotSpriteProps {
   reducedMotionOverride?: boolean;
   /** Pixel rig only: switch states without the minimum hold. */
   immediate?: boolean;
+  /** Pixel rig only: full living buddy, low-fps mini loop, or static still. */
+  mode?: BuddyMode;
+  /** Pixel rig only: speed multiplier (e.g. 4x fast-forward in Mascot Lab). */
+  speedMultiplier?: number;
+  /** Pixel rig only: skip pointerdown/key boop on surrounding button. */
+  disableBoop?: boolean;
   /** Pixel rig only: boop, blink and gaze controls for the Lab. */
   rigControlsRef?: Ref<PixelBuddyControls | null>;
+  onIdleBehaviour?: (behaviour: IdleBehaviour) => void;
 }
 
 export function MascotSprite({
@@ -31,7 +39,11 @@ export function MascotSprite({
   renderer = "auto",
   reducedMotionOverride,
   immediate,
-  rigControlsRef
+  mode,
+  speedMultiplier,
+  disableBoop,
+  rigControlsRef,
+  onIdleBehaviour
 }: MascotSpriteProps) {
   const [rigUnavailable, setRigUnavailable] = useState(false);
 
@@ -44,7 +56,11 @@ export function MascotSprite({
         className={className}
         reducedMotion={reducedMotionOverride}
         immediate={immediate}
+        mode={mode}
+        speedMultiplier={speedMultiplier}
+        disableBoop={disableBoop}
         controlsRef={rigControlsRef}
+        onIdleBehaviour={onIdleBehaviour}
         onUnavailable={() => setRigUnavailable(true)}
       />
     );

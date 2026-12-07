@@ -344,6 +344,19 @@ export class AccountsService {
   }
 
   /**
+   * Non-blocking check against cached quota for the active Google account's Gemini
+   * pool. Returns true only when a live reading already shows <= 5% remaining.
+   */
+  isAgyGeminiLowQuota(thresholdUsedFraction = 0.95): boolean {
+    const cached = this.agyUsage.get(this.activeKey());
+    if (!cached) return false;
+    if (cached.value.signedOut) return true;
+    const geminiGroup = cached.value.groups.find((g) => g.name.toLowerCase().includes("gemini"));
+    if (!geminiGroup) return false;
+    return geminiGroup.windows.some((w) => w.usedFraction >= thresholdUsedFraction);
+  }
+
+  /**
    * Called by the Antigravity adapter at the start of every turn: the active account's
    * home folder (undefined = host login), with the conversation's newest local files
    * copied in first so `--conversation` can try to resume there.
