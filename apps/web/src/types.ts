@@ -238,6 +238,7 @@ export interface MessageMetadata {
   outputs?: RunOutputRecord[];
   proposedLessonsCount?: number;
   questions?: InteractiveQuestion[];
+  narrations?: RunNarrationEntry[];
   questionAnswers?: Record<string, string | string[]>;
   questionAnsweredAt?: string;
   interrupted?: boolean;
@@ -476,6 +477,12 @@ export interface BrainSyncResult {
   status: BrainSyncStatus;
 }
 
+export interface RunNarrationEntry {
+  text: string;
+  phase?: string;
+  at: string;
+}
+
 export interface StreamEvent {
   type:
     | "route"
@@ -486,6 +493,7 @@ export interface StreamEvent {
     | "tool"
     | "context"
     | "git_dirty"
+    | "narration"
     | "pending"
     | "done"
     | "error"
@@ -510,6 +518,7 @@ export interface RunAccumulatedState {
   messageId?: string;
   outputs?: RunOutputRecord[];
   questions?: InteractiveQuestion[];
+  narrations?: RunNarrationEntry[];
 }
 
 export interface RunSnapshot {
@@ -522,6 +531,7 @@ export interface RunSnapshot {
   startedAt: string;
   finishedAt?: string;
   lastSeq: number;
+  latestNarration?: RunNarrationEntry;
 }
 
 export interface RunSnapshotWithState extends RunSnapshot {
