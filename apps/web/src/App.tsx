@@ -10,7 +10,6 @@ import {
   PanelRight,
   Plus,
   Send,
-  Sparkles,
   Square,
   SquarePen,
   Volume2,
@@ -50,7 +49,6 @@ import {
   cancelRun,
   fetchActiveRun,
   fetchActiveRuns,
-  fetchMascotManifest,
   streamChat,
   streamRun,
   submitGrokReply,
@@ -95,7 +93,6 @@ import type {
   GrokPersonaInfo,
   GrokRequestRecord,
   LessonRecord,
-  MascotManifestResponse,
   ReviewItemRecord,
   RoleSourceView,
   RunOutputRecord,
@@ -126,6 +123,7 @@ import {
 import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
 import { deriveMascotMood } from "./utils/mascot.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
+import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import {
   mergeActiveRunLists,
@@ -230,6 +228,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // Adaptive Layout Drawers & Modals
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState(getInitialInspectorOpen);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
@@ -243,7 +242,6 @@ export function App() {
   const [decisionModalTopic, setDecisionModalTopic] = useState<string | null>(null);
   const [distillSheetOpen, setDistillSheetOpen] = useState(false);
   const [previewOutput, setPreviewOutput] = useState<RunOutputRecord | null>(null);
-  const [mascotManifest, setMascotManifest] = useState<MascotManifestResponse | null>(null);
   const [mascotLabOpen, setMascotLabOpen] = useState(() => {
     try {
       return new URLSearchParams(window.location.search).get("lab") === "mascot";
@@ -264,6 +262,7 @@ export function App() {
     threadId: string | null;
     title: string;
   } | null>(null);
+  const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
 
   const activeWorkspaceIdRef = useRef(activeWorkspaceId);
   activeWorkspaceIdRef.current = activeWorkspaceId;
@@ -435,10 +434,27 @@ export function App() {
     []
   );
 
-  const reloadMascotManifest = useCallback(async () => {
-    const data = await fetchMascotManifest();
-    setMascotManifest(data);
+  const handleToggleSidebarRail = useCallback(() => {
+    setSidebarCollapsed((prev) => toggleSidebarCollapsed(prev));
   }, []);
+
+  const handleEditResend = useCallback(
+    (content: string) => {
+      setPrompt(content);
+      window.setTimeout(() => {
+        const el = composerRef.current;
+        if (!el) return;
+        el.focus();
+        const len = content.length;
+        try {
+          el.setSelectionRange(len, len);
+        } catch {
+          // Ignore selection errors on unsupported elements
+        }
+      }, 0);
+    },
+    [setPrompt]
+  );
 
   const toggleSound = useCallback(() => {
     setSoundEnabledState((prev) => {
@@ -486,17 +502,22 @@ export function App() {
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [prompt, viewMode]);
 
-  // Global Cmd+K / Ctrl+K Command Palette shortcut
+  // Global Cmd+K / Ctrl+K Command Palette and Cmd+B / Ctrl+B sidebar rail shortcut
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "k") {
         e.preventDefault();
         setCommandOpen((v) => !v);
+      } else if (key === "b") {
+        e.preventDefault();
+        handleToggleSidebarRail();
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [handleToggleSidebarRail]);
 
   const activeWorkspace = useMemo(
     () =>
@@ -784,8 +805,7 @@ export function App() {
     if (initialBootedRef.current) return;
     initialBootedRef.current = true;
     void refreshAll({ initialBoot: true });
-    void reloadMascotManifest().catch(() => undefined);
-  }, [refreshAll, reloadMascotManifest]);
+  }, [refreshAll]);
 
   // Poll active runs lightly when any thread is busy or on CompanyHub
   useEffect(() => {
@@ -816,6 +836,12 @@ export function App() {
             : undefined;
           if (endedBg.threadId) {
             void loadThreadMessages(endedBg.threadId).catch(() => undefined);
+            const tid = endedBg.threadId;
+            setUnreadDoneThreadIds((prevUnread) => {
+              const next = new Set(prevUnread);
+              next.add(tid);
+              return next;
+            });
           }
           setFinishedDockBanner({
             threadId: endedBg.threadId ?? null,
@@ -917,6 +943,12 @@ export function App() {
       );
       setViewMode("thread");
       setMobileNavOpen(false);
+      setUnreadDoneThreadIds((prev) => {
+        if (!prev.has(thread.id)) return prev;
+        const next = new Set(prev);
+        next.delete(thread.id);
+        return next;
+      });
       saveLastThreadId(thread.id);
       if (prevWs !== thread.workspaceId) {
         setGitStatus(null);
@@ -1425,6 +1457,11 @@ export function App() {
         triggerHaptic("success");
         if (!viewingThisThread) {
           const matchedThread = threadsRef.current.find((t) => t.id === opts.threadId);
+          setUnreadDoneThreadIds((prev) => {
+            const next = new Set(prev);
+            next.add(opts.threadId);
+            return next;
+          });
           setFinishedDockBanner({
             threadId: opts.threadId,
             title: matchedThread ? `${matchedThread.title} finished!` : "Background run finished!"
@@ -2364,7 +2401,6 @@ export function App() {
         subtitle={dockSubtitle}
         isFinishedBanner={showFinished}
         isCurrentThread={showScrolledCurrent}
-        manifest={mascotManifest}
         threadId={targetThreadId}
         workspaceId={bgRun?.workspaceId ?? activeWorkspaceId}
         agent={showScrolledCurrent ? streamingMsg?.agent : (bgRun?.agent ?? selectedAgent)}
@@ -2391,16 +2427,19 @@ export function App() {
     );
   };
 
-  const sidebarContent = (
+  const renderSidebar = (opts: { collapsed: boolean; onToggleCollapse?: () => void }) => (
     <WorkspaceSidebar
       workspaces={workspaces}
       threads={threads}
       activeRuns={combinedActiveRuns}
+      unreadDoneThreadIds={unreadDoneThreadIds}
       activeWorkspaceId={activeWorkspaceId}
       activeThreadId={activeThreadId}
       viewMode={viewMode}
       identity={identity}
       theme={theme}
+      collapsed={opts.collapsed}
+      onToggleCollapse={opts.onToggleCollapse}
       onGoHome={goHome}
       onSelectWorkspace={(wsId) => {
         void handleOpenWorkspace(wsId);
@@ -2471,8 +2510,12 @@ export function App() {
   return (
     <div className="studio-shell flex w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Desktop left rail (>= 1024px) */}
-      <aside className="safe-pt hidden w-[264px] shrink-0 flex-col bg-[var(--bg-sidebar)] hairline-r lg:flex">
-        {sidebarContent}
+      <aside
+        className={`safe-pt relative z-20 hidden shrink-0 flex-col bg-[var(--bg-sidebar)] hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] lg:flex ${
+          sidebarCollapsed ? "w-[56px]" : "w-[264px]"
+        }`}
+      >
+        {renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
       </aside>
 
       {/* Center canvas */}
@@ -2546,23 +2589,6 @@ export function App() {
                   <VolumeX className="h-[17px] w-[17px] text-[var(--text-subtle)]" />
                 )}
               </button>
-
-              {viewMode === "thread" && (
-                <button
-                  type="button"
-                  onClick={() => setDistillSheetOpen(true)}
-                  title="Distill thread and review proposals"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span className="hidden sm:inline">Distill</span>
-                  {reviewItems.length > 0 && (
-                    <span className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
-                      {reviewItems.length}
-                    </span>
-                  )}
-                </button>
-              )}
 
               {viewMode === "thread" && changedCount > 0 && (
                 <button
@@ -2715,8 +2741,8 @@ export function App() {
                 worktreePath={activeThread?.worktreePath}
                 agentName={agentDisplayName}
                 canEdit={activeWorkspace.kind === "repo"}
-                mascotManifest={mascotManifest}
                 onOpenMascotLab={openMascotLab}
+                onEditResend={handleEditResend}
                 onOpenWorkspaceFile={handleOpenWorkspaceFile}
                 onContinueInterrupted={handleContinueInterrupted}
                 onHandoff={handleHandoff}
@@ -2986,7 +3012,7 @@ export function App() {
             className="anim-drawer-left safe-pt fixed inset-y-0 left-0 z-50 w-[300px] max-w-[86vw] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)] lg:hidden"
           >
             <Dialog.Title className="sr-only">Companies and threads</Dialog.Title>
-            {sidebarContent}
+            {renderSidebar({ collapsed: false })}
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
@@ -3052,9 +3078,6 @@ export function App() {
       <MascotLabModal
         open={mascotLabOpen}
         onOpenChange={setMascotLabOpen}
-        manifest={mascotManifest}
-        onReloadManifest={reloadMascotManifest}
-        onToast={showToast}
       />
 
       <CaptureModal

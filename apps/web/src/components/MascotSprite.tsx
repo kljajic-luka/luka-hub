@@ -1,22 +1,18 @@
 import { useId, useState, type Ref } from "react";
 import { PixelBuddyCanvas } from "../mascot/PixelBuddyCanvas.tsx";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
-import type { MascotManifestResponse, MascotState } from "../types.ts";
-import { DEFAULT_MASCOT_MANIFEST } from "../utils/mascot.ts";
+import type { MascotState } from "../types.ts";
 
 /**
- * Which tier draws the mascot. "auto" tries them in order: the pixel rig
- * (layered TS renderer, Rive-ready), a custom PNG strip, the built-in SVG.
+ * Which tier draws the mascot. "auto" tries the pixel rig (layered TS
+ * renderer, Rive-ready) first and falls back to the built-in SVG if canvas
+ * or the atlas is unavailable.
  */
-export type MascotRenderer = "auto" | "rig" | "strip" | "svg";
+export type MascotRenderer = "auto" | "rig" | "svg";
 
 interface MascotSpriteProps {
   state: MascotState;
   size?: number;
-  manifest?: MascotManifestResponse | null;
-  previewUrl?: string | null;
-  fpsOverride?: number;
-  pixelatedOverride?: boolean;
   className?: string;
   /** Force a tier (Mascot Lab); the app uses "auto". */
   renderer?: MascotRenderer;
@@ -31,21 +27,15 @@ interface MascotSpriteProps {
 export function MascotSprite({
   state,
   size = 28,
-  manifest,
-  previewUrl,
-  fpsOverride,
-  pixelatedOverride,
   className = "",
   renderer = "auto",
   reducedMotionOverride,
   immediate,
   rigControlsRef
 }: MascotSpriteProps) {
-  const [imgFailed, setImgFailed] = useState(false);
   const [rigUnavailable, setRigUnavailable] = useState(false);
 
-  const assetInfo = manifest?.states?.[state];
-  const useRig = !previewUrl && !rigUnavailable && (renderer === "auto" || renderer === "rig");
+  const useRig = !rigUnavailable && (renderer === "auto" || renderer === "rig");
   if (useRig) {
     return (
       <PixelBuddyCanvas
@@ -57,40 +47,6 @@ export function MascotSprite({
         controlsRef={rigControlsRef}
         onUnavailable={() => setRigUnavailable(true)}
       />
-    );
-  }
-
-  const resolvedManifest = manifest?.manifest ?? DEFAULT_MASCOT_MANIFEST;
-  const stateSpec = resolvedManifest.states?.[state];
-  const frames = Math.max(1, stateSpec?.frames ?? resolvedManifest.frames ?? 6);
-  const fps = Math.max(1, fpsOverride ?? stateSpec?.fps ?? resolvedManifest.fps ?? 8);
-  const pixelated = pixelatedOverride ?? stateSpec?.pixelated ?? resolvedManifest.pixelated ?? true;
-
-  const activeUrl = previewUrl || (renderer !== "svg" && assetInfo?.custom ? assetInfo.url : null);
-
-  if (activeUrl && !imgFailed) {
-    const durationSec = (frames / fps).toFixed(3);
-    return (
-      <span
-        className={`relative inline-block shrink-0 overflow-hidden select-none ${className}`}
-        style={{ width: size, height: size }}
-        aria-hidden
-      >
-        <img
-          src={activeUrl}
-          alt=""
-          draggable={false}
-          onError={() => setImgFailed(true)}
-          style={{
-            width: `${frames * 100}%`,
-            height: "100%",
-            maxWidth: "none",
-            display: "block",
-            imageRendering: pixelated ? "pixelated" : "auto",
-            animation: `mascot-strip-play ${durationSec}s steps(${frames}, end) infinite`
-          }}
-        />
-      </span>
     );
   }
 

@@ -1,4 +1,14 @@
-import { Home, Moon, Plus, Search, Sun, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronsLeft,
+  ChevronsRight,
+  Home,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+  Trash2
+} from "lucide-react";
 import type {
   AuthIdentity,
   RunSnapshot,
@@ -6,16 +16,20 @@ import type {
   WorkspaceWithMeta
 } from "../types.ts";
 import { formatRelativeTime, getAgentVisual } from "../utils/format.ts";
+import { MascotSprite } from "./MascotSprite.tsx";
 
 interface WorkspaceSidebarProps {
   workspaces: WorkspaceWithMeta[];
   threads: ThreadRecord[];
   activeRuns?: RunSnapshot[];
+  unreadDoneThreadIds?: ReadonlySet<string>;
   activeWorkspaceId: string;
   activeThreadId: string | null;
   viewMode: "hub" | "thread";
   identity: AuthIdentity | null;
   theme: "dark" | "light";
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
   onGoHome: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onSelectThread: (thread: ThreadRecord) => void;
@@ -33,15 +47,29 @@ function rowClass(active: boolean): string {
   }`;
 }
 
+function RailTooltip({ label }: { label: string }) {
+  return (
+    <span
+      role="tooltip"
+      className="pointer-events-none invisible absolute left-[calc(100%+8px)] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] opacity-0 shadow-[var(--shadow-elevated)] hairline transition-opacity duration-150 group-hover/rail:visible group-hover/rail:opacity-100 group-focus-within/rail:visible group-focus-within/rail:opacity-100"
+    >
+      {label}
+    </span>
+  );
+}
+
 export function WorkspaceSidebar({
   workspaces,
   threads,
   activeRuns = [],
+  unreadDoneThreadIds,
   activeWorkspaceId,
   activeThreadId,
   viewMode,
   identity,
   theme,
+  collapsed = false,
+  onToggleCollapse,
   onGoHome,
   onSelectWorkspace,
   onSelectThread,
@@ -60,23 +88,198 @@ export function WorkspaceSidebar({
     if (run.threadId) runningByThreadId.set(run.threadId, run);
   }
 
+  if (collapsed) {
+    const runningThreads = threads.filter((t) => runningByThreadId.has(t.id));
+    const finishedUnreadThreads = threads.filter(
+      (t) => !runningByThreadId.has(t.id) && unreadDoneThreadIds?.has(t.id)
+    );
+
+    return (
+      <div className="flex h-full w-[56px] flex-col items-center bg-[var(--bg-sidebar)] py-3">
+        {/* Expand + brand */}
+        <div className="group/rail relative flex flex-col items-center gap-1.5">
+          {onToggleCollapse ? (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label="Expand sidebar (⌘B)"
+              title="Expand sidebar (⌘B)"
+              className="btn-icon h-9 w-9"
+            >
+              <ChevronsRight className="h-4 w-4" />
+            </button>
+          ) : (
+            <img src="/icon.svg" alt="Luka Hub" className="h-6 w-6 rounded-[7px]" />
+          )}
+          <RailTooltip label="Expand sidebar (⌘B)" />
+        </div>
+
+        {/* Scrollable icons */}
+        <div className="mt-2 flex flex-1 flex-col items-center gap-1.5 overflow-y-auto no-scrollbar px-1.5 pb-3">
+          <div className="group/rail relative">
+            <button
+              type="button"
+              onClick={onGoHome}
+              aria-label="Home"
+              title="Home"
+              className={`flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
+                viewMode === "hub"
+                  ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
+                  : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Home className="h-4 w-4" />
+            </button>
+            <RailTooltip label="Home" />
+          </div>
+
+          <div className="my-1 h-px w-6 bg-[var(--border-hairline)]" />
+
+          {workspaces.map((ws) => {
+            const active = ws.id === activeWorkspaceId && viewMode === "thread";
+            const isRunning = runningWorkspaceIds.has(ws.id);
+            return (
+              <div key={ws.id} className="group/rail relative">
+                <button
+                  type="button"
+                  onClick={() => onSelectWorkspace(ws.id)}
+                  aria-label={ws.name}
+                  title={ws.name}
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
+                    active
+                      ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
+                      : "hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  <span
+                    className={`flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-semibold ${
+                      active
+                        ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                        : "bg-[var(--bg-card)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {ws.name.slice(0, 1).toUpperCase()}
+                  </span>
+                  {isRunning && (
+                    <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-sidebar)]" />
+                  )}
+                </button>
+                <RailTooltip label={ws.name} />
+              </div>
+            );
+          })}
+
+          {(runningThreads.length > 0 || finishedUnreadThreads.length > 0) && (
+            <>
+              <div className="my-1 h-px w-6 bg-[var(--border-hairline)]" />
+              {runningThreads.map((t) => {
+                const active = t.id === activeThreadId && viewMode === "thread";
+                const run = runningByThreadId.get(t.id);
+                const agentName = run ? getAgentVisual(run.agent).shortName : "Agent";
+                return (
+                  <div key={t.id} className="group/rail relative">
+                    <button
+                      type="button"
+                      onClick={() => onSelectThread(t)}
+                      aria-label={`${t.title} (${agentName} running)`}
+                      title={`${t.title} · ${agentName} running`}
+                      className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
+                        active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <MascotSprite state="thinking" size={24} reducedMotionOverride />
+                      <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-sidebar)]" />
+                    </button>
+                    <RailTooltip label={`${t.title} (${agentName} running)`} />
+                  </div>
+                );
+              })}
+
+              {finishedUnreadThreads.map((t) => {
+                const active = t.id === activeThreadId && viewMode === "thread";
+                return (
+                  <div key={t.id} className="group/rail relative">
+                    <button
+                      type="button"
+                      onClick={() => onSelectThread(t)}
+                      aria-label={`${t.title} (finished)`}
+                      title={`${t.title} · Done`}
+                      className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
+                        active
+                          ? "bg-[var(--bg-hover)] text-[var(--status-ok)]"
+                          : "text-[var(--status-ok)] hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <Check className="h-4 w-4" />
+                      <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--status-ok)] ring-2 ring-[var(--bg-sidebar)]" />
+                    </button>
+                    <RailTooltip label={`${t.title} (Done)`} />
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
+
+        {/* Bottom controls: Search (⌘K) + Theme */}
+        <div className="safe-pb flex flex-col items-center gap-1 pt-2">
+          <div className="group/rail relative">
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              aria-label="Search or jump to (⌘K)"
+              title="Search or jump to (⌘K)"
+              className="btn-icon h-9 w-9"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <RailTooltip label="Search or jump to (⌘K)" />
+          </div>
+          <div className="group/rail relative">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              title={theme === "dark" ? "Light theme" : "Dark theme"}
+              className="btn-icon h-9 w-9"
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <RailTooltip label={theme === "dark" ? "Light theme" : "Dark theme"} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col bg-[var(--bg-sidebar)]">
       {/* Brand + search */}
       <div className="px-3 pb-2 pt-3">
-        <div className="flex h-9 items-center gap-2.5 px-1.5">
-          <img src="/icon.svg" alt="" className="h-6 w-6 rounded-[7px]" />
-          <span className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+        <div className="flex h-9 items-center gap-2.5 pl-1.5">
+          <img src="/icon.svg" alt="" className="h-6 w-6 shrink-0 rounded-[7px]" />
+          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
             Luka Hub
           </span>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label="Collapse sidebar (⌘B)"
+              title="Collapse sidebar (⌘B)"
+              className="btn-icon btn-icon-sm shrink-0"
+            >
+              <ChevronsLeft className="h-4 w-4" />
+            </button>
+          )}
         </div>
         <button
           type="button"
           onClick={onOpenCommandPalette}
           className="mt-2 flex h-9 w-full items-center gap-2 rounded-[10px] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)]"
         >
-          <Search className="h-4 w-4" />
-          <span className="flex-1 text-left">Search or jump to…</span>
+          <Search className="h-4 w-4 shrink-0" />
+          <span className="flex-1 truncate text-left">Search or jump to…</span>
           <span className="kbd hidden lg:inline-flex !bg-transparent">⌘K</span>
         </button>
       </div>
@@ -162,6 +365,7 @@ export function WorkspaceSidebar({
               {workspaceThreads.map((t) => {
                 const active = t.id === activeThreadId && viewMode === "thread";
                 const running = runningByThreadId.get(t.id);
+                const unreadDone = !running && unreadDoneThreadIds?.has(t.id);
                 return (
                   <div
                     key={t.id}
@@ -181,6 +385,9 @@ export function WorkspaceSidebar({
                             title={`${getAgentVisual(running.agent).shortName} is running`}
                           />
                         )}
+                        {unreadDone && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
+                        )}
                         <span
                           className={`min-w-0 flex-1 truncate text-[13.5px] ${
                             active ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
@@ -188,6 +395,9 @@ export function WorkspaceSidebar({
                         >
                           {t.title}
                         </span>
+                        {unreadDone && (
+                          <span className="dot shrink-0 bg-[var(--status-ok)]" title="Finished" />
+                        )}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-subtle)]">
                         {running && (

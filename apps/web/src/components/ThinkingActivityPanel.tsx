@@ -11,7 +11,7 @@ import {
   Wrench
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AgentActivityItem, MascotManifestResponse } from "../types.ts";
+import type { AgentActivityItem } from "../types.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { MascotBtwPopover } from "./MascotBtwPopover.tsx";
 import { MascotSprite } from "./MascotSprite.tsx";
@@ -28,7 +28,6 @@ interface ThinkingActivityPanelProps {
   hasError?: boolean;
   recentlyFinished?: boolean;
   isLastAssistant?: boolean;
-  mascotManifest?: MascotManifestResponse | null;
   onOpenMascotLab?: () => void;
 }
 
@@ -76,7 +75,6 @@ export function ThinkingActivityPanel({
   hasError,
   recentlyFinished,
   isLastAssistant,
-  mascotManifest,
   onOpenMascotLab
 }: ThinkingActivityPanelProps) {
   const [expanded, setExpanded] = useState(streaming);
@@ -200,7 +198,6 @@ export function ThinkingActivityPanel({
           <MascotBtwPopover
             state={mood.state}
             narration={mood.narration}
-            manifest={mascotManifest}
             threadId={threadId}
             workspaceId={workspaceId}
             agent={agent}
@@ -220,7 +217,7 @@ export function ThinkingActivityPanel({
                     : "hover:bg-[var(--bg-hover)]"
                 }`}
               >
-                <MascotSprite state={mood.state} size={26} manifest={mascotManifest} />
+                <MascotSprite state={mood.state} size={26} />
                 <span className="hidden pr-0.5 font-mono text-[10.5px] font-medium text-[var(--accent-fg)] group-hover/mascot:inline sm:inline">
                   /btw
                 </span>

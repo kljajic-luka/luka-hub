@@ -12,6 +12,7 @@ import {
   Layers,
   Minimize2,
   MoreHorizontal,
+  Pencil,
   Play,
   Send
 } from "lucide-react";
@@ -19,7 +20,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   GrokPersonaInfo,
   GrokRequestRecord,
-  MascotManifestResponse,
   RunOutputRecord,
   ThreadMessage
 } from "../types.ts";
@@ -47,8 +47,8 @@ interface MessageListProps {
   worktreePath?: string | null;
   agentName?: string;
   canEdit?: boolean;
-  mascotManifest?: MascotManifestResponse | null;
   onOpenMascotLab?: () => void;
+  onEditResend?: (content: string) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
@@ -88,8 +88,8 @@ interface MessageRowProps {
   copiedPack: boolean;
   compactOpen: boolean;
   capturingKind: "idea" | "adr" | "state" | null;
-  mascotManifest?: MascotManifestResponse | null;
   onOpenMascotLab?: () => void;
+  onEditResend?: (content: string) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
@@ -132,8 +132,8 @@ const MessageRow = memo(function MessageRow({
   copiedPack,
   compactOpen,
   capturingKind,
-  mascotManifest,
   onOpenMascotLab,
+  onEditResend,
   onOpenWorkspaceFile,
   onContinueInterrupted,
   onHandoff,
@@ -174,8 +174,36 @@ const MessageRow = memo(function MessageRow({
   if (isUser) {
     return (
       <div className={`flex justify-end${riseClass}`}>
-        <div className="max-w-[85%] rounded-[20px] rounded-br-md bg-[var(--user-bubble)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--text-primary)] sm:max-w-[75%]">
-          <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+        <div className="group relative max-w-[85%] sm:max-w-[75%]">
+          <div className="rounded-[20px] rounded-br-md bg-[var(--user-bubble)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--text-primary)]">
+            <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+          </div>
+          <div className="reveal-on-hover absolute -bottom-3.5 right-2 z-10 inline-flex items-center gap-0.5 rounded-full bg-[var(--bg-elevated)] p-0.5 shadow-[var(--shadow-soft)] hairline">
+            <button
+              type="button"
+              onClick={() => void onCopyText(msg.id, msg.content)}
+              aria-label={isCopied ? "Copied" : "Copy message"}
+              title={isCopied ? "Copied" : "Copy"}
+              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-2"
+            >
+              {isCopied ? (
+                <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {onEditResend && (
+              <button
+                type="button"
+                onClick={() => onEditResend(msg.content)}
+                aria-label="Edit and resend"
+                title="Edit and resend"
+                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-2"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -278,7 +306,6 @@ const MessageRow = memo(function MessageRow({
           hasError={Boolean(meta.error)}
           recentlyFinished={recentlyFinished}
           isLastAssistant={isLastAssistant}
-          mascotManifest={mascotManifest}
           onOpenMascotLab={onOpenMascotLab}
         />
       )}
@@ -597,8 +624,8 @@ export function MessageList({
   worktreePath,
   agentName,
   canEdit,
-  mascotManifest,
   onOpenMascotLab,
+  onEditResend,
   onOpenWorkspaceFile,
   onContinueInterrupted,
   onHandoff,
@@ -655,7 +682,7 @@ export function MessageList({
     const ok = await copyToClipboard(text);
     if (ok) {
       setCopiedId(id);
-      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1600);
+      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
     }
   }, []);
 
@@ -696,7 +723,6 @@ export function MessageList({
           <MascotSprite
             state={emptyBoop ? "celebrating" : "idle"}
             size={52}
-            manifest={mascotManifest}
           />
         </button>
         <h2 className="text-[22px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] sm:text-[26px]">
@@ -752,8 +778,8 @@ export function MessageList({
             copiedPack={copiedId === `pack-${msg.id}`}
             compactOpen={Boolean(expandedCompacts[msg.id])}
             capturingKind={capturingState?.messageId === msg.id ? capturingState.kind : null}
-            mascotManifest={mascotManifest}
             onOpenMascotLab={onOpenMascotLab}
+            onEditResend={onEditResend}
             onOpenWorkspaceFile={onOpenWorkspaceFile}
             onContinueInterrupted={onContinueInterrupted}
             onHandoff={onHandoff}

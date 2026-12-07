@@ -146,7 +146,6 @@ export interface AppServerDeps {
   workspaceRepos?: string[];
   contextMaxChars?: number;
   webDistDir?: string;
-  webPublicDir?: string;
   getRemoteAddress?: (c: Context) => string | undefined;
   runs?: RunManager;
   /** SSE keep-alive interval for long silent agent turns (ms). */
@@ -179,39 +178,6 @@ const MIME_TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".gif": "image/gif",
   ".ico": "image/x-icon"
-};
-
-const MASCOT_STATES = [
-  "idle",
-  "thinking",
-  "typing",
-  "terminal",
-  "searching",
-  "waiting",
-  "celebrating",
-  "dizzy"
-] as const;
-
-type MascotState = (typeof MASCOT_STATES)[number];
-
-const DEFAULT_MASCOT_MANIFEST = {
-  version: 1,
-  name: "Obsidian Soot-Sprite",
-  frameWidth: 64,
-  frameHeight: 64,
-  frames: 6,
-  fps: 8,
-  pixelated: true,
-  states: {
-    idle: { label: "Idle", fps: 6, frames: 6 },
-    thinking: { label: "Thinking", fps: 8, frames: 6 },
-    typing: { label: "Editing", fps: 12, frames: 6 },
-    terminal: { label: "Terminal / Build", fps: 10, frames: 6 },
-    searching: { label: "Searching", fps: 8, frames: 6 },
-    waiting: { label: "Waiting", fps: 6, frames: 6 },
-    celebrating: { label: "Celebrating", fps: 12, frames: 6 },
-    dizzy: { label: "Hit a Snag", fps: 8, frames: 6 }
-  }
 };
 
 /** A `/btw` model question is dropped after this long. */
@@ -3387,96 +3353,6 @@ export function createAppServer(deps: AppServerDeps) {
         }))
       },
       tools
-    });
-  });
-
-  const mascotSearchDirs = [
-    deps.webPublicDir
-      ? path.join(path.resolve(deps.webPublicDir), "mascot")
-      : deps.webDistDir
-        ? path.resolve(deps.webDistDir, "..", "public", "mascot")
-        : path.resolve(process.cwd(), "apps/web/public/mascot"),
-    ...(deps.webDistDir ? [path.join(path.resolve(deps.webDistDir), "mascot")] : [])
-  ];
-
-  async function findMascotAsset(filename: string): Promise<{ filePath: string; mtimeMs: number } | null> {
-    if (!/^[a-z0-9_-]+\.(png|webp|gif|svg|json)$/i.test(filename)) return null;
-    for (const dir of mascotSearchDirs) {
-      const candidate = path.resolve(dir, filename);
-      if (!candidate.startsWith(path.resolve(dir) + path.sep)) continue;
-      try {
-        const stat = await fs.stat(candidate);
-        if (stat.isFile()) return { filePath: candidate, mtimeMs: stat.mtimeMs };
-      } catch {
-        // Check next directory
-      }
-    }
-    return null;
-  }
-
-  app.get("/api/mascot/manifest", async (c) => {
-    let manifest: Record<string, unknown> = DEFAULT_MASCOT_MANIFEST;
-    const manifestHit = await findMascotAsset("manifest.json");
-    if (manifestHit) {
-      try {
-        const raw = await fs.readFile(manifestHit.filePath, "utf8");
-        const parsed = JSON.parse(raw) as unknown;
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          manifest = {
-            ...DEFAULT_MASCOT_MANIFEST,
-            ...(parsed as Record<string, unknown>),
-            states: {
-              ...DEFAULT_MASCOT_MANIFEST.states,
-              ...(((parsed as Record<string, unknown>).states as Record<string, unknown>) ?? {})
-            }
-          };
-        }
-      } catch {
-        // Keep built-in default manifest if JSON is malformed
-      }
-    }
-
-    const states: Record<MascotState, { custom: boolean; url: string; mtimeMs: number | null }> = {
-      idle: { custom: false, url: "/mascot/idle.png", mtimeMs: null },
-      thinking: { custom: false, url: "/mascot/thinking.png", mtimeMs: null },
-      typing: { custom: false, url: "/mascot/typing.png", mtimeMs: null },
-      terminal: { custom: false, url: "/mascot/terminal.png", mtimeMs: null },
-      searching: { custom: false, url: "/mascot/searching.png", mtimeMs: null },
-      waiting: { custom: false, url: "/mascot/waiting.png", mtimeMs: null },
-      celebrating: { custom: false, url: "/mascot/celebrating.png", mtimeMs: null },
-      dizzy: { custom: false, url: "/mascot/dizzy.png", mtimeMs: null }
-    };
-
-    for (const state of MASCOT_STATES) {
-      const hit = await findMascotAsset(`${state}.png`);
-      if (hit) {
-        states[state] = {
-          custom: true,
-          url: `/mascot/${state}.png?v=${Math.round(hit.mtimeMs)}`,
-          mtimeMs: hit.mtimeMs
-        };
-      }
-    }
-
-    return c.json({ manifest, states });
-  });
-
-  app.get("/mascot/:filename", async (c) => {
-    const filename = c.req.param("filename");
-    const hit = await findMascotAsset(filename);
-    if (!hit) {
-      return c.json({ error: "Mascot asset not found" }, 404);
-    }
-    const ext = path.extname(hit.filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || "application/octet-stream";
-    const bytes = await fs.readFile(hit.filePath);
-    return new Response(new Uint8Array(bytes), {
-      status: 200,
-      headers: {
-        "content-type": contentType,
-        "content-length": String(bytes.length),
-        "cache-control": "no-cache"
-      }
     });
   });
 

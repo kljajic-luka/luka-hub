@@ -1,7 +1,7 @@
 # 0016. Pixel buddy: layered rig, TS canvas renderer, Rive-ready
 
 - Date: 2026-12-06
-- Status: Accepted
+- Status: Accepted (amended by [ADR 0018](0018-living-buddy-narrator-and-run-feedback.md): PNG strip tier removed; pixel rig and SVG fallback remain)
 - Deciders: Luka, Claude Code (spike, build, verification)
 - Amends: ADR 0010 (mascot renderer tiers)
 

@@ -264,7 +264,7 @@ export function CommandPalette({
         id: "mascot-lab",
         group: "Preferences",
         label: "Open Mascot Lab",
-        hint: "Sprites & prompts",
+        hint: "Pixel rig & motion",
         icon: FlaskConical,
         run: () => {
           closeAndReset();

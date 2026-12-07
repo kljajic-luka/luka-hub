@@ -19,7 +19,6 @@ import type {
   GrokPersonaInfo,
   GrokRequestRecord,
   LessonRecord,
-  MascotManifestResponse,
   PersonalToolsSnapshot,
   ReviewItemRecord,
   ReviewItemStatus,
@@ -1037,8 +1036,4 @@ export async function askBtw(req: BtwRequest, signal?: AbortSignal): Promise<Btw
 export async function fetchActiveRuns(): Promise<RunSnapshot[]> {
   const data = await apiJson<{ runs?: RunSnapshot[] }>("/api/runs/active");
   return data.runs ?? [];
-}
-
-export async function fetchMascotManifest(): Promise<MascotManifestResponse> {
-  return apiJson<MascotManifestResponse>("/api/mascot/manifest");
 }

@@ -655,37 +655,6 @@ export type MascotState =
   | "celebrating"
   | "dizzy";
 
-export interface MascotStateSpec {
-  label: string;
-  fps?: number;
-  frames?: number;
-  frameWidth?: number;
-  frameHeight?: number;
-  pixelated?: boolean;
-}
-
-export interface MascotManifest {
-  version: number;
-  name: string;
-  frameWidth: number;
-  frameHeight: number;
-  frames: number;
-  fps: number;
-  pixelated: boolean;
-  states: Record<MascotState, MascotStateSpec>;
-}
-
-export interface MascotStateAsset {
-  custom: boolean;
-  url: string;
-  mtimeMs: number | null;
-}
-
-export interface MascotManifestResponse {
-  manifest: MascotManifest;
-  states: Record<MascotState, MascotStateAsset>;
-}
-
 export type BtwPreset = "doing" | "stuck" | "summary";
 export type BtwVerdict = "active" | "slow" | "idle" | "error";
 export type BtwStepKind = "command" | "read" | "edit" | "search" | "web" | "plan" | "agent" | "other";

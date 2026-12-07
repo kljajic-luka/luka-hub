@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-06T22:41:00.000Z
+Updated: 2026-12-07T11:30:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -58,7 +58,7 @@ Updated: 2026-12-06T22:41:00.000Z
 - Restarted the hub on `http://127.0.0.1:3001` with the new build (the capacity strip shows on live data)
 - **Multi-account Google switcher brainstorm (ADR 0013):** Luka overrode the single-account rule: up to three Google AI Pro accounts, one hub folder each (agy keeps its login per home folder, checked), one-click suggested switches, try-resume-else-handoff, all three usage readings side by side, Add account button, paid key overflow removed. `AGENTS.md` Rule 4, README, ADR 0003 and ADR 0012 updated to match
 - **Obsidian Soot-Sprite Mascot Companion, `/btw` Side-Channel, & Tactile Feedback (`docs/adr/0010-mascot-companion-btw-and-feedback.md`):**
-  - Added procedural obsidian soot-sprite (`MascotSprite`) across all 8 states (`idle`, `thinking`, `typing`, `terminal`, `searching`, `waiting`, `celebrating`, `dizzy`) with live PNG sprite-sheet drop-in support (`apps/web/public/mascot/manifest.json`, `GET /api/mascot/manifest`, `GET /mascot/:filename`)
+  - Added procedural obsidian soot-sprite (`MascotSprite`) across all 8 states (`idle`, `thinking`, `typing`, `terminal`, `searching`, `waiting`, `celebrating`, `dizzy`) with live PNG sprite-sheet drop-in support (superseded by ADR 0018: manifest routes, PNG drop-in, and `docs/mascot-prompts.md` removed)
   - Added warm plain-English live narration (`deriveMascotMood`) + perched `/btw` trigger on `ThinkingActivityPanel` and empty thread view (`MessageList`)
   - Added non-interrupting `POST /api/btw` + `MascotBtwPopover` with 3 zero-quota instant chips (`"What's it doing?"`, `"Is it stuck?"`, `"Summarize so far"`) and fast read-only side-channel model check-ins (`haiku`/`low`, no `conversationId` or DB message mutation)
   - Added `RoamingMascotDock` (`GET /api/runs/active` polling), synthesized Web Audio lo-fi sounds + `navigator.vibrate` haptics (`feedback.ts`, header & `⌘K` mute toggle), `MascotLabModal` (`⌘K` / `?lab=mascot` with local drag-and-drop PNG strip tester), and `docs/mascot-prompts.md`
@@ -95,6 +95,7 @@ Updated: 2026-12-06T22:41:00.000Z
   - Server: added per-agent `agent_context_usage_json` + DB sanitization, `RunManager.tryReserveThread` (`409` on same-thread overlap while running different threads concurrently), per-repo `withRepoGitLock` for parallel Edit worktrees, `buildPriorThreadContext` continuation after aborted Turn 1 or composer agent switches, explicit SSE `end` on finished replays, and `contextBudget.injected` / `rootHasAgentsMd` telemetry
   - Web: replaced global single-stream refs in `App.tsx` with per-thread `messagesByThread`/`runsByThread`/`draftsByThread`/`errorsByThread` maps (`threadSessions.ts`), persistent background SSE streams + clean EOF handling (`api.ts`), thread-pinned question cards (`MessageList.tsx`), sidebar running indicators, in-column `RoamingMascotDock` placement, boot hydration gate, and clamped per-agent `ContextRing` (`AGENTS.md` shows `0 hub prefix injected`)
   - Checked: `npm run typecheck`, `npm run lint`, `npm test` (26 files, 241/241 tests), `npm run build`, and headless browser verification on `127.0.0.1:3011` all green
+- **Living buddy & run feedback brainstorm (ADR 0018, Claude Code, 2026-12-07):** 16 answers recorded in [docs/adr/0018-living-buddy-narrator-and-run-feedback.md](docs/adr/0018-living-buddy-narrator-and-run-feedback.md); build prompt in [docs/ideas/2026-12-07-living-buddy-feedback-ux-execution-prompt.md](docs/ideas/2026-12-07-living-buddy-feedback-ux-execution-prompt.md). One floating 72 px buddy in the chat column (naps at 44 px), hybrid first-person narration (free rules + agent sentences, Gemini Flash rewrite every ~25 s), What's happening card with `/btw` inside, idle life + mood moments, phase track, file chips, plan checklist, slim sidebar rail (⌘B), live sidebar rows, Distill moved into the buddy's wrap-up, prompt pack and PNG drop-in removed, Copy + Edit & resend on your messages, sound only on done/error/needs-you, end-of-run summary, plain-word error cards, live tab title and favicon. Three stacked PRs in one session. Nothing built yet
 
 ## In flight
 - hub `fix/btw-side-questions`: `/btw` rework committed locally, waiting for Luka to push and open a PR; the live hub on 3001 needs `npm run build` and a restart to pick it up
@@ -115,7 +116,8 @@ Updated: 2026-12-06T22:41:00.000Z
 4. Once Tailscale is up: confirm `tailscale serve` passes the `*.ts.net` Host and appends the client IP to `X-Forwarded-For`; set `HUB_TOKEN` (needed for the Mac's own browser once `TAILSCALE_ALLOWED_USER` is set)
 5. Sign in A1, A2, A3 with **Add Google account**, then try a real account switch mid-conversation
 - Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move; triage the Dependabot majors
-- Pixel buddy: rebuild and restart the live hub to pick up `11332cc`, then watch the 26/28 px placements (activity panel, roaming dock) during a real run
+- **ADR 0018 build:** start a new session with the prompt in `docs/ideas/2026-12-07-living-buddy-feedback-ux-execution-prompt.md` (three stacked PRs: quick wins, living buddy + narrator, run feedback + extras)
+- Pixel buddy: rebuild and restart the live hub to pick up `11332cc` (the 26/28 px placements are replaced by the floating buddy in ADR 0018)
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
 ## Open questions
