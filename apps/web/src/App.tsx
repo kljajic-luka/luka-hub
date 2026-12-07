@@ -142,7 +142,7 @@ import {
 } from "./utils/notifications.ts";
 import { type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
-import { haptic } from "./utils/haptics.ts";
+import { haptic, hasNativeApp } from "./utils/haptics.ts";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
@@ -150,6 +150,7 @@ import {
   mergeFetchedMessagesWithLive,
   type ActiveThreadRun
 } from "./utils/threadSessions.ts";
+import { SheetGrabber } from "./components/SheetGrabber.tsx";
 
 const LAST_THREAD_KEY = "luka_last_thread_id";
 /** Voice notes this long get a Tidy-up offer (ADR 0021). */
@@ -314,6 +315,17 @@ export function App() {
   const [alwaysEdit, setAlwaysEdit] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  // iPhone app: a selection tick when a menu item or option is picked (ADR 0023).
+  useEffect(() => {
+    if (!hasNativeApp()) return;
+    const onClick = (e: MouseEvent) => {
+      const el = e.target instanceof Element ? e.target.closest('[role^="menuitem"], [role="option"], [role="tab"]') : null;
+      if (el && el.getAttribute("aria-disabled") !== "true") haptic("selection");
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
+
   // The composer buddy holds still while Luka types (ADR 0023).
   const [composerTyping, setComposerTyping] = useState(false);
   const composerTypingTimerRef = useRef<number | null>(null);
@@ -2730,6 +2742,7 @@ export function App() {
         setMobileNavOpen(false);
         setCommandOpen(true);
       }}
+      onRefresh={() => refreshAll()}
     />
   );
 
@@ -3263,7 +3276,7 @@ export function App() {
                           type="submit"
                           aria-label="Queue follow-up message"
                           title="Queue follow-up"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-fg)] transition-opacity hover:opacity-85"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-fg)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -3274,7 +3287,7 @@ export function App() {
                           onClick={() => stopGeneration(activeThreadId, false)}
                           aria-label="Stop generation"
                           title="Stop"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-85"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95"
                         >
                           <Square className="h-3 w-3 fill-current" />
                         </button>
@@ -3283,7 +3296,7 @@ export function App() {
                           type="submit"
                           disabled={!prompt.trim()}
                           aria-label="Send message"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-subtle)] disabled:opacity-100"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-subtle)] disabled:opacity-100"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -3326,7 +3339,7 @@ export function App() {
             aria-describedby={undefined}
             className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[86dvh] flex-col overflow-hidden rounded-t-[20px] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[380px] md:rounded-none md:border-l md:border-[var(--border-hairline)] md:pt-[env(safe-area-inset-top)] lg:hidden"
           >
-            <div className="sheet-grabber shrink-0 md:hidden" />
+            <SheetGrabber className="shrink-0 md:hidden" />
             <Dialog.Title className="sr-only">Inspector</Dialog.Title>
             <div className="min-h-0 flex-1">{renderInspector(() => setMobileInspectorOpen(false))}</div>
           </Dialog.Content>

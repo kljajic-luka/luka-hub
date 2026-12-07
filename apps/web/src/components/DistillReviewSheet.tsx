@@ -3,6 +3,7 @@ import { Check, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { approveReviewItem, distillThread, dropReviewItem } from "../api.ts";
 import type { ReviewItemRecord } from "../types.ts";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DistillReviewSheetProps {
   open: boolean;
@@ -157,7 +158,7 @@ export function DistillReviewSheet({
           aria-describedby={undefined}
           className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-20rem)] sm:top-[8vh] sm:w-[40rem] sm:rounded-2xl sm:pt-5"
         >
-          <div className="sheet-grabber sm:hidden" />
+          <SheetGrabber className="sm:hidden" />
           <div className="flex items-center justify-between gap-2 pb-2 pt-2 sm:pt-0">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-[var(--accent)]" />

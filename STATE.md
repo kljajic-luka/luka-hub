@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-07T20:40:00.000Z
+Updated: 2026-12-07T22:00:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -107,9 +107,16 @@ Updated: 2026-12-07T20:40:00.000Z
 - **Walking voice notes + phone composer (ADR 0021, Claude Code, `feat/native-mac-app`, uncommitted):** phone composer shows one "model · thinking" chip, pickers moved into the agent sheet (desktop unchanged); voice up to 30 min, split at quiet points into ≤4 min pieces with n/total progress; every chunk saved to IndexedDB until its text is in the composer, saved recordings badge on the mic with Transcribe/Delete; Pocket mode (wake lock, black screen, hold ring 1.5 s); lock detection toast; Tidy-up bar + `POST /api/voice/tidy` (btw fast model, side question). typecheck, lint, 289/289 tests, build green. Browser-checked on a 375 px viewport: chip, sheet, nested model menu, saved-recording badge/menu and failed-retry keeps the recording. Not checked: real mic recording, Pocket mode on an iPhone, Tidy-up live (server needs a restart)
 
 - **iPhone app (ADR 0022, Claude Code, `feat/iphone-app`, local commits, not pushed):** 4 answers (base commit with the ADR 0020/0021 work, Live Activity now, start/stop chime, Settings screen + Info.plist default). `apps/ios` (XcodeGen): WKWebView on the Tailscale hub, native `AVAudioRecorder` (AirPods HFP, 16 kHz AAC, background audio, 30 min, pauses for calls), `lukaVoice` bridge with Promise replies and 1 MB base64 reads, Live Activity with timer + Stop (App Intent), chime + haptic, Settings (two-finger long press). Web: `VoiceButton` uses the native recorder when the bridge exists (IndexedDB → pieces → `/api/transcribe` → composer), Pocket mode hidden in the app, web fallback unchanged; IndexedDB reopens after a dropped connection. Simulator-checked (iPhone 17): recording keeps growing while locked, Live Activity Stop, auto-import after unlock, app copy deleted. typecheck, lint, 298/298 tests, build, `xcodebuild -sdk iphonesimulator` green. Not checked: a real iPhone, AirPods, a real transcript after a long walk
+- **Composer-edge buddy, premium feel, and native shell polish (ADR 0023, Claude Code + Antigravity, `feat/composer-buddy`):**
+  - Pre-premium backup secured at `~/luka-hub-backups/2026-12-07-pre-premium/` (`Luka Hub.app`, `apps`, `packages`).
+  - Web: composer-edge `LivingBuddy` + `buddyVerbs.ts` (39 tests), `haptics.ts` (`lukaApp` bridge), `SheetGrabber` (`shrink-0`, 34 px touch zone, `finishDrag` for `onPointerUp`/`onLostPointerCapture`), `usePullToRefresh` (jump-free wrapper in `WorkspaceSidebar`), single-line desktop `WhatsHappeningCard` popover header, and Inspector tab counts on one line.
+  - Mac (`apps/mac/Sources/main.swift`): transparent title bar without separator, window/title bar/splash/error page follow saved `hubTheme`, frame autosave, `Cmd+R`/`Shift+Cmd+R` reload. Verified with screenshots across dark and light, light splash relaunch, frame persistence, reload shortcuts, and title-bar dragging; live in `/Applications/Luka Hub.app` and `apps/web/dist` (`index-BYI03UuW.js`, HTTP 200 on `127.0.0.1:3001` and Tailscale Serve).
+  - iPhone (`apps/ios`): `AppBridge.swift` (`lukaApp` haptics + theme), Haptics toggle in Settings, `HubBackground` launch colour, status bar follows theme, keyboard-aware web view. Simulator-verified all 8 phone sheets' grabbers, pull-to-refresh (at top and disabled while scrolled), keyboard resize, iOS Reduce Motion, and `hapticsEnabled` persistence. Installed and launched on Luka's physical iPhone (`luka`, `com.kljajicluka.lukahub`, team `T6C984AD64`). Not verified by agent: physical device tactile haptics feel and two-finger long press inside DeviceHub.
+  - All `premium-ui` rubric scores >= 4/5 across all 7 surfaces (8 dimensions). `npm run typecheck`, `npm run lint`, `npm test` (42 files, 343/343), `npm run build`, and `xcodebuild -sdk iphonesimulator` all pass.
 
 ## In flight
-- hub `feat/iphone-app`: ADR 0020/0021 base commit + iPhone app commits, waiting for Luka to install on the iPhone, then push and open a PR
+- hub `feat/composer-buddy` / stacked PRs (#21, #22, #23 on top of pushed `feat/iphone-app`): ADR 0023 amended and verified live on Mac and iPhone. Backup of the previous live build is at `~/luka-hub-backups/2026-12-07-pre-premium/`. Until `feat/composer-buddy` / PR #23 merges, running `npm run build:mac` from the main checkout would overwrite `/Applications/Luka Hub.app` with the older `apps/mac/Sources/main.swift` and drop the Mac theme/title-bar work.
+- hub `feat/iphone-app`: pushed to `origin` as the base for PR #21 (still needs a PR against `main` when Luka is ready).
 - Local branch `feat/native-mac-app`: ADR 0019 native Mac app (`apps/mac/Sources/main.swift`, `ops/build-mac-app.mjs`, `npm run build:mac`, `README.md`), ready to commit/PR when Luka asks; `/Applications/Luka Hub.app` installed and running on `127.0.0.1:3001`.
 - hub `fix/btw-side-questions`: `/btw` rework committed locally, waiting for Luka to push and open a PR; the live hub on 3001 needs `npm run build` and a restart to pick it up
 - Local commits waiting for Luka to push and open PRs (hub `main` is PR-only):
@@ -123,7 +130,7 @@ Updated: 2026-12-07T20:40:00.000Z
 - Dependabot PRs #2-#8 open (major bumps: TypeScript 7, Vite 8, Vitest 5, ESLint 10, `@types/node` 26)
 
 ## Next
-0. Luka: install the iPhone app from Xcode (`docs/iphone-app.md`: Developer Mode, personal team, Trust), then a 5+ min locked walk with AirPods: Stop on the lock screen, unlock, check the transcript, Tidy up, send. Restart the hub with this branch's build first (`/api/voice/tidy` and the native-recorder page code). Reinstall every 7 days
+0. Luka: review and squash-merge PR #21 (`feat/composer-buddy-core` -> `feat/iphone-app`), PR #22 (`feat/premium-web` -> `feat/composer-buddy-core`), and PR #23 (`feat/native-shells` -> `feat/premium-web`), and test haptics feel, two-finger long press Settings, and a 5+ min locked walk with AirPods on the physical iPhone (reinstall every 7 days).
 1. Luka: push the four branches, open PRs, create and push `luka-brain`
 2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
 3. **Check on 2026-12-20** (ADR 0014 step 6): lessons added, proposals approved, repeated mistakes in the friction log; improve what got used; decide on the state/handoff view

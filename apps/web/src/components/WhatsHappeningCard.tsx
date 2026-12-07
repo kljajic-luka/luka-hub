@@ -52,6 +52,7 @@ import { Markdown } from "./Markdown.tsx";
 import { MascotSprite } from "./MascotSprite.tsx";
 import { PhaseTrack } from "./PhaseTrack.tsx";
 import { PlanChecklist } from "./PlanChecklist.tsx";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 export interface SoFarLine {
   status: "done" | "now" | "next";
@@ -687,17 +688,17 @@ function WhatsHappeningBody({
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+              <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-[var(--text-primary)]">
                 What&apos;s happening
               </span>
               {runAgent && (
-                <span className="flex min-w-0 items-center gap-1 text-[11.5px] font-medium text-[var(--text-muted)]">
+                <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-[var(--text-muted)]">
                   <AgentIcon agentId={runAgent} size={13} />
-                  <span className="truncate">{agentName(runAgent)}</span>
+                  <span>{agentName(runAgent)}</span>
                 </span>
               )}
               {modelBadge && (
-                <span className="hidden rounded-full bg-[var(--bg-card)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] sm:inline">
+                <span className="hidden min-w-0 truncate whitespace-nowrap rounded-full bg-[var(--bg-card)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] sm:inline-block">
                   {modelBadge}
                 </span>
               )}
@@ -912,7 +913,7 @@ export function WhatsHappeningCard(props: WhatsHappeningCardProps) {
               }}
               className="anim-sheet safe-pb fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-4 pb-4 pt-1 shadow-[var(--shadow-elevated)] outline-none"
             >
-              <div className="sheet-grabber mb-2 shrink-0" />
+              <SheetGrabber className="mb-1 shrink-0" />
               <Dialog.Title className="sr-only">What&apos;s happening</Dialog.Title>
               <WhatsHappeningBody {...props} onClose={() => onOpenChange(false)} />
             </Dialog.Content>
