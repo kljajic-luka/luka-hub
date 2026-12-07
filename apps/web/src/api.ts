@@ -965,6 +965,16 @@ export async function warmVoice(): Promise<void> {
   }
 }
 
+/** ADR 0021: a fast model rewrites a long voice transcript into a clean prompt. */
+export async function tidyVoiceTranscript(req: {
+  text: string;
+  agent?: string;
+  workspaceId?: string;
+  threadId?: string;
+}): Promise<{ text: string; agent: string; modelLabel?: string; durationMs: number }> {
+  return apiJson("/api/voice/tidy", { method: "POST", body: JSON.stringify(req) });
+}
+
 export async function transcribeAudio(wav: Blob): Promise<{ text: string; ms: number }> {
   return apiJson<{ text: string; ms: number }>("/api/transcribe", {
     method: "POST",

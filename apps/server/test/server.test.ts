@@ -214,9 +214,15 @@ describe("HTTP/SSE Hono server", () => {
     const health = await fetch(`${baseUrl}/api/health`);
     expect(health.status).toBe(200);
 
-    // Missing header -> 401
-    const missing = await fetch(`${baseUrl}/api/me`);
-    expect(missing.status).toBe(401);
+    // Direct local client (the Mac app) with no HUB_TOKEN -> open
+    const local = await fetch(`${baseUrl}/api/me`);
+    expect(local.status).toBe(200);
+    expect(((await local.json()) as { identity: { authMethod: string } }).identity.authMethod).toBe("open");
+
+    // Through tailscale serve but no identity header -> 401
+    const { "tailscale-user-login": _omit, ...serveNoUser } = serve;
+    void _omit;
+    expect((await get(port, serveNoUser)).status).toBe(401);
 
     // Wrong user -> 401
     expect((await get(port, { ...serve, "tailscale-user-login": "work-user@company" })).status).toBe(401);

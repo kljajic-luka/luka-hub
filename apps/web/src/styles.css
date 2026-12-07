@@ -37,10 +37,20 @@
   --shadow-soft: 0 10px 30px -12px rgba(0, 0, 0, 0.7);
   --shadow-elevated: 0 24px 64px -16px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --scrim: rgba(0, 0, 0, 0.55);
+  /*
+   * Motion tokens (ADR 0023, adapted from MaliRitam ADR-025): no bouncy defaults.
+   * press 80 ms scale 0.97; select 220 ms zero bounce; appear 350 ms light spring
+   * (bounce ~0.16); exit 180 ms ease-out; Reduce Motion: 160 ms cross-fades.
+   */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --spring-soft: cubic-bezier(0.22, 1.15, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --spring-soft: cubic-bezier(0.34, 1.18, 0.64, 1);
   --dur-press: 80ms;
-  --dur-select: 200ms;
+  --dur-select: 220ms;
+  --dur-appear: 350ms;
+  --dur-exit: 180ms;
+  --dur-fade-rm: 160ms;
   --dur-bubble: 170ms;
   --dur-rail: 220ms;
   --dur-buddy-size: 280ms;
@@ -115,6 +125,17 @@
   button {
     cursor: pointer;
   }
+  /* No double-tap zoom delay on touch controls. */
+  button,
+  a,
+  [role="button"],
+  [role="menuitem"],
+  [role="option"],
+  input,
+  textarea,
+  select {
+    touch-action: manipulation;
+  }
   button:disabled {
     cursor: default;
   }
@@ -178,6 +199,7 @@
 }
 
 .thin-scroll {
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
@@ -226,7 +248,8 @@
     background: var(--bg-hover);
   }
   .btn:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.97);
+    transition-duration: var(--dur-press);
   }
   .btn:disabled {
     opacity: 0.4;
@@ -265,6 +288,7 @@
     color: #fff;
   }
   .btn-icon {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -276,11 +300,15 @@
     background: transparent;
     transition:
       background-color 150ms ease,
-      color 150ms ease;
+      color 150ms ease,
+      scale var(--dur-press) ease-out;
   }
   .btn-icon:hover:not(:disabled) {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+  .btn-icon:active:not(:disabled) {
+    scale: 0.94;
   }
   .btn-icon:disabled {
     opacity: 0.35;
@@ -386,8 +414,12 @@
     transition: background-color 120ms ease;
   }
   .menu-item:hover:not(:disabled),
-  .menu-item[data-active="true"] {
+  .menu-item[data-active="true"],
+  .menu-item[data-highlighted] {
     background: var(--bg-hover);
+  }
+  .menu-item:active:not(:disabled) {
+    background: var(--bg-active);
   }
   /* Keyboard-driven lists (command palette): only the roving item highlights. */
   .menu-item-roving:hover:not([data-active="true"]) {
@@ -437,6 +469,32 @@
     background: var(--bg-card);
     font-size: 11px;
     color: var(--text-muted);
+  }
+}
+
+/* Touch: every icon control gets at least a 44 pt hit area without changing its look. */
+@media (pointer: coarse) {
+  .btn-icon::after,
+  .hit-44::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+  }
+  .btn-icon-sm::after {
+    inset: -7px;
+  }
+  .hit-44 {
+    position: relative;
+  }
+  .hit-44.h-8::after,
+  .hit-44.\!h-8::after {
+    inset: -6px;
+  }
+  .menu-item {
+    min-height: 44px;
+  }
+  .segmented > button {
+    height: 34px;
   }
 }
 
@@ -712,7 +770,7 @@
   animation: fade-out 180ms ease-in;
 }
 .anim-pop[data-state="open"] {
-  animation: pop-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: pop-in 180ms var(--ease-out);
 }
 .anim-pop[data-state="closed"] {
   animation: pop-out 120ms ease-in;
@@ -775,9 +833,33 @@
 .sheet-grabber {
   width: 36px;
   height: 5px;
-  margin: 8px auto 2px;
+  margin: 0 auto;
   border-radius: 9999px;
   background: var(--border-strong);
+}
+/* The whole strip above a sheet's content drags it (swipe down to close). */
+/* Pull to refresh at the top of the thread list (phone). */
+.pull-indicator {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  margin-block-end: 0 !important;
+  padding-bottom: 6px;
+  color: var(--text-muted);
+  transition: height var(--dur-select) var(--ease-sheet);
+}
+
+.sheet-grab-zone {
+  display: flex;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+}
+.sheet-grab-zone:active {
+  cursor: grabbing;
 }
 
 .typing-dots span {
@@ -804,6 +886,23 @@
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
+  }
+  /* Sheets, drawers, dialogs and menus cross-fade instead of sliding (160 ms). */
+  .anim-sheet[data-state="open"],
+  .anim-dialog[data-state="open"],
+  .anim-drawer-left[data-state="open"],
+  .anim-pop[data-state="open"],
+  .anim-overlay[data-state="open"] {
+    animation-name: fade-in !important;
+    animation-duration: var(--dur-fade-rm) !important;
+  }
+  .anim-sheet[data-state="closed"],
+  .anim-dialog[data-state="closed"],
+  .anim-drawer-left[data-state="closed"],
+  .anim-pop[data-state="closed"],
+  .anim-overlay[data-state="closed"] {
+    animation-name: fade-out !important;
+    animation-duration: var(--dur-fade-rm) !important;
   }
 }
 
@@ -981,4 +1080,182 @@
 }
 .mascot-steam {
   animation: mascot-steam 1.8s ease-out infinite;
+}
+
+/* ---------- Composer-edge buddy (ADR 0023) ---------- */
+
+/* The lane sits on the composer card's top edge; the buddy's feet overlap the edge by 3 px. */
+.buddy-lane {
+  position: relative;
+  z-index: 5;
+  height: 30px;
+  margin-bottom: -3px;
+}
+
+.buddy-walker {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  transition-property: transform;
+  transition-timing-function: var(--ease-in-out);
+  will-change: transform;
+}
+
+.buddy-button {
+  position: relative;
+  display: flex;
+  height: 40px;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 12px;
+  background: transparent;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: scale var(--dur-press) ease-out;
+}
+.buddy-button:active {
+  scale: 0.94;
+}
+.buddy-button:focus-visible {
+  outline-offset: 0;
+}
+
+.buddy-facing,
+.buddy-body {
+  display: block;
+  line-height: 0;
+}
+.buddy-facing {
+  transition: transform var(--dur-fade-rm) var(--ease-out);
+}
+.buddy-body {
+  transform-origin: 50% 100%;
+}
+/* Walking: a gentle two-beat step bob, the only loop while moving. */
+.buddy-body.is-walking {
+  animation: buddy-step 340ms var(--ease-in-out) infinite alternate;
+}
+
+@keyframes buddy-step {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-1.5px);
+  }
+}
+
+/* Timer + verb pill beside the buddy; flips to the roomier side. */
+.buddy-side {
+  position: absolute;
+  bottom: 9px;
+  left: calc(100% - 4px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.pill-left .buddy-side {
+  right: calc(100% - 4px);
+  left: auto;
+  flex-direction: row-reverse;
+}
+
+.buddy-timer {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-subtle);
+}
+
+.buddy-pill {
+  display: inline-flex;
+  height: 22px;
+  max-width: min(280px, 58vw);
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: 9999px;
+  background: var(--bg-elevated);
+  box-shadow:
+    0 0 0 1px var(--border-hairline),
+    0 4px 12px -6px rgba(0, 0, 0, 0.28);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-secondary);
+  transform-origin: 0% 100%;
+  animation: buddy-pill-in var(--dur-appear) var(--spring-soft) both;
+}
+.pill-left .buddy-pill {
+  transform-origin: 100% 100%;
+}
+/* Status colour on a dot only (Quiet Studio). */
+.buddy-pill[data-tone="ok"]::before,
+.buddy-pill[data-tone="warn"]::before,
+.buddy-pill[data-tone="err"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+}
+.buddy-pill[data-tone="ok"]::before {
+  background: var(--status-ok);
+}
+.buddy-pill[data-tone="warn"]::before {
+  background: var(--status-warn);
+}
+.buddy-pill[data-tone="err"]::before {
+  background: var(--status-err);
+}
+.buddy-pill.is-action {
+  color: var(--text-primary);
+  transition:
+    background-color 150ms ease,
+    scale var(--dur-press) ease-out;
+}
+.buddy-pill.is-action:hover {
+  background: var(--bg-hover);
+}
+.buddy-pill.is-action:active {
+  scale: 0.97;
+}
+.buddy-pill.is-leaving {
+  animation: buddy-pill-out var(--dur-exit) ease-out forwards;
+}
+
+@keyframes buddy-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes buddy-pill-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .buddy-walker {
+    transition: none !important;
+  }
+  .buddy-body.is-walking {
+    animation: none !important;
+  }
+  .buddy-pill {
+    animation: fade-in var(--dur-fade-rm) ease-out both !important;
+    animation-duration: var(--dur-fade-rm) !important;
+  }
+  .buddy-pill.is-leaving {
+    animation: fade-out var(--dur-fade-rm) ease-out forwards !important;
+    animation-duration: var(--dur-fade-rm) !important;
+  }
 }

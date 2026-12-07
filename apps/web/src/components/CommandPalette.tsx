@@ -27,6 +27,7 @@ import type {
   WorkspaceWithMeta
 } from "../types.ts";
 import { CHAIN_PRESETS } from "../utils/format.ts";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface CommandPaletteProps {
   open: boolean;
@@ -365,7 +366,7 @@ export function CommandPalette({
           className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-17.5rem)] sm:top-[14vh] sm:max-h-[68vh] sm:w-[35rem] sm:rounded-2xl"
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
-          <div className="sheet-grabber sm:hidden" />
+          <SheetGrabber className="sm:hidden" />
 
           <div className="flex items-center gap-3 px-4 py-3 hairline-b">
             <Search className="h-[18px] w-[18px] shrink-0 text-[var(--text-muted)]" />

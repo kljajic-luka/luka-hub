@@ -189,10 +189,32 @@ describe("evaluateAuth", () => {
     expect(evaluateAuth(serveHeaders(), "127.0.0.1", {})).toBeNull();
   });
 
-  it("gives a direct local browser no access when only TAILSCALE_ALLOWED_USER is set", () => {
-    // Pre-existing behaviour: open mode ends once an allowed user is configured,
-    // so 127.0.0.1 without serve markers needs HUB_TOKEN.
-    expect(evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", TS_CONFIG)).toBeNull();
+  it("keeps the Mac app (direct local) open when only TAILSCALE_ALLOWED_USER is set", () => {
+    expect(evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", TS_CONFIG)).toEqual({
+      authenticated: true,
+      authMethod: "open",
+      user: "local"
+    });
+    expect(evaluateAuth(headers({ host: "localhost:3001" }), "::1", TS_CONFIG)?.authMethod).toBe("open");
+  });
+
+  it("still refuses proxied or remote requests without the allowed Tailscale user", () => {
+    expect(evaluateAuth(serveHeaders({ "tailscale-user-login": "someone@else" }), "127.0.0.1", TS_CONFIG)).toBeNull();
+    expect(evaluateAuth(serveHeaders({ "tailscale-user-login": "" }), "127.0.0.1", TS_CONFIG)).toBeNull();
+    // Loopback Host but carrying proxy headers: not "direct local".
+    expect(
+      evaluateAuth(headers({ host: "127.0.0.1:3001", "x-forwarded-for": "100.101.102.103" }), "127.0.0.1", TS_CONFIG)
+    ).toBeNull();
+    // Non-loopback socket (e.g. HOST=0.0.0.0 and a LAN client).
+    expect(evaluateAuth(headers({ host: "127.0.0.1:3001" }), "192.168.1.20", TS_CONFIG)).toBeNull();
+    expect(evaluateAuth(serveHeaders(), "127.0.0.1", TS_CONFIG)?.authMethod).toBe("tailscale");
+  });
+
+  it("ends open mode once HUB_TOKEN is set", () => {
+    expect(evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", { hubToken: "secret" })).toBeNull();
+    expect(
+      evaluateAuth(headers({ host: "127.0.0.1:3001" }), "127.0.0.1", { ...TS_CONFIG, hubToken: "secret" })
+    ).toBeNull();
   });
 });
 

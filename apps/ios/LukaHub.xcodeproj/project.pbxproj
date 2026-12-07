@@ -1,0 +1,480 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0F6120E364A20117BBE9BD21 /* LukaHubWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 95C30664777D1730C91EE8FC /* LukaHubWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		35B0E7EE87490100B81BD9B0 /* Chime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */; };
+		41519C1E0DCE5F7B910A0F4F /* VoiceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2954F1D4E3DEA9C99D2ADEE9 /* VoiceBridge.swift */; };
+		46B0152F79CD1E8A906EF6A7 /* RecordingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFB0ED803DBFB351895649B /* RecordingActivity.swift */; };
+		50C3FF31258B468F14603764 /* LukaHubWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54DCFD998E703450F9D52F5 /* LukaHubWidget.swift */; };
+		61DE392AB5F7B7F589BA66DB /* HubWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 189F001C5376A1BFD9B7F383 /* HubWebView.swift */; };
+		86166F50C0311E73E0B8E0BD /* SigningInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8B5534888767E9DD73AC853 /* SigningInfo.swift */; };
+		89149F2D31ABE95F011F3901 /* RecordingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFB0ED803DBFB351895649B /* RecordingActivity.swift */; };
+		9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66873CEA950702B57D573122 /* HubSettings.swift */; };
+		91A2396339B8F39F398E084F /* AppBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */; };
+		C362A540675A25072217F3A4 /* LukaHubApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 521CD3D8B03E1F12E7D202F5 /* LukaHubApp.swift */; };
+		DE69ABA5FE2E2455E7A38940 /* VoiceRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F81880A811C8C3D53C96A2 /* VoiceRecorder.swift */; };
+		ECB049F2A8445F6E0B44F297 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 03E64955BEBBD3452C83021E /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		233D58505583B4C76AD84F6E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46542B95CB5BD4A599D018A2 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 07B570D03373815C20B2DB94;
+			remoteInfo = LukaHubWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		9737FEE4DAD54408B2B251C5 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				0F6120E364A20117BBE9BD21 /* LukaHubWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		03E64955BEBBD3452C83021E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		06C924FD9D4343F82545E0D7 /* LukaHub.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LukaHub.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0BFB0ED803DBFB351895649B /* RecordingActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingActivity.swift; sourceTree = "<group>"; };
+		189F001C5376A1BFD9B7F383 /* HubWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubWebView.swift; sourceTree = "<group>"; };
+		2954F1D4E3DEA9C99D2ADEE9 /* VoiceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceBridge.swift; sourceTree = "<group>"; };
+		521CD3D8B03E1F12E7D202F5 /* LukaHubApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukaHubApp.swift; sourceTree = "<group>"; };
+		66873CEA950702B57D573122 /* HubSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubSettings.swift; sourceTree = "<group>"; };
+		7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chime.swift; sourceTree = "<group>"; };
+		95C30664777D1730C91EE8FC /* LukaHubWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = LukaHubWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B5F81880A811C8C3D53C96A2 /* VoiceRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRecorder.swift; sourceTree = "<group>"; };
+		CC08A44D9B06AE0150CB406D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBridge.swift; sourceTree = "<group>"; };
+		F44D9ABAC044296CD529EF92 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		F54DCFD998E703450F9D52F5 /* LukaHubWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukaHubWidget.swift; sourceTree = "<group>"; };
+		F8B5534888767E9DD73AC853 /* SigningInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SigningInfo.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		0C20E48A55D9780DEA45A4F8 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				0BFB0ED803DBFB351895649B /* RecordingActivity.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		9203CC71CE83962677C33DBD /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				06C924FD9D4343F82545E0D7 /* LukaHub.app */,
+				95C30664777D1730C91EE8FC /* LukaHubWidget.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		9FF85C54A8F9C7860E55BD7E = {
+			isa = PBXGroup;
+			children = (
+				CB0E9954234A50461760201E /* LukaHub */,
+				BA69ACDBFB680FFECA96BDC0 /* LukaHubWidget */,
+				0C20E48A55D9780DEA45A4F8 /* Shared */,
+				9203CC71CE83962677C33DBD /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		BA69ACDBFB680FFECA96BDC0 /* LukaHubWidget */ = {
+			isa = PBXGroup;
+			children = (
+				CC08A44D9B06AE0150CB406D /* Info.plist */,
+				F54DCFD998E703450F9D52F5 /* LukaHubWidget.swift */,
+			);
+			path = LukaHubWidget;
+			sourceTree = "<group>";
+		};
+		CB0E9954234A50461760201E /* LukaHub */ = {
+			isa = PBXGroup;
+			children = (
+				E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */,
+				03E64955BEBBD3452C83021E /* Assets.xcassets */,
+				7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */,
+				66873CEA950702B57D573122 /* HubSettings.swift */,
+				189F001C5376A1BFD9B7F383 /* HubWebView.swift */,
+				F44D9ABAC044296CD529EF92 /* Info.plist */,
+				521CD3D8B03E1F12E7D202F5 /* LukaHubApp.swift */,
+				F8B5534888767E9DD73AC853 /* SigningInfo.swift */,
+				2954F1D4E3DEA9C99D2ADEE9 /* VoiceBridge.swift */,
+				B5F81880A811C8C3D53C96A2 /* VoiceRecorder.swift */,
+			);
+			path = LukaHub;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		07B570D03373815C20B2DB94 /* LukaHubWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1953740FE0779F0A5CEEB6FF /* Build configuration list for PBXNativeTarget "LukaHubWidget" */;
+			buildPhases = (
+				931103F74BB14987E58D31D5 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LukaHubWidget;
+			packageProductDependencies = (
+			);
+			productName = LukaHubWidget;
+			productReference = 95C30664777D1730C91EE8FC /* LukaHubWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		6FE049AE11114C537B11D22F /* LukaHub */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E0DE3048886E1E82880FC458 /* Build configuration list for PBXNativeTarget "LukaHub" */;
+			buildPhases = (
+				3ED22013F2BF9B925D59118B /* Sources */,
+				89CFC966A0372B7AA2A6B0A1 /* Resources */,
+				9737FEE4DAD54408B2B251C5 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				3773DAB1E085F208B8339227 /* PBXTargetDependency */,
+			);
+			name = LukaHub;
+			packageProductDependencies = (
+			);
+			productName = LukaHub;
+			productReference = 06C924FD9D4343F82545E0D7 /* LukaHub.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		46542B95CB5BD4A599D018A2 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					07B570D03373815C20B2DB94 = {
+						DevelopmentTeam = T6C984AD64;
+						ProvisioningStyle = Automatic;
+					};
+					6FE049AE11114C537B11D22F = {
+						DevelopmentTeam = T6C984AD64;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = B2864E8A0A67C02B5674E947 /* Build configuration list for PBXProject "LukaHub" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 9FF85C54A8F9C7860E55BD7E;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 9203CC71CE83962677C33DBD /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6FE049AE11114C537B11D22F /* LukaHub */,
+				07B570D03373815C20B2DB94 /* LukaHubWidget */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		89CFC966A0372B7AA2A6B0A1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ECB049F2A8445F6E0B44F297 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3ED22013F2BF9B925D59118B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				91A2396339B8F39F398E084F /* AppBridge.swift in Sources */,
+				35B0E7EE87490100B81BD9B0 /* Chime.swift in Sources */,
+				9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */,
+				61DE392AB5F7B7F589BA66DB /* HubWebView.swift in Sources */,
+				C362A540675A25072217F3A4 /* LukaHubApp.swift in Sources */,
+				46B0152F79CD1E8A906EF6A7 /* RecordingActivity.swift in Sources */,
+				86166F50C0311E73E0B8E0BD /* SigningInfo.swift in Sources */,
+				41519C1E0DCE5F7B910A0F4F /* VoiceBridge.swift in Sources */,
+				DE69ABA5FE2E2455E7A38940 /* VoiceRecorder.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		931103F74BB14987E58D31D5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				50C3FF31258B468F14603764 /* LukaHubWidget.swift in Sources */,
+				89149F2D31ABE95F011F3901 /* RecordingActivity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		3773DAB1E085F208B8339227 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 07B570D03373815C20B2DB94 /* LukaHubWidget */;
+			targetProxy = 233D58505583B4C76AD84F6E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0FBCF1758FB58B700F7A0A72 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = LukaHub/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kljajicluka.lukahub;
+				PRODUCT_NAME = "Luka Hub";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		268478599F3734820CFB6F26 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = LukaHubWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kljajicluka.lukahub.widget;
+				PRODUCT_NAME = LukaHubWidget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		2D95B5E0585C709FC1D0307F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = LukaHub/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kljajicluka.lukahub;
+				PRODUCT_NAME = "Luka Hub";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		3076A42C34C42E521E2C2BFA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = T6C984AD64;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		74E33E57F4D63B253E58673E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = T6C984AD64;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		D67F20A96A371E380E12D0B0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = LukaHubWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kljajicluka.lukahub.widget;
+				PRODUCT_NAME = LukaHubWidget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1953740FE0779F0A5CEEB6FF /* Build configuration list for PBXNativeTarget "LukaHubWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				268478599F3734820CFB6F26 /* Debug */,
+				D67F20A96A371E380E12D0B0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B2864E8A0A67C02B5674E947 /* Build configuration list for PBXProject "LukaHub" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3076A42C34C42E521E2C2BFA /* Debug */,
+				74E33E57F4D63B253E58673E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E0DE3048886E1E82880FC458 /* Build configuration list for PBXNativeTarget "LukaHub" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0FBCF1758FB58B700F7A0A72 /* Debug */,
+				2D95B5E0585C709FC1D0307F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 46542B95CB5BD4A599D018A2 /* Project object */;
+}

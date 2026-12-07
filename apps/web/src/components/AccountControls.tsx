@@ -880,6 +880,21 @@ function modelLabel(snap: AccountSnapshot, id: string): string {
   return snap.models.find((m) => m.id === id)?.label ?? (id || "Default");
 }
 
+/**
+ * One short "model · thinking" label for the phone composer chip, e.g.
+ * "Opus 5.5 · High". Null when the agent has no subscription account (Grok).
+ */
+export function compactSelectionLabel(state: AccountsState, selectedAgent: string): string | null {
+  const snap = state.accounts?.find((a) => a.agent === selectedAgent);
+  if (!snap) return null;
+  const model = snap.models.find((m) => m.id === snap.selection.model);
+  // "Claude Opus 5.5" → "Opus 5.5": the agent icon already says Claude.
+  const name = (model?.label ?? (snap.selection.model || "Default")).replace(/^Claude\s+/i, "");
+  const effort = snap.selection.effort;
+  if (!model || model.efforts.length === 0) return name;
+  return `${name} · ${effort ? EFFORT_SHORT[effort] : "Auto"}`;
+}
+
 export function ModelPicker({ state, selectedAgent }: { state: AccountsState; selectedAgent: string }) {
   const snap = state.accounts?.find((a) => a.agent === selectedAgent);
   if (!snap) return null;
