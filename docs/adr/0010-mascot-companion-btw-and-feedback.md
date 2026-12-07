@@ -1,7 +1,7 @@
 # 0010. Obsidian Soot-Sprite Mascot Companion, `/btw` Side-Channel, and Tactile Feedback
 
 - Date: 2026-12-06
-- Status: Accepted
+- Status: Accepted (partially superseded by [ADR 0018](0018-living-buddy-narrator-and-run-feedback.md): PNG drop-in, prompt pack, placement, and `/btw` trigger replaced)
 - Deciders: Luka, Antigravity (brainstorm & implementation)
 
 ## Context
