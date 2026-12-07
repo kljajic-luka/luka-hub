@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-07T20:40:00.000Z
+Updated: 2026-12-07T21:20:00.000Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -109,6 +109,7 @@ Updated: 2026-12-07T20:40:00.000Z
 - **iPhone app (ADR 0022, Claude Code, `feat/iphone-app`, local commits, not pushed):** 4 answers (base commit with the ADR 0020/0021 work, Live Activity now, start/stop chime, Settings screen + Info.plist default). `apps/ios` (XcodeGen): WKWebView on the Tailscale hub, native `AVAudioRecorder` (AirPods HFP, 16 kHz AAC, background audio, 30 min, pauses for calls), `lukaVoice` bridge with Promise replies and 1 MB base64 reads, Live Activity with timer + Stop (App Intent), chime + haptic, Settings (two-finger long press). Web: `VoiceButton` uses the native recorder when the bridge exists (IndexedDB → pieces → `/api/transcribe` → composer), Pocket mode hidden in the app, web fallback unchanged; IndexedDB reopens after a dropped connection. Simulator-checked (iPhone 17): recording keeps growing while locked, Live Activity Stop, auto-import after unlock, app copy deleted. typecheck, lint, 298/298 tests, build, `xcodebuild -sdk iphonesimulator` green. Not checked: a real iPhone, AirPods, a real transcript after a long walk
 
 ## In flight
+- hub `feat/composer-buddy` (worktree `premium-buddy-c6ccc0`, on top of `feat/iphone-app`, unpushed): ADR 0023 composer-edge buddy, premium web pass (sheet swipe, press/touch/motion, pull to refresh), iPhone `lukaApp` haptics + theme bridge, Mac theme-following title bar. Checks green at `de081de`. Web bundle and Mac app are LIVE from this branch (backup of the previous live build in the session scratchpad, temp). Handed to Antigravity to finish: `docs/ideas/2026-12-07-premium-buddy-antigravity-handoff-prompt.md`. Until it merges, `npm run build:mac` from the main checkout would drop the Mac theme work
 - hub `feat/iphone-app`: ADR 0020/0021 base commit + iPhone app commits, waiting for Luka to install on the iPhone, then push and open a PR
 - Local branch `feat/native-mac-app`: ADR 0019 native Mac app (`apps/mac/Sources/main.swift`, `ops/build-mac-app.mjs`, `npm run build:mac`, `README.md`), ready to commit/PR when Luka asks; `/Applications/Luka Hub.app` installed and running on `127.0.0.1:3001`.
 - hub `fix/btw-side-questions`: `/btw` rework committed locally, waiting for Luka to push and open a PR; the live hub on 3001 needs `npm run build` and a restart to pick it up
@@ -123,6 +124,7 @@ Updated: 2026-12-07T20:40:00.000Z
 - Dependabot PRs #2-#8 open (major bumps: TypeScript 7, Vite 8, Vitest 5, ESLint 10, `@types/node` 26)
 
 ## Next
+- Antigravity: run `docs/ideas/2026-12-07-premium-buddy-antigravity-handoff-prompt.md` (secure the live backup, verify the Mac app, real-touch checks, rubric scoring, install on the iPhone, ADR 0023 amendment, ask Luka the push question, stacked PRs)
 0. Luka: install the iPhone app from Xcode (`docs/iphone-app.md`: Developer Mode, personal team, Trust), then a 5+ min locked walk with AirPods: Stop on the lock screen, unlock, check the transcript, Tidy up, send. Restart the hub with this branch's build first (`/api/voice/tidy` and the native-recorder page code). Reinstall every 7 days
 1. Luka: push the four branches, open PRs, create and push `luka-brain`
 2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
@@ -135,6 +137,7 @@ Updated: 2026-12-07T20:40:00.000Z
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
 ## Open questions
+- Composer buddy: push `feat/iphone-app` too and stack the three buddy/premium PRs on it, or wait? (asked before pushing)
 - iPhone app: is the 0.8 s two-finger long press for Settings easy enough, or add a small gear in the hub page when inside the app?
 - Global lessons no longer reach repos with an `AGENTS.md` (side effect of decision 9). Put cross-project rules in each repo's `AGENTS.md`, or inject only the global lessons?
 - Should the Global Brain workspace also drop the context prefix? (it has an `AGENTS.md`, but it's the brain itself)
