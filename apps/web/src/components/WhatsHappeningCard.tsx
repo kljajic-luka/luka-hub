@@ -33,6 +33,7 @@ import type {
   BtwVerdict,
   FileChangeSummary,
   MascotState,
+  PlanTodoItem,
   RunNarrationEntry
 } from "../types.ts";
 import {
@@ -46,8 +47,11 @@ import {
 } from "../utils/btwHistory.ts";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
+import { LiveFileChips } from "./LiveFileChips.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { MascotSprite } from "./MascotSprite.tsx";
+import { PhaseTrack } from "./PhaseTrack.tsx";
+import { PlanChecklist } from "./PlanChecklist.tsx";
 
 export interface SoFarLine {
   status: "done" | "now" | "next";
@@ -71,6 +75,8 @@ interface WhatsHappeningCardProps {
   activity: AgentActivityItem[];
   narrations?: RunNarrationEntry[];
   changedFiles?: FileChangeSummary[];
+  todos?: PlanTodoItem[];
+  gitFiles?: FileChangeSummary[];
   partialText?: string;
   startedAt?: string;
   phaseTrackSlot?: ReactNode;
@@ -598,6 +604,8 @@ function WhatsHappeningBody({
   activity,
   narrations,
   changedFiles,
+  todos,
+  gitFiles,
   partialText,
   startedAt,
   phaseTrackSlot,
@@ -721,9 +729,19 @@ function WhatsHappeningBody({
         </div>
       </div>
 
-      {/* Scrollable body: Phase track + So far + Files touched + /btw history */}
+      {/* Scrollable body: Phase track + Plan checklist + So far + Files touched + /btw history */}
       <div ref={scrollRef} className="thin-scroll mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-0.5">
-        {phaseTrackSlot}
+        {phaseTrackSlot ?? (
+          <PhaseTrack
+            activity={activity}
+            streaming={streaming}
+            hasError={state === "dizzy"}
+            isDone={!streaming}
+            compact
+          />
+        )}
+
+        {todos && todos.length > 0 && <PlanChecklist todos={todos} defaultOpen />}
 
         {soFar.length > 0 && (
           <section aria-label="Story so far" className="rounded-xl bg-[var(--bg-surface)] p-2.5 hairline">
@@ -758,36 +776,20 @@ function WhatsHappeningBody({
           </section>
         )}
 
-        {touchedFiles.length > 0 && (
+        {touchedFiles.length > 0 && onOpenFileDiff && (
           <section aria-label="Files touched">
             <div className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
               Files touched
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {touchedFiles.map((f) => {
-                const name = f.path.split(/[\\/]/).pop() ?? f.path;
-                return (
-                  <button
-                    key={f.path}
-                    type="button"
-                    onClick={() => {
-                      onOpenFileDiff?.(f.path);
-                      onClose();
-                    }}
-                    title={f.path}
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-[var(--bg-card)] px-2 py-1 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <span className="truncate">{name}</span>
-                    {(f.additions > 0 || f.deletions > 0) && (
-                      <span className="shrink-0">
-                        <span className="text-[var(--diff-add-fg)]">+{f.additions}</span>{" "}
-                        <span className="text-[var(--diff-del-fg)]">-{f.deletions}</span>
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            <LiveFileChips
+              activity={activity}
+              gitFiles={gitFiles ?? changedFiles}
+              maxChips={5}
+              onOpenFileDiff={(filePath) => {
+                onOpenFileDiff(filePath);
+                onClose();
+              }}
+            />
           </section>
         )}
 

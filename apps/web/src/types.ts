@@ -205,6 +205,25 @@ export interface ContextWindowUsage {
   source: string;
 }
 
+export interface PlanTodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  activeForm?: string;
+}
+
+export interface RunSummaryCheck {
+  label: string;
+  status: "passed" | "failed";
+}
+
+export interface RunSummaryData {
+  summary: string;
+  source: "flash" | "rules";
+  files: Array<{ path: string; additions: number; deletions: number }>;
+  checks: RunSummaryCheck[];
+  stepCount: number;
+}
+
 export interface AgentActivityItem {
   id?: string;
   kind: "thinking" | "tool";
@@ -239,6 +258,8 @@ export interface MessageMetadata {
   proposedLessonsCount?: number;
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];
+  todos?: PlanTodoItem[];
+  runSummary?: RunSummaryData;
   questionAnswers?: Record<string, string | string[]>;
   questionAnsweredAt?: string;
   interrupted?: boolean;
@@ -491,6 +512,7 @@ export interface StreamEvent {
     | "delta"
     | "message"
     | "tool"
+    | "todos"
     | "context"
     | "git_dirty"
     | "narration"
@@ -519,6 +541,7 @@ export interface RunAccumulatedState {
   outputs?: RunOutputRecord[];
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];
+  todos?: PlanTodoItem[];
 }
 
 export interface RunSnapshot {
@@ -532,6 +555,8 @@ export interface RunSnapshot {
   finishedAt?: string;
   lastSeq: number;
   latestNarration?: RunNarrationEntry;
+  latestStep?: { kind: "thinking" | "tool"; title: string; detail?: string };
+  todos?: PlanTodoItem[];
 }
 
 export interface RunSnapshotWithState extends RunSnapshot {

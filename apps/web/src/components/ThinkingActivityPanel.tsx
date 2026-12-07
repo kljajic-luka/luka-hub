@@ -11,13 +11,19 @@ import {
   Wrench
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { AgentActivityItem } from "../types.ts";
+import type { AgentActivityItem, FileChangeSummary, PlanTodoItem } from "../types.ts";
+import { LiveFileChips } from "./LiveFileChips.tsx";
+import { PhaseTrack } from "./PhaseTrack.tsx";
+import { PlanChecklist } from "./PlanChecklist.tsx";
 
 interface ThinkingActivityPanelProps {
   activity: AgentActivityItem[];
   streaming: boolean;
   hasError?: boolean;
   recentlyFinished?: boolean;
+  todos?: PlanTodoItem[];
+  gitFiles?: FileChangeSummary[];
+  onOpenFileDiff?: (filePath: string | null) => void;
   phaseTrackSlot?: ReactNode;
 }
 
@@ -51,6 +57,9 @@ export function ThinkingActivityPanel({
   streaming,
   hasError,
   recentlyFinished,
+  todos,
+  gitFiles,
+  onOpenFileDiff,
   phaseTrackSlot
 }: ThinkingActivityPanelProps) {
   const [expanded, setExpanded] = useState(streaming);
@@ -107,7 +116,24 @@ export function ThinkingActivityPanel({
 
   return (
     <div className="mb-3 space-y-2">
-      {phaseTrackSlot}
+      {phaseTrackSlot ?? (
+        <PhaseTrack
+          activity={activity}
+          streaming={streaming}
+          hasError={hasError}
+          isDone={!streaming}
+        />
+      )}
+
+      {todos && todos.length > 0 && <PlanChecklist todos={todos} />}
+
+      {onOpenFileDiff && (
+        <LiveFileChips
+          activity={activity}
+          gitFiles={gitFiles}
+          onOpenFileDiff={onOpenFileDiff}
+        />
+      )}
 
       {(canExpand || streaming) && (
         <div className="flex max-w-full items-center gap-1.5">

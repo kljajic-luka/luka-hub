@@ -4,6 +4,7 @@ import type {
   AgentActivityItem,
   FileChangeSummary,
   MascotState,
+  PlanTodoItem,
   RunNarrationEntry,
   RunSnapshot,
   ThreadRecord
@@ -36,6 +37,8 @@ interface LivingBuddyProps {
   runId?: string | null;
   narrations?: RunNarrationEntry[];
   changedFiles?: FileChangeSummary[];
+  todos?: PlanTodoItem[];
+  gitFiles?: FileChangeSummary[];
   /** Background run in another thread when the current view is idle. */
   backgroundRun?: RunSnapshot | null;
   backgroundThread?: ThreadRecord | null;
@@ -127,6 +130,8 @@ export function LivingBuddy({
   runId,
   narrations,
   changedFiles,
+  todos,
+  gitFiles,
   backgroundRun,
   backgroundThread,
   wrapUpOfferText,
@@ -196,6 +201,7 @@ export function LivingBuddy({
         activity,
         elapsedSec: effectiveElapsedSec,
         partialText,
+        todos,
         hasError,
         recentlyFinished: finishActive,
         isPendingGrok,
@@ -206,6 +212,7 @@ export function LivingBuddy({
       activity,
       effectiveElapsedSec,
       partialText,
+      todos,
       hasError,
       finishActive,
       isPendingGrok,
@@ -375,6 +382,8 @@ export function LivingBuddy({
         activity={activity}
         narrations={narrations}
         changedFiles={changedFiles}
+        todos={todos}
+        gitFiles={gitFiles}
         partialText={partialText}
         startedAt={activeStart ?? startedAt}
         phaseTrackSlot={phaseTrackSlot}

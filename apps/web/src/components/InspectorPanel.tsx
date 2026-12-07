@@ -1,4 +1,4 @@
-import { ChevronRight, Moon, Plus, RefreshCw, Sparkles, Sun, UploadCloud, X, Zap } from "lucide-react";
+import { Bell, ChevronRight, Moon, Plus, RefreshCw, Sparkles, Sun, UploadCloud, X, Zap } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type {
   AuthIdentity,
@@ -19,6 +19,13 @@ import {
   getHonestDotClass,
   getToolDotClass
 } from "../utils/format.ts";
+import {
+  getNotificationPermission,
+  isDesktopNotificationSupported,
+  readNotificationsEnabled,
+  requestNotificationPermission,
+  writeNotificationsEnabled
+} from "../utils/notifications.ts";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
 
@@ -131,6 +138,29 @@ export function InspectorPanel({
   const [tokenDraft, setTokenDraft] = useState(savedToken);
   const [confirmPush, setConfirmPush] = useState(false);
   const [outputFilter, setOutputFilter] = useState<RunOutputKind | "all">("all");
+  const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
+  const [notifEnabled, setNotifEnabled] = useState(() => readNotificationsEnabled());
+
+  const notifStatusLabel = !isDesktopNotificationSupported()
+    ? "Unavailable"
+    : notifPerm === "denied"
+      ? "Blocked"
+      : notifPerm === "granted" && notifEnabled
+        ? "On"
+        : "Off";
+
+  async function handleToggleNotifications() {
+    if (!isDesktopNotificationSupported()) return;
+    if (notifPerm !== "granted") {
+      const next = await requestNotificationPermission();
+      setNotifPerm(next);
+      setNotifEnabled(next === "granted");
+      return;
+    }
+    const nextEnabled = !notifEnabled;
+    writeNotificationsEnabled(nextEnabled);
+    setNotifEnabled(nextEnabled);
+  }
 
   const canPushBrain =
     Boolean(brainSyncStatus?.remoteConfigured) &&
@@ -596,6 +626,14 @@ export function InspectorPanel({
                   <span className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
                     {theme === "dark" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
                     {theme === "dark" ? "Dark" : "Light"}
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </span>
+                </Row>
+                <Row onClick={() => void handleToggleNotifications()}>
+                  <span className="text-[var(--text-primary)]">Desktop notifications</span>
+                  <span className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                    <Bell className="h-3.5 w-3.5" />
+                    {notifStatusLabel}
                     <ChevronRight className="h-3.5 w-3.5" />
                   </span>
                 </Row>
