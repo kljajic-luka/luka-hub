@@ -30,7 +30,9 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       if (!root || !window.webkit || !window.webkit.messageHandlers.lukaApp) return;
       var last = null;
       function send() {
-        var t = root.getAttribute("data-theme") === "light" ? "light" : "dark";
+        var attr = root.getAttribute("data-theme");
+        if (attr !== "light" && attr !== "dark") return;
+        var t = attr;
         if (t === last) return;
         last = t;
         window.webkit.messageHandlers.lukaApp.postMessage({ cmd: "theme", theme: t });

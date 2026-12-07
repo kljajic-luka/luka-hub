@@ -130,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let config = WKWebViewConfiguration()
     config.preferences.isElementFullscreenEnabled = true
     config.userContentController.add(self, name: "lukaMac")
+    config.userContentController.addUserScript(themeScript)
 
     let initialFrame = NSRect(x: 0, y: 0, width: 1360, height: 860)
     window = NSWindow(
@@ -140,8 +141,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     )
     window.title = "Luka AI Hub"
     window.minSize = NSSize(width: 420, height: 560)
-    window.backgroundColor = NSColor(srgbRed: 11.0 / 255.0, green: 11.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0)
-    window.appearance = NSAppearance(named: .darkAqua)
+    // A title bar that blends into the page: same colour, no separator line. It stays the
+    // window's drag region and keeps the live run title readable.
+    window.titlebarAppearsTransparent = true
+    window.titlebarSeparatorStyle = .none
+    applyTheme(UserDefaults.standard.string(forKey: "hubTheme") ?? "dark")
     window.center()
     window.setFrameAutosaveName("LukaHubMainWindow")
     window.delegate = windowController
@@ -182,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   private func showSplash(message: String) {
     let escaped = escapeHTML(message)
+    let light = UserDefaults.standard.string(forKey: "hubTheme") == "light"
     let html = """
     <!doctype html>
     <html>
@@ -190,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     <style>
       body {
         margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-        background: #0b0b0d; color: #ededef;
+        background: \(light ? "#fbfbfa" : "#0b0b0d"); color: \(light ? "#1a1a1e" : "#ededef");
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
       }
       .card { text-align: center; max-width: 380px; padding: 24px; }
@@ -249,7 +254,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     webView.loadHTMLString(html, baseURL: nil)
   }
 
+  /// Reports the page's `<html data-theme>` once at load and on every change (ADR 0023).
+  private let themeScript = WKUserScript(
+    source: """
+    (function () {
+      var root = document.documentElement;
+      if (!root || !window.webkit || !window.webkit.messageHandlers.lukaMac) return;
+      var last = null;
+      function send() {
+        var attr = root.getAttribute("data-theme");
+        if (attr !== "light" && attr !== "dark") return;
+        var t = attr;
+        if (t === last) return;
+        last = t;
+        window.webkit.messageHandlers.lukaMac.postMessage({ cmd: "theme", theme: t });
+      }
+      new MutationObserver(send).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+      send();
+    })();
+    """,
+    injectionTime: .atDocumentEnd,
+    forMainFrameOnly: true
+  )
+
+  /// Title bar, window background and controls follow the hub's light or dark theme, and the
+  /// next launch starts in the same colours, so there is no flash of the other one.
+  private func applyTheme(_ theme: String) {
+    let light = theme == "light"
+    window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
+    window.backgroundColor = light
+      ? NSColor(srgbRed: 251.0 / 255.0, green: 251.0 / 255.0, blue: 250.0 / 255.0, alpha: 1.0)
+      : NSColor(srgbRed: 11.0 / 255.0, green: 11.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0)
+    UserDefaults.standard.set(light ? "light" : "dark", forKey: "hubTheme")
+  }
+
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    if let body = message.body as? [String: Any], body["cmd"] as? String == "theme",
+       let theme = body["theme"] as? String {
+      applyTheme(theme)
+      return
+    }
     if let cmd = message.body as? String, cmd == "restart" {
       pendingErrorShown = false
       stopServer()
@@ -592,6 +636,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   // MARK: - Menu Actions
 
+  @objc private func reloadFromOrigin(_ sender: Any?) {
+    if webView.url?.host == "127.0.0.1" {
+      webView.reloadFromOrigin()
+    } else {
+      ensureServerAndLoad()
+    }
+  }
+
   @objc private func reloadPage(_ sender: Any?) {
     if webView.url?.host == "127.0.0.1" {
       webView.reload()
@@ -650,6 +702,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let viewMenu = NSMenu(title: "View")
     viewItem.submenu = viewMenu
     viewMenu.addItem(withTitle: "Reload", action: #selector(reloadPage(_:)), keyEquivalent: "r")
+    let hardReload = viewMenu.addItem(withTitle: "Reload Ignoring Cache", action: #selector(reloadFromOrigin(_:)), keyEquivalent: "R")
+    hardReload.keyEquivalentModifierMask = [.command, .shift]
     viewMenu.addItem(.separator())
     viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "+")
     viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
