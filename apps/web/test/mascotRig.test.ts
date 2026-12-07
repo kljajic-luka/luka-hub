@@ -3,9 +3,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   BLINK_CLIPS,
+  BLINK_SLOW_CLIP,
   BOOP,
   ENTER,
   LOOPS,
+  MOMENT_CLIPS,
   RIG_STATES,
   fxLoopFrames,
   fxTracks,
@@ -171,6 +173,9 @@ describe("pixel rig motion spec", () => {
   const clips: [string, Clip][] = [
     ["enter", ENTER],
     ["boop", BOOP],
+    ["moment:sigh", MOMENT_CLIPS.sigh],
+    ["moment:settle", MOMENT_CLIPS.settle],
+    ["moment:wave", MOMENT_CLIPS.wave],
     ...RIG_STATES.map((s) => [`loop:${s}`, LOOPS[s]] as [string, Clip])
   ];
 
@@ -217,8 +222,9 @@ describe("pixel rig motion spec", () => {
     }
   });
 
-  it("blinks with a single blink four times as often as a double", () => {
+  it("blinks with a single blink four times as often as a double and defines slow blink", () => {
     expect(BLINK_CLIPS[0].weight / BLINK_CLIPS[1].weight).toBe(4);
+    expect(BLINK_SLOW_CLIP.duration).toBeGreaterThan(BLINK_CLIPS[0].duration);
   });
 });
 

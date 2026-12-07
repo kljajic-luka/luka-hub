@@ -201,10 +201,18 @@ export const BLINK_DOUBLE: readonly EyeKey[] = [
   [19, "half"],
   [21, "open"]
 ];
+export const BLINK_SLOW: readonly EyeKey[] = [
+  [0, "open"],
+  [4, "half"],
+  [8, "line"],
+  [14, "half"],
+  [18, "open"]
+];
 export const BLINK_CLIPS = [
   { eyes: BLINK_SINGLE, duration: 10, weight: 4 },
   { eyes: BLINK_DOUBLE, duration: 24, weight: 1 }
 ] as const;
+export const BLINK_SLOW_CLIP = { eyes: BLINK_SLOW, duration: 20 } as const;
 
 // --- gaze ---------------------------------------------------------------------------
 // The pack's glance frames are the open eyes moved two pixels (rig/eyes/
@@ -242,6 +250,43 @@ export const BOOP: Clip = {
     "handR.y": [[0, 1], [7, -1], [13, 0]]
   },
   eyes: [[0, "half"], [2, "line"], [10, "half"], [13, "open"]]
+};
+
+// --- mood and idle moments ------------------------------------------------------------
+export type MomentKind = "sigh" | "settle" | "wave";
+
+export const SIGH_CLIP: Clip = {
+  duration: 56,
+  loop: false,
+  tracks: {
+    "body.squash": [[0, 0], [8, -1], [34, -1], [52, 0]],
+    "face.y": [[0, 0], [12, 1], [38, 1], [54, 0]]
+  }
+};
+
+export const SETTLE_CLIP: Clip = {
+  duration: 14,
+  loop: false,
+  tracks: {
+    "body.squash": [[0, 0], [4, -1], [10, 0]],
+    "handL.y": [[0, 0], [6, 1], [12, 0]],
+    "handR.y": [[0, 0], [7, 1], [13, 0]]
+  }
+};
+
+export const WAVE_CLIP: Clip = {
+  duration: 30,
+  loop: false,
+  tracks: {
+    "handR.y": [[0, 0], [4, -2], [10, -1], [16, -2], [22, -1], [28, 0]],
+    "handR.x": [[0, 0], [4, 1], [10, 0], [16, 1], [22, 0]]
+  }
+};
+
+export const MOMENT_CLIPS: Record<MomentKind, Clip> = {
+  sigh: SIGH_CLIP,
+  settle: SETTLE_CLIP,
+  wave: WAVE_CLIP
 };
 
 // --- sampling -----------------------------------------------------------------------------

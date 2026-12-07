@@ -7,6 +7,7 @@ import {
   GAZE_OFFSET,
   GAZE_STATES,
   LOOPS,
+  MOMENT_CLIPS,
   enterFrames,
   fxEnterTracks,
   fxLoopFrames,
@@ -19,6 +20,7 @@ import {
   type EyeKey,
   type Gaze,
   type Key,
+  type MomentKind,
   type RigState
 } from "./motion.ts";
 import { RIG_ART, type RigArt } from "./parts.ts";
@@ -33,6 +35,8 @@ export interface RigTimeline {
   entered: boolean;
   blink: { start: number; eyes: readonly EyeKey[]; duration: number } | null;
   boopStart: number | null;
+  moment?: { kind: MomentKind; start: number } | null;
+  calmPose?: boolean;
   gaze: Gaze;
   reducedMotion: boolean;
 }
@@ -85,7 +89,7 @@ interface Phase {
 }
 
 function phaseAt(t: RigTimeline, art: RigArt): Phase {
-  if (t.reducedMotion) return { layers: [], eyes: "open" };
+  if (t.reducedMotion || t.calmPose) return { layers: [], eyes: "open" };
   const clips = clipsFor(t.state, art);
   const local = Math.max(0, t.frame - t.stateStart);
   const layers: Phase["layers"] = [];
@@ -98,6 +102,13 @@ function phaseAt(t: RigTimeline, art: RigArt): Phase {
   }
   let eyes: EyeFrame = "open";
   if (t.blink && t.frame - t.blink.start < t.blink.duration) eyes = sampleEyes(t.blink.eyes, t.frame - t.blink.start);
+  if (t.moment) {
+    const mClip = MOMENT_CLIPS[t.moment.kind];
+    const mLocal = t.frame - t.moment.start;
+    if (mLocal >= 0 && mLocal < mClip.duration) {
+      layers.push({ tracks: mClip.tracks as Record<string, readonly Key[]>, frame: mLocal });
+    }
+  }
   if (t.boopStart !== null && t.frame - t.boopStart < BOOP.duration) {
     layers.push({ tracks: BOOP.tracks as Record<string, readonly Key[]>, frame: t.frame - t.boopStart });
     eyes = sampleEyes(BOOP.eyes, t.frame - t.boopStart);
@@ -172,7 +183,7 @@ export function drawOps(t: RigTimeline, art: RigArt = RIG_ART): DrawOp[] {
  * renderer's own events and are not included.
  */
 export function nextChange(t: RigTimeline, art: RigArt = RIG_ART): number | null {
-  if (t.reducedMotion) return null;
+  if (t.reducedMotion || t.calmPose) return null;
   const clips = clipsFor(t.state, art);
   const local = Math.max(0, t.frame - t.stateStart);
   const candidates: number[] = [];
@@ -192,6 +203,14 @@ export function nextChange(t: RigTimeline, art: RigArt = RIG_ART): number | null
   if (t.blink) {
     const local = t.frame - t.blink.start;
     if (local < t.blink.duration) candidates.push(t.blink.start + (nextKeyFrame([t.blink.eyes], local) ?? t.blink.duration));
+  }
+  if (t.moment) {
+    const mClip = MOMENT_CLIPS[t.moment.kind];
+    const mLocal = t.frame - t.moment.start;
+    if (mLocal < mClip.duration) {
+      const next = nextKeyFrame(Object.values(mClip.tracks), mLocal);
+      candidates.push(t.moment.start + Math.min(next ?? mClip.duration, mClip.duration));
+    }
   }
   if (t.boopStart !== null) {
     const local = t.frame - t.boopStart;
