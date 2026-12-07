@@ -3,7 +3,8 @@ import {
   appendProgressText,
   finalTurnText,
   type AgentActivityItem,
-  type ContextWindowUsage
+  type ContextWindowUsage,
+  type PlanTodoItem
 } from "@luka-ai-hub/core";
 import type { RunOutputRecord } from "./db.js";
 import type { InteractiveQuestion } from "./distill.js";
@@ -54,6 +55,7 @@ export interface RunAccumulatedState {
   outputs?: RunOutputRecord[];
   questions?: InteractiveQuestion[];
   narrations?: RunNarrationEntry[];
+  todos?: PlanTodoItem[];
 }
 
 export interface RunSnapshot extends RunMeta {
@@ -63,6 +65,8 @@ export interface RunSnapshot extends RunMeta {
   finishedAt?: string;
   lastSeq: number;
   latestNarration?: RunNarrationEntry;
+  latestStep?: { kind: "thinking" | "tool"; title: string; detail?: string };
+  todos?: PlanTodoItem[];
 }
 
 export interface RunSnapshotWithState extends RunSnapshot {
@@ -262,6 +266,12 @@ class AgentRun {
         }
         break;
       }
+      case "todos": {
+        if (Array.isArray(payload.todos)) {
+          this.state.todos = payload.todos as PlanTodoItem[];
+        }
+        break;
+      }
       case "thinking":
       case "tool": {
         upsertRunActivity(this.state.activity, {
@@ -337,6 +347,7 @@ class AgentRun {
 
   snapshot(): RunSnapshot {
     const latestNarration = this.state.narrations?.[this.state.narrations.length - 1];
+    const lastAct = this.state.activity[this.state.activity.length - 1];
     return {
       id: this.id,
       ...this.meta,
@@ -344,7 +355,17 @@ class AgentRun {
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
       lastSeq: this.seq,
-      ...(latestNarration ? { latestNarration: { ...latestNarration } } : {})
+      ...(latestNarration ? { latestNarration: { ...latestNarration } } : {}),
+      ...(lastAct
+        ? {
+            latestStep: {
+              kind: lastAct.kind,
+              title: lastAct.title,
+              ...(lastAct.detail ? { detail: lastAct.detail } : {})
+            }
+          }
+        : {}),
+      ...(this.state.todos && this.state.todos.length > 0 ? { todos: this.state.todos } : {})
     };
   }
 
