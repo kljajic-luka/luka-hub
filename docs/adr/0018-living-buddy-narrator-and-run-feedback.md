@@ -1,7 +1,7 @@
 # 0018. Living buddy, plain-language narrator and run feedback
 
 - Date: 2026-12-07
-- Status: Accepted (brainstorm); build pending
+- Status: Accepted, built (PRs #17, #18, #19)
 - Deciders: Luka (16 interactive answers), Claude Code (options, recommendations)
 - Amends: ADR 0009 (Distill entry point), ADR 0010 (mascot placement, `/btw` trigger, PNG drop-in), ADR 0016 (renderer tiers), ADR 0017 (`/btw` lives inside the new card)
 - Build prompt: [`docs/ideas/2026-12-07-living-buddy-feedback-ux-execution-prompt.md`](../ideas/2026-12-07-living-buddy-feedback-ux-execution-prompt.md)
@@ -40,3 +40,4 @@ Premium reference: MaliRitam's `premium-ui` skill and the living-hedgehog motion
 - The buddy becomes the single live "in progress" signal for the open thread; the activity line in the reply keeps the step timeline but drops its own narration and timer, so nothing says "working" twice.
 - `MascotSprite` loses its PNG tier and the `manifest` prop chain; tests and ADR 0010 references follow.
 - Removing the header Distill button must not hurt the 2026-12-20 loop check (ADR 0014 step 6): the wrap-up offer has to be visible after real sessions.
+- Built note (PR #19): real `agy` 1.5.x streams emit `read_file`, `edit_file`, and `run_command` steps without a structured todo tool, so the plan checklist activates for Claude Code `TodoWrite` runs and stays hidden for Antigravity runs.
