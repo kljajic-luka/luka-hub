@@ -29,6 +29,7 @@ interface DiffDrawerProps {
   workspaceName: string;
   threadId?: string | null;
   initialFilePath?: string | null;
+  onStatusChange?: (status: GitStatusResult) => void;
   onAfterMutate: () => Promise<void>;
 }
 
@@ -39,6 +40,7 @@ export function DiffDrawer({
   workspaceName,
   threadId,
   initialFilePath,
+  onStatusChange,
   onAfterMutate
 }: DiffDrawerProps) {
   const [status, setStatus] = useState<GitStatusResult | null>(null);
@@ -69,6 +71,7 @@ export function DiffDrawer({
         })
       ]);
       setStatus(st);
+      onStatusChange?.(st);
       setDiffResult(df);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load git status/diff");
@@ -179,12 +182,17 @@ export function DiffDrawer({
     }
   }
 
-  const diffLines = (diffResult?.diff ?? "").split("\n");
-  const files = status?.files ?? [];
-  const totalAdd =
-    status?.totalAdditions ?? files.reduce((sum, f) => sum + (f.additions ?? 0), 0);
-  const totalDel =
-    status?.totalDeletions ?? files.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
+  const branchDiff = status?.clean ? diffResult?.branchDiff : undefined;
+  const showingBranchDiff = Boolean(branchDiff);
+  const files = showingBranchDiff ? (branchDiff?.files ?? []) : (status?.files ?? []);
+  const diffLines = (showingBranchDiff ? (branchDiff?.diff ?? "") : (diffResult?.diff ?? "")).split("\n");
+  const hasDiffText = Boolean(showingBranchDiff ? branchDiff?.diff : diffResult?.diff);
+  const totalAdd = showingBranchDiff
+    ? files.reduce((sum, f) => sum + (f.additions ?? 0), 0)
+    : (status?.totalAdditions ?? files.reduce((sum, f) => sum + (f.additions ?? 0), 0));
+  const totalDel = showingBranchDiff
+    ? files.reduce((sum, f) => sum + (f.deletions ?? 0), 0)
+    : (status?.totalDeletions ?? files.reduce((sum, f) => sum + (f.deletions ?? 0), 0));
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -312,6 +320,16 @@ export function DiffDrawer({
             </div>
           )}
 
+          {branchDiff && (
+            <div className="mx-5 mb-2 flex items-center gap-2 rounded-xl bg-[var(--diff-add-bg)] px-3.5 py-2 text-[12.5px] text-[var(--status-ok)]">
+              <GitMerge className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {branchDiff.aheadCommits} {branchDiff.aheadCommits === 1 ? "commit" : "commits"} ahead of{" "}
+                <span className="font-mono">{branchDiff.baseBranch}</span> — committed and ready to merge.
+              </span>
+            </div>
+          )}
+
           {/* File filter */}
           <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-5 pb-3 no-scrollbar">
             <button
@@ -323,7 +341,7 @@ export function DiffDrawer({
                   : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
               }`}
             >
-              All files · {status?.changedCount ?? 0}
+              All files · {files.length}
             </button>
             {files.map((f) => (
               <button
@@ -350,7 +368,7 @@ export function DiffDrawer({
 
           {/* Unified diff */}
           <div className="min-h-[30vh] flex-1 overflow-auto thin-scroll border-y border-[var(--border-hairline)] bg-[var(--bg-canvas)] font-mono text-[12px] leading-[1.65]">
-            {!diffResult?.diff ? (
+            {!hasDiffText ? (
               <div className="flex h-full min-h-[30vh] flex-col items-center justify-center gap-1 px-6 text-center">
                 <span className="font-sans text-[14px] text-[var(--text-secondary)]">Working tree is clean</span>
                 {status?.isWorktree && (

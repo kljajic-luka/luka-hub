@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   GitBranch,
+  GitMerge,
   Info,
   Loader2,
   Minimize2,
@@ -117,6 +118,7 @@ import type {
   ThreadMessage,
   ThreadMode,
   ThreadRecord,
+  ThreadWorktreeSummary,
   TwoStepChainPreset,
   WorkspaceRolePaths,
   WorkspaceWithMeta
@@ -1022,6 +1024,11 @@ export function App() {
           setUnreadDoneThreadIds((previousUnread) => new Set([...previousUnread, ...finishedInBackground]));
           playSound("success");
           triggerHaptic("success");
+          void fetchWorkspaces(false)
+            .then(({ workspaces: wsList }) => {
+              if (!cancelled) setWorkspaces(wsList);
+            })
+            .catch(() => undefined);
         }
 
         const knownThreads = new Set(threadsRef.current.map((thread) => thread.id));
@@ -2717,6 +2724,8 @@ export function App() {
 
   const changedCount =
     activeWorkspace.kind === "repo" ? (gitStatus?.changedCount ?? 0) : 0;
+  const aheadCommits =
+    activeWorkspace.kind === "repo" && gitStatus?.isWorktree ? (gitStatus.aheadCommits ?? 0) : 0;
   const totalAdditions =
     activeWorkspace.kind === "repo"
       ? (gitStatus?.totalAdditions ??
@@ -2956,6 +2965,16 @@ export function App() {
     return out;
   }, [threadsAwaitingReply, combinedActiveRuns]);
 
+  const worktreesByThread = useMemo(() => {
+    const map: Record<string, ThreadWorktreeSummary> = {};
+    for (const ws of workspaces) {
+      for (const wt of ws.worktrees ?? []) {
+        map[wt.threadId] = wt;
+      }
+    }
+    return map;
+  }, [workspaces]);
+
   const resumableThreads = useMemo(() => {
     if (viewMode !== "hub") return [];
     const unseen: Record<string, { kind: "review" | "stopped"; headline: string }> = {};
@@ -2965,9 +2984,10 @@ export function App() {
       awaitingReply: needsYouThreadIds,
       unread: unreadDoneThreadIds,
       running: new Set(combinedActiveRuns.map((run) => run.threadId ?? "")),
-      unseen
+      unseen,
+      worktrees: worktreesByThread
     });
-  }, [viewMode, visibleThreads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates]);
+  }, [viewMode, visibleThreads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates, worktreesByThread]);
 
   const agyAccountSnap = useMemo(
     () => accountsState.accounts?.find((a) => a.agent === "antigravity") ?? null,
@@ -3055,6 +3075,11 @@ export function App() {
     viewModeRef.current = "hub";
     setViewMode("hub");
     setMobileNavOpen(false);
+    void fetchWorkspaces(false)
+      .then(({ workspaces: wsList }) => {
+        if (viewModeRef.current === "hub") setWorkspaces(wsList);
+      })
+      .catch(() => undefined);
   }, [saveCurrentScrollState]);
 
   function jumpToQuestion(focus = false) {
@@ -3318,6 +3343,22 @@ export function App() {
                 </button>
               )}
 
+              {viewMode === "thread" && changedCount === 0 && aheadCommits > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openDiff(null)}
+                  title={`${aheadCommits} ${aheadCommits === 1 ? "commit" : "commits"} ahead of ${gitStatus?.targetBranch ?? "main"} — review and merge`}
+                  aria-label={`Review and merge ${aheadCommits} committed ${aheadCommits === 1 ? "change" : "changes"}`}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[10px] bg-[var(--diff-add-bg)] px-2.5 text-[12.5px] font-medium text-[var(--status-ok)] transition-colors hover:opacity-90"
+                >
+                  <GitMerge className="h-3.5 w-3.5 shrink-0" />
+                  <span>{aheadCommits}</span>
+                  <span className="hidden sm:inline">
+                    {aheadCommits === 1 ? "commit" : "commits"}
+                  </span>
+                </button>
+              )}
+
               {viewMode === "thread" && (
                 <button
                   type="button"
@@ -3411,6 +3452,12 @@ export function App() {
               if (reason !== "Unsent draft") delete scrollStateByThreadRef.current[thread.id];
               focusResumedThreadRef.current = focusConversation;
               void handleSelectThread(thread, reason === "Needs reply" ? { focus: focusConversation } : undefined);
+            }}
+            onReviewWorktree={(thread) => {
+              delete scrollStateByThreadRef.current[thread.id];
+              focusResumedThreadRef.current = false;
+              void handleSelectThread(thread);
+              openDiff(null);
             }}
             brainSyncStatus={brainSyncStatus}
             brainSyncBusy={brainSyncBusy}
@@ -3872,6 +3919,14 @@ export function App() {
         workspaceName={activeWorkspace.name}
         threadId={activeThreadId}
         initialFilePath={diffInitialFile}
+        onStatusChange={(next) => {
+          if (
+            next.workspaceId === activeWorkspaceIdRef.current &&
+            (next.threadId ?? null) === activeThreadIdRef.current
+          ) {
+            setGitStatus(next);
+          }
+        }}
         onAfterMutate={async () => {
           await refreshAll();
         }}

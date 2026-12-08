@@ -499,7 +499,11 @@ export function InspectorPanel({
                         {gitStatus?.worktreeBranch || gitStatus?.branch || "—"}
                       </span>
                       <span className="shrink-0 text-[12px] text-[var(--text-muted)]">
-                        {changedCount === 0 ? "clean" : `${changedCount} changed`}
+                        {changedCount > 0
+                          ? `${changedCount} changed`
+                          : (gitStatus?.aheadCommits ?? 0) > 0
+                            ? `${gitStatus?.aheadCommits} to merge`
+                            : "clean"}
                       </span>
                     </div>
                     <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-muted)]">

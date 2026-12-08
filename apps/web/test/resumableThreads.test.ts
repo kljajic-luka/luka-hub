@@ -73,4 +73,67 @@ describe("getResumableThreads", () => {
       { thread: draft, reason: "Unsent draft" }
     ]);
   });
+
+  it("surfaces uncommitted and committed-ahead worktree threads even after they were opened", () => {
+    const uncommitted = thread("uncommitted", "2026-12-08T08:00:00.000Z");
+    const ready = thread("ready", "2026-12-08T09:00:00.000Z");
+    const draft = thread("draft", "2026-12-08T10:00:00.000Z");
+    const clean = thread("clean", "2026-12-08T11:00:00.000Z");
+
+    const uncommittedWt = {
+      threadId: "uncommitted",
+      branch: "fix/streak-reset",
+      targetBranch: "main",
+      changedCount: 2,
+      totalAdditions: 14,
+      totalDeletions: 3,
+      aheadCommits: 0
+    };
+    const readyWt = {
+      threadId: "ready",
+      branch: "feat/dark-mode",
+      targetBranch: "main",
+      changedCount: 0,
+      totalAdditions: 0,
+      totalDeletions: 0,
+      aheadCommits: 2
+    };
+    const cleanWt = {
+      threadId: "clean",
+      branch: "chore/noop",
+      targetBranch: "main",
+      changedCount: 0,
+      totalAdditions: 0,
+      totalDeletions: 0,
+      aheadCommits: 0
+    };
+
+    expect(
+      getResumableThreads([clean, draft, ready, uncommitted], {
+        drafts: { draft: "Still typing" },
+        awaitingReply: new Set(),
+        unread: new Set(),
+        running: new Set(),
+        worktrees: {
+          uncommitted: uncommittedWt,
+          ready: readyWt,
+          clean: cleanWt
+        }
+      })
+    ).toEqual([
+      {
+        thread: uncommitted,
+        reason: "Uncommitted",
+        headline: "2 files changed (+14 −3) on fix/streak-reset",
+        worktree: uncommittedWt
+      },
+      {
+        thread: ready,
+        reason: "Ready to merge",
+        headline: "2 commits ahead of main on feat/dark-mode",
+        worktree: readyWt
+      },
+      { thread: draft, reason: "Unsent draft" }
+    ]);
+  });
 });
