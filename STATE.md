@@ -1,8 +1,9 @@
 # State
 
-Updated: 2026-12-07T22:00:00.000Z
+Updated: 2026-12-08T12:00:00.000Z
 
 ## Done
+- **Mac mini local agent brainstorm (2026-12-08, Claude Code):** read the 43-page research report and asked Luka four rounds of questions. Recorded as ADR 0024 (local Qwen3.5-9B dispatcher on the 16 GB Mac mini M6 that triggers Opus or Neon runs, with deterministic flow, shadow, then per-source auto, 2+2 runs a night, draft PRs, a 07:15 brief card + push) and `docs/ideas/2026-12-08-mac-mini-local-agent-research-findings.md`. Nothing built or committed yet.
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
 - Completed kickoff architecture interview and locked in v1 design decisions in `docs/adr/0003-hub-v1-design-decisions.md`
 - Phase 1: Upgraded `apps/server` to Hono + Node 22 built-in `node:sqlite`, `Tailscale-User-Login` + `HUB_TOKEN` auth middleware, and personal workspace registry + allowlist
@@ -136,7 +137,8 @@ Updated: 2026-12-07T22:00:00.000Z
 3. **Check on 2026-12-20** (ADR 0014 step 6): lessons added, proposals approved, repeated mistakes in the friction log; improve what got used; decide on the state/handoff view
 4. Once Tailscale is up: `npm run setup:phone -- --check` all ✓ (its end-to-end line confirms the `*.ts.net` Host and `X-Forwarded-For` hop); then add to iPhone home screen per `docs/phone-access.md`. `HUB_TOKEN` no longer needed for the Mac app (ADR 0020)
 5. Sign in A1, A2, A3 with **Add Google account**, then try a real account switch mid-conversation
-- Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move; triage the Dependabot majors
+6. **ADR 0024 Phase 1 (Mac mini, no LLM yet):** 24/7 power settings + SSH + Tailscale + a FileVault choice and a reboot test; hub under launchd; read-only GitHub token; `statusLine` quota file; script collectors; 07:15 morning brief card + phone push. Branch `feat/mac-mini-phase-1`; commit the ADR 0024 docs with it.
+- Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; triage the Dependabot majors
 - **ADR 0018 built & merged to `main` (PRs #17, #18, #19):** test one live Claude `TodoWrite` run once quota resets after `5:30pm`.
 - Pixel buddy: rebuild and restart the live hub to pick up `11332cc` (the 26/28 px placements are replaced by the floating buddy in ADR 0018)
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
@@ -149,4 +151,6 @@ Updated: 2026-12-07T22:00:00.000Z
 - Usage bars: update Claude's reading from Luka's interactive `claude` sessions via a status-line script in `~/.claude-personal/settings.json`?
 - Pixel buddy: move to a paid Rive plan later to ship the `.riv` without the splash, or keep the TS renderer?
 - Where does Luka's brief (with the "no pooling quotas" rule) live? It isn't on disk; amend it to "no silent pooling" wherever it is
+- ADR 0024: the report says Google's 2026-11-30 Antigravity terms ban account rotation and parallel paid accounts on one machine. Luka keeps the manual switcher; check the live terms page anyway?
+- ADR 0024 open items: Stage C criteria, Tier 2 Haiku fallback yes/no, whole hub on the Mac mini or MacBook too, FileVault on or off
 - Deferred: menu-bar wrapper after a week with the Safari Dock app; Web Push on iPhone; Grok routine webhook URLs; which repos the Claude GitHub App may see
