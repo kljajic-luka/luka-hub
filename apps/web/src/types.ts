@@ -368,6 +368,12 @@ export interface RunSummaryData {
   stepCount: number;
 }
 
+export interface KickoffPlanData {
+  v1Summary: string | null;
+  startingStep: string | null;
+  nextSteps: string[];
+}
+
 export interface AgentActivityItem {
   id?: string;
   kind: "thinking" | "tool";
@@ -405,6 +411,7 @@ export interface MessageMetadata {
   narrations?: RunNarrationEntry[];
   todos?: PlanTodoItem[];
   runSummary?: RunSummaryData;
+  kickoffPlan?: KickoffPlanData;
   questionAnswers?: Record<string, string | string[]>;
   questionAnsweredAt?: string;
   interrupted?: boolean;

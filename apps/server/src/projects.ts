@@ -239,6 +239,21 @@ export interface KickoffPlan {
   openQuestions: string[];
 }
 
+export interface KickoffPlanMeta {
+  v1Summary: string | null;
+  startingStep: string | null;
+  nextSteps: string[];
+}
+
+export function toKickoffPlanMeta(plan: KickoffPlan): KickoffPlanMeta | null {
+  if (!plan.v1Summary && !plan.startingStep && plan.nextSteps.length === 0) return null;
+  return {
+    v1Summary: plan.v1Summary,
+    startingStep: plan.startingStep,
+    nextSteps: plan.nextSteps
+  };
+}
+
 export function isInitialKickoffState(markdown: string): boolean {
   const parsed = parseStateMarkdown(markdown);
   return (

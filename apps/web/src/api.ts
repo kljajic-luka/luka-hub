@@ -152,7 +152,11 @@ export async function registerWorkspace(payload: {
 }
 
 /** Day one: turns an intention into a repo + workspace + kickoff thread (server seeds STATE.md). */
-export async function createProject(payload: { intention: string; name?: string }): Promise<{
+export async function createProject(payload: {
+  intention: string;
+  name?: string;
+  defaultAgent?: string;
+}): Promise<{
   workspace: WorkspaceWithMeta;
   thread: ThreadRecord;
   kickoffPrompt: string;

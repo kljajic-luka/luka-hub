@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type {
+  AccountSnapshot,
+  AgentTelemetry,
   AutoRunState,
   BrainSyncResult,
   BrainSyncStatus,
@@ -47,7 +49,9 @@ interface CompanyHubProps {
   onNewThread: (workspaceId: string) => void;
   onRegisterRepo: (repo: DiscoveredRepo) => Promise<void>;
   /** Day one: creates a project from an intention and opens its kickoff thread. Rejects with a readable message. */
-  onStartProject: (intention: string, name?: string) => Promise<void>;
+  onStartProject: (intention: string, name?: string, defaultAgent?: string) => Promise<void>;
+  agents?: AgentTelemetry[];
+  accounts?: AccountSnapshot[] | null;
   /** Saves a repo's file map (ADR 0014); null resets it to the preset or hub conventions. */
   onSaveRoles: (workspaceId: string, roles: WorkspaceRolePaths | null) => Promise<void>;
   onOpenBrainTab: () => void;
@@ -187,6 +191,8 @@ export function CompanyHub({
   onNewThread,
   onRegisterRepo,
   onStartProject,
+  agents = [],
+  accounts = null,
   onSaveRoles,
   onOpenBrainTab,
   autoRunState,
@@ -304,7 +310,9 @@ export function CompanyHub({
         </header>
 
         {/* Day one: nothing to resume yet, so the first thing offered is turning an intention into work. */}
-        {repoWorkspaces.length === 0 && <StartProjectCard prominent onStart={onStartProject} />}
+        {repoWorkspaces.length === 0 && (
+          <StartProjectCard prominent agents={agents} accounts={accounts} onStart={onStartProject} />
+        )}
 
         {/* ADR 0024: the 07:15 morning brief, while it waits for a verdict. */}
         <MorningBriefCard className="" openedDate={openedBriefDate} onVerdictSaved={onBriefVerdictSaved} />
@@ -487,6 +495,7 @@ export function CompanyHub({
         )}
 
         {/* Projects */}
+        {(repoWorkspaces.length > 0 || unregistered.length > 0) && (
         <section>
           <div className="mb-3 flex items-center justify-between gap-2 px-1">
             <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">Projects</h2>
@@ -503,17 +512,21 @@ export function CompanyHub({
           </div>
           {repoWorkspaces.length > 0 && startingProject && (
             <div className="mb-3">
-              <StartProjectCard prominent={false} onStart={onStartProject} onCancel={() => setStartingProject(false)} />
+              <StartProjectCard
+                prominent={false}
+                agents={agents}
+                accounts={accounts}
+                onStart={onStartProject}
+                onCancel={() => setStartingProject(false)}
+              />
             </div>
           )}
 
           {repoWorkspaces.length === 0 ? (
-            <div className="rounded-2xl bg-[var(--bg-surface)] px-6 py-10 text-center hairline">
-              <p className="text-[14px] text-[var(--text-secondary)]">No projects yet</p>
+            <div className="rounded-2xl bg-[var(--bg-surface)] px-6 py-8 text-center hairline">
+              <p className="text-[14px] text-[var(--text-secondary)]">No projects registered yet</p>
               <p className="mt-1 text-[13px] text-[var(--text-muted)]">
-                {unregistered.length > 0
-                  ? "Register one of the repositories found in your projects folder below."
-                  : "Projects under your projects root will show up here."}
+                Register one of the repositories found in your projects folder below.
               </p>
             </div>
           ) : (
@@ -624,6 +637,7 @@ export function CompanyHub({
             </div>
           )}
         </section>
+        )}
 
         {/* Discovered repos, collapsed by default */}
         {unregistered.length > 0 && (

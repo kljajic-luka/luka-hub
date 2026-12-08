@@ -206,6 +206,22 @@ describe("POST /api/projects", () => {
     const b = (await (await post({ intention: "Tiny bakery" })).json()) as { workspace: { path: string } };
     expect(a.workspace.path).not.toBe(b.workspace.path);
   });
+
+  it("honours an explicit defaultAgent and rejects unknown agents", async () => {
+    const { post, projectsRoot } = await setup();
+    const bad = await post({ intention: "Tiny bakery", defaultAgent: "bogus" });
+    expect(bad.status).toBe(400);
+    await expect(fs.readdir(projectsRoot)).rejects.toThrow();
+
+    const ok = await post({ intention: "Tiny bakery", defaultAgent: "grok" });
+    expect(ok.status).toBe(201);
+    const body = (await ok.json()) as {
+      workspace: { defaultAgent: string };
+      thread: { activeAgent: string };
+    };
+    expect(body.workspace.defaultAgent).toBe("grok");
+    expect(body.thread.activeAgent).toBe("grok");
+  });
 });
 
 describe("kickoff STATE.md sync", () => {
@@ -400,12 +416,13 @@ ${questionsJson}
 
     // Retry succeeds and syncs the kickoff plan + open question into STATE.md.
     failNext = false;
-    await (await reqJson("/api/chat/stream", {
+    const kickoffSseText = await (await reqJson("/api/chat/stream", {
       agent: "antigravity",
       threadId: created.thread.id,
       workspaceId: created.workspace.id,
       prompt: created.kickoffPrompt
     })).text();
+    expect(kickoffSseText).toContain('"kickoffPlan":{"v1Summary":"A clean sourdough menu page with a pickup order request form."');
 
     const stateAfterKickoff = await fs.readFile(path.join(created.workspace.path, "STATE.md"), "utf8");
     const parsedAfterKickoff = parseStateMarkdown(stateAfterKickoff);
@@ -433,6 +450,11 @@ ${questionsJson}
     // Answer the kickoff question card via /api/chat/stream.
     const questionMsg = db.listMessages(created.thread.id).find((m) => Array.isArray(m.metadata?.questions));
     expect(questionMsg).toBeTruthy();
+    expect(questionMsg?.metadata?.kickoffPlan).toEqual({
+      v1Summary: "A clean sourdough menu page with a pickup order request form.",
+      startingStep: "Build `index.html` and `menu.json`.",
+      nextSteps: ["Add the pickup order form.", "Check mobile responsiveness."]
+    });
     await (await reqJson("/api/chat/stream", {
       agent: "antigravity",
       threadId: created.thread.id,
