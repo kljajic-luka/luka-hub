@@ -162,6 +162,21 @@ const LAST_THREAD_KEY = "luka_last_thread_id";
 const VOICE_TIDY_MIN_WORDS = 25;
 const THEME_KEY = "luka_hub_theme";
 
+type QueuedPrompt = {
+  id: string;
+  text: string;
+  agent: string;
+  persona?: string;
+  threadId: string;
+  paused?: boolean;
+  unconfirmed?: boolean;
+};
+
+function pendingQuestionCount(messages: readonly ThreadMessage[]): number {
+  const latest = messages.findLast((message) => message.role === "assistant");
+  return latest?.metadata?.questionAnswers ? 0 : (latest?.metadata?.questions?.length ?? 0);
+}
+
 function getInitialTheme(): "dark" | "light" {
   try {
     const saved = localStorage.getItem(THEME_KEY);
@@ -289,9 +304,16 @@ export function App() {
   const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
   const [dismissedNudgeKey, setDismissedNudgeKey] = useState<string | null>(null);
-  const [queuedPrompts, setQueuedPrompts] = useState<
-    Array<{ id: string; text: string; agent: string; persona?: string; threadId: string; paused?: boolean }>
-  >([]);
+  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
+  // Publish queue transitions before releasing the send guard so an older effect cannot resend an item.
+  const queuedPromptsRef = useRef<QueuedPrompt[]>(queuedPrompts);
+  const updateQueuedPrompts = useCallback((update: (current: QueuedPrompt[]) => QueuedPrompt[]) => {
+    const next = update(queuedPromptsRef.current);
+    queuedPromptsRef.current = next;
+    setQueuedPrompts(next);
+  }, []);
+  const sendingQueueRef = useRef(new Map<string, string>());
+  const [sendingQueue, setSendingQueue] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [stoppingThreads, setStoppingThreads] = useState<ReadonlySet<string>>(() => new Set());
   const [recentlyFinishedThreadId, setRecentlyFinishedThreadId] = useState<string | null>(null);
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
@@ -753,8 +775,7 @@ export function App() {
         updateThreadMessages(threadId, (prev) =>
           mergeFetchedMessagesWithLive(data.messages, prev, runsByThreadRef.current[threadId])
         );
-        const latest = data.messages.findLast((message) => message.role === "assistant");
-        const awaitingReply = Boolean(latest?.metadata?.questions?.length && !latest.metadata.questionAnswers);
+        const awaitingReply = pendingQuestionCount(data.messages) > 0;
         setThreadsAwaitingReply((prev) => {
           if (awaitingReply === prev.has(threadId)) return prev;
           const next = new Set(prev);
@@ -862,22 +883,18 @@ export function App() {
             return;
           }
 
-          const fallbackThread =
-            (savedId ? threadList.find((t) => t.id === savedId) : null) ??
-            threadList[0] ??
-            null;
-          if (fallbackThread) {
-            activeWorkspaceIdRef.current = fallbackThread.workspaceId;
-            activeThreadIdRef.current = fallbackThread.id;
+          const savedThread = threadList.find((t) => t.id === savedId);
+          if (savedThread) {
+            activeWorkspaceIdRef.current = savedThread.workspaceId;
+            activeThreadIdRef.current = savedThread.id;
             viewModeRef.current = "thread";
-            setActiveWorkspaceId(fallbackThread.workspaceId);
-            setActiveThreadId(fallbackThread.id);
-            setSelectedAgentForThread(fallbackThread.id, fallbackThread.activeAgent || "claude");
+            setActiveWorkspaceId(savedThread.workspaceId);
+            setActiveThreadId(savedThread.id);
+            setSelectedAgentForThread(savedThread.id, savedThread.activeAgent || "claude");
             setViewMode("thread");
-            saveLastThreadId(fallbackThread.id);
             await Promise.all([
-              loadThreadMessages(fallbackThread.id, { syncSelectedAgent: true }).catch(() => undefined),
-              loadWorkspaceDetails(fallbackThread.workspaceId, fallbackThread.id)
+              loadThreadMessages(savedThread.id, { syncSelectedAgent: true }).catch(() => undefined),
+              loadWorkspaceDetails(savedThread.workspaceId, savedThread.id)
             ]);
           } else {
             activeWorkspaceIdRef.current = "global";
@@ -886,7 +903,8 @@ export function App() {
             setActiveWorkspaceId("global");
             setActiveThreadId(null);
             setViewMode("hub");
-            await loadWorkspaceDetails("global", null, "brain");
+            saveLastThreadId(null);
+            void loadWorkspaceDetails("global", null, "brain").catch(() => undefined);
           }
           setError(null);
           return;
@@ -1176,7 +1194,7 @@ export function App() {
         liveRun.abortController.abort();
         clearThreadRun(threadId, liveRun.streamingMessageId);
       }
-      setQueuedPrompts((prev) => prev.filter((q) => q.threadId !== threadId));
+      updateQueuedPrompts((prev) => prev.filter((q) => q.threadId !== threadId));
       try {
         await deleteThread(threadId);
         delete threadLoadSeqRef.current[threadId];
@@ -1211,7 +1229,7 @@ export function App() {
         setError(err instanceof Error ? err.message : "Failed to delete thread");
       }
     },
-    [threads, handleSelectThread, clearThreadRun, setError, setPromptForKey]
+    [threads, handleSelectThread, clearThreadRun, setError, setPromptForKey, updateQueuedPrompts]
   );
 
   const handleToggleMode = useCallback(
@@ -1394,6 +1412,13 @@ export function App() {
     []
   );
 
+  const pauseFollowUps = useCallback((threadId: string) => {
+    updateQueuedPrompts((prev) => prev.some((item) => item.threadId === threadId && !item.paused)
+      ? prev.map((item) => item.threadId === threadId ? { ...item, paused: true } : item)
+      : prev
+    );
+  }, [updateQueuedPrompts]);
+
   const consumeRunEvents = useCallback(
     async (opts: {
       events: AsyncIterable<StreamEvent>;
@@ -1406,6 +1431,7 @@ export function App() {
       let currentMsg = opts.initialMsg;
       let activeAssistantId = opts.initialMsg.id;
       let activeUserId = opts.userMessageLocalId;
+      let acknowledged = activeUserId === undefined;
       let finalText = currentMsg.content;
       let streamErr: string | undefined;
       let cancelled = false;
@@ -1479,7 +1505,10 @@ export function App() {
                 ...(serverUserMsgId ? { userMessageId: serverUserMsgId } : {})
               });
             }
-            if (nextRunId) opts.onAccepted?.();
+            if (nextRunId) {
+              acknowledged = true;
+              opts.onAccepted?.();
+            }
             if (serverUserMsgId && activeUserId && activeUserId !== serverUserMsgId) {
               const targetUserLocalId = activeUserId;
               activeUserId = serverUserMsgId;
@@ -1552,8 +1581,12 @@ export function App() {
             flushNow();
           }
         }
+      } catch (err) {
+        if (acknowledged) pauseFollowUps(opts.threadId);
+        throw err;
       } finally {
         flushNow();
+        if (acknowledged && streamErr && !cancelled) pauseFollowUps(opts.threadId);
         clearThreadRun(opts.threadId, activeAssistantId);
       }
 
@@ -1565,6 +1598,7 @@ export function App() {
     [
       applyThreadLiveUpdates,
       clearThreadRun,
+      pauseFollowUps,
       refreshGitStatusDebounced,
       setThreadError,
       showToast,
@@ -1947,25 +1981,19 @@ export function App() {
     setStoppingThreads(new Set(stoppingRuns.keys()));
     haptic("light");
 
-    const pauseQueue = () => {
-      setQueuedPrompts((prev) =>
-        prev.map((q) => (q.threadId === targetThreadId ? { ...q, paused: true } : q))
-      );
-    };
-
     if (nextQueuedId) {
-      setQueuedPrompts((prev) => {
+      updateQueuedPrompts((prev) => {
         const next = prev.find((item) => item.id === nextQueuedId);
         return next ? [{ ...next, paused: false }, ...prev.filter((item) => item.id !== nextQueuedId)] : prev;
       });
     } else {
-      pauseQueue();
+      pauseFollowUps(targetThreadId);
     }
 
     // Keep listening until the detached run reaches a terminal state on the server.
     void cancelRun(runId).catch(() => {
       if (stoppingRuns.get(targetThreadId) !== runId) return;
-      pauseQueue();
+      pauseFollowUps(targetThreadId);
       clearStopping(targetThreadId, runId);
       showToast("Couldn’t stop the run. Try again.", "error");
     });
@@ -1985,27 +2013,56 @@ export function App() {
     [runStreamingTurn]
   );
 
-  // Auto-pop next non-paused queued follow-up prompt when that specific thread finishes
-  useEffect(() => {
-    for (const next of queuedPrompts) {
-      if (next.paused) continue;
-      if (runsByThreadRef.current[next.threadId] || stoppingRunsRef.current.has(next.threadId)) continue;
+  const isWaitingForDecision = useCallback((threadId: string) => {
+    return threadsAwaitingReply.has(threadId) ||
+      pendingQuestionCount(messagesByThreadRef.current[threadId] ?? []) > 0;
+  }, [threadsAwaitingReply]);
 
-      const thread = threadsRef.current.find((t) => t.id === next.threadId);
-      if (!thread) continue;
+  const sendQueuedPrompt = useCallback(async (item: QueuedPrompt) => {
+    const { threadId } = item;
+    const thread = threadsRef.current.find((t) => t.id === threadId);
+    const sendingItems = sendingQueueRef.current;
+    if (!thread || sendingItems.has(threadId) || runsByThreadRef.current[threadId] ||
+        stoppingRunsRef.current.has(threadId) || isWaitingForDecision(threadId) ||
+        activeRuns.some((run) => run.threadId === threadId)) return;
 
-      setQueuedPrompts((prev) => prev.filter((q) => q.id !== next.id));
-      void executePromptInThread({
-        promptText: next.text,
-        agent: next.agent,
-        persona: next.persona,
-        threadId: thread.id,
+    sendingItems.set(threadId, item.id);
+    setSendingQueue(new Map(sendingItems));
+    let accepted = false;
+    try {
+      await runStreamingTurn({
+        promptText: item.text,
+        agent: item.agent,
+        persona: item.persona,
+        threadId,
         workspaceId: thread.workspaceId,
-        mode: thread.mode
+        mode: thread.mode,
+        onAccepted: () => {
+          accepted = true;
+          updateQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id));
+        }
       });
-      break;
+    } finally {
+      if (!accepted) {
+        updateQueuedPrompts((prev) => prev.map((q) =>
+          q.id === item.id ? { ...q, paused: true, unconfirmed: true } : q
+        ));
+      }
+      sendingItems.delete(threadId);
+      setSendingQueue(new Map(sendingItems));
     }
-  }, [queuedPrompts, runsByThread, threads, executePromptInThread]);
+  }, [runStreamingTurn, isWaitingForDecision, activeRuns, updateQueuedPrompts]);
+
+  useEffect(() => {
+    const visitedThreads = new Set<string>();
+    for (const next of queuedPromptsRef.current) {
+      if (visitedThreads.has(next.threadId)) continue;
+      visitedThreads.add(next.threadId);
+      const latest = messagesByThreadRef.current[next.threadId]?.findLast((message) => message.role === "assistant");
+      if (next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
+      void sendQueuedPrompt(next);
+    }
+  }, [queuedPrompts, runsByThread, threads, messagesByThread, sendingQueue, sendQueuedPrompt]);
 
   async function handleSend(e?: FormEvent) {
     e?.preventDefault();
@@ -2022,9 +2079,9 @@ export function App() {
         persona: selectedAgent === "grok" ? selectedPersona : undefined,
         threadId: currentThread.id
       };
-      setQueuedPrompts((prev) => [...prev, queuedItem]);
+      updateQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
-      showToast("Queued — will send when current turn finishes");
+      showToast("Follow-up queued");
       return;
     }
 
@@ -2775,6 +2832,8 @@ export function App() {
   const threadQueue = activeThreadId
     ? queuedPrompts.filter((q) => q.threadId === activeThreadId)
     : [];
+  const queueWaitingForDecision = Boolean(activeThreadId && !busy && isWaitingForDecision(activeThreadId));
+  const queueWaitingForRemoteRun = !busy && activeRuns.some((run) => run.threadId === activeThreadId);
   const agentDisplayName =
     selectedAgent === "grok"
       ? `@${selectedPersona}`
@@ -2784,10 +2843,20 @@ export function App() {
 
   const goHome = useCallback(() => {
     saveCurrentScrollState();
+    saveLastThreadId(null);
     viewModeRef.current = "hub";
     setViewMode("hub");
     setMobileNavOpen(false);
   }, [saveCurrentScrollState]);
+
+  function jumpToQuestion(focus = false) {
+    const cards = mainScrollRef.current?.querySelectorAll<HTMLElement>('[data-question-card="true"]');
+    const latest = cards?.[cards.length - 1];
+    if (!latest) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    latest.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
+    if (focus) latest.focus({ preventScroll: true });
+  }
 
   const renderLivingBuddy = () => {
     const streamingMsg =
@@ -2799,13 +2868,7 @@ export function App() {
         ? ([...messages].reverse().find((m) => m.role === "assistant") ?? null)
         : null;
     const contextMsg = streamingMsg ?? lastAssistant;
-    const pendingQuestionsCount =
-      !streamingMsg &&
-      lastAssistant &&
-      Array.isArray(lastAssistant.metadata?.questions) &&
-      !lastAssistant.metadata?.questionAnswers
-        ? lastAssistant.metadata.questions.length
-        : 0;
+    const pendingQuestionsCount = streamingMsg || viewMode !== "thread" ? 0 : pendingQuestionCount(messages);
     const isPendingGrok =
       !streamingMsg &&
       pendingGrokRequests.some((r) => r.threadId === activeThreadId && r.status === "pending");
@@ -2851,12 +2914,7 @@ export function App() {
         wrapUpOfferText={canOfferDistill ? "Done! Save what we learned?" : null}
         onAcceptWrapUpOffer={() => void handleSaveWhatWeLearned()}
         onJumpToBottom={jumpToLatest}
-        onJumpToQuestions={() => {
-          const cards = mainScrollRef.current?.querySelectorAll('[data-question-card="true"]');
-          const latest = cards?.[cards.length - 1];
-          const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-          latest?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
-        }}
+        onJumpToQuestions={() => jumpToQuestion()}
         composerTyping={composerTyping}
         onOpenFileDiff={(filePath) => openDiff(filePath)}
         onOpenMascotLab={openMascotLab}
@@ -3271,55 +3329,70 @@ export function App() {
                 )}
 
                 {threadQueue.length > 0 && (
-                  <div className="mb-2 space-y-1.5">
-                    {threadQueue.map((item, idx) => (
-                      <div
-                        key={item.id}
-                        className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] hairline anim-rise"
-                      >
-                        <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">
-                          {item.paused ? "Paused" : `Queued ${threadQueue.length > 1 ? `#${idx + 1}` : ""}`}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">
-                          {item.text}
-                        </span>
+                  <div className="mb-2 max-h-[25dvh] space-y-1.5 overflow-y-auto thin-scroll" aria-label="Follow-up queue" role="region">
+                    {queueWaitingForDecision && (
+                      <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3 text-[12.5px] text-[var(--accent-fg)]">
+                        <span role="status">Follow-ups are waiting for your decision.</span>
                         <button
                           type="button"
-                          disabled={stopping || (busy && !activeRunId)}
                           onClick={() => {
-                            if (runsByThreadRef.current[item.threadId]) {
-                              stopGeneration(item.threadId, item.id);
-                            } else {
-                              const thread = threadsRef.current.find((t) => t.id === item.threadId);
-                              if (!thread) return;
-                              setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id));
-                              void executePromptInThread({
-                                promptText: item.text,
-                                agent: item.agent,
-                                persona: item.persona,
-                                threadId: thread.id,
-                                workspaceId: thread.workspaceId,
-                                mode: thread.mode
-                              });
-                            }
+                            if (pendingQuestionCount(messages)) jumpToQuestion(true);
+                            else if (activeThread) void handleSelectThread(activeThread, { focus: true });
                           }}
-                          className="btn btn-ghost btn-sm !h-6 !px-2 !text-[11.5px] text-[var(--accent-fg)]"
+                          className="btn btn-ghost btn-sm min-h-[44px] shrink-0 sm:min-h-8"
                         >
-                          <Send className="h-3 w-3" />
-                          {busy ? "Stop & send" : "Send now"}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Remove queued message"
-                          onClick={() =>
-                            setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
-                          }
-                          className="btn-icon btn-icon-sm !h-6 !w-6"
-                        >
-                          <X className="h-3 w-3" />
+                          View decision
                         </button>
                       </div>
-                    ))}
+                    )}
+                    {threadQueue.map((item, idx) => {
+                      const sendingItem = sendingQueue.get(item.threadId) === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] hairline anim-rise"
+                        >
+                          <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">
+                            {sendingItem ? "Sending…" : item.unconfirmed ? "Unconfirmed" : item.paused ? "Paused" : threadQueue.length > 1 ? `Queued #${idx + 1}` : "Queued"}
+                          </span>
+                          <span className="min-w-0 flex-1 text-[var(--text-secondary)]">
+                            <span className="block truncate" title={item.text}>{item.text}</span>
+                            {item.unconfirmed && !sendingItem && (
+                              <span className="block text-[11.5px] text-[var(--text-muted)]" role="status">
+                                Check the thread before retrying.
+                              </span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={queueWaitingForDecision || queueWaitingForRemoteRun || stopping ||
+                              (busy ? !activeRunId : sendingQueue.has(item.threadId))}
+                            onClick={() => {
+                              if (runsByThreadRef.current[item.threadId]) {
+                                stopGeneration(item.threadId, item.id);
+                              } else {
+                                void sendQueuedPrompt(item);
+                              }
+                            }}
+                            className="btn btn-ghost btn-sm min-h-[44px] shrink-0 !px-2 !text-[11.5px] text-[var(--accent-fg)] sm:min-h-8"
+                          >
+                            <Send aria-hidden className="h-3 w-3" />
+                            {busy && !sendingItem ? "Stop & send" : item.unconfirmed ? "Retry" : "Send now"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sendingItem}
+                            aria-label="Remove queued message"
+                            onClick={() =>
+                              updateQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
+                            }
+                            className="btn-icon !h-11 !w-11 shrink-0 sm:!h-8 sm:!w-8"
+                          >
+                            <X aria-hidden className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
