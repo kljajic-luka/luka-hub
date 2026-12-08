@@ -1,11 +1,12 @@
 import type { ThreadRecord } from "../types.ts";
 
-export type ResumeReason = "Needs reply" | "Review update" | "Unsent draft";
+export type ResumeReason = "Needs reply" | "Review update" | "Running" | "Unsent draft";
 
 const priority: Record<ResumeReason, number> = {
   "Needs reply": 0,
   "Review update": 1,
-  "Unsent draft": 2
+  "Running": 2,
+  "Unsent draft": 3
 };
 
 export function getResumableThreads(
@@ -20,9 +21,11 @@ export function getResumableThreads(
   const result: Array<{ thread: ThreadRecord; reason: ResumeReason }> = [];
   for (const thread of threads) {
     const id = thread.id;
-    if (!signals.running.has(id) && signals.awaitingReply.has(id)) {
+    if (signals.running.has(id)) {
+      result.push({ thread, reason: "Running" });
+    } else if (signals.awaitingReply.has(id)) {
       result.push({ thread, reason: "Needs reply" });
-    } else if (!signals.running.has(id) && signals.unread.has(id)) {
+    } else if (signals.unread.has(id)) {
       result.push({ thread, reason: "Review update" });
     } else if (signals.drafts[id]?.trim()) {
       result.push({ thread, reason: "Unsent draft" });

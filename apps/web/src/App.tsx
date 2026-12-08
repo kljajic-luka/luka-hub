@@ -924,70 +924,60 @@ export function App() {
   // Poll active runs lightly when any thread is busy or on CompanyHub
   useEffect(() => {
     let cancelled = false;
+    let polling = false;
     async function poll() {
+      if (polling) return;
+      polling = true;
       try {
         const { runs: current, needsReplyThreadIds } = await fetchRunActivity();
         if (cancelled) return;
+        const previous = prevActiveRunsRef.current;
+        prevActiveRunsRef.current = current;
+        setActiveRuns(current);
         setThreadsAwaitingReply(new Set(needsReplyThreadIds));
-        const knownThreads = new Set(threadsRef.current.map((thread) => thread.id));
-        if (needsReplyThreadIds.some((id) => !knownThreads.has(id))) {
-          void fetchThreads().then((refreshed) => {
-            if (!cancelled) setThreads(refreshed);
-          }).catch(() => undefined);
-        }
-        const prev = prevActiveRunsRef.current;
-        const endedCurrent = prev.find(
-          (p) =>
-            !current.some((c) => c.id === p.id) &&
-            p.threadId === activeThreadIdRef.current &&
-            p.threadId &&
-            !runsByThreadRef.current[p.threadId]
-        );
-        if (endedCurrent?.threadId) {
-          void loadThreadMessages(endedCurrent.threadId).catch(() => undefined);
-        }
-        const endedBg = prev.find(
-          (p) =>
-            !current.some((c) => c.id === p.id) &&
-            (p.threadId !== activeThreadIdRef.current || viewModeRef.current !== "thread")
-        );
-        if (endedBg && (!endedBg.threadId || !runsByThreadRef.current[endedBg.threadId])) {
-          if (endedBg.threadId) {
-            void loadThreadMessages(endedBg.threadId).catch(() => undefined);
-            const tid = endedBg.threadId;
-            const threadTitle = threadsRef.current.find((t) => t.id === tid)?.title ?? "Thread";
-            setUnreadDoneThreadIds((prevUnread) => {
-              const next = new Set(prevUnread);
-              next.add(tid);
-              return next;
+
+        const runningThreadIds = new Set(current.map((run) => run.threadId));
+        const finishedInBackground: string[] = [];
+        for (const { threadId } of previous) {
+          if (!threadId || runningThreadIds.has(threadId) || runsByThreadRef.current[threadId]) continue;
+
+          void loadThreadMessages(threadId).catch(() => undefined);
+          if (viewModeRef.current === "thread" && threadId === activeThreadIdRef.current) continue;
+
+          finishedInBackground.push(threadId);
+          const threadTitle = threadsRef.current.find((thread) => thread.id === threadId)?.title ?? "Thread";
+          if (shouldFireDesktopNotification({
+            permission: getNotificationPermission(),
+            enabled: readNotificationsEnabled(),
+            documentHidden: document.hidden,
+            moment: "done"
+          })) {
+            showRunNotification({
+              title: `${threadTitle} finished`,
+              body: "Ready for your review.",
+              threadId,
+              onFocusThread: (targetId) => {
+                const found = threadsRef.current.find((thread) => thread.id === targetId);
+                if (found) void selectThreadRef.current(found);
+              }
             });
-            if (
-              typeof document !== "undefined" &&
-              shouldFireDesktopNotification({
-                permission: getNotificationPermission(),
-                enabled: readNotificationsEnabled(),
-                documentHidden: document.hidden,
-                moment: "done"
-              })
-            ) {
-              showRunNotification({
-                title: `${threadTitle} finished`,
-                body: "Ready for your review.",
-                threadId: tid,
-                onFocusThread: (targetId) => {
-                  const found = threadsRef.current.find((t) => t.id === targetId);
-                  if (found) void selectThreadRef.current(found);
-                }
-              });
-            }
           }
+        }
+        if (finishedInBackground.length > 0) {
+          setUnreadDoneThreadIds((previousUnread) => new Set([...previousUnread, ...finishedInBackground]));
           playSound("success");
           triggerHaptic("success");
         }
-        prevActiveRunsRef.current = current;
-        setActiveRuns(current);
+
+        const knownThreads = new Set(threadsRef.current.map((thread) => thread.id));
+        if ([...needsReplyThreadIds, ...runningThreadIds].some((id) => id && !knownThreads.has(id))) {
+          const refreshed = await fetchThreads();
+          if (!cancelled) setThreads(refreshed);
+        }
       } catch {
-        // Ignore transient polling failures
+        // Keep the current activity visible through transient polling failures.
+      } finally {
+        polling = false;
       }
     }
     void poll();
