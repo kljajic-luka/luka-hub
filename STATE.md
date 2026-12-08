@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-08T12:50:00.000Z
+Updated: 2026-12-08T13:30:00.000Z
 
 ## Done
 - **Dock workflow polish (Codex):** Morning Brief verdicts show saving and retry feedback, retain failed edits and rejection reasons, and confirm when saved. Dated notification links open the expanded brief on Home before repository summaries finish loading. Home can reopen running conversations across companies in one action and keeps every observed background completion available for review. Verified with Chromium at 1440, 390 and 320 px using an isolated Hub with a scripted agent and SQLite.
@@ -144,7 +144,7 @@ Updated: 2026-12-08T12:50:00.000Z
 - Dependabot PRs #2-#8 open (major bumps: TypeScript 7, Vite 8, Vitest 5, ESLint 10, `@types/node` 26)
 
 ## Next
-- Session retro (PR #31): Luka reviews and squash-merges → rebuild + restart the hub → open the review sheet on a real edit thread, tap **End session**, click through the deck (Accept writes into the worktree). Measure by 2026-12-15 (ADR 0025): retros run, skip share, proposed vs accepted. Then brainstorm slice 2 (PR-merged trigger, CLI/agy transcripts, iPhone push via the watch loop's `watch/push.ts`, skill/hook/test rungs)
+- Session retro: PR #31 merged; `main` rebuilt and the hub restarted 2026-12-08 (Mac app relaunched, iPhone app relaunched over the cable; both serve bundle `index-Dn20FEmD.js`, `/api/threads/:id/retro` live, idle scheduler on). Luka: on a real edit thread open the review sheet, tap **End session**, click through the deck once. Measure by 2026-12-15 (ADR 0025), then brainstorm slice 2 (PR-merged trigger, CLI/agy transcripts, iPhone push via `watch/push.ts`, skill/hook/test rungs)
 0. Luka: review and squash-merge PR #21 (`feat/composer-buddy-core` -> `feat/iphone-app`), PR #22 (`feat/premium-web` -> `feat/composer-buddy-core`), and PR #23 (`feat/native-shells` -> `feat/premium-web`), and test haptics feel, two-finger long press Settings, and a 5+ min locked walk with AirPods on the physical iPhone (reinstall every 7 days).
 1. Luka: push the four branches, open PRs, create and push `luka-brain`
 2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
