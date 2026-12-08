@@ -324,8 +324,11 @@ function DiffMeter({ run, limits }: { run: AutoRunView; limits?: { lines: number
 function ShotStrip({ run }: { run: AutoRunView }) {
   const shots = run.shots ?? [];
   const [index, setIndex] = useState<number | null>(null);
+  const thumbs = useRef<(HTMLButtonElement | null)[]>([]);
+  const lastIndex = useRef(0);
   if (shots.length === 0) return null;
   const current = index === null ? null : shots[index];
+  if (index !== null) lastIndex.current = index;
   const go = (delta: number) => setIndex((i) => (i === null ? i : (i + delta + shots.length) % shots.length));
   return (
     <>
@@ -333,6 +336,9 @@ function ShotStrip({ run }: { run: AutoRunView }) {
         {shots.map((shot, i) => (
           <li key={shot.file} className="shrink-0">
             <button
+              ref={(el) => {
+                thumbs.current[i] = el;
+              }}
               type="button"
               onClick={() => setIndex(i)}
               className="block rounded-[10px] text-left auto-tap"
@@ -355,6 +361,13 @@ function ShotStrip({ run }: { run: AutoRunView }) {
           <Dialog.Overlay className="anim-overlay fixed inset-0 z-[60] bg-black/85" />
           <Dialog.Content
             aria-describedby={undefined}
+            onCloseAutoFocus={(e) => {
+              // No Dialog.Trigger here: hand focus back to the thumbnail of the last shot seen.
+              e.preventDefault();
+              const thumb = thumbs.current[lastIndex.current];
+              thumb?.focus();
+              thumb?.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }}
             onKeyDown={(e) => {
               if (e.key === "ArrowRight") go(1);
               if (e.key === "ArrowLeft") go(-1);
@@ -573,7 +586,7 @@ function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions
                   {line}
                 </p>
               ))}
-              {run.mergeCommit && <p className="mt-1.5 font-mono text-[11.5px] text-[var(--text-muted)]">{run.mergeCommit}</p>}
+              {run.mergeCommit && <p className="mt-1.5 break-all font-mono text-[11.5px] text-[var(--text-muted)]">{run.mergeCommit}</p>}
               <ShotStrip run={run} />
             </div>
           )}
