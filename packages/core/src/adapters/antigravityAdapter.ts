@@ -141,6 +141,10 @@ export function buildAntigravityChildEnv(
   if (config.home) {
     clean.HOME = config.home;
     clean[AGY_FORCE_FILE_TOKEN_STORAGE_ENV] = "1";
+  } else {
+    // The host login lives in the Keychain. An inherited flag (e.g. a hub started from an
+    // auto-run agent's shell) would point host turns at a token file that doesn't exist.
+    delete clean[AGY_FORCE_FILE_TOKEN_STORAGE_ENV];
   }
   return clean;
 }
