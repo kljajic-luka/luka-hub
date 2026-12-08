@@ -13,7 +13,7 @@ struct LukaHubWidgetBundle: WidgetBundle {
 struct RecordingLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: RecordingActivityAttributes.self) { context in
-      LockScreenView(state: context.state, inputName: context.attributes.inputName)
+      LockScreenView(state: context.state, inputName: context.state.inputName)
         .activityBackgroundTint(Color.black.opacity(0.85))
         .activitySystemActionForegroundColor(.white)
     } dynamicIsland: { context in
@@ -33,7 +33,7 @@ struct RecordingLiveActivity: Widget {
         }
         DynamicIslandExpandedRegion(.bottom) {
           HStack {
-            Text(context.attributes.inputName)
+            Text(context.state.inputName)
               .font(.caption)
               .foregroundStyle(.secondary)
             Spacer()

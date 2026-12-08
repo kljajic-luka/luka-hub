@@ -33,8 +33,9 @@ enum VoiceError: LocalizedError {
 }
 
 /// Native voice recorder that keeps going while the phone is locked: `.playAndRecord` with AirPods
-/// (Bluetooth HFP) input, AAC m4a, `UIBackgroundModes: audio`. Calls/Siri pause it and it resumes
-/// afterwards. Files live in Application Support/Recordings until the page deletes them.
+/// (Bluetooth HFP) input, AAC m4a, `UIBackgroundModes: audio`. Interruptions (calls/Siri) cleanly
+/// finalize the current `.part` segment and start a fresh segment on resume, stitched via
+/// `AVMutableComposition` on stop so multi-minute notes survive calls and route switches intact.
 @MainActor
 final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
   static let shared = VoiceRecorder()
@@ -50,10 +51,13 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
   private var recorder: AVAudioRecorder?
   private var current: NativeRecording?
+  private var segmentURLs: [URL] = []
+  private var segmentIndex = 0
   private var accumulated: TimeInterval = 0
   private var runningSince: Date?
   private var tick: Timer?
   private var activity: Activity<RecordingActivityAttributes>?
+  private var isStopping = false
 
   private override init() {
     super.init()
@@ -65,7 +69,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     StopRecordingIntent.handler = { await VoiceRecorder.shared.stopFromLockScreen() }
   }
 
-  // MARK: - Files
+  // MARK: - Files & Validation
 
   static var folder: URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -74,8 +78,29 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     return dir
   }
 
-  static func audioURL(_ id: String) -> URL { folder.appendingPathComponent("\(id).m4a") }
-  private static func metaURL(_ id: String) -> URL { folder.appendingPathComponent("\(id).json") }
+  static func isValidId(_ id: String) -> Bool {
+    guard !id.isEmpty, id.count <= 80 else { return false }
+    return id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
+  }
+
+  static func audioURL(_ id: String) -> URL {
+    let clean = isValidId(id) ? id : "invalid"
+    return folder.appendingPathComponent("\(clean).m4a").standardizedFileURL
+  }
+
+  private static func segmentURL(_ id: String, index: Int) -> URL {
+    folder.appendingPathComponent("\(id).part-\(index).m4a").standardizedFileURL
+  }
+
+  private static func metaURL(_ id: String) -> URL {
+    let clean = isValidId(id) ? id : "invalid"
+    return folder.appendingPathComponent("\(clean).json").standardizedFileURL
+  }
+
+  private static func fileSize(_ url: URL) -> Int {
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return 0 }
+    return (attrs[.size] as? NSNumber)?.intValue ?? 0
+  }
 
   var elapsed: TimeInterval {
     accumulated + (runningSince.map { Date().timeIntervalSince($0) } ?? 0)
@@ -83,20 +108,23 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
   var currentId: String? { current?.id }
 
-  /// Finished recordings still on the phone (not the one being recorded), oldest first.
+  /// Finished non-empty recordings still on the phone (not active, not temp `.part-` segments), oldest first.
   func pending() -> [NativeRecording] {
     let files = (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []
     return files
-      .filter { $0.pathExtension == "m4a" }
+      .filter { $0.pathExtension == "m4a" && !$0.lastPathComponent.contains(".part-") }
       .map { $0.deletingPathExtension().lastPathComponent }
-      .filter { $0 != current?.id }
+      .filter { Self.isValidId($0) && $0 != current?.id }
       .compactMap { recording(id: $0) }
+      .filter { $0.bytes > 0 }
       .sorted { $0.createdAt < $1.createdAt }
   }
 
   func recording(id: String) -> NativeRecording? {
+    guard Self.isValidId(id) else { return nil }
     let audio = Self.audioURL(id)
-    guard let attrs = try? FileManager.default.attributesOfItem(atPath: audio.path) else { return nil }
+    guard audio.deletingLastPathComponent() == Self.folder.standardizedFileURL,
+          let attrs = try? FileManager.default.attributesOfItem(atPath: audio.path) else { return nil }
     let bytes = (attrs[.size] as? NSNumber)?.intValue ?? 0
     if let data = try? Data(contentsOf: Self.metaURL(id)),
        var meta = try? JSONDecoder().decode(NativeRecording.self, from: data) {
@@ -113,7 +141,10 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
   }
 
   func read(id: String, offset: Int, length: Int) throws -> Data {
-    guard id != current?.id, let handle = try? FileHandle(forReadingFrom: Self.audioURL(id)) else {
+    guard Self.isValidId(id), id != current?.id else { throw VoiceError.notFound }
+    let audio = Self.audioURL(id)
+    guard audio.deletingLastPathComponent() == Self.folder.standardizedFileURL,
+          let handle = try? FileHandle(forReadingFrom: audio) else {
       throw VoiceError.notFound
     }
     defer { try? handle.close() }
@@ -122,16 +153,20 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
   }
 
   func delete(id: String) {
-    guard id != current?.id else { return }
-    try? FileManager.default.removeItem(at: Self.audioURL(id))
+    guard Self.isValidId(id), id != current?.id else { return }
+    let audio = Self.audioURL(id)
+    guard audio.deletingLastPathComponent() == Self.folder.standardizedFileURL else { return }
+    try? FileManager.default.removeItem(at: audio)
     try? FileManager.default.removeItem(at: Self.metaURL(id))
   }
 
   // MARK: - Recording
 
   func start() async throws -> NativeRecording {
-    guard state == .idle else { throw VoiceError.busy }
+    guard state == .idle, !isStopping else { throw VoiceError.busy }
     state = .starting
+    let id = Self.newId()
+    let part0 = Self.segmentURL(id, index: 0)
     do {
       guard await AVAudioApplication.requestRecordPermission() else { throw VoiceError.micDenied }
       let session = AVAudioSession.sharedInstance()
@@ -141,10 +176,11 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
       updateInputName()
       await Chime.start()
 
-      let id = Self.newId()
-      let rec = try makeRecorder(url: Self.audioURL(id))
+      let rec = try makeRecorder(url: part0)
       guard rec.record() else { throw VoiceError.failed("The recorder did not start") }
       recorder = rec
+      segmentURLs = [part0]
+      segmentIndex = 1
       current = NativeRecording(id: id, createdAt: Date(), seconds: 0, bytes: 0)
       accumulated = 0
       runningSince = Date()
@@ -154,8 +190,13 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
       onChange?("started")
       return current!
     } catch {
+      try? FileManager.default.removeItem(at: part0)
       recorder = nil
+      segmentURLs = []
+      segmentIndex = 0
       current = nil
+      runningSince = nil
+      accumulated = 0
       state = .idle
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       throw error
@@ -164,19 +205,38 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
   @discardableResult
   func stop(reason: String = "stopped") async throws -> NativeRecording {
-    guard var rec = current, let recorder else { throw VoiceError.notRecording }
+    guard !isStopping else { throw VoiceError.busy }
+    guard (state == .recording || state == .paused), var rec = current else {
+      throw VoiceError.notRecording
+    }
+    isStopping = true
+    defer { isStopping = false }
+
     let seconds = elapsed
-    recorder.stop()
-    self.recorder = nil
+    recorder?.stop()
+    recorder = nil
+    let parts = segmentURLs
+    segmentURLs = []
+    segmentIndex = 0
     current = nil
     runningSince = nil
     accumulated = 0
     tick?.invalidate()
     tick = nil
     state = .idle
+
+    let finalURL = Self.audioURL(rec.id)
+    let validParts = parts.filter { Self.fileSize($0) > 0 }
+    await Self.stitchSegments(validParts, to: finalURL)
+    for part in parts {
+      try? FileManager.default.removeItem(at: part)
+    }
+
     rec.seconds = seconds
-    rec.bytes = ((try? FileManager.default.attributesOfItem(atPath: Self.audioURL(rec.id).path))?[.size] as? NSNumber)?.intValue ?? 0
-    if let data = try? JSONEncoder().encode(rec) { try? data.write(to: Self.metaURL(rec.id)) }
+    rec.bytes = Self.fileSize(finalURL)
+    if rec.bytes > 0, let data = try? JSONEncoder().encode(rec) {
+      try? data.write(to: Self.metaURL(rec.id))
+    }
     await endActivity()
     await Chime.stop()
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -187,6 +247,59 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
   /// Stop button on the Live Activity.
   func stopFromLockScreen() async {
     _ = try? await stop(reason: "stopped-remotely")
+  }
+
+  private static func stitchSegments(_ parts: [URL], to dest: URL) async {
+    guard !parts.isEmpty else { return }
+    try? FileManager.default.removeItem(at: dest)
+    if parts.count == 1 {
+      try? FileManager.default.moveItem(at: parts[0], to: dest)
+      return
+    }
+
+    let composition = AVMutableComposition()
+    guard let compTrack = composition.addMutableTrack(
+      withMediaType: .audio,
+      preferredTrackID: kCMPersistentTrackID_Invalid
+    ) else {
+      try? FileManager.default.moveItem(at: parts[0], to: dest)
+      return
+    }
+
+    var cursor = CMTime.zero
+    for url in parts {
+      let asset = AVURLAsset(url: url)
+      guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
+            let track = tracks.first,
+            let duration = try? await asset.load(.duration),
+            duration.isValid && duration > .zero else { continue }
+      do {
+        try compTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: track, at: cursor)
+        cursor = CMTimeAdd(cursor, duration)
+      } catch {
+        log.error("Failed appending segment \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+      }
+    }
+
+    guard cursor > .zero,
+          let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
+      if let largest = parts.max(by: { fileSize($0) < fileSize($1) }) {
+        try? FileManager.default.moveItem(at: largest, to: dest)
+      }
+      return
+    }
+    exporter.outputURL = dest
+    exporter.outputFileType = .m4a
+    await withCheckedContinuation { cont in
+      exporter.exportAsynchronously { cont.resume() }
+    }
+    if exporter.status != .completed || fileSize(dest) == 0 {
+      log.error("Stitch export failed (\(exporter.error?.localizedDescription ?? "unknown", privacy: .public)); keeping largest segment")
+      try? FileManager.default.removeItem(at: dest)
+      if let largest = parts.max(by: { fileSize($0) < fileSize($1) }) {
+        try? FileManager.default.moveItem(at: largest, to: dest)
+      }
+    }
   }
 
   private func makeRecorder(url: URL) throws -> AVAudioRecorder {
@@ -232,7 +345,8 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
   private func pause() {
     guard state == .recording else { return }
-    recorder?.pause()
+    recorder?.stop()
+    recorder = nil
     if let since = runningSince { accumulated += Date().timeIntervalSince(since) }
     runningSince = nil
     state = .paused
@@ -241,13 +355,32 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
   }
 
   private func resume() {
-    guard state == .paused, let recorder else { return }
-    try? AVAudioSession.sharedInstance().setActive(true)
-    if recorder.record() {
+    guard state == .paused, let recId = current?.id else { return }
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setActive(true)
+    } catch {
+      log.error("Session reactivate failed on resume: \(error.localizedDescription, privacy: .public)")
+      return
+    }
+    updateInputName()
+    let partURL = Self.segmentURL(recId, index: segmentIndex)
+    do {
+      let nextRec = try makeRecorder(url: partURL)
+      guard nextRec.record() else {
+        try? FileManager.default.removeItem(at: partURL)
+        return
+      }
+      segmentURLs.append(partURL)
+      segmentIndex += 1
+      recorder = nextRec
       runningSince = Date()
       state = .recording
       updateActivity()
       onChange?("resumed")
+    } catch {
+      try? FileManager.default.removeItem(at: partURL)
+      log.error("Segment resume failed: \(error.localizedDescription, privacy: .public)")
     }
   }
 
@@ -275,7 +408,10 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
       guard self.state == .recording || self.state == .paused else { return }
       let before = self.inputName
       self.updateInputName()
-      if before != self.inputName { self.onChange?("input") }
+      if before != self.inputName {
+        self.updateActivity()
+        self.onChange?("input")
+      }
     }
   }
 
@@ -290,8 +426,13 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
       timerStart: Date().addingTimeInterval(-elapsed),
       elapsed: elapsed,
       paused: state == .paused,
-      limitSeconds: Self.maxSeconds
+      limitSeconds: Self.maxSeconds,
+      inputName: inputName
     )
+  }
+
+  private func activityStaleDate() -> Date {
+    Date().addingTimeInterval(max(60, Self.maxSeconds - elapsed + 60))
   }
 
   private func startActivity() {
@@ -299,7 +440,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
       log.info("Live Activities are off for Luka Hub")
       return
     }
-    let content = ActivityContent(state: contentState(), staleDate: Date().addingTimeInterval(Self.maxSeconds + 60))
+    let content = ActivityContent(state: contentState(), staleDate: activityStaleDate())
     do {
       activity = try Activity.request(attributes: RecordingActivityAttributes(inputName: inputName), content: content)
     } catch {
@@ -309,7 +450,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
   private func updateActivity() {
     guard let activity else { return }
-    let content = ActivityContent(state: contentState(), staleDate: nil)
+    let content = ActivityContent(state: contentState(), staleDate: activityStaleDate())
     Task { await activity.update(content) }
   }
 

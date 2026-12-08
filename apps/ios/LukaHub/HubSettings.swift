@@ -42,8 +42,12 @@ enum HubSettings {
     var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if text.isEmpty { return nil }
     if !text.contains("://") { text = "https://\(text)" }
-    guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
-          scheme == "https" || scheme == "http", url.host != nil else { return nil }
-    return url
+    guard var components = URLComponents(string: text),
+          let scheme = components.scheme?.lowercased(),
+          scheme == "https" || scheme == "http",
+          let host = components.host, !host.isEmpty else { return nil }
+    components.scheme = scheme
+    if components.path == "/" { components.path = "" }
+    return components.url
   }
 }

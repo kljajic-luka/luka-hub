@@ -19,12 +19,17 @@ struct LukaHubApp: App {
   var body: some Scene {
     WindowGroup {
       ContentView(model: model)
+        .onOpenURL { url in
+          model.handleDeepLink(url)
+        }
     }
   }
 }
 
 struct ContentView: View {
   @ObservedObject var model: HubModel
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var dismissedSigningBanner = false
 
   var body: some View {
     ZStack {
@@ -39,14 +44,82 @@ struct ContentView: View {
       if let error = model.loadError {
         OfflineView(message: error, retry: model.load, settings: { model.showSettings = true })
       } else if model.isLoading && !model.hasLoaded {
-        ProgressView().controlSize(.large)
+        ConnectingView(isSlow: model.isSlowLoading, retry: model.load, settings: { model.showSettings = true })
+      }
+
+      if !dismissedSigningBanner, let warning = SigningInfo.expiryBannerText {
+        VStack {
+          SigningBanner(message: warning) {
+            dismissedSigningBanner = true
+          }
+          Spacer()
+        }
+        .padding(.top, 8)
+        .padding(.horizontal, 12)
       }
     }
     .sheet(isPresented: $model.showSettings) {
       SettingsView(model: model)
     }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active {
+        model.onSceneActive()
+      } else if phase == .background {
+        model.onSceneBackground()
+      }
+    }
     // Follows the hub's own theme switch, so the status bar text stays readable.
     .preferredColorScheme(model.theme == "light" ? .light : model.theme == "dark" ? .dark : nil)
+  }
+}
+
+private struct ConnectingView: View {
+  let isSlow: Bool
+  let retry: () -> Void
+  let settings: () -> Void
+
+  var body: some View {
+    VStack(spacing: 14) {
+      ProgressView().controlSize(.large)
+      Text("Connecting to Luka Hub…")
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+      if isSlow {
+        HStack(spacing: 12) {
+          Button("Retry", action: retry).buttonStyle(.bordered)
+          Button("Settings", action: settings).buttonStyle(.bordered)
+        }
+        .padding(.top, 4)
+      }
+    }
+    .padding(24)
+  }
+}
+
+private struct SigningBanner: View {
+  let message: String
+  let dismiss: () -> Void
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .foregroundStyle(.orange)
+      Text(message)
+        .font(.caption.weight(.medium))
+        .lineLimit(2)
+      Spacer(minLength: 4)
+      Button(action: dismiss) {
+        Image(systemName: "xmark")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Dismiss signing warning")
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 9)
+    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.orange.opacity(0.35), lineWidth: 1))
   }
 }
 
@@ -82,6 +155,7 @@ private struct OfflineView: View {
 
 struct SettingsView: View {
   @ObservedObject var model: HubModel
+  @ObservedObject private var recorder = VoiceRecorder.shared
   @Environment(\.dismiss) private var dismiss
   @State private var address = HubSettings.hubURL.absoluteString
   @State private var invalid = false
@@ -119,8 +193,8 @@ struct SettingsView: View {
         }
 
         Section("Voice notes") {
-          LabeledContent("Microphone", value: VoiceRecorder.shared.inputName)
-          LabeledContent("Saved on this phone", value: "\(VoiceRecorder.shared.pending().count)")
+          LabeledContent("Microphone", value: recorder.inputName)
+          LabeledContent("Saved on this phone", value: "\(recorder.pending().count)")
           Text("Recordings keep going when the phone is locked. Each one stays on the phone until its text is in the hub's composer.")
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -130,7 +204,7 @@ struct SettingsView: View {
           LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")
           LabeledContent("Signing expires", value: SigningInfo.expiryText)
         } footer: {
-          Text("Free Apple ID: reinstall from Xcode every 7 days (docs/iphone-app.md). Open Settings any time with a two-finger long press.")
+          Text("Free Apple ID: reinstall from Xcode every 7 days (docs/iphone-app.md). Open Settings from the Inspector menu or with a two-finger long press.")
         }
       }
       .navigationTitle("Luka Hub")
