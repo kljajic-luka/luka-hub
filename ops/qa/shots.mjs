@@ -367,7 +367,7 @@ async function main() {
     } catch {
       // Already closed.
     }
-    chrome?.child.kill("SIGKILL");
+    chrome?.kill("SIGKILL");
     hub?.child.kill("SIGTERM");
     setTimeout(() => hub?.child.kill("SIGKILL"), 3_000).unref();
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
@@ -379,6 +379,11 @@ async function main() {
       process.exit(code);
     });
   }
+  // An uncaught error skips `finally`: still leave no Chrome or hub behind.
+  process.on("exit", () => {
+    chrome?.kill("SIGKILL");
+    hub?.child.kill("SIGKILL");
+  });
 
   try {
     hub = await bootHub(scratch, o);
@@ -387,8 +392,8 @@ async function main() {
       await new Promise(() => undefined);
     }
     const profile = path.join(scratch, "chrome");
-    chrome = await launchChrome(chromeBin, profile);
-    browser = await connect(chrome.wsUrl);
+    const { wsUrl } = await launchChrome(chromeBin, profile, { onSpawn: (child) => (chrome = child) });
+    browser = await connect(wsUrl);
     const page = await browser.page();
     const script = o.script ? (await import(pathToFileURL(o.script).href)).default : null;
     const shots = [];
