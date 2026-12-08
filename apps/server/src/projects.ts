@@ -85,7 +85,6 @@ export function seedStateMarkdown(opts: { name: string; intention: string; now: 
     "- The kickoff thread proposes the first steps",
     "",
     "## Open questions",
-    "- The kickoff thread asks what blocks progress",
     ""
   ].join("\n");
 }

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { GrokBotAdapter } from "@luka-ai-hub/core";
+import { GrokBotAdapter, parseStateMarkdown } from "@luka-ai-hub/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildKickoffPrompt,
@@ -104,6 +104,13 @@ describe("createProjectRepo", () => {
       })
     ).rejects.toThrow(/company git identity/i);
     expect(await fs.readdir(projectsRoot)).toEqual([]);
+  });
+
+  it("seeds a STATE.md the hub reads as in flight with nothing to decide yet", () => {
+    const parsed = parseStateMarkdown(seedStateMarkdown({ name: "X", intention: "Tiny bakery", now: new Date(0) }));
+    expect(parsed.inFlight[0]).toMatch(/^Kickoff/);
+    expect(parsed.openQuestions).toEqual([]);
+    expect(parsed.next).toHaveLength(1);
   });
 
   it("seed and kickoff text carry the intention verbatim", () => {

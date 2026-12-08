@@ -438,8 +438,16 @@ export function CompanyHub({
                               <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok waiting`} />
                             )}
                           </span>
-                          <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-muted)]">
-                            {ws.summary.stateHeadline || ws.path}
+                          <span className="mt-0.5 flex min-w-0 items-center gap-2 text-[12.5px] text-[var(--text-muted)]">
+                            <span className="truncate">{ws.summary.stateHeadline || ws.path}</span>
+                            {ws.summary.openQuestionsCount > 0 && (
+                              <span
+                                className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--accent-fg)]"
+                                title="Listed under Open questions in STATE.md"
+                              >
+                                {ws.summary.openQuestionsCount} to decide
+                              </span>
+                            )}
                           </span>
                         </span>
                         <span className="hidden shrink-0 text-right text-[12px] text-[var(--text-subtle)] sm:block">
