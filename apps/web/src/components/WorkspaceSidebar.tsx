@@ -2,6 +2,7 @@ import {
   Check,
   ChevronsLeft,
   ChevronsRight,
+  GitMerge,
   Home,
   Loader2,
   Moon,
@@ -430,11 +431,19 @@ export function WorkspaceSidebar({
                   {ws.pendingGrokCount > 0 && (
                     <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok replies pending`} />
                   )}
-                  {ws.gitChangedCount > 0 && (
+                  {ws.gitChangedCount > 0 ? (
                     <span className="font-mono text-[11px] text-[var(--text-subtle)]" title="Uncommitted changes">
                       {ws.gitChangedCount}
                     </span>
-                  )}
+                  ) : (ws.unmergedWorktreeCount ?? 0) > 0 ? (
+                    <span
+                      className="inline-flex items-center gap-0.5 font-mono text-[11px] text-[var(--status-ok)]"
+                      title={`${ws.unmergedWorktreeCount} branch ready to merge`}
+                    >
+                      <GitMerge className="h-3 w-3" />
+                      {ws.unmergedWorktreeCount}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}

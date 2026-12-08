@@ -5,6 +5,8 @@ import {
   ChevronRight,
   Clock3,
   FolderCog,
+  GitBranch,
+  GitMerge,
   Plus,
   RefreshCw,
   UploadCloud
@@ -31,6 +33,7 @@ interface CompanyHubProps {
   openedBriefDate: string | null;
   onBriefVerdictSaved: (message: string) => void;
   onResumeThread: (thread: ThreadRecord, reason: ResumeReason, focusConversation: boolean) => void;
+  onReviewWorktree?: (thread: ThreadRecord) => void;
   brainSyncStatus: BrainSyncStatus | null;
   brainSyncBusy: boolean;
   lastBrainSyncResult: BrainSyncResult | null;
@@ -164,6 +167,7 @@ export function CompanyHub({
   threads,
   resumableThreads,
   onResumeThread,
+  onReviewWorktree,
   openedBriefDate,
   onBriefVerdictSaved,
   brainSyncStatus,
@@ -241,13 +245,13 @@ export function CompanyHub({
               Pick up where you left off
             </h2>
             <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
-              {(showAllResumable ? resumableThreads : resumableThreads.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason, headline }) => (
-                <li key={thread.id} className="first:rounded-t-2xl last:rounded-b-2xl">
+              {(showAllResumable ? resumableThreads : resumableThreads.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason, headline, worktree }) => (
+                <li key={thread.id} className="flex items-center gap-1 pr-1.5 first:rounded-t-2xl last:rounded-b-2xl sm:pr-2">
                   <button
                     type="button"
                     onClick={(event) => onResumeThread(thread, reason, event.detail === 0)}
                     aria-label={[thread.title, reason, headline].filter(Boolean).join(". ")}
-                    className="flex min-h-[52px] w-full items-center gap-2 rounded-[inherit] px-3 py-2.5 text-left outline-offset-[-2px] transition-colors hover:bg-[var(--bg-hover)] sm:gap-3 sm:px-4"
+                    className="flex min-h-[52px] min-w-0 flex-1 items-center gap-2 rounded-[inherit] py-2.5 pl-3 pr-1.5 text-left outline-offset-[-2px] transition-colors hover:bg-[var(--bg-hover)] sm:gap-3 sm:pl-4 sm:pr-2"
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-medium text-[var(--text-primary)]">
@@ -267,14 +271,38 @@ export function CompanyHub({
                         ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
                         : reason === "Stopped"
                           ? "bg-[var(--status-err)]/12 text-[var(--status-err)]"
-                          : "bg-[var(--bg-card)] text-[var(--text-secondary)]"
+                          : reason === "Ready to merge"
+                            ? "bg-[var(--diff-add-bg)] text-[var(--status-ok)]"
+                            : reason === "Uncommitted"
+                              ? "bg-[var(--bg-card)] text-[var(--text-primary)]"
+                              : "bg-[var(--bg-card)] text-[var(--text-secondary)]"
                     }`}>
                       {reason === "Running" && <Clock3 aria-hidden className="h-3 w-3" />}
                       {reason === "Stopped" && <AlertTriangle aria-hidden className="h-3 w-3" />}
+                      {reason === "Uncommitted" && <GitBranch aria-hidden className="h-3 w-3" />}
+                      {reason === "Ready to merge" && <GitMerge aria-hidden className="h-3 w-3" />}
                       {reason}
                     </span>
                     <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
                   </button>
+                  {worktree && onReviewWorktree && (
+                    <button
+                      type="button"
+                      onClick={() => onReviewWorktree(thread)}
+                      title={worktree.changedCount > 0 ? "Review uncommitted worktree changes" : "Review branch diff and merge into main"}
+                      aria-label={worktree.changedCount > 0 ? `Review changes for ${thread.title}` : `Review and merge ${thread.title}`}
+                      className="btn-icon hit-44 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-[12px] sm:font-medium"
+                    >
+                      {worktree.changedCount > 0 ? (
+                        <GitBranch aria-hidden className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <GitMerge aria-hidden className="h-4 w-4 shrink-0 text-[var(--status-ok)]" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {worktree.changedCount > 0 ? "Review" : "Merge"}
+                      </span>
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -449,8 +477,8 @@ export function CompanyHub({
                               <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok waiting`} />
                             )}
                           </span>
-                          <span className="mt-0.5 flex min-w-0 items-center gap-2 text-[12.5px] text-[var(--text-muted)]">
-                            <span className="truncate">{ws.summary.stateHeadline || ws.path}</span>
+                          <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                            <span className="min-w-0 truncate">{ws.summary.stateHeadline || ws.path}</span>
                             {ws.summary.openQuestionsCount > 0 && (
                               <span
                                 className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--accent-fg)]"
@@ -459,12 +487,26 @@ export function CompanyHub({
                                 {ws.summary.openQuestionsCount} to decide
                               </span>
                             )}
+                            {ws.gitChangedCount > 0 && (
+                              <span className="shrink-0 rounded-full bg-[var(--bg-card)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] sm:hidden">
+                                {ws.gitChangedCount} changed
+                              </span>
+                            )}
+                            {ws.gitChangedCount === 0 && (ws.unmergedWorktreeCount ?? 0) > 0 && (
+                              <span className="shrink-0 rounded-full bg-[var(--diff-add-bg)] px-2 py-0.5 font-mono text-[11px] text-[var(--status-ok)] sm:hidden">
+                                {ws.unmergedWorktreeCount} to merge
+                              </span>
+                            )}
                           </span>
                         </span>
                         <span className="hidden shrink-0 text-right text-[12px] text-[var(--text-subtle)] sm:block">
-                          {ws.gitChangedCount > 0 && (
+                          {ws.gitChangedCount > 0 ? (
                             <span className="block font-mono">{ws.gitChangedCount} changed</span>
-                          )}
+                          ) : (ws.unmergedWorktreeCount ?? 0) > 0 ? (
+                            <span className="block font-mono text-[var(--status-ok)]">
+                              {ws.unmergedWorktreeCount} to merge
+                            </span>
+                          ) : null}
                           {latest && <span className="block">{formatRelativeTime(latest.updatedAt)}</span>}
                         </span>
                         <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />

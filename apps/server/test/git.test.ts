@@ -8,8 +8,10 @@ import {
   discardGitChanges,
   ensureThreadWorktree,
   getBrainSyncStatus,
+  getBranchDiff,
   getGitDiff,
   getGitStatus,
+  getWorktreeActivity,
   isRemoteAllowedForGithubUser,
   mergeThreadWorktreeToMain,
   runGit,
@@ -237,5 +239,65 @@ describe("git worktree & safety helpers", () => {
     expect(a.created).toBe(true);
     expect(b.created).toBe(true);
     expect(c.created).toBe(true);
+  });
+
+  it("reports uncommitted and committed-ahead worktree activity and branch diffs, and skips removed worktrees", async () => {
+    const repo = await initTempRepo();
+    const wt = await ensureThreadWorktree({
+      repoPath: repo,
+      threadId: "wt-activity-1",
+      threadTitle: "Add metrics card"
+    });
+    await fs.writeFile(path.join(wt.worktreePath, "README.md"), "# Test Repo\nLine 2\n", "utf8");
+    await fs.writeFile(path.join(wt.worktreePath, "notes.md"), "hello\n", "utf8");
+
+    const uncommitted = await getWorktreeActivity({
+      repoPath: repo,
+      threadId: "wt-activity-1",
+      worktreePath: wt.worktreePath,
+      worktreeBranch: wt.worktreeBranch
+    });
+    expect(uncommitted).toMatchObject({
+      threadId: "wt-activity-1",
+      branch: wt.worktreeBranch,
+      targetBranch: "main",
+      changedCount: 2,
+      totalAdditions: 2,
+      aheadCommits: 0
+    });
+
+    await commitGitChanges(wt.worktreePath, { message: "feat: add metrics and notes" });
+
+    const committed = await getWorktreeActivity({
+      repoPath: repo,
+      threadId: "wt-activity-1",
+      worktreePath: wt.worktreePath,
+      worktreeBranch: wt.worktreeBranch
+    });
+    expect(committed).toMatchObject({
+      threadId: "wt-activity-1",
+      changedCount: 0,
+      aheadCommits: 1,
+      targetBranch: "main"
+    });
+
+    const filteredBranchDiff = await getBranchDiff({
+      repoPath: repo,
+      targetBranch: "main",
+      sourceBranch: wt.worktreeBranch,
+      filePath: "notes.md"
+    });
+    expect(filteredBranchDiff.files.map((f) => f.path).sort()).toEqual(["README.md", "notes.md"]);
+    expect(filteredBranchDiff.diff).toContain("+hello");
+    expect(filteredBranchDiff.diff).not.toContain("+Line 2");
+
+    await fs.rm(wt.worktreePath, { recursive: true, force: true });
+    const missing = await getWorktreeActivity({
+      repoPath: repo,
+      threadId: "wt-activity-1",
+      worktreePath: wt.worktreePath,
+      worktreeBranch: wt.worktreeBranch
+    });
+    expect(missing).toBeNull();
   });
 });

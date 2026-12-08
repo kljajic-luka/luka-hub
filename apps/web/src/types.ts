@@ -135,6 +135,16 @@ export type RoleSourceView =
     }
   | { kind: "dir"; role: string; path: string };
 
+export interface ThreadWorktreeSummary {
+  threadId: string;
+  branch: string;
+  targetBranch: string;
+  changedCount: number;
+  totalAdditions: number;
+  totalDeletions: number;
+  aheadCommits: number;
+}
+
 export interface WorkspaceWithMeta {
   id: string;
   name: string;
@@ -149,6 +159,8 @@ export interface WorkspaceWithMeta {
   summary: WorkspaceContextSummary;
   pendingGrokCount: number;
   gitChangedCount: number;
+  unmergedWorktreeCount?: number;
+  worktrees?: ThreadWorktreeSummary[];
 }
 
 export interface DiscoveredRepo {
@@ -550,6 +562,8 @@ export interface GitStatusResult {
   worktreePath: string | null;
   worktreeBranch: string | null;
   isWorktree: boolean;
+  aheadCommits?: number;
+  targetBranch?: string;
   files: FileChangeSummary[];
   changedCount: number;
   totalAdditions?: number;
@@ -564,6 +578,13 @@ export interface GitDiffResult {
   diff: string;
   files: FileChangeSummary[];
   truncated: boolean;
+  branchDiff?: {
+    baseBranch: string;
+    aheadCommits: number;
+    diff: string;
+    files: FileChangeSummary[];
+    truncated: boolean;
+  };
 }
 
 export interface BrainSyncStatus {

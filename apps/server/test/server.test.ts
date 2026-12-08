@@ -827,6 +827,22 @@ describe("HTTP/SSE Hono server", () => {
     const diffBody = (await diffRes.json()) as { diff: string };
     expect(diffBody.diff).toContain("+export const version = 2;");
 
+    // Before committing: /api/workspaces surfaces the uncommitted worktree changes
+    const wsBeforeCommit = (await fetch(`${baseUrl}/api/workspaces`).then((r) => r.json())) as {
+      workspaces: Array<{
+        id: string;
+        gitChangedCount: number;
+        unmergedWorktreeCount?: number;
+        worktrees?: Array<{ threadId: string; changedCount: number; aheadCommits: number }>;
+      }>;
+    };
+    const appWsBefore = wsBeforeCommit.workspaces.find((w) => w.id === "worktree-app")!;
+    expect(appWsBefore.gitChangedCount).toBe(1);
+    expect(appWsBefore.unmergedWorktreeCount).toBe(1);
+    expect(appWsBefore.worktrees).toEqual([
+      expect.objectContaining({ threadId: thread.id, changedCount: 1, aheadCommits: 0 })
+    ]);
+
     // Commit inside worktree
     const commitRes = await fetch(`${baseUrl}/api/git/commit`, {
       method: "POST",
@@ -834,6 +850,41 @@ describe("HTTP/SSE Hono server", () => {
       body: JSON.stringify({ threadId: thread.id, message: "feat: bump version to 2" })
     });
     expect(commitRes.status).toBe(200);
+
+    // After committing: status & diff expose aheadCommits and branchDiff, and /api/workspaces keeps unmergedWorktreeCount
+    const statusAfterCommit = (await fetch(`${baseUrl}/api/git/status?threadId=${thread.id}`).then((r) =>
+      r.json()
+    )) as { clean: boolean; aheadCommits?: number; targetBranch?: string };
+    expect(statusAfterCommit.clean).toBe(true);
+    expect(statusAfterCommit.aheadCommits).toBe(1);
+    expect(statusAfterCommit.targetBranch).toBe("main");
+
+    const diffAfterCommit = (await fetch(`${baseUrl}/api/git/diff?threadId=${thread.id}`).then((r) =>
+      r.json()
+    )) as {
+      diff: string;
+      branchDiff?: { baseBranch: string; aheadCommits: number; diff: string; files: Array<{ path: string }> };
+    };
+    expect(diffAfterCommit.diff).toBe("");
+    expect(diffAfterCommit.branchDiff?.aheadCommits).toBe(1);
+    expect(diffAfterCommit.branchDiff?.baseBranch).toBe("main");
+    expect(diffAfterCommit.branchDiff?.files.map((f) => f.path)).toEqual(["app.ts"]);
+    expect(diffAfterCommit.branchDiff?.diff).toContain("+export const version = 2;");
+
+    const wsAfterCommit = (await fetch(`${baseUrl}/api/workspaces`).then((r) => r.json())) as {
+      workspaces: Array<{
+        id: string;
+        gitChangedCount: number;
+        unmergedWorktreeCount?: number;
+        worktrees?: Array<{ threadId: string; changedCount: number; aheadCommits: number }>;
+      }>;
+    };
+    const appWsCommitted = wsAfterCommit.workspaces.find((w) => w.id === "worktree-app")!;
+    expect(appWsCommitted.gitChangedCount).toBe(0);
+    expect(appWsCommitted.unmergedWorktreeCount).toBe(1);
+    expect(appWsCommitted.worktrees).toEqual([
+      expect.objectContaining({ threadId: thread.id, changedCount: 0, aheadCommits: 1 })
+    ]);
 
     // Invalid branch rename rejected with 400
     const badRenameRes = await fetch(`${baseUrl}/api/git/branch/rename`, {
@@ -869,6 +920,14 @@ describe("HTTP/SSE Hono server", () => {
     });
     expect(mergeRes.status).toBe(200);
     expect(await fs.readFile(path.join(repoPath, "app.ts"), "utf8")).toContain("version = 2");
+
+    const wsAfterMerge = (await fetch(`${baseUrl}/api/workspaces`).then((r) => r.json())) as {
+      workspaces: Array<{ id: string; gitChangedCount: number; unmergedWorktreeCount?: number; worktrees?: unknown[] }>;
+    };
+    const appWsMerged = wsAfterMerge.workspaces.find((w) => w.id === "worktree-app")!;
+    expect(appWsMerged.gitChangedCount).toBe(0);
+    expect(appWsMerged.unmergedWorktreeCount).toBe(0);
+    expect(appWsMerged.worktrees).toEqual([]);
   });
 
   it("supports multi-persona Grok bridge, reply injection into thread, tools, telemetry, and brain sync", async () => {

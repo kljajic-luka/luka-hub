@@ -77,16 +77,21 @@ import {
 import {
   assertPersonalGitIdentity,
   commitGitChanges,
+  countAheadCommits,
   discardGitChanges,
   ensureThreadWorktree,
   getBrainSyncStatus,
+  getBranchDiff,
   getGitDiff,
   getGitStatus,
+  getHeadBranch,
+  getWorktreeActivity,
   GitError,
   isGitRepoWithHead,
   mergeThreadWorktreeToMain,
   renameWorktreeBranch,
-  syncGlobalBrain
+  syncGlobalBrain,
+  type ThreadWorktreeSummary
 } from "./git.js";
 import { SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
 import { createRunNarrator, summarizeCompletedRun } from "./narrator.js";
@@ -2993,14 +2998,39 @@ export function createAppServer(deps: AppServerDeps) {
           };
         }
         let gitChangedCount = 0;
+        let worktrees: ThreadWorktreeSummary[] = [];
         if (ws.kind === "repo") {
           try {
             if (await isGitRepoWithHead(ws.path)) {
-              const gitStatus = await getGitStatus(ws.path);
-              gitChangedCount = gitStatus.changedCount;
+              const [gitStatus, targetBranch] = await Promise.all([
+                getGitStatus(ws.path),
+                getHeadBranch(ws.path)
+              ]);
+              const wtThreads = db
+                .listThreads(ws.id)
+                .filter((t) => !t.autoRunId && t.worktreePath && t.worktreeBranch);
+              const wtResults = await Promise.all(
+                wtThreads.map((t) =>
+                  getWorktreeActivity({
+                    repoPath: ws.path,
+                    threadId: t.id,
+                    worktreePath: t.worktreePath!,
+                    worktreeBranch: t.worktreeBranch!,
+                    targetBranch
+                  }).catch(() => null)
+                )
+              );
+              worktrees = wtResults.filter(
+                (w): w is ThreadWorktreeSummary =>
+                  Boolean(w && (w.changedCount > 0 || w.aheadCommits > 0))
+              );
+              gitChangedCount =
+                gitStatus.changedCount +
+                worktrees.reduce((sum, w) => sum + w.changedCount, 0);
             }
           } catch {
             gitChangedCount = 0;
+            worktrees = [];
           }
         }
         const { roles, source: rolesSource } = resolveWorkspaceRoles(ws);
@@ -3010,7 +3040,9 @@ export function createAppServer(deps: AppServerDeps) {
           rolesSource,
           summary,
           pendingGrokCount,
-          gitChangedCount
+          gitChangedCount,
+          unmergedWorktreeCount: worktrees.length,
+          worktrees
         };
       })
     );
@@ -3414,11 +3446,25 @@ export function createAppServer(deps: AppServerDeps) {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threadId = c.req.query("threadId") || undefined;
     const { workspace, thread, targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
+    const hasActiveWorktree = Boolean(
+      thread?.worktreePath && thread?.worktreeBranch && targetDir === thread.worktreePath
+    );
     const status = await getGitStatus(targetDir, {
-      worktreePath: thread?.worktreePath ?? null,
-      worktreeBranch: thread?.worktreeBranch ?? null
+      worktreePath: hasActiveWorktree ? thread?.worktreePath ?? null : null,
+      worktreeBranch: hasActiveWorktree ? thread?.worktreeBranch ?? null : null
     });
-    return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, ...status });
+    let aheadCommits = 0;
+    let targetBranch: string | undefined;
+    if (hasActiveWorktree && thread?.worktreeBranch) {
+      targetBranch = await getHeadBranch(workspace.path);
+      aheadCommits = await countAheadCommits(workspace.path, targetBranch, thread.worktreeBranch);
+    }
+    return c.json({
+      workspaceId: workspace.id,
+      threadId: thread?.id ?? null,
+      ...status,
+      ...(targetBranch ? { targetBranch, aheadCommits } : {})
+    });
   });
 
   app.get("/api/git/diff", async (c) => {
@@ -3428,12 +3474,42 @@ export function createAppServer(deps: AppServerDeps) {
     const staged = c.req.query("staged") === "1" || c.req.query("staged") === "true";
     const { workspace, thread, targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
     const diff = await getGitDiff(targetDir, { filePath, staged });
+    const hasActiveWorktree = Boolean(
+      thread?.worktreePath && thread?.worktreeBranch && targetDir === thread.worktreePath
+    );
+    let branchDiff:
+      | {
+          baseBranch: string;
+          aheadCommits: number;
+          diff: string;
+          files: FileChangeSummary[];
+          truncated: boolean;
+        }
+      | undefined;
+    if (hasActiveWorktree && thread?.worktreeBranch && diff.files.length === 0 && !staged) {
+      const baseBranch = await getHeadBranch(workspace.path);
+      const aheadCommits = await countAheadCommits(
+        workspace.path,
+        baseBranch,
+        thread.worktreeBranch
+      );
+      if (aheadCommits > 0) {
+        const committed = await getBranchDiff({
+          repoPath: workspace.path,
+          targetBranch: baseBranch,
+          sourceBranch: thread.worktreeBranch,
+          filePath
+        });
+        branchDiff = { baseBranch, aheadCommits, ...committed };
+      }
+    }
     return c.json({
       workspaceId: workspace.id,
       threadId: thread?.id ?? null,
-      worktreePath: thread?.worktreePath ?? null,
-      worktreeBranch: thread?.worktreeBranch ?? null,
-      ...diff
+      worktreePath: hasActiveWorktree ? thread?.worktreePath ?? null : null,
+      worktreeBranch: hasActiveWorktree ? thread?.worktreeBranch ?? null : null,
+      ...diff,
+      ...(branchDiff ? { branchDiff } : {})
     });
   });
 
