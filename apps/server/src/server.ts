@@ -1072,6 +1072,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (body.threadId && !thread) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
     }
+    refuseAutoRunThread(thread?.id, "a new turn");
     if (thread && !runs.tryReserveThread(thread.id)) {
       throw new HttpError(
         409,
@@ -1827,10 +1828,22 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.get("/api/runs/active", (c) => {
+    // Auto-run turns are watched in the supervisor (ADR 0027): keeping them out of the
+    // activity feed avoids a "finished" notification and sound for every agent turn.
+    const autoRunThreads = new Set<string>();
+    const isAutoRun = (threadId: string | null | undefined) => {
+      if (!threadId) return false;
+      if (autoRunThreads.has(threadId)) return true;
+      if (db.getThread(threadId)?.autoRunId) {
+        autoRunThreads.add(threadId);
+        return true;
+      }
+      return false;
+    };
     return c.json({
-      runs: runs.listActive(),
-      needsReplyThreadIds: db.listThreadsAwaitingReply(),
-      unseenUpdates: db.listUnseenUpdates()
+      runs: runs.listActive().filter((r) => !isAutoRun(r.threadId)),
+      needsReplyThreadIds: db.listThreadsAwaitingReply().filter((id) => !isAutoRun(id)),
+      unseenUpdates: db.listUnseenUpdates().filter((u) => !isAutoRun(u.threadId))
     });
   });
 
@@ -2098,6 +2111,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (body.threadId && !thread) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
     }
+    refuseAutoRunThread(thread?.id, "a hand-off");
     const { workspace, store } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
     const personas = await store.listPersonas();
     const { agentInput, explicitPersona } = resolveGrokAgentInput(body.to, body.persona);
