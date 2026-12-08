@@ -30,6 +30,7 @@ ADR 0014 kept "LLM judges, scoring, nightly consolidation" out because there was
 | 8 | Scope | **Local first, auto-promote** (slice 3). Lessons land in the repo. When the same lesson appears in two or more repos, the retro proposes promoting it to `~/luka-brain` as a company-wide rule. |
 | 9 | Budget | **Capacity-aware.** The friction gate costs nothing. Triage skips when the active Google account's Gemini quota is low. The Sonnet writer runs only while Claude's 5-hour window has at least 30% left; otherwise the retro waits in a queue and retries when the window resets. A retro never takes quota from real work. |
 | 10 | Rollout | **Slice 1 now, measure.** Ship slice 1, use it on Rhythm for a week, then decide slices 2 and 3 on evidence. |
+| 11 | Stranded lessons | **Own lessons PR** (slice 2; added 2026-12-08 after first use). If the thread's branch is merged, missing or older than a day, Accept writes the lesson on a fresh `chore/lessons-<date>` branch from `main`, and one PR collects the day's lessons. A lesson never gets stranded in a worktree that won't ship. |
 
 ## Slice 1 (this PR)
 
@@ -38,6 +39,10 @@ ADR 0014 kept "LLM judges, scoring, nightly consolidation" out because there was
 - Proposals reuse `review_items` (`kind: "lesson"`, `payload.source: "retro"`, plus `form`, `why`, `receipts`). Approving an `agents-rule` appends to a `## Learned rules` section of the worktree's `AGENTS.md`; a `lesson` appends to the mapped lessons file as before.
 - Routes: `POST /api/threads/:id/retro` (End session), `GET /api/threads/:id/retro` (latest status).
 - Web: a retro deck inside the review sheet and an **End session** action.
+
+## First use (2026-12-08)
+
+The idle scheduler ran by itself on two hub threads: one retro proposed 2 lessons, the other was skipped by triage. Luka accepted one and dropped one. The accepted lesson exposed two gaps. It went into a worktree whose branch never shipped (decision 11). And the hub repo had no lessons kit, so nothing would have read it. The hub now has the same kit as Rhythm: `docs/LESSONS.md` plus rule 9 in `AGENTS.md`, and the Hub workspace's lessons role points at `docs/LESSONS.md`.
 
 ## Consequences
 

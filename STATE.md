@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-08T14:40:00.000Z
+Updated: 2026-12-08T14:45:00.000Z
 
 ## Done
 - **Autonomous improvement runs (ADR 0026, Claude Code, 2026-12-08):** ADR merged as #37, slice 1 merged as #38 (`feat/auto-run-slice-1`). `npm run auto-run` starts one Gemini 4 Hydrogen (High) run per Google account in parallel (lanes Day one / Coming back / On the phone). The runner enforces the guardrails, runs the checks, pushes, opens an `auto-run` PR and squash-merges on green `verify`. There is also a weekday 09:41 launchd job (`npm run setup:launchd -- --auto-run`) and a kill switch at `.hub/auto-run/STOP`. A real dry run on A1 made 3 commits in 16 min and was held at 891 lines (limit 800). Its work (kickoff plan → STATE.md, Home `Next`, teammate picker) is in `.hub/auto-run/worktrees/a1-20261208-1f8180`. The push, CI-wait and merge path has not run for real yet.
@@ -138,7 +138,7 @@ Updated: 2026-12-08T14:40:00.000Z
 ## Next
 - Auto-runs: PRs #37 and #38 merged; run `npm run auto-run -- --no-merge` once to try the push/PR/CI path live, then a full run, then install the launchd job. Slice 2: receipts with Revert in the Morning Brief and on the phone. Read Google's live Antigravity terms (ADR 0026 risk).
 - Start a project: try it once with a real agent on the Mac ("a website for X"), and see if the three questions are the right ones. Follow-ups: let the kickoff reply write its plan into the new project's `STATE.md` (today the seed says "the kickoff thread proposes the first steps"), and a Home card that shows each project's `Next` for coming back (the repo rows already show "N to decide" from `Open questions`)
-- Session retro: PR #31 merged; `main` rebuilt and the hub restarted 2026-12-08 (Mac app relaunched, iPhone app relaunched over the cable; both serve bundle `index-Dn20FEmD.js`, `/api/threads/:id/retro` live, idle scheduler on). Luka: on a real edit thread open the review sheet, tap **End session**, click through the deck once. Measure by 2026-12-15 (ADR 0025), then brainstorm slice 2 (PR-merged trigger, CLI/agy transcripts, iPhone push via `watch/push.ts`, skill/hook/test rungs)
+- Session retro: live since 2026-12-08 and used for real (the idle retro proposed 2 hub lessons; Luka accepted 1, dropped 1). Hub lessons kit (`docs/LESSONS.md` + `AGENTS.md` rule 9, Hub lessons role → `docs/LESSONS.md`) in PR #34 (`docs/hub-lessons-kit`). Next: measure by 2026-12-15 (ADR 0025), then build slice 2: own lessons PR for stranded lessons (ADR 0025 decision 11), PR-merged trigger, CLI/agy transcripts, iPhone push via `watch/push.ts`, skill/hook/test rungs. Optional cleanup: the stale worktree `.hub/worktrees/2f82e75a…` (branch `docs/propose-how-do-we-proceed`, unpushed commit `f969f44`, untracked copy of the lesson)
 0. Luka: review and squash-merge PR #21 (`feat/composer-buddy-core` -> `feat/iphone-app`), PR #22 (`feat/premium-web` -> `feat/composer-buddy-core`), and PR #23 (`feat/native-shells` -> `feat/premium-web`), and test haptics feel, two-finger long press Settings, and a 5+ min locked walk with AirPods on the physical iPhone (reinstall every 7 days).
 1. Luka: push the four branches, open PRs, create and push `luka-brain`
 2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
@@ -153,7 +153,6 @@ Updated: 2026-12-08T14:40:00.000Z
 
 ## Open questions
 - Auto-runs: Hydrogen bundled four changes in one run despite "one improvement". Tighten the prompt, or let the build step use Neon High? Turn on branch protection for `main` (requires `verify`) so the runner's gate isn't the only check?
-- Retro: once a PR merges and its worktree is gone, retro lessons for that thread can't be approved (no worktree to commit into). Slice 2: open a `chore/lessons-*` branch for them?
 - Retro: should the "Done! Save what we learned?" offer run the retro instead of Distill now that the retro exists?
 - iPhone app: is the 0.8 s two-finger long press for Settings easy enough, or add a small gear in the hub page when inside the app?
 - Global lessons no longer reach repos with an `AGENTS.md` (side effect of decision 9). Put cross-project rules in each repo's `AGENTS.md`, or inject only the global lessons?
