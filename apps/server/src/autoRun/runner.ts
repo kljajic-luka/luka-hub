@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildAntigravityChildEnv, type AgentEvent, type GitIdentity } from "@luka-ai-hub/core";
 import { createAgyTurn, readLogTail, type AgentTurn, type AgentTurnResult } from "./agentTurn.js";
+import { killStrays } from "./strays.js";
 import {
   AUTO_RUN_EFFORT,
   AUTO_RUN_LABEL,
@@ -1424,6 +1425,7 @@ export class AutoRunner {
           }
         }
       }
+      await killStrays(rec.worktree ? [rec.worktree, p.runDir] : [p.runDir]);
       const where = rec.phase ? ` while it was ${phaseWords(rec.phase)}` : "";
       let patch: Partial<AutoRunRecord>;
       if (rec.prUrl) {

@@ -101,7 +101,11 @@ node ops/qa/shots.mjs --help                                # every option, incl
 node ops/qa/checks.mjs                                      # typecheck, lint, test, build: one line each
 ```
 
-`shots.mjs` builds the checkout if a source is newer than its build, boots a throwaway hub on a free port with its own temp state and sample data (a project repo with `STATE.md`, two threads, optionally three auto-runs), and drives headless Chrome over the DevTools protocol. It never touches the real `.hub` or port 3001. `checks.mjs` writes the full output to a log file and prints only the failing tail.
+`shots.mjs` builds the checkout if a source is newer than its build, boots a throwaway hub on a free port with its own temp state and sample data (a project repo with `STATE.md`, two threads, optionally three auto-runs), and drives headless Chrome over the DevTools protocol. It never touches the real `.hub` or port 3001.
+
+Agent turns have no macOS keychain (their `HOME` is a Google account folder, ADR 0013), so every browser must start through `launchChrome` in `ops/qa/cdp.mjs`, which passes `--use-mock-keychain`. A plain Chrome launch there shows a "Keychain Not Found" dialog. agy starts each command in its own process group, so after every turn (and in crash recovery) the runner also stops orphaned processes still working in the run's worktree or run folder, and notes them in `agy.log`.
+
+`checks.mjs` writes the full output to a log file and prints only the failing tail.
 
 ## Branch protection
 
