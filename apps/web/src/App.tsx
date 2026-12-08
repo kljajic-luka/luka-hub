@@ -25,6 +25,7 @@ import {
   ApiError,
   captureContext,
   compactThreadSession,
+  createProject,
   createThread,
   deleteOutput,
   deleteThread,
@@ -2491,6 +2492,52 @@ export function App() {
     }
   }
 
+  /**
+   * Day one: intention -> project (repo + STATE.md seed) -> kickoff thread -> first turn already
+   * running. Throws before navigating when the project cannot be created, so the form keeps the
+   * person's words and shows why.
+   */
+  async function handleStartProject(intention: string, name?: string) {
+    const { thread, kickoffPrompt } = await createProject({ intention, name });
+    const { workspaces: wsList, discovered: discList } = await fetchWorkspaces(true);
+    setWorkspaces(wsList);
+    setDiscovered(discList);
+    saveCurrentScrollState();
+    setThreads((prev) => [thread, ...prev]);
+    activeWorkspaceIdRef.current = thread.workspaceId;
+    activeThreadIdRef.current = thread.id;
+    viewModeRef.current = "thread";
+    updateThreadMessages(thread.id, () => []);
+    setActiveWorkspaceId(thread.workspaceId);
+    setActiveThreadId(thread.id);
+    setSelectedAgentForThread(thread.id, thread.activeAgent);
+    setViewMode("thread");
+    setMobileNavOpen(false);
+    saveLastThreadId(thread.id);
+    void loadWorkspaceDetails(thread.workspaceId, thread.id, "repo", { onlyIfStale: true }).catch(
+      () => undefined
+    );
+    let accepted = false;
+    void runStreamingTurn({
+      promptText: kickoffPrompt,
+      agent: thread.activeAgent,
+      threadId: thread.id,
+      workspaceId: thread.workspaceId,
+      mode: thread.mode,
+      onAccepted: () => {
+        accepted = true;
+      }
+    }).then((result) => {
+      // The project exists either way; if the first turn never started, keep the kickoff in the
+      // composer so one press of Send retries it.
+      if (!accepted && result.error) {
+        setPromptForKey(thread.id, kickoffPrompt);
+        showToast("Project created, but the kickoff did not start. It is in the composer: press Send to retry.", "error");
+      }
+    });
+    showToast("Project created. Starting your kickoff…", "success");
+  }
+
   const lastAssistantAvailable = useMemo(
     () => messages.some((m) => m.role === "assistant" && m.content.trim().length > 0),
     [messages]
@@ -3209,6 +3256,7 @@ export function App() {
             onOpenWorkspace={(wsId) => void handleOpenWorkspace(wsId)}
             onNewThread={(wsId) => void handleNewThread(wsId)}
             onRegisterRepo={handleRegisterRepo}
+            onStartProject={handleStartProject}
             onSaveRoles={handleSaveWorkspaceRoles}
             onOpenBrainTab={() => {
               activeWorkspaceIdRef.current = "global";
