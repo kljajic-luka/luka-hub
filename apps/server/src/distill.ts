@@ -13,6 +13,7 @@ import type {
   WorkspaceRecord
 } from "./db.js";
 import {
+  appendAgentsRule,
   appendLessonLine,
   formatLessonLine,
   isFileRolePath,
@@ -306,7 +307,7 @@ export function parseDraftLessons(
 }
 
 /** Existing lessons of a workspace, read from its mapped lessons file or record folder. */
-async function listWorkspaceLessons(
+export async function listWorkspaceLessons(
   store: LayeredContextStore,
   workspace: WorkspaceRecord
 ): Promise<Array<{ date: string; mistake: string; rule: string }>> {
@@ -611,7 +612,11 @@ export async function approveReviewItem(opts: {
       });
     } else {
       const worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
-      if (isFileRolePath(roles.lessons)) {
+      if (mergedPayload.form === "agents-rule") {
+        // Lesson ladder (ADR 0025): a rule every agent reads at session start.
+        const appended = await appendAgentsRule({ root: worktreePath, lesson });
+        written = { ...appended, worktreePath };
+      } else if (isFileRolePath(roles.lessons)) {
         const appended = await appendLessonLine({
           root: worktreePath,
           relPath: roles.lessons,

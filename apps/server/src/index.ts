@@ -153,7 +153,8 @@ async function main() {
     webDistDir: config.webDistDir,
     transcriber,
     accounts,
-    watch
+    watch,
+    retroScheduler: process.env.HUB_RETRO !== "off"
   });
   lateDb.pendingReviewItems = () => db.countPendingReviewItems();
 

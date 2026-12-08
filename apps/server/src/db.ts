@@ -210,6 +210,42 @@ export interface ReviewItemRecord {
   resolvedAt: string | null;
 }
 
+export type SessionRetroTrigger = "idle" | "manual";
+export type SessionRetroStatus = "skipped" | "waiting_capacity" | "done" | "error";
+
+/** One session retro attempt (ADR 0025). */
+export interface SessionRetroRecord {
+  id: string;
+  threadId: string;
+  workspaceId: string;
+  trigger: SessionRetroTrigger;
+  status: SessionRetroStatus;
+  /** Why it stopped where it did (skip reason, capacity wait, error); null when done. */
+  reason: string | null;
+  signals: unknown[];
+  triage: Record<string, unknown> | null;
+  lessonCount: number;
+  /** The newest message this retro covered; later retros only look at newer messages. */
+  lastMessageId: string | null;
+  /** For `waiting_capacity`: when the Claude window resets, if known. */
+  retryAfter: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSessionRetroInput {
+  threadId: string;
+  workspaceId: string;
+  trigger: SessionRetroTrigger;
+  status: SessionRetroStatus;
+  reason?: string | null;
+  signals?: unknown[];
+  triage?: Record<string, unknown> | null;
+  lessonCount?: number;
+  lastMessageId?: string | null;
+  retryAfter?: string | null;
+}
+
 export interface CreateReviewItemInput {
   id?: string;
   workspaceId: string;
@@ -701,6 +737,25 @@ export class HubDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_run_checkpoints_status
         ON run_checkpoints(status, updated_at);
+
+      CREATE TABLE IF NOT EXISTS session_retros (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        workspace_id TEXT NOT NULL,
+        trigger TEXT NOT NULL CHECK(trigger IN ('idle', 'manual')),
+        status TEXT NOT NULL CHECK(status IN ('skipped', 'waiting_capacity', 'done', 'error')),
+        reason TEXT,
+        signals_json TEXT NOT NULL DEFAULT '[]',
+        triage_json TEXT,
+        lesson_count INTEGER NOT NULL DEFAULT 0,
+        last_message_id TEXT,
+        retry_after TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_session_retros_thread_created
+        ON session_retros(thread_id, created_at);
     `);
 
     this.ensureColumn("workspaces", "role_paths_json", "TEXT");
@@ -1577,5 +1632,111 @@ export class HubDatabase {
     }
 
     return recovered;
+  }
+
+  // ---- Session retros (ADR 0025) ----
+
+  addSessionRetro(input: CreateSessionRetroInput): SessionRetroRecord {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO session_retros (
+           id, thread_id, workspace_id, trigger, status, reason, signals_json, triage_json,
+           lesson_count, last_message_id, retry_after, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.threadId,
+        input.workspaceId,
+        input.trigger,
+        input.status,
+        input.reason ?? null,
+        JSON.stringify(input.signals ?? []),
+        input.triage ? JSON.stringify(input.triage) : null,
+        input.lessonCount ?? 0,
+        input.lastMessageId ?? null,
+        input.retryAfter ?? null,
+        now,
+        now
+      );
+    return this.listSessionRetros({ threadId: input.threadId }).find((r) => r.id === id)!;
+  }
+
+  /** Newest first. */
+  listSessionRetros(opts: { threadId?: string; status?: SessionRetroStatus } = {}): SessionRetroRecord[] {
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (opts.threadId) {
+      clauses.push("thread_id = ?");
+      params.push(opts.threadId);
+    }
+    if (opts.status) {
+      clauses.push("status = ?");
+      params.push(opts.status);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT id, thread_id, workspace_id, trigger, status, reason, signals_json, triage_json,
+                lesson_count, last_message_id, retry_after, created_at, updated_at
+         FROM session_retros ${whereSql}
+         ORDER BY created_at DESC, rowid DESC`
+      )
+      .all(...params) as unknown as Array<{
+      id: string;
+      thread_id: string;
+      workspace_id: string;
+      trigger: SessionRetroTrigger;
+      status: SessionRetroStatus;
+      reason: string | null;
+      signals_json: string;
+      triage_json: string | null;
+      lesson_count: number;
+      last_message_id: string | null;
+      retry_after: string | null;
+      created_at: string;
+      updated_at: string;
+    }>;
+    return rows.map((row) => ({
+      id: row.id,
+      threadId: row.thread_id,
+      workspaceId: row.workspace_id,
+      trigger: row.trigger,
+      status: row.status,
+      reason: row.reason,
+      signals: parseJsonArray(row.signals_json),
+      triage: row.triage_json ? parseJsonRecord(row.triage_json) : null,
+      lessonCount: Number(row.lesson_count) || 0,
+      lastMessageId: row.last_message_id,
+      retryAfter: row.retry_after,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    }));
+  }
+
+  latestSessionRetro(threadId: string): SessionRetroRecord | null {
+    return this.listSessionRetros({ threadId })[0] ?? null;
+  }
+}
+
+function parseJsonArray(raw: string): unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonRecord(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
   }
 }

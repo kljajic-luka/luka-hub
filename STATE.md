@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-08T11:37:05.447Z
+Updated: 2026-12-08T12:50:00.000Z
 
 ## Done
 - **Dock workflow polish (Codex):** Morning Brief verdicts show saving and retry feedback, retain failed edits and rejection reasons, and confirm when saved. Dated notification links open the expanded brief on Home before repository summaries finish loading. Home can reopen running conversations across companies in one action and keeps every observed background completion available for review. Verified with Chromium at 1440, 390 and 320 px using an isolated Hub with a scripted agent and SQLite.
@@ -124,6 +124,7 @@ Updated: 2026-12-08T11:37:05.447Z
 - **Resume from Home (Codex):** Home surfaces unanswered agent questions and completed background updates seen in the current tab, plus unsent drafts across workspaces. Open a conversation directly from the list. Drafts use the existing browser-tab storage.
 
 - **Decision workflow (Codex):** Question cards save answers with the accepted follow-up, preserve selections when the send fails, and offer an inline retry. Home shows questions awaiting a reply across sessions and opens the card directly. The recommendation shortcut fills only unselected questions with explicit recommendations. Verified with an isolated Hub and scripted agent in desktop and phone-sized Chromium.
+- **Session retro brainstorm + slice 1 (ADR 0025, 2026-12-08, Claude Code, PR #31 `feat/session-retro`):** 10 interactive answers locked: natural-boundary trigger, `gemini-4-hydrogen` low triage → Sonnet 5.5 medium writer, friction signals with receipts, lesson ladder, retro deck + phone push, living lessons, coverage everywhere, local-first auto-promote, capacity-aware budget, slice-by-slice rollout. Bar: "playbook-grade practices only; zero is normal". Slice 1: `apps/server/src/retro.ts` (free friction gate, triage, writer, ≥30% Claude 5h gate with a `waiting_capacity` queue, idle scheduler 20 min / 5 min tick, `HUB_RETRO=off`), `session_retros` table, `POST/GET /api/threads/:id/retro`, `AccountsService.claudeFiveHourLeft`, `appendAgentsRule` (`## Learned rules` in the worktree `AGENTS.md`), web `RetroDeck` + **End session** in the review sheet, receipts jump to `data-message-id`. Renumbered 0024 → 0025 after rebasing on `main` (0024 is the Mac mini dispatcher). Verified: typecheck, lint, test, build, and live against the real CLIs on a copy of the hub DB (port 3011, scheduler off): Hydrogen skipped 3 real threads with sensible reasons (~6 s each); a synthetic friction thread went Hydrogen → Sonnet medium in ~11 s and produced one receipted lesson. The deck UI was not clicked through in a browser
 
 ## In flight
 - Dock workflow polish is in draft [PR #30](https://github.com/kljajic-luka/luka-hub/pull/30). Native Mac and iPhone WebViews, the real ntfy notification link, and a live agent run still need a smoke test.
@@ -143,6 +144,7 @@ Updated: 2026-12-08T11:37:05.447Z
 - Dependabot PRs #2-#8 open (major bumps: TypeScript 7, Vite 8, Vitest 5, ESLint 10, `@types/node` 26)
 
 ## Next
+- Session retro (PR #31): Luka reviews and squash-merges → rebuild + restart the hub → open the review sheet on a real edit thread, tap **End session**, click through the deck (Accept writes into the worktree). Measure by 2026-12-15 (ADR 0025): retros run, skip share, proposed vs accepted. Then brainstorm slice 2 (PR-merged trigger, CLI/agy transcripts, iPhone push via the watch loop's `watch/push.ts`, skill/hook/test rungs)
 0. Luka: review and squash-merge PR #21 (`feat/composer-buddy-core` -> `feat/iphone-app`), PR #22 (`feat/premium-web` -> `feat/composer-buddy-core`), and PR #23 (`feat/native-shells` -> `feat/premium-web`), and test haptics feel, two-finger long press Settings, and a 5+ min locked walk with AirPods on the physical iPhone (reinstall every 7 days).
 1. Luka: push the four branches, open PRs, create and push `luka-brain`
 2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
@@ -156,6 +158,8 @@ Updated: 2026-12-08T11:37:05.447Z
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
 ## Open questions
+- Retro: once a PR merges and its worktree is gone, retro lessons for that thread can't be approved (no worktree to commit into). Slice 2: open a `chore/lessons-*` branch for them?
+- Retro: should the "Done! Save what we learned?" offer run the retro instead of Distill now that the retro exists?
 - iPhone app: is the 0.8 s two-finger long press for Settings easy enough, or add a small gear in the hub page when inside the app?
 - Global lessons no longer reach repos with an `AGENTS.md` (side effect of decision 9). Put cross-project rules in each repo's `AGENTS.md`, or inject only the global lessons?
 - Should the Global Brain workspace also drop the context prefix? (it has an `AGENTS.md`, but it's the brain itself)

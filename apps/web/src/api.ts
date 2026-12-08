@@ -22,6 +22,7 @@ import type {
   MorningBriefRecord,
   PersonalToolsSnapshot,
   ReviewItemRecord,
+  SessionRetroRecord,
   ReviewItemStatus,
   RunOutputKind,
   RunOutputRecord,
@@ -408,6 +409,19 @@ export async function distillThread(opts: {
     method: "POST",
     body: JSON.stringify({ agent: opts.agent })
   });
+}
+
+/** End session (ADR 0025): run the session retro now. */
+export async function runThreadRetro(threadId: string): Promise<{
+  threadId: string;
+  retro: SessionRetroRecord;
+  items: ReviewItemRecord[];
+}> {
+  return apiJson(`/api/threads/${encodeURIComponent(threadId)}/retro`, { method: "POST" });
+}
+
+export async function fetchThreadRetro(threadId: string): Promise<{ threadId: string; retro: SessionRetroRecord | null }> {
+  return apiJson(`/api/threads/${encodeURIComponent(threadId)}/retro`);
 }
 
 export async function approveReviewItem(opts: {

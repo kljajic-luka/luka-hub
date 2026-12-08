@@ -1,8 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Flag, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { approveReviewItem, distillThread, dropReviewItem } from "../api.ts";
+import { approveReviewItem, distillThread, dropReviewItem, runThreadRetro } from "../api.ts";
 import type { ReviewItemRecord } from "../types.ts";
+import { isRetroItem, RetroDeck } from "./RetroDeck.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DistillReviewSheetProps {
@@ -13,6 +14,10 @@ interface DistillReviewSheetProps {
   items: ReviewItemRecord[];
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  /** Repo workspaces can take AGENTS.md rules (ADR 0025 lesson ladder). */
+  isRepo?: boolean;
+  /** Closes the sheet and scrolls the thread to a retro receipt. */
+  onJumpToMessage?: (messageId: string) => void;
 }
 
 interface DraftEdits {
@@ -53,8 +58,14 @@ export function DistillReviewSheet({
   threadId,
   items,
   onRefresh,
-  onToast
+  onToast,
+  isRepo = false,
+  onJumpToMessage
 }: DistillReviewSheetProps) {
+  const retroItems = items.filter(isRetroItem);
+  const listItems = items.filter((item) => !isRetroItem(item));
+  const [retroRunning, setRetroRunning] = useState(false);
+  const [retroNote, setRetroNote] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, DraftEdits>>({});
   const [distilling, setDistilling] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -93,6 +104,48 @@ export function DistillReviewSheet({
       setError(err instanceof Error ? err.message : "Failed to distill thread");
     } finally {
       setDistilling(false);
+    }
+  }
+
+  async function handleEndSession() {
+    if (!threadId || retroRunning) return;
+    setRetroRunning(true);
+    setError(null);
+    setRetroNote(null);
+    try {
+      const res = await runThreadRetro(threadId);
+      await onRefresh();
+      const n = res.items.length;
+      if (n > 0) {
+        onToast(`Retro found ${n} practice${n === 1 ? "" : "s"} worth keeping`);
+      } else {
+        setRetroNote(res.retro.reason ?? "Nothing cleared the playbook bar this time.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Retro failed");
+    } finally {
+      setRetroRunning(false);
+    }
+  }
+
+  async function handleAcceptRetro(
+    item: ReviewItemRecord,
+    edits: { trigger: string; rule: string; form: "lesson" | "agents-rule" }
+  ) {
+    setBusyId(item.id);
+    setError(null);
+    try {
+      await approveReviewItem({
+        id: item.id,
+        title: edits.trigger,
+        payload: { mistake: edits.trigger, rule: edits.rule, form: edits.form }
+      });
+      await onRefresh();
+      onToast(edits.form === "agents-rule" ? "Added to AGENTS.md in the worktree" : "Added to the lessons file");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Approval failed");
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -170,9 +223,21 @@ export function DistillReviewSheet({
               {threadId && (
                 <button
                   type="button"
+                  disabled={retroRunning}
+                  onClick={() => void handleEndSession()}
+                  title="Run the session retro now: a cheap model looks for practices worth keeping"
+                  className="btn btn-primary btn-sm"
+                >
+                  <Flag className={`h-3.5 w-3.5 ${retroRunning ? "animate-pulse" : ""}`} />
+                  {retroRunning ? "Looking back…" : "End session"}
+                </button>
+              )}
+              {threadId && (
+                <button
+                  type="button"
                   disabled={distilling}
                   onClick={() => void handleDistill()}
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-ghost btn-sm"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${distilling ? "animate-spin" : ""}`} />
                   {distilling ? "Distilling…" : "Distill thread"}
@@ -198,14 +263,27 @@ export function DistillReviewSheet({
           )}
 
           <div className="safe-pb mt-4 space-y-3 overflow-y-auto thin-scroll pb-5">
-            {items.length === 0 ? (
+            {retroNote && retroItems.length === 0 && (
+              <div className="rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-muted)]">
+                Retro: {retroNote}
+              </div>
+            )}
+            <RetroDeck
+              items={retroItems}
+              busyId={busyId}
+              isRepo={isRepo}
+              onAccept={(item, edits) => void handleAcceptRetro(item, edits)}
+              onDrop={(item) => void handleDrop(item)}
+              onJumpToMessage={onJumpToMessage}
+            />
+            {listItems.length === 0 && retroItems.length > 0 ? null : listItems.length === 0 ? (
               <div className="rounded-xl bg-[var(--bg-card)] p-6 text-center text-[13px] text-[var(--text-muted)]">
                 {threadId
-                  ? 'No pending proposals yet. Click "Distill thread" to draft decisions, ideas, and lessons.'
+                  ? "Nothing pending. End session runs the retro now (it also runs by itself 20 minutes after a finished run); Distill thread drafts decisions and ideas."
                   : "No pending proposals for this workspace."}
               </div>
             ) : (
-              items.map((item) => {
+              listItems.map((item) => {
                 const d = drafts[item.id] ?? toDraftEdits(item);
                 const isBusy = busyId === item.id;
                 return (

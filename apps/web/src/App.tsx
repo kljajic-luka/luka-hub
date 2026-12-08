@@ -3650,6 +3650,14 @@ export function App() {
           await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
         }}
         onToast={showToast}
+        isRepo={activeWorkspace.kind === "repo"}
+        onJumpToMessage={(messageId) => {
+          setDistillSheetOpen(false);
+          window.setTimeout(() => {
+            const el = mainScrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+            el?.scrollIntoView({ behavior: "smooth", block: "center" });
+          }, 220);
+        }}
       />
 
       <OutputPreviewModal

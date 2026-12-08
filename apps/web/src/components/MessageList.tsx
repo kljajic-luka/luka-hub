@@ -188,7 +188,7 @@ const MessageRow = memo(function MessageRow({
 
   if (isUser) {
     return (
-      <div className={`flex justify-end${riseClass}`}>
+      <div data-message-id={msg.id} className={`flex justify-end${riseClass}`}>
         <div className="group relative max-w-[85%] sm:max-w-[75%]">
           <div className="rounded-[20px] rounded-br-md bg-[var(--user-bubble)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--text-primary)]">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>
@@ -271,7 +271,7 @@ const MessageRow = memo(function MessageRow({
   const isIconOnlyBrand = !meta.personaHandle && (visual.id === "antigravity" || visual.id === "claude");
 
   return (
-    <article className={`group${riseClass}`}>
+    <article data-message-id={msg.id} className={`group${riseClass}`}>
       {/* Speaker line */}
       <div className="mb-2 flex min-w-0 items-center gap-2">
         <span

@@ -291,6 +291,21 @@ export class AccountsService {
     this.writeJson(this.claudeUsagePath, snapshot);
   }
 
+  /**
+   * The share of Claude's 5-hour window still left, from the last reading (ADR 0025 retro
+   * budget). Null when there is no reading yet. A reading whose window has already reset
+   * counts as a full window.
+   */
+  claudeFiveHourLeft(now: Date = new Date()): { left: number; resetsAt: string | null } | null {
+    const window = this.claudeReading?.windows.find((w) => w.window === "5h");
+    if (!window) return null;
+    if (window.resetsAt && Date.parse(window.resetsAt) <= now.getTime()) {
+      return { left: 1, resetsAt: null };
+    }
+    const left = window.status === "rejected" ? 0 : Math.max(0, Math.min(1, 1 - window.usedFraction));
+    return { left, resetsAt: window.resetsAt };
+  }
+
   // ---- Antigravity accounts (ADR 0013) -----------------------------------
 
   private saveAgyAccounts(): void {
