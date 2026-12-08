@@ -1956,7 +1956,19 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({
       runs: runs.listActive().filter((r) => !isAutoRun(r.threadId)),
       needsReplyThreadIds: db.listThreadsAwaitingReply().filter((id) => !isAutoRun(id)),
-      unseenUpdates: db.listUnseenUpdates().filter((u) => !isAutoRun(u.threadId))
+      unseenUpdates: db.listUnseenUpdates().filter((u) => !isAutoRun(u.threadId)),
+      pendingReviewItems: db
+        .listReviewItems({ status: "pending" })
+        .filter((item) => !isAutoRun(item.threadId))
+        .map((item) => ({
+          id: item.id,
+          workspaceId: item.workspaceId,
+          threadId: item.threadId,
+          kind: item.kind,
+          source: item.kind === "lesson" && item.payload.source === "retro" ? "retro" : item.origin,
+          title: item.title,
+          createdAt: item.createdAt
+        }))
     });
   });
 

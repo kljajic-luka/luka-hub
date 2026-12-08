@@ -2095,4 +2095,64 @@ describe("HTTP/SSE Hono server", () => {
       .toEqual([prompt]);
   });
 
+  it("includes pending retro and distill review items in GET /api/runs/active", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const regular = db.createThread({ workspaceId: "global", title: "Regular thread" });
+    const auto = db.createThread({ workspaceId: "global", title: "Auto run", autoRunId: "a1-run" });
+
+    const retroItem = db.addReviewItem({
+      workspaceId: "global",
+      threadId: regular.id,
+      kind: "lesson",
+      origin: "distill",
+      title: "When running browser tests",
+      payload: { source: "retro", mistake: "When running browser tests", rule: "Use an isolated hub port." }
+    });
+    const decisionItem = db.addReviewItem({
+      workspaceId: "global",
+      threadId: null,
+      kind: "decision",
+      origin: "distill",
+      title: "Storage format",
+      payload: { topic: "Storage format", decision: "Use SQLite", why: "Zero setup" }
+    });
+    const droppedItem = db.addReviewItem({
+      workspaceId: "global",
+      threadId: regular.id,
+      kind: "idea",
+      origin: "after_turn",
+      title: "Dropped idea",
+      payload: { title: "Dropped idea", body: "Skip" }
+    });
+    db.updateReviewItem(droppedItem.id, { status: "dropped", resolvedAt: new Date().toISOString() });
+    db.addReviewItem({
+      workspaceId: "global",
+      threadId: auto.id,
+      kind: "lesson",
+      origin: "distill",
+      title: "Hidden auto-run lesson",
+      payload: { source: "retro", mistake: "Hidden", rule: "Hidden" }
+    });
+
+    const res = await fetch(`${baseUrl}/api/runs/active`);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      pendingReviewItems: Array<{
+        id: string;
+        workspaceId: string;
+        threadId: string | null;
+        kind: string;
+        source: string;
+        title: string;
+      }>;
+    };
+    expect(data.pendingReviewItems.map((i) => ({ id: i.id, source: i.source, threadId: i.threadId }))).toEqual(
+      expect.arrayContaining([
+        { id: retroItem.id, source: "retro", threadId: regular.id },
+        { id: decisionItem.id, source: "distill", threadId: null }
+      ])
+    );
+    expect(data.pendingReviewItems).toHaveLength(2);
+  });
+
 });

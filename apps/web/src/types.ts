@@ -68,6 +68,16 @@ export interface ReviewItemRecord {
   resolvedAt: string | null;
 }
 
+export interface PendingReviewSummary {
+  id: string;
+  workspaceId: string;
+  threadId: string | null;
+  kind: ReviewItemKind;
+  source: "retro" | ReviewItemOrigin;
+  title: string;
+  createdAt: string;
+}
+
 /** Session retro (ADR 0025). */
 export type SessionRetroStatus = "skipped" | "waiting_capacity" | "done" | "error";
 

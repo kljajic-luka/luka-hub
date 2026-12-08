@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ThreadRecord } from "../src/types.ts";
-import { getResumableThreads } from "../src/utils/resumableThreads.ts";
+import type { PendingReviewSummary, ThreadRecord } from "../src/types.ts";
+import { formatPendingReviewHeadline, getResumableThreads } from "../src/utils/resumableThreads.ts";
 
 function thread(id: string, updatedAt = "2026-12-08T08:00:00.000Z"): ThreadRecord {
   return {
@@ -131,6 +131,89 @@ describe("getResumableThreads", () => {
         thread: ready,
         reason: "Ready to merge",
         headline: "2 commits ahead of main on feat/dark-mode",
+        worktree: readyWt
+      },
+      { thread: draft, reason: "Unsent draft" }
+    ]);
+  });
+
+  it("surfaces threads with pending retro or distill proposals and keeps review metadata on higher-priority rows", () => {
+    const retroThread = thread("retro-thread", "2026-12-08T08:00:00.000Z");
+    const distillThread = thread("distill-thread", "2026-12-08T09:00:00.000Z");
+    const readyWithRetro = thread("ready-with-retro", "2026-12-08T07:00:00.000Z");
+    const draft = thread("draft", "2026-12-08T10:00:00.000Z");
+
+    const retroItem: PendingReviewSummary = {
+      id: "rev-1",
+      workspaceId: "global",
+      threadId: "retro-thread",
+      kind: "lesson",
+      source: "retro",
+      title: "When git push is denied",
+      createdAt: "2026-12-08T08:20:00.000Z"
+    };
+    const decisionItem: PendingReviewSummary = {
+      id: "rev-2",
+      workspaceId: "global",
+      threadId: "distill-thread",
+      kind: "decision",
+      source: "distill",
+      title: "Use SQLite",
+      createdAt: "2026-12-08T09:05:00.000Z"
+    };
+    const ideaItem: PendingReviewSummary = {
+      id: "rev-3",
+      workspaceId: "global",
+      threadId: "distill-thread",
+      kind: "idea",
+      source: "distill",
+      title: "Voice recap",
+      createdAt: "2026-12-08T09:06:00.000Z"
+    };
+    const readyWt = {
+      threadId: "ready-with-retro",
+      branch: "feat/cache",
+      targetBranch: "main",
+      changedCount: 0,
+      totalAdditions: 0,
+      totalDeletions: 0,
+      aheadCommits: 1
+    };
+
+    expect(formatPendingReviewHeadline([retroItem])).toBe("Retro lesson: When git push is denied");
+    expect(formatPendingReviewHeadline([decisionItem, ideaItem])).toBe("2 proposals to review: Use SQLite");
+
+    expect(
+      getResumableThreads([draft, retroThread, distillThread, readyWithRetro], {
+        drafts: { draft: "Unsent" },
+        awaitingReply: new Set(),
+        unread: new Set(),
+        running: new Set(),
+        worktrees: { "ready-with-retro": readyWt },
+        pendingReviews: {
+          "retro-thread": [retroItem],
+          "distill-thread": [decisionItem, ideaItem],
+          "ready-with-retro": [{ ...retroItem, id: "rev-4", threadId: "ready-with-retro" }]
+        }
+      })
+    ).toEqual([
+      {
+        thread: distillThread,
+        reason: "Needs review",
+        headline: "2 proposals to review: Use SQLite",
+        reviewCount: 2
+      },
+      {
+        thread: retroThread,
+        reason: "Needs review",
+        headline: "Retro lesson: When git push is denied",
+        reviewCount: 1
+      },
+      {
+        thread: readyWithRetro,
+        reason: "Needs review",
+        headline: "Retro lesson: When git push is denied",
+        reviewCount: 1,
         worktree: readyWt
       },
       { thread: draft, reason: "Unsent draft" }
