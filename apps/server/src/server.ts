@@ -1784,7 +1784,11 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.get("/api/runs/active", (c) => {
-    return c.json({ runs: runs.listActive(), needsReplyThreadIds: db.listThreadsAwaitingReply() });
+    return c.json({
+      runs: runs.listActive(),
+      needsReplyThreadIds: db.listThreadsAwaitingReply(),
+      unseenUpdates: db.listUnseenUpdates()
+    });
   });
 
   app.get("/api/runs/:id/stream", (c) => {
@@ -3115,6 +3119,15 @@ export function createAppServer(deps: AppServerDeps) {
     const messages = db.listMessages(id);
     const activeRun = runs.activeForThreadWithState(id) ?? null;
     return c.json({ thread, messages, activeRun });
+  });
+
+  app.post("/api/threads/:id/reviewed", (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) {
+      throw new HttpError(404, `Unknown thread: ${id}`);
+    }
+    db.markThreadReviewed(id);
+    return c.json({ ok: true });
   });
 
   app.patch("/api/threads/:id", async (c) => {

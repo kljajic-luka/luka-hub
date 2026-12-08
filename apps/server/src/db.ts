@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { sanitizeContextUsage } from "@luka-ai-hub/core";
+import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo";
 export type ThreadMode = "ask" | "edit";
@@ -94,6 +95,13 @@ export interface UpdateThreadInput {
   agentContextUsage?: Record<string, ThreadContextUsage>;
   compactedSummary?: string | null;
   compactedAt?: string | null;
+}
+
+export interface UnseenThreadUpdate {
+  threadId: string;
+  kind: UnseenUpdateKind;
+  headline: string;
+  finishedAt: string;
 }
 
 export type RunCheckpointStatus = "running" | "completed" | "interrupted" | "cancelled" | "error";
@@ -766,6 +774,9 @@ export class HubDatabase {
     this.ensureColumn("threads", "agent_context_usage_json", "TEXT");
     this.ensureColumn("threads", "compacted_summary", "TEXT");
     this.ensureColumn("threads", "compacted_at", "TEXT");
+    this.ensureColumn("threads", "reviewed_at", "TEXT");
+    // Existing threads were already seen. Only turns that finish after this point show on Home.
+    this.db.prepare(`UPDATE threads SET reviewed_at = updated_at WHERE reviewed_at IS NULL`).run();
     this.ensureColumn("usage_events", "signal_code", "TEXT");
     this.ensureColumn("usage_events", "cooldown_until", "TEXT");
     this.ensureColumn("usage_events", "hint", "TEXT");
@@ -860,8 +871,8 @@ export class HubDatabase {
       Object.keys(initialMap).length > 0 ? JSON.stringify(initialMap) : null;
     this.db
       .prepare(
-        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, reviewed_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -876,6 +887,7 @@ export class HubDatabase {
         agentContextUsageJson,
         input.compactedSummary ?? null,
         input.compactedAt ?? null,
+        now,
         now,
         now
       );
@@ -1053,6 +1065,63 @@ export class HubDatabase {
          AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
     ).all() as Array<{ id: string }>;
     return rows.map((row) => row.id);
+  }
+
+  /**
+   * Latest assistant turn on each thread that landed after the user last opened it.
+   * Does not change `updated_at`.
+   */
+  listUnseenUpdates(): UnseenThreadUpdate[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id AS thread_id, m.content, m.metadata_json, m.created_at
+         FROM threads AS t
+         JOIN messages AS m ON m.rowid = (
+           SELECT rowid FROM messages
+           WHERE thread_id = t.id AND role = 'assistant'
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT 1
+         )
+         WHERE t.reviewed_at IS NOT NULL
+           AND m.created_at > t.reviewed_at
+         ORDER BY m.created_at DESC, m.rowid DESC`
+      )
+      .all() as Array<{
+      thread_id: string;
+      content: string;
+      metadata_json: string | null;
+      created_at: string;
+    }>;
+
+    const updates: UnseenThreadUpdate[] = [];
+    for (const row of rows) {
+      let metadata: Record<string, unknown> | null = null;
+      if (row.metadata_json) {
+        try {
+          const parsed: unknown = JSON.parse(row.metadata_json);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            metadata = parsed as Record<string, unknown>;
+          }
+        } catch {
+          metadata = null;
+        }
+      }
+      const view = describeUnseenUpdate({ content: row.content, metadata });
+      if (!view) continue;
+      updates.push({
+        threadId: row.thread_id,
+        kind: view.kind,
+        headline: view.headline,
+        finishedAt: row.created_at
+      });
+    }
+    return updates;
+  }
+
+  /** Records that the user is looking at this thread. Does not bump `updated_at`. */
+  markThreadReviewed(id: string, at = new Date().toISOString()): boolean {
+    const res = this.db.prepare(`UPDATE threads SET reviewed_at = ? WHERE id = ?`).run(at, id);
+    return Number(res.changes) > 0;
   }
 
   getMessage(id: string): MessageRecord | null {

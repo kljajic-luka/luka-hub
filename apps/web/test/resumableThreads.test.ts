@@ -52,4 +52,25 @@ describe("getResumableThreads", () => {
       { thread: runningDraft, reason: "Running" }
     ]);
   });
+
+  it("shows finished and stopped work from other sessions ahead of drafts", () => {
+    const review = thread("review", "2026-12-08T09:00:00.000Z");
+    const stopped = thread("stopped", "2026-12-08T08:30:00.000Z");
+    const draft = thread("draft", "2026-12-08T10:00:00.000Z");
+
+    expect(getResumableThreads([draft, review, stopped], {
+      drafts: { draft: "Still writing", review: "note" },
+      awaitingReply: new Set(),
+      unread: new Set(["review"]),
+      running: new Set(),
+      unseen: {
+        review: { kind: "review", headline: "Added the login form." },
+        stopped: { kind: "stopped", headline: "Couldn't write the migration." }
+      }
+    })).toEqual([
+      { thread: stopped, reason: "Stopped", headline: "Couldn't write the migration." },
+      { thread: review, reason: "Review update", headline: "Added the login form." },
+      { thread: draft, reason: "Unsent draft" }
+    ]);
+  });
 });

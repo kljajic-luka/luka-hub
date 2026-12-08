@@ -96,6 +96,60 @@ describe("HubDatabase (node:sqlite)", () => {
     expect(db.listThreadsAwaitingReply()).toEqual([]);
   });
 
+  it("lists assistant turns that finished after the thread was last opened, then clears them", () => {
+    const db = createTestDb();
+    db.upsertWorkspace({ id: "global", name: "Global", path: "/tmp/brain", kind: "brain" });
+    const seen = db.createThread({ workspaceId: "global", title: "Already read" });
+    const fresh = db.createThread({ workspaceId: "global", title: "Login form" });
+    const stuck = db.createThread({ workspaceId: "global", title: "Migration" });
+    const asking = db.createThread({ workspaceId: "global", title: "Approach" });
+    for (const thread of [seen, fresh, stuck, asking]) {
+      db.markThreadReviewed(thread.id, "2026-12-08T12:00:00.000Z");
+    }
+
+    db.addMessage({
+      threadId: seen.id,
+      role: "assistant",
+      content: "Older reply",
+      metadata: { runSummary: { summary: "Should stay hidden" } }
+    });
+    db.markThreadReviewed(seen.id);
+
+    db.addMessage({
+      threadId: fresh.id,
+      role: "assistant",
+      content: "raw transcript",
+      metadata: { runSummary: { summary: "Added the login form." } }
+    });
+    db.addMessage({
+      threadId: stuck.id,
+      role: "assistant",
+      content: "",
+      metadata: { error: "Couldn't write the migration." }
+    });
+    db.addMessage({
+      threadId: asking.id,
+      role: "assistant",
+      content: "Which approach?",
+      metadata: { questions: [{ id: "q", question: "Which approach?" }] }
+    });
+
+    const updatedAt = db.getThread(fresh.id)?.updatedAt;
+    expect(db.listUnseenUpdates().map((item) => ({
+      threadId: item.threadId,
+      kind: item.kind,
+      headline: item.headline
+    }))).toEqual([
+      { threadId: stuck.id, kind: "stopped", headline: "Couldn't write the migration." },
+      { threadId: fresh.id, kind: "review", headline: "Added the login form." }
+    ]);
+
+    expect(db.markThreadReviewed(fresh.id)).toBe(true);
+    expect(db.getThread(fresh.id)?.updatedAt).toBe(updatedAt);
+    expect(db.listUnseenUpdates().map((item) => item.threadId)).toEqual([stuck.id]);
+    expect(db.markThreadReviewed("missing")).toBe(false);
+  });
+
   it("aggregates usage_events into per-agent summaries", () => {
     const db = createTestDb();
     db.upsertWorkspace({

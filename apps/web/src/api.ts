@@ -1054,8 +1054,23 @@ export async function askBtw(req: BtwRequest, signal?: AbortSignal): Promise<Btw
   });
 }
 
+export interface UnseenThreadUpdate {
+  threadId: string;
+  kind: "review" | "stopped";
+  headline: string;
+  finishedAt: string;
+}
+
 export async function fetchRunActivity() {
-  return apiJson<{ runs: RunSnapshot[]; needsReplyThreadIds: string[] }>("/api/runs/active");
+  return apiJson<{
+    runs: RunSnapshot[];
+    needsReplyThreadIds: string[];
+    unseenUpdates: UnseenThreadUpdate[];
+  }>("/api/runs/active");
+}
+
+export async function markThreadReviewed(threadId: string): Promise<void> {
+  await apiJson(`/api/threads/${encodeURIComponent(threadId)}/reviewed`, { method: "POST" });
 }
 
 // ---- Morning brief (ADR 0024) -------------------------------------------------
