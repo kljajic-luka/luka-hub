@@ -547,6 +547,10 @@ export function App() {
     }, tone === "error" ? 5500 : 3200);
   }, []);
 
+  const showBriefVerdictSaved = useCallback((message: string) => {
+    showToast(message, "success");
+  }, [showToast]);
+
   useEffect(() => () => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
   }, []);
@@ -3124,6 +3128,7 @@ export function App() {
             discovered={discovered}
             threads={threads}
             resumableThreads={resumableThreads}
+            onBriefVerdictSaved={showBriefVerdictSaved}
             onResumeThread={(thread, reason, focusConversation) => {
               if (reason !== "Unsent draft") delete scrollStateByThreadRef.current[thread.id];
               focusResumedThreadRef.current = focusConversation;
@@ -3183,7 +3188,7 @@ export function App() {
                 className="flex-1 overflow-y-auto outline-offset-[-2px] [overflow-anchor:none] thin-scroll"
               >
                 <div className="px-3 sm:px-6">
-                  <MorningBriefCard />
+                  <MorningBriefCard onVerdictSaved={showBriefVerdictSaved} />
                 </div>
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
                   {awaitingHistory ? (
