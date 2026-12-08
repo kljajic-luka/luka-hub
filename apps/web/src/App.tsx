@@ -129,6 +129,7 @@ import {
 } from "./utils/capacity.ts";
 import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
+import { getResumableThreads } from "./utils/resumableThreads.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
 import {
   markDistillOfferDismissed,
@@ -318,6 +319,7 @@ export function App() {
   const prevLayoutThreadKeyRef = useRef<string | null>(null);
   const stoppingRunsRef = useRef(new Map<string, string>());
   const mainScrollRef = useRef<HTMLElement | null>(null);
+  const focusResumedThreadRef = useRef(false);
   const threadContentRef = useRef<HTMLDivElement | null>(null);
   const prevActiveRunsRef = useRef<RunSnapshot[]>([]);
   const selectThreadRef = useRef<(thread: ThreadRecord) => Promise<void>>(async () => undefined);
@@ -744,6 +746,14 @@ export function App() {
           mergeFetchedMessagesWithLive(data.messages, prev, runsByThreadRef.current[threadId])
         );
         setThreads((prev) => prev.map((t) => (t.id === data.thread.id ? data.thread : t)));
+        if (viewModeRef.current === "thread" && activeThreadIdRef.current === threadId) {
+          setUnreadDoneThreadIds((prev) => {
+            if (!prev.has(threadId)) return prev;
+            const next = new Set(prev);
+            next.delete(threadId);
+            return next;
+          });
+        }
         if (opts?.syncSelectedAgent) {
           setSelectedAgentForThread(threadId, data.thread.activeAgent || "claude");
         }
@@ -1004,6 +1014,10 @@ export function App() {
       if (!activeViewKey) prevLayoutThreadKeyRef.current = null;
       return;
     }
+    if (focusResumedThreadRef.current) {
+      focusResumedThreadRef.current = false;
+      el.focus({ preventScroll: true });
+    }
     if (prevLayoutThreadKeyRef.current === activeViewKey) return;
     if (messages.length === 0) {
       prevLayoutThreadKeyRef.current = null;
@@ -1047,12 +1061,6 @@ export function App() {
       );
       setViewMode("thread");
       setMobileNavOpen(false);
-      setUnreadDoneThreadIds((prev) => {
-        if (!prev.has(thread.id)) return prev;
-        const next = new Set(prev);
-        next.delete(thread.id);
-        return next;
-      });
       setErrorThreadIds((prev) => {
         if (!prev.has(thread.id)) return prev;
         const next = new Set(prev);
@@ -2672,6 +2680,16 @@ export function App() {
     return out;
   }, [messagesByThread, runsByThread]);
 
+  const resumableThreads = useMemo(() => {
+    if (viewMode !== "hub") return [];
+    return getResumableThreads(threads, {
+      drafts: draftsByThread,
+      awaitingReply: needsYouThreadIds,
+      unread: unreadDoneThreadIds,
+      running: new Set(combinedActiveRuns.map((run) => run.threadId ?? ""))
+    });
+  }, [viewMode, threads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns]);
+
   const agyAccountSnap = useMemo(
     () => accountsState.accounts?.find((a) => a.agent === "antigravity") ?? null,
     [accountsState.accounts]
@@ -3104,6 +3122,12 @@ export function App() {
             workspaces={workspaces}
             discovered={discovered}
             threads={threads}
+            resumableThreads={resumableThreads}
+            onResumeThread={(thread, reason, focusConversation) => {
+              if (reason !== "Unsent draft") delete scrollStateByThreadRef.current[thread.id];
+              focusResumedThreadRef.current = focusConversation;
+              void handleSelectThread(thread);
+            }}
             brainSyncStatus={brainSyncStatus}
             brainSyncBusy={brainSyncBusy}
             lastBrainSyncResult={lastBrainSyncResult}
