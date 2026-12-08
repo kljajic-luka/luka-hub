@@ -296,13 +296,53 @@ describe("WatchService", () => {
   });
 
   it("records verdicts and rewrites the outbox copy, with no other side effects", async () => {
-    const { service, gh } = makeService();
+    const { service, dir, gh } = makeService();
     const brief = await service.generateBrief();
     const callsBefore = gh.calls.length;
     const edited = service.setVerdict(brief.date, { verdict: "edited", editedMarkdown: "# My brief\n", reason: "shorter" });
     expect(edited).toMatchObject({ status: "edited", editedMarkdown: "# My brief\n" });
     expect(fs.readFileSync(brief.outboxPath!, "utf8")).toMatch(/^# My brief\n\n---\n\nVerdict: \*\*edited\*\*.*\(edited by Luka\)\.\nReason: shorter\n$/);
+    // A later Reject applies to the brief as built; the edit stays in the row but is no longer shown.
+    const rejected = service.setVerdict(brief.date, { verdict: "rejected", reason: "wrong" });
+    expect(rejected).toMatchObject({ status: "rejected", editedMarkdown: "# My brief\n" });
+    const outbox = fs.readFileSync(brief.outboxPath!, "utf8");
+    expect(outbox).toMatch(/^# Morning brief, 2026-12-09/);
+    expect(outbox).toContain("Verdict: **rejected**");
+    expect(outbox).not.toContain("edited by Luka");
     expect(gh.calls.length).toBe(callsBefore);
+    expect(fs.readdirSync(dir).sort()).toEqual(["outbox", "sl.json"]);
+  });
+
+  it("a push Approve only answers a pending brief, never a verdict given on the card", async () => {
+    const { service } = makeService();
+    const brief = await service.generateBrief();
+    service.setVerdict(brief.date, { verdict: "rejected", reason: "noise", via: "card" });
+    expect(service.setVerdict(brief.date, { verdict: "approved", via: "push" })).toBeNull();
+    expect(service.getBrief(brief.date)).toMatchObject({ status: "rejected", reason: "noise" });
+    expect(service.setVerdict(brief.date, { verdict: "approved", via: "card" })?.status).toBe("approved");
+  });
+
+  it("finishes a brief saved just before a restart: outbox and one push on the next tick", async () => {
+    const push = new RecordingPush();
+    const { service, store, dir } = makeService({ push, now: () => new Date(2026, 11, 9, 7, 20) });
+    store.insertBrief({ date: "2026-12-09", headline: "All clear", level: "ok", markdown: "# Morning brief, 2026-12-09\n", data: { pushLines: ["x"] } });
+    await service.tick();
+    await service.tick();
+    expect(push.sent).toHaveLength(1);
+    expect(push.sent[0].body).toBe("All clear\nx");
+    expect(store.getBrief("2026-12-09")).toMatchObject({ pushStatus: "sent", outboxPath: path.join(dir, "outbox", "morning-brief-2026-12-09.md") });
+  });
+
+  it("marks a push cut off by a restart as failed instead of sending it twice", async () => {
+    const push = new RecordingPush();
+    const { service, store } = makeService({ push, now: () => new Date(2026, 11, 9, 7, 20) });
+    store.insertBrief({ date: "2026-12-09", headline: "h", level: "ok", markdown: "m", data: {} });
+    expect(store.claimPush("2026-12-09")).toBe(true);
+    service.start(60 * 60_000);
+    service.stop();
+    expect(store.getBrief("2026-12-09")).toMatchObject({ pushStatus: "failed", pushError: expect.stringContaining("restarted") });
+    await service.generateBrief();
+    expect(push.sent).toHaveLength(0);
   });
 
   it("ticks: collects when due and builds the brief only from 07:15", async () => {
@@ -313,6 +353,13 @@ describe("WatchService", () => {
     now = new Date(2026, 11, 9, 7, 16);
     await service.tick();
     expect(store.latestBrief()?.date).toBe("2026-12-09");
+  });
+
+  it("collects once, not twice, on the tick that builds the brief", async () => {
+    const { service, gh } = makeService({ now: () => new Date(2026, 11, 9, 8, 0) });
+    await service.tick();
+    const openPolls = gh.calls.filter((c) => c.url.includes("/pulls?state=open")).length;
+    expect(openPolls).toBe(1);
   });
 });
 
@@ -340,11 +387,15 @@ describe("watch routes", () => {
         body: JSON.stringify(body)
       });
     expect((await post({ verdict: "maybe" })).status).toBe(400);
+    expect((await post(null)).status).toBe(400);
+    expect((await post(["approved"])).status).toBe(400);
     expect((await post({ verdict: "edited" })).status).toBe(400);
     expect((await post({ verdict: "approved" }, "2026-12-10")).status).toBe(404);
     expect((await post({ verdict: "approved" }, "not-a-date")).status).toBe(400);
     const ok = await (await post({ verdict: "approved", via: "push" })).json();
     expect(ok.brief.status).toBe("approved");
+    const again = await post({ verdict: "approved", via: "push" });
+    expect(again.status).toBe(409);
     const one = await (await app.request("/api/morning-brief/2026-12-09")).json();
     expect(one.verdicts).toEqual([expect.objectContaining({ verdict: "approved", via: "push" })]);
 

@@ -236,7 +236,7 @@ export class WatchService {
   private async buildToday(): Promise<MorningBriefRecord> {
     const date = localDate(this.now());
     const existing = this.opts.store.getBrief(date);
-    if (existing) return existing;
+    if (existing) return this.finishBrief(existing);
 
     const snap = await this.collect();
     const brief = buildMorningBrief(snap, date);
@@ -249,9 +249,24 @@ export class WatchService {
     });
     if (!inserted) return record;
 
-    const outboxPath = this.writeOutbox(date, brief.markdown);
-    if (outboxPath) this.opts.store.setOutboxPath(date, outboxPath);
-    await this.pushBrief(date, brief.headline, brief.pushLines, brief.level);
+    return this.finishBrief(record);
+  }
+
+  /**
+   * Writes the outbox copy and sends the push if either is still missing. A brief
+   * saved just before a restart is finished on the next tick, still once per date.
+   */
+  private async finishBrief(record: MorningBriefRecord): Promise<MorningBriefRecord> {
+    const { date } = record;
+    if (!record.outboxPath) {
+      const outboxPath = this.writeOutbox(date, outboxText(record));
+      if (outboxPath) this.opts.store.setOutboxPath(date, outboxPath);
+    }
+    if (record.pushStatus === "pending") {
+      const data = record.data as { pushLines?: unknown } | null;
+      const lines = Array.isArray(data?.pushLines) ? data.pushLines.filter((l): l is string => typeof l === "string") : [];
+      await this.pushBrief(date, record.headline, lines, record.level);
+    }
     return this.opts.store.getBrief(date)!;
   }
 
@@ -289,16 +304,7 @@ export class WatchService {
     const record = this.opts.store.setVerdict(date, input);
     if (record?.outboxPath) {
       try {
-        fs.writeFileSync(
-          record.outboxPath,
-          briefOutboxMarkdown(record.editedMarkdown ?? record.markdown, {
-            status: record.status,
-            reason: record.reason,
-            at: record.verdictAt,
-            edited: record.editedMarkdown !== null
-          }),
-          { mode: 0o600 }
-        );
+        fs.writeFileSync(record.outboxPath, outboxText(record), { mode: 0o600 });
       } catch {
         // The SQLite row is the record; the outbox copy is a convenience.
       }
@@ -306,14 +312,19 @@ export class WatchService {
     return record;
   }
 
-  /** One scheduler tick: collect when due, build the brief once it's 07:15 or later. */
+  /**
+   * One scheduler tick: build the brief once it's 07:15 or later (it runs its own
+   * collect), otherwise collect when the interval has passed. One pass per tick.
+   */
   async tick(): Promise<void> {
     const now = this.now();
+    const today = this.opts.store.getBrief(localDate(now));
+    if (isBriefDue(now, this.briefTime) && (!today || today.pushStatus === "pending")) {
+      await this.generateBrief();
+      return;
+    }
     if (now.getTime() - this.lastCollectAt >= this.intervalMs) {
       await this.collect();
-    }
-    if (isBriefDue(now, this.briefTime) && !this.opts.store.getBrief(localDate(now))) {
-      await this.generateBrief();
     }
   }
 
@@ -323,6 +334,9 @@ export class WatchService {
    */
   start(tickMs = 60_000): void {
     if (this.timer) return;
+    // A push still "sending" was cut off by the last restart. It may or may not have
+    // reached ntfy, so it's marked failed rather than sent again (at most one push a day).
+    this.opts.store.failInterruptedPushes("The hub restarted while sending this push; it may not have arrived.");
     const run = () => {
       this.tick().catch((error) => this.opts.log?.(`watch tick failed: ${error instanceof Error ? error.message : String(error)}`));
     };
@@ -335,4 +349,16 @@ export class WatchService {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
+}
+
+/** The outbox copy: the brief as built, or as Luka edited it, plus the verdict once there is one. */
+function outboxText(record: MorningBriefRecord): string {
+  if (record.status === "pending") return record.markdown;
+  const edited = record.status === "edited" && record.editedMarkdown !== null;
+  return briefOutboxMarkdown(edited ? record.editedMarkdown! : record.markdown, {
+    status: record.status,
+    reason: record.reason,
+    at: record.verdictAt,
+    edited
+  });
 }

@@ -328,14 +328,20 @@ export class WatchStore {
     return { inserted: Number(res.changes) > 0, brief: this.getBrief(input.date)! };
   }
 
-  /** Records Luka's verdict on the brief, and logs it for Phase 3 scoring. */
+  /**
+   * Records Luka's verdict on the brief, and logs it for Phase 3 scoring. A verdict
+   * from the phone push only answers a pending brief, so a late tap on Approve never
+   * overwrites a verdict already given on the card. Returns null when nothing changed.
+   * The last edit is kept even after a later Approve or Reject; `status` says which applies.
+   */
   setVerdict(date: string, input: BriefVerdictInput): MorningBriefRecord | null {
     const at = this.now().toISOString();
+    const onlyPending = input.via === "push" ? " AND status = 'pending'" : "";
     const res = this.db
       .prepare(
         `UPDATE morning_briefs
          SET status = ?, edited_markdown = COALESCE(?, edited_markdown), reason = ?, verdict_at = ?
-         WHERE date = ?`
+         WHERE date = ?${onlyPending}`
       )
       .run(input.verdict, input.editedMarkdown ?? null, input.reason ?? null, at, date);
     if (Number(res.changes) === 0) return null;
@@ -367,6 +373,14 @@ export class WatchStore {
     this.db
       .prepare("UPDATE morning_briefs SET push_status = ?, push_error = ?, pushed_at = ? WHERE date = ?")
       .run(status, error ?? null, status === "sent" ? this.now().toISOString() : null, date);
+  }
+
+  /** Marks pushes left in `sending` by a previous process as failed; returns how many. */
+  failInterruptedPushes(message: string): number {
+    const res = this.db
+      .prepare("UPDATE morning_briefs SET push_status = 'failed', push_error = ? WHERE push_status = 'sending'")
+      .run(message);
+    return Number(res.changes);
   }
 
   setOutboxPath(date: string, outboxPath: string): void {

@@ -43,25 +43,35 @@ export function registerWatchRoutes<E extends Env>(app: Hono<E>, watch: WatchSer
     if (!watch) return c.json(off, 404);
     const date = c.req.param("date");
     if (!isDate(date)) return c.json({ error: "Date must be YYYY-MM-DD" }, 400);
-    let body: Record<string, unknown>;
+    let parsed: unknown;
     try {
-      body = (await c.req.json()) as Record<string, unknown>;
+      parsed = await c.req.json();
     } catch {
       return c.json({ error: "Invalid JSON request body" }, 400);
     }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return c.json({ error: "The request body must be a JSON object" }, 400);
+    }
+    const body = parsed as Record<string, unknown>;
     const verdict = body.verdict as BriefVerdict;
     if (!VERDICTS.includes(verdict)) return c.json({ error: "verdict must be approved, edited or rejected" }, 400);
     const markdown = typeof body.markdown === "string" ? body.markdown : undefined;
     if (verdict === "edited" && !markdown?.trim()) return c.json({ error: "An edit needs the edited markdown" }, 400);
     if (markdown && markdown.length > MAX_MARKDOWN) return c.json({ error: "Edited brief is too long" }, 413);
     const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, MAX_REASON) || null : null;
+    const via = body.via === "push" ? "push" : "card";
     const brief = watch.setVerdict(date, {
       verdict,
       editedMarkdown: verdict === "edited" ? markdown : undefined,
       reason,
-      via: body.via === "push" ? "push" : "card"
+      via
     });
-    if (!brief) return c.json({ error: "No brief for that date" }, 404);
+    if (!brief) {
+      const current = watch.getBrief(date);
+      if (!current) return c.json({ error: "No brief for that date" }, 404);
+      // A late tap on the push's Approve never replaces a verdict given on the card.
+      return c.json({ error: `This brief is already ${current.status}; change it on the hub card.`, brief: current }, 409);
+    }
     return c.json({ brief });
   });
 

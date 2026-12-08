@@ -50,6 +50,8 @@ export function MorningBriefCard({ className = "mx-auto mt-3 max-w-3xl" }: { cla
   if (!brief || !shouldShowBrief(brief, { openedDate, dismissedDate: dismissed })) return null;
 
   const sections = brief.data?.sections ?? [];
+  // The last edit is kept after a later Approve or Reject, but only shown while the verdict is Edited.
+  const editedText = brief.status === "edited" ? brief.editedMarkdown : null;
   const verdict = verdictLabel(brief);
 
   const submit = async (input: Parameters<typeof setMorningBriefVerdict>[1]) => {
@@ -105,7 +107,7 @@ export function MorningBriefCard({ className = "mx-auto mt-3 max-w-3xl" }: { cla
 
       {expanded && mode === "idle" && (
         <div className="mt-2 space-y-2.5">
-          {(brief.editedMarkdown ? [] : sections).map((s) => (
+          {(editedText ? [] : sections).map((s) => (
             <div key={s.id}>
               <div className="flex items-center gap-1.5 text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
                 <span className={`dot ${levelDotClass(s.level)}`} />
@@ -126,8 +128,8 @@ export function MorningBriefCard({ className = "mx-auto mt-3 max-w-3xl" }: { cla
               </ul>
             </div>
           ))}
-          {brief.editedMarkdown && (
-            <pre className="whitespace-pre-wrap break-words font-sans text-[12.5px] leading-snug">{brief.editedMarkdown}</pre>
+          {editedText && (
+            <pre className="whitespace-pre-wrap break-words font-sans text-[12.5px] leading-snug">{editedText}</pre>
           )}
           {brief.pushStatus === "failed" && (
             <p className="text-[11.5px] text-[var(--text-muted)]">Phone push failed: {brief.pushError}</p>
