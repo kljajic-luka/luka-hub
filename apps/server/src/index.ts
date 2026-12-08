@@ -16,6 +16,8 @@ import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
 import { NtfyPushSender } from "./watch/push.js";
 import { WatchService, parseBriefTime } from "./watch/service.js";
 import { WatchStore } from "./watch/store.js";
+import { AutoRunLedger } from "./autoRun/ledger.js";
+import { autoRunDigest } from "./watch/brief.js";
 
 async function main() {
   const config = loadConfig();
@@ -107,6 +109,12 @@ async function main() {
   // ADR 0024 Phase 1: the watch loop and the 07:15 brief run only on the Mac mini.
   const watchStore = config.morningBrief ? new WatchStore(config.watchDbPath) : undefined;
   const lateDb: { pendingReviewItems?: () => number } = {};
+  // One ntfy sender for the brief and the auto-run pushes (ADR 0024, ADR 0027).
+  const push =
+    config.ntfyUrl && config.ntfyTopic
+      ? new NtfyPushSender({ url: config.ntfyUrl, topic: config.ntfyTopic, token: config.ntfyToken })
+      : undefined;
+  const autoRunLedgerFile = path.join(stateDir, "auto-run", "ledger.json");
   const watch = watchStore
     ? new WatchService({
         store: watchStore,
@@ -119,10 +127,8 @@ async function main() {
         diskPath: config.hubDir,
         agyQuota: () => accounts.cachedAgyQuota(),
         pendingReviewItems: () => lateDb.pendingReviewItems?.() ?? 0,
-        push:
-          config.ntfyUrl && config.ntfyTopic
-            ? new NtfyPushSender({ url: config.ntfyUrl, topic: config.ntfyTopic, token: config.ntfyToken })
-            : undefined,
+        push,
+        autoRuns: () => autoRunDigest(new AutoRunLedger(autoRunLedgerFile), new Date()),
         publicUrl: config.publicUrl,
         briefTime: parseBriefTime(config.morningBriefTime),
         intervalMs: config.watchIntervalMinutes * 60_000,
@@ -130,7 +136,7 @@ async function main() {
       })
     : undefined;
 
-  const { server, db } = createAppServer({
+  const { server, db, autoRun } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, grokBotAdapter, grokModelAdapter],
     contextStore,
     grokBotAdapter,
@@ -154,7 +160,22 @@ async function main() {
     transcriber,
     accounts,
     watch,
-    retroScheduler: process.env.HUB_RETRO !== "off"
+    retroScheduler: process.env.HUB_RETRO !== "off",
+    ...(config.autoRuns
+      ? {
+          autoRun: {
+            repoDir: config.hubDir,
+            stateDir,
+            agyBin: config.agyBin,
+            agyMode: config.agyEditMode,
+            push,
+            publicUrl: config.publicUrl,
+            defaultCap: config.autoRunDailyCap,
+            ciPollMs: config.autoRunCiPollSeconds * 1000,
+            log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
+          }
+        }
+      : {})
   });
   lateDb.pendingReviewItems = () => db.countPendingReviewItems();
 
@@ -169,6 +190,9 @@ async function main() {
     }
     for (const warning of authStartupWarnings(config)) {
       console.warn(`[luka-ai-hub] WARNING: ${warning}`);
+    }
+    if (autoRun) {
+      void autoRun.start().catch((err: unknown) => console.warn(`[luka-ai-hub] auto-run recovery failed: ${String(err)}`));
     }
     if (watch) {
       watch.start();
@@ -185,10 +209,13 @@ async function main() {
     process.on(sig, () => {
       transcriber?.close();
       watch?.stop();
-      server.close(() => {
-        db.close();
-        watchStore?.close();
-        process.exit(0);
+      // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
+      void (autoRun ? autoRun.shutdown(8_000) : Promise.resolve()).finally(() => {
+        server.close(() => {
+          db.close();
+          watchStore?.close();
+          process.exit(0);
+        });
       });
     });
   }

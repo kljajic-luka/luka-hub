@@ -468,6 +468,11 @@ export class RunManager {
     return run ? [...run.events] : [];
   }
 
+  /** How many clients are following this run right now (open thread views). */
+  listenerCount(id: string): number {
+    return this.runs.get(id)?.listeners.size ?? 0;
+  }
+
   cancel(id: string): boolean {
     const run = this.runs.get(id);
     if (!run || run.status !== "running") return false;

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -123,6 +124,8 @@ import {
 } from "./transcribe.js";
 import { WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
+import { registerAutoRunRoutes } from "./autoRun/routes.js";
+import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
 import type { WatchService } from "./watch/service.js";
 
 export interface AppServerDeps {
@@ -166,6 +169,11 @@ export interface AppServerDeps {
   watch?: WatchService;
   /** Session retro idle scheduler (ADR 0025). Off unless set; index.ts turns it on. */
   retroScheduler?: boolean | { intervalMs?: number; idleMs?: number };
+  /**
+   * Autonomous runs driven by the hub (ADR 0027). Absent: the supervisor is off and
+   * `/api/auto-runs` answers `enabled: false`.
+   */
+  autoRun?: Omit<AutoRunServiceOptions, "db" | "runs" | "ensureWorkspace" | "resolveGitIdentity" | "narratorAdapter" | "accounts">;
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
@@ -888,6 +896,40 @@ export function createAppServer(deps: AppServerDeps) {
 
   const app = new Hono<AppEnv>();
   const runs = deps.runs ?? new RunManager();
+  const autoRun = deps.autoRun
+    ? new AutoRunService({
+        ...deps.autoRun,
+        db,
+        runs,
+        accounts: deps.accounts,
+        narratorAdapter: () => adapterMap.get("antigravity"),
+        resolveGitIdentity: () =>
+          assertPersonalGitIdentity(deps.autoRun!.repoDir, { name: deps.personalGitName, email: deps.personalGitEmail }),
+        ensureWorkspace: () => {
+          try {
+            const repo = fsSync.realpathSync(deps.autoRun!.repoDir);
+            const found = workspaces.listWorkspaces().find((w) => {
+              try {
+                return fsSync.realpathSync(w.path) === repo;
+              } catch {
+                return false;
+              }
+            });
+            const ws = found ?? workspaces.registerWorkspace({ path: repo, name: "Luka Hub" });
+            return { id: ws.id, name: ws.name };
+          } catch {
+            return null;
+          }
+        }
+      })
+    : undefined;
+  /** Auto-run threads only move through the runner, so its guardrails always apply. */
+  const refuseAutoRunThread = (threadId: string | null | undefined, what: string) => {
+    const t = threadId ? db.getThread(threadId) : null;
+    if (t?.autoRunId) {
+      throw new HttpError(409, `This is an auto-run thread, so ${what} goes through the runner (ADR 0027). Use Steer, Stop or Discard in the supervisor.`);
+    }
+  };
   const heartbeatMs = deps.sseHeartbeatMs ?? 15_000;
 
   /**
@@ -1294,6 +1336,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (body.threadId && !thread) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
     }
+    refuseAutoRunThread(thread?.id, "a new turn");
     if (body.questionReply !== undefined && (!thread || !body.questionReply?.messageId)) {
       throw new HttpError(400, "A question reply requires a thread and question message");
     }
@@ -3153,6 +3196,10 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.delete("/api/threads/:id", (c) => {
     const id = c.req.param("id");
+    const autoRunId = db.getThread(id)?.autoRunId;
+    if (autoRunId && autoRun?.runner.isLive(autoRunId)) {
+      throw new HttpError(409, "This auto-run is still working. Stop it first.");
+    }
     const deleted = db.deleteThread(id);
     if (!deleted) {
       throw new HttpError(404, `Unknown thread: ${id}`);
@@ -3162,6 +3209,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.post("/api/threads/:id/reset-session", async (c) => {
     const id = c.req.param("id");
+    refuseAutoRunThread(id, "resetting its session");
     const existing = db.getThread(id);
     if (!existing) {
       throw new HttpError(404, `Unknown thread: ${id}`);
@@ -3196,6 +3244,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.post("/api/threads/:id/compact", async (c) => {
     const id = c.req.param("id");
+    refuseAutoRunThread(id, "compacting it");
     const existing = db.getThread(id);
     if (!existing) {
       throw new HttpError(404, `Unknown thread: ${id}`);
@@ -3233,6 +3282,7 @@ export function createAppServer(deps: AppServerDeps) {
    */
   app.post("/api/threads/:id/switch-capacity", async (c) => {
     const id = c.req.param("id");
+    refuseAutoRunThread(id, "switching its account");
     const existing = db.getThread(id);
     if (!existing) {
       throw new HttpError(404, `Unknown thread: ${id}`);
@@ -3331,6 +3381,20 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   // Phase 3: Git / Worktree, Brain Sync, Host Tools & Honest Telemetry
+
+  app.use("/api/git/*", async (c, next) => {
+    if (c.req.method === "POST") {
+      let threadId: string | undefined;
+      try {
+        const parsed = JSON.parse((await c.req.text()) || "{}") as { threadId?: unknown };
+        threadId = typeof parsed.threadId === "string" ? parsed.threadId : undefined;
+      } catch {
+        threadId = undefined;
+      }
+      refuseAutoRunThread(threadId, "changing its branch");
+    }
+    await next();
+  });
 
   app.get("/api/git/status", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
@@ -3629,6 +3693,7 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   registerWatchRoutes(app, deps.watch);
+  registerAutoRunRoutes(app, autoRun, { heartbeatMs });
 
   app.all("/api/*", (c) => {
     return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
@@ -3661,5 +3726,5 @@ export function createAppServer(deps: AppServerDeps) {
 
   const server = createAdaptorServer({ fetch: app.fetch });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs };
+  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun };
 }

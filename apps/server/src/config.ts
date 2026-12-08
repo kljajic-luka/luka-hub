@@ -62,6 +62,12 @@ export interface ServerConfig {
   ntfyToken?: string;
   /** The hub's Tailscale URL (https://<mac-mini>.<tailnet>.ts.net), for push links. */
   publicUrl?: string;
+  /** The auto-run supervisor (ADR 0027): on unless HUB_AUTO_RUNS=off. */
+  autoRuns: boolean;
+  /** AUTO_RUN_DAILY_CAP; the cap set in the app wins. */
+  autoRunDailyCap?: number;
+  /** How often a run polls its PR's `verify` check (default 30 s). */
+  autoRunCiPollSeconds: number;
 }
 
 /**
@@ -206,6 +212,15 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     ntfyUrl: process.env.HUB_PUSH_NTFY_URL || undefined,
     ntfyTopic: process.env.HUB_PUSH_NTFY_TOPIC || undefined,
     ntfyToken: process.env.HUB_PUSH_NTFY_TOKEN || undefined,
-    publicUrl: process.env.HUB_PUBLIC_URL || undefined
+    publicUrl: process.env.HUB_PUBLIC_URL || undefined,
+    autoRuns: process.env.HUB_AUTO_RUNS !== "off",
+    autoRunDailyCap: (() => {
+      const v = Number(process.env.AUTO_RUN_DAILY_CAP);
+      return process.env.AUTO_RUN_DAILY_CAP && Number.isInteger(v) && v >= 0 && v <= 15 ? v : undefined;
+    })(),
+    autoRunCiPollSeconds: (() => {
+      const v = Number.parseInt(process.env.AUTO_RUN_CI_POLL_SECONDS || "30", 10);
+      return Number.isFinite(v) && v >= 1 ? Math.min(v, 300) : 30;
+    })()
   };
 }
