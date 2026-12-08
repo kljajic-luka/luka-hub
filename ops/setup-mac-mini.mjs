@@ -27,7 +27,6 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LABEL = "com.luka.ai-hub";
-const HUB_PORT = Number.parseInt(process.env.PORT || "3001", 10) || 3001;
 const checkOnly = process.argv.includes("--check");
 
 const results = [];
@@ -59,6 +58,23 @@ function readDotEnv() {
   for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
     if (m) env[m[1]] = m[2].replace(/^["']|["']$/g, "");
+  }
+  return env;
+}
+
+/**
+ * The env vars launchd hands the hub (`environment = { ... }` in `launchctl print`).
+ * They win over .env, so the check reads them first.
+ */
+export function parseLaunchdEnv(text) {
+  const env = {};
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => /^\s*environment = \{\s*$/.test(l));
+  if (start < 0) return env;
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*\}\s*$/.test(line)) break;
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*) => (.*)$/);
+    if (m) env[m[1]] = m[2].trim();
   }
   return env;
 }
@@ -189,8 +205,10 @@ async function checkAll() {
     }
   }
 
-  // 6. Hub under launchd
+  // 6. Hub under launchd. Its EnvironmentVariables win over .env and this shell.
   const lc = run("/bin/launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${LABEL}`]);
+  const env = { ...readDotEnv(), ...process.env, ...(lc.code === 0 ? parseLaunchdEnv(lc.stdout) : {}) };
+  const HUB_PORT = Number.parseInt(env.PORT || "3001", 10) || 3001;
   if (lc.code === 0) {
     const state = lc.stdout.match(/^\s*state = (.+)$/m)?.[1] ?? "unknown";
     if (state === "running") ok(`launchd runs the hub (${LABEL}).`);
@@ -205,11 +223,10 @@ async function checkAll() {
   else fail(`The hub does not answer on 127.0.0.1:${HUB_PORT} (${health.error ?? health.status}).`, `tail ~/Library/Logs/luka-ai-hub.stderr.log`);
 
   // 7. Morning brief inputs
-  const env = { ...readDotEnv(), ...process.env };
   if (env.HUB_MORNING_BRIEF === "true") ok("HUB_MORNING_BRIEF=true: this hub runs the collectors and the 07:15 brief.");
   else warn("HUB_MORNING_BRIEF is not true, so this hub runs no collectors and no brief.", "Set HUB_MORNING_BRIEF=true in .env on the Mac mini only.");
   if (env.HUB_GITHUB_READ_TOKEN) ok("A read-only GitHub token is set (value not shown).");
-  else warn("HUB_GITHUB_READ_TOKEN is not set; CI and PR collectors are skipped.", "Fine-grained PAT, read-only: Actions, Pull requests, Metadata on the watched repos.");
+  else warn("HUB_GITHUB_READ_TOKEN is not set; CI and PR collectors are skipped.", "Fine-grained PAT, read-only: Actions, Contents, Pull requests, Metadata on the watched repos.");
   if (env.HUB_PUSH_NTFY_URL && env.HUB_PUSH_NTFY_TOPIC) {
     const ntfy = await getJson(`${env.HUB_PUSH_NTFY_URL.replace(/\/+$/, "")}/v1/health`);
     if (ntfy.body?.healthy === true) ok(`ntfy answers at ${env.HUB_PUSH_NTFY_URL}.`);
@@ -219,7 +236,9 @@ async function checkAll() {
   }
 
   // 8. Claude quota file from the statusLine
-  const quotaFile = path.join(repoRoot, ".hub", "claude-statusline.json");
+  const quotaFile = env.HUB_STATUSLINE_FILE
+    ? path.resolve(repoRoot, env.HUB_STATUSLINE_FILE.replace(/^~(?=$|\/)/, os.homedir()))
+    : path.join(repoRoot, ".hub", "claude-statusline.json");
   if (fs.existsSync(quotaFile)) {
     const ageH = (Date.now() - fs.statSync(quotaFile).mtimeMs) / 3_600_000;
     if (ageH < 24) ok(`Claude quota file is ${ageH < 1 ? "under an hour" : `${Math.round(ageH)} h`} old.`);
