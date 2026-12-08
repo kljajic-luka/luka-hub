@@ -28,6 +28,7 @@ export function InteractiveQuestionCard({
   const selected = draft.selected;
   const customText = draft.customText;
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const focusOtherQidRef = useRef<string | null>(null);
 
   const hasAnyRecommended = useMemo(
@@ -125,8 +126,11 @@ export function InteractiveQuestionCard({
     });
 
     setSubmitting(true);
+    setSubmitError(null);
     try {
       await onSubmitAnswers(messageId, answers, replyLines.join("\n"));
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Could not send answers.");
     } finally {
       setSubmitting(false);
     }
@@ -253,6 +257,7 @@ export function InteractiveQuestionCard({
                         }
                       }}
                       type="text"
+                      disabled={busy || submitting}
                       placeholder="Type your answer…"
                       value={customText[q.id] ?? ""}
                       onChange={(e) => {
@@ -272,15 +277,22 @@ export function InteractiveQuestionCard({
         })}
       </div>
 
+      {submitting && <p role="status" className="sr-only">Sending answers to the hub</p>}
+      {submitError && (
+        <p role="alert" className="break-words text-[13px] text-[var(--status-err)]">
+          {submitError} Your choices are still here.
+        </p>
+      )}
       <div className="flex justify-end pt-1">
         <button
           type="button"
-          disabled={!allAnswered || busy || submitting}
+          disabled={!allAnswered || (busy && !submitting)}
+          aria-disabled={submitting || undefined}
           onClick={() => void handleSubmit()}
           className="btn btn-primary btn-sm"
         >
           <Send className="h-3.5 w-3.5" />
-          {submitting ? "Sending…" : questions.length === 1 ? "Send answer" : "Send answers"}
+          {submitting ? "Sending…" : submitError ? "Retry send" : questions.length === 1 ? "Send answer" : "Send answers"}
         </button>
       </div>
     </div>

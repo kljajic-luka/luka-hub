@@ -57,7 +57,6 @@ import {
   streamChat,
   streamRun,
   submitGrokReply,
-  submitMessageQuestionAnswers,
   switchThreadCapacity,
   tidyVoiceTranscript,
   triggerBrainSync,
@@ -1547,6 +1546,7 @@ export function App() {
       workspaceId: string;
       mode: ThreadMode;
       onAccepted?: () => void;
+      questionReply?: { messageId: string; answers: Record<string, string | string[]> };
     }): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -1616,7 +1616,8 @@ export function App() {
               prompt: opts.promptText,
               threadId: opts.threadId,
               workspaceId: opts.workspaceId,
-              mode: opts.mode
+              mode: opts.mode,
+              questionReply: opts.questionReply
             },
             ac.signal
           ),
@@ -1637,7 +1638,7 @@ export function App() {
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
-          setThreadError(opts.threadId, streamErr);
+          if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
           if (opts.threadId !== activeThreadIdRef.current) {
             const label =
               threadsRef.current.find((t) => t.id === opts.threadId)?.title ?? "Background thread";
@@ -1648,7 +1649,7 @@ export function App() {
 
       if (!accepted && !streamErr && !ac.signal.aborted) {
         streamErr = "The hub did not confirm the message. Check the thread before trying again.";
-        setThreadError(opts.threadId, streamErr);
+        if (!opts.questionReply) setThreadError(opts.threadId, streamErr);
       }
       if (!accepted) {
         updateThreadMessages(opts.threadId, (prev) =>
@@ -1723,7 +1724,7 @@ export function App() {
 
       // Sync persisted DB messages & thread list without disturbing whichever thread is currently open.
       const syncWork: Promise<unknown>[] = [
-        fetchThreads().then((refreshed) => setThreads(refreshed)),
+        fetchThreads().then(setThreads).catch(() => undefined),
         loadThreadMessages(opts.threadId).catch(() => undefined)
       ];
       if (opts.workspaceId === activeWorkspaceIdRef.current) {
@@ -2066,53 +2067,39 @@ export function App() {
       formattedReply: string
     ) => {
       const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
-      if (!targetThread) return;
-      if (runsByThreadRef.current[targetThread.id]) {
-        showToast("Wait for this thread's active turn to finish before submitting answers");
-        return;
+      if (!targetThread || messageId.startsWith("local-")) {
+        throw new Error("Reopen this conversation to load the question, then try again.");
       }
-      setThreadError(targetThread.id, null);
-      try {
-        let resolvedMessageId = messageId;
-        if (resolvedMessageId.startsWith("local-")) {
-          const fresh = await fetchThread(targetThread.id).catch(() => null);
-          const candidate = fresh?.messages
-            .slice()
-            .reverse()
-            .find((m) => m.role === "assistant" && Array.isArray(m.metadata?.questions) && m.metadata.questions.length > 0);
-          if (candidate) {
-            resolvedMessageId = candidate.id;
-          }
-        }
-        if (!resolvedMessageId.startsWith("local-")) {
-          const updated = await submitMessageQuestionAnswers(resolvedMessageId, answers);
+      if (runsByThreadRef.current[targetThread.id]) {
+        throw new Error("Wait for the active turn to finish, then try again.");
+      }
+      let accepted = false;
+      const turnAgent = getAgentForThread(targetThread);
+      const result = await runStreamingTurn({
+        promptText: formattedReply,
+        agent: turnAgent,
+        persona: turnAgent === "grok" ? selectedPersona : undefined,
+        threadId: targetThread.id,
+        workspaceId: targetThread.workspaceId,
+        mode: targetThread.mode,
+        questionReply: { messageId, answers },
+        onAccepted: () => {
+          accepted = true;
           updateThreadMessages(targetThread.id, (prev) =>
             prev.map((m) =>
-              m.id === updated.id || m.id === messageId
-                ? { ...updated, clientKey: m.clientKey ?? m.id }
+              m.id === messageId
+                ? { ...m, metadata: { ...m.metadata, questionAnswers: answers } }
                 : m
             )
           );
           clearQuestionDraft(messageId);
-          clearQuestionDraft(resolvedMessageId);
         }
-        const turnAgent = getAgentForThread(targetThread);
-        await runStreamingTurn({
-          promptText: formattedReply,
-          agent: turnAgent,
-          persona: turnAgent === "grok" ? selectedPersona : undefined,
-          threadId: targetThread.id,
-          workspaceId: targetThread.workspaceId,
-          mode: targetThread.mode
-        });
-      } catch (err) {
-        setThreadError(
-          targetThread.id,
-          err instanceof Error ? err.message : "Failed to submit answer"
-        );
+      });
+      if (!accepted) {
+        throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, runStreamingTurn, selectedPersona, setThreadError, showToast, updateThreadMessages]
+    [getAgentForThread, runStreamingTurn, selectedPersona, updateThreadMessages]
   );
 
   const handleHandoff = useCallback(

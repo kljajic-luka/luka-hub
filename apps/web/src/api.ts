@@ -459,20 +459,6 @@ export async function deleteOutput(id: string): Promise<void> {
   await apiJson(`/api/outputs/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-export async function submitMessageQuestionAnswers(
-  messageId: string,
-  answers: Record<string, string | string[]>
-): Promise<ThreadMessage> {
-  const data = await apiJson<{ message: ThreadMessage }>(
-    `/api/messages/${encodeURIComponent(messageId)}/answers`,
-    {
-      method: "POST",
-      body: JSON.stringify({ answers })
-    }
-  );
-  return data.message;
-}
-
 export async function fetchTelemetry(
   workspaceId: string,
   refreshTools = false
@@ -907,6 +893,7 @@ export async function* streamChat(
     threadId?: string;
     workspaceId?: string;
     mode?: ThreadMode;
+    questionReply?: { messageId: string; answers: Record<string, string | string[]> };
   },
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {

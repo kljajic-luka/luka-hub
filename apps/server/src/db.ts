@@ -954,6 +954,27 @@ export class HubDatabase {
     return mapMessage(row);
   }
 
+  addQuestionReply(
+    messageId: string,
+    threadId: string,
+    answers: Record<string, string | string[]>,
+    content: string
+  ): MessageRecord {
+    this.db.exec("BEGIN");
+    try {
+      this.updateMessageMetadata(messageId, {
+        questionAnswers: answers,
+        questionAnsweredAt: new Date().toISOString()
+      });
+      const reply = this.addMessage({ threadId, role: "user", content });
+      this.db.exec("COMMIT");
+      return reply;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
   listMessages(threadId: string): MessageRecord[] {
     const rows = this.db
       .prepare(
