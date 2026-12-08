@@ -489,6 +489,8 @@ export class AutoRunner {
     const noMerge = o.noMerge ?? this.opts.noMerge ?? false;
     const problems = await this.preflight(dryRun);
     if (problems.length) throw new RunnerError(409, problems.join("\n"));
+    // PRs Luka merged or closed on GitHub since the last batch stop counting as open work.
+    if (!dryRun) for (const rec of await this.settleReadyRuns()) this.opts.hooks?.onFinish?.(rec);
     const accounts = this.accounts();
     const skipped: string[] = [];
     const eligible: number[] = [];
@@ -1416,8 +1418,38 @@ export class AutoRunner {
       }
       recovered.push(this.ledger.get(rec.id) as AutoRunRecord);
     }
+    recovered.push(...(await this.settleReadyRuns()));
     await this.sweepWorktrees();
     return recovered;
+  }
+
+  /**
+   * Settles runs left "ready" for Luka once GitHub has decided their PR: merged becomes
+   * merged (so Revert works), closed becomes stopped. Either way the worktree and local
+   * branch go, so the supervisor stops listing them as waiting. Runs at hub start and
+   * before each batch.
+   */
+  async settleReadyRuns(): Promise<AutoRunRecord[]> {
+    const settled: AutoRunRecord[] = [];
+    for (const rec of this.ledger.runs()) {
+      if (rec.status !== "ready" || !rec.prUrl || rec.dryRun || this.controls.has(rec.id)) continue;
+      const state = await this.prState(rec.prUrl);
+      if (state?.state !== "MERGED" && state?.state !== "CLOSED") continue;
+      this.patch(
+        rec.id,
+        state.state === "MERGED"
+          ? { status: "merged", ...(state.mergeCommit ? { mergeCommit: state.mergeCommit } : {}), reasons: ["Merged on GitHub after the run left it for you."] }
+          : { status: "stopped", reasons: ["The PR was closed on GitHub; nothing was merged."] }
+      );
+      if (rec.worktree) {
+        await this.git(["worktree", "remove", "--force", rec.worktree]);
+        fs.rmSync(rec.worktree, { recursive: true, force: true });
+      }
+      for (const branch of new Set([rec.branch, `auto/${rec.id}`])) if (branch) await this.git(["branch", "-D", branch]);
+      settled.push(this.patch(rec.id, { worktree: undefined }) as AutoRunRecord);
+    }
+    if (settled.length) await this.git(["worktree", "prune"]);
+    return settled;
   }
 
   private async prState(prUrl: string): Promise<{ state: string; mergeCommit?: string } | null> {
