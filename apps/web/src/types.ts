@@ -68,6 +68,32 @@ export interface ReviewItemRecord {
   resolvedAt: string | null;
 }
 
+/** Session retro (ADR 0024). */
+export type SessionRetroStatus = "skipped" | "waiting_capacity" | "done" | "error";
+
+export interface SessionRetroRecord {
+  id: string;
+  threadId: string;
+  workspaceId: string;
+  trigger: "idle" | "manual";
+  status: SessionRetroStatus;
+  reason: string | null;
+  signals: unknown[];
+  triage: Record<string, unknown> | null;
+  lessonCount: number;
+  lastMessageId: string | null;
+  retryAfter: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RetroReceipt {
+  id: string;
+  kind: string;
+  messageId: string;
+  summary: string;
+}
+
 export type RunOutputKind = "image" | "mockup" | "report" | "file";
 
 export interface RunOutputRecord {
