@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-08T07:15:20.703Z
+Updated: 2026-12-08T11:09:23Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -119,6 +119,8 @@ Updated: 2026-12-08T07:15:20.703Z
 - **Conversation recovery (Codex):** Opening a thread shows when its history is loading. A failed load can be retried in place, with the draft and any previously loaded messages retained. Earlier requests cannot overwrite the feedback for a newer load.
 
 - **Resume from Home (Codex):** Home surfaces unanswered agent questions and completed background updates seen in the current tab, plus unsent drafts across workspaces. Open a conversation directly from the list. Drafts use the existing browser-tab storage.
+
+- **Decision workflow (Codex):** Question cards save answers with the accepted follow-up, preserve selections when the send fails, and offer an inline retry. Home shows questions awaiting a reply across sessions and opens the card directly. The recommendation shortcut fills only unselected questions with explicit recommendations. Verified with an isolated Hub and scripted agent in desktop and phone-sized Chromium.
 
 ## In flight
 - hub `feat/composer-buddy` / stacked PRs (#21, #22, #23 on top of pushed `feat/iphone-app`): ADR 0023 amended and verified live on Mac and iPhone. Backup of the previous live build is at `~/luka-hub-backups/2026-12-07-pre-premium/`. Until `feat/composer-buddy` / PR #23 merges, running `npm run build:mac` from the main checkout would overwrite `/Applications/Luka Hub.app` with the older `apps/mac/Sources/main.swift` and drop the Mac theme/title-bar work.
