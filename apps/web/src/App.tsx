@@ -129,6 +129,7 @@ import {
 } from "./utils/capacity.ts";
 import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
+import { briefDateFromSearch } from "./utils/morningBrief.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
 import {
@@ -210,7 +211,8 @@ function deriveThreadTitle(prompt: string): string {
 }
 
 export function App() {
-  const initialSavedThreadId = useMemo(getSavedLastThreadId, []);
+  const [openedBriefDate] = useState(() => briefDateFromSearch(window.location.search));
+  const initialSavedThreadId = useMemo(() => openedBriefDate ? null : getSavedLastThreadId(), [openedBriefDate]);
   const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
   const [booting, setBooting] = useState(true);
   const [identity, setIdentity] = useState<AuthIdentity | null>(null);
@@ -801,9 +803,12 @@ export function App() {
         setAuthBlocked(false);
 
         if (opts?.initialBoot) {
-          const savedId = getSavedLastThreadId();
+          const savedId = openedBriefDate ? null : getSavedLastThreadId();
           const workspacesPromise = fetchWorkspaces(true);
           const threadsPromise = fetchThreads();
+
+          // A dated notification opens on Home without waiting for repo summaries or thread history.
+          if (openedBriefDate) setBooting(false);
 
           // Prioritize the saved thread directly so UI renders cleanly in one frame
           // without waiting on a potentially slow repo git-status sweep.
@@ -852,6 +857,10 @@ export function App() {
           setWorkspaces(wsList);
           setDiscovered(discList);
           setThreads(threadList);
+          if (openedBriefDate) {
+            setError(null);
+            return;
+          }
 
           const fallbackThread =
             (savedId ? threadList.find((t) => t.id === savedId) : null) ??
@@ -911,7 +920,7 @@ export function App() {
         }
       }
     },
-    [loadThreadMessages, loadWorkspaceDetails, setError, setSelectedAgentForThread, updateThreadMessages]
+    [loadThreadMessages, loadWorkspaceDetails, openedBriefDate, setError, setSelectedAgentForThread, updateThreadMessages]
   );
 
   const initialBootedRef = useRef(false);
@@ -3128,6 +3137,7 @@ export function App() {
             discovered={discovered}
             threads={threads}
             resumableThreads={resumableThreads}
+            openedBriefDate={openedBriefDate}
             onBriefVerdictSaved={showBriefVerdictSaved}
             onResumeThread={(thread, reason, focusConversation) => {
               if (reason !== "Unsent draft") delete scrollStateByThreadRef.current[thread.id];

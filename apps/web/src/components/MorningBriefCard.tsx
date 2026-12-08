@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMorningBrief, setMorningBriefVerdict } from "../api.ts";
 import type { MorningBriefRecord } from "../types.ts";
 import {
-  briefDateFromSearch,
   levelDotClass,
   lineLevel,
   readDismissedBrief,
@@ -28,12 +27,14 @@ const savingLabel: Record<VerdictInput["verdict"], string> = {
 
 export function MorningBriefCard({
   className = "mx-auto mt-3 max-w-3xl",
+  openedDate = null,
   onVerdictSaved
 }: {
   className?: string;
+  openedDate?: string | null;
   onVerdictSaved: (message: string) => void;
 }) {
-  const [openedDate] = useState(() => (typeof window === "undefined" ? null : briefDateFromSearch(window.location.search)));
+  const [loadStatus, setLoadStatus] = useState<"loading" | "loaded" | "error">("loading");
   const [brief, setBrief] = useState<MorningBriefRecord | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(() => readDismissedBrief());
   const [expanded, setExpanded] = useState(() => openedDate !== null);
@@ -54,11 +55,14 @@ export function MorningBriefCard({
   const load = useCallback(async () => {
     if (savingRef.current) return;
     const revision = ++loadRevision.current;
+    if (openedDate) setLoadStatus("loading");
     try {
       const res = await fetchMorningBrief(openedDate ?? undefined);
-      if (revision === loadRevision.current) setBrief(res.enabled ? res.brief : null);
+      if (revision !== loadRevision.current) return;
+      setBrief(res.enabled ? res.brief : null);
+      if (openedDate) setLoadStatus("loaded");
     } catch {
-      // The card is optional; a failed load just hides it.
+      if (openedDate && revision === loadRevision.current) setLoadStatus("error");
     }
   }, [openedDate]);
 
@@ -86,6 +90,27 @@ export function MorningBriefCard({
     }
   }, [mode]);
 
+  if (!brief && openedDate) {
+    return (
+      <section
+        aria-label={`Morning brief ${openedDate}`}
+        className={`${className} flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-[13px] hairline`}
+      >
+        {loadStatus === "error" ? (
+          <>
+            <p role="alert" className="flex-1 text-[var(--status-err)]">Couldn’t load the morning brief for {openedDate}.</p>
+            <button type="button" className="btn btn-sm min-h-[44px] md:min-h-0" onClick={() => void load()}>
+              Retry
+            </button>
+          </>
+        ) : (
+          <p role="status" className="text-[var(--text-secondary)]">
+            {loadStatus === "loading" ? "Loading morning brief…" : `No morning brief for ${openedDate} on this Hub.`}
+          </p>
+        )}
+      </section>
+    );
+  }
   if (!brief || !shouldShowBrief(brief, { openedDate, dismissedDate: dismissed })) return null;
 
   const sections = brief.data?.sections ?? [];
@@ -136,9 +161,9 @@ export function MorningBriefCard({
           <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
             <span className={`dot ${levelDotClass(brief.level)}`} />
             <span>Morning brief · <span className="whitespace-nowrap">{brief.date}</span></span>
-            {verdict && <span className="truncate">· {verdict}</span>}
           </div>
           <p className="mt-0.5 font-medium text-[var(--text-primary)]">{brief.headline}</p>
+          {verdict && <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-muted)]">{verdict}</p>}
         </div>
         <button
           type="button"
@@ -150,7 +175,7 @@ export function MorningBriefCard({
         >
           {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
-        {brief.status === "pending" && (
+        {brief.status === "pending" && !openedDate && (
           <button
             type="button"
             aria-label="Hide the brief for now"

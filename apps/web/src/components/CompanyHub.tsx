@@ -27,6 +27,7 @@ interface CompanyHubProps {
   discovered: DiscoveredRepo[];
   threads: ThreadRecord[];
   resumableThreads: Array<{ thread: ThreadRecord; reason: ResumeReason }>;
+  openedBriefDate: string | null;
   onBriefVerdictSaved: (message: string) => void;
   onResumeThread: (thread: ThreadRecord, reason: ResumeReason, focusConversation: boolean) => void;
   brainSyncStatus: BrainSyncStatus | null;
@@ -160,6 +161,7 @@ export function CompanyHub({
   threads,
   resumableThreads,
   onResumeThread,
+  openedBriefDate,
   onBriefVerdictSaved,
   brainSyncStatus,
   brainSyncBusy,
@@ -223,7 +225,7 @@ export function CompanyHub({
         </header>
 
         {/* ADR 0024: the 07:15 morning brief, while it waits for a verdict. */}
-        <MorningBriefCard className="" onVerdictSaved={onBriefVerdictSaved} />
+        <MorningBriefCard className="" openedDate={openedBriefDate} onVerdictSaved={onBriefVerdictSaved} />
 
         {resumableThreads.length > 0 && (
           <section aria-labelledby="resume-heading">
