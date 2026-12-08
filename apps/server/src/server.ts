@@ -1776,7 +1776,7 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.get("/api/runs/active", (c) => {
-    return c.json({ runs: runs.listActive() });
+    return c.json({ runs: runs.listActive(), needsReplyThreadIds: db.listThreadsAwaitingReply() });
   });
 
   app.get("/api/runs/:id/stream", (c) => {

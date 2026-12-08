@@ -986,6 +986,20 @@ export class HubDatabase {
     return rows.map(mapMessage);
   }
 
+  listThreadsAwaitingReply(): string[] {
+    const rows = this.db.prepare(
+      `SELECT t.id FROM threads AS t
+       JOIN messages AS m ON m.rowid = (
+         SELECT rowid FROM messages
+         WHERE thread_id = t.id AND role = 'assistant'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1
+       )
+       WHERE json_array_length(m.metadata_json, '$.questions') > 0
+         AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
+    ).all() as Array<{ id: string }>;
+    return rows.map((row) => row.id);
+  }
+
   getMessage(id: string): MessageRecord | null {
     const row = this.db
       .prepare(

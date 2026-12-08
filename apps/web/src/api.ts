@@ -1030,7 +1030,6 @@ export async function askBtw(req: BtwRequest, signal?: AbortSignal): Promise<Btw
   });
 }
 
-export async function fetchActiveRuns(): Promise<RunSnapshot[]> {
-  const data = await apiJson<{ runs?: RunSnapshot[] }>("/api/runs/active");
-  return data.runs ?? [];
+export async function fetchRunActivity() {
+  return apiJson<{ runs: RunSnapshot[]; needsReplyThreadIds: string[] }>("/api/runs/active");
 }

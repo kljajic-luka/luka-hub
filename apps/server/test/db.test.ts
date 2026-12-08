@@ -70,6 +70,32 @@ describe("HubDatabase (node:sqlite)", () => {
     expect(db.listMessages(thread.id)).toEqual([]);
   });
 
+  it("finds unanswered questions on the latest assistant message across workspaces", () => {
+    const db = createTestDb();
+    db.upsertWorkspace({ id: "global", name: "Global", path: "/tmp/brain", kind: "brain" });
+    db.upsertWorkspace({ id: "mobile", name: "Mobile", path: "/tmp/mobile", kind: "repo" });
+    const first = db.createThread({ workspaceId: "global", title: "Rollout" });
+    const second = db.createThread({ workspaceId: "mobile", title: "Release notes" });
+    const empty = db.createThread({ workspaceId: "mobile", title: "Empty thread" });
+    const ask = (threadId: string) => db.addMessage({
+      threadId,
+      role: "assistant",
+      content: "Choose an approach",
+      metadata: { questions: [{ id: "q", question: "Which approach?", options: [{ label: "Pilot" }] }] }
+    });
+    const firstQuestion = ask(first.id);
+    ask(second.id);
+    db.addMessage({ threadId: first.id, role: "user", content: "Here is some context." });
+    db.addMessage({ threadId: empty.id, role: "assistant", content: "No decision needed", metadata: { questions: [] } });
+    expect(db.listThreadsAwaitingReply().sort()).toEqual([first.id, second.id].sort());
+
+    db.updateMessageMetadata(firstQuestion.id, { questionAnswers: { q: "Pilot" } });
+    expect(db.listThreadsAwaitingReply()).toEqual([second.id]);
+
+    db.addMessage({ threadId: second.id, role: "assistant", content: "Here are the release notes." });
+    expect(db.listThreadsAwaitingReply()).toEqual([]);
+  });
+
   it("aggregates usage_events into per-agent summaries", () => {
     const db = createTestDb();
     db.upsertWorkspace({
