@@ -8,6 +8,7 @@ import {
   type GitIdentity,
   type SpawnLike
 } from "@luka-ai-hub/core";
+import { killStrays } from "./strays.js";
 
 /**
  * One agy turn of an autonomous run (ADR 0027). It goes through the hub's own
@@ -15,7 +16,8 @@ import {
  * `parseAntigravityNdjsonLine`, and the agent guards and account HOME apply as in any hub
  * turn. agy runs in its own process group: Stop and the timeout kill the whole group
  * (agy plus anything it started, such as a test run), and the turn only resolves once the
- * group is gone, so a steer never overlaps a dying agent.
+ * group is gone, so a steer never overlaps a dying agent. Commands agy put in groups of
+ * their own are swept up afterwards (`strays.ts`).
  */
 
 export interface AgentTurnInput {
@@ -221,6 +223,8 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
     if (c && typeof c.pid === "number" && !opts.spawnFn && groupAlive(c.pid)) {
       await killProcessGroup(c.pid, 1_000);
     }
+    const strays = opts.spawnFn ? [] : await killStrays([input.cwd, ...input.addDirs]);
+    if (strays.length) log.write(`[runner] stopped ${strays.length} process(es) the turn left running: ${strays.join(", ")}\n`);
     input.onProcess?.(null);
     await new Promise<void>((resolve) => log.end(resolve));
     return { conversationId, errors, aborted, timedOut, finalText };

@@ -49,14 +49,26 @@ export function findChrome() {
   return null;
 }
 
-/** Starts headless Chrome with a throwaway profile and returns its browser WebSocket URL. */
-export async function launchChrome(bin, profileDir) {
+/**
+ * Starts headless Chrome with a throwaway profile and returns its browser WebSocket URL.
+ *
+ * Agent turns run with HOME set to a Google account folder that has no `Library/Keychains`
+ * on purpose (ADR 0013). Without a mock keychain, Chrome asks macOS to store its Safe
+ * Storage key and Luka gets a "Keychain Not Found" dialog on every launch.
+ * `--use-mock-keychain` is the macOS switch, `--password-store=basic` the Linux one.
+ *
+ * Chrome stays in the caller's process group, so a kill of that group takes it too.
+ * `onSpawn` hands over the child before startup finishes, for signal cleanup.
+ */
+export async function launchChrome(bin, profileDir, { onSpawn, startTimeoutMs = 20_000 } = {}) {
   const child = spawn(
     bin,
     [
       "--headless=new",
       "--remote-debugging-port=0",
       `--user-data-dir=${profileDir}`,
+      "--use-mock-keychain",
+      "--password-store=basic",
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-gpu",
@@ -68,23 +80,27 @@ export async function launchChrome(bin, profileDir) {
     ],
     { stdio: ["ignore", "ignore", "pipe"] }
   );
-  const wsUrl = await new Promise((resolve, reject) => {
-    let buf = "";
-    const timer = setTimeout(() => reject(new Error(`Chrome did not start in 20 s: ${buf.slice(-400)}`)), 20_000);
-    child.stderr.on("data", (d) => {
-      buf += d.toString();
-      const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(m[1]);
-      }
+  onSpawn?.(child);
+  let timer;
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let buf = "";
+      timer = setTimeout(() => reject(new Error(`Chrome did not start in ${startTimeoutMs / 1000} s: ${buf.slice(-400)}`)), startTimeoutMs);
+      child.stderr.on("data", (d) => {
+        buf += d.toString();
+        const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
+        if (m) resolve(m[1]);
+      });
+      child.on("error", reject);
+      child.on("exit", (code) => reject(new Error(`Chrome exited (${code}): ${buf.slice(-400)}`)));
     });
-    child.on("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited (${code}): ${buf.slice(-400)}`));
-    });
-  });
-  return { child, wsUrl };
+    return { child, wsUrl };
+  } catch (err) {
+    child.kill("SIGKILL");
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** One browser connection; `page()` opens a tab and returns a small page API. */
