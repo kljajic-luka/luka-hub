@@ -18,11 +18,14 @@ import type {
   WorkspaceWithMeta
 } from "../types.ts";
 import { formatRelativeTime } from "../utils/format.ts";
+import type { ResumeReason } from "../utils/resumableThreads.ts";
 
 interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
   discovered: DiscoveredRepo[];
   threads: ThreadRecord[];
+  resumableThreads: Array<{ thread: ThreadRecord; reason: ResumeReason }>;
+  onResumeThread: (thread: ThreadRecord, reason: ResumeReason, focusConversation: boolean) => void;
   brainSyncStatus: BrainSyncStatus | null;
   brainSyncBusy: boolean;
   lastBrainSyncResult: BrainSyncResult | null;
@@ -34,6 +37,8 @@ interface CompanyHubProps {
   onSaveRoles: (workspaceId: string, roles: WorkspaceRolePaths | null) => Promise<void>;
   onOpenBrainTab: () => void;
 }
+
+const VISIBLE_RESUMABLE_THREADS = 4;
 
 const ROLE_FIELDS: Array<{ key: keyof WorkspaceRolePaths; label: string; placeholder: string }> = [
   { key: "state", label: "State", placeholder: "STATE.md" },
@@ -150,6 +155,8 @@ export function CompanyHub({
   workspaces,
   discovered,
   threads,
+  resumableThreads,
+  onResumeThread,
   brainSyncStatus,
   brainSyncBusy,
   lastBrainSyncResult,
@@ -160,6 +167,7 @@ export function CompanyHub({
   onSaveRoles,
   onOpenBrainTab
 }: CompanyHubProps) {
+  const [showAllResumable, setShowAllResumable] = useState(false);
   const [registeringPath, setRegisteringPath] = useState<string | null>(null);
   const [confirmingPush, setConfirmingPush] = useState(false);
   const [showDiscovered, setShowDiscovered] = useState(false);
@@ -209,6 +217,50 @@ export function CompanyHub({
             {threads.length === 1 ? "thread" : "threads"}
           </p>
         </header>
+
+        {resumableThreads.length > 0 && (
+          <section aria-labelledby="resume-heading">
+            <h2 id="resume-heading" className="mb-3 px-1 text-[13px] font-semibold text-[var(--text-primary)]">
+              Pick up where you left off
+            </h2>
+            <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
+              {(showAllResumable ? resumableThreads : resumableThreads.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason }) => (
+                <li key={thread.id} className="first:rounded-t-2xl last:rounded-b-2xl">
+                  <button
+                    type="button"
+                    onClick={(event) => onResumeThread(thread, reason, event.detail === 0)}
+                    className="flex min-h-[52px] w-full items-center gap-2 rounded-[inherit] px-3 py-2.5 text-left outline-offset-[-2px] transition-colors hover:bg-[var(--bg-hover)] sm:gap-3 sm:px-4"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[14px] font-medium text-[var(--text-primary)]">
+                        {thread.title}
+                      </span>
+                      <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                        {workspaces.find((ws) => ws.id === thread.workspaceId)?.name ?? thread.workspaceId}
+                      </span>
+                    </span>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${reason === "Needs reply"
+                      ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+                      : "bg-[var(--bg-card)] text-[var(--text-secondary)]"}`}>
+                      {reason}
+                    </span>
+                    <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {resumableThreads.length > VISIBLE_RESUMABLE_THREADS && (
+              <button
+                type="button"
+                className="btn btn-ghost mt-1 min-h-[44px] px-2"
+                aria-expanded={showAllResumable}
+                onClick={() => setShowAllResumable((visible) => !visible)}
+              >
+                {showAllResumable ? "Show fewer" : `Show ${resumableThreads.length - VISIBLE_RESUMABLE_THREADS} more`}
+              </button>
+            )}
+          </section>
+        )}
 
         {/* Global Brain */}
         {globalWs && (

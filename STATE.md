@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-07T23:00:02.000Z
+Updated: 2026-12-08T07:15:20.703Z
 
 ## Done
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
@@ -115,6 +115,10 @@ Updated: 2026-12-07T23:00:02.000Z
   - All `premium-ui` rubric scores >= 4/5 across all 7 surfaces (8 dimensions). `npm run typecheck`, `npm run lint`, `npm test` (42 files, 343/343), `npm run build`, and `xcodebuild -sdk iphonesimulator` all pass.
 
 - **Workspace interaction polish (Codex, `feat/workspace-interaction-polish`):** The command palette searches thread titles, companies, and branches, including Serbian titles typed without accents. Composer drafts survive tab reloads and clear after the hub accepts the send. The conversation keeps its reading position and offers a jump to the newest reply. Stop waits for the detached run to finish cancelling, preserves any partial reply, and shows a Stopped marker. Compact phone controls and confirmation feedback were refined.
+
+- **Conversation recovery (Codex):** Opening a thread shows when its history is loading. A failed load can be retried in place, with the draft and any previously loaded messages retained. Earlier requests cannot overwrite the feedback for a newer load.
+
+- **Resume from Home (Codex):** Home surfaces unanswered agent questions and completed background updates seen in the current tab, plus unsent drafts across workspaces. Open a conversation directly from the list. Drafts use the existing browser-tab storage.
 
 ## In flight
 - hub `feat/composer-buddy` / stacked PRs (#21, #22, #23 on top of pushed `feat/iphone-app`): ADR 0023 amended and verified live on Mac and iPhone. Backup of the previous live build is at `~/luka-hub-backups/2026-12-07-pre-premium/`. Until `feat/composer-buddy` / PR #23 merges, running `npm run build:mac` from the main checkout would overwrite `/Applications/Luka Hub.app` with the older `apps/mac/Sources/main.swift` and drop the Mac theme/title-bar work.
