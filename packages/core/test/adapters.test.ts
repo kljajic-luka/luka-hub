@@ -419,6 +419,9 @@ describe("AntigravityAdapter", () => {
     const hostEnv = buildAntigravityChildEnv({ HOME: "/Users/luka" });
     expect(hostEnv.HOME).toBe("/Users/luka");
     expect(hostEnv.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
+    // Even when inherited (a hub or test started from an account-scoped agy shell).
+    const inherited = buildAntigravityChildEnv({ HOME: "/Users/luka", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" });
+    expect(inherited.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBeUndefined();
   });
 
   it("runs every turn in the account home resolved for that turn (ADR 0013)", async () => {

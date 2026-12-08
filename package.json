@@ -16,6 +16,7 @@
     "setup:phone": "node ops/setup-phone-access.mjs",
     "setup:mac-mini": "node ops/setup-mac-mini.mjs",
     "setup:launchd": "node ops/setup-launchd.mjs",
+    "auto-run": "npm run build -w @luka-ai-hub/core && npm run build -w @luka-ai-hub/server && node apps/server/dist/autoRun/cli.js",
     "dev:server": "npm run build -w @luka-ai-hub/core && npm run build -w @luka-ai-hub/server && node apps/server/dist/index.js",
     "dev:web": "npm run dev -w @luka-ai-hub/web",
     "verify:host": "node ops/verify-host.mjs"
