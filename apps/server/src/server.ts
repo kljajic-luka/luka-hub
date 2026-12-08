@@ -71,7 +71,10 @@ import {
   applyKickoffPlanToState,
   createProjectRepo,
   parseKickoffReply,
-  resolveQuestionsInState
+  resolveQuestionsInState,
+  toKickoffPlanMeta,
+  type KickoffPlan,
+  type KickoffPlanMeta
 } from "./projects.js";
 import { runSessionRetro, startRetroScheduler } from "./retro.js";
 import {
@@ -754,6 +757,7 @@ export function createAppServer(deps: AppServerDeps) {
     cleanedText: string;
     questions: InteractiveQuestion[];
     outputs: RunOutputRecord[];
+    kickoffPlan: KickoffPlanMeta | null;
   }> => {
     const threadId = opts.thread?.id ?? null;
     const messageId = threadId ? randomUUID() : null;
@@ -763,6 +767,16 @@ export function createAppServer(deps: AppServerDeps) {
         : { cleanedText: opts.rawText, questions: [] };
     const cleanedText = extractedQuestions.cleanedText;
     const questions = opts.cancelled ? [] : extractedQuestions.questions;
+    const kickoffParsed =
+      !opts.errorMsg &&
+      !opts.cancelled &&
+      !opts.pending &&
+      cleanedText &&
+      opts.workspace.kind === "repo" &&
+      opts.thread?.title.startsWith("Kickoff:")
+        ? parseKickoffReply(cleanedText, questions)
+        : null;
+    const kickoffPlan = kickoffParsed ? toKickoffPlanMeta(kickoffParsed) : null;
 
     const outputs = opts.adapterIsStub
       ? []
@@ -830,6 +844,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
               ...(opts.todos && opts.todos.length > 0 ? { todos: opts.todos } : {}),
               ...(opts.runSummary ? { runSummary: opts.runSummary } : {}),
+              ...(kickoffPlan ? { kickoffPlan } : {}),
               ...(safeContextUsage ? { contextUsage: safeContextUsage } : {}),
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
@@ -919,12 +934,13 @@ export function createAppServer(deps: AppServerDeps) {
           store: opts.store,
           thread: opts.thread,
           cleanedText,
-          questions
+          questions,
+          precomputedPlan: kickoffParsed
         });
       }
     }
 
-    return { messageId: savedMessageId, cleanedText, questions, outputs };
+    return { messageId: savedMessageId, cleanedText, questions, outputs, kickoffPlan };
   };
 
   async function persistWorkspaceState(opts: {
@@ -956,13 +972,14 @@ export function createAppServer(deps: AppServerDeps) {
     thread?: ThreadRecord | null;
     cleanedText: string;
     questions: InteractiveQuestion[];
+    precomputedPlan?: KickoffPlan | null;
   }) {
     if (opts.workspace.kind !== "repo" || !opts.thread?.title.startsWith("Kickoff:") || !opts.cleanedText.trim()) {
       return;
     }
     try {
       const currentState = await opts.store.readState();
-      const plan = parseKickoffReply(opts.cleanedText, opts.questions);
+      const plan = opts.precomputedPlan ?? parseKickoffReply(opts.cleanedText, opts.questions);
       const nextState = applyKickoffPlanToState(currentState, plan);
       if (!nextState) return;
       await persistWorkspaceState({
@@ -2004,6 +2021,7 @@ export function createAppServer(deps: AppServerDeps) {
             ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
             ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
             ...(runSummary ? { runSummary } : {}),
+            ...(finalized.kickoffPlan ? { kickoffPlan: finalized.kickoffPlan } : {}),
             usage: finalUsage
           };
           emit({
@@ -2603,9 +2621,14 @@ export function createAppServer(deps: AppServerDeps) {
 
     let injectedMessage = null;
     let targetThread: ThreadRecord | null = null;
+    let grokKickoffParsed: KickoffPlan | null = null;
     if (targetThreadId) {
       targetThread = db.getThread(targetThreadId);
       if (targetThread) {
+        if (workspace.kind === "repo" && targetThread.title.startsWith("Kickoff:") && grokCleanedReply) {
+          grokKickoffParsed = parseKickoffReply(grokCleanedReply, parsedGrok.questions);
+        }
+        const grokKickoffPlan = grokKickoffParsed ? toKickoffPlanMeta(grokKickoffParsed) : null;
         injectedMessage = db.addMessage({
           threadId: targetThread.id,
           role: "assistant",
@@ -2618,7 +2641,8 @@ export function createAppServer(deps: AppServerDeps) {
             personaId: personaMeta?.id ?? existingReq?.personaId ?? "grok-pm",
             personaHandle: personaMeta?.handle ?? existingReq?.personaHandle ?? "@grok-pm",
             personaRole: personaMeta?.role ?? existingReq?.personaRole ?? "Product Manager",
-            ...(parsedGrok.questions.length > 0 ? { questions: parsedGrok.questions } : {})
+            ...(parsedGrok.questions.length > 0 ? { questions: parsedGrok.questions } : {}),
+            ...(grokKickoffPlan ? { kickoffPlan: grokKickoffPlan } : {})
           }
         });
       }
@@ -2647,7 +2671,8 @@ export function createAppServer(deps: AppServerDeps) {
         store,
         thread: targetThread,
         cleanedText: grokCleanedReply,
-        questions: parsedGrok.questions
+        questions: parsedGrok.questions,
+        precomputedPlan: grokKickoffParsed
       });
     }
 
@@ -3429,6 +3454,10 @@ export function createAppServer(deps: AppServerDeps) {
     if (intention.length > MAX_INTENTION_CHARS) {
       throw new HttpError(400, `Keep the intention under ${MAX_INTENTION_CHARS} characters.`);
     }
+    const requestedAgent = body.defaultAgent?.trim();
+    if (requestedAgent && !adapterMap.has(requestedAgent)) {
+      throw new HttpError(400, `Unknown agent: ${requestedAgent}`);
+    }
     let project;
     try {
       project = await createProjectRepo({
@@ -3448,7 +3477,7 @@ export function createAppServer(deps: AppServerDeps) {
       const workspace = workspaces.registerWorkspace({
         name: project.name,
         path: project.path,
-        defaultAgent: body.defaultAgent
+        defaultAgent: requestedAgent
       });
       const thread = db.createThread({
         workspaceId: workspace.id,
