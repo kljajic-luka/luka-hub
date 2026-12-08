@@ -8,3 +8,4 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 -->
 
 - 2026-12-08: When git push or gh is denied by the session's permission settings → Stop retrying gh or push. Finish commits and the PR description locally, then give Luka the exact push, PR and check commands to copy and run in chat.
+- 2026-12-08: Said Finalized while PRs, held runs, branches and worktrees from before a runner change were still open → before Finalized, merge or close what the old flow left, settle its runs and remove merged branches and worktrees, instead of listing them for Luka.
