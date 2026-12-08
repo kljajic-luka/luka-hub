@@ -748,3 +748,31 @@ export interface BtwResponse {
   /** The model answered but also reported a problem. */
   warning?: string;
 }
+
+/** ADR 0024: the 07:15 morning brief (Mac mini watch loop). */
+export type BriefLevel = "ok" | "info" | "warn" | "fail";
+export type BriefStatus = "pending" | "approved" | "edited" | "rejected";
+
+export interface MorningBriefSection {
+  id: string;
+  title: string;
+  level: BriefLevel;
+  lines: string[];
+}
+
+export interface MorningBriefRecord {
+  date: string;
+  createdAt: string;
+  headline: string;
+  level: BriefLevel;
+  markdown: string;
+  data: { sections?: MorningBriefSection[] } | null;
+  status: BriefStatus;
+  editedMarkdown: string | null;
+  reason: string | null;
+  verdictAt: string | null;
+  outboxPath: string | null;
+  pushStatus: "pending" | "sending" | "sent" | "skipped" | "failed";
+  pushError: string | null;
+  pushedAt: string | null;
+}

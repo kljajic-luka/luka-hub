@@ -18,6 +18,7 @@ import type {
   WorkspaceWithMeta
 } from "../types.ts";
 import { formatRelativeTime } from "../utils/format.ts";
+import { MorningBriefCard } from "./MorningBriefCard.tsx";
 
 interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
@@ -209,6 +210,9 @@ export function CompanyHub({
             {threads.length === 1 ? "thread" : "threads"}
           </p>
         </header>
+
+        {/* ADR 0024: the 07:15 morning brief, while it waits for a verdict. */}
+        <MorningBriefCard className="" />
 
         {/* Global Brain */}
         {globalWs && (

@@ -83,6 +83,7 @@ import { InspectorPanel, type InspectorTab } from "./components/InspectorPanel.t
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MascotLabModal } from "./components/MascotLabModal.tsx";
 import { MessageList } from "./components/MessageList.tsx";
+import { MorningBriefCard } from "./components/MorningBriefCard.tsx";
 import { OutputPreviewModal } from "./components/OutputPreviewModal.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
@@ -3012,6 +3013,9 @@ export function App() {
               }}
               className="flex-1 overflow-y-auto thin-scroll"
             >
+              <div className="px-3 sm:px-6">
+                <MorningBriefCard />
+              </div>
               <MessageList
                 messages={messages}
                 pendingGrokRequests={pendingGrokRequests}
