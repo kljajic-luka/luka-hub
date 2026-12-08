@@ -20,6 +20,7 @@ import type {
   GrokRequestRecord,
   LessonRecord,
   MorningBriefRecord,
+  PendingReviewSummary,
   PersonalToolsSnapshot,
   ReviewItemRecord,
   SessionRetroRecord,
@@ -1068,6 +1069,7 @@ export async function fetchRunActivity() {
     runs: RunSnapshot[];
     needsReplyThreadIds: string[];
     unseenUpdates: UnseenThreadUpdate[];
+    pendingReviewItems?: PendingReviewSummary[];
   }>("/api/runs/active");
 }
 

@@ -108,6 +108,7 @@ import type {
   GrokPersonaInfo,
   GrokRequestRecord,
   LessonRecord,
+  PendingReviewSummary,
   ReviewItemRecord,
   RoleSourceView,
   RunOutputRecord,
@@ -306,6 +307,14 @@ export function App() {
   const [decisionModalOpen, setDecisionModalOpen] = useState(false);
   const [decisionModalTopic, setDecisionModalTopic] = useState<string | null>(null);
   const [distillSheetOpen, setDistillSheetOpen] = useState(false);
+  const [reviewSheetTarget, setReviewSheetTarget] = useState<{
+    workspaceId: string;
+    threadId: string | null;
+    items: ReviewItemRecord[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const reviewLoadSeqRef = useRef(0);
   const [previewOutput, setPreviewOutput] = useState<RunOutputRecord | null>(null);
   const [mascotLabOpen, setMascotLabOpen] = useState(() => {
     try {
@@ -334,7 +343,9 @@ export function App() {
   const [recentlyFinishedThreadId, setRecentlyFinishedThreadId] = useState<string | null>(null);
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
   const [unseenUpdates, setUnseenUpdates] = useState<UnseenThreadUpdate[]>([]);
+  const [pendingReviewItems, setPendingReviewItems] = useState<PendingReviewSummary[]>([]);
   const pendingReviewRef = useRef(new Set<string>());
+  const pendingJumpMessageRef = useRef<{ threadId: string; messageId: string } | null>(null);
   const reviewedAckRef = useRef<string | null>(null);
   const [errorThreadIds, setErrorThreadIds] = useState<Set<string>>(() => new Set());
   const [distillBusy, setDistillBusy] = useState(false);
@@ -981,12 +992,18 @@ export function App() {
       if (polling) return;
       polling = true;
       try {
-        const { runs: current, needsReplyThreadIds, unseenUpdates: polledUnseen } = await fetchRunActivity();
+        const {
+          runs: current,
+          needsReplyThreadIds,
+          unseenUpdates: polledUnseen,
+          pendingReviewItems: polledPending
+        } = await fetchRunActivity();
         if (cancelled) return;
         const previous = prevActiveRunsRef.current;
         prevActiveRunsRef.current = current;
         setActiveRuns(current);
         setThreadsAwaitingReply(new Set(needsReplyThreadIds));
+        setPendingReviewItems(polledPending ?? []);
         const updates = polledUnseen ?? [];
         for (const id of [...pendingReviewRef.current]) {
           if (!updates.some((item) => item.threadId === id)) pendingReviewRef.current.delete(id);
@@ -1162,9 +1179,24 @@ export function App() {
     updateScrollProximity(scroll);
   }, [activeViewKey, threadLoad, updateScrollProximity]);
 
+  useLayoutEffect(() => {
+    const jump = pendingJumpMessageRef.current;
+    const scroll = mainScrollRef.current;
+    if (!jump || !scroll || jump.threadId !== activeViewKey || threadLoad) return;
+    const el = scroll.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(jump.messageId)}"]`);
+    if (!el) return;
+    pendingJumpMessageRef.current = null;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "center", behavior: reduceMotion ? "instant" : "smooth" });
+    updateScrollProximity(scroll);
+  }, [activeViewKey, messages.length, threadLoad, updateScrollProximity]);
+
   const handleSelectThread = useCallback(
     async (thread: ThreadRecord, question?: { focus: boolean }) => {
       resumedQuestionRef.current = question ? { threadId: thread.id, focus: question.focus } : null;
+      if (pendingJumpMessageRef.current && pendingJumpMessageRef.current.threadId !== thread.id) {
+        pendingJumpMessageRef.current = null;
+      }
       saveCurrentScrollState();
       const prevWs = activeWorkspaceIdRef.current;
       activeWorkspaceIdRef.current = thread.workspaceId;
@@ -2886,6 +2918,10 @@ export function App() {
       markThreadDistilled(tid, count);
       setDistillOfferTick((n) => n + 1);
       await loadWorkspaceDetails(activeWorkspaceIdRef.current, tid);
+      void fetchRunActivity()
+        .then((res) => setPendingReviewItems(res.pendingReviewItems ?? []))
+        .catch(() => undefined);
+      setReviewSheetTarget(null);
       setDistillSheetOpen(true);
       showToast(
         res.items.length > 0
@@ -2975,6 +3011,15 @@ export function App() {
     return map;
   }, [workspaces]);
 
+  const pendingReviewsByThread = useMemo(() => {
+    const map: Record<string, PendingReviewSummary[]> = {};
+    for (const item of pendingReviewItems) {
+      if (!item.threadId) continue;
+      (map[item.threadId] ??= []).push(item);
+    }
+    return map;
+  }, [pendingReviewItems]);
+
   const resumableThreads = useMemo(() => {
     if (viewMode !== "hub") return [];
     const unseen: Record<string, { kind: "review" | "stopped"; headline: string }> = {};
@@ -2985,9 +3030,50 @@ export function App() {
       unread: unreadDoneThreadIds,
       running: new Set(combinedActiveRuns.map((run) => run.threadId ?? "")),
       unseen,
-      worktrees: worktreesByThread
+      worktrees: worktreesByThread,
+      pendingReviews: pendingReviewsByThread
     });
-  }, [viewMode, visibleThreads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates, worktreesByThread]);
+  }, [viewMode, visibleThreads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates, worktreesByThread, pendingReviewsByThread]);
+
+  const openReviewForScope = useCallback(
+    async (scope: { workspaceId: string; threadId?: string | null }) => {
+      const seq = ++reviewLoadSeqRef.current;
+      const threadId = scope.threadId ?? null;
+      setReviewSheetTarget({
+        workspaceId: scope.workspaceId,
+        threadId,
+        items: [],
+        loading: true,
+        error: null
+      });
+      setDistillSheetOpen(true);
+      try {
+        const items = await fetchReviewItems({
+          workspaceId: scope.workspaceId,
+          threadId: threadId ?? undefined,
+          status: "pending"
+        });
+        if (reviewLoadSeqRef.current !== seq) return;
+        setReviewSheetTarget({
+          workspaceId: scope.workspaceId,
+          threadId,
+          items,
+          loading: false,
+          error: null
+        });
+      } catch (err) {
+        if (reviewLoadSeqRef.current !== seq) return;
+        setReviewSheetTarget({
+          workspaceId: scope.workspaceId,
+          threadId,
+          items: [],
+          loading: false,
+          error: err instanceof Error ? err.message : "Failed to load proposals"
+        });
+      }
+    },
+    []
+  );
 
   const agyAccountSnap = useMemo(
     () => accountsState.accounts?.find((a) => a.agent === "antigravity") ?? null,
@@ -3163,6 +3249,7 @@ export function App() {
       unreadDoneThreadIds={unreadDoneThreadIds}
       needsYouThreadIds={needsYouThreadIds}
       unseenUpdates={unseenUpdates}
+      pendingReviewItems={pendingReviewItems}
       activeWorkspaceId={activeWorkspaceId}
       activeThreadId={activeThreadId}
       viewMode={viewMode}
@@ -3375,21 +3462,53 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setMobileInspectorOpen(true)}
-                aria-label="Open inspector"
-                title="Inspector"
-                className="btn-icon lg:hidden"
+                aria-label={
+                  viewMode === "thread" && reviewItems.length > 0
+                    ? `Open inspector (${reviewItems.length} to review)`
+                    : "Open inspector"
+                }
+                title={
+                  viewMode === "thread" && reviewItems.length > 0
+                    ? `Inspector · ${reviewItems.length} to review`
+                    : "Inspector"
+                }
+                className="btn-icon relative lg:hidden"
               >
                 <PanelRight className="h-[18px] w-[18px]" />
+                {viewMode === "thread" && reviewItems.length > 0 && (
+                  <span
+                    aria-hidden
+                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-canvas)]"
+                  />
+                )}
               </button>
               <button
                 type="button"
                 onClick={() => setDesktopInspectorOpen((v) => !v)}
-                aria-label={desktopInspectorOpen ? "Hide inspector" : "Show inspector"}
+                aria-label={
+                  viewMode === "thread" && reviewItems.length > 0
+                    ? `${desktopInspectorOpen ? "Hide" : "Show"} inspector (${reviewItems.length} to review)`
+                    : desktopInspectorOpen
+                      ? "Hide inspector"
+                      : "Show inspector"
+                }
                 aria-pressed={desktopInspectorOpen}
-                title={desktopInspectorOpen ? "Hide inspector" : "Show inspector"}
-                className={`btn-icon hidden lg:inline-flex ${desktopInspectorOpen ? "!text-[var(--text-primary)]" : ""}`}
+                title={
+                  viewMode === "thread" && reviewItems.length > 0
+                    ? `${desktopInspectorOpen ? "Hide" : "Show"} inspector · ${reviewItems.length} to review`
+                    : desktopInspectorOpen
+                      ? "Hide inspector"
+                      : "Show inspector"
+                }
+                className={`btn-icon relative hidden lg:inline-flex ${desktopInspectorOpen ? "!text-[var(--text-primary)]" : ""}`}
               >
                 <PanelRight className="h-[18px] w-[18px]" />
+                {viewMode === "thread" && reviewItems.length > 0 && !desktopInspectorOpen && (
+                  <span
+                    aria-hidden
+                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-canvas)]"
+                  />
+                )}
               </button>
             </div>
           </div>
@@ -3446,6 +3565,7 @@ export function App() {
             discovered={discovered}
             threads={visibleThreads}
             resumableThreads={resumableThreads}
+            pendingReviewItems={pendingReviewItems}
             openedBriefDate={openedBriefDate}
             onBriefVerdictSaved={showBriefVerdictSaved}
             onResumeThread={(thread, reason, focusConversation) => {
@@ -3459,6 +3579,7 @@ export function App() {
               void handleSelectThread(thread);
               openDiff(null);
             }}
+            onReviewProposals={(scope) => void openReviewForScope(scope)}
             brainSyncStatus={brainSyncStatus}
             brainSyncBusy={brainSyncBusy}
             lastBrainSyncResult={lastBrainSyncResult}
@@ -3957,13 +4078,26 @@ export function App() {
           setCaptureDraft({ kind });
           setCaptureModalOpen(true);
         }}
-        onOpenDistillReview={() => setDistillSheetOpen(true)}
+        onOpenDistillReview={() => {
+          if (viewMode === "hub" && pendingReviewItems.length > 0) {
+            const first = pendingReviewItems[0]!;
+            const sameWs = pendingReviewItems.filter((i) => i.workspaceId === first.workspaceId);
+            const singleThread =
+              first.threadId && sameWs.every((i) => i.threadId === first.threadId)
+                ? first.threadId
+                : null;
+            void openReviewForScope({ workspaceId: first.workspaceId, threadId: singleThread });
+            return;
+          }
+          setReviewSheetTarget(null);
+          setDistillSheetOpen(true);
+        }}
         onNewDecision={() => {
           setDecisionModalTopic(null);
           setDecisionModalOpen(true);
         }}
         onOpenOutputs={() => openInspector("outputs")}
-        pendingReviewCount={reviewItems.length}
+        pendingReviewCount={viewMode === "hub" ? pendingReviewItems.length : reviewItems.length}
         onOpenDiffDrawer={() => openDiff(null)}
         onSyncBrain={() => void handleSyncBrain("sync", false)}
         onToggleTheme={toggleTheme}
@@ -4005,21 +4139,80 @@ export function App() {
 
       <DistillReviewSheet
         open={distillSheetOpen}
-        onOpenChange={setDistillSheetOpen}
-        workspaceName={activeWorkspace.name}
-        threadId={activeThreadId}
-        items={reviewItems}
+        onOpenChange={(open) => {
+          setDistillSheetOpen(open);
+          if (!open) {
+            reviewLoadSeqRef.current += 1;
+            setReviewSheetTarget(null);
+          }
+        }}
+        workspaceName={
+          reviewSheetTarget
+            ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.name ?? activeWorkspace.name)
+            : activeWorkspace.name
+        }
+        threadId={reviewSheetTarget ? reviewSheetTarget.threadId : activeThreadId}
+        items={reviewSheetTarget ? reviewSheetTarget.items : reviewItems}
+        loading={reviewSheetTarget?.loading ?? false}
+        loadError={reviewSheetTarget?.error ?? null}
+        onRetryLoad={
+          reviewSheetTarget
+            ? () => void openReviewForScope({
+                workspaceId: reviewSheetTarget.workspaceId,
+                threadId: reviewSheetTarget.threadId
+              })
+            : undefined
+        }
         onRefresh={async () => {
-          await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
+          const activityPromise = fetchRunActivity()
+            .then((res) => setPendingReviewItems(res.pendingReviewItems ?? []))
+            .catch(() => undefined);
+          if (reviewSheetTarget) {
+            const target = reviewSheetTarget;
+            await Promise.all([
+              activityPromise,
+              openReviewForScope({ workspaceId: target.workspaceId, threadId: target.threadId }),
+              fetchWorkspaces(false)
+                .then(({ workspaces: wsList }) => setWorkspaces(wsList))
+                .catch(() => undefined),
+              target.workspaceId === activeWorkspaceIdRef.current
+                ? loadWorkspaceDetails(activeWorkspaceIdRef.current, activeThreadIdRef.current)
+                : Promise.resolve()
+            ]);
+            return;
+          }
+          await Promise.all([
+            activityPromise,
+            loadWorkspaceDetails(activeWorkspaceId, activeThreadId),
+            fetchWorkspaces(false)
+              .then(({ workspaces: wsList }) => setWorkspaces(wsList))
+              .catch(() => undefined)
+          ]);
         }}
         onToast={showToast}
-        isRepo={activeWorkspace.kind === "repo"}
-        onJumpToMessage={(messageId) => {
+        isRepo={
+          reviewSheetTarget
+            ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.kind ?? "brain") === "repo"
+            : activeWorkspace.kind === "repo"
+        }
+        onJumpToMessage={(messageId, itemThreadId) => {
+          const targetThreadId = itemThreadId ?? reviewSheetTarget?.threadId ?? activeThreadIdRef.current;
           setDistillSheetOpen(false);
-          window.setTimeout(() => {
-            const el = mainScrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-            el?.scrollIntoView({ behavior: "smooth", block: "center" });
-          }, 220);
+          setReviewSheetTarget(null);
+          if (!targetThreadId) return;
+          if (viewModeRef.current === "thread" && activeThreadIdRef.current === targetThreadId) {
+            window.setTimeout(() => {
+              const el = mainScrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+              const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+              el?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
+            }, 220);
+            return;
+          }
+          const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
+          if (targetThread) {
+            pendingJumpMessageRef.current = { threadId: targetThread.id, messageId };
+            void handleSelectThread(targetThread);
+          }
         }}
       />
 

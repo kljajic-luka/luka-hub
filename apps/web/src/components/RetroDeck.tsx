@@ -42,7 +42,7 @@ interface RetroDeckProps {
   isRepo: boolean;
   onAccept: (item: ReviewItemRecord, edits: { trigger: string; rule: string; form: LessonForm }) => void;
   onDrop: (item: ReviewItemRecord) => void;
-  onJumpToMessage?: (messageId: string) => void;
+  onJumpToMessage?: (messageId: string, threadId?: string | null) => void;
 }
 
 /**
@@ -162,7 +162,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onJumpToMes
                 type="button"
                 title={r.summary}
                 disabled={!onJumpToMessage}
-                onClick={() => onJumpToMessage?.(r.messageId)}
+                onClick={() => onJumpToMessage?.(r.messageId, item.threadId)}
                 className="hit-44 max-w-full truncate rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-left text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               >
                 <span className="font-medium">{RECEIPT_LABEL[r.kind] ?? r.kind}</span>

@@ -12,12 +12,15 @@ interface DistillReviewSheetProps {
   workspaceName: string;
   threadId: string | null;
   items: ReviewItemRecord[];
+  loading?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
   /** Repo workspaces can take AGENTS.md rules (ADR 0025 lesson ladder). */
   isRepo?: boolean;
   /** Closes the sheet and scrolls the thread to a retro receipt. */
-  onJumpToMessage?: (messageId: string) => void;
+  onJumpToMessage?: (messageId: string, threadId?: string | null) => void;
 }
 
 interface DraftEdits {
@@ -57,6 +60,9 @@ export function DistillReviewSheet({
   workspaceName,
   threadId,
   items,
+  loading = false,
+  loadError = null,
+  onRetryLoad,
   onRefresh,
   onToast,
   isRepo = false,
@@ -70,6 +76,11 @@ export function DistillReviewSheet({
   const [distilling, setDistilling] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRetroNote(null);
+    setError(null);
+  }, [threadId, workspaceName, open]);
 
   useEffect(() => {
     setDrafts((prev) => {
@@ -261,6 +272,16 @@ export function DistillReviewSheet({
           )}
 
           <div className="safe-pb mt-4 space-y-3 overflow-y-auto thin-scroll pb-5">
+            {loadError && items.length === 0 && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--bg-card)] px-3.5 py-3 text-[12.5px] text-[var(--status-err)]">
+                <span className="min-w-0 flex-1 break-words">{loadError}</span>
+                {onRetryLoad && (
+                  <button type="button" onClick={onRetryLoad} className="btn btn-sm min-h-[44px] sm:min-h-0">
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
             {retroNote && retroItems.length === 0 && (
               <div className="rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-muted)]">
                 Retro: {retroNote}
@@ -274,7 +295,11 @@ export function DistillReviewSheet({
               onDrop={(item) => void handleDrop(item)}
               onJumpToMessage={onJumpToMessage}
             />
-            {listItems.length === 0 && retroItems.length > 0 ? null : listItems.length === 0 ? (
+            {loading && items.length === 0 ? (
+              <div role="status" className="rounded-xl bg-[var(--bg-card)] p-6 text-center text-[13px] text-[var(--text-muted)]">
+                Loading proposals…
+              </div>
+            ) : loadError && items.length === 0 ? null : listItems.length === 0 && retroItems.length > 0 ? null : listItems.length === 0 ? (
               <div className="rounded-xl bg-[var(--bg-card)] p-6 text-center text-[13px] text-[var(--text-muted)]">
                 {threadId
                   ? "Nothing pending. End session runs the retro now (it also runs by itself 20 minutes after a finished run); Distill thread drafts decisions and ideas."

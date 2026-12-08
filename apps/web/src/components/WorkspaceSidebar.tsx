@@ -8,6 +8,7 @@ import {
   Moon,
   Plus,
   Search,
+  Sparkles,
   Sun,
   Trash2
 } from "lucide-react";
@@ -15,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import type {
   AuthIdentity,
   MascotState,
+  PendingReviewSummary,
   RunSnapshot,
   ThreadRecord,
   WorkspaceWithMeta
@@ -22,6 +24,7 @@ import type {
 import { formatRelativeTime } from "../utils/format.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { usePullToRefresh } from "../utils/pullToRefresh.ts";
+import { formatPendingReviewHeadline } from "../utils/resumableThreads.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 
 interface WorkspaceSidebarProps {
@@ -31,6 +34,7 @@ interface WorkspaceSidebarProps {
   unreadDoneThreadIds?: ReadonlySet<string>;
   needsYouThreadIds?: ReadonlySet<string>;
   unseenUpdates?: ReadonlyArray<{ threadId: string; kind: "review" | "stopped"; headline: string }>;
+  pendingReviewItems?: ReadonlyArray<PendingReviewSummary>;
   activeWorkspaceId: string;
   activeThreadId: string | null;
   viewMode: "hub" | "thread";
@@ -113,6 +117,7 @@ export function WorkspaceSidebar({
   unreadDoneThreadIds,
   needsYouThreadIds,
   unseenUpdates,
+  pendingReviewItems,
   activeWorkspaceId,
   activeThreadId,
   viewMode,
@@ -137,6 +142,16 @@ export function WorkspaceSidebar({
   const runningWorkspaceIds = new Set<string>();
   const unseenByThreadId = new Map<string, { kind: "review" | "stopped"; headline: string }>();
   for (const update of unseenUpdates ?? []) unseenByThreadId.set(update.threadId, update);
+  const reviewCountByWorkspace = new Map<string, number>();
+  const reviewItemsByThread = new Map<string, PendingReviewSummary[]>();
+  for (const item of pendingReviewItems ?? []) {
+    reviewCountByWorkspace.set(item.workspaceId, (reviewCountByWorkspace.get(item.workspaceId) ?? 0) + 1);
+    if (item.threadId) {
+      const list = reviewItemsByThread.get(item.threadId) ?? [];
+      list.push(item);
+      reviewItemsByThread.set(item.threadId, list);
+    }
+  }
   for (const run of activeRuns) {
     if (run.status !== "running") continue;
     if (run.workspaceId) runningWorkspaceIds.add(run.workspaceId);
@@ -145,10 +160,19 @@ export function WorkspaceSidebar({
 
   if (collapsed) {
     const runningThreads = threads.filter((t) => runningByThreadId.has(t.id));
+    const needsYouThreads = threads.filter((t) => !runningByThreadId.has(t.id) && needsYouThreadIds?.has(t.id));
     const finishedUnreadThreads = threads.filter(
       (t) => !runningByThreadId.has(t.id) && !needsYouThreadIds?.has(t.id) && (
         unreadDoneThreadIds?.has(t.id) || unseenByThreadId.has(t.id)
       )
+    );
+    const reviewThreads = threads.filter(
+      (t) =>
+        !runningByThreadId.has(t.id) &&
+        !needsYouThreadIds?.has(t.id) &&
+        !unreadDoneThreadIds?.has(t.id) &&
+        !unseenByThreadId.has(t.id) &&
+        reviewItemsByThread.has(t.id)
     );
 
     return (
@@ -195,13 +219,14 @@ export function WorkspaceSidebar({
           {workspaces.map((ws) => {
             const active = ws.id === activeWorkspaceId && viewMode === "thread";
             const isRunning = runningWorkspaceIds.has(ws.id);
+            const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
             return (
               <div key={ws.id} className="group/rail relative">
                 <button
                   type="button"
                   onClick={() => onSelectWorkspace(ws.id)}
-                  aria-label={ws.name}
-                  title={ws.name}
+                  aria-label={wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name}
+                  title={wsReviewCount > 0 ? `${ws.name} · ${wsReviewCount} to review` : ws.name}
                   className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
                     active
                       ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
@@ -217,16 +242,18 @@ export function WorkspaceSidebar({
                   >
                     {ws.name.slice(0, 1).toUpperCase()}
                   </span>
-                  {isRunning && (
+                  {isRunning ? (
                     <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-sidebar)]" />
-                  )}
+                  ) : wsReviewCount > 0 ? (
+                    <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-sidebar)]" />
+                  ) : null}
                 </button>
-                <RailTooltip label={ws.name} />
+                <RailTooltip label={wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name} />
               </div>
             );
           })}
 
-          {(runningThreads.length > 0 || finishedUnreadThreads.length > 0) && (
+          {(runningThreads.length > 0 || needsYouThreads.length > 0 || finishedUnreadThreads.length > 0 || reviewThreads.length > 0) && (
             <>
               <div className="my-1 h-px w-6 bg-[var(--border-hairline)]" />
               {runningThreads.map((t) => {
@@ -257,9 +284,7 @@ export function WorkspaceSidebar({
                 );
               })}
 
-              {threads
-                .filter((t) => !runningByThreadId.has(t.id) && needsYouThreadIds?.has(t.id))
-                .map((t) => {
+              {needsYouThreads.map((t) => {
                   const active = t.id === activeThreadId && viewMode === "thread";
                   return (
                     <div key={`need-${t.id}`} className="group/rail relative">
@@ -279,6 +304,29 @@ export function WorkspaceSidebar({
                     </div>
                   );
                 })}
+
+              {reviewThreads.map((t) => {
+                const active = t.id === activeThreadId && viewMode === "thread";
+                const items = reviewItemsByThread.get(t.id) ?? [];
+                const label = `${t.title}: ${formatPendingReviewHeadline(items)}`;
+                return (
+                  <div key={`rev-${t.id}`} className="group/rail relative">
+                    <button
+                      type="button"
+                      onClick={() => onSelectThread(t)}
+                      aria-label={label}
+                      title={label}
+                      className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] text-[var(--accent-fg)] transition-colors ${
+                        active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-sidebar)]" />
+                    </button>
+                    <RailTooltip label={label} />
+                  </div>
+                );
+              })}
 
               {finishedUnreadThreads.map((t) => {
                 const active = t.id === activeThreadId && viewMode === "thread";
@@ -405,6 +453,7 @@ export function WorkspaceSidebar({
           <div className="space-y-0.5">
             {workspaces.map((ws) => {
               const active = ws.id === activeWorkspaceId && viewMode === "thread";
+              const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
               return (
                 <button
                   key={ws.id}
@@ -430,6 +479,15 @@ export function WorkspaceSidebar({
                   )}
                   {ws.pendingGrokCount > 0 && (
                     <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok replies pending`} />
+                  )}
+                  {wsReviewCount > 0 && (
+                    <span
+                      className="inline-flex items-center gap-0.5 font-mono text-[11px] text-[var(--accent-fg)]"
+                      title={`${wsReviewCount} ${wsReviewCount === 1 ? "proposal" : "proposals"} to review`}
+                    >
+                      <Sparkles className="h-3 w-3" aria-hidden />
+                      {wsReviewCount}
+                    </span>
                   )}
                   {ws.gitChangedCount > 0 ? (
                     <span className="font-mono text-[11px] text-[var(--text-subtle)]" title="Uncommitted changes">
@@ -484,6 +542,11 @@ export function WorkspaceSidebar({
                 const needsYou = !running && Boolean(needsYouThreadIds?.has(t.id));
                 const unseen = !running && !needsYou ? unseenByThreadId.get(t.id) : undefined;
                 const unreadDone = !running && !needsYou && !unseen && unreadDoneThreadIds?.has(t.id);
+                const threadReviews = !running && !needsYou ? reviewItemsByThread.get(t.id) : undefined;
+                const reviewHeadline =
+                  !unseen && !unreadDone && threadReviews?.length
+                    ? formatPendingReviewHeadline(threadReviews)
+                    : "";
                 return (
                   <div
                     key={t.id}
@@ -533,6 +596,15 @@ export function WorkspaceSidebar({
                         {(unreadDone || unseen?.kind === "review") && (
                           <span className="dot shrink-0 bg-[var(--status-ok)]" title="Finished" />
                         )}
+                        {threadReviews && threadReviews.length > 0 && (
+                          <span
+                            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-fg)]"
+                            title={`${threadReviews.length} to review`}
+                          >
+                            <Sparkles className="h-2.5 w-2.5" aria-hidden />
+                            {threadReviews.length}
+                          </span>
+                        )}
                       </div>
                       {running && runInfo ? (
                         <div className="mt-0.5 flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-muted)]">
@@ -544,6 +616,10 @@ export function WorkspaceSidebar({
                       ) : unseen ? (
                         <div className="mt-0.5 truncate text-[11.5px] text-[var(--text-secondary)]" title={unseen.headline}>
                           {unseen.headline}
+                        </div>
+                      ) : reviewHeadline ? (
+                        <div className="mt-0.5 truncate text-[11.5px] text-[var(--text-secondary)]" title={reviewHeadline}>
+                          {reviewHeadline}
                         </div>
                       ) : (
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-subtle)]">

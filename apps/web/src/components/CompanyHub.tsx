@@ -9,6 +9,7 @@ import {
   GitMerge,
   Plus,
   RefreshCw,
+  Sparkles,
   UploadCloud
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -16,6 +17,7 @@ import type {
   BrainSyncResult,
   BrainSyncStatus,
   DiscoveredRepo,
+  PendingReviewSummary,
   ThreadRecord,
   WorkspaceRolePaths,
   WorkspaceWithMeta
@@ -30,10 +32,12 @@ interface CompanyHubProps {
   discovered: DiscoveredRepo[];
   threads: ThreadRecord[];
   resumableThreads: ResumableThread[];
+  pendingReviewItems?: PendingReviewSummary[];
   openedBriefDate: string | null;
   onBriefVerdictSaved: (message: string) => void;
   onResumeThread: (thread: ThreadRecord, reason: ResumeReason, focusConversation: boolean) => void;
   onReviewWorktree?: (thread: ThreadRecord) => void;
+  onReviewProposals?: (scope: { workspaceId: string; threadId?: string | null }) => void;
   brainSyncStatus: BrainSyncStatus | null;
   brainSyncBusy: boolean;
   lastBrainSyncResult: BrainSyncResult | null;
@@ -166,8 +170,10 @@ export function CompanyHub({
   discovered,
   threads,
   resumableThreads,
+  pendingReviewItems = [],
   onResumeThread,
   onReviewWorktree,
+  onReviewProposals,
   openedBriefDate,
   onBriefVerdictSaved,
   brainSyncStatus,
@@ -191,6 +197,11 @@ export function CompanyHub({
   const globalWs = workspaces.find((w) => w.id === "global");
   const repoWorkspaces = workspaces.filter((w) => w.kind === "repo");
   const unregistered = discovered.filter((d) => !d.registered);
+  const reviewCountByWorkspace = new Map<string, number>();
+  for (const item of pendingReviewItems) {
+    reviewCountByWorkspace.set(item.workspaceId, (reviewCountByWorkspace.get(item.workspaceId) ?? 0) + 1);
+  }
+  const globalReviewCount = globalWs ? (reviewCountByWorkspace.get(globalWs.id) ?? 0) : 0;
 
   const latestThreadFor = (wsId: string) =>
     threads.find((t) => t.workspaceId === wsId) ?? null;
@@ -245,7 +256,7 @@ export function CompanyHub({
               Pick up where you left off
             </h2>
             <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
-              {(showAllResumable ? resumableThreads : resumableThreads.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason, headline, worktree }) => (
+              {(showAllResumable ? resumableThreads : resumableThreads.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason, headline, worktree, reviewCount, reviewHeadline }) => (
                 <li key={thread.id} className="flex items-center gap-1 pr-1.5 first:rounded-t-2xl last:rounded-b-2xl sm:pr-2">
                   <button
                     type="button"
@@ -259,6 +270,13 @@ export function CompanyHub({
                       </span>
                       <span className="block truncate text-[12px] text-[var(--text-muted)]">
                         {workspaces.find((ws) => ws.id === thread.workspaceId)?.name ?? thread.workspaceId}
+                        {reason === "Needs review" && worktree
+                          ? worktree.changedCount > 0
+                            ? ` · ${worktree.changedCount} changed`
+                            : ` · ${worktree.aheadCommits} to merge`
+                          : reason !== "Needs review" && worktree && (reviewCount ?? 0) > 0
+                            ? ` · ${reviewCount} to review`
+                            : ""}
                       </span>
                       {headline && (
                         <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-secondary)]" title={headline}>
@@ -267,7 +285,7 @@ export function CompanyHub({
                       )}
                     </span>
                     <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
-                      reason === "Needs reply"
+                      reason === "Needs reply" || reason === "Needs review"
                         ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
                         : reason === "Stopped"
                           ? "bg-[var(--status-err)]/12 text-[var(--status-err)]"
@@ -279,13 +297,14 @@ export function CompanyHub({
                     }`}>
                       {reason === "Running" && <Clock3 aria-hidden className="h-3 w-3" />}
                       {reason === "Stopped" && <AlertTriangle aria-hidden className="h-3 w-3" />}
+                      {reason === "Needs review" && <Sparkles aria-hidden className="h-3 w-3" />}
                       {reason === "Uncommitted" && <GitBranch aria-hidden className="h-3 w-3" />}
                       {reason === "Ready to merge" && <GitMerge aria-hidden className="h-3 w-3" />}
                       {reason}
                     </span>
                     <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
                   </button>
-                  {worktree && onReviewWorktree && (
+                  {reason !== "Needs review" && worktree && onReviewWorktree ? (
                     <button
                       type="button"
                       onClick={() => onReviewWorktree(thread)}
@@ -302,7 +321,18 @@ export function CompanyHub({
                         {worktree.changedCount > 0 ? "Review" : "Merge"}
                       </span>
                     </button>
-                  )}
+                  ) : (reviewCount ?? 0) > 0 && onReviewProposals ? (
+                    <button
+                      type="button"
+                      onClick={() => onReviewProposals({ workspaceId: thread.workspaceId, threadId: thread.id })}
+                      title={reviewHeadline || "Review pending proposals"}
+                      aria-label={`Review ${reviewCount} ${reviewCount === 1 ? "proposal" : "proposals"} for ${thread.title}`}
+                      className="btn-icon hit-44 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-[12px] sm:font-medium"
+                    >
+                      <Sparkles aria-hidden className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                      <span className="hidden sm:inline">Review</span>
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -340,6 +370,16 @@ export function CompanyHub({
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {globalReviewCount > 0 && onReviewProposals && (
+                  <button
+                    type="button"
+                    onClick={() => onReviewProposals({ workspaceId: globalWs.id })}
+                    className="btn btn-sm min-h-[44px] bg-[var(--accent-soft)] text-[var(--accent-fg)] sm:min-h-0"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                    {globalReviewCount} to review
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={brainSyncBusy}
@@ -457,6 +497,7 @@ export function CompanyHub({
               {repoWorkspaces.map((ws, idx) => {
                 const latest = latestThreadFor(ws.id);
                 const editingRoles = editingRolesId === ws.id;
+                const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
                 return (
                   <div key={ws.id} className={idx > 0 ? "border-t border-[var(--border-hairline)]" : ""}>
                     <div className="group flex items-center gap-2 pr-2 transition-colors hover:bg-[var(--bg-hover)]">
@@ -531,6 +572,21 @@ export function CompanyHub({
                         <Plus className="h-4 w-4" />
                       </button>
                     </div>
+                    {wsReviewCount > 0 && onReviewProposals && (
+                      <div className="px-4 pb-3 sm:pl-[62px]">
+                        <button
+                          type="button"
+                          onClick={() => onReviewProposals({ workspaceId: ws.id })}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 sm:min-h-[28px]"
+                        >
+                          <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {wsReviewCount} {wsReviewCount === 1 ? "proposal" : "proposals"} to review
+                          </span>
+                          <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                        </button>
+                      </div>
+                    )}
                     {editingRoles && (
                       <RoleMapForm
                         workspace={ws}
