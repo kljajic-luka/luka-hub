@@ -701,7 +701,7 @@ export function UsageHeaderPill({
           type="button"
           title={tooltip}
           aria-label={`${snap.displayName} usage${account ? ` on Google account ${account.label}` : ""}. Show all accounts`}
-          className="inline-flex h-8 shrink-0 items-center gap-2 rounded-[10px] bg-[var(--bg-card)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--bg-hover)]"
+          className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--bg-card)] px-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--bg-hover)] sm:gap-2 sm:px-2.5"
         >
           {account && <AgyAccountBadge label={account.label} active title={account.email ?? undefined} />}
           {fiveState || weekState ? (
