@@ -44,10 +44,23 @@ export interface GitStatusResult {
   worktreePath: string | null;
   worktreeBranch: string | null;
   isWorktree: boolean;
+  /** Commits on `worktreeBranch` ahead of the repository's current branch (`targetBranch`). */
+  aheadCommits?: number;
+  targetBranch?: string;
   files: FileChangeSummary[];
   changedCount: number;
   totalAdditions: number;
   totalDeletions: number;
+}
+
+export interface ThreadWorktreeSummary {
+  threadId: string;
+  branch: string;
+  targetBranch: string;
+  changedCount: number;
+  totalAdditions: number;
+  totalDeletions: number;
+  aheadCommits: number;
 }
 
 export interface BrainSyncStatus {
@@ -533,6 +546,130 @@ export async function getGitStatus(
   };
 }
 
+function truncateDiff(diffText: string): { diff: string; truncated: boolean } {
+  if (Buffer.byteLength(diffText, "utf8") <= MAX_DIFF_BYTES) {
+    return { diff: diffText, truncated: false };
+  }
+  return {
+    diff: `${diffText.slice(0, MAX_DIFF_BYTES)}\n\n[diff truncated at ${MAX_DIFF_BYTES} bytes]`,
+    truncated: true
+  };
+}
+
+export async function getHeadBranch(repoPath: string): Promise<string> {
+  const res = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], {
+    cwd: repoPath,
+    allowFailure: true
+  });
+  return res.exitCode === 0 && res.stdout.trim() ? res.stdout.trim() : "HEAD";
+}
+
+export async function countAheadCommits(
+  repoPath: string,
+  targetBranch: string,
+  sourceBranch: string
+): Promise<number> {
+  if (!sourceBranch || !targetBranch || sourceBranch === targetBranch) return 0;
+  const res = await runGit(["rev-list", "--count", `${targetBranch}..${sourceBranch}`], {
+    cwd: repoPath,
+    allowFailure: true
+  });
+  if (res.exitCode !== 0) return 0;
+  const parsed = Number.parseInt(res.stdout.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/**
+ * Inspects an isolated thread worktree for uncommitted files and unmerged commits ahead of `repoPath` HEAD.
+ * Returns `null` when the worktree folder no longer exists on disk or is not a valid git checkout.
+ */
+export async function getWorktreeActivity(opts: {
+  repoPath: string;
+  threadId: string;
+  worktreePath: string;
+  worktreeBranch: string;
+  targetBranch?: string;
+}): Promise<ThreadWorktreeSummary | null> {
+  try {
+    const stat = await fs.stat(opts.worktreePath);
+    if (!stat.isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  if (!(await isGitRepoWithHead(opts.worktreePath))) return null;
+
+  const targetBranch = opts.targetBranch ?? (await getHeadBranch(opts.repoPath));
+  const [status, aheadCommits] = await Promise.all([
+    getGitStatus(opts.worktreePath, {
+      worktreePath: opts.worktreePath,
+      worktreeBranch: opts.worktreeBranch
+    }),
+    countAheadCommits(opts.repoPath, targetBranch, opts.worktreeBranch)
+  ]);
+
+  return {
+    threadId: opts.threadId,
+    branch: status.branch && status.branch !== "HEAD" ? status.branch : opts.worktreeBranch,
+    targetBranch,
+    changedCount: status.changedCount,
+    totalAdditions: status.totalAdditions,
+    totalDeletions: status.totalDeletions,
+    aheadCommits
+  };
+}
+
+/**
+ * Computes the committed diff between `targetBranch` and `sourceBranch` (`targetBranch...sourceBranch`)
+ * so a returning user can inspect committed worktree changes before merging.
+ */
+export async function getBranchDiff(opts: {
+  repoPath: string;
+  targetBranch: string;
+  sourceBranch: string;
+  filePath?: string;
+}): Promise<{ diff: string; files: FileChangeSummary[]; truncated: boolean }> {
+  const realRepo = await fs.realpath(opts.repoPath);
+  const safePath = opts.filePath ? validateRepoRelativePath(realRepo, opts.filePath) : undefined;
+  const range = `${opts.targetBranch}...${opts.sourceBranch}`;
+
+  const [nameStatusRes, numstatRes, diffRes] = await Promise.all([
+    runGit(["diff", "--name-status", range], { cwd: realRepo, allowFailure: true }),
+    runGit(["diff", "--numstat", range], { cwd: realRepo, allowFailure: true }),
+    runGit(safePath ? ["diff", range, "--", safePath] : ["diff", range], {
+      cwd: realRepo,
+      allowFailure: true
+    })
+  ]);
+
+  const stats = parseNumstat(numstatRes.stdout);
+  const files: FileChangeSummary[] = [];
+  for (const line of nameStatusRes.stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const parts = line.split("\t");
+    if (parts.length < 2) continue;
+    const rawCode = parts[0] ?? "M";
+    const filePath = parts[parts.length - 1] ?? "";
+    if (!filePath) continue;
+    const st = stats.get(filePath);
+    files.push({
+      path: filePath,
+      status: normalizePorcelainStatus(rawCode),
+      staged: true,
+      unstaged: false,
+      untracked: false,
+      additions: st?.additions ?? 0,
+      deletions: st?.deletions ?? 0
+    });
+  }
+
+  const { diff, truncated } = truncateDiff(diffRes.stdout);
+  return {
+    diff,
+    files,
+    truncated
+  };
+}
+
 export async function getGitDiff(
   targetDir: string,
   opts: { filePath?: string; staged?: boolean } = {}
@@ -574,14 +711,10 @@ export async function getGitDiff(
     }
   }
 
-  let truncated = false;
-  if (Buffer.byteLength(diffText, "utf8") > MAX_DIFF_BYTES) {
-    diffText = `${diffText.slice(0, MAX_DIFF_BYTES)}\n\n[diff truncated at ${MAX_DIFF_BYTES} bytes]`;
-    truncated = true;
-  }
+  const { diff, truncated } = truncateDiff(diffText);
 
   return {
-    diff: diffText,
+    diff,
     files: safePath ? status.files.filter((f) => f.path === safePath) : status.files,
     truncated
   };
