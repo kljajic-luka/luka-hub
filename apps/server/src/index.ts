@@ -18,6 +18,7 @@ import { WatchService, parseBriefTime } from "./watch/service.js";
 import { WatchStore } from "./watch/store.js";
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { autoRunDigest } from "./watch/brief.js";
+import { RESTART_EXIT_CODE } from "./selfUpdate.js";
 
 async function main() {
   const config = loadConfig();
@@ -136,7 +137,9 @@ async function main() {
       })
     : undefined;
 
-  const { server, db, autoRun } = createAppServer({
+  // Late-bound: an update restarts through the same clean shutdown as SIGTERM.
+  const lifecycle: { shutdown?: (code: number) => void } = {};
+  const { server, db, autoRun, updater } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, grokBotAdapter, grokModelAdapter],
     contextStore,
     grokBotAdapter,
@@ -175,6 +178,15 @@ async function main() {
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
           }
         }
+      : {}),
+    ...(config.selfUpdate
+      ? {
+          selfUpdate: {
+            repoDir: config.hubDir,
+            restart: (code: number) => lifecycle.shutdown?.(code),
+            log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
+          }
+        }
       : {})
   });
   lateDb.pendingReviewItems = () => db.countPendingReviewItems();
@@ -191,6 +203,9 @@ async function main() {
     for (const warning of authStartupWarnings(config)) {
       console.warn(`[luka-ai-hub] WARNING: ${warning}`);
     }
+    if (updater) {
+      void updater.start().catch((err: unknown) => console.warn(`[luka-ai-hub] update check failed: ${String(err)}`));
+    }
     if (autoRun) {
       void autoRun.start().catch((err: unknown) => console.warn(`[luka-ai-hub] auto-run recovery failed: ${String(err)}`));
     }
@@ -205,20 +220,25 @@ async function main() {
   // Never leave a whisper-server child behind, however the hub exits.
   process.on("exit", () => transcriber?.close());
 
-  for (const sig of ["SIGINT", "SIGTERM"] as const) {
-    process.on(sig, () => {
-      transcriber?.close();
-      watch?.stop();
-      // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
-      void (autoRun ? autoRun.shutdown(8_000) : Promise.resolve()).finally(() => {
-        server.close(() => {
-          db.close();
-          watchStore?.close();
-          process.exit(0);
-        });
-      });
+  let stopping = false;
+  lifecycle.shutdown = (code: number) => {
+    if (stopping) return;
+    stopping = true;
+    if (code === RESTART_EXIT_CODE) console.warn("[luka-ai-hub] restarting on the updated build");
+    transcriber?.close();
+    watch?.stop();
+    updater?.stop();
+    // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
+    void (autoRun ? autoRun.shutdown(8_000) : Promise.resolve()).finally(() => {
+      // Open SSE streams would keep close() waiting; the exit can't wait for them.
+      server.close(() => undefined);
+      (server as { closeAllConnections?: () => void }).closeAllConnections?.();
+      db.close();
+      watchStore?.close();
+      process.exit(code);
     });
-  }
+  };
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => lifecycle.shutdown?.(0));
 }
 
 void main();

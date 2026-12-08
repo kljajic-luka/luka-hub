@@ -64,6 +64,8 @@ export interface ServerConfig {
   publicUrl?: string;
   /** The auto-run supervisor (ADR 0027): on unless HUB_AUTO_RUNS=off. */
   autoRuns: boolean;
+  /** One-tap update from main (ADR 0028): on unless HUB_SELF_UPDATE=off. */
+  selfUpdate: boolean;
   /** AUTO_RUN_DAILY_CAP; the cap set in the app wins. */
   autoRunDailyCap?: number;
   /** How often a run polls its PR's `verify` check (default 30 s). */
@@ -214,6 +216,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     ntfyToken: process.env.HUB_PUSH_NTFY_TOKEN || undefined,
     publicUrl: process.env.HUB_PUBLIC_URL || undefined,
     autoRuns: process.env.HUB_AUTO_RUNS !== "off",
+    selfUpdate: process.env.HUB_SELF_UPDATE !== "off",
     autoRunDailyCap: (() => {
       const v = Number(process.env.AUTO_RUN_DAILY_CAP);
       return process.env.AUTO_RUN_DAILY_CAP && Number.isInteger(v) && v >= 0 && v <= 15 ? v : undefined;

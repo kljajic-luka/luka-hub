@@ -57,6 +57,8 @@ export function renderPlist({ nodeBin, repoDir, home, port = 3001, morningBrief 
     PORT: String(port),
     // AGENTS.md rule 8: the personal Claude profile, never ~/.claude.
     CLAUDE_CONFIG_DIR: `${home}/.claude-personal`,
+    // ADR 0028: launchd restarts the hub after a one-tap update (KeepAlive).
+    LUKA_HUB_SUPERVISOR: "launchd",
     ...(morningBrief ? { HUB_MORNING_BRIEF: "true" } : {})
   };
   const envXml = Object.entries(env)
