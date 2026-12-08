@@ -364,7 +364,8 @@ export class AccountsService {
   cachedAgyQuota(): { label: string; observedAt: string; groups: AgyQuotaGroup[]; signedOut: boolean } | null {
     const key = this.activeKey();
     const cached = this.agyUsage.get(key);
-    if (!cached || cached.value.error) return null;
+    // A sign-out reading also carries an error; it is still a reading (signed out).
+    if (!cached || (cached.value.error && !cached.value.signedOut)) return null;
     return {
       label: key === "host" ? "host login" : agyAccountLabel(Number(key) as AgyAccountSlot),
       observedAt: new Date(cached.at).toISOString(),

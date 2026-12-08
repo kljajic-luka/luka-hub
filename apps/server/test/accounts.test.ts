@@ -124,6 +124,24 @@ describe("AccountsService", () => {
     expect((await reloaded.snapshot("claude")).quota.observedAt).toBe("2026-12-06T15:35:21.013Z");
   });
 
+  it("hands the watch loop a signed-out reading as signed out, and other agy errors as no reading", async () => {
+    const usageAnswer = { stdout: "", stderr: "Please sign in to view account usage.", code: 1 };
+    const run: CommandRunner = async (bin, args) => {
+      if (bin === "claude") return { stdout: CLAUDE_MODEL, stderr: "", code: 0 };
+      if (args[0] === "usage") return usageAnswer;
+      if (args[0] === "models") return { stdout: AGY_MODELS, stderr: "", code: 0 };
+      return { stdout: AGY_MODEL_DEFAULT, stderr: "", code: 0 };
+    };
+    const { service } = await makeService({ run });
+    expect(service.cachedAgyQuota()).toBeNull();
+    await service.snapshot("antigravity");
+    expect(service.cachedAgyQuota()).toMatchObject({ label: "host login", signedOut: true, groups: [] });
+
+    usageAnswer.stderr = "network unreachable";
+    await service.snapshot("antigravity", { refresh: true });
+    expect(service.cachedAgyQuota()).toBeNull();
+  });
+
   it("runs the Claude probe only on an explicit refresh, and caches agy usage", async () => {
     let probes = 0;
     const { service, calls } = await makeService({ claudeProbe: async () => void probes++ });
