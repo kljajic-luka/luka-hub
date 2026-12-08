@@ -1859,6 +1859,9 @@ export function App() {
       // Sync persisted DB messages & thread list without disturbing whichever thread is currently open.
       const syncWork: Promise<unknown>[] = [
         fetchThreads().then(setThreads).catch(() => undefined),
+        fetchWorkspaces(false)
+          .then(({ workspaces: wsList }) => setWorkspaces(wsList))
+          .catch(() => undefined),
         loadThreadMessages(opts.threadId).catch(() => undefined)
       ];
       if (opts.workspaceId === activeWorkspaceIdRef.current) {
@@ -1988,6 +1991,9 @@ export function App() {
 
       await Promise.all([
         fetchThreads().then((refreshed) => setThreads(refreshed)).catch(() => undefined),
+        fetchWorkspaces(false)
+          .then(({ workspaces: wsList }) => setWorkspaces(wsList))
+          .catch(() => undefined),
         loadThreadMessages(threadId).catch(() => undefined),
         ...(run.workspaceId === activeWorkspaceIdRef.current
           ? [
@@ -2352,13 +2358,22 @@ export function App() {
             )
           );
           clearQuestionDraft(messageId);
+          void fetchWorkspaces(false)
+            .then(({ workspaces: wsList }) => setWorkspaces(wsList))
+            .catch(() => undefined);
+          if (targetThread.workspaceId === activeWorkspaceIdRef.current) {
+            lastLoadedWsRef.current = null;
+            void loadWorkspaceDetails(targetThread.workspaceId, activeThreadIdRef.current).catch(
+              () => undefined
+            );
+          }
         }
       });
       if (!accepted) {
         throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, runStreamingTurn, selectedPersona, updateThreadMessages]
+    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, updateThreadMessages]
   );
 
   const handleHandoff = useCallback(
