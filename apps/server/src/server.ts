@@ -66,7 +66,13 @@ import {
   extractHubQuestions,
   type InteractiveQuestion
 } from "./distill.js";
-import { MAX_INTENTION_CHARS, createProjectRepo } from "./projects.js";
+import {
+  MAX_INTENTION_CHARS,
+  applyKickoffPlanToState,
+  createProjectRepo,
+  parseKickoffReply,
+  resolveQuestionsInState
+} from "./projects.js";
 import { runSessionRetro, startRetroScheduler } from "./retro.js";
 import {
   detectIosProject,
@@ -77,6 +83,7 @@ import {
 import {
   assertPersonalGitIdentity,
   commitGitChanges,
+  commitLocalFileIfClean,
   countAheadCommits,
   discardGitChanges,
   ensureThreadWorktree,
@@ -130,6 +137,7 @@ import {
 import { WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes } from "./autoRun/routes.js";
+import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
 import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
 import type { WatchService } from "./watch/service.js";
 
@@ -179,6 +187,8 @@ export interface AppServerDeps {
    * `/api/auto-runs` answers `enabled: false`.
    */
   autoRun?: Omit<AutoRunServiceOptions, "db" | "runs" | "ensureWorkspace" | "resolveGitIdentity" | "narratorAdapter" | "accounts">;
+  /** One-tap update from main (ADR 0028); the server adds what would block a restart. */
+  selfUpdate?: Omit<HubUpdaterOptions, "busy">;
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
@@ -853,10 +863,94 @@ export function createAppServer(deps: AppServerDeps) {
         prompt: opts.promptText,
         output: cleanedText
       });
+      if (!opts.pending) {
+        await syncKickoffStateFromReply({
+          workspace: opts.workspace,
+          store: opts.store,
+          thread: opts.thread,
+          cleanedText,
+          questions
+        });
+      }
     }
 
     return { messageId: savedMessageId, cleanedText, questions, outputs };
   };
+
+  async function persistWorkspaceState(opts: {
+    workspace: WorkspaceRecord;
+    nextState: string;
+    commitMessage: string;
+    worktreePath?: string | null;
+  }) {
+    const statePath = path.join(opts.workspace.path, "STATE.md");
+    const tmpPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmpPath, opts.nextState, "utf8");
+    await fs.rename(tmpPath, statePath);
+    await commitLocalFileIfClean({
+      repoPath: opts.workspace.path,
+      relPath: "STATE.md",
+      commitMessage: opts.commitMessage,
+      worktreePath: opts.worktreePath,
+      personalGitName: deps.personalGitName,
+      personalGitEmail: deps.personalGitEmail
+    });
+  }
+
+  async function syncKickoffStateFromReply(opts: {
+    workspace: WorkspaceRecord;
+    store: LayeredContextStore;
+    thread?: ThreadRecord | null;
+    cleanedText: string;
+    questions: InteractiveQuestion[];
+  }) {
+    if (opts.workspace.kind !== "repo" || !opts.thread?.title.startsWith("Kickoff:") || !opts.cleanedText.trim()) {
+      return;
+    }
+    try {
+      const currentState = await opts.store.readState();
+      const plan = parseKickoffReply(opts.cleanedText, opts.questions);
+      const nextState = applyKickoffPlanToState(currentState, plan);
+      if (!nextState) return;
+      await persistWorkspaceState({
+        workspace: opts.workspace,
+        nextState,
+        commitMessage: "chore: record kickoff plan in STATE.md",
+        worktreePath: opts.thread.worktreePath
+      });
+    } catch {
+      // Never fail a completed turn because post-turn STATE sync hit a filesystem/git snag.
+    }
+  }
+
+  async function syncResolvedQuestionsToState(opts: {
+    workspace: WorkspaceRecord;
+    store: LayeredContextStore;
+    thread?: ThreadRecord | null;
+    questions: InteractiveQuestion[];
+    answers: Record<string, string | string[]>;
+  }) {
+    if (opts.workspace.kind !== "repo" || opts.questions.length === 0) return;
+    const resolved = opts.questions.flatMap((q) => {
+      const val = opts.answers[q.id];
+      const answer = Array.isArray(val) ? val.join(", ").trim() : typeof val === "string" ? val.trim() : "";
+      return answer ? [{ question: q.question, answer }] : [];
+    });
+    if (resolved.length === 0) return;
+    try {
+      const currentState = await opts.store.readState();
+      const nextState = resolveQuestionsInState(currentState, resolved);
+      if (!nextState) return;
+      await persistWorkspaceState({
+        workspace: opts.workspace,
+        nextState,
+        commitMessage: "chore: record kickoff decisions in STATE.md",
+        worktreePath: opts.thread?.worktreePath
+      });
+    } catch {
+      // Best-effort sync; question answers are already persisted in SQLite.
+    }
+  }
 
   async function storeRecordTurnSafe(
     store: LayeredContextStore,
@@ -1010,7 +1104,8 @@ export function createAppServer(deps: AppServerDeps) {
     await next();
   });
 
-  app.get("/api/health", (c) => c.json({ ok: true }));
+  // `boot` changes on every start, so an open page can tell the hub restarted (ADR 0028).
+  app.get("/api/health", (c) => c.json({ ok: true, boot: BOOT_ID }));
 
   app.use("/api/*", async (c, next) => {
     if (c.req.path === "/api/health") {
@@ -1441,6 +1536,19 @@ export function createAppServer(deps: AppServerDeps) {
           ? saveQuestionReply(target.activeThread.id, body.questionReply, promptText)
           : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
         : null;
+      if (target.activeThread && body.questionReply?.messageId && body.questionReply.answers) {
+        const qMsg = db.getMessage(body.questionReply.messageId);
+        const msgQuestions = qMsg?.metadata?.questions as InteractiveQuestion[] | undefined;
+        if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
+          await syncResolvedQuestionsToState({
+            workspace,
+            store,
+            thread: target.activeThread,
+            questions: msgQuestions,
+            answers: body.questionReply.answers
+          });
+        }
+      }
 
       run = runs.start(
         {
@@ -2331,8 +2439,9 @@ export function createAppServer(deps: AppServerDeps) {
     const updatedReq = existingReq ? db.markGrokRequestReplied(body.id, grokCleanedReply) : null;
 
     let injectedMessage = null;
+    let targetThread: ThreadRecord | null = null;
     if (targetThreadId) {
-      const targetThread = db.getThread(targetThreadId);
+      targetThread = db.getThread(targetThreadId);
       if (targetThread) {
         injectedMessage = db.addMessage({
           threadId: targetThread.id,
@@ -2369,6 +2478,16 @@ export function createAppServer(deps: AppServerDeps) {
       output: grokCleanedReply
     });
 
+    if (targetThread && grokCleanedReply) {
+      await syncKickoffStateFromReply({
+        workspace,
+        store,
+        thread: targetThread,
+        cleanedText: grokCleanedReply,
+        questions: parsedGrok.questions
+      });
+    }
+
     return c.json({
       response,
       request: updatedReq,
@@ -2390,6 +2509,20 @@ export function createAppServer(deps: AppServerDeps) {
       questionAnswers: body.answers,
       questionAnsweredAt: new Date().toISOString()
     });
+    const msgQuestions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
+    if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
+      const thread = db.getThread(existing.threadId);
+      if (thread) {
+        const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
+        await syncResolvedQuestionsToState({
+          workspace,
+          store,
+          thread,
+          questions: msgQuestions,
+          answers: body.answers
+        });
+      }
+    }
     return c.json({ message });
   });
 
@@ -3797,6 +3930,22 @@ export function createAppServer(deps: AppServerDeps) {
   registerWatchRoutes(app, deps.watch);
   registerAutoRunRoutes(app, autoRun, { heartbeatMs });
 
+  // A restart for an update must not cut off a chat turn or an auto-run (ADR 0028).
+  const updater = deps.selfUpdate
+    ? new HubUpdater({
+        ...deps.selfUpdate,
+        busy: () => {
+          const out: string[] = [];
+          const live = autoRun ? autoRun.state().runs.filter((r) => r.live).length : 0;
+          const chats = runs.listActive().filter((r) => !(r.threadId && db.getThread(r.threadId)?.autoRunId)).length;
+          if (live) out.push(`${live} auto-run${live === 1 ? " is" : "s are"} working. Update after ${live === 1 ? "it finishes" : "they finish"}, or stop ${live === 1 ? "it" : "them"} first.`);
+          if (chats) out.push(`${chats} chat turn${chats === 1 ? " is" : "s are"} still running.`);
+          return out;
+        }
+      })
+    : undefined;
+  registerUpdateRoutes(app, updater);
+
   app.all("/api/*", (c) => {
     return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
   });
@@ -3828,5 +3977,5 @@ export function createAppServer(deps: AppServerDeps) {
 
   const server = createAdaptorServer({ fetch: app.fetch });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun };
+  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater };
 }

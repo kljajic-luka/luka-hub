@@ -1,4 +1,4 @@
-# Autonomous improvement runs (ADR 0026, ADR 0027)
+# Autonomous improvement runs (ADR 0026, ADR 0027, ADR 0028)
 
 While Luka is at work, each signed-in Google account (A1 to A3) runs Antigravity on **Gemini 4 Hydrogen (High)**. Each run picks one gap in Luka Hub, builds the fix, verifies it and commits it. The runner then pushes the branch, opens a PR labelled `auto-run`, waits for the `verify` CI check, and squash-merges.
 
@@ -8,7 +8,8 @@ Since ADR 0027, the hub server owns the runner (`AutoRunService` in `apps/server
 
 - **Header pill and sheet:** A pill in the top bar next to the usage pill shows one line across A1 to A3 ("3 building", "A2 needs you", "2 merged today"). Tapping it opens the supervisor (a bottom sheet on phones, a right-side sheet on wider screens) with one card per account (lane, topic, acceptance test, live `now` step, phase, elapsed time, files touched), Start all, Stop all, per-account Pause/Resume, today's cap and the kill switch.
 - **Go inside:** Each run creates a hidden hub thread on the Luka Hub repo workspace (`threads.auto_run_id`) whose worktree is the run's worktree. Opening a run shows the activity panel, phase track, file chips, narrator, What's happening card and `/btw`. Auto-run threads are kept out of the regular thread lists; `/api/chat/stream` and normal git edits refuse them so turns cannot bypass the guardrails.
-- **Today / Yesterday timeline and Revert:** Finished runs appear with their reasons, PR link, and **Discard** (removes a kept worktree) or **Revert** (for merged runs: opens a revert PR labelled `auto-run`, waits for `verify`, and squash-merges under the same merge gate).
+- **Diff budget, repairs and the merge queue (ADR 0028):** Each working card shows the run's diff against `main` as a thin meter ("412 of 800 lines · 3 of 40 files", amber from 80 percent), the repair turn the runner sent it on ("Repair 1 of 2: Fixing a red check: npm run lint failed"), and its place in the publish queue in the now line ("Next in line to merge"). The now line is the newest of the narrator's sentence and the agent's last step.
+- **Today / Yesterday timeline and Revert:** Finished runs appear with their reasons, PR link, a receipt (diff size, repairs, and the run's screenshots as a strip that opens a lightbox), and **Discard** (removes a kept worktree) or **Revert** (for merged runs: opens a revert PR labelled `auto-run`, waits for `verify`, and squash-merges under the same merge gate).
 - **Notifications and Morning Brief:** ntfy pushes only on a run that needs Luka (`ready` or `failed`) plus one calm batch summary when a batch finishes (linking to `/?autoRuns=1`). The 07:15 Morning Brief includes an **Auto-runs** section covering the last 24 hours and any paused accounts.
 
 ## Stop and Steer
@@ -20,6 +21,12 @@ Since ADR 0027, the hub server owns the runner (`AutoRunService` in `apps/server
 
 - **Kill switch:** Turning on the kill switch in the supervisor (or `touch .hub/auto-run/STOP`) stops every live run and blocks new ones until turned off. Turning it off only allows new runs.
 - **Daily cap:** Default 3 real runs per day (`AUTO_RUN_DAILY_CAP`, valid 0 to 15). Dry runs do not count against the cap. The cap can be changed from the supervisor; that setting is saved in `.hub/auto-run/ledger.json` and wins over `AUTO_RUN_DAILY_CAP`.
+
+## Update the hub from the app (ADR 0028)
+
+When auto-runs (or anyone) merge into `main`, Home shows **N improvements merged since this version** with the PR links and **Update now**. The hub pulls fast-forward only, runs `npm ci` only when the lockfile changed, builds, and restarts under its supervisor: the Mac app starts the new server when it exits with code 75, and launchd (KeepAlive) does the same on the Mac mini. Open pages reload on their own; the iPhone app is a web view of the same page. A failed build puts the checkout back and keeps the running version. The log is `.hub/update.log`.
+
+The button waits while auto-runs or chats are working, and refuses on a checkout that isn't a clean `main` or on a hub started by hand (nothing would start it again). When an update also changes `apps/mac` or `apps/ios`, the card says to rebuild that app (`npm run build:mac`, or reinstall from Xcode).
 
 ## Run it from the CLI
 
@@ -61,22 +68,41 @@ All routes live in `apps/server/src/autoRun/routes.ts` behind the hub's `/api/*`
 - `PUT /api/auto-runs/accounts/:slot/pause`: pause or resume an account (`{ hours? }` or `{ resume: true }`).
 - `PUT /api/auto-runs/kill-switch`: toggle the kill switch (`{ on }`).
 - `PUT /api/auto-runs/cap`: set today's daily cap (`{ cap }`, 0 to 15).
+- `GET /api/auto-runs/:id/shots/:file`: one of the run's screenshots (PNG files in `runs/<id>/shots` only).
+- `GET /api/hub/update`, `POST /api/hub/update/check`, `POST /api/hub/update`: the one-tap update (`apps/server/src/selfUpdate.ts`). `/api/health` carries a `boot` id that changes on every start.
 
 ## Environment variables
 
 - `HUB_AUTO_RUNS`: set to `off` to disable the hub supervisor (enabled by default). The CLI still works locally.
 - `AUTO_RUN_DAILY_CAP`: default daily cap (0 to 15, default `3`). Overridden by the cap set in the supervisor.
 - `AUTO_RUN_CI_POLL_SECONDS`: seconds between PR `verify` check polls (1 to 300, default `30`).
+- `HUB_SELF_UPDATE`: set to `off` to hide the update card and its routes.
+- `LUKA_HUB_SUPERVISOR`: `mac-app` or `launchd`, set by the Mac app and the hub's LaunchAgent so the hub knows something will start it again after an update.
 
 ## How a run works
 
 1. The runner refuses to start if the kill switch is on, if `gh` isn't signed in as `kljajic-luka`, if `origin` isn't `kljajic-luka/luka-hub`, or if today's cap is used up. An account paused after a quota pushback (or by Luka) is skipped. A run stops if `gemini-4-hydrogen-high` isn't in that account's `agy models`.
-2. Each account gets its own lane, so parallel runs don't pick the same gap: A1 **Day one**, A2 **Coming back**, A3 **On the phone**. Runs write their topic and acceptance test to `.hub/auto-run/claims/<day>/` and read the other runs' claims there.
-3. `agy` runs in a fresh worktree from `origin/main` (`.hub/auto-run/worktrees/<id>`), using the account's own `HOME` and streaming `--output-format stream-json`. The hub's agent guards apply, so the agent can't push or use `gh`. It commits, then writes `result.json` (type, slug, title, PR body, phone notice).
-4. The runner checks the diff (`guardrails.ts`). It holds the run if it touches `STATE.md`, `AGENTS.md`, `CLAUDE.md`, `.github/`, `docs/adr/`, `ops/prompts/`, `apps/server/src/autoRun/`, `apps/server/src/auth.ts`, `packages/core/src/adapters/agentGuards.ts`, `package.json` or lockfiles, `.env*` or `.hub/`; if it is over 800 lines or 40 files; or if it has no commits. It then runs `npm ci` (if needed), typecheck, lint, test and build in the worktree.
-5. Publishing goes one run at a time. The runner rebases on `main`, and if `main` moved, it re-checks the diff and runs the checks again. It then names the branch `<type>/auto-<slug>-a<n>-<yyyymmdd-hhmm>`, pushes, and opens the PR. It waits up to 40 minutes for `verify` and squash-merges only when the merge gate passes. Last, it posts a receipt comment with the merge commit.
-6. Each phase (`preparing`, `building`, `checking`, `publishing`, `waiting-ci`, `merging`) and final status (`merged`, `ready`, `held`, `failed`, `stopped`) is saved in `.hub/auto-run/ledger.json`. On hub startup, crash recovery kills orphaned `agy` process groups owned by the hub, reconciles any open PRs on GitHub, marks interrupted runs `stopped`, and prunes unowned worktrees. Run files stay in `.hub/auto-run/runs/<id>/`: `prompt.md`, `agy.log`, `checks.log`, `result.json`.
+2. Each account gets its own lane, so parallel runs don't pick the same gap: A1 **Day one**, A2 **Coming back**, A3 **On the phone**. Each run writes its topic and acceptance test to its own `runs/<id>/claim.txt` and reads `runs/<id>/board.md`, which the runner keeps current: its diff so far against the limits, what the other runs are building and editing, and what was built or held today and yesterday. Its run folder is its only extra directory; nothing is shared and writable between runs.
+3. `agy` runs in a fresh worktree from `origin/main` (`.hub/auto-run/worktrees/<id>`), using the account's own `HOME` and streaming `--output-format stream-json`. Dependencies are ready before it starts: `node_modules` is an APFS clone of the checkout's when the lockfile matches (about 2 s), otherwise `npm ci --prefer-offline`, and `packages/core` is built. The hub's agent guards apply, so the agent can't push or use `gh`. It can take screenshots with the QA kit (below) and keep them in `runs/<id>/shots`. It commits, then writes `result.json` (type, slug, title, PR body, phone notice).
+4. The runner rebases on `main` first when `main` moved, then checks the diff (`guardrails.ts`). The diff fails if it touches `STATE.md`, `AGENTS.md`, `CLAUDE.md`, `.github/`, `docs/adr/`, `ops/prompts/`, `apps/server/src/autoRun/`, `apps/server/src/auth.ts`, `packages/core/src/adapters/agentGuards.ts`, `package.json` or lockfiles, `.env*` or `.hub/`; if it is over 800 lines or 40 files; or if it has no commits. It then runs typecheck, lint, test and build once for that exact commit.
+5. **Repair turns (ADR 0028).** A conflict with `main`, a red check or a failed guardrail resumes the same agy conversation with the reason: the conflicting files, or the last 40 lines of the failing check. After the fix the whole gate runs again. After 2 repair turns that still fail, the run is held with its worktree.
+6. Publishing goes one run at a time (the merge train). The runner rebases on `main` again if it moved, re-checks, names the branch `<type>/auto-<slug>-a<n>-<yyyymmdd-hhmm>`, pushes, and opens the PR. It waits up to 40 minutes for `verify` on the pushed commit and squash-merges only when the merge gate passes (`--match-head-commit`). If `main` moved in the meantime, it rebases, pushes the same PR with `--force-with-lease` and waits for `verify` again (up to 3 attempts). Last, it posts a receipt comment with the merge commit.
+7. Each phase (`preparing`, `building`, `checking`, `publishing`, `waiting-ci`, `merging`) and final status (`merged`, `ready`, `held`, `failed`, `stopped`) is saved in `.hub/auto-run/ledger.json`. On hub startup, crash recovery kills orphaned `agy` process groups owned by the hub, reconciles any open PRs on GitHub, marks interrupted runs `stopped`, and prunes unowned worktrees. Run files stay in `.hub/auto-run/runs/<id>/`: `prompt.md`, `board.md`, `claim.txt`, `agy.log`, `checks.log`, `result.json`, and `shots/`.
 
-## Open
+## QA kit (ADR 0028)
 
-- Branch protection on `main`. GitHub reports `main` as unprotected, so the runner's own merge gate is the only thing that requires a green `verify`.
+Runs and Luka's own sessions use the same two tools, with no extra dependencies:
+
+```bash
+node ops/qa/shots.mjs --out /tmp/shots                     # Home at 1440, 390, 320 px, light and dark
+node ops/qa/shots.mjs --route "/?autoRuns=1" --auto-runs   # the supervisor with sample runs
+node ops/qa/shots.mjs --click-text "Rhythm" --reduced-motion --widths 390
+node ops/qa/shots.mjs --help                                # every option, incl. --script and --serve
+node ops/qa/checks.mjs                                      # typecheck, lint, test, build: one line each
+```
+
+`shots.mjs` builds the checkout if a source is newer than its build, boots a throwaway hub on a free port with its own temp state and sample data (a project repo with `STATE.md`, two threads, optionally three auto-runs), and drives headless Chrome over the DevTools protocol. It never touches the real `.hub` or port 3001. `checks.mjs` writes the full output to a log file and prints only the failing tail.
+
+## Branch protection
+
+The repository ruleset `protect-main` requires the `verify` check with strict status checks (the branch must be up to date), squash merges only and linear history. GitHub's classic branch protection API still reports `main` as unprotected because rulesets are a separate system. The runner's merge gate and the ruleset both have to pass.

@@ -250,6 +250,16 @@ export interface AutoRunView {
   canDiscard: boolean;
   canRevert: boolean;
   needsYou: boolean;
+  /** Runner repair turns (ADR 0028): conflicts, red checks or guardrails sent back. */
+  repairs?: { at: string; kind: "conflict" | "checks" | "guardrails"; summary: string; endedAt?: string }[];
+  /** The repair running now, in one line. */
+  repairing?: string;
+  /** Changed lines and files against main, for the budget meter. */
+  diff?: { lines: number; files: number };
+  /** In the merge queue: 1 is publishing now, 2 is next. */
+  queuePosition?: number;
+  /** Screenshots the run left as its visual receipt. */
+  shots?: { file: string; width?: number; theme?: "light" | "dark" }[];
 }
 
 export interface AutoRunAccountView {
@@ -270,8 +280,28 @@ export interface AutoRunState {
   cap: number;
   capSource: "app" | "env" | "default";
   usedToday: number;
+  /** The diff guardrails' size limits (ADR 0028), for the budget meter. */
+  limits?: { lines: number; files: number };
   accounts: AutoRunAccountView[];
   runs: AutoRunView[];
+}
+
+/** The one-tap hub update (ADR 0028): what merged on main since this build. */
+export interface HubUpdateState {
+  enabled: true;
+  boot: string;
+  running: string | null;
+  latest: string | null;
+  behind: number;
+  changes: { sha: string; subject: string; pr?: number }[];
+  checkedAt: string | null;
+  native: { mac: boolean; ios: boolean };
+  supervisor: "mac-app" | "launchd" | null;
+  blockers: string[];
+  canApply: boolean;
+  status: "idle" | "updating" | "restarting" | "failed";
+  step?: string;
+  error?: string;
 }
 
 export interface FileChangeSummary {

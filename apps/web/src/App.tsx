@@ -95,6 +95,7 @@ import { OutputPreviewModal } from "./components/OutputPreviewModal.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { AutoRunPill, AutoRunSheet, AutoRunThreadBar } from "./components/AutoRunSupervisor.tsx";
+import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 import type {
   ActiveChainState,
   AutoRunState,
@@ -238,6 +239,8 @@ function deriveThreadTitle(prompt: string): string {
 }
 
 export function App() {
+  // ADR 0028: a page left open on an old build reloads when it comes back into view.
+  useReloadOnNewBuild();
   const [openedBriefDate] = useState(() => briefDateFromSearch(window.location.search));
   // Auto-run supervisor (ADR 0027): live state over SSE; a push opens the sheet with ?autoRuns=1.
   const [autoRunState, setAutoRunState] = useState<AutoRunState | null>(null);
@@ -1888,9 +1891,10 @@ export function App() {
         }
       }
 
-      // Sync persisted DB messages & thread list without disturbing whichever thread is currently open.
+      // Sync persisted DB messages, threads & workspace summaries without disturbing whichever view is open.
       const syncWork: Promise<unknown>[] = [
         fetchThreads().then(setThreads).catch(() => undefined),
+        fetchWorkspaces().then(({ workspaces: wsList }) => setWorkspaces(wsList)).catch(() => undefined),
         loadThreadMessages(opts.threadId).catch(() => undefined)
       ];
       if (opts.workspaceId === activeWorkspaceIdRef.current) {
@@ -2384,13 +2388,18 @@ export function App() {
             )
           );
           clearQuestionDraft(messageId);
+          void fetchWorkspaces().then(({ workspaces: wsList }) => setWorkspaces(wsList)).catch(() => undefined);
+          if (targetThread.workspaceId === activeWorkspaceIdRef.current) {
+            lastLoadedWsRef.current = null;
+            void loadWorkspaceDetails(targetThread.workspaceId, activeThreadIdRef.current).catch(() => undefined);
+          }
         }
       });
       if (!accepted) {
         throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, runStreamingTurn, selectedPersona, updateThreadMessages]
+    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, updateThreadMessages]
   );
 
   const handleHandoff = useCallback(
@@ -3436,7 +3445,7 @@ export function App() {
                   onClick={() => openDiff(null)}
                   title={`${aheadCommits} ${aheadCommits === 1 ? "commit" : "commits"} ahead of ${gitStatus?.targetBranch ?? "main"} — review and merge`}
                   aria-label={`Review and merge ${aheadCommits} committed ${aheadCommits === 1 ? "change" : "changes"}`}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[10px] bg-[var(--diff-add-bg)] px-2.5 text-[12.5px] font-medium text-[var(--status-ok)] transition-colors hover:opacity-90"
+                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--diff-add-bg)] px-2 text-[12px] font-medium text-[var(--status-ok)] transition-colors hover:opacity-90 sm:px-2.5 sm:text-[12.5px]"
                 >
                   <GitMerge className="h-3.5 w-3.5 shrink-0" />
                   <span>{aheadCommits}</span>
@@ -4039,6 +4048,7 @@ export function App() {
         workspaceId={activeWorkspaceId}
         workspaceName={activeWorkspace.name}
         threadId={activeThreadId}
+        threadTitle={activeThread?.title}
         initialFilePath={diffInitialFile}
         onStatusChange={(next) => {
           if (

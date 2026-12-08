@@ -2,7 +2,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   ArrowUpRight,
   Bot,
+  Camera,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CirclePause,
   CirclePlay,
   LoaderCircle,
@@ -14,6 +17,7 @@ import {
   Square,
   Trash2,
   Undo2,
+  Wrench,
   X
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
@@ -32,6 +36,7 @@ import type { AutoRunAccountView, AutoRunState, AutoRunView } from "../types.ts"
 import {
   PHASES,
   actionReducer,
+  diffBudget,
   elapsed,
   pausedUntilText,
   phaseIndex,
@@ -39,7 +44,10 @@ import {
   prNumber,
   reasonLine,
   receiptLines,
+  repairLine,
   runTopic,
+  shotCaption,
+  shotUrl,
   statusWords,
   steerCopy,
   timeline,
@@ -286,6 +294,123 @@ function FilesTouched({ files }: { files: string[] }) {
   );
 }
 
+/** How much of the diff guardrails the run has used (ADR 0028): it warns before the runner holds it. */
+function DiffMeter({ run, limits }: { run: AutoRunView; limits?: { lines: number; files: number } }) {
+  const budget = diffBudget(run, limits);
+  if (!budget) return null;
+  const bar = budget.tone === "over" ? "bg-[var(--status-err)]" : budget.tone === "warn" ? "bg-[var(--status-warn)]" : "bg-[var(--accent)]";
+  return (
+    <div className="mt-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11.5px] tabular-nums text-[var(--text-muted)]">
+        <span>{budget.tone === "ok" ? "Diff budget" : budget.tone === "warn" ? "Close to the diff limit" : "Over the diff limit"}</span>
+        <span className={budget.tone === "ok" ? "" : "font-medium text-[var(--text-secondary)]"}>{budget.label}</span>
+      </div>
+      <div
+        role="meter"
+        aria-label="Diff budget"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(budget.ratio * 100)}
+        aria-valuetext={budget.label}
+        className="mt-1 h-1 overflow-hidden rounded-full bg-[var(--bg-card)]"
+      >
+        <div className={`h-full rounded-full ${bar} transition-[width] duration-500`} style={{ width: `${Math.max(2, budget.ratio * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** The run's screenshots (ADR 0028): a strip in the receipt, and a lightbox. */
+function ShotStrip({ run }: { run: AutoRunView }) {
+  const shots = run.shots ?? [];
+  const [index, setIndex] = useState<number | null>(null);
+  const thumbs = useRef<(HTMLButtonElement | null)[]>([]);
+  const lastIndex = useRef(0);
+  if (shots.length === 0) return null;
+  const current = index === null ? null : shots[index];
+  if (index !== null) lastIndex.current = index;
+  const go = (delta: number) => setIndex((i) => (i === null ? i : (i + delta + shots.length) % shots.length));
+  return (
+    <>
+      <ul className="-mx-1 mt-2.5 flex gap-2 overflow-x-auto px-1 pb-1 thin-scroll" aria-label="Screenshots of the change">
+        {shots.map((shot, i) => (
+          <li key={shot.file} className="shrink-0">
+            <button
+              ref={(el) => {
+                thumbs.current[i] = el;
+              }}
+              type="button"
+              onClick={() => setIndex(i)}
+              className="block rounded-[10px] text-left auto-tap"
+              aria-label={`Open the screenshot at ${shotCaption(shot)}`}
+            >
+              <img
+                src={shotUrl(run.id, shot.file)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className="h-[104px] w-auto max-w-[180px] rounded-[10px] bg-[var(--bg-surface)] object-cover object-top shadow-[0_0_0_1px_var(--border-hairline)]"
+              />
+              <span className="mt-1 block text-[11px] tabular-nums text-[var(--text-muted)]">{shotCaption(shot)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <Dialog.Root open={current !== null} onOpenChange={(o) => !o && setIndex(null)}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="anim-overlay fixed inset-0 z-[60] bg-black/85" />
+          <Dialog.Content
+            aria-describedby={undefined}
+            onCloseAutoFocus={(e) => {
+              // No Dialog.Trigger here: hand focus back to the thumbnail of the last shot seen.
+              e.preventDefault();
+              const thumb = thumbs.current[lastIndex.current];
+              thumb?.focus();
+              thumb?.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight") go(1);
+              if (e.key === "ArrowLeft") go(-1);
+            }}
+            className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 p-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-[max(12px,env(safe-area-inset-top))] outline-none"
+          >
+            <div className="flex w-full max-w-5xl items-center justify-between gap-2 text-white">
+              <Dialog.Title className="min-w-0 truncate text-[14px] font-medium">
+                {current ? shotCaption(current) : ""}
+                <span className="ml-2 tabular-nums text-white/60">
+                  {(index ?? 0) + 1} of {shots.length}
+                </span>
+              </Dialog.Title>
+              <Dialog.Close asChild>
+                <button type="button" className="btn-icon text-white hover:bg-white/10" aria-label="Close the screenshot">
+                  <X className="h-[18px] w-[18px]" />
+                </button>
+              </Dialog.Close>
+            </div>
+            {current && (
+              <img
+                src={shotUrl(run.id, current.file)}
+                alt={`The change at ${shotCaption(current)}`}
+                className="min-h-0 max-w-full flex-1 rounded-[10px] object-contain"
+              />
+            )}
+            {shots.length > 1 && (
+              <div className="flex items-center gap-2">
+                <button type="button" className="btn btn-sm hit-44 bg-white/10 text-white hover:bg-white/20" onClick={() => go(-1)} aria-label="Previous screenshot">
+                  <ChevronLeft className="h-4 w-4" aria-hidden />
+                </button>
+                <button type="button" className="btn btn-sm hit-44 bg-white/10 text-white hover:bg-white/20" onClick={() => go(1)} aria-label="Next screenshot">
+                  <ChevronRight className="h-4 w-4" aria-hidden />
+                </button>
+              </div>
+            )}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </>
+  );
+}
+
 function AgentCard({
   account,
   run,
@@ -330,12 +455,19 @@ function AgentCard({
             <span className="dot auto-breathe mt-[6px] bg-[var(--accent)]" aria-hidden />
             <span className="min-w-0">{run.now?.text ?? "Working."}</span>
           </p>
+          {repairLine(run) && (
+            <p className="mt-2 flex items-start gap-1.5 rounded-[10px] bg-[var(--bg-card)] px-2.5 py-1.5 text-[12.5px] font-medium leading-snug text-[var(--text-secondary)]">
+              <Wrench className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]" aria-hidden />
+              <span className="min-w-0">{repairLine(run)}</span>
+            </p>
+          )}
           <PhaseTrack run={run} />
           {run.claim?.promise && (
             <blockquote className="mt-3 border-l-2 border-[var(--accent-soft)] pl-2.5 text-[12.5px] leading-[1.5] text-[var(--text-secondary)]">
               {run.claim.promise}
             </blockquote>
           )}
+          <DiffMeter run={run} limits={state.limits} />
           <FilesTouched files={run.filesTouched ?? []} />
           {run.external && (
             <p className="mt-2 text-[12px] text-[var(--text-muted)]">Started from the terminal, so you can watch it here but not stop or steer it.</p>
@@ -454,7 +586,8 @@ function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions
                   {line}
                 </p>
               ))}
-              {run.mergeCommit && <p className="mt-1.5 font-mono text-[11.5px] text-[var(--text-muted)]">{run.mergeCommit}</p>}
+              {run.mergeCommit && <p className="mt-1.5 break-all font-mono text-[11.5px] text-[var(--text-muted)]">{run.mergeCommit}</p>}
+              <ShotStrip run={run} />
             </div>
           )}
 
@@ -463,6 +596,12 @@ function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions
           <div className="-ml-2.5 mt-1.5 flex flex-wrap items-center gap-1">
             <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="btn btn-sm btn-ghost hit-44 auto-tap">
               Receipt
+              {(run.shots?.length ?? 0) > 0 && (
+                <span className="inline-flex items-center gap-0.5 text-[var(--text-muted)]" aria-label={`with ${run.shots!.length} screenshots`}>
+                  <Camera className="h-3 w-3" aria-hidden />
+                  {run.shots!.length}
+                </span>
+              )}
               <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
             </button>
             {run.prUrl && (

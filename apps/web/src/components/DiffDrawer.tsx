@@ -8,6 +8,7 @@ import {
   Pencil,
   RefreshCw,
   Trash2,
+  WrapText,
   X
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -20,6 +21,13 @@ import {
   renameWorktreeBranch
 } from "../api.ts";
 import type { GitDiffResult, GitStatusResult } from "../types.ts";
+import {
+  getDiffFooterPlan,
+  readDiffWrapPref,
+  suggestCommitMessage,
+  writeDiffWrapPref
+} from "../utils/diffReview.ts";
+import { haptic } from "../utils/haptics.ts";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DiffDrawerProps {
@@ -28,6 +36,7 @@ interface DiffDrawerProps {
   workspaceId: string;
   workspaceName: string;
   threadId?: string | null;
+  threadTitle?: string | null;
   initialFilePath?: string | null;
   onStatusChange?: (status: GitStatusResult) => void;
   onAfterMutate: () => Promise<void>;
@@ -39,6 +48,7 @@ export function DiffDrawer({
   workspaceId,
   workspaceName,
   threadId,
+  threadTitle,
   initialFilePath,
   onStatusChange,
   onAfterMutate
@@ -53,6 +63,13 @@ export function DiffDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const [editingBranch, setEditingBranch] = useState(false);
   const [branchDraft, setBranchDraft] = useState("");
+  const [wrapLines, setWrapLines] = useState(() =>
+    readDiffWrapPref(
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(max-width: 639px)").matches
+        : false
+    )
+  );
 
   useEffect(() => {
     setSelectedFile(initialFilePath ?? null);
@@ -103,6 +120,7 @@ export function DiffDrawer({
       });
       setConfirmDiscard(false);
       setNotice(selectedFile ? `Discarded ${selectedFile}` : "Discarded working changes");
+      haptic("warning");
       await loadGit(null);
       setSelectedFile(null);
       await onAfterMutate();
@@ -127,6 +145,7 @@ export function DiffDrawer({
       });
       setCommitMsg("");
       setNotice(`Committed locally on ${res.branch} (${res.sha}) — not pushed.`);
+      haptic("success");
       await loadGit(null);
       setSelectedFile(null);
       await onAfterMutate();
@@ -173,6 +192,7 @@ export function DiffDrawer({
       setNotice(
         `Merged ${res.sourceBranch} → ${res.targetBranch} (${res.mergeSha}) locally. Push remains manual.`
       );
+      haptic("success");
       await loadGit(null);
       await onAfterMutate();
     } catch (err) {
@@ -180,6 +200,15 @@ export function DiffDrawer({
     } finally {
       setBusy(false);
     }
+  }
+
+  function toggleWrapLines() {
+    setWrapLines((prev) => {
+      const next = !prev;
+      writeDiffWrapPref(next);
+      return next;
+    });
+    haptic("selection");
   }
 
   const branchDiff = status?.clean ? diffResult?.branchDiff : undefined;
@@ -193,6 +222,15 @@ export function DiffDrawer({
   const totalDel = showingBranchDiff
     ? files.reduce((sum, f) => sum + (f.deletions ?? 0), 0)
     : (status?.totalDeletions ?? files.reduce((sum, f) => sum + (f.deletions ?? 0), 0));
+  const targetBranch = branchDiff?.baseBranch || status?.targetBranch || "main";
+  const footerPlan = getDiffFooterPlan(status, threadId, showingBranchDiff);
+  const suggestedCommit = footerPlan.showCommit
+    ? suggestCommitMessage({
+        threadTitle,
+        branch: status?.worktreeBranch || status?.branch,
+        files
+      })
+    : null;
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -205,8 +243,8 @@ export function DiffDrawer({
           <SheetGrabber className="md:hidden" />
 
           {/* Header */}
-          <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-3 md:pt-[max(1.25rem,env(safe-area-inset-top))]">
-            <div className="min-w-0">
+          <div className="flex items-start justify-between gap-2 px-3.5 pb-3 pt-3 sm:gap-3 sm:px-5 md:pt-[max(1.25rem,env(safe-area-inset-top))]">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-2.5">
                 <Dialog.Title className="truncate text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
                   Review changes
@@ -290,7 +328,17 @@ export function DiffDrawer({
               </div>
             </div>
 
-            <div className="flex items-center gap-0.5">
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={toggleWrapLines}
+                aria-pressed={wrapLines}
+                aria-label={wrapLines ? "Scroll long diff lines horizontally" : "Wrap long diff lines"}
+                title={wrapLines ? "Wrapping long lines (tap to scroll horizontally)" : "Scrolling horizontally (tap to wrap lines)"}
+                className={`btn-icon ${wrapLines ? "bg-[var(--bg-hover)] text-[var(--text-primary)]" : ""}`}
+              >
+                <WrapText className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 disabled={busy}
@@ -310,7 +358,7 @@ export function DiffDrawer({
 
           {/* Alerts */}
           {(error || notice) && (
-            <div className="mx-5 mb-2 flex items-start gap-2 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[13px] text-[var(--text-secondary)]">
+            <div className="mx-3.5 mb-2 flex items-start gap-2 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[13px] text-[var(--text-secondary)] sm:mx-5">
               {error ? (
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-err)]" />
               ) : (
@@ -321,7 +369,7 @@ export function DiffDrawer({
           )}
 
           {branchDiff && (
-            <div className="mx-5 mb-2 flex items-center gap-2 rounded-xl bg-[var(--diff-add-bg)] px-3.5 py-2 text-[12.5px] text-[var(--status-ok)]">
+            <div className="mx-3.5 mb-2 flex items-center gap-2 rounded-xl bg-[var(--diff-add-bg)] px-3.5 py-2 text-[12.5px] text-[var(--status-ok)] sm:mx-5">
               <GitMerge className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {branchDiff.aheadCommits} {branchDiff.aheadCommits === 1 ? "commit" : "commits"} ahead of{" "}
@@ -331,7 +379,7 @@ export function DiffDrawer({
           )}
 
           {/* File filter */}
-          <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-5 pb-3 no-scrollbar">
+          <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-3.5 pb-3 no-scrollbar sm:px-5">
             <button
               type="button"
               onClick={() => setSelectedFile(null)}
@@ -373,12 +421,18 @@ export function DiffDrawer({
                 <span className="font-sans text-[14px] text-[var(--text-secondary)]">Working tree is clean</span>
                 {status?.isWorktree && (
                   <span className="font-sans text-[12.5px] text-[var(--text-muted)]">
-                    Ready to merge this worktree into main.
+                    Ready to merge this worktree into {targetBranch}.
                   </span>
                 )}
               </div>
             ) : (
-              <pre className="m-0 min-w-max py-3 whitespace-pre">
+              <pre
+                className={
+                  wrapLines
+                    ? "m-0 py-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                    : "m-0 min-w-max py-3 whitespace-pre"
+                }
+              >
                 {diffLines.map((line, idx) => {
                   let cls = "text-[var(--text-muted)]";
                   if (line.startsWith("+") && !line.startsWith("+++")) {
@@ -391,7 +445,7 @@ export function DiffDrawer({
                     cls = "mt-4 pt-3 font-semibold text-[var(--text-primary)] border-t border-[var(--border-hairline)] first:mt-0 first:border-t-0 first:pt-0";
                   }
                   return (
-                    <span key={idx} className={`block px-5 ${cls}`}>
+                    <span key={idx} className={`block px-3.5 sm:px-5 ${cls}`}>
                       {line || " "}
                     </span>
                   );
@@ -401,81 +455,116 @@ export function DiffDrawer({
           </div>
 
           {/* Actions (never pushes) */}
-          <div className="safe-pb space-y-2.5 px-5 pt-3.5">
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                placeholder="Commit message"
-                value={commitMsg}
-                onChange={(e) => setCommitMsg(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && commitMsg.trim() && !busy && !status?.clean) {
-                    e.preventDefault();
-                    void handleLocalCommit();
-                  }
-                }}
-                className="field min-w-0 flex-1"
-              />
-              <button
-                type="button"
-                disabled={busy || !commitMsg.trim() || status?.clean}
-                onClick={() => void handleLocalCommit()}
-                className="btn btn-primary min-h-[44px] sm:min-h-0"
-                title="Commit locally. Nothing is pushed."
-              >
-                <GitCommit className="h-4 w-4" />
-                Commit
-              </button>
-            </div>
+          {footerPlan.showCommit || footerPlan.showDiscard || footerPlan.showMerge ? (
+            <div className="safe-pb space-y-2.5 px-3.5 pt-3 sm:px-5 sm:pt-3.5">
+              {footerPlan.showCommit && (
+                <>
+                  {!commitMsg.trim() && suggestedCommit && (
+                    <div className="flex items-center">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setCommitMsg(suggestedCommit);
+                          haptic("selection");
+                        }}
+                        className="hit-44 inline-flex max-w-full items-center gap-1.5 rounded-lg bg-[var(--bg-card)] px-2.5 py-1.5 text-left text-[12px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        <GitCommit className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" aria-hidden />
+                        <span className="truncate font-mono">Use “{suggestedCommit}”</span>
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Commit message"
+                      value={commitMsg}
+                      onChange={(e) => setCommitMsg(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && commitMsg.trim() && !busy && !status?.clean) {
+                          e.preventDefault();
+                          void handleLocalCommit();
+                        }
+                      }}
+                      className="field min-w-0 flex-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || !commitMsg.trim() || status?.clean}
+                      onClick={() => void handleLocalCommit()}
+                      className="btn btn-primary min-h-[44px] sm:min-h-0"
+                      title="Commit locally. Nothing is pushed."
+                    >
+                      <GitCommit className="h-4 w-4" />
+                      Commit
+                    </button>
+                  </div>
+                </>
+              )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {!confirmDiscard ? (
-                <button
-                  type="button"
-                  disabled={busy || status?.clean}
-                  onClick={() => setConfirmDiscard(true)}
-                  className="btn btn-danger btn-sm min-h-[44px] sm:min-h-0"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {selectedFile ? "Discard file" : "Discard all"}
-                </button>
-              ) : (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[12.5px] text-[var(--text-secondary)]">
-                    {selectedFile ? "Discard this file?" : "Discard every change?"}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleDiscardAll()}
-                    className="btn btn-danger-solid btn-sm min-h-[44px] sm:min-h-0"
-                  >
-                    Discard
-                  </button>
-                  <button type="button" onClick={() => setConfirmDiscard(false)} className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0">
-                    Cancel
-                  </button>
+              {(footerPlan.showDiscard || footerPlan.showMerge) && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {footerPlan.showDiscard &&
+                    (!confirmDiscard ? (
+                      <button
+                        type="button"
+                        disabled={busy || status?.clean}
+                        onClick={() => setConfirmDiscard(true)}
+                        className="btn btn-danger btn-sm min-h-[44px] sm:min-h-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {selectedFile ? "Discard file" : "Discard all"}
+                      </button>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[12.5px] text-[var(--text-secondary)]">
+                          {selectedFile ? "Discard this file?" : "Discard every change?"}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDiscardAll()}
+                          className="btn btn-danger-solid btn-sm min-h-[44px] sm:min-h-0"
+                        >
+                          Discard
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDiscard(false)}
+                          className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ))}
+
+                  {footerPlan.showMerge && (
+                    <button
+                      type="button"
+                      disabled={busy || !footerPlan.canMerge}
+                      onClick={() => void handleMergeToMain()}
+                      title={
+                        footerPlan.canMerge
+                          ? `Merge this worktree branch into ${targetBranch} locally. Pushing stays manual.`
+                          : "Commit or discard worktree changes first"
+                      }
+                      className={
+                        footerPlan.mergePrimary
+                          ? "btn btn-primary min-h-[44px] w-full sm:ml-auto sm:w-auto sm:min-h-0"
+                          : "btn btn-sm min-h-[44px] sm:min-h-0"
+                      }
+                    >
+                      <GitMerge className="h-3.5 w-3.5" />
+                      Merge into {targetBranch}
+                    </button>
+                  )}
                 </div>
               )}
-
-              {status?.isWorktree && threadId && (
-                <button
-                  type="button"
-                  disabled={busy || !status.clean}
-                  onClick={() => void handleMergeToMain()}
-                  title={
-                    status.clean
-                      ? "Merge this worktree branch into main locally. Pushing stays manual."
-                      : "Commit or discard worktree changes first"
-                  }
-                  className="btn btn-sm min-h-[44px] sm:min-h-0"
-                >
-                  <GitMerge className="h-3.5 w-3.5" />
-                  Merge into main
-                </button>
-              )}
             </div>
-          </div>
+          ) : (
+            <div className="safe-pb px-3.5 pt-1 sm:px-5" />
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

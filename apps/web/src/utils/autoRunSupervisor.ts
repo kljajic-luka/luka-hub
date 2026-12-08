@@ -142,6 +142,10 @@ export function receiptLines(run: AutoRunView): string[] {
   }
   if (run.status !== "merged") for (const why of run.reasons ?? []) lines.push(why);
   if (run.claim?.promise) lines.push(run.claim.promise);
+  if (run.diff && run.diff.lines > 0) lines.push(`Changed ${plural(run.diff.lines, "line", "lines")} in ${plural(run.diff.files, "file", "files")}.`);
+  if (run.repairs?.length) {
+    lines.push(`The runner sent it back ${run.repairs.length === 1 ? "once" : plural(run.repairs.length, "time", "times")}: ${run.repairs.map((r) => r.summary).join("; ")}.`);
+  }
   if (run.steers?.length) lines.push(`Steered ${plural(run.steers.length, "time", "times")}.`);
   if (run.revert?.status === "merged") lines.push(`Reverted${run.revert.mergeCommit ? ` in ${run.revert.mergeCommit.slice(0, 7)}` : ""}.`);
   if (run.revert?.status === "failed" || run.revert?.status === "ready") {
@@ -204,4 +208,44 @@ export function pausedUntilText(iso: string, now: Date = new Date()): string {
   const sameDay = d.toDateString() === now.toDateString();
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toDateString() === d.toDateString();
   return `until ${sameDay ? "" : tomorrow ? "tomorrow " : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} `}${time}`;
+}
+
+// ---- Merge train and budget (ADR 0028) ----
+
+/** The runner's diff guardrails, used when an older server doesn't send them. */
+export const DEFAULT_LIMITS = { lines: 800, files: 40 };
+/** The runner gives a run this many repair turns before it holds it. */
+export const MAX_REPAIRS = 2;
+
+export interface DiffBudget {
+  label: string;
+  /** The fuller of the two budgets, 0 to 1 (capped for the bar). */
+  ratio: number;
+  tone: "ok" | "warn" | "over";
+}
+
+/** "412 of 800 lines · 3 of 40 files", warning from 80 % of either limit. */
+export function diffBudget(run: AutoRunView, limits = DEFAULT_LIMITS): DiffBudget | null {
+  if (!run.diff || (run.diff.lines === 0 && run.diff.files === 0)) return null;
+  const used = Math.max(run.diff.lines / limits.lines, run.diff.files / limits.files);
+  return {
+    label: `${run.diff.lines} of ${limits.lines} lines · ${run.diff.files} of ${limits.files} files`,
+    ratio: Math.min(1, used),
+    tone: used > 1 ? "over" : used >= 0.8 ? "warn" : "ok"
+  };
+}
+
+/** "Repair 1 of 2: Resolving conflicts with main in App.tsx" while a repair runs. */
+export function repairLine(run: AutoRunView): string | null {
+  if (!run.repairing) return null;
+  return `Repair ${run.repairs?.length ?? 1} of ${MAX_REPAIRS}: ${run.repairing}`;
+}
+
+export function shotUrl(runId: string, file: string): string {
+  return `/api/auto-runs/${encodeURIComponent(runId)}/shots/${encodeURIComponent(file)}`;
+}
+
+/** "390 px, dark" from the QA kit's file names, else the file name. */
+export function shotCaption(shot: { file: string; width?: number; theme?: "light" | "dark" }): string {
+  return shot.width ? `${shot.width} px${shot.theme ? `, ${shot.theme}` : ""}` : shot.file.replace(/\.png$/i, "");
 }

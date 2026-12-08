@@ -100,8 +100,9 @@ describe("prompt", () => {
       account: "A2",
       lane: laneForSlot(2),
       context: formatPrContext([{ number: 34, title: "docs: lessons\nkit", headRefName: "docs/x" }], []),
-      claimsDir: "/c",
-      claimFile: "/c/a2.txt",
+      runDir: "/r",
+      claimFile: "/r/claim.txt",
+      boardFile: "/r/board.md",
       resultFile: "/r/result.json"
     });
     expect(out).not.toMatch(/\{\{[A-Z_]+\}\}/);
@@ -173,7 +174,9 @@ describe("AutoRunner", () => {
     expect(input.cwd).toBe(rec.worktree);
     expect(rec.claim).toEqual({ topic: "Resume from the brief", promise: "Today, when I open the hub, I have to scroll. After this change, I can tap once." });
     expect(rec.conversationId).toBe("conv-1");
-    expect(m.calls.filter((c) => c.cmd === "npm").map((c) => c.args[1])).toEqual(["typecheck", "lint", "test", "build"]);
+    expect(m.calls.filter((c) => c.cmd === "npm" && c.args[0] === "run" && c.args.length === 2).map((c) => c.args[1])).toEqual(["typecheck", "lint", "test", "build"]);
+    // Only the run's own folder is shared with the agent (no claims directory).
+    expect(input.addDirs).toEqual([path.join(runner.autoRunDir, "runs", rec.id)]);
     expect(m.pushed()).toBe(false);
   });
 

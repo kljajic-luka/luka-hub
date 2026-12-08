@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { AutoRunState, AutoRunView } from "../src/types.ts";
 import {
   actionReducer,
+  diffBudget,
   elapsed,
+  repairLine,
+  shotCaption,
+  shotUrl,
   phaseIndex,
   pillSummary,
   receiptLines,
@@ -165,5 +169,42 @@ describe("auto-run helpers", () => {
     s = actionReducer(s, { type: "start", key: "stop:a1" });
     s = actionReducer(s, { type: "done", key: "stop:a1" });
     expect(s).toEqual({});
+  });
+});
+
+describe("merge train and budget (ADR 0028)", () => {
+  it("measures the fuller budget and warns from 80 %", () => {
+    expect(diffBudget(run())).toBeNull();
+    expect(diffBudget(run({ diff: { lines: 412, files: 3 } }))).toEqual({ label: "412 of 800 lines · 3 of 40 files", ratio: 0.515, tone: "ok" });
+    expect(diffBudget(run({ diff: { lines: 100, files: 33 } }))?.tone).toBe("warn");
+    expect(diffBudget(run({ diff: { lines: 891, files: 4 } }))).toMatchObject({ ratio: 1, tone: "over" });
+    expect(diffBudget(run({ diff: { lines: 50, files: 2 } }), { lines: 60, files: 40 })?.tone).toBe("warn");
+  });
+
+  it("names the repair turn", () => {
+    expect(repairLine(run())).toBeNull();
+    const repairing = run({ repairing: "Fixing a red check: npm run lint failed", repairs: [{ at: "x", kind: "checks", summary: "Fixing a red check: npm run lint failed" }] });
+    expect(repairLine(repairing)).toBe("Repair 1 of 2: Fixing a red check: npm run lint failed");
+  });
+
+  it("puts the diff and the repairs in the receipt", () => {
+    const merged = run({
+      status: "merged",
+      phase: undefined,
+      prUrl: "https://github.com/o/r/pull/42",
+      diff: { lines: 547, files: 4 },
+      repairs: [{ at: "x", kind: "conflict", summary: "Resolving conflicts with main in App.tsx", endedAt: "y" }]
+    });
+    expect(receiptLines(merged)).toEqual([
+      "Merged as PR #42.",
+      "Changed 547 lines in 4 files.",
+      "The runner sent it back once: Resolving conflicts with main in App.tsx."
+    ]);
+  });
+
+  it("captions and links screenshots", () => {
+    expect(shotCaption({ file: "home-390-dark.png", width: 390, theme: "dark" })).toBe("390 px, dark");
+    expect(shotCaption({ file: "sheet open.png" })).toBe("sheet open");
+    expect(shotUrl("a1-x", "home 390.png")).toBe("/api/auto-runs/a1-x/shots/home%20390.png");
   });
 });

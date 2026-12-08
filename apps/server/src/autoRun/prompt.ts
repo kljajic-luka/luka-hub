@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { AutoRunClaim } from "./ledger.js";
+import type { AutoRunClaim, AutoRunRecord, AutoRunRepair } from "./ledger.js";
 
 /**
  * The three parallel runs each get a lane (ADR 0026), taken from the product direction,
@@ -41,8 +41,10 @@ export interface PromptVars {
   account: string;
   lane: AutoRunLane;
   context: string;
-  claimsDir: string;
+  /** The run's own folder (outside the repo): claim, board, result, scratch and screenshots. */
+  runDir: string;
   claimFile: string;
+  boardFile: string;
   resultFile: string;
 }
 
@@ -52,8 +54,9 @@ export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
     LANE_NAME: vars.lane.name,
     LANE_FOCUS: vars.lane.focus,
     CONTEXT: vars.context.trim() || "- (none)",
-    CLAIMS_DIR: vars.claimsDir,
+    RUN_DIR: vars.runDir,
     CLAIM_FILE: vars.claimFile,
+    BOARD_FILE: vars.boardFile,
     RESULT_FILE: vars.resultFile
   };
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (whole, key: string) => values[key] ?? whole);
@@ -89,10 +92,23 @@ export function parseClaim(text: string): AutoRunClaim | null {
     .map((l) => l.replace(/^[-*#>\s]+/, "").trim())
     .filter(Boolean);
   if (lines.length === 0) return null;
-  const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-  const topic = clip(lines[0], 160);
+  const topic = clipWords(lines[0], 160);
   const promise = lines.slice(1).join(" ").trim();
-  return promise ? { topic, promise: clip(promise, 400) } : { topic };
+  return promise ? { topic, promise: clipWords(promise, 400) } : { topic };
+}
+
+/**
+ * Shortens text to at most `max` characters at a word boundary, with an ellipsis, so a
+ * title never ends mid-word ("...up to 44 pt tou"). A single word longer than the limit
+ * is cut hard.
+ */
+export function clipWords(text: string, max: number): string {
+  const s = text.replace(/\s+/g, " ").trim();
+  if (s.length <= max) return s;
+  const room = s.slice(0, Math.max(1, max - 1));
+  const cut = room.lastIndexOf(" ");
+  const head = cut >= Math.floor(max * 0.5) ? room.slice(0, cut) : room;
+  return `${head.replace(/[\s,;:.(\u2013\u2014-]+$/u, "")}…`;
 }
 
 export function readClaim(file: string): AutoRunClaim | null {
@@ -134,4 +150,131 @@ export function buildSteerFallbackContext(originalPrompt: string): string {
     "",
     originalPrompt
   ].join("\n");
+}
+
+/** What a repair turn has to fix, in the runner's words (ADR 0028). */
+export interface RepairRequest {
+  kind: AutoRunRepair["kind"];
+  /** The runner's reasons, as they would appear on a held run. */
+  reasons: string[];
+  /** Conflicting files (conflict) or the failing check's output tail (checks). */
+  details?: string;
+}
+
+/** One plain line for the card while the repair runs. */
+export function repairSummary(r: RepairRequest): string {
+  if (r.kind === "conflict") {
+    const files = (r.details ?? "").split("\n").map((f) => f.trim()).filter(Boolean);
+    const names = files.slice(0, 2).map((f) => f.split("/").pop());
+    return files.length ? `Resolving conflicts with main in ${names.join(", ")}${files.length > 2 ? ` and ${files.length - 2} more` : ""}` : "Resolving conflicts with main";
+  }
+  if (r.kind === "checks") return clipWords(`Fixing a red check: ${r.reasons[0] ?? "the local checks failed"}`, 120);
+  return clipWords(`Fixing the guardrails: ${r.reasons[0] ?? "the diff is outside the limits"}`, 120);
+}
+
+/**
+ * The repair turn resumes the same conversation (ADR 0028), so it only says what went
+ * wrong and what "done" means. Outputs are short tails, never whole logs.
+ */
+export function buildRepairPrompt(r: RepairRequest, vars: { resultFile: string; boardFile: string; attempt: number; maxAttempts: number }): string {
+  const head = `The runner checked your work before publishing and needs one more pass from you (repair ${vars.attempt} of ${vars.maxAttempts}).`;
+  const why = r.reasons.map((x) => `- ${x}`).join("\n");
+  let task: string;
+  if (r.kind === "conflict") {
+    task = [
+      "Another run merged into main while you worked, and your commits no longer rebase cleanly.",
+      r.details?.trim() ? `Conflicting files:\n\n${r.details.trim().split("\n").map((f) => `- ${f}`).join("\n")}` : "",
+      "Run `git rebase origin/main` (origin/main is already fetched). Resolve every conflict so both changes keep working: keep main's behavior and re-apply yours on top. Then `git add` the files and `git rebase --continue` until the rebase is done. Never use `--skip`, never drop main's changes, never push."
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  } else if (r.kind === "checks") {
+    task = [
+      "A required check failed in your worktree.",
+      r.details?.trim() ? `The end of its output:\n\n\`\`\`\n${r.details.trim()}\n\`\`\`` : "",
+      "Fix the cause (not the test's expectation, unless the expectation is wrong), and commit the fix."
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  } else {
+    task = [
+      "Your diff is outside the limits the runner enforces.",
+      "Bring it back inside: revert any change to a protected path, and if it is too big, keep the core of the improvement and drop the least essential part. Commit the result. The board file shows the live size of your diff."
+    ].join("\n\n");
+  }
+  return [
+    head,
+    "",
+    why,
+    "",
+    task,
+    "",
+    "Then run the four checks once (`node ops/qa/checks.mjs` prints a short summary), make sure everything is committed, and rewrite the result file `" +
+      vars.resultFile +
+      "` if the change is now different (otherwise leave it). Board: `" +
+      vars.boardFile +
+      "`."
+  ].join("\n");
+}
+
+/** A run as the board shows it to the other runs. */
+export interface BoardRun {
+  id: string;
+  slot: number;
+  laneName: string;
+  status: AutoRunRecord["status"];
+  phase?: AutoRunRecord["phase"];
+  claim?: AutoRunClaim;
+  title?: string;
+  reasons?: string[];
+  filesTouched?: string[];
+  prUrl?: string;
+}
+
+/**
+ * The board (ADR 0028): one small markdown file per run, in its own run folder, that the
+ * runner rewrites while the runs work. It replaces the shared claims folder: each run
+ * sees the others' topics, promises and the files they are editing right now, today's
+ * held work it must not redo, and its own diff budget.
+ */
+export function renderBoard(o: {
+  self: BoardRun;
+  others: BoardRun[];
+  diff?: { lines: number; files: number };
+  limits: { lines: number; files: number };
+  at: Date;
+}): string {
+  const hhmm = `${String(o.at.getHours()).padStart(2, "0")}:${String(o.at.getMinutes()).padStart(2, "0")}`;
+  const lines: string[] = [`# Board for A${o.self.slot} (the runner rewrites this file; last update ${hhmm})`, ""];
+  lines.push("## Your diff so far", "");
+  lines.push(
+    o.diff
+      ? `${o.diff.lines} of ${o.limits.lines} changed lines, ${o.diff.files} of ${o.limits.files} files (against main, committed or not).`
+      : `Nothing yet. Limits: ${o.limits.lines} changed lines, ${o.limits.files} files.`
+  );
+  if (o.diff && o.diff.lines > o.limits.lines * 0.8) lines.push("", "You are close to the limit: finish the core and stop adding.");
+  const live = o.others.filter((r) => r.status === "running");
+  lines.push("", "## The other runs right now", "");
+  if (live.length === 0) lines.push("- None.");
+  for (const r of live) {
+    const files = r.filesTouched ?? [];
+    lines.push(`- A${r.slot} (${r.laneName}), ${r.phase ?? "working"}: ${r.claim?.topic ?? "no topic claimed yet"}`);
+    if (r.claim?.promise) lines.push(`  Promise: ${clipWords(r.claim.promise, 240)}`);
+    if (files.length) lines.push(`  Editing: ${files.slice(-6).join(", ")}${files.length > 6 ? ` (+${files.length - 6} more)` : ""}`);
+  }
+  const done = o.others.filter((r) => r.status !== "running" && (r.claim?.topic || r.title));
+  if (done.length) {
+    lines.push("", "## Already built today or yesterday (pick something else)", "");
+    for (const r of done.slice(0, 12)) {
+      const what = r.title ?? r.claim?.topic ?? "";
+      const state = r.status === "merged" ? "merged" : r.status === "ready" ? "PR open" : r.status;
+      const why = r.status !== "merged" && r.reasons?.[0] ? ` (${clipWords(r.reasons[0].replace(/\.$/, ""), 90)})` : "";
+      lines.push(`- A${r.slot}, ${state}: ${what}${why}`);
+    }
+  }
+  lines.push(
+    "",
+    "If another run is editing a file you need, keep your edit there small (wiring only) and put the logic in a new module, so both changes merge cleanly."
+  );
+  return `${lines.join("\n")}\n`;
 }

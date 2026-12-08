@@ -23,6 +23,7 @@ import type {
   WorkspaceWithMeta
 } from "../types.ts";
 import { formatRelativeTime } from "../utils/format.ts";
+import { HubUpdateCard } from "./HubUpdateCard.tsx";
 import { MorningBriefCard } from "./MorningBriefCard.tsx";
 import { StartProjectCard } from "./StartProjectCard.tsx";
 import type { ResumableThread, ResumeReason } from "../utils/resumableThreads.ts";
@@ -249,6 +250,9 @@ export function CompanyHub({
 
         {/* ADR 0024: the 07:15 morning brief, while it waits for a verdict. */}
         <MorningBriefCard className="" openedDate={openedBriefDate} onVerdictSaved={onBriefVerdictSaved} />
+
+        {/* ADR 0028: what auto-runs merged since this version, live in one tap. */}
+        <HubUpdateCard />
 
         {resumableThreads.length > 0 && (
           <section aria-labelledby="resume-heading">

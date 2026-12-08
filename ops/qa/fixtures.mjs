@@ -1,0 +1,192 @@
+/* global console */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+
+/**
+ * Sample data for the QA kit's throwaway hub (ADR 0028): a small project repo with a
+ * STATE.md, a workspace and two threads, so Home, the sidebar and a thread look like
+ * they do for Luka. `seedAutoRuns` adds a supervisor ledger (A1 to A3) for screenshots
+ * of the auto-run pill and sheet. Nothing here touches the real `.hub`.
+ */
+
+const QA_GIT = ["-c", "user.name=QA Kit", "-c", "user.email=qa@example.invalid", "-c", "commit.gpgsign=false"];
+
+function git(cwd, args) {
+  execFileSync("git", [...QA_GIT, ...args], { cwd, stdio: "ignore" });
+}
+
+function write(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
+
+/** A small git repo with history, a STATE.md with open questions and one uncommitted edit. */
+export function seedProjectRepo(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q", "-b", "main"]);
+  write(path.join(dir, "README.md"), "# Rhythm\n\nA practice companion for drummers: streaks, a metronome and lesson notes.\n");
+  write(path.join(dir, "src", "streaks.ts"), "export function streak(days: boolean[]): number {\n  let n = 0;\n  for (const d of days) n = d ? n + 1 : 0;\n  return n;\n}\n");
+  write(
+    path.join(dir, "STATE.md"),
+    [
+      "# State",
+      "",
+      "## Done",
+      "- Metronome with tap tempo",
+      "",
+      "## In flight",
+      "- Practice streaks on the home screen",
+      "",
+      "## Next",
+      "- Weekly summary card",
+      "- Lesson notes synced to the phone",
+      "",
+      "## Open questions",
+      "- Should a missed day reset the streak, or allow one free day a week?",
+      "- Light or dark default for the practice timer?",
+      ""
+    ].join("\n")
+  );
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "-m", "feat: metronome with tap tempo"]);
+  write(path.join(dir, "src", "summary.ts"), "export const weekly = (minutes: number[]) => minutes.reduce((a, b) => a + b, 0);\n");
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "-m", "feat: weekly practice minutes"]);
+  // One uncommitted edit, so the diff pill and "changes" surfaces have something to show.
+  fs.appendFileSync(path.join(dir, "src", "streaks.ts"), "\nexport const best = (runs: number[]) => Math.max(0, ...runs);\n");
+  return dir;
+}
+
+/** Workspace and threads, written straight into the throwaway hub's database. */
+export async function seedDatabase(root, dbPath, repoDir) {
+  const { HubDatabase } = await import(pathToFileURL(path.join(root, "apps", "server", "dist", "db.js")).href);
+  const db = new HubDatabase(dbPath);
+  try {
+    const ws = db.upsertWorkspace({ id: "qa-rhythm", name: "Rhythm", path: repoDir, kind: "repo" });
+    const t1 = db.createThread({ workspaceId: ws.id, title: "Practice streaks on the home screen", activeAgent: "antigravity", mode: "edit" });
+    db.addMessage({ threadId: t1.id, role: "user", content: "Show my practice streak on the home screen, and keep it honest when I skip a day." });
+    db.addMessage({
+      threadId: t1.id,
+      role: "assistant",
+      agent: "antigravity",
+      content:
+        "Added a **streak** helper and a home card.\n\n- `src/streaks.ts` counts consecutive practice days\n- A missed day resets the count (see the open question in `STATE.md`)\n\nNext: the weekly summary card.",
+      metadata: {
+        model: "gemini-4-hydrogen",
+        durationMs: 184_000,
+        changedFiles: [{ path: "src/streaks.ts", status: "M", staged: false, unstaged: true, untracked: false, additions: 2, deletions: 0 }]
+      }
+    });
+    const t2 = db.createThread({ workspaceId: ws.id, title: "Onboarding copy for the first lesson", activeAgent: "claude", mode: "ask" });
+    db.addMessage({ threadId: t2.id, role: "user", content: "Draft three onboarding lines for someone who has never held sticks." });
+    db.addMessage({
+      threadId: t2.id,
+      role: "assistant",
+      agent: "claude",
+      content: "1. Hold the sticks like you would hold a bird: firm enough that it can't fly away, loose enough not to hurt it.\n2. Start slower than feels useful.\n3. Five minutes today beats an hour on Sunday."
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** Signed-in account folders for A1 to A3, before the hub starts (ADR 0013 layout). */
+export function seedAccounts(stateDir) {
+  for (const n of [1, 2, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+  write(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { 1: "luka.a1@example.com", 2: "luka.a2@example.com", 3: "luka.a3@example.com" } }, null, 2));
+}
+
+/**
+ * A supervisor ledger with two working runs, one merged with screenshots and one held
+ * from yesterday. Written after the hub started, so its crash recovery leaves it alone.
+ */
+export function seedAutoRunLedger(stateDir, { receiptShotsDir } = {}) {
+  const now = Date.now();
+  const iso = (minutesAgo) => new Date(now - minutesAgo * 60_000).toISOString();
+  const day = (d) => {
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
+  };
+  const today = day(new Date(now));
+  const yesterday = day(new Date(now - 24 * 3_600_000));
+  const dir = path.join(stateDir, "auto-run");
+  const merged = `a3-${today}-qa0003`;
+  if (receiptShotsDir && fs.existsSync(receiptShotsDir)) {
+    const shots = path.join(dir, "runs", merged, "shots");
+    fs.mkdirSync(shots, { recursive: true });
+    for (const f of fs.readdirSync(receiptShotsDir).filter((n) => n.endsWith(".png")).slice(0, 6)) {
+      fs.copyFileSync(path.join(receiptShotsDir, f), path.join(shots, f));
+    }
+  }
+  const owner = { pid: process.pid, kind: "cli" };
+  const runs = [
+    {
+      id: `a1-${yesterday}-qa0000`,
+      slot: 1,
+      lane: "day-one",
+      startedAt: iso(26 * 60),
+      finishedAt: iso(25 * 60),
+      status: "held",
+      title: "Sync the kickoff plan into STATE.md",
+      claim: { topic: "Sync the kickoff plan and open questions into STATE.md" },
+      reasons: ["Changes 891 lines (limit 800).", "(Still failing after 2 repair turns.)"],
+      repairs: [{ at: iso(25 * 60 + 10), kind: "guardrails", summary: "Fixing the guardrails: Changes 891 lines (limit 800).", endedAt: iso(25 * 60 + 2) }]
+    },
+    {
+      id: merged,
+      slot: 3,
+      lane: "on-the-phone",
+      startedAt: iso(95),
+      finishedAt: iso(71),
+      status: "merged",
+      title: "One-handed phone diff wrapping and clean merge verdicts",
+      notice: "Reviewing changes on your phone now wraps long diff lines and suggests a commit message you can tap in once.",
+      claim: {
+        topic: "On the phone: one-handed diff reading and clean merge verdicts",
+        promise: "Today, when I review a branch on my 390 px phone, long diff lines force horizontal panning. After this change, diffs wrap cleanly and Merge stays in reach."
+      },
+      prUrl: "https://github.com/kljajic-luka/luka-hub/pull/42",
+      mergeCommit: "7494ccb54fc3a5b18b93a437c809f785faf95d9a",
+      repairs: [{ at: iso(80), kind: "conflict", summary: "Resolving conflicts with main in App.tsx", endedAt: iso(77) }],
+      diff: { lines: 547, files: 4 }
+    },
+    {
+      id: `a1-${today}-qa0001`,
+      slot: 1,
+      lane: "day-one",
+      startedAt: iso(14),
+      status: "running",
+      phase: "building",
+      owner,
+      claim: {
+        topic: "Day one: turn the kickoff reply into a first plan in STATE.md",
+        promise: "Today, when I start a project from one sentence, I have to copy the plan into STATE.md myself. After this change, the kickoff fills it in and Home shows what to decide."
+      },
+      filesTouched: ["apps/server/src/projects.ts", "apps/web/src/components/StartProjectCard.tsx", "apps/server/test/projects.test.ts"],
+      diff: { lines: 668, files: 3 },
+      repairs: [{ at: iso(2), kind: "checks", summary: "Fixing a red check: npm run lint failed" }]
+    },
+    {
+      id: `a2-${today}-qa0002`,
+      slot: 2,
+      lane: "coming-back",
+      startedAt: iso(22),
+      status: "running",
+      phase: "waiting-ci",
+      owner,
+      prUrl: "https://github.com/kljajic-luka/luka-hub/pull/43",
+      claim: {
+        topic: "Coming back: pending retro and distill proposals on Home",
+        promise: "Today, when I come back after an idle retro, its lessons wait unseen. After this change, Home shows them with one Review button."
+      },
+      filesTouched: ["apps/web/src/utils/resumableThreads.ts", "apps/web/src/components/CompanyHub.tsx"],
+      diff: { lines: 238, files: 6 },
+      repairs: [{ at: iso(9), kind: "checks", summary: "Fixing a red check: npm run lint failed (see checks.log).", endedAt: iso(7) }]
+    }
+  ];
+  write(path.join(dir, "ledger.json"), `${JSON.stringify({ runs, pausedUntil: {}, pauseReasons: {}, settings: { cap: 6 } }, null, 2)}\n`);
+  console.log(`QA kit: seeded ${runs.length} auto-runs`);
+}
