@@ -115,6 +115,7 @@ function printSetupSteps() {
     ["Hub under launchd (127.0.0.1, KeepAlive)", "npm run build && npm run setup:launchd -- --install"],
     ["", `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/${LABEL}.plist`],
     ["Claude quota for the brief: add the statusLine to ~/.claude-personal/settings.json", `"statusLine": { "type": "command", "command": "node ${path.join(repoRoot, "ops", "claude-statusline.mjs")}" }`],
+    ["Phone push: build ntfy from source (no supported macOS server build), then run it under launchd", "npm run setup:launchd -- --ntfy --ntfy-bin <path to ntfy> --install    # docs/mac-mini.md, Phone push"],
     ["Read-only GitHub token + push, in the repo's .env (see .env.example)", "HUB_GITHUB_READ_TOKEN=…  HUB_PUSH_NTFY_URL=…  HUB_PUSH_NTFY_TOPIC=…  HUB_MORNING_BRIEF=true"],
     ["Unattended reboot test: pull the power (or restart), wait 3 minutes, then from the MacBook", "ssh <mac-mini> 'cd <repo> && npm run setup:mac-mini -- --check'"]
   ];
@@ -212,7 +213,7 @@ async function checkAll() {
   if (env.HUB_PUSH_NTFY_URL && env.HUB_PUSH_NTFY_TOPIC) {
     const ntfy = await getJson(`${env.HUB_PUSH_NTFY_URL.replace(/\/+$/, "")}/v1/health`);
     if (ntfy.body?.healthy === true) ok(`ntfy answers at ${env.HUB_PUSH_NTFY_URL}.`);
-    else fail(`ntfy does not answer at ${env.HUB_PUSH_NTFY_URL} (${ntfy.error ?? ntfy.status}).`, "brew services start ntfy (see docs/mac-mini.md).");
+    else fail(`ntfy does not answer at ${env.HUB_PUSH_NTFY_URL} (${ntfy.error ?? ntfy.status}).`, "launchctl kickstart -k gui/$(id -u)/com.luka.ntfy (setup: docs/mac-mini.md, Phone push).");
   } else {
     warn("No phone push configured (HUB_PUSH_NTFY_URL / HUB_PUSH_NTFY_TOPIC).", "See docs/mac-mini.md, section Phone push.");
   }
