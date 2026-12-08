@@ -15,14 +15,14 @@ Luka Hub should make starting a personal project feel like a small AI-native com
 
 {{CONTEXT}}
 
-- Topics the other runs claimed today are in `{{CLAIMS_DIR}}`. Read them. Then, before you edit anything, write one line naming your topic to `{{CLAIM_FILE}}`. If your idea overlaps a claim, choose another.
+- Topics the other runs claimed today are in `{{CLAIMS_DIR}}`. Read them. If your idea overlaps a claim, choose another. Then, before you edit anything, write your topic to `{{CLAIM_FILE}}`: the topic on the first line, and your acceptance test on the second ("Today, when I ___, I have to ___. After this change, I can ___."). Luka watches both lines live in the hub, so write them for him.
 - Run the app and follow a real project workflow from the action that starts it to the outcome the user came for. Check both a desktop width and a phone-sized screen (390 px). Look for missing features, broken behavior, repeated work, lost context, unexplained waits, awkward interactions, and places where the app already knows enough to do something useful for the user.
 
 ## 2. Decide and solve
 
 - Weigh impact, frequency, how sure you are of the diagnosis, and effort. Consider at least one inventive option: a step that could disappear, something that could be ready before the user arrives, interrupted work that could resume in one action.
 - A precise two-line fix can earn the whole run. So can a small new capability. Keep it focused: one improvement, well under 800 changed lines and 40 files.
-- Before editing, write the acceptance test down for yourself: "Today, when I ___, I have to ___. After this change, I can ___."
+- Keep the acceptance test from your claim in view, and sharpen the claim file's second line if the diagnosis changes.
 
 ## 3. Build and verify
 

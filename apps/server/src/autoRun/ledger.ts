@@ -3,20 +3,44 @@ import path from "node:path";
 
 /**
  * `.hub/auto-run/ledger.json`: every autonomous run, the daily cap and per-account pauses
- * (ADR 0026). A plain JSON file so the Morning Brief, the CLI and Luka can all read it.
+ * (ADR 0026). A plain JSON file so the hub, the CLI fallback, the Morning Brief and Luka
+ * can all read it. Since ADR 0027 it also records each run's live phase, its hub thread
+ * and who owns the process, so a restarted hub can tell an orphan from a live CLI run.
  */
 
 export type AutoRunStatus =
-  /** The agent is working. */
+  /** The agent is working, or the runner is checking or publishing its work. */
   | "running"
   /** Squash-merged into main. */
   | "merged"
-  /** A PR is open but a guardrail or CI stopped the merge; Luka decides. */
+  /** A PR is open but a guardrail, CI or Luka's Stop kept it from merging; Luka decides. */
   | "ready"
   /** Stopped before anything was pushed (guardrail, local checks, no result). */
   | "held"
   /** The run itself broke (agy error, timeout, git failure). */
-  | "failed";
+  | "failed"
+  /** Luka stopped it (or the hub restarted under it) before anything was pushed. */
+  | "stopped";
+
+/** Where a `running` run is (ADR 0027). Final statuses clear it. */
+export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "merging";
+
+export const FINAL_STATUSES: readonly AutoRunStatus[] = ["merged", "ready", "held", "failed", "stopped"];
+
+export interface AutoRunClaim {
+  /** First line of the claim file: the topic. */
+  topic: string;
+  /** The acceptance test: "Today, when I ___, I have to ___. After this change, I can ___." */
+  promise?: string;
+}
+
+export interface AutoRunRevert {
+  status: "running" | "merged" | "ready" | "failed";
+  at: string;
+  prUrl?: string;
+  mergeCommit?: string;
+  reasons?: string[];
+}
 
 export interface AutoRunRecord {
   id: string;
@@ -25,6 +49,7 @@ export interface AutoRunRecord {
   startedAt: string;
   finishedAt?: string;
   status: AutoRunStatus;
+  phase?: AutoRunPhase;
   branch?: string;
   worktree?: string;
   title?: string;
@@ -35,19 +60,47 @@ export interface AutoRunRecord {
   log?: string;
   /** Dry runs never push and don't count against the daily cap. */
   dryRun?: boolean;
+  /** Open the PR but never merge it. */
+  noMerge?: boolean;
+  /** The hub thread that shows this run (ADR 0027). */
+  threadId?: string;
+  /** agy's conversation id, for steering with `--conversation`. */
+  conversationId?: string;
+  claim?: AutoRunClaim;
+  /** Paths the agent changed, newest last (capped). */
+  filesTouched?: string[];
+  /** The process that drives this run: the hub, or the CLI fallback. */
+  owner?: { pid: number; kind: "hub" | "cli" };
+  /** agy's process group while the agent works; cleared when it exits. */
+  agentPid?: number;
+  /** Runs started together (one Start or one launchd tick). */
+  batchId?: string;
+  steers?: { at: string; message: string }[];
+  revert?: AutoRunRevert;
+  /** When Luka last looked at this finished run (clears "needs you"). */
+  seenAt?: string;
 }
 
 interface LedgerFile {
   runs: AutoRunRecord[];
   pausedUntil: Record<string, string>;
+  /** Why each account is paused: Google pushed back, or Luka paused it. */
+  pauseReasons?: Record<string, "quota" | "luka">;
+  settings?: { cap?: number };
 }
 
 export const DEFAULT_DAILY_CAP = 3;
+export const MAX_DAILY_CAP = 15;
 const MAX_KEPT_RUNS = 500;
+const MAX_FILES_TOUCHED = 60;
 
 export function localDay(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function isValidCap(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_DAILY_CAP;
 }
 
 export class AutoRunLedger {
@@ -59,9 +112,14 @@ export class AutoRunLedger {
   private read(): LedgerFile {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.file, "utf8")) as Partial<LedgerFile>;
-      return { runs: Array.isArray(parsed.runs) ? parsed.runs : [], pausedUntil: parsed.pausedUntil ?? {} };
+      return {
+        runs: Array.isArray(parsed.runs) ? parsed.runs : [],
+        pausedUntil: parsed.pausedUntil ?? {},
+        pauseReasons: parsed.pauseReasons ?? {},
+        settings: parsed.settings ?? {}
+      };
     } catch {
-      return { runs: [], pausedUntil: {} };
+      return { runs: [], pausedUntil: {}, pauseReasons: {}, settings: {} };
     }
   }
 
@@ -76,15 +134,40 @@ export class AutoRunLedger {
     return this.read().runs;
   }
 
+  get(id: string): AutoRunRecord | undefined {
+    return this.read().runs.find((r) => r.id === id);
+  }
+
   /** Runs started on the local day of `now`, dry runs included. */
   startedToday(): AutoRunRecord[] {
     const today = localDay(this.now());
     return this.read().runs.filter((r) => localDay(new Date(r.startedAt)) === today);
   }
 
+  /** Runs started on the given local days (newest first). */
+  startedOn(days: string[]): AutoRunRecord[] {
+    const set = new Set(days);
+    return this.read()
+      .runs.filter((r) => set.has(localDay(new Date(r.startedAt))))
+      .reverse();
+  }
+
   /** Every real run counts against the cap, whatever its status; dry runs don't. */
   remainingToday(cap: number): number {
     return Math.max(0, cap - this.startedToday().filter((r) => !r.dryRun).length);
+  }
+
+  /** Luka's cap from the app, when he set one. */
+  capSetting(): number | undefined {
+    const cap = this.read().settings?.cap;
+    return isValidCap(cap) ? cap : undefined;
+  }
+
+  setCap(cap: number): void {
+    if (!isValidCap(cap)) throw new Error(`The cap must be a whole number from 0 to ${MAX_DAILY_CAP}.`);
+    const data = this.read();
+    data.settings = { ...data.settings, cap };
+    this.write(data);
   }
 
   start(record: Omit<AutoRunRecord, "startedAt" | "status">): AutoRunRecord {
@@ -100,9 +183,40 @@ export class AutoRunLedger {
     const run = data.runs.find((r) => r.id === id);
     if (!run) return undefined;
     Object.assign(run, patch);
-    if (patch.status && patch.status !== "running" && !run.finishedAt) run.finishedAt = this.now().toISOString();
+    for (const key of Object.keys(patch) as (keyof AutoRunRecord)[]) {
+      if (patch[key] === undefined) delete run[key];
+    }
+    if (patch.status && patch.status !== "running") {
+      if (!run.finishedAt) run.finishedAt = this.now().toISOString();
+      delete run.phase;
+      delete run.agentPid;
+    }
+    if (patch.status === "running") delete run.finishedAt;
     this.write(data);
     return run;
+  }
+
+  /** Adds paths the agent touched, keeping order and the newest ones. */
+  addFilesTouched(id: string, files: string[]): AutoRunRecord | undefined {
+    const run = this.get(id);
+    if (!run) return undefined;
+    const list = (run.filesTouched ?? []).filter((f) => !files.includes(f));
+    list.push(...files);
+    return this.update(id, { filesTouched: list.slice(-MAX_FILES_TOUCHED) });
+  }
+
+  markSeen(ids: string[]): void {
+    if (ids.length === 0) return;
+    const data = this.read();
+    const at = this.now().toISOString();
+    let changed = false;
+    for (const run of data.runs) {
+      if (ids.includes(run.id) && !run.seenAt && run.status !== "running") {
+        run.seenAt = at;
+        changed = true;
+      }
+    }
+    if (changed) this.write(data);
   }
 
   pausedUntil(slot: number): Date | null {
@@ -112,11 +226,24 @@ export class AutoRunLedger {
     return until.getTime() > this.now().getTime() ? until : null;
   }
 
-  pause(slot: number, hours = 24): Date {
+  pauseReason(slot: number): "quota" | "luka" | null {
+    if (!this.pausedUntil(slot)) return null;
+    return this.read().pauseReasons?.[String(slot)] ?? "quota";
+  }
+
+  pause(slot: number, hours = 24, reason: "quota" | "luka" = "quota"): Date {
     const data = this.read();
     const until = new Date(this.now().getTime() + hours * 3_600_000);
     data.pausedUntil[String(slot)] = until.toISOString();
+    data.pauseReasons = { ...data.pauseReasons, [String(slot)]: reason };
     this.write(data);
     return until;
+  }
+
+  resume(slot: number): void {
+    const data = this.read();
+    delete data.pausedUntil[String(slot)];
+    if (data.pauseReasons) delete data.pauseReasons[String(slot)];
+    this.write(data);
   }
 }
