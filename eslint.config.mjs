@@ -23,5 +23,37 @@ export default tseslint.config(
         }
       ]
     }
+  },
+  {
+    files: ["packages/core/src/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/apps/server/**", "**/apps/web/**", "../../apps/**", "@luka/server", "@luka/web"],
+              message: "packages/core must remain independent of apps/server and apps/web."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    files: ["apps/web/src/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/apps/server/**", "**/packages/core/**", "../../server/**", "../../../packages/core/**", "@luka/server", "@luka/core", "node:*"],
+              message: "apps/web must communicate over HTTP/SSE APIs and never import server, core, or node:* internals."
+            }
+          ]
+        }
+      ]
+    }
   }
 );

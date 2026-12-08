@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global console, fetch, setTimeout */
+/* global console, fetch, setTimeout, document, window, getComputedStyle, NodeFilter */
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -39,6 +39,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --receipt-shots DIR  use these PNGs as a merged run's visual receipt (with --auto-runs)
   --serve              keep the throwaway hub running and print its URL (Ctrl-C ends it)
   --no-build           don't rebuild, even when sources are newer than the build
+  --no-fail            still write PNGs/shots.json, exit 0 despite console/HTTP/a11y/overflow errors
   --help               this text
 
 Examples:
@@ -48,7 +49,7 @@ Examples:
 `;
 
 function parseArgs(argv) {
-  const o = { out: path.resolve("qa-shots"), routes: [], widths: [1440, 390, 320], themes: ["light", "dark"], clicks: [], reducedMotion: false, build: true };
+  const o = { out: path.resolve("qa-shots"), routes: [], widths: [1440, 390, 320], themes: ["light", "dark"], clicks: [], reducedMotion: false, build: true, failOnIssues: true };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const next = () => {
@@ -71,6 +72,7 @@ function parseArgs(argv) {
     else if (a === "--receipt-shots") o.receiptShots = path.resolve(next());
     else if (a === "--serve") o.serve = true;
     else if (a === "--no-build") o.build = false;
+    else if (a === "--no-fail") o.failOnIssues = false;
     else throw new Error(`Unknown option ${a} (see --help)`);
   }
   if (o.routes.length === 0) o.routes = ["/"];
@@ -161,7 +163,10 @@ async function bootHub(scratch, o) {
   const repo = seedProjectRepo(path.join(scratch, "projects", "rhythm"));
   const dbPath = path.join(stateDir, "hub.sqlite");
   await seedDatabase(ROOT, dbPath, repo);
-  if (o.autoRuns) seedAccounts(stateDir);
+  if (o.autoRuns) {
+    seedAccounts(stateDir);
+    seedAutoRunLedger(stateDir, { receiptShotsDir: o.receiptShots });
+  }
   fs.mkdirSync(path.join(scratch, "brain"), { recursive: true });
   const port = await freePort();
   const inert = "/usr/bin/false";
@@ -196,13 +201,141 @@ async function bootHub(scratch, o) {
     const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").slice(-1200) : "";
     throw new Error(`${err.message}\n${tail}`);
   }
-  if (o.autoRuns) seedAutoRunLedger(stateDir, { receiptShotsDir: o.receiptShots });
   return { child, base, logFile };
 }
 
 function slug(route) {
   const s = route.replace(/^\/+/, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "").toLowerCase();
   return s ? s.slice(0, 40) : "home";
+}
+
+function auditPageDOM() {
+  const scrollWidth = document.documentElement.scrollWidth;
+  const innerWidth = window.innerWidth;
+  const overflow = scrollWidth > innerWidth + 1 ? { scrollWidth, innerWidth, delta: scrollWidth - innerWidth } : null;
+
+  const parseColor = (str) => {
+    if (!str || str === "transparent") return { r: 0, g: 0, b: 0, a: 0 };
+    const srgb = str.match(/^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\)$/i);
+    if (srgb) {
+      const aRaw = srgb[4];
+      const a = aRaw ? (aRaw.endsWith("%") ? parseFloat(aRaw) / 100 : parseFloat(aRaw)) : 1;
+      return { r: parseFloat(srgb[1]) * 255, g: parseFloat(srgb[2]) * 255, b: parseFloat(srgb[3]) * 255, a };
+    }
+    const rgb = str.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i);
+    if (rgb) {
+      const aRaw = rgb[4];
+      const a = aRaw ? (aRaw.endsWith("%") ? parseFloat(aRaw) / 100 : parseFloat(aRaw)) : 1;
+      return { r: parseFloat(rgb[1]), g: parseFloat(rgb[2]), b: parseFloat(rgb[3]), a };
+    }
+    return null;
+  };
+
+  const blendOver = (fg, bg) => {
+    const a = Math.max(0, Math.min(1, fg.a));
+    return {
+      r: fg.r * a + bg.r * (1 - a),
+      g: fg.g * a + bg.g * (1 - a),
+      b: fg.b * a + bg.b * (1 - a),
+      a: 1
+    };
+  };
+
+  const luminance = ({ r, g, b }) => {
+    const ch = [r, g, b].map((v) => {
+      const c = Math.max(0, Math.min(255, v)) / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  };
+
+  const contrastRatio = (c1, c2) => {
+    const l1 = luminance(c1);
+    const l2 = luminance(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  const baseFallback =
+    document.documentElement.getAttribute("data-theme") === "light"
+      ? { r: 247, g: 247, b: 250, a: 1 }
+      : { r: 11, g: 11, b: 13, a: 1 };
+
+  const contrastIssues = [];
+  const seen = new Set();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const text = (node.nodeValue ?? "").trim();
+    if (!text || !/[A-Za-z0-9]/.test(text)) continue;
+    const el = node.parentElement;
+    if (!el) continue;
+    if (el.closest('[aria-hidden="true"], [hidden], [disabled], [aria-disabled="true"], .sr-only')) continue;
+
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rect = range.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+
+    let hidden = false;
+    let opacityProduct = 1;
+    const chain = [];
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const st = getComputedStyle(cur);
+      if (st.display === "none" || st.visibility === "hidden") {
+        hidden = true;
+        break;
+      }
+      const op = parseFloat(st.opacity);
+      if (!Number.isNaN(op)) {
+        if (op < 0.05) {
+          hidden = true;
+          break;
+        }
+        opacityProduct *= op;
+      }
+      const cr = cur.getBoundingClientRect();
+      if (st.overflow === "hidden" && (cr.width <= 2 || cr.height <= 2)) {
+        hidden = true;
+        break;
+      }
+      chain.push({ st });
+    }
+    if (hidden) continue;
+
+    const elStyle = chain[0].st;
+    const fgRaw = parseColor(elStyle.color);
+    if (!fgRaw) continue;
+
+    let bg = baseFallback;
+    for (let i = chain.length - 1; i >= 0; i -= 1) {
+      const layer = parseColor(chain[i].st.backgroundColor);
+      if (layer && layer.a > 0) bg = blendOver(layer, bg);
+    }
+
+    const fg = blendOver({ ...fgRaw, a: fgRaw.a * opacityProduct }, bg);
+    const ratio = contrastRatio(fg, bg);
+    const fontSize = parseFloat(elStyle.fontSize) || 14;
+    const fontWeight = parseInt(elStyle.fontWeight, 10) || 400;
+    const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+    const required = isLarge ? 3.0 : 4.5;
+
+    if (ratio < required - 0.05) {
+      const key = `${text.slice(0, 32)}|${el.tagName}|${Math.round(ratio * 10)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      contrastIssues.push({
+        text: text.slice(0, 50),
+        ratio: Number(ratio.toFixed(2)),
+        required,
+        tag: el.tagName.toLowerCase(),
+        fg: `rgb(${Math.round(fg.r)},${Math.round(fg.g)},${Math.round(fg.b)})`,
+        bg: `rgb(${Math.round(bg.r)},${Math.round(bg.g)},${Math.round(bg.b)})`
+      });
+      if (contrastIssues.length >= 12) break;
+    }
+  }
+
+  return { overflow, contrastIssues };
 }
 
 async function main() {
@@ -259,12 +392,15 @@ async function main() {
     const page = await browser.page();
     const script = o.script ? (await import(pathToFileURL(o.script).href)).default : null;
     const shots = [];
+    const overflowIssues = [];
+    const contrastIssues = [];
     for (const route of o.routes) {
       for (const width of o.widths) {
         for (const theme of o.themes) {
           const mobile = width < 700;
           await page.setViewport({ width, height: width >= 1024 ? 900 : width <= 340 ? 640 : 844, mobile, scale: mobile ? 2 : 1 });
           await page.setMedia({ theme, reducedMotion: o.reducedMotion });
+          await page.evaluate(`(() => { try { sessionStorage.clear(); for (const k of Object.keys(localStorage)) if (k !== "luka_hub_theme") localStorage.removeItem(k); } catch {} })()`);
           await page.goto(`${hub.base}${route}`);
           await page.waitFor("#root > *", 15_000);
           await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
@@ -277,15 +413,47 @@ async function main() {
           await page.sleep(o.reducedMotion ? 150 : 450);
           const file = `${slug(route)}-${width}-${theme}${o.reducedMotion ? "-reduced" : ""}.png`;
           await page.screenshot(path.join(o.out, file));
+          const audit = await page.evaluate(`(${auditPageDOM.toString()})()`);
+          if (audit?.overflow) {
+            overflowIssues.push({ file, route, width, theme, ...audit.overflow });
+          }
+          if (Array.isArray(audit?.contrastIssues) && audit.contrastIssues.length > 0) {
+            for (const issue of audit.contrastIssues) {
+              contrastIssues.push({ file, route, width, theme, ...issue });
+            }
+          }
           shots.push({ file, route, width, theme, reducedMotion: o.reducedMotion });
           console.log(`  ${String(width).padStart(4)} ${theme.padEnd(5)} ${file}`);
         }
       }
     }
-    const manifest = { at: new Date().toISOString(), shots, consoleErrors: page.errors.slice(0, 20) };
+    const manifest = {
+      at: new Date().toISOString(),
+      shots,
+      consoleErrors: page.errors.slice(0, 20),
+      httpErrors: page.httpErrors.slice(0, 20),
+      overflowIssues: overflowIssues.slice(0, 20),
+      contrastIssues: contrastIssues.slice(0, 30)
+    };
     fs.writeFileSync(path.join(o.out, "shots.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     const errs = page.errors.length;
-    console.log(`QA kit: ${shots.length} screenshot${shots.length === 1 ? "" : "s"} in ${o.out}; ${errs ? `${errs} console error${errs === 1 ? "" : "s"}, first: ${page.errors[0].slice(0, 200)}` : "no console errors"}`);
+    const httpErrs = page.httpErrors.length;
+    const ovErrs = overflowIssues.length;
+    const conErrs = contrastIssues.length;
+    console.log(
+      `QA kit: ${shots.length} screenshot${shots.length === 1 ? "" : "s"} in ${o.out}; ` +
+        `${errs ? `${errs} console error(s)` : "no console errors"}, ` +
+        `${httpErrs ? `${httpErrs} HTTP error(s)` : "no HTTP errors"}, ` +
+        `${ovErrs ? `${ovErrs} overflow issue(s)` : "no overflow"}, ` +
+        `${conErrs ? `${conErrs} contrast issue(s)` : "no contrast issues"}`
+    );
+    if (o.failOnIssues && (errs > 0 || httpErrs > 0 || ovErrs > 0 || conErrs > 0)) {
+      if (errs > 0) console.error(`  first console error: ${page.errors[0].slice(0, 200)}`);
+      if (httpErrs > 0) console.error(`  first HTTP error: ${JSON.stringify(page.httpErrors[0])}`);
+      if (ovErrs > 0) console.error(`  first overflow: ${JSON.stringify(overflowIssues[0])}`);
+      if (conErrs > 0) console.error(`  first contrast: ${JSON.stringify(contrastIssues[0])}`);
+      process.exitCode = 1;
+    }
   } catch (err) {
     console.error(`QA kit failed: ${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 1;

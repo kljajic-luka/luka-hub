@@ -74,25 +74,35 @@ async function verifyEphemeralServer() {
   });
 
   try {
-    const unauth = await app.request("/api/me");
+    const unauth = await app.request("/api/me", {
+      headers: {
+        Host: "mac.tailnet.ts.net",
+        "X-Forwarded-For": "100.64.0.1"
+      }
+    });
     if (unauth.status !== 401) {
       logRow("FAIL", "tailscale-auth-deny", `Expected 401 without header, got ${unauth.status}`);
       return false;
     }
 
     const authed = await app.request("/api/me", {
-      headers: { "Tailscale-User-Login": "luka@github" }
+      headers: {
+        Host: "mac.tailnet.ts.net",
+        "X-Forwarded-For": "100.64.0.1",
+        "Tailscale-User-Login": "luka@github"
+      }
     });
     const authedJson = await authed.json();
     if (authed.status !== 200 || authedJson?.identity?.authMethod !== "tailscale") {
-      logRow("FAIL", "tailscale-auth-allow", "Tailscale-User-Login loopback auth check failed");
+      logRow("FAIL", "tailscale-auth-allow", "Tailscale-User-Login auth check failed");
       return false;
     }
 
+    const localHeaders = { Host: "127.0.0.1" };
     const [htmlRes, manifestRes, swRes] = await Promise.all([
-      app.request("/"),
-      app.request("/manifest.webmanifest"),
-      app.request("/sw.js")
+      app.request("/", { headers: localHeaders }),
+      app.request("/manifest.webmanifest", { headers: localHeaders }),
+      app.request("/sw.js", { headers: localHeaders })
     ]);
     if (htmlRes.status !== 200 || manifestRes.status !== 200 || swRes.status !== 200) {
       logRow(

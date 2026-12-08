@@ -97,6 +97,12 @@ export async function connect(wsUrl) {
   let seq = 0;
   const pending = new Map();
   const listeners = new Set();
+  const failPending = (reason) => {
+    for (const { reject } of pending.values()) reject(new Error(reason));
+    pending.clear();
+  };
+  ws.addEventListener("close", () => failPending("Chrome DevTools WebSocket closed"));
+  ws.addEventListener("error", () => failPending("Chrome DevTools WebSocket error"));
   ws.addEventListener("message", (event) => {
     const msg = JSON.parse(String(event.data));
     if (msg.id && pending.has(msg.id)) {
@@ -110,6 +116,10 @@ export async function connect(wsUrl) {
   });
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        reject(new Error("Chrome DevTools WebSocket is not open"));
+        return;
+      }
       const id = ++seq;
       pending.set(id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
@@ -120,6 +130,7 @@ export async function connect(wsUrl) {
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
     const errors = [];
+    const httpErrors = [];
     let themeScript = null;
     const waiters = new Set();
     listeners.add((msg) => {
@@ -128,10 +139,18 @@ export async function connect(wsUrl) {
       if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") {
         errors.push(msg.params.args.map((a) => a.value ?? a.description ?? "").join(" "));
       }
+      if (msg.method === "Network.responseReceived" && msg.params.response?.status >= 400) {
+        const { url, status } = msg.params.response;
+        const type = msg.params.type ?? "Other";
+        if (!url.endsWith("/favicon.ico")) {
+          httpErrors.push({ url, status, type });
+        }
+      }
       for (const w of waiters) w(msg);
     });
     await call("Page.enable");
     await call("Runtime.enable");
+    await call("Network.enable");
 
     const once = (method, ms) =>
       new Promise((resolve) => {
@@ -167,13 +186,20 @@ export async function connect(wsUrl) {
       await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: "center" }); el.click(); return true; })()`);
       await sleep(350);
     };
-    /** Clicks the first button or link whose visible text contains `text`. */
-    const clickText = async (text) => {
-      const ok = await evaluate(
-        `(() => { const t = ${JSON.stringify(text)}.toLowerCase(); const el = [...document.querySelectorAll("button, a, [role=button]")].find((e) => (e.innerText || e.getAttribute("aria-label") || "").toLowerCase().includes(t)); if (!el) return false; el.scrollIntoView({ block: "center" }); el.click(); return true; })()`
-      );
-      if (!ok) throw new Error(`No button or link with the text "${text}"`);
-      await sleep(350);
+    /** Clicks the first visible button or link whose visible text contains `text` (waits up to 10s). */
+    const clickText = async (text, ms = 10_000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) {
+        const ok = await evaluate(
+          `(() => { const t = ${JSON.stringify(text)}.toLowerCase(); const isVisible = (e) => { const r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false; const s = getComputedStyle(e); return s.visibility !== "hidden" && s.display !== "none" && !e.disabled; }; const el = [...document.querySelectorAll("button, a, [role=button]")].find((e) => isVisible(e) && (e.innerText || e.getAttribute("aria-label") || "").toLowerCase().includes(t)); if (!el) return false; el.scrollIntoView({ block: "center" }); el.click(); return true; })()`
+        );
+        if (ok) {
+          await sleep(350);
+          return;
+        }
+        await sleep(100);
+      }
+      throw new Error(`No visible button or link with the text "${text}"`);
     };
     const type = async (selector, text) => {
       await click(selector);
@@ -193,6 +219,7 @@ export async function connect(wsUrl) {
 
     return {
       errors,
+      httpErrors,
       evaluate,
       waitFor,
       click,
