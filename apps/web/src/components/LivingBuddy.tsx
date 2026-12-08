@@ -529,7 +529,7 @@ export function LivingBuddy({
       onPointerLeave={clearPress}
       onPointerCancel={clearPress}
       onContextMenu={(e) => e.preventDefault()}
-      className="buddy-button pointer-events-auto"
+      className="buddy-button hit-44 pointer-events-auto"
       style={{ width: BUDDY_BOX_W }}
     >
       <span
@@ -598,7 +598,7 @@ export function LivingBuddy({
                   pillAction?.();
                   setPill(null);
                 }}
-                className={`buddy-pill is-action pointer-events-auto ${pill.leaving ? "is-leaving" : ""}`}
+                className={`buddy-pill is-action hit-44 pointer-events-auto ${pill.leaving ? "is-leaving" : ""}`}
                 data-tone={tone}
               >
                 <span className="truncate">{pillText}</span>

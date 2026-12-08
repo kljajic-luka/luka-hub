@@ -212,43 +212,41 @@ export function DistillReviewSheet({
           className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-20rem)] sm:top-[8vh] sm:w-[40rem] sm:rounded-2xl sm:pt-5"
         >
           <SheetGrabber className="sm:hidden" />
-          <div className="flex items-center justify-between gap-2 pb-2 pt-2 sm:pt-0">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-              <Dialog.Title className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-2 pb-2 pt-2 sm:flex-nowrap sm:pt-0">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+              <Dialog.Title className="truncate text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
                 Distill & Review
               </Dialog.Title>
             </div>
-            <div className="flex items-center gap-1.5">
-              {threadId && (
+            <Dialog.Close asChild>
+              <button type="button" aria-label="Close dialog" className="btn-icon btn-icon-sm shrink-0 sm:order-3">
+                <X className="h-4 w-4" />
+              </button>
+            </Dialog.Close>
+            {threadId && (
+              <div className="flex w-full flex-wrap items-center gap-1.5 sm:order-2 sm:w-auto sm:flex-nowrap">
                 <button
                   type="button"
                   disabled={retroRunning}
                   onClick={() => void handleEndSession()}
                   title="Run the session retro now: a cheap model looks for practices worth keeping"
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-primary btn-sm min-h-[44px] flex-1 sm:min-h-0 sm:flex-initial"
                 >
                   <Flag className={`h-3.5 w-3.5 ${retroRunning ? "animate-pulse" : ""}`} />
                   {retroRunning ? "Looking back…" : "End session"}
                 </button>
-              )}
-              {threadId && (
                 <button
                   type="button"
                   disabled={distilling}
                   onClick={() => void handleDistill()}
-                  className="btn btn-ghost btn-sm"
+                  className="btn btn-ghost btn-sm min-h-[44px] flex-1 sm:min-h-0 sm:flex-initial"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${distilling ? "animate-spin" : ""}`} />
                   {distilling ? "Distilling…" : "Distill thread"}
                 </button>
-              )}
-              <Dialog.Close asChild>
-                <button type="button" aria-label="Close dialog" className="btn-icon btn-icon-sm">
-                  <X className="h-4 w-4" />
-                </button>
-              </Dialog.Close>
-            </div>
+              </div>
+            )}
           </div>
 
           <p className="text-[12.5px] text-[var(--text-muted)]">
@@ -306,12 +304,12 @@ export function DistillReviewSheet({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleDrop(item)}
-                          className="btn btn-ghost btn-sm text-[var(--text-muted)]"
+                          className="btn btn-ghost btn-sm min-h-[44px] text-[var(--text-muted)] sm:min-h-0"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           Drop
@@ -320,7 +318,7 @@ export function DistillReviewSheet({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleApprove(item)}
-                          className="btn btn-primary btn-sm"
+                          className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
                         >
                           <Check className="h-3.5 w-3.5" />
                           {isBusy ? "Saving…" : "Approve"}

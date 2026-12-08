@@ -117,7 +117,7 @@ export function ContextRing({
           type="button"
           title={`${headline} · ${detail}`}
           aria-label={`Session context: ${headline}`}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] px-1.5 text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--bg-hover)]"
+          className="hit-44 inline-flex h-8 min-w-[32px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] px-1.5 text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--bg-hover)]"
         >
           <svg
             width="18"
@@ -220,7 +220,7 @@ export function ContextRing({
                       ? "Wait for the current turn to finish before compacting"
                       : "Summarize progress into a clean handoff brief and start a fresh CLI context"
                   }
-                  className="btn btn-sm flex-1 justify-center"
+                  className="btn btn-sm min-h-[44px] flex-1 justify-center sm:min-h-0"
                 >
                   <Minimize2 className={`h-3.5 w-3.5 ${compacting ? "animate-pulse" : ""}`} />
                   {compacting ? "Compacting…" : "Compact session"}
@@ -236,7 +236,7 @@ export function ContextRing({
                       ? "Wait for the current turn to finish before resetting"
                       : "Drop CLI conversation ID and start blank on next turn"
                   }
-                  className="btn btn-ghost btn-sm justify-center text-[var(--text-secondary)]"
+                  className="btn btn-ghost btn-sm min-h-[44px] justify-center text-[var(--text-secondary)] sm:min-h-0"
                 >
                   <RotateCcw className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
                   {resetting ? "Resetting…" : "Start fresh"}

@@ -3227,7 +3227,7 @@ export function App() {
       {/* Center canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header className="safe-pt shrink-0">
-          <div className="flex h-[52px] items-center gap-1 px-2 sm:px-3">
+          <div className="flex h-[52px] items-center gap-1 px-1.5 sm:px-3">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
@@ -3241,7 +3241,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="group flex min-w-0 items-center gap-1.5 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+              className="hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-[10px] px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:flex-initial sm:px-2"
             >
               {booting ? (
                 <span className="truncate text-[14px] font-semibold text-[var(--text-muted)]">
@@ -3261,7 +3261,7 @@ export function App() {
                   {activeThread && (
                     <>
                       <span className="hidden text-[var(--text-subtle)] sm:inline">/</span>
-                      <span className="max-w-[52vw] truncate text-[14px] font-semibold text-[var(--text-primary)] sm:max-w-[420px]">
+                      <span className="min-w-0 truncate text-[14px] font-semibold text-[var(--text-primary)] sm:max-w-[420px]">
                         {activeThread.title}
                       </span>
                     </>
@@ -3271,7 +3271,7 @@ export function App() {
               <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-subtle)] transition-colors group-hover:text-[var(--text-muted)]" />
             </button>
 
-            <div className="ml-auto flex items-center gap-0.5">
+            <div className="ml-auto flex shrink-0 items-center gap-0.5">
               {!booting && <AutoRunPill state={autoRunState} onOpen={() => setAutoRunSheetOpen(true)} />}
               {!booting && showAccountControls && (
                 <UsageHeaderPill
@@ -3288,7 +3288,7 @@ export function App() {
                 onClick={toggleSound}
                 aria-label={soundEnabled ? "Mute companion sounds" : "Enable companion sounds"}
                 title={soundEnabled ? "Companion sounds: On" : "Companion sounds: Muted"}
-                className="btn-icon"
+                className="btn-icon hidden sm:inline-flex"
               >
                 {soundEnabled ? (
                   <Volume2 className="h-[17px] w-[17px]" />
@@ -3302,7 +3302,7 @@ export function App() {
                   type="button"
                   onClick={() => openDiff(null)}
                   title={`Review ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${totalAdditions} −${totalDeletions})`}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[10px] bg-[var(--bg-card)] px-2.5 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-[10px] bg-[var(--bg-card)] px-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:gap-1.5 sm:px-2.5 sm:text-[12.5px]"
                 >
                   <GitBranch className="h-3.5 w-3.5 shrink-0" />
                   <span>{changedCount}</span>
@@ -3618,13 +3618,13 @@ export function App() {
                           : `Voice note · ${voiceNote.raw.split(/\s+/).length} words`}
                     </span>
                     {voiceNote.showing === "tidy" ? (
-                      <button type="button" className="btn btn-sm !h-7 !px-2.5 !text-[12px]" onClick={handleUseOriginalVoice}>
+                      <button type="button" className="btn btn-sm hit-44 !h-7 !px-2.5 !text-[12px]" onClick={handleUseOriginalVoice}>
                         Use original
                       </button>
                     ) : (
                       <button
                         type="button"
-                        className="btn btn-sm !h-7 !px-2.5 !text-[12px]"
+                        className="btn btn-sm hit-44 !h-7 !px-2.5 !text-[12px]"
                         disabled={voiceNote.busy}
                         onClick={() => void handleTidyVoice()}
                       >
@@ -3663,7 +3663,7 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => void handleCompactSession()}
-                        className="btn btn-sm !h-6 !px-2.5 !text-[11.5px]"
+                        className="btn btn-sm hit-44 !h-6 !px-2.5 !text-[11.5px]"
                       >
                         <Minimize2 className="h-3 w-3" />
                         Compact session

@@ -130,7 +130,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onJumpToMes
               className="field resize-none"
             />
             {isRepo && (
-              <div role="radiogroup" aria-label="Where it goes" className="flex gap-1.5">
+              <div role="radiogroup" aria-label="Where it goes" className="flex flex-wrap gap-1.5">
                 {(Object.keys(FORM_LABEL) as LessonForm[]).map((f) => (
                   <button
                     key={f}
@@ -138,7 +138,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onJumpToMes
                     role="radio"
                     aria-checked={form === f}
                     onClick={() => setForm(f)}
-                    className={`btn btn-sm ${form === f ? "btn-primary" : "btn-ghost"}`}
+                    className={`btn btn-sm min-h-[44px] sm:min-h-0 ${form === f ? "btn-primary" : "btn-ghost"}`}
                   >
                     {FORM_LABEL[f]}
                   </button>
@@ -163,7 +163,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onJumpToMes
                 title={r.summary}
                 disabled={!onJumpToMessage}
                 onClick={() => onJumpToMessage?.(r.messageId)}
-                className="max-w-full truncate rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-left text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                className="hit-44 max-w-full truncate rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-left text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               >
                 <span className="font-medium">{RECEIPT_LABEL[r.kind] ?? r.kind}</span>
                 <span className="text-[var(--text-muted)]"> · {r.summary}</span>
@@ -172,12 +172,12 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onJumpToMes
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-1.5 pt-1">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
           <button
             type="button"
             disabled={busy}
             onClick={() => onDrop(item)}
-            className="btn btn-ghost btn-sm text-[var(--text-muted)]"
+            className="btn btn-ghost btn-sm min-h-[44px] text-[var(--text-muted)] sm:min-h-0"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Drop
@@ -186,7 +186,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onJumpToMes
             type="button"
             disabled={busy}
             onClick={() => setEditing((v) => !v)}
-            className="btn btn-ghost btn-sm"
+            className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0"
           >
             <Pencil className="h-3.5 w-3.5" />
             {editing ? "Done editing" : "Edit"}
@@ -195,7 +195,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onJumpToMes
             type="button"
             disabled={busy || !trigger.trim() || !rule.trim()}
             onClick={() => onAccept(item, { trigger: trigger.trim(), rule: rule.trim(), form })}
-            className="btn btn-primary btn-sm"
+            className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
           >
             <Check className="h-3.5 w-3.5" />
             {busy ? "Saving…" : "Accept"}

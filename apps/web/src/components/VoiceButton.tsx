@@ -522,7 +522,7 @@ export function VoiceButton({
             onClick={() => setPocket(true)}
             aria-label="Pocket mode"
             title="Pocket mode: black screen, ignores touches, keeps recording"
-            className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--bg-active)] px-2.5 text-[12.5px] text-[var(--text-primary)]"
+            className="hit-44 inline-flex h-8 items-center gap-1 rounded-full bg-[var(--bg-active)] px-2.5 text-[12.5px] text-[var(--text-primary)]"
           >
             <Moon className="h-3.5 w-3.5" />
             Pocket
@@ -533,7 +533,7 @@ export function VoiceButton({
           onClick={stop}
           aria-label="Stop dictation"
           title="Stop and transcribe (⌘⇧Space)"
-          className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--bg-active)] pl-2.5 pr-3 text-[13px] tabular-nums text-[var(--text-primary)] transition-opacity hover:opacity-85"
+          className="hit-44 inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--bg-active)] pl-2.5 pr-3 text-[13px] tabular-nums text-[var(--text-primary)] transition-opacity hover:opacity-85"
         >
           <span className="voice-dot h-2 w-2 rounded-full bg-[var(--status-err)]" aria-hidden />
           {formatElapsed(elapsed)}
@@ -609,7 +609,7 @@ export function VoiceButton({
                   <span className="block truncate text-[11.5px] text-[var(--status-warn)]">{rec.lastError}</span>
                 )}
               </span>
-              <button type="button" className="btn btn-sm !h-7 !px-2 !text-[12px]" onClick={() => void retryPending(rec)}>
+              <button type="button" className="btn btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7" onClick={() => void retryPending(rec)}>
                 <RotateCcw className="h-3 w-3" />
                 Transcribe
               </button>
