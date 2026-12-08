@@ -876,22 +876,18 @@ export function App() {
             return;
           }
 
-          const fallbackThread =
-            (savedId ? threadList.find((t) => t.id === savedId) : null) ??
-            threadList[0] ??
-            null;
-          if (fallbackThread) {
-            activeWorkspaceIdRef.current = fallbackThread.workspaceId;
-            activeThreadIdRef.current = fallbackThread.id;
+          const savedThread = threadList.find((t) => t.id === savedId);
+          if (savedThread) {
+            activeWorkspaceIdRef.current = savedThread.workspaceId;
+            activeThreadIdRef.current = savedThread.id;
             viewModeRef.current = "thread";
-            setActiveWorkspaceId(fallbackThread.workspaceId);
-            setActiveThreadId(fallbackThread.id);
-            setSelectedAgentForThread(fallbackThread.id, fallbackThread.activeAgent || "claude");
+            setActiveWorkspaceId(savedThread.workspaceId);
+            setActiveThreadId(savedThread.id);
+            setSelectedAgentForThread(savedThread.id, savedThread.activeAgent || "claude");
             setViewMode("thread");
-            saveLastThreadId(fallbackThread.id);
             await Promise.all([
-              loadThreadMessages(fallbackThread.id, { syncSelectedAgent: true }).catch(() => undefined),
-              loadWorkspaceDetails(fallbackThread.workspaceId, fallbackThread.id)
+              loadThreadMessages(savedThread.id, { syncSelectedAgent: true }).catch(() => undefined),
+              loadWorkspaceDetails(savedThread.workspaceId, savedThread.id)
             ]);
           } else {
             activeWorkspaceIdRef.current = "global";
@@ -900,7 +896,8 @@ export function App() {
             setActiveWorkspaceId("global");
             setActiveThreadId(null);
             setViewMode("hub");
-            await loadWorkspaceDetails("global", null, "brain");
+            saveLastThreadId(null);
+            void loadWorkspaceDetails("global", null, "brain").catch(() => undefined);
           }
           setError(null);
           return;
@@ -2839,6 +2836,7 @@ export function App() {
 
   const goHome = useCallback(() => {
     saveCurrentScrollState();
+    saveLastThreadId(null);
     viewModeRef.current = "hub";
     setViewMode("hub");
     setMobileNavOpen(false);
