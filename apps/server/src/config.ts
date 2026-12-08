@@ -45,6 +45,23 @@ export interface ServerConfig {
   whisperPrompt: string;
   whisperIdleMs: number;
   voiceEnabled: boolean;
+  /** ADR 0024: collectors + 07:15 morning brief run only where this is true (the Mac mini). */
+  morningBrief: boolean;
+  morningBriefTime: string;
+  /** `owner/repo` list the collectors watch (HUB_WATCH_REPOS). */
+  watchRepos: string[];
+  watchIntervalMinutes: number;
+  watchDbPath: string;
+  /** Repo whose STATE.md (on GitHub, default branch) the drift check reads (HUB_WATCH_STATE_REPO). */
+  watchStateRepo: string;
+  statusLineFile: string;
+  /** Read-only GitHub token for the collectors; never passed to agents. */
+  githubReadToken?: string;
+  ntfyUrl?: string;
+  ntfyTopic?: string;
+  ntfyToken?: string;
+  /** The hub's Tailscale URL (https://<mac-mini>.<tailnet>.ts.net), for push links. */
+  publicUrl?: string;
 }
 
 /**
@@ -168,6 +185,27 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
       const v = Number.parseInt(process.env.WHISPER_IDLE_MINUTES || "15", 10);
       return Number.isFinite(v) && v >= 0 ? v * 60_000 : 15 * 60_000;
     })(),
-    voiceEnabled: process.env.HUB_VOICE !== "false"
+    voiceEnabled: process.env.HUB_VOICE !== "false",
+    morningBrief: process.env.HUB_MORNING_BRIEF === "true",
+    morningBriefTime: process.env.HUB_MORNING_BRIEF_TIME || "07:15",
+    watchRepos: (process.env.HUB_WATCH_REPOS || "kljajic-luka/luka-hub")
+      .split(",")
+      .map((r) => r.trim())
+      .filter((r) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r)),
+    watchIntervalMinutes: (() => {
+      const v = Number.parseInt(process.env.HUB_WATCH_INTERVAL_MINUTES || "5", 10);
+      return Number.isFinite(v) && v >= 1 ? v : 5;
+    })(),
+    watchDbPath: path.resolve(hubDir, expandHome(process.env.HUB_WATCH_DB_PATH || path.join(".hub", "watch.sqlite"))),
+    watchStateRepo: (process.env.HUB_WATCH_STATE_REPO || "").trim(),
+    statusLineFile: path.resolve(
+      hubDir,
+      expandHome(process.env.HUB_STATUSLINE_FILE || path.join(".hub", "claude-statusline.json"))
+    ),
+    githubReadToken: process.env.HUB_GITHUB_READ_TOKEN || undefined,
+    ntfyUrl: process.env.HUB_PUSH_NTFY_URL || undefined,
+    ntfyTopic: process.env.HUB_PUSH_NTFY_TOPIC || undefined,
+    ntfyToken: process.env.HUB_PUSH_NTFY_TOKEN || undefined,
+    publicUrl: process.env.HUB_PUBLIC_URL || undefined
   };
 }

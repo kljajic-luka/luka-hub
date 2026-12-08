@@ -111,7 +111,7 @@ When migrating from the Windows/WSL2 PC to the personal Mac Mini:
 2. Install Homebrew, Node 22 LTS, `git`, `gh` (`kljajic-luka`), `claude`, `agy`, and Tailscale (`brew install --cask tailscale` or App Store).
 3. Copy `~/luka-brain` (or clone `kljajic-luka/luka-brain`), `~/projects/`, and your `.env` + `.hub/hub.sqlite` if preserving local thread history.
 4. Run `npm ci && npm run build && npm run verify:host`.
-5. Install [`ops/macos/com.luka.ai-hub.plist`](../ops/macos/com.luka.ai-hub.plist) to `~/Library/LaunchAgents/com.luka.ai-hub.plist` (replacing `__HOME__` with `/Users/<you>`), then start with:
+5. Generate and install the LaunchAgent with `npm run setup:launchd -- --install` (ADR 0024: real paths, `HOST=127.0.0.1`, `KeepAlive`; see [`docs/mac-mini.md`](mac-mini.md)), then start with:
    ```bash
    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.luka.ai-hub.plist
    tailscale serve --bg http://127.0.0.1:3001

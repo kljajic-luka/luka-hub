@@ -1,8 +1,10 @@
 # State
 
-Updated: 2026-12-08T07:15:20.703Z
+Updated: 2026-12-08T11:25:00.000Z
 
 ## Done
+- **ADR 0024 Phase 1 built (2026-12-08, Claude Code), branch `feat/mac-mini-phase-1`, pushed as one PR (squash-merge):** `npm run setup:mac-mini` (prints the 24/7 steps, `--check` reads pmset/SSH/Tailscale/FileVault/auto-login/UPS/launchd/hub, never sudo); `npm run setup:launchd` (hub LaunchAgent on 127.0.0.1 with KeepAlive, `--ntfy` for the ntfy agent; replaces the `__HOME__` template); `ops/claude-statusline.mjs` (writes `rate_limits` to `.hub/claude-statusline.json`); server watch loop in `apps/server/src/watch/` (CI + PRs via GitHub REST with ETags and a read-only env token, STATE drift, quota + 60% gate, disk/memory, `.hub/watch.sqlite` with idempotency keys); 07:15 morning brief (hub card on Home + thread view with Approve/Edit/Reject, `.hub/outbox/morning-brief-YYYY-MM-DD.md`, one ntfy push with Open/Approve). Runs only where `HUB_MORNING_BRIEF=true`. Luka's answers are in ADR 0024 (P1-P4); setup is in `docs/mac-mini.md`. typecheck, lint, 384 tests and build all pass; tried end to end on port 3099 (brief, outbox, card render). Then `/code-review high` (2026-12-08): fixed 4 important findings (signed-out agy reading dropped, drift matching another repo's PR number, a late push Approve overwriting a card verdict, a brief cut off by a restart never pushing) and 5 nits (edited text after a later verdict, 500 on a null body, `--check` ignoring the plist env, double collect at brief time, CI hard-coded to `main`). STATE drift now reads `STATE.md` from GitHub's default branch (ADR 0024 P5, PAT gains Contents: read). **Smoke test against real GitHub (2026-12-08, port 3099, read-only PAT):** no errors, ETag 304s on repeat polls (2 of 5 requests counted), STATE.md read from `main`, open PR checks seen; it showed Dependabot/Copilot `dynamic` runs listed as CI, now skipped. Merged `main` (#25, #26) into the branch. 396 tests pass.
+- **Mac mini local agent brainstorm (2026-12-08, Claude Code):** read the 43-page research report and asked Luka four rounds of questions. Recorded as ADR 0024 (local Qwen3.5-9B dispatcher on the 16 GB Mac mini M6 that triggers Opus or Neon runs, with deterministic flow, shadow, then per-source auto, 2+2 runs a night, draft PRs, a 07:15 brief card + push) and `docs/ideas/2026-12-08-mac-mini-local-agent-research-findings.md`. Nothing built or committed yet.
 - Initial draft scaffold of `luka-ai-hub` monorepo (`packages/core`, `apps/server`, `apps/web`)
 - Completed kickoff architecture interview and locked in v1 design decisions in `docs/adr/0003-hub-v1-design-decisions.md`
 - Phase 1: Upgraded `apps/server` to Hono + Node 22 built-in `node:sqlite`, `Tailscale-User-Login` + `HUB_TOKEN` auth middleware, and personal workspace registry + allowlist
@@ -133,6 +135,7 @@ Updated: 2026-12-08T07:15:20.703Z
 - `~/luka-brain`: waiting for Luka to create the private repo `kljajic-luka/luka-brain`, add the remote and push `main`
 - Live hub on `http://127.0.0.1:3001` still runs the pre-roadmap build. Until `chore/brain-cross-project-only` is merged and the hub restarted, it re-creates `~/luka-brain/STATE.md` (untracked; delete it after the restart)
 - Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
+- hub `feat/mac-mini-phase-1`: 14 local commits (ADR 0024 docs + Phase 1), waiting for Luka to push and open a PR. `package-lock.json` has an unrelated uncommitted `"peer": true` change from an `npm install`, left out on purpose.
 - Dependabot PRs #2-#8 open (major bumps: TypeScript 7, Vite 8, Vitest 5, ESLint 10, `@types/node` 26)
 
 ## Next
@@ -142,7 +145,8 @@ Updated: 2026-12-08T07:15:20.703Z
 3. **Check on 2026-12-20** (ADR 0014 step 6): lessons added, proposals approved, repeated mistakes in the friction log; improve what got used; decide on the state/handoff view
 4. Once Tailscale is up: `npm run setup:phone -- --check` all ✓ (its end-to-end line confirms the `*.ts.net` Host and `X-Forwarded-For` hop); then add to iPhone home screen per `docs/phone-access.md`. `HUB_TOKEN` no longer needed for the Mac app (ADR 0020)
 5. Sign in A1, A2, A3 with **Add Google account**, then try a real account switch mid-conversation
-- Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; Mac Mini move; triage the Dependabot majors
+6. **ADR 0024 Phase 1 (Mac mini), PR open from `feat/mac-mini-phase-1`:** the real-GitHub smoke test passed (read-only PAT in the worktree `.env`); Luka squash-merges once CI is green. The brief already flags 7 stale In flight items in `main`'s STATE.md (PRs #2-#24 merged): move them to Done. Then on the Mac mini, following `docs/mac-mini.md`: pmset + SSH + FileVault off + auto-login + UPS, `setup:launchd -- --install`, a read-only PAT in `.env`, the statusLine in `~/.claude-personal/settings.json`, ntfy built from source + `setup:launchd -- --ntfy` + iPhone ntfy app, `HUB_MORNING_BRIEF=true`, then the unplug reboot test with `setup:mac-mini -- --check` all ✓. Watch a week of briefs, then the Phase 1 stop check.
+- Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; triage the Dependabot majors
 - **ADR 0018 built & merged to `main` (PRs #17, #18, #19):** test one live Claude `TodoWrite` run once quota resets after `5:30pm`.
 - Pixel buddy: rebuild and restart the live hub to pick up `11332cc` (the 26/28 px placements are replaced by the floating buddy in ADR 0018)
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
@@ -152,7 +156,10 @@ Updated: 2026-12-08T07:15:20.703Z
 - Global lessons no longer reach repos with an `AGENTS.md` (side effect of decision 9). Put cross-project rules in each repo's `AGENTS.md`, or inject only the global lessons?
 - Should the Global Brain workspace also drop the context prefix? (it has an `AGENTS.md`, but it's the brain itself)
 - Multi-account: does `agy --conversation <id>` from one Google account resume on another? First real switch will tell
-- Usage bars: update Claude's reading from Luka's interactive `claude` sessions via a status-line script in `~/.claude-personal/settings.json`?
+- Usage bars: `ops/claude-statusline.mjs` now exists; also feed its file into the hub's Claude usage bar, not just the brief?
 - Pixel buddy: move to a paid Rive plan later to ship the `.riv` without the splash, or keep the TS renderer?
 - Where does Luka's brief (with the "no pooling quotas" rule) live? It isn't on disk; amend it to "no silent pooling" wherever it is
+- ADR 0024: the report says Google's 2026-11-30 Antigravity terms ban account rotation and parallel paid accounts on one machine. Luka keeps the manual switcher; check the live terms page anyway?
+- ADR 0024 open items: Stage C criteria, Tier 2 Haiku fallback yes/no (FileVault and hub placement settled as P2/P3)
+- ntfy server built from source on macOS is not an upstream-supported setup: if it proves flaky, fall back to colima + the official image (costs about 0.5-1 GB RAM)
 - Deferred: menu-bar wrapper after a week with the Safari Dock app; Web Push on iPhone; Grok routine webhook URLs; which repos the Claude GitHub App may see

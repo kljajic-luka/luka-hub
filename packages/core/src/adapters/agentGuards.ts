@@ -8,14 +8,17 @@ export const BLOCKED_PUSH_SCHEME = "hub-push-blocked://";
 /** URL prefixes rewritten to the blocked scheme for `git push` (fetch/pull unaffected). */
 const PUSH_BLOCK_PREFIXES = ["https://", "http://", "ssh://", "git@", "git://", "file://"];
 
-/** Env vars carrying GitHub / Cloudflare credentials that agents must never inherit. */
+/** Env vars carrying GitHub / Cloudflare / hub push credentials that agents must never inherit. */
 const DEPLOY_CREDENTIAL_PATTERNS: readonly RegExp[] = [
   /^GH_TOKEN$/i,
   /^GITHUB_TOKEN$/i,
   /^GH_ENTERPRISE_TOKEN$/i,
   /^GITHUB_ENTERPRISE_TOKEN$/i,
   /^CLOUDFLARE_API_(TOKEN|KEY)$/i,
-  /^CF_API_(TOKEN|KEY)$/i
+  /^CF_API_(TOKEN|KEY)$/i,
+  // ADR 0024: the watch loop's read-only GitHub token and the ntfy push token.
+  /^HUB_GITHUB_READ_TOKEN$/i,
+  /^HUB_PUSH_NTFY_TOKEN$/i
 ];
 
 /**

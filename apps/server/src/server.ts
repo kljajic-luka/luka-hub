@@ -120,6 +120,8 @@ import {
   type Transcriber
 } from "./transcribe.js";
 import { WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
+import { registerWatchRoutes } from "./watch/routes.js";
+import type { WatchService } from "./watch/service.js";
 
 export interface AppServerDeps {
   adapters: AgentAdapter[];
@@ -158,6 +160,8 @@ export interface AppServerDeps {
   transcriber?: Transcriber;
   /** Subscription usage + model/thinking pickers (Claude Code, Antigravity). */
   accounts?: AccountsService;
+  /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
+  watch?: WatchService;
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
@@ -3476,6 +3480,8 @@ export function createAppServer(deps: AppServerDeps) {
       tools
     });
   });
+
+  registerWatchRoutes(app, deps.watch);
 
   app.all("/api/*", (c) => {
     return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
