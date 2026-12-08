@@ -20,6 +20,7 @@ import type {
 } from "../types.ts";
 import { formatRelativeTime } from "../utils/format.ts";
 import { MorningBriefCard } from "./MorningBriefCard.tsx";
+import { StartProjectCard } from "./StartProjectCard.tsx";
 import type { ResumeReason } from "../utils/resumableThreads.ts";
 
 interface CompanyHubProps {
@@ -37,6 +38,8 @@ interface CompanyHubProps {
   onOpenWorkspace: (workspaceId: string) => void;
   onNewThread: (workspaceId: string) => void;
   onRegisterRepo: (repo: DiscoveredRepo) => Promise<void>;
+  /** Day one: creates a project from an intention and opens its kickoff thread. Rejects with a readable message. */
+  onStartProject: (intention: string, name?: string) => Promise<void>;
   /** Saves a repo's file map (ADR 0014); null resets it to the preset or hub conventions. */
   onSaveRoles: (workspaceId: string, roles: WorkspaceRolePaths | null) => Promise<void>;
   onOpenBrainTab: () => void;
@@ -170,6 +173,7 @@ export function CompanyHub({
   onOpenWorkspace,
   onNewThread,
   onRegisterRepo,
+  onStartProject,
   onSaveRoles,
   onOpenBrainTab
 }: CompanyHubProps) {
@@ -177,6 +181,7 @@ export function CompanyHub({
   const [registeringPath, setRegisteringPath] = useState<string | null>(null);
   const [confirmingPush, setConfirmingPush] = useState(false);
   const [showDiscovered, setShowDiscovered] = useState(false);
+  const [startingProject, setStartingProject] = useState(false);
   const [editingRolesId, setEditingRolesId] = useState<string | null>(null);
 
   const globalWs = workspaces.find((w) => w.id === "global");
@@ -223,6 +228,9 @@ export function CompanyHub({
             {threads.length === 1 ? "thread" : "threads"}
           </p>
         </header>
+
+        {/* Day one: nothing to resume yet, so the first thing offered is turning an intention into work. */}
+        {repoWorkspaces.length === 0 && <StartProjectCard prominent onStart={onStartProject} />}
 
         {/* ADR 0024: the 07:15 morning brief, while it waits for a verdict. */}
         <MorningBriefCard className="" openedDate={openedBriefDate} onVerdictSaved={onBriefVerdictSaved} />
@@ -377,7 +385,24 @@ export function CompanyHub({
 
         {/* Repositories */}
         <section>
-          <h2 className="mb-3 px-1 text-[13px] font-semibold text-[var(--text-primary)]">Repositories</h2>
+          <div className="mb-3 flex items-center justify-between gap-2 px-1">
+            <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">Repositories</h2>
+            {repoWorkspaces.length > 0 && !startingProject && (
+              <button
+                type="button"
+                onClick={() => setStartingProject(true)}
+                className="btn btn-ghost btn-sm -mr-2 min-h-[44px] sm:min-h-0"
+              >
+                <Plus aria-hidden className="h-3.5 w-3.5" />
+                Start a project
+              </button>
+            )}
+          </div>
+          {repoWorkspaces.length > 0 && startingProject && (
+            <div className="mb-3">
+              <StartProjectCard prominent={false} onStart={onStartProject} onCancel={() => setStartingProject(false)} />
+            </div>
+          )}
 
           {repoWorkspaces.length === 0 ? (
             <div className="rounded-2xl bg-[var(--bg-surface)] px-6 py-10 text-center hairline">
@@ -413,8 +438,16 @@ export function CompanyHub({
                               <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok waiting`} />
                             )}
                           </span>
-                          <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-muted)]">
-                            {ws.summary.stateHeadline || ws.path}
+                          <span className="mt-0.5 flex min-w-0 items-center gap-2 text-[12.5px] text-[var(--text-muted)]">
+                            <span className="truncate">{ws.summary.stateHeadline || ws.path}</span>
+                            {ws.summary.openQuestionsCount > 0 && (
+                              <span
+                                className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--accent-fg)]"
+                                title="Listed under Open questions in STATE.md"
+                              >
+                                {ws.summary.openQuestionsCount} to decide
+                              </span>
+                            )}
                           </span>
                         </span>
                         <span className="hidden shrink-0 text-right text-[12px] text-[var(--text-subtle)] sm:block">

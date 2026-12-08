@@ -147,6 +147,15 @@ export async function registerWorkspace(payload: {
   return data.workspace;
 }
 
+/** Day one: turns an intention into a repo + workspace + kickoff thread (server seeds STATE.md). */
+export async function createProject(payload: { intention: string; name?: string }): Promise<{
+  workspace: WorkspaceWithMeta;
+  thread: ThreadRecord;
+  kickoffPrompt: string;
+}> {
+  return apiJson("/api/projects", { method: "POST", body: JSON.stringify(payload) });
+}
+
 /** Saves a repo workspace's file map; `null` resets it to the preset or hub conventions. */
 export async function updateWorkspaceRoles(
   id: string,

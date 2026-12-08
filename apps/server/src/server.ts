@@ -65,6 +65,7 @@ import {
   extractHubQuestions,
   type InteractiveQuestion
 } from "./distill.js";
+import { MAX_INTENTION_CHARS, createProjectRepo } from "./projects.js";
 import { runSessionRetro, startRetroScheduler } from "./retro.js";
 import {
   detectIosProject,
@@ -2980,6 +2981,57 @@ export function createAppServer(deps: AppServerDeps) {
         return c.json({ error: err.message }, 403);
       }
       throw new HttpError(400, err instanceof Error ? err.message : "Invalid workspace");
+    }
+  });
+
+  /**
+   * Day one: one sentence of intention becomes a project (git repo with a seeded STATE.md under the
+   * projects root), a registered workspace and a kickoff thread. The caller sends `kickoffPrompt`
+   * as the first turn so progress streams like any other run.
+   */
+  app.post("/api/projects", async (c) => {
+    const body = await readJsonBody<{ intention?: string; name?: string; defaultAgent?: string }>(c);
+    const intention = body.intention?.trim() ?? "";
+    if (!intention) {
+      throw new HttpError(400, "Say what you want to start, in a sentence or two.");
+    }
+    if (intention.length > MAX_INTENTION_CHARS) {
+      throw new HttpError(400, `Keep the intention under ${MAX_INTENTION_CHARS} characters.`);
+    }
+    let project;
+    try {
+      project = await createProjectRepo({
+        projectsRoot: workspaces.projectsRoot,
+        intention,
+        name: body.name,
+        personalGitName: deps.personalGitName,
+        personalGitEmail: deps.personalGitEmail
+      });
+    } catch (err) {
+      throw new HttpError(
+        err instanceof GitError ? 400 : 500,
+        err instanceof Error ? err.message : "Could not create the project"
+      );
+    }
+    try {
+      const workspace = workspaces.registerWorkspace({
+        name: project.name,
+        path: project.path,
+        defaultAgent: body.defaultAgent
+      });
+      const thread = db.createThread({
+        workspaceId: workspace.id,
+        title: `Kickoff: ${project.name}`,
+        activeAgent: workspace.defaultAgent,
+        mode: deps.alwaysEdit ? "edit" : "ask"
+      });
+      return c.json({ workspace, thread, kickoffPrompt: project.kickoffPrompt }, 201);
+    } catch (err) {
+      await fs.rm(project.path, { recursive: true, force: true });
+      if (err instanceof WorkspaceSecurityError) {
+        return c.json({ error: err.message }, 403);
+      }
+      throw new HttpError(400, err instanceof Error ? err.message : "Could not register the project");
     }
   });
 
