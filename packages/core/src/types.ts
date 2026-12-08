@@ -93,6 +93,11 @@ export interface AgentRequest {
    * tools and no saved session; Antigravity runs in its read-only ask mode.
    */
   sideQuestion?: boolean;
+  /**
+   * Extra folders the agent may read and write besides `cwd` (agy `--add-dir`), e.g. an
+   * autonomous run's own run folder (ADR 0026). Ignored by CLIs that don't list the flag.
+   */
+  addDirs?: string[];
 }
 
 /** Reasoning effort levels shared by `claude --effort` and `agy --effort`. */

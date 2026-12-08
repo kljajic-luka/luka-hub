@@ -65,6 +65,7 @@ export interface AgyCliSupport {
   streamJson: boolean;
   conversation: boolean;
   skipPermissions: boolean;
+  addDir: boolean;
   helpText: string;
 }
 
@@ -83,6 +84,7 @@ export function parseAgyHelp(helpText: string): AgyCliSupport {
     streamJson: /stream-json/.test(helpText),
     conversation: helpHasFlag(helpText, "--conversation"),
     skipPermissions: helpHasFlag(helpText, "--dangerously-skip-permissions"),
+    addDir: helpHasFlag(helpText, "--add-dir"),
     helpText
   };
 }
@@ -691,6 +693,9 @@ export class AntigravityAdapter implements AgentAdapter {
     }
     if (req.conversationId && (support?.conversation ?? true)) {
       args.push("--conversation", req.conversationId);
+    }
+    if (support?.addDir ?? true) {
+      for (const dir of req.addDirs ?? []) args.push("--add-dir", dir);
     }
     args.push("-p", prompt);
     return args;
