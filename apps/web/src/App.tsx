@@ -172,6 +172,11 @@ type QueuedPrompt = {
   unconfirmed?: boolean;
 };
 
+function pendingQuestionCount(messages: readonly ThreadMessage[]): number {
+  const latest = messages.findLast((message) => message.role === "assistant");
+  return latest?.metadata?.questionAnswers ? 0 : (latest?.metadata?.questions?.length ?? 0);
+}
+
 function getInitialTheme(): "dark" | "light" {
   try {
     const saved = localStorage.getItem(THEME_KEY);
@@ -763,8 +768,7 @@ export function App() {
         updateThreadMessages(threadId, (prev) =>
           mergeFetchedMessagesWithLive(data.messages, prev, runsByThreadRef.current[threadId])
         );
-        const latest = data.messages.findLast((message) => message.role === "assistant");
-        const awaitingReply = Boolean(latest?.metadata?.questions?.length && !latest.metadata.questionAnswers);
+        const awaitingReply = pendingQuestionCount(data.messages) > 0;
         setThreadsAwaitingReply((prev) => {
           if (awaitingReply === prev.has(threadId)) return prev;
           const next = new Set(prev);
@@ -1404,6 +1408,13 @@ export function App() {
     []
   );
 
+  const pauseFollowUps = useCallback((threadId: string) => {
+    setQueuedPrompts((prev) => prev.some((item) => item.threadId === threadId && !item.paused)
+      ? prev.map((item) => item.threadId === threadId ? { ...item, paused: true } : item)
+      : prev
+    );
+  }, []);
+
   const consumeRunEvents = useCallback(
     async (opts: {
       events: AsyncIterable<StreamEvent>;
@@ -1416,6 +1427,7 @@ export function App() {
       let currentMsg = opts.initialMsg;
       let activeAssistantId = opts.initialMsg.id;
       let activeUserId = opts.userMessageLocalId;
+      let acknowledged = activeUserId === undefined;
       let finalText = currentMsg.content;
       let streamErr: string | undefined;
       let cancelled = false;
@@ -1489,7 +1501,10 @@ export function App() {
                 ...(serverUserMsgId ? { userMessageId: serverUserMsgId } : {})
               });
             }
-            if (nextRunId) opts.onAccepted?.();
+            if (nextRunId) {
+              acknowledged = true;
+              opts.onAccepted?.();
+            }
             if (serverUserMsgId && activeUserId && activeUserId !== serverUserMsgId) {
               const targetUserLocalId = activeUserId;
               activeUserId = serverUserMsgId;
@@ -1562,8 +1577,12 @@ export function App() {
             flushNow();
           }
         }
+      } catch (err) {
+        if (acknowledged) pauseFollowUps(opts.threadId);
+        throw err;
       } finally {
         flushNow();
+        if (acknowledged && streamErr && !cancelled) pauseFollowUps(opts.threadId);
         clearThreadRun(opts.threadId, activeAssistantId);
       }
 
@@ -1575,6 +1594,7 @@ export function App() {
     [
       applyThreadLiveUpdates,
       clearThreadRun,
+      pauseFollowUps,
       refreshGitStatusDebounced,
       setThreadError,
       showToast,
@@ -1957,25 +1977,19 @@ export function App() {
     setStoppingThreads(new Set(stoppingRuns.keys()));
     haptic("light");
 
-    const pauseQueue = () => {
-      setQueuedPrompts((prev) =>
-        prev.map((q) => (q.threadId === targetThreadId ? { ...q, paused: true } : q))
-      );
-    };
-
     if (nextQueuedId) {
       setQueuedPrompts((prev) => {
         const next = prev.find((item) => item.id === nextQueuedId);
         return next ? [{ ...next, paused: false }, ...prev.filter((item) => item.id !== nextQueuedId)] : prev;
       });
     } else {
-      pauseQueue();
+      pauseFollowUps(targetThreadId);
     }
 
     // Keep listening until the detached run reaches a terminal state on the server.
     void cancelRun(runId).catch(() => {
       if (stoppingRuns.get(targetThreadId) !== runId) return;
-      pauseQueue();
+      pauseFollowUps(targetThreadId);
       clearStopping(targetThreadId, runId);
       showToast("Couldn’t stop the run. Try again.", "error");
     });
@@ -1995,12 +2009,18 @@ export function App() {
     [runStreamingTurn]
   );
 
+  const isWaitingForDecision = useCallback((threadId: string) => {
+    return threadsAwaitingReply.has(threadId) ||
+      pendingQuestionCount(messagesByThreadRef.current[threadId] ?? []) > 0;
+  }, [threadsAwaitingReply]);
+
   const sendQueuedPrompt = useCallback(async (item: QueuedPrompt) => {
     const { threadId } = item;
     const thread = threadsRef.current.find((t) => t.id === threadId);
     const sendingItems = sendingQueueRef.current;
     if (!thread || sendingItems.has(threadId) || runsByThreadRef.current[threadId] ||
-        stoppingRunsRef.current.has(threadId)) return;
+        stoppingRunsRef.current.has(threadId) || isWaitingForDecision(threadId) ||
+        activeRuns.some((run) => run.threadId === threadId)) return;
 
     sendingItems.set(threadId, item.id);
     setSendingQueue(new Map(sendingItems));
@@ -2027,17 +2047,18 @@ export function App() {
       sendingItems.delete(threadId);
       setSendingQueue(new Map(sendingItems));
     }
-  }, [runStreamingTurn]);
+  }, [runStreamingTurn, isWaitingForDecision, activeRuns]);
 
   useEffect(() => {
     const visitedThreads = new Set<string>();
     for (const next of queuedPrompts) {
       if (visitedThreads.has(next.threadId)) continue;
       visitedThreads.add(next.threadId);
-      if (next.paused || sendingQueue.has(next.threadId)) continue;
+      const latest = messagesByThreadRef.current[next.threadId]?.findLast((message) => message.role === "assistant");
+      if (next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
       void sendQueuedPrompt(next);
     }
-  }, [queuedPrompts, runsByThread, threads, sendingQueue, sendQueuedPrompt]);
+  }, [queuedPrompts, runsByThread, threads, messagesByThread, sendingQueue, sendQueuedPrompt]);
 
   async function handleSend(e?: FormEvent) {
     e?.preventDefault();
@@ -2056,7 +2077,7 @@ export function App() {
       };
       setQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
-      showToast("Queued — will send when current turn finishes");
+      showToast("Follow-up queued");
       return;
     }
 
@@ -2807,6 +2828,8 @@ export function App() {
   const threadQueue = activeThreadId
     ? queuedPrompts.filter((q) => q.threadId === activeThreadId)
     : [];
+  const queueWaitingForDecision = Boolean(activeThreadId && !busy && isWaitingForDecision(activeThreadId));
+  const queueWaitingForRemoteRun = !busy && activeRuns.some((run) => run.threadId === activeThreadId);
   const agentDisplayName =
     selectedAgent === "grok"
       ? `@${selectedPersona}`
@@ -2821,6 +2844,15 @@ export function App() {
     setMobileNavOpen(false);
   }, [saveCurrentScrollState]);
 
+  function jumpToQuestion(focus = false) {
+    const cards = mainScrollRef.current?.querySelectorAll<HTMLElement>('[data-question-card="true"]');
+    const latest = cards?.[cards.length - 1];
+    if (!latest) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    latest.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
+    if (focus) latest.focus({ preventScroll: true });
+  }
+
   const renderLivingBuddy = () => {
     const streamingMsg =
       viewMode === "thread" && streamingMessageId
@@ -2831,13 +2863,7 @@ export function App() {
         ? ([...messages].reverse().find((m) => m.role === "assistant") ?? null)
         : null;
     const contextMsg = streamingMsg ?? lastAssistant;
-    const pendingQuestionsCount =
-      !streamingMsg &&
-      lastAssistant &&
-      Array.isArray(lastAssistant.metadata?.questions) &&
-      !lastAssistant.metadata?.questionAnswers
-        ? lastAssistant.metadata.questions.length
-        : 0;
+    const pendingQuestionsCount = streamingMsg || viewMode !== "thread" ? 0 : pendingQuestionCount(messages);
     const isPendingGrok =
       !streamingMsg &&
       pendingGrokRequests.some((r) => r.threadId === activeThreadId && r.status === "pending");
@@ -2883,12 +2909,7 @@ export function App() {
         wrapUpOfferText={canOfferDistill ? "Done! Save what we learned?" : null}
         onAcceptWrapUpOffer={() => void handleSaveWhatWeLearned()}
         onJumpToBottom={jumpToLatest}
-        onJumpToQuestions={() => {
-          const cards = mainScrollRef.current?.querySelectorAll('[data-question-card="true"]');
-          const latest = cards?.[cards.length - 1];
-          const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-          latest?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
-        }}
+        onJumpToQuestions={() => jumpToQuestion()}
         composerTyping={composerTyping}
         onOpenFileDiff={(filePath) => openDiff(filePath)}
         onOpenMascotLab={openMascotLab}
@@ -3304,6 +3325,21 @@ export function App() {
 
                 {threadQueue.length > 0 && (
                   <div className="mb-2 max-h-[25dvh] space-y-1.5 overflow-y-auto thin-scroll" aria-label="Follow-up queue" role="region">
+                    {queueWaitingForDecision && (
+                      <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3 text-[12.5px] text-[var(--accent-fg)]">
+                        <span role="status">Follow-ups are waiting for your decision.</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (pendingQuestionCount(messages)) jumpToQuestion(true);
+                            else if (activeThread) void handleSelectThread(activeThread, { focus: true });
+                          }}
+                          className="btn btn-ghost btn-sm min-h-[44px] shrink-0 sm:min-h-8"
+                        >
+                          View decision
+                        </button>
+                      </div>
+                    )}
                     {threadQueue.map((item, idx) => {
                       const sendingItem = sendingQueue.get(item.threadId) === item.id;
                       return (
@@ -3324,7 +3360,8 @@ export function App() {
                           </span>
                           <button
                             type="button"
-                            disabled={stopping || (busy ? !activeRunId : sendingQueue.has(item.threadId))}
+                            disabled={queueWaitingForDecision || queueWaitingForRemoteRun || stopping ||
+                              (busy ? !activeRunId : sendingQueue.has(item.threadId))}
                             onClick={() => {
                               if (runsByThreadRef.current[item.threadId]) {
                                 stopGeneration(item.threadId, item.id);
