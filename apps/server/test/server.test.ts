@@ -2221,4 +2221,34 @@ describe("HTTP/SSE Hono server", () => {
     expect(bigRes.status).toBe(413);
   });
 
+  it("graduates a lesson review item and exposes learning metrics", async () => {
+    const { baseUrl, db, brainDir } = await startTestServer();
+    const item = db.addReviewItem({
+      workspaceId: "global",
+      threadId: null,
+      kind: "lesson",
+      origin: "distill",
+      title: "Forgot to run verification script",
+      payload: { date: "2026-12-08", mistake: "Forgot to run verification script", rule: "Run checks before committing." }
+    });
+
+    const gradRes = await fetch(`${baseUrl}/api/review-items/${item.id}/graduate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ target: "agents-rule" })
+    });
+    expect(gradRes.status).toBe(200);
+    const gradBody = (await gradRes.json()) as { item: { status: string; payload: { graduatedTo?: string } } };
+    expect(gradBody.item.status).toBe("approved");
+    expect(gradBody.item.payload.graduatedTo).toBe("agents-rule");
+    expect(await fs.readFile(path.join(brainDir, "AGENTS.md"), "utf8")).toContain("Run checks before committing.");
+
+    const metricsRes = await fetch(`${baseUrl}/api/learning/metrics?workspaceId=global`);
+    expect(metricsRes.status).toBe(200);
+    const metricsBody = (await metricsRes.json()) as {
+      metrics: { frictionCount: number; firstPassVerifyCount: number; graduatedCheckCount: number };
+    };
+    expect(metricsBody.metrics.graduatedCheckCount).toBe(1);
+  });
+
 });

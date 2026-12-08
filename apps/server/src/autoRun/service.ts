@@ -44,6 +44,8 @@ export interface AutoRunServiceOptions {
   resolveGitIdentity: () => Promise<GitIdentity>;
   /** Antigravity for the plain-language narrator (Hydrogen low), only while Luka watches. */
   narratorAdapter?: () => AgentAdapter | undefined;
+  /** Optional Claude adapter used for read-only pre-merge diff sanity checks. */
+  claudeReviewAdapter?: () => AgentAdapter | undefined;
   accounts?: AccountsService;
   push?: PushSender;
   /** The hub's Tailscale URL, for push links (HUB_PUBLIC_URL). */
@@ -204,6 +206,7 @@ export class AutoRunService {
   /** Runs that already sent a "needs you" push (no double push in the batch summary). */
   private readonly pushedNeedsYou = new Set<string>();
   private started = false;
+  private ledgerUnsubscribe?: () => void;
 
   constructor(private readonly opts: AutoRunServiceOptions) {
     this.now = opts.now ?? (() => new Date());
@@ -216,6 +219,7 @@ export class AutoRunService {
       owner: "hub",
       now: opts.now,
       log: (line) => opts.log?.(`[auto-run] ${line}`),
+      preMergeReview: (reviewInput) => this.runPreMergeReview(reviewInput),
       ...(opts.shell ? { shell: opts.shell } : {}),
       ...(opts.agentTurn ? { agentTurn: opts.agentTurn } : {}),
       ...(opts.ciPollMs ? { ciPollMs: opts.ciPollMs } : {}),
@@ -228,9 +232,71 @@ export class AutoRunService {
         },
         onTurn: (rec, turn) => this.openTurn(rec, turn),
         onFinish: (rec) => this.finished(rec),
-        onBatchDone: (batchId, runs) => void this.batchDone(batchId, runs)
+        onBatchDone: (batchId, runs) => void this.batchDone(batchId, runs),
+        onVerifiedFirstPass: (rec) => {
+          if (rec.threadId) {
+            const t = this.opts.db.getThread(rec.threadId);
+            if (t) {
+              this.opts.db.recordLearningSignal({
+                workspaceId: t.workspaceId,
+                kind: "first_pass_verify",
+                signature: `autorun:${rec.id}`
+              });
+            }
+          }
+        }
       }
     });
+    this.ledgerUnsubscribe = this.runner.ledger.subscribe(() => this.changed());
+  }
+
+  private async runPreMergeReview(input: { id: string; slot: number; worktree: string; title: string }): Promise<{ ok: boolean; reason?: string }> {
+    const claude = this.opts.claudeReviewAdapter?.();
+    if (!claude || claude.stub) return { ok: true };
+    const capacity = this.opts.accounts?.claudeFiveHourLeft();
+    if (capacity && capacity.left < 0.3) return { ok: true };
+    try {
+      if (!(await claude.available().catch(() => false))) return { ok: true };
+      const { stdout } = await execFileAsync("git", ["diff", "origin/main...HEAD"], {
+        cwd: input.worktree,
+        timeout: 15_000,
+        maxBuffer: 2 * 1024 * 1024
+      });
+      const snippet = stdout.trim().slice(0, 12_000);
+      if (!snippet) return { ok: true };
+      const res = await claude.send({
+        prompt: [
+          `Review this auto-run PR diff ("${input.title}") for critical correctness, security, or data-loss bugs ONLY.`,
+          'Return ONLY JSON: { "approve": true } OR { "approve": false, "reason": "one clear sentence describing the bug" }.',
+          "Be strict against false positives: minor style issues MUST be approved.",
+          "",
+          snippet
+        ].join("\n"),
+        cwd: input.worktree,
+        executionMode: "ask",
+        workspaceName: "Luka Hub",
+        sideQuestion: true,
+        model: "sonnet",
+        effort: "medium",
+        signal: AbortSignal.timeout(45_000)
+      });
+      this.opts.db.recordAgentUsage({
+        agent: "claude",
+        kind: "autorun_premerge_review",
+        model: "sonnet",
+        response: res
+      });
+      if (res.error) return { ok: true };
+      const match = res.text.match(/\{[\s\S]*\}/);
+      if (!match) return { ok: true };
+      const parsed = JSON.parse(match[0]) as { approve?: unknown; reason?: unknown };
+      if (parsed.approve === false && typeof parsed.reason === "string" && parsed.reason.trim()) {
+        return { ok: false, reason: parsed.reason.trim().slice(0, 260) };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: true };
+    }
   }
 
   /** Crash recovery at hub start (ADR 0027): orphaned rows, agy groups and worktrees. */
@@ -248,6 +314,8 @@ export class AutoRunService {
 
   /** Stops every running run and waits (up to `timeoutMs`) until each is recorded. */
   async shutdown(timeoutMs = 8_000): Promise<void> {
+    this.ledgerUnsubscribe?.();
+    this.ledgerUnsubscribe = undefined;
     if (this.changeTimer) clearTimeout(this.changeTimer);
     this.runner.stopAll("The hub shut down");
     await this.runner.settle(timeoutMs);
@@ -473,28 +541,28 @@ export class AutoRunService {
     if (!rec) throw new RunnerError(404, "Unknown run.");
     if (rec.status !== "merged" || !rec.mergeCommit) throw new RunnerError(409, "Only a merged run can be reverted.");
     if (rec.revert && rec.revert.status !== "failed") throw new RunnerError(409, "This run was already reverted, or the revert is running.");
-    void this.runner
-      .revert(id)
-      .then((done) => {
-        if (done.revert?.status !== "merged") void this.pushNeedsYou(done, `Revert needs you: ${done.revert?.reasons?.[0] ?? "it did not merge"}`);
-        if (done.threadId && this.opts.db.getThread(done.threadId)) {
-          this.opts.db.addMessage({
-            threadId: done.threadId,
-            role: "assistant",
-            agent: "antigravity",
-            content:
-              done.revert?.status === "merged"
-                ? `**Reverted.** ${done.revert.prUrl ?? ""} merged as \`${(done.revert.mergeCommit ?? "").slice(0, 7)}\`.`
-                : `**Revert did not merge.** ${(done.revert?.reasons ?? []).join(" ")}${done.revert?.prUrl ? ` ${done.revert.prUrl}` : ""}`,
-            metadata: { autoRun: { id, kind: "receipt" } }
-          });
-        }
-        this.changed(true);
-      })
-      .catch((err: unknown) => {
-        this.opts.log?.(`[auto-run] revert ${id} failed: ${String(err)}`);
-        this.changed(true);
-      });
+    void (async () => {
+      const identity = await this.opts.resolveGitIdentity().catch(() => null);
+      if (identity) this.runner.setGitIdentity(identity);
+      const done = await this.runner.revert(id);
+      if (done.revert?.status !== "merged") void this.pushNeedsYou(done, `Revert needs you: ${done.revert?.reasons?.[0] ?? "it did not merge"}`);
+      if (done.threadId && this.opts.db.getThread(done.threadId)) {
+        this.opts.db.addMessage({
+          threadId: done.threadId,
+          role: "assistant",
+          agent: "antigravity",
+          content:
+            done.revert?.status === "merged"
+              ? `**Reverted.** ${done.revert.prUrl ?? ""} merged as \`${(done.revert.mergeCommit ?? "").slice(0, 7)}\`.`
+              : `**Revert did not merge.** ${(done.revert?.reasons ?? []).join(" ")}${done.revert?.prUrl ? ` ${done.revert.prUrl}` : ""}`,
+          metadata: { autoRun: { id, kind: "receipt" } }
+        });
+      }
+      this.changed(true);
+    })().catch((err: unknown) => {
+      this.opts.log?.(`[auto-run] revert ${id} failed: ${String(err)}`);
+      this.changed(true);
+    });
     setTimeout(() => this.changed(true), 50);
     return { status: "running" };
   }
@@ -743,6 +811,16 @@ export class AutoRunService {
             autoRun: { id: run.id, kind: "turn" }
           }
         });
+        const wsId = this.opts.db.getThread(threadId)?.workspaceId ?? null;
+        this.opts.db.recordAgentUsage({
+          agent: "antigravity",
+          workspaceId: wsId,
+          threadId,
+          kind: "autorun",
+          model: AUTO_RUN_MODEL,
+          durationMs: Date.now() - startedAt,
+          response: { text: content, error }
+        });
         if (error) {
           emit("error", { type: "error", agent: "antigravity", error });
         } else {
@@ -806,7 +884,15 @@ export class AutoRunService {
     this.turns.delete(rec.id);
     this.stepAt.delete(rec.id);
     try {
-      if (rec.threadId && this.opts.db.getThread(rec.threadId)) this.addReceipt(rec);
+      if (rec.threadId && this.opts.db.getThread(rec.threadId)) {
+        if (rec.status === "merged") {
+          this.opts.db.updateThread(rec.threadId, {
+            worktreePath: null,
+            ...(rec.branch ? { worktreeBranch: rec.branch } : {})
+          });
+        }
+        this.addReceipt(rec);
+      }
     } catch (err) {
       this.opts.log?.(`[auto-run] could not add the receipt: ${err instanceof Error ? err.message : String(err)}`);
     }

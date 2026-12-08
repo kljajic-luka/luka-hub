@@ -100,8 +100,28 @@ export function seedAgentsMarkdown(opts: { name: string; intention: string }): s
     "",
     "## Working agreements",
     "",
+    "- `CHARTER.md` holds the v1 goal and boundaries.",
     "- `STATE.md` is the live handoff: `Done`, `In flight`, `Next`, `Open questions`. Read it at the start of a session and update it before ending one.",
+    "- `docs/LESSONS.md` holds dated one-line rules (`- YYYY-MM-DD: <mistake> -> <rule>`). Read before changing code.",
+    "- Run `./scripts/verify.sh` before finishing changes.",
     "- Work on a branch, commit in small steps, and leave merging to the owner.",
+    ""
+  ].join("\n");
+}
+
+export function seedCharterMarkdown(opts: { name: string; intention: string }): string {
+  return [
+    `# ${opts.name} — Charter`,
+    "",
+    "## Intention",
+    oneLine(opts.intention, 400),
+    "",
+    "## Definition of Done (v1)",
+    "- Core user journey works end to end.",
+    "- `./scripts/verify.sh` passes cleanly.",
+    "",
+    "## Non-goals (keep out of v1)",
+    "- Premature abstractions, extra external services, or multi-user complexity.",
     ""
   ].join("\n");
 }
@@ -169,8 +189,27 @@ export async function createProjectRepo(opts: {
       seedStateMarkdown({ name, intention, now: opts.now ?? new Date() })
     );
     await fs.writeFile(path.join(dir, "AGENTS.md"), seedAgentsMarkdown({ name, intention }));
+    await fs.writeFile(path.join(dir, "CLAUDE.md"), "@AGENTS.md\n");
+    await fs.writeFile(path.join(dir, "CHARTER.md"), seedCharterMarkdown({ name, intention }));
+    await fs.mkdir(path.join(dir, "scripts"), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, "scripts", "verify.sh"),
+      '#!/usr/bin/env bash\nset -euo pipefail\necho "verify: no checks configured yet; add typecheck/lint/test commands here."\n',
+      { mode: 0o755 }
+    );
+    await fs.mkdir(path.join(dir, "docs", "decisions"), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, "docs", "decisions", "000-template.md"),
+      "# NNN: Title\n\n- Date: YYYY-MM-DD\n- Status: Proposed | Accepted\n\n## Decision\n\n## Why\n"
+    );
+    await fs.writeFile(
+      path.join(dir, "docs", "LESSONS.md"),
+      "# Lessons\n\nDated one-line rules (`- YYYY-MM-DD: <situation> -> <rule>`), newest at the bottom.\n"
+    );
     // The hub keeps run outputs in .hub/; without this every new project starts with a dirty tree.
-    await fs.writeFile(path.join(dir, ".gitignore"), ".hub/\n.DS_Store\nnode_modules/\n");
+    await fs.writeFile(path.join(dir, ".gitignore"), ".hub/\n.DS_Store\nnode_modules/\n.env\n.env.*\n");
+    await runGit(["config", "core.untrackedCache", "true"], { cwd: dir, allowFailure: true });
+    await runGit(["config", "fetch.writeCommitGraph", "true"], { cwd: dir, allowFailure: true });
     await runGit(["add", "-A"], { cwd: dir });
     await runGit(
       [

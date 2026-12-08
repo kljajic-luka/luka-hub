@@ -63,6 +63,7 @@ import {
   buildTurnAugmentation,
   distillThread,
   extractHubQuestions,
+  graduateReviewItem,
   type InteractiveQuestion
 } from "./distill.js";
 import {
@@ -1054,6 +1055,7 @@ export function createAppServer(deps: AppServerDeps) {
         runs,
         accounts: deps.accounts,
         narratorAdapter: () => adapterMap.get("antigravity"),
+        claudeReviewAdapter: () => adapterMap.get("claude"),
         resolveGitIdentity: () =>
           assertPersonalGitIdentity(deps.autoRun!.repoDir, { name: deps.personalGitName, email: deps.personalGitEmail }),
         ensureWorkspace: () => {
@@ -3094,6 +3096,34 @@ export function createAppServer(deps: AppServerDeps) {
       resolvedAt: new Date().toISOString()
     });
     return c.json({ item });
+  });
+
+  app.post("/api/review-items/:id/graduate", async (c) => {
+    const itemId = c.req.param("id");
+    const existing = db.getReviewItem(itemId);
+    if (!existing) {
+      throw new HttpError(404, `Unknown review item: ${itemId}`);
+    }
+    const body = await readJsonBody<{ target?: "agents-rule" | "verify-check" }>(c).catch(() => ({
+      target: undefined
+    }));
+    const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
+    const result = await graduateReviewItem({
+      db,
+      store,
+      workspace,
+      itemId,
+      target: body.target === "verify-check" ? "verify-check" : "agents-rule"
+    });
+    return c.json(result);
+  });
+
+  app.get("/api/learning/metrics", (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    return c.json({
+      workspaceId: workspaceId ?? null,
+      metrics: db.getLearningMetrics(workspaceId)
+    });
   });
 
   // ---- Step 5: Per-Run Outputs ----

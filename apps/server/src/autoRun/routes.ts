@@ -155,12 +155,19 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     if (!service) return c.json(off, 404);
     const file = service.shotPath(c.req.param("id"), c.req.param("file"));
     if (!file) return c.json({ error: "No such screenshot." }, 404);
-    const data = await fs.readFile(file);
-    return c.body(new Uint8Array(data), 200, {
-      "content-type": "image/png",
-      "cache-control": "private, max-age=86400, immutable",
-      "x-content-type-options": "nosniff"
-    });
+    try {
+      const data = await fs.readFile(file);
+      return c.body(new Uint8Array(data), 200, {
+        "content-type": "image/png",
+        "cache-control": "private, max-age=86400, immutable",
+        "x-content-type-options": "nosniff"
+      });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return c.json({ error: "No such screenshot." }, 404);
+      }
+      throw err;
+    }
   });
 
   app.post("/api/auto-runs/:id/revert", (c) => {

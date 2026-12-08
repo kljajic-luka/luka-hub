@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -127,30 +128,53 @@ export function isValidCap(value: unknown): value is number {
 }
 
 export class AutoRunLedger {
+  private readonly events = new EventEmitter();
+  private cached: { mtimeMs: number; size: number; data: LedgerFile } | null = null;
+
   constructor(
     readonly file: string,
     private readonly now: () => Date = () => new Date()
   ) {}
 
+  subscribe(fn: () => void): () => void {
+    this.events.on("change", fn);
+    return () => this.events.off("change", fn);
+  }
+
   private read(): LedgerFile {
     try {
+      const st = fs.statSync(this.file);
+      if (this.cached && this.cached.mtimeMs === st.mtimeMs && this.cached.size === st.size) {
+        return structuredClone(this.cached.data);
+      }
       const parsed = JSON.parse(fs.readFileSync(this.file, "utf8")) as Partial<LedgerFile>;
-      return {
+      const data: LedgerFile = {
         runs: Array.isArray(parsed.runs) ? parsed.runs : [],
         pausedUntil: parsed.pausedUntil ?? {},
         pauseReasons: parsed.pauseReasons ?? {},
         settings: parsed.settings ?? {}
       };
+      this.cached = { mtimeMs: st.mtimeMs, size: st.size, data: structuredClone(data) };
+      return data;
     } catch {
+      this.cached = null;
       return { runs: [], pausedUntil: {}, pauseReasons: {}, settings: {} };
     }
   }
 
   private write(data: LedgerFile): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify({ ...data, runs: data.runs.slice(-MAX_KEPT_RUNS) }, null, 2)}\n`, { mode: 0o600 });
+    const pruned: LedgerFile = { ...data, runs: data.runs.slice(-MAX_KEPT_RUNS) };
+    const tmp = `${this.file}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(pruned, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, this.file);
+    try {
+      const st = fs.statSync(this.file);
+      this.cached = { mtimeMs: st.mtimeMs, size: st.size, data: structuredClone(pruned) };
+    } catch {
+      this.cached = null;
+    }
+    this.events.emit("change");
   }
 
   runs(): AutoRunRecord[] {

@@ -439,6 +439,13 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
     }
 
     const signals = extractFrictionSignals(messages);
+    for (const s of signals) {
+      db.recordLearningSignal({
+        workspaceId: workspace.id,
+        kind: "friction",
+        signature: `${s.kind}:${clip(s.summary, 60)}`
+      });
+    }
     const gate = retroGate(messages, signals);
     if (!gate.pass) {
       return { retro: record({ status: "skipped", reason: gate.reason, signals }), items: [] };

@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import path from "node:path";
 import {
   RepoHubStore,
   type AgentAdapter,
@@ -15,6 +16,7 @@ import type {
 import {
   appendAgentsRule,
   appendLessonLine,
+  formatAgentsRuleLine,
   formatLessonLine,
   isFileRolePath,
   isIsoDate,
@@ -666,6 +668,98 @@ export async function approveReviewItem(opts: {
       resolvedAt: new Date().toISOString()
     })!;
 
+    const summary = await opts.store.getSummary();
+    return { item: updated, written, summary };
+  } finally {
+    approvingReviewIds.delete(opts.itemId);
+  }
+}
+
+/**
+ * Graduates a lesson review item into an `AGENTS.md` rule (or check proposal) and logs a
+ * `graduated_check` signal in `learning_signals` (ADR 0025 learning ladder).
+ */
+export async function graduateReviewItem(opts: {
+  db: HubDatabase;
+  store: LayeredContextStore;
+  workspace: WorkspaceRecord;
+  itemId: string;
+  target?: "agents-rule" | "verify-check";
+  now?: Date;
+}): Promise<{
+  item: ReviewItemRecord;
+  written: unknown;
+  summary: WorkspaceContextSummary;
+}> {
+  if (approvingReviewIds.has(opts.itemId)) {
+    throw new CaptureHttpError(409, `Review item ${opts.itemId} is already being processed`);
+  }
+  approvingReviewIds.add(opts.itemId);
+  try {
+    const existing = opts.db.getReviewItem(opts.itemId);
+    if (!existing) {
+      throw new CaptureHttpError(404, `Unknown review item: ${opts.itemId}`);
+    }
+    if (existing.kind !== "lesson") {
+      throw new CaptureHttpError(400, "Only lesson review items can be graduated into permanent rules or checks");
+    }
+    if (existing.status === "dropped") {
+      throw new CaptureHttpError(409, "Dropped review items cannot be graduated");
+    }
+    const lesson = lessonFromPayload(existing.payload, existing.title, todayIsoDate(opts.now));
+    if (!lesson) {
+      throw new CaptureHttpError(400, "Lesson requires a mistake and a rule before graduating");
+    }
+
+    const target = opts.target ?? "agents-rule";
+    let written: unknown;
+    if (opts.workspace.kind === "repo") {
+      const worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
+      const appended = await appendAgentsRule({
+        root: worktreePath,
+        lesson:
+          target === "verify-check"
+            ? { ...lesson, rule: `[Check] ${lesson.rule}` }
+            : lesson
+      });
+      written = { ...appended, worktreePath, target };
+    } else {
+      const agentsPath = path.join(opts.workspace.path, "AGENTS.md");
+      const ruleLesson =
+        target === "verify-check"
+          ? { ...lesson, rule: `[Check] ${lesson.rule}` }
+          : lesson;
+      const line = formatAgentsRuleLine(ruleLesson);
+      let cur = "";
+      try {
+        cur = await fs.readFile(agentsPath, "utf8");
+      } catch {
+        cur = "# Global Brain\n";
+      }
+      if (!cur.includes(line)) {
+        const prefix = cur.includes("## Learned rules") ? "" : "\n## Learned rules\n\n";
+        await fs.writeFile(agentsPath, `${cur.trimEnd()}${prefix}${prefix ? "" : "\n"}${line}\n`, "utf8");
+      }
+      written = { path: agentsPath, appended: true, target };
+    }
+
+    const nextPayload = {
+      ...existing.payload,
+      ...lesson,
+      form: "agents-rule",
+      graduatedTo: target,
+      graduatedAt: new Date().toISOString()
+    };
+    const updated = opts.db.updateReviewItem(existing.id, {
+      payload: nextPayload,
+      status: "approved",
+      resolvedAt: existing.resolvedAt ?? new Date().toISOString()
+    })!;
+    opts.db.recordLearningSignal({
+      workspaceId: opts.workspace.id,
+      kind: "graduated_check",
+      signature: `${target}:${lesson.mistake.slice(0, 80)}`
+    });
     const summary = await opts.store.getSummary();
     return { item: updated, written, summary };
   } finally {
