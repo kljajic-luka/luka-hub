@@ -38,7 +38,8 @@ import type {
   WorkspaceRolePaths,
   WorkspaceWithMeta,
   AutoRunAccountView,
-  AutoRunState
+  AutoRunState,
+  HubUpdateState
 } from "./types.ts";
 
 const TOKEN_STORAGE_KEY = "luka_hub_token";
@@ -1097,6 +1098,30 @@ export async function setMorningBriefVerdict(
     body: JSON.stringify({ ...input, via: "card" })
   });
   return data.brief;
+}
+
+// ---- One-tap hub update (ADR 0028) ----
+
+export type HubUpdateStateOrOff = HubUpdateState | { enabled: false };
+
+export async function fetchHubUpdate(): Promise<HubUpdateStateOrOff> {
+  return apiJson<HubUpdateStateOrOff>("/api/hub/update");
+}
+
+export async function checkHubUpdate(): Promise<HubUpdateState> {
+  return apiJson<HubUpdateState>("/api/hub/update/check", { method: "POST" });
+}
+
+export async function applyHubUpdate(): Promise<HubUpdateState> {
+  return apiJson<HubUpdateState>("/api/hub/update", { method: "POST" });
+}
+
+/** The server's boot id: a new one means it restarted. Public, so it works mid-restart. */
+export async function fetchHealthBoot(): Promise<string | null> {
+  const res = await fetch("/api/health", { cache: "no-store" });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { boot?: string };
+  return data.boot ?? null;
 }
 
 // ---- Auto-run supervisor (ADR 0027) ----
