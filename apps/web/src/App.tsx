@@ -95,6 +95,7 @@ import { OutputPreviewModal } from "./components/OutputPreviewModal.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { AutoRunPill, AutoRunSheet, AutoRunThreadBar } from "./components/AutoRunSupervisor.tsx";
+import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 import type {
   ActiveChainState,
   AutoRunState,
@@ -237,6 +238,8 @@ function deriveThreadTitle(prompt: string): string {
 }
 
 export function App() {
+  // ADR 0028: a page left open on an old build reloads when it comes back into view.
+  useReloadOnNewBuild();
   const [openedBriefDate] = useState(() => briefDateFromSearch(window.location.search));
   // Auto-run supervisor (ADR 0027): live state over SSE; a push opens the sheet with ?autoRuns=1.
   const [autoRunState, setAutoRunState] = useState<AutoRunState | null>(null);

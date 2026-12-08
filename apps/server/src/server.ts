@@ -137,6 +137,7 @@ import {
 import { WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes } from "./autoRun/routes.js";
+import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
 import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
 import type { WatchService } from "./watch/service.js";
 
@@ -186,6 +187,8 @@ export interface AppServerDeps {
    * `/api/auto-runs` answers `enabled: false`.
    */
   autoRun?: Omit<AutoRunServiceOptions, "db" | "runs" | "ensureWorkspace" | "resolveGitIdentity" | "narratorAdapter" | "accounts">;
+  /** One-tap update from main (ADR 0028); the server adds what would block a restart. */
+  selfUpdate?: Omit<HubUpdaterOptions, "busy">;
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
@@ -1101,7 +1104,8 @@ export function createAppServer(deps: AppServerDeps) {
     await next();
   });
 
-  app.get("/api/health", (c) => c.json({ ok: true }));
+  // `boot` changes on every start, so an open page can tell the hub restarted (ADR 0028).
+  app.get("/api/health", (c) => c.json({ ok: true, boot: BOOT_ID }));
 
   app.use("/api/*", async (c, next) => {
     if (c.req.path === "/api/health") {
@@ -3914,6 +3918,22 @@ export function createAppServer(deps: AppServerDeps) {
   registerWatchRoutes(app, deps.watch);
   registerAutoRunRoutes(app, autoRun, { heartbeatMs });
 
+  // A restart for an update must not cut off a chat turn or an auto-run (ADR 0028).
+  const updater = deps.selfUpdate
+    ? new HubUpdater({
+        ...deps.selfUpdate,
+        busy: () => {
+          const out: string[] = [];
+          const live = autoRun ? autoRun.state().runs.filter((r) => r.live).length : 0;
+          const chats = runs.listActive().filter((r) => !(r.threadId && db.getThread(r.threadId)?.autoRunId)).length;
+          if (live) out.push(`${live} auto-run${live === 1 ? " is" : "s are"} working. Update after ${live === 1 ? "it finishes" : "they finish"}, or stop ${live === 1 ? "it" : "them"} first.`);
+          if (chats) out.push(`${chats} chat turn${chats === 1 ? " is" : "s are"} still running.`);
+          return out;
+        }
+      })
+    : undefined;
+  registerUpdateRoutes(app, updater);
+
   app.all("/api/*", (c) => {
     return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
   });
@@ -3945,5 +3965,5 @@ export function createAppServer(deps: AppServerDeps) {
 
   const server = createAdaptorServer({ fetch: app.fetch });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun };
+  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater };
 }

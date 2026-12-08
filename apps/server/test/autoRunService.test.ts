@@ -153,6 +153,65 @@ describe("auto-run service and routes", () => {
     expect((await call("POST", "/api/auto-runs/nope/stop")).status).toBe(404);
   });
 
+  it("serves a run's screenshots, phone first, and nothing outside its shots folder (ADR 0028)", async () => {
+    const m = fakeShell({ numstat });
+    const { service, app, call } = setup(m.shell, fakeTurn(writes()).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    const id = (start.body.runs as { id: string }[])[0].id;
+    await until(() => service.state().runs[0]?.status === "merged");
+    const shots = path.join(service.runner.autoRunDir, "runs", id, "shots");
+    fs.mkdirSync(shots, { recursive: true });
+    const png = Buffer.from("89504e470d0a1a0a", "hex");
+    for (const f of ["home-1440-light.png", "home-390-dark.png", "home-390-light.png", "notes.txt"]) fs.writeFileSync(path.join(shots, f), png);
+    fs.writeFileSync(path.join(service.runner.autoRunDir, "secret.png"), png);
+    fs.symlinkSync(path.join(service.runner.autoRunDir, "secret.png"), path.join(shots, "link.png"));
+    expect(service.state().runs[0].shots?.map((s) => s.file)).toEqual(["home-390-dark.png", "home-390-light.png", "home-1440-light.png", "link.png"]);
+    const ok = await app.request(`/api/auto-runs/${id}/shots/home-390-dark.png`);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("content-type")).toBe("image/png");
+    for (const bad of ["notes.txt", "..%2Fsecret.png", "link.png", "missing.png"]) {
+      expect((await app.request(`/api/auto-runs/${id}/shots/${bad}`)).status).toBe(404);
+    }
+    expect((await app.request(`/api/auto-runs/nope/shots/home-390-dark.png`)).status).toBe(404);
+  });
+
+  it("titles the thread at a word boundary and shows a repair turn in it", async () => {
+    let rebased = false;
+    let attempts = 0;
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => {
+        if (cmd !== "git") return undefined;
+        if (args[0] === "merge-base" && args[1] === "--is-ancestor") return { code: rebased ? 0 : 1 };
+        if (args.includes("rebase") && !args.includes("--abort")) return { code: 1 };
+        if (args[0] === "diff" && args.includes("--diff-filter=U")) return { code: 0, stdout: "apps/web/src/App.tsx\n" };
+        return undefined;
+      }
+    });
+    const topic = "On the phone: unclip 320 px headers and review sheets, and bring verdict, diff, and resume controls up to 44 pt touch targets";
+    const agent = fakeTurn((input) => {
+      attempts += 1;
+      if (attempts === 2) rebased = true;
+      const [runDir] = input.addDirs;
+      fs.writeFileSync(path.join(runDir, "claim.txt"), `${topic}\nToday, when I review on a phone, I pan. After this change, I can read.\n`);
+      fs.writeFileSync(path.join(runDir, "result.json"), JSON.stringify({ type: "fix", slug: "phone-targets", title: "Phone targets", body: "b", notice: "n" }));
+      return {};
+    });
+    const { service, db, call } = setup(m.shell, agent.turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    const threadId = (start.body.runs as { threadId: string }[])[0].threadId;
+    await until(() => service.state().runs[0]?.status === "merged");
+    const title = db.getThread(threadId)!.title;
+    expect(title.length).toBeLessThanOrEqual(120);
+    expect(title.endsWith("…")).toBe(true);
+    expect(`A1 · ${topic}`.startsWith(title.slice(0, -1))).toBe(true);
+    const kinds = db.listMessages(threadId).map((msg) => (msg.metadata as { autoRun?: { kind: string } })?.autoRun?.kind);
+    expect(kinds).toEqual(["brief", "turn", "repair", "turn", "receipt"]);
+    const receipt = db.listMessages(threadId).at(-1)!.content;
+    expect(receipt).toMatch(/Repaired once: Resolving conflicts with main in App\.tsx/);
+    expect(service.state().runs[0].repairs?.[0].endedAt).toBeDefined();
+  });
+
   it("streams state snapshots over SSE", async () => {
     const m = fakeShell({ numstat });
     const { app } = setup(m.shell, fakeTurn(writes()).turn);

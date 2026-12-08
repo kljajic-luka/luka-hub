@@ -1,0 +1,246 @@
+import { ArrowDownToLine, ArrowUpRight, LoaderCircle, RotateCw, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, applyHubUpdate, fetchHealthBoot, fetchHubUpdate } from "../api.ts";
+import type { HubUpdateState } from "../types.ts";
+import { changeLabel, hubUpdateView, pollDelay } from "../utils/hubUpdate.ts";
+
+/**
+ * One-tap hub update (ADR 0028). Shown on Home when main has moved past the build the
+ * hub runs: what merged, and "Update now". The server pulls, builds and restarts under
+ * its supervisor (the Mac app or launchd); this page waits for the new boot and reloads.
+ * The iPhone app is a web view of the same page, so it updates the same way.
+ */
+
+const VISIBLE_CHANGES = 3;
+const REPO_PULL = "https://github.com/kljajic-luka/luka-hub/pull/";
+/** The commit the server ran when this page loaded: the code this page was built from. */
+let loadedRunning: string | null | undefined;
+
+function rememberLoaded(s: HubUpdateState | null) {
+  if (loadedRunning === undefined && s) loadedRunning = s.running;
+}
+
+/** Waits for a new boot id after a restart, then reloads; gives up after three minutes. */
+async function reloadAfterRestart(oldBoot: string, onTimeout: () => void) {
+  const end = Date.now() + 3 * 60_000;
+  while (Date.now() < end) {
+    await new Promise((r) => window.setTimeout(r, 1_000));
+    try {
+      const boot = await fetchHealthBoot();
+      if (boot && boot !== oldBoot) {
+        window.location.reload();
+        return;
+      }
+    } catch {
+      // Still restarting.
+    }
+  }
+  onTimeout();
+}
+
+/**
+ * Reloads a page left open on an old build (another device updated the hub, or the
+ * Mac restarted it) at the moment it comes back into view, before anything is typed.
+ */
+export function useReloadOnNewBuild() {
+  useEffect(() => {
+    let cancelled = false;
+    let boot: string | null = null;
+    void fetchHealthBoot()
+      .then((b) => (boot = b))
+      .catch(() => undefined);
+    void fetchHubUpdate()
+      .then((s) => rememberLoaded(s.enabled ? s : null))
+      .catch(() => undefined);
+    const onVisible = async () => {
+      if (document.visibilityState !== "visible" || !boot || !loadedRunning) return;
+      try {
+        const now = await fetchHealthBoot();
+        if (cancelled || !now || now === boot) return;
+        const s = await fetchHubUpdate();
+        if (!cancelled && s.enabled && s.running && s.running !== loadedRunning) window.location.reload();
+        else boot = now;
+      } catch {
+        // Offline or restarting: try again next time.
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+}
+
+export function HubUpdateCard() {
+  const [state, setState] = useState<HubUpdateState | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lost, setLost] = useState(false);
+  const last = useRef<HubUpdateState | null>(null);
+  const waiting = useRef(false);
+  const kick = useRef<() => void>(() => undefined);
+
+  const show = useCallback((s: HubUpdateState | null) => {
+    rememberLoaded(s);
+    last.current = s;
+    setState(s);
+  }, []);
+
+  // One poll loop: every 5 minutes, every 1.2 s while it updates, and on coming back into view.
+  useEffect(() => {
+    let timer = 0;
+    let cancelled = false;
+    const tick = async () => {
+      window.clearTimeout(timer);
+      const before = last.current;
+      let s: HubUpdateState | null = null;
+      let reached = true;
+      try {
+        const res = await fetchHubUpdate();
+        s = res.enabled ? res : null;
+      } catch {
+        reached = false;
+      }
+      if (cancelled) return;
+      if (reached) show(s);
+      const restarting = s?.status === "restarting" ? s.boot : !reached && before?.status === "updating" ? before.boot : null;
+      if (restarting && !waiting.current) {
+        // A failed poll while it updated means the server is already restarting.
+        waiting.current = true;
+        void reloadAfterRestart(restarting, () => setLost(true));
+      }
+      timer = window.setTimeout(() => void tick(), pollDelay(reached ? s : before));
+    };
+    kick.current = () => void tick();
+    void tick();
+    const onVisible = () => document.visibilityState === "visible" && void tick();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [show]);
+
+  const apply = async () => {
+    setApplying(true);
+    setError(null);
+    try {
+      show(await applyHubUpdate());
+    } catch (err) {
+      setError(err instanceof ApiError || err instanceof Error ? err.message : String(err));
+    } finally {
+      setApplying(false);
+      kick.current();
+    }
+  };
+
+  const view = hubUpdateView(state, loadedRunning ?? null);
+  if (view.kind === "hidden" || !state) return null;
+
+  const busy = view.kind === "updating" || view.kind === "restarting";
+  const changes = showAll ? state.changes : state.changes.slice(0, VISIBLE_CHANGES);
+  const more = Math.max(0, state.behind - VISIBLE_CHANGES);
+
+  return (
+    <section aria-labelledby="hub-update-heading" className="rounded-2xl bg-[var(--bg-surface)] p-4 hairline sm:p-5">
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden
+          className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+            view.kind === "failed" ? "bg-[var(--status-err)]/12 text-[var(--status-err)]" : "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+          }`}
+        >
+          {busy ? (
+            <LoaderCircle className="h-4 w-4 animate-spin" />
+          ) : view.kind === "failed" ? (
+            <TriangleAlert className="h-4 w-4" />
+          ) : view.kind === "reload" ? (
+            <RotateCw className="h-4 w-4" />
+          ) : (
+            <ArrowDownToLine className="h-4 w-4" />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 id="hub-update-heading" className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]" aria-live="polite">
+            {view.title}
+          </h2>
+          {view.kind === "available" && (
+            <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">
+              Running {state.running} · main is at {state.latest}
+            </p>
+          )}
+          {(view.kind === "failed" || view.kind === "reload" || (view.kind === "available" && view.detail)) && (
+            <p className={`mt-1 text-[13px] leading-[1.5] ${view.kind === "failed" ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>
+              {view.detail}
+            </p>
+          )}
+          {busy && (
+            <p className="mt-1 text-[13px] leading-[1.5] text-[var(--text-secondary)]">
+              {lost
+                ? "The hub hasn't come back yet. Check .hub/server.log on the Mac."
+                : "This page reloads by itself when the new version is up."}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {view.kind === "available" && state.changes.length > 0 && (
+        <ul className="mt-3 space-y-1.5 border-t border-[var(--border-hairline)] pt-3">
+          {changes.map((c) => (
+            <li key={c.sha} className="flex items-baseline gap-2 text-[13px] leading-snug">
+              <span aria-hidden className="dot mt-[5px] shrink-0 bg-[var(--text-subtle)]" />
+              <span className="min-w-0 flex-1 text-[var(--text-primary)]">{changeLabel(c)}</span>
+              {c.pr && (
+                <a
+                  href={`${REPO_PULL}${c.pr}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hit-44 inline-flex shrink-0 items-center gap-0.5 rounded-md text-[12px] tabular-nums text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  aria-label={`Open PR ${c.pr} on GitHub`}
+                >
+                  #{c.pr}
+                  <ArrowUpRight className="h-3 w-3" aria-hidden />
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {view.kind !== "updating" && view.kind !== "restarting" && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {view.kind === "reload" ? (
+            <button type="button" className="btn btn-primary btn-sm hit-44" onClick={() => window.location.reload()}>
+              <RotateCw className="h-3.5 w-3.5" aria-hidden />
+              Reload
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm hit-44"
+              onClick={() => void apply()}
+              disabled={applying || (view.kind === "available" && view.blocked)}
+              title={view.kind === "available" && view.blocked ? (view.detail ?? undefined) : undefined}
+            >
+              {applying ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden />}
+              {view.kind === "failed" ? "Try again" : "Update now"}
+            </button>
+          )}
+          {view.kind === "available" && more > 0 && (
+            <button type="button" className="btn btn-ghost btn-sm hit-44" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+              {showAll ? "Show fewer" : `Show ${Math.min(more, state.changes.length - VISIBLE_CHANGES)} more`}
+            </button>
+          )}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-[12.5px] text-[var(--status-err)]">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}

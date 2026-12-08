@@ -34,6 +34,25 @@ export interface AutoRunClaim {
   promise?: string;
 }
 
+/**
+ * One automatic repair turn (ADR 0028): the runner sends a conflict with main, a red local
+ * check or a guardrail miss back to the same agent conversation instead of holding the run.
+ */
+export interface AutoRunRepair {
+  at: string;
+  kind: "conflict" | "checks" | "guardrails";
+  /** One plain line for the card ("Resolving conflicts with main in App.tsx"). */
+  summary: string;
+  /** Set when the repair turn ended. */
+  endedAt?: string;
+}
+
+/** The run's diff against main so far, committed or not (ADR 0028). */
+export interface AutoRunDiff {
+  lines: number;
+  files: number;
+}
+
 export interface AutoRunRevert {
   status: "running" | "merged" | "ready" | "failed";
   at: string;
@@ -76,6 +95,10 @@ export interface AutoRunRecord {
   /** Runs started together (one Start or one launchd tick). */
   batchId?: string;
   steers?: { at: string; message: string }[];
+  /** Automatic repair turns, oldest first (ADR 0028). */
+  repairs?: AutoRunRepair[];
+  /** Live size of the change against the guardrail budget (ADR 0028). */
+  diff?: AutoRunDiff;
   revert?: AutoRunRevert;
   /** When Luka last looked at this finished run (clears "needs you"). */
   seenAt?: string;

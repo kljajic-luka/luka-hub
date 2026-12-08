@@ -5,3 +5,4 @@ dist/
 .hub/
 *.tsbuildinfo
 .claude/launch.json
+qa-shots/

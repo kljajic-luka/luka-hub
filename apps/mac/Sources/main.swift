@@ -6,6 +6,8 @@ private let hubPort = 3001
 private let hubBaseURL = URL(string: "http://127.0.0.1:\(hubPort)/")!
 private let hubHealthURL = URL(string: "http://127.0.0.1:\(hubPort)/api/health")!
 private let hubActiveRunsURL = URL(string: "http://127.0.0.1:\(hubPort)/api/runs/active")!
+/// The server exits with this code after a one-tap update has built the new version (ADR 0028).
+private let hubRestartExitCode: Int32 = 75
 
 final class WindowController: NSObject, NSWindowDelegate {
   func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -307,9 +309,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   // MARK: - Server Lifecycle
 
-  private func ensureServerAndLoad() {
+  /// Starts the server unless one already answers. With `reload: false` (after an update)
+  /// the open page stays and reloads itself once it sees the new build.
+  private func ensureServerAndLoad(reload: Bool = true) {
     if isHealthySync(timeout: 0.35) {
-      webView.load(URLRequest(url: hubBaseURL))
+      if reload { webView.load(URLRequest(url: hubBaseURL)) }
       return
     }
     do {
@@ -325,16 +329,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     healthPollTimer?.invalidate()
     healthPollTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
       Task { @MainActor in
-        self?.pollUntilHealthy()
+        self?.pollUntilHealthy(reload: reload)
       }
     }
   }
 
-  private func pollUntilHealthy() {
+  private func pollUntilHealthy(reload: Bool = true) {
     if isHealthySync(timeout: 0.25) {
       healthPollTimer?.invalidate()
       healthPollTimer = nil
-      webView.load(URLRequest(url: hubBaseURL))
+      if reload { webView.load(URLRequest(url: hubBaseURL)) }
       return
     }
     if Date() > startupDeadline {
@@ -388,6 +392,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let self, !self.isTerminating else { return }
         if self.serverProcess === terminated {
           self.serverProcess = nil
+          if terminated.terminationStatus == hubRestartExitCode {
+            // An update finished building: start the new server, keep the page.
+            try? self.logHandle?.close()
+            self.logHandle = nil
+            self.ensureServerAndLoad(reload: false)
+            return
+          }
           if !self.pendingErrorShown {
             let logPath = URL(fileURLWithPath: self.repoRoot).appendingPathComponent(".hub/server.log").path
             self.showErrorPage(
@@ -428,6 +439,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     env["PERSONAL_GIT_NAME"] = env["PERSONAL_GIT_NAME"] ?? "Luka Kljajic"
     env["PERSONAL_GIT_EMAIL"] = env["PERSONAL_GIT_EMAIL"] ?? "luka.kljajic@outlook.com"
     env["HUB_WORKSPACE_ROOTS"] = env["HUB_WORKSPACE_ROOTS"] ?? "\(home)/Desktop/MaliRitam"
+    // Lets the server offer one-tap updates: this app starts it again after exit code 75.
+    env["LUKA_HUB_SUPERVISOR"] = "mac-app"
 
     // Optional overrides in .hub/mac-app.env
     let envFile = URL(fileURLWithPath: repoRoot).appendingPathComponent(".hub/mac-app.env").path

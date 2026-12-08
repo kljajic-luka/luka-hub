@@ -25,7 +25,15 @@ export function pr(overrides: Partial<PullRequestSnapshot> = {}): PullRequestSna
  * A fake machine: git, npm and gh answer from a script, and every call is recorded.
  * `hold` lets a test pause a command (a push, the CI poll, the merge) until it says so.
  */
-export function fakeShell(o: { numstat: string; ci?: "passed" | "failed" | "pending"; hold?: (cmd: string, args: string[]) => Promise<void> | void } = { numstat: "" }) {
+export function fakeShell(
+  o: {
+    numstat: string;
+    ci?: "passed" | "failed" | "pending";
+    hold?: (cmd: string, args: string[]) => Promise<void> | void;
+    /** Answers a call before the defaults do (undefined falls through). */
+    on?: (cmd: string, args: string[], opts: ShellOptions) => { code: number; stdout?: string; stderr?: string } | undefined;
+  } = { numstat: "" }
+) {
   const calls: { cmd: string; args: string[]; cwd: string }[] = [];
   let merged = false;
   const snapshot = () => ({
@@ -38,6 +46,8 @@ export function fakeShell(o: { numstat: string; ci?: "passed" | "failed" | "pend
   const shell: Shell = async (cmd, args, opts: ShellOptions) => {
     calls.push({ cmd, args, cwd: opts.cwd });
     await o.hold?.(cmd, args);
+    const custom = o.on?.(cmd, args, opts);
+    if (custom) return { stdout: "", stderr: "", ...custom };
     const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
     if (cmd === "agy" && args[0] === "models") return ok("gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n");
     if (cmd === "git") {
@@ -48,8 +58,13 @@ export function fakeShell(o: { numstat: string; ci?: "passed" | "failed" | "pend
       }
       if (args[0] === "remote") return ok("https://github.com/kljajic-luka/luka-hub.git\n");
       if (args[0] === "rev-list") return ok("1\n");
-      if (args[0] === "rev-parse") return ok("base\n");
+      if (args[0] === "rev-parse") return ok(args.includes("HEAD") ? "abc\n" : "base\n");
       if (args[0] === "diff" && args.includes("--numstat")) return ok(o.numstat);
+      return ok();
+    }
+    if (cmd === "npm" && args[0] === "ci") {
+      fs.mkdirSync(path.join(opts.cwd, "node_modules"), { recursive: true });
+      fs.writeFileSync(path.join(opts.cwd, "node_modules", ".package-lock.json"), "{}");
       return ok();
     }
     if (cmd === "gh") {
@@ -85,8 +100,8 @@ export function fakeTurn(script: (input: AgentTurnInput, n: number) => Promise<P
 }
 
 export const writes = (result: object | null = goodResult) => (input: AgentTurnInput) => {
-  const [runDir, claimsDir] = input.addDirs;
-  fs.writeFileSync(path.join(claimsDir, "a1.txt"), "Resume from the brief\nToday, when I open the hub, I have to scroll. After this change, I can tap once.\n");
+  const [runDir] = input.addDirs;
+  fs.writeFileSync(path.join(runDir, "claim.txt"), "Resume from the brief\nToday, when I open the hub, I have to scroll. After this change, I can tap once.\n");
   if (result) fs.writeFileSync(path.join(runDir, "result.json"), JSON.stringify(result));
   return {};
 };
