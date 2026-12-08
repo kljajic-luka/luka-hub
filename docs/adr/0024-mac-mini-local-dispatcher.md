@@ -1,7 +1,7 @@
 # 0024. Mac mini local dispatcher: a deterministic loop that triggers the big agents
 
 - Date: 2026-12-08
-- Status: Accepted (nothing built yet)
+- Status: Accepted (Phase 1 built on `feat/mac-mini-phase-1`, 2026-12-08)
 - Deciders: Luka (four rounds of interactive answers), Claude Code
 - Input: deep research report "Mac Mini Local Agent Architecture" (43 pages, Serbian, produced from the prompt in `docs/ideas/2026-12-06-mac-mini-local-agent-research-prompt.md`). Findings summarized in `docs/ideas/2026-12-08-mac-mini-local-agent-research-findings.md`.
 
@@ -27,6 +27,17 @@ Luka also wants the loop to be **deterministic AI**: the same inputs always give
 | 8 | Google accounts | **Keep the ADR 0013 switcher, never automate it.** The dispatcher uses whichever account is active, never switches, and never polls all three accounts. |
 | 9 | Morning brief | **07:15**, a **hub card + phone push** (iPhone app over Tailscale) with Approve / Edit / Reject, plus a copy at `.hub/outbox/morning-brief-YYYY-MM-DD.md`. It lists overnight dispatches, their draft PRs and check results, shadow picks waiting for a tap, quota, and decisions waiting on Luka. It is the only standing job; the collectors exist to feed it and the dispatcher, with no separate alerting job. |
 | 10 | Containment | The dispatcher worker runs as an unprivileged macOS user `hubwatch` inside Anthropic `srt` with an explicit `denyRead` outside its folder, plus a `pf` egress anchor (loopback plus `api.github.com` for the poller only). The LLM gets zero tools, and every output is validated with Zod. The audit log is a JSONL file owned by Luka with `chflags uappnd`. Kill switch: `.hub/STOP_AGENT` (a hub button), checked before every step. Brief cards render with no remote images (CSP `img-src 'self'`). The big agents are started by the hub under Luka's user, as today; only the hub's dispatch endpoint can start them, never the worker directly. |
+
+## Phase 1 decisions (2026-12-08, Luka's answers)
+
+| # | Topic | Decision |
+|---|---|---|
+| P1 | Phone push | **Self-hosted ntfy** on the Mac mini, reached over Tailscale, with the ntfy iOS app. The free Apple ID can't use APNs. ntfy.sh only gets a poll request (message id), never the text. ntfy has no supported macOS server build, so it is **built from source and run under launchd** (about 20-30 MB of RAM), not in a Docker VM. |
+| P2 | FileVault | **Off, with automatic login and a UPS.** Claude Code's login lives in the Keychain, so the hub is a LaunchAgent in a logged-in session that comes back unattended after a power cut. |
+| P3 | Hub placement | The collectors and the brief run **only where `HUB_MORNING_BRIEF=true`** (the Mac mini). The MacBook keeps its interactive hub with them off. |
+| P4 | Brief actions | Approve / Edit / Reject **record a verdict only** (SQLite verdict log for Phase 3 scoring). No repo writes. The push's Approve button posts the same verdict. |
+
+Phase 1 also settled the report defaults below: a fine-grained read-only PAT (`HUB_GITHUB_READ_TOKEN`, stripped from agent envs) with ETag polling every 5 minutes, and the `statusLine` quota file. Setup is in `docs/mac-mini.md`.
 
 ## Defaults from the report, not yet confirmed by Luka
 
@@ -55,5 +66,5 @@ Every phase ends with a stop check. Stopping is a valid result.
 
 - Stage C (fully auto) criteria: a new ADR when Stage B has run for a while.
 - Tier 2 Haiku fallback: keep or drop?
-- Does the whole hub move to the Mac mini, or does the MacBook keep an interactive hub too?
-- FileVault on the Mac mini: off with a UPS, or on with a manual unlock after a power cut?
+- ~~Does the whole hub move to the Mac mini?~~ Settled for Phase 1 (P3): the MacBook keeps an interactive hub with the watch loop off.
+- ~~FileVault on the Mac mini?~~ Settled (P2): off, with automatic login and a UPS.
