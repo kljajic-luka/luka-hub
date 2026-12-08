@@ -252,6 +252,7 @@ export interface MessageMetadata {
   contextUsage?: ContextWindowUsage;
   activity?: AgentActivityItem[];
   error?: string;
+  cancelled?: boolean;
   bridge?: string;
   chainStep?: string;
   outputs?: RunOutputRecord[];

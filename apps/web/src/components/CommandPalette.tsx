@@ -9,6 +9,7 @@ import {
   Home,
   Image as ImageIcon,
   Layers,
+  MessageSquare,
   MessageSquarePlus,
   Moon,
   Play,
@@ -20,24 +21,28 @@ import {
   VolumeX,
   X
 } from "lucide-react";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type {
   GrokPersonaInfo,
+  ThreadRecord,
   TwoStepChainPreset,
   WorkspaceWithMeta
 } from "../types.ts";
 import { CHAIN_PRESETS } from "../utils/format.ts";
+import { searchThreads } from "../utils/threadSearch.ts";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workspaces: WorkspaceWithMeta[];
+  threads: ThreadRecord[];
   personas: GrokPersonaInfo[];
   theme: "dark" | "light";
   activeWorkspaceKind: "brain" | "repo";
   onGoHome: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
+  onSelectThread: (thread: ThreadRecord) => void;
   onNewThread: () => void;
   onSelectAgent: (agentId: string, personaId?: string) => void;
   onOpenCapture: (kind: "idea" | "adr" | "state") => void;
@@ -58,11 +63,13 @@ export function CommandPalette({
   open,
   onOpenChange,
   workspaces,
+  threads,
   personas,
   theme,
   activeWorkspaceKind,
   onGoHome,
   onSelectWorkspace,
+  onSelectThread,
   onNewThread,
   onSelectAgent,
   onOpenCapture,
@@ -82,6 +89,16 @@ export function CommandPalette({
   const [selectedChain, setSelectedChain] = useState<TwoStepChainPreset | null>(null);
   const [chainPrompt, setChainPrompt] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const keyboardNavigation = useRef(false);
+  const listId = useId();
+
+  function changeQuery(value: string) {
+    setQuery(value);
+    setActiveIndex(0);
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }
 
   function closeAndReset() {
     setQuery("");
@@ -290,20 +307,35 @@ export function CommandPalette({
 
     const q = query.trim().toLowerCase();
     if (!q) return items;
-    return items.filter(
+    const matchingActions = items.filter(
       (i) =>
         i.label.toLowerCase().includes(q) ||
         i.group.toLowerCase().includes(q) ||
         (i.hint?.toLowerCase().includes(q) ?? false)
     );
+    const workspaceNames = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]));
+    const matchingThreads = searchThreads(threads, workspaceNames, query).map((thread) => ({
+      id: `thread-${thread.id}`,
+      group: "Threads",
+      label: thread.title,
+      hint: workspaceNames.get(thread.workspaceId),
+      icon: MessageSquare,
+      run: () => {
+        closeAndReset();
+        onSelectThread(thread);
+      }
+    }));
+    return [...matchingThreads, ...matchingActions];
   }, [
     query,
     workspaces,
+    threads,
     personas,
     theme,
     activeWorkspaceKind,
     onGoHome,
     onSelectWorkspace,
+    onSelectThread,
     onNewThread,
     onSelectAgent,
     onOpenCapture,
@@ -332,14 +364,16 @@ export function CommandPalette({
   ];
   const clampedIndex = Math.min(activeIndex, Math.max(flat.length - 1, 0));
   const activeId = flat[clampedIndex]?.id;
+  const optionId = (id: string) => `${listId}-${id}`;
 
   function onListKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "ArrowDown") {
+    if (e.nativeEvent.isComposing || flat.length === 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIndex((i) => Math.min(i + 1, flat.length - 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActiveIndex((i) => Math.max(i - 1, 0));
+      const offset = e.key === "ArrowDown" ? 1 : -1;
+      const next = (clampedIndex + offset + flat.length) % flat.length;
+      keyboardNavigation.current = next !== clampedIndex;
+      setActiveIndex(next);
     } else if (e.key === "Enter") {
       e.preventDefault();
       flat[clampedIndex]?.run();
@@ -347,9 +381,10 @@ export function CommandPalette({
   }
 
   useEffect(() => {
-    if (!activeId) return;
-    document.getElementById(`cmd-${activeId}`)?.scrollIntoView({ block: "nearest" });
-  }, [activeId]);
+    if (!keyboardNavigation.current) return;
+    keyboardNavigation.current = false;
+    if (activeId) document.getElementById(`${listId}-${activeId}`)?.scrollIntoView({ block: "nearest" });
+  }, [activeId, listId]);
 
   return (
     <Dialog.Root
@@ -371,18 +406,33 @@ export function CommandPalette({
           <div className="flex items-center gap-3 px-4 py-3 hairline-b">
             <Search className="h-[18px] w-[18px] shrink-0 text-[var(--text-muted)]" />
             <input
+              ref={inputRef}
               type="text"
-              autoFocus
-              placeholder={selectedChain ? selectedChain.label : "Search companies, agents and actions"}
+              role="combobox"
+              aria-label="Search threads and actions"
+              aria-expanded={!selectedChain}
+              aria-controls={selectedChain ? undefined : listId}
+              aria-autocomplete="list"
+              aria-activedescendant={!selectedChain && activeId ? optionId(activeId) : undefined}
+              placeholder={selectedChain ? selectedChain.label : "Search threads, companies and actions"}
               value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setActiveIndex(0);
-              }}
+              onChange={(e) => changeQuery(e.target.value)}
               onKeyDown={selectedChain ? undefined : onListKeyDown}
               disabled={Boolean(selectedChain)}
               className="min-w-0 flex-1 bg-transparent text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:outline-none sm:text-[15px]"
             />
+            {query && !selectedChain && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm shrink-0"
+                onClick={() => {
+                  changeQuery("");
+                  inputRef.current?.focus();
+                }}
+              >
+                Clear
+              </button>
+            )}
             <Dialog.Close asChild>
               <button type="button" aria-label="Close command palette" className="btn-icon btn-icon-sm">
                 <X className="h-4 w-4" />
@@ -415,7 +465,10 @@ export function CommandPalette({
                 className="field resize-none"
               />
               <div className="flex items-center justify-between gap-2">
-                <button type="button" onClick={() => setSelectedChain(null)} className="btn btn-ghost">
+                <button type="button" onClick={() => {
+                  setSelectedChain(null);
+                  window.requestAnimationFrame(() => inputRef.current?.focus());
+                }} className="btn btn-ghost">
                   Back
                 </button>
                 <button type="submit" disabled={!chainPrompt.trim()} className="btn btn-primary">
@@ -425,18 +478,19 @@ export function CommandPalette({
               </div>
             </form>
           ) : (
-            <div className="safe-pb flex-1 overflow-y-auto thin-scroll p-2" role="listbox">
+            <div id={listId} ref={listRef} className="safe-pb flex-1 overflow-y-auto thin-scroll p-2" role="listbox" aria-label="Search results">
               {showChains && (
-                <div className="pb-1">
-                  <div className="menu-label">Review chains</div>
+                <div className="pb-1" role="group" aria-label="Review chains">
+                  <div className="menu-label" aria-hidden="true">Review chains</div>
                   {CHAIN_PRESETS.map((preset) => {
                     const id = `chain-${preset.id}`;
                     return (
                       <button
                         key={preset.id}
-                        id={`cmd-${id}`}
+                        id={optionId(id)}
                         type="button"
                         role="option"
+                        tabIndex={-1}
                         aria-selected={activeId === id}
                         data-active={activeId === id ? "true" : undefined}
                         onMouseMove={() => setActiveIndex(flat.findIndex((f) => f.id === id))}
@@ -457,16 +511,17 @@ export function CommandPalette({
               )}
 
               {groups.map(({ group, items }) => (
-                <div key={group} className="pb-1">
-                  <div className="menu-label">{group}</div>
+                <div key={group} className="pb-1" role="group" aria-label={group}>
+                  <div className="menu-label" aria-hidden="true">{group}</div>
                   {items.map((item) => {
                     const Icon = item.icon;
                     return (
                       <button
                         key={item.id}
-                        id={`cmd-${item.id}`}
+                        id={optionId(item.id)}
                         type="button"
                         role="option"
+                        tabIndex={-1}
                         aria-selected={activeId === item.id}
                         data-active={activeId === item.id ? "true" : undefined}
                         onMouseMove={() => setActiveIndex(flat.findIndex((f) => f.id === item.id))}
@@ -476,7 +531,7 @@ export function CommandPalette({
                         <Icon className="h-4 w-4 shrink-0" />
                         <span className="min-w-0 flex-1 truncate">{item.label}</span>
                         {item.hint && (
-                          <span className="max-w-[40%] shrink-0 truncate font-mono text-[11px] text-[var(--text-subtle)]">
+                          <span className="max-w-[40%] shrink-0 truncate font-mono text-[11px] text-[var(--text-muted)]">
                             {item.hint}
                           </span>
                         )}
@@ -487,7 +542,7 @@ export function CommandPalette({
               ))}
 
               {actions.length === 0 && (
-                <div className="px-3 py-10 text-center text-[13px] text-[var(--text-muted)]">No matches</div>
+                  <div role="status" className="px-3 py-10 text-center text-[13px] text-[var(--text-muted)]">No matching threads or actions</div>
               )}
             </div>
           )}
