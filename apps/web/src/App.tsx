@@ -129,6 +129,7 @@ import {
 } from "./utils/capacity.ts";
 import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
+import { briefDateFromSearch } from "./utils/morningBrief.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
 import {
@@ -210,7 +211,8 @@ function deriveThreadTitle(prompt: string): string {
 }
 
 export function App() {
-  const initialSavedThreadId = useMemo(getSavedLastThreadId, []);
+  const [openedBriefDate] = useState(() => briefDateFromSearch(window.location.search));
+  const initialSavedThreadId = useMemo(() => openedBriefDate ? null : getSavedLastThreadId(), [openedBriefDate]);
   const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
   const [booting, setBooting] = useState(true);
   const [identity, setIdentity] = useState<AuthIdentity | null>(null);
@@ -548,6 +550,10 @@ export function App() {
     }, tone === "error" ? 5500 : 3200);
   }, []);
 
+  const showBriefVerdictSaved = useCallback((message: string) => {
+    showToast(message, "success");
+  }, [showToast]);
+
   useEffect(() => () => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
   }, []);
@@ -797,9 +803,12 @@ export function App() {
         setAuthBlocked(false);
 
         if (opts?.initialBoot) {
-          const savedId = getSavedLastThreadId();
+          const savedId = openedBriefDate ? null : getSavedLastThreadId();
           const workspacesPromise = fetchWorkspaces(true);
           const threadsPromise = fetchThreads();
+
+          // A dated notification opens on Home without waiting for repo summaries or thread history.
+          if (openedBriefDate) setBooting(false);
 
           // Prioritize the saved thread directly so UI renders cleanly in one frame
           // without waiting on a potentially slow repo git-status sweep.
@@ -848,6 +857,10 @@ export function App() {
           setWorkspaces(wsList);
           setDiscovered(discList);
           setThreads(threadList);
+          if (openedBriefDate) {
+            setError(null);
+            return;
+          }
 
           const fallbackThread =
             (savedId ? threadList.find((t) => t.id === savedId) : null) ??
@@ -907,7 +920,7 @@ export function App() {
         }
       }
     },
-    [loadThreadMessages, loadWorkspaceDetails, setError, setSelectedAgentForThread, updateThreadMessages]
+    [loadThreadMessages, loadWorkspaceDetails, openedBriefDate, setError, setSelectedAgentForThread, updateThreadMessages]
   );
 
   const initialBootedRef = useRef(false);
@@ -920,70 +933,60 @@ export function App() {
   // Poll active runs lightly when any thread is busy or on CompanyHub
   useEffect(() => {
     let cancelled = false;
+    let polling = false;
     async function poll() {
+      if (polling) return;
+      polling = true;
       try {
         const { runs: current, needsReplyThreadIds } = await fetchRunActivity();
         if (cancelled) return;
+        const previous = prevActiveRunsRef.current;
+        prevActiveRunsRef.current = current;
+        setActiveRuns(current);
         setThreadsAwaitingReply(new Set(needsReplyThreadIds));
-        const knownThreads = new Set(threadsRef.current.map((thread) => thread.id));
-        if (needsReplyThreadIds.some((id) => !knownThreads.has(id))) {
-          void fetchThreads().then((refreshed) => {
-            if (!cancelled) setThreads(refreshed);
-          }).catch(() => undefined);
-        }
-        const prev = prevActiveRunsRef.current;
-        const endedCurrent = prev.find(
-          (p) =>
-            !current.some((c) => c.id === p.id) &&
-            p.threadId === activeThreadIdRef.current &&
-            p.threadId &&
-            !runsByThreadRef.current[p.threadId]
-        );
-        if (endedCurrent?.threadId) {
-          void loadThreadMessages(endedCurrent.threadId).catch(() => undefined);
-        }
-        const endedBg = prev.find(
-          (p) =>
-            !current.some((c) => c.id === p.id) &&
-            (p.threadId !== activeThreadIdRef.current || viewModeRef.current !== "thread")
-        );
-        if (endedBg && (!endedBg.threadId || !runsByThreadRef.current[endedBg.threadId])) {
-          if (endedBg.threadId) {
-            void loadThreadMessages(endedBg.threadId).catch(() => undefined);
-            const tid = endedBg.threadId;
-            const threadTitle = threadsRef.current.find((t) => t.id === tid)?.title ?? "Thread";
-            setUnreadDoneThreadIds((prevUnread) => {
-              const next = new Set(prevUnread);
-              next.add(tid);
-              return next;
+
+        const runningThreadIds = new Set(current.map((run) => run.threadId));
+        const finishedInBackground: string[] = [];
+        for (const { threadId } of previous) {
+          if (!threadId || runningThreadIds.has(threadId) || runsByThreadRef.current[threadId]) continue;
+
+          void loadThreadMessages(threadId).catch(() => undefined);
+          if (viewModeRef.current === "thread" && threadId === activeThreadIdRef.current) continue;
+
+          finishedInBackground.push(threadId);
+          const threadTitle = threadsRef.current.find((thread) => thread.id === threadId)?.title ?? "Thread";
+          if (shouldFireDesktopNotification({
+            permission: getNotificationPermission(),
+            enabled: readNotificationsEnabled(),
+            documentHidden: document.hidden,
+            moment: "done"
+          })) {
+            showRunNotification({
+              title: `${threadTitle} finished`,
+              body: "Ready for your review.",
+              threadId,
+              onFocusThread: (targetId) => {
+                const found = threadsRef.current.find((thread) => thread.id === targetId);
+                if (found) void selectThreadRef.current(found);
+              }
             });
-            if (
-              typeof document !== "undefined" &&
-              shouldFireDesktopNotification({
-                permission: getNotificationPermission(),
-                enabled: readNotificationsEnabled(),
-                documentHidden: document.hidden,
-                moment: "done"
-              })
-            ) {
-              showRunNotification({
-                title: `${threadTitle} finished`,
-                body: "Ready for your review.",
-                threadId: tid,
-                onFocusThread: (targetId) => {
-                  const found = threadsRef.current.find((t) => t.id === targetId);
-                  if (found) void selectThreadRef.current(found);
-                }
-              });
-            }
           }
+        }
+        if (finishedInBackground.length > 0) {
+          setUnreadDoneThreadIds((previousUnread) => new Set([...previousUnread, ...finishedInBackground]));
           playSound("success");
           triggerHaptic("success");
         }
-        prevActiveRunsRef.current = current;
-        setActiveRuns(current);
+
+        const knownThreads = new Set(threadsRef.current.map((thread) => thread.id));
+        if ([...needsReplyThreadIds, ...runningThreadIds].some((id) => id && !knownThreads.has(id))) {
+          const refreshed = await fetchThreads();
+          if (!cancelled) setThreads(refreshed);
+        }
       } catch {
-        // Ignore transient polling failures
+        // Keep the current activity visible through transient polling failures.
+      } finally {
+        polling = false;
       }
     }
     void poll();
@@ -3134,6 +3137,8 @@ export function App() {
             discovered={discovered}
             threads={threads}
             resumableThreads={resumableThreads}
+            openedBriefDate={openedBriefDate}
+            onBriefVerdictSaved={showBriefVerdictSaved}
             onResumeThread={(thread, reason, focusConversation) => {
               if (reason !== "Unsent draft") delete scrollStateByThreadRef.current[thread.id];
               focusResumedThreadRef.current = focusConversation;
@@ -3193,7 +3198,7 @@ export function App() {
                 className="flex-1 overflow-y-auto outline-offset-[-2px] [overflow-anchor:none] thin-scroll"
               >
                 <div className="px-3 sm:px-6">
-                  <MorningBriefCard />
+                  <MorningBriefCard onVerdictSaved={showBriefVerdictSaved} />
                 </div>
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
                   {awaitingHistory ? (

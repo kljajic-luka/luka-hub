@@ -21,29 +21,35 @@ describe("getResumableThreads", () => {
     const olderDraft = thread("older-draft");
     const newerDraft = thread("newer-draft", "2026-12-08T09:00:00.000Z");
     const update = thread("update");
+    const running = thread("running");
     const question = thread("question");
 
-    expect(getResumableThreads([olderDraft, update, newerDraft, question], {
+    expect(getResumableThreads([olderDraft, update, newerDraft, question, running], {
       drafts: { "older-draft": "Draft", "newer-draft": "Draft", question: "Reply in progress" },
       awaitingReply: new Set(["question"]),
       unread: new Set(["update", "question"]),
-      running: new Set()
+      running: new Set(["running"])
     })).toEqual([
       { thread: question, reason: "Needs reply" },
       { thread: update, reason: "Review update" },
+      { thread: running, reason: "Running" },
       { thread: newerDraft, reason: "Unsent draft" },
       { thread: olderDraft, reason: "Unsent draft" }
     ]);
   });
 
-  it("ignores signals for absent threads, whitespace drafts and already-running replies", () => {
+  it("shows one running row even if that thread has a draft or an earlier update", () => {
+    const running = thread("running");
     const runningDraft = thread("running-draft");
 
-    expect(getResumableThreads([thread("space"), thread("running"), runningDraft, thread("idle")], {
+    expect(getResumableThreads([thread("space"), running, runningDraft, thread("idle")], {
       drafts: { space: "  \n", deleted: "Missing thread", "running-draft": "Follow-up" },
       awaitingReply: new Set(["running", "deleted"]),
       unread: new Set(["running-draft", "deleted"]),
-      running: new Set(["running", "running-draft"])
-    })).toEqual([{ thread: runningDraft, reason: "Unsent draft" }]);
+      running: new Set(["running", "running-draft", "deleted"])
+    })).toEqual([
+      { thread: running, reason: "Running" },
+      { thread: runningDraft, reason: "Running" }
+    ]);
   });
 });

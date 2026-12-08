@@ -1,9 +1,8 @@
-import { Check, ChevronDown, ChevronUp, Loader2, Pencil, Sunrise, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Pencil, Sunrise, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMorningBrief, setMorningBriefVerdict } from "../api.ts";
 import type { MorningBriefRecord } from "../types.ts";
 import {
-  briefDateFromSearch,
   levelDotClass,
   lineLevel,
   readDismissedBrief,
@@ -18,35 +17,100 @@ import {
  * (`?brief=YYYY-MM-DD`). Approve / Edit / Reject only record Luka's verdict.
  * Lines render as plain text: no Markdown, links or remote images.
  */
-export function MorningBriefCard({ className = "mx-auto mt-3 max-w-3xl" }: { className?: string }) {
-  const [openedDate] = useState(() => (typeof window === "undefined" ? null : briefDateFromSearch(window.location.search)));
+type VerdictInput = Parameters<typeof setMorningBriefVerdict>[1];
+
+const savingLabel: Record<VerdictInput["verdict"], string> = {
+  approved: "Saving approval…",
+  edited: "Saving edit…",
+  rejected: "Saving rejection…"
+};
+
+export function MorningBriefCard({
+  className = "mx-auto mt-3 max-w-3xl",
+  openedDate = null,
+  onVerdictSaved
+}: {
+  className?: string;
+  openedDate?: string | null;
+  onVerdictSaved: (message: string) => void;
+}) {
+  const [loadStatus, setLoadStatus] = useState<"loading" | "loaded" | "error">("loading");
   const [brief, setBrief] = useState<MorningBriefRecord | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(() => readDismissedBrief());
   const [expanded, setExpanded] = useState(() => openedDate !== null);
   const [mode, setMode] = useState<"idle" | "edit" | "reject">("idle");
   const [draft, setDraft] = useState("");
   const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<VerdictInput["verdict"] | null>(null);
+  const busy = saving !== null;
+  const savingRef = useRef(false);
+  const loadRevision = useRef(0);
+  const editField = useRef<HTMLTextAreaElement>(null);
+  const rejectField = useRef<HTMLInputElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const rejectButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<"edit" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (savingRef.current) return;
+    const revision = ++loadRevision.current;
+    if (openedDate) setLoadStatus("loading");
     try {
       const res = await fetchMorningBrief(openedDate ?? undefined);
+      if (revision !== loadRevision.current) return;
       setBrief(res.enabled ? res.brief : null);
+      if (openedDate) setLoadStatus("loaded");
     } catch {
-      // The card is optional; a failed load just hides it.
+      if (openedDate && revision === loadRevision.current) setLoadStatus("error");
     }
   }, [openedDate]);
 
   useEffect(() => {
     void load();
+    return () => { loadRevision.current += 1; };
+  }, [load]);
+
+  useEffect(() => {
+    if (mode !== "idle") return;
     const onVisible = () => {
       if (document.visibilityState === "visible") void load();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [load]);
+  }, [load, mode]);
 
+  useEffect(() => {
+    if (mode === "edit") editField.current?.focus();
+    else if (mode === "reject") rejectField.current?.focus();
+    else {
+      if (returnFocus.current === "edit") editButton.current?.focus();
+      else if (returnFocus.current === "reject") rejectButton.current?.focus();
+      returnFocus.current = null;
+    }
+  }, [mode]);
+
+  if (!brief && openedDate) {
+    return (
+      <section
+        aria-label={`Morning brief ${openedDate}`}
+        className={`${className} flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-[13px] hairline`}
+      >
+        {loadStatus === "error" ? (
+          <>
+            <p role="alert" className="flex-1 text-[var(--status-err)]">Couldn’t load the morning brief for {openedDate}.</p>
+            <button type="button" className="btn btn-sm min-h-[44px] md:min-h-0" onClick={() => void load()}>
+              Retry
+            </button>
+          </>
+        ) : (
+          <p role="status" className="text-[var(--text-secondary)]">
+            {loadStatus === "loading" ? "Loading morning brief…" : `No morning brief for ${openedDate} on this Hub.`}
+          </p>
+        )}
+      </section>
+    );
+  }
   if (!brief || !shouldShowBrief(brief, { openedDate, dismissedDate: dismissed })) return null;
 
   const sections = brief.data?.sections ?? [];
@@ -54,17 +118,36 @@ export function MorningBriefCard({ className = "mx-auto mt-3 max-w-3xl" }: { cla
   const editedText = brief.status === "edited" ? brief.editedMarkdown : null;
   const verdict = verdictLabel(brief);
 
-  const submit = async (input: Parameters<typeof setMorningBriefVerdict>[1]) => {
-    setBusy(true);
+  const submit = async (input: VerdictInput) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    loadRevision.current += 1;
+    setSaving(input.verdict);
     setError(null);
     try {
-      setBrief(await setMorningBriefVerdict(brief.date, input));
+      const saved = await setMorningBriefVerdict(brief.date, input);
+      setBrief(saved);
       setMode("idle");
+      onVerdictSaved(saved.status === "edited" ? "Morning brief edit saved" : `Morning brief ${saved.status}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const detail = err instanceof Error ? err.message : String(err);
+      setError(`Couldn’t save your verdict. ${detail}`);
     } finally {
-      setBusy(false);
+      savingRef.current = false;
+      setSaving(null);
     }
+  };
+
+  const openForm = (next: "edit" | "reject") => {
+    loadRevision.current += 1;
+    returnFocus.current = next;
+    setError(null);
+    setMode(next);
+  };
+
+  const cancelForm = () => {
+    setError(null);
+    setMode("idle");
   };
 
   return (
@@ -77,28 +160,31 @@ export function MorningBriefCard({ className = "mx-auto mt-3 max-w-3xl" }: { cla
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
             <span className={`dot ${levelDotClass(brief.level)}`} />
-            <span>Morning brief · {brief.date}</span>
-            {verdict && <span className="truncate">· {verdict}</span>}
+            <span>Morning brief · <span className="whitespace-nowrap">{brief.date}</span></span>
           </div>
           <p className="mt-0.5 font-medium text-[var(--text-primary)]">{brief.headline}</p>
+          {verdict && <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-muted)]">{verdict}</p>}
         </div>
         <button
           type="button"
           aria-label={expanded ? "Hide details" : "Show details"}
+          aria-expanded={expanded && mode === "idle"}
+          disabled={mode !== "idle"}
           onClick={() => setExpanded((v) => !v)}
-          className="btn-icon btn-icon-sm !h-6 !w-6"
+          className="btn-icon btn-icon-sm min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0"
         >
           {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
-        {brief.status === "pending" && (
+        {brief.status === "pending" && !openedDate && (
           <button
             type="button"
             aria-label="Hide the brief for now"
+            disabled={busy || mode !== "idle"}
             onClick={() => {
               writeDismissedBrief(brief.date);
               setDismissed(brief.date);
             }}
-            className="btn-icon btn-icon-sm !h-6 !w-6"
+            className="btn-icon btn-icon-sm min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -137,80 +223,97 @@ export function MorningBriefCard({ className = "mx-auto mt-3 max-w-3xl" }: { cla
         </div>
       )}
 
+      <div role="status" className="sr-only">{saving && savingLabel[saving]}</div>
       {mode === "edit" && (
-        <div className="mt-2 space-y-2">
+        <form className="mt-2 space-y-2" onSubmit={(event) => {
+          event.preventDefault();
+          if (draft.trim()) void submit({ verdict: "edited", markdown: draft });
+        }}>
           <textarea
+            ref={editField}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            rows={12}
+            onChange={(event) => setDraft(event.target.value)}
+            rows={8}
+            readOnly={busy}
             aria-label="Edit the brief"
-            className="field w-full font-mono text-[12px]"
+            className="field w-full font-mono text-[16px] md:text-sm"
           />
+          {error && <p role="alert" className="break-words text-[var(--status-err)]">{error}</p>}
           <div className="flex justify-end gap-1.5">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setMode("idle")} disabled={busy}>
+            <button type="button" className="btn btn-sm btn-ghost min-h-[44px] md:min-h-0" onClick={cancelForm} disabled={busy}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={busy || !draft.trim()}
-              onClick={() => void submit({ verdict: "edited", markdown: draft })}
-            >
-              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
-              Save edit
+            <button type="submit" className="btn btn-sm min-h-[44px] md:min-h-0" disabled={!draft.trim()} aria-disabled={busy}>
+              {saving === "edited" ? savingLabel.edited : <><Check className="h-3.5 w-3.5" aria-hidden /> Save edit</>}
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       {mode === "reject" && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <input
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="Why? (optional, helps Phase 3 scoring)"
-            aria-label="Reason for rejecting"
-            className="field min-w-0 flex-1 text-[12.5px]"
-            maxLength={500}
-          />
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setMode("idle")} disabled={busy}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={() => void submit({ verdict: "rejected", reason: reason.trim() || undefined })}
-          >
-            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
-            Reject
-          </button>
-        </div>
+        <form className="mt-2 space-y-2" onSubmit={(event) => {
+          event.preventDefault();
+          void submit({ verdict: "rejected", reason: reason.trim() || undefined });
+        }}>
+          <label className="block">
+            <span className="mb-1 block">Reason for rejecting (optional)</span>
+            <input
+              ref={rejectField}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              readOnly={busy}
+              className="field min-h-[44px] w-full text-[16px] md:min-h-0 md:text-sm"
+              maxLength={500}
+            />
+          </label>
+          {error && <p role="alert" className="break-words text-[var(--status-err)]">{error}</p>}
+          <div className="flex justify-end gap-1.5">
+            <button type="button" className="btn btn-sm btn-ghost min-h-[44px] md:min-h-0" onClick={cancelForm} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-sm min-h-[44px] md:min-h-0" aria-disabled={busy}>
+              {saving === "rejected" ? savingLabel.rejected : <><X className="h-3.5 w-3.5" aria-hidden /> Reject</>}
+            </button>
+          </div>
+        </form>
       )}
 
       {mode === "idle" && (
-        <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
-          {error && <span className="mr-auto text-[11.5px] text-[var(--status-err)]">{error}</span>}
-          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setMode("reject")}>
-            <X className="h-3 w-3" />
-            Reject
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            disabled={busy}
-            onClick={() => {
-              setDraft(brief.editedMarkdown ?? brief.markdown);
-              setMode("edit");
-            }}
-          >
-            <Pencil className="h-3 w-3" />
-            Edit
-          </button>
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void submit({ verdict: "approved" })}>
-            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
-            Approve
-          </button>
+        <div className="mt-2 space-y-2">
+          {error && <p role="alert" className="break-words text-[var(--status-err)]">{error}</p>}
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost min-h-[44px] md:min-h-0"
+              disabled={busy}
+              ref={rejectButton}
+              onClick={() => openForm("reject")}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden />
+              Reject
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost min-h-[44px] md:min-h-0"
+              disabled={busy}
+              ref={editButton}
+              onClick={() => {
+                setDraft(brief.editedMarkdown ?? brief.markdown);
+                openForm("edit");
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden />
+              Edit
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm min-h-[44px] md:min-h-0"
+              aria-disabled={busy}
+              onClick={() => void submit({ verdict: "approved" })}
+            >
+              {saving === "approved" ? savingLabel.approved : <><Check className="h-3.5 w-3.5" aria-hidden /> Approve</>}
+            </button>
+          </div>
         </div>
       )}
     </section>

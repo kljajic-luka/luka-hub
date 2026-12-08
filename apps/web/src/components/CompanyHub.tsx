@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock3,
   FolderCog,
   Plus,
   RefreshCw,
@@ -26,6 +27,8 @@ interface CompanyHubProps {
   discovered: DiscoveredRepo[];
   threads: ThreadRecord[];
   resumableThreads: Array<{ thread: ThreadRecord; reason: ResumeReason }>;
+  openedBriefDate: string | null;
+  onBriefVerdictSaved: (message: string) => void;
   onResumeThread: (thread: ThreadRecord, reason: ResumeReason, focusConversation: boolean) => void;
   brainSyncStatus: BrainSyncStatus | null;
   brainSyncBusy: boolean;
@@ -158,6 +161,8 @@ export function CompanyHub({
   threads,
   resumableThreads,
   onResumeThread,
+  openedBriefDate,
+  onBriefVerdictSaved,
   brainSyncStatus,
   brainSyncBusy,
   lastBrainSyncResult,
@@ -220,7 +225,7 @@ export function CompanyHub({
         </header>
 
         {/* ADR 0024: the 07:15 morning brief, while it waits for a verdict. */}
-        <MorningBriefCard className="" />
+        <MorningBriefCard className="" openedDate={openedBriefDate} onVerdictSaved={onBriefVerdictSaved} />
 
         {resumableThreads.length > 0 && (
           <section aria-labelledby="resume-heading">
@@ -243,9 +248,10 @@ export function CompanyHub({
                         {workspaces.find((ws) => ws.id === thread.workspaceId)?.name ?? thread.workspaceId}
                       </span>
                     </span>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${reason === "Needs reply"
+                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${reason === "Needs reply"
                       ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
                       : "bg-[var(--bg-card)] text-[var(--text-secondary)]"}`}>
+                      {reason === "Running" && <Clock3 aria-hidden className="h-3 w-3" />}
                       {reason}
                     </span>
                     <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
