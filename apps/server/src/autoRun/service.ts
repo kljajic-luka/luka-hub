@@ -380,18 +380,16 @@ export class AutoRunService {
               : `${AUTO_RUN_PHASE_LABEL[r.phase]}.`;
       return { text: detail, source: "phase", at };
     }
-    const repairing = r.repairs?.length && !r.repairs[r.repairs.length - 1].endedAt ? r.repairs[r.repairs.length - 1].summary : null;
     const narration = snap?.latestNarration;
     const stepAt = this.stepAt.get(r.id) ?? 0;
     if (narration && Date.parse(narration.at) >= stepAt - 1_500) return { text: narration.text, source: "narrator", at: narration.at };
     if (snap?.latestStep) {
       const stepIso = new Date(stepAt || Date.now()).toISOString();
-      if (snap.latestStep.kind === "thinking") return { text: repairing ? `${repairing}.` : "Thinking it through.", source: "step", at: stepIso };
+      if (snap.latestStep.kind === "thinking") return { text: "Thinking it through.", source: "step", at: stepIso };
       const strip = (t?: string) => (t && worktree ? t.split(`${worktree}/`).join("").split(worktree).join(".") : t);
       const step = describeStep({ title: snap.latestStep.title, detail: strip(snap.latestStep.detail) }, "running");
       return { text: `${step.verb}${step.target ? ` ${step.target}` : ""}.`, source: "step", at: stepIso };
     }
-    if (repairing) return { text: `${repairing}.`, source: "phase", at };
     return { text: r.phase === "building" ? "Starting the agent." : "Getting ready.", source: "phase", at };
   }
 
