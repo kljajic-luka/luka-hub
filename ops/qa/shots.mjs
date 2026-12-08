@@ -239,10 +239,13 @@ async function main() {
     setTimeout(() => hub?.child.kill("SIGKILL"), 3_000).unref();
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
   };
-  process.on("SIGINT", () => {
-    cleanup();
-    process.exit(130);
-  });
+  // Ctrl-C, kill and a closed terminal all stop the throwaway hub too, not just this script.
+  for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    process.on(sig, () => {
+      cleanup();
+      process.exit(code);
+    });
+  }
 
   try {
     hub = await bootHub(scratch, o);
