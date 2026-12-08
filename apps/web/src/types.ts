@@ -182,8 +182,74 @@ export interface ThreadRecord {
   agentContextUsage?: Record<string, ThreadContextUsage>;
   compactedSummary?: string | null;
   compactedAt?: string | null;
+  /** Set on the hidden thread of an autonomous run (ADR 0027). */
+  autoRunId?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+// ---- Auto-run supervisor (ADR 0027) ----
+
+export type AutoRunStatus = "running" | "merged" | "ready" | "held" | "failed" | "stopped";
+export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "merging";
+
+export interface AutoRunView {
+  id: string;
+  slot: number;
+  lane: string;
+  laneName: string;
+  startedAt: string;
+  finishedAt?: string;
+  status: AutoRunStatus;
+  phase?: AutoRunPhase;
+  dryRun?: boolean;
+  noMerge?: boolean;
+  branch?: string;
+  title?: string;
+  notice?: string;
+  prUrl?: string;
+  mergeCommit?: string;
+  reasons?: string[];
+  threadId?: string;
+  conversationId?: string;
+  claim?: { topic: string; promise?: string };
+  filesTouched?: string[];
+  steers?: { at: string; message: string }[];
+  revert?: { status: "running" | "merged" | "ready" | "failed"; at: string; prUrl?: string; mergeCommit?: string; reasons?: string[] };
+  seenAt?: string;
+  day: "today" | "yesterday" | "earlier";
+  live: boolean;
+  external: boolean;
+  hasWorktree: boolean;
+  hubRunId?: string;
+  now?: { text: string; source: "narrator" | "step" | "phase"; at: string };
+  canStop: boolean;
+  canSteer: boolean;
+  canDiscard: boolean;
+  canRevert: boolean;
+  needsYou: boolean;
+}
+
+export interface AutoRunAccountView {
+  slot: number;
+  label: string;
+  email: string | null;
+  signedIn: boolean;
+  lane: { id: string; name: string; focus: string };
+  pausedUntil: string | null;
+  pauseReason: "quota" | "luka" | null;
+  liveRunId: string | null;
+}
+
+export interface AutoRunState {
+  enabled: true;
+  at: string;
+  killSwitch: boolean;
+  cap: number;
+  capSource: "app" | "env" | "default";
+  usedToday: number;
+  accounts: AutoRunAccountView[];
+  runs: AutoRunView[];
 }
 
 export interface FileChangeSummary {

@@ -36,7 +36,9 @@ import type {
   RoleSourceView,
   WorkspaceContextSummary,
   WorkspaceRolePaths,
-  WorkspaceWithMeta
+  WorkspaceWithMeta,
+  AutoRunAccountView,
+  AutoRunState
 } from "./types.ts";
 
 const TOKEN_STORAGE_KEY = "luka_hub_token";
@@ -1095,4 +1097,97 @@ export async function setMorningBriefVerdict(
     body: JSON.stringify({ ...input, via: "card" })
   });
   return data.brief;
+}
+
+// ---- Auto-run supervisor (ADR 0027) ----
+
+export type AutoRunStateOrOff = AutoRunState | { enabled: false };
+
+export async function fetchAutoRuns(): Promise<AutoRunStateOrOff> {
+  return apiJson<AutoRunStateOrOff>("/api/auto-runs");
+}
+
+/**
+ * Follows the supervisor's state stream, reconnecting after dropped connections and
+ * waiting while the page is hidden (iOS suspends hidden web views). Each snapshot is
+ * complete, so nothing has to be replayed. Resolves when `signal` aborts.
+ */
+export async function followAutoRuns(onState: (state: AutoRunState) => void, signal: AbortSignal): Promise<void> {
+  let failures = 0;
+  while (!signal.aborted) {
+    await waitUntilVisible(signal);
+    if (signal.aborted) return;
+    try {
+      const res = await fetch("/api/auto-runs/stream", { headers: buildHeaders(), signal });
+      if (res.status === 404 || res.status === 401) {
+        // Off on this hub, or not signed in: check again much later.
+        await sleep(60_000, signal);
+        continue;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      for await (const frame of readSseFrames(res, signal)) {
+        failures = 0;
+        if ((frame.type as string) === "state") onState(frame.data as unknown as AutoRunState);
+      }
+    } catch {
+      if (signal.aborted) return;
+    }
+    failures += 1;
+    await sleep(Math.min(30_000, 1000 * 2 ** Math.min(failures, 5)), signal);
+  }
+}
+
+type WithState<T> = T & { state?: AutoRunState };
+
+export async function startAutoRuns(payload: { accounts?: number[]; dryRun?: boolean } = {}) {
+  return apiJson<WithState<{ runs: { id: string; slot: number }[]; skipped: string[] }>>("/api/auto-runs/start", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function stopAutoRun(id: string) {
+  return apiJson<WithState<{ phase?: string; waits: boolean }>>(`/api/auto-runs/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+
+export async function stopAllAutoRuns() {
+  return apiJson<WithState<{ stopped: string[] }>>("/api/auto-runs/stop-all", { method: "POST" });
+}
+
+export async function steerAutoRun(id: string, message: string) {
+  return apiJson<WithState<{ mode: "live" | "resumed" }>>(`/api/auto-runs/${encodeURIComponent(id)}/steer`, {
+    method: "POST",
+    body: JSON.stringify({ message })
+  });
+}
+
+export async function discardAutoRun(id: string) {
+  return apiJson<WithState<{ ok: true }>>(`/api/auto-runs/${encodeURIComponent(id)}/discard`, { method: "POST" });
+}
+
+export async function revertAutoRun(id: string) {
+  return apiJson<WithState<{ status: "running" }>>(`/api/auto-runs/${encodeURIComponent(id)}/revert`, { method: "POST" });
+}
+
+export async function pauseAutoRunAccount(slot: number, payload: { hours?: number; resume?: boolean }) {
+  return apiJson<WithState<{ account: AutoRunAccountView }>>(`/api/auto-runs/accounts/${slot}/pause`, {
+    method: "PUT",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function setAutoRunKillSwitch(on: boolean) {
+  return apiJson<WithState<{ killSwitch: boolean; stopped: string[] }>>("/api/auto-runs/kill-switch", {
+    method: "PUT",
+    body: JSON.stringify({ on })
+  });
+}
+
+export async function setAutoRunCap(cap: number) {
+  return apiJson<WithState<{ cap: number }>>("/api/auto-runs/cap", { method: "PUT", body: JSON.stringify({ cap }) });
+}
+
+export async function markAutoRunsSeen(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await apiJson("/api/auto-runs/seen", { method: "POST", body: JSON.stringify({ ids }) });
 }

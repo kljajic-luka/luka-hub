@@ -1,0 +1,207 @@
+import type { AutoRunPhase, AutoRunState, AutoRunStatus, AutoRunView } from "../types.ts";
+
+/**
+ * Pure helpers for the auto-run supervisor (ADR 0027): what the header pill says, how
+ * the day timeline reads, the phone-sized receipt, and the per-button action state.
+ */
+
+export type PillTone = "building" | "attention" | "calm" | "idle" | "stopped";
+
+export interface PillSummary {
+  tone: PillTone;
+  /** The full words, e.g. "3 agents building", "A2 needs you", "2 merged today". */
+  label: string;
+  /** What fits at phone widths next to the dot, e.g. "3", "A2", "2". */
+  short: string;
+  /** Breathing dot: only while an agent is actually working. */
+  breathing: boolean;
+  needsYou: AutoRunView[];
+  running: AutoRunView[];
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function pillSummary(state: AutoRunState | null): PillSummary | null {
+  if (!state) return null;
+  const today = state.runs.filter((r) => r.day === "today");
+  const running = state.runs.filter((r) => r.status === "running");
+  const needsYou = state.runs.filter((r) => r.needsYou);
+  const merged = today.filter((r) => r.status === "merged" && !r.dryRun).length;
+  const base = { needsYou, running };
+
+  if (state.killSwitch) {
+    return { ...base, tone: "stopped", label: "Auto-runs stopped", short: "Off", breathing: false };
+  }
+  if (needsYou.length > 0) {
+    const label = needsYou.length === 1 ? `A${needsYou[0].slot} needs you` : `${needsYou.length} need you`;
+    return { ...base, tone: "attention", label, short: needsYou.length === 1 ? `A${needsYou[0].slot}` : String(needsYou.length), breathing: false };
+  }
+  if (running.length > 0) {
+    const building = running.filter((r) => r.phase !== "waiting-ci" && r.phase !== "merging" && r.phase !== "publishing");
+    const label =
+      building.length > 0
+        ? `${plural(running.length, "agent", "agents")} building`
+        : running.length === 1
+          ? `A${running[0].slot} ${running[0].phase === "merging" ? "merging" : "waiting for CI"}`
+          : `${running.length} waiting for CI`;
+    return { ...base, tone: "building", label, short: String(running.length), breathing: building.length > 0 };
+  }
+  if (merged > 0) return { ...base, tone: "calm", label: `${merged} merged today`, short: String(merged), breathing: false };
+  return { ...base, tone: "idle", label: "Auto-runs", short: "", breathing: false };
+}
+
+export const PHASES: { id: AutoRunPhase; label: string }[] = [
+  { id: "preparing", label: "Getting ready" },
+  { id: "building", label: "Building" },
+  { id: "checking", label: "Checks" },
+  { id: "publishing", label: "Publishing" },
+  { id: "waiting-ci", label: "CI" },
+  { id: "merging", label: "Merging" }
+];
+
+export function phaseIndex(phase: AutoRunPhase | undefined): number {
+  return phase ? PHASES.findIndex((p) => p.id === phase) : -1;
+}
+
+export const STATUS_WORDS: Record<AutoRunStatus, { label: string; tone: "ok" | "warn" | "err" | "idle" | "live" }> = {
+  running: { label: "Running", tone: "live" },
+  merged: { label: "Merged", tone: "ok" },
+  ready: { label: "PR ready", tone: "warn" },
+  held: { label: "Held", tone: "idle" },
+  failed: { label: "Failed", tone: "err" },
+  stopped: { label: "Stopped", tone: "idle" }
+};
+
+export function statusWords(run: AutoRunView): { label: string; tone: "ok" | "warn" | "err" | "idle" | "live" } {
+  if (run.revert?.status === "merged") return { label: "Reverted", tone: "idle" };
+  if (run.revert?.status === "running") return { label: "Reverting", tone: "live" };
+  if (run.dryRun && run.status === "held") return { label: "Dry run", tone: "idle" };
+  return STATUS_WORDS[run.status];
+}
+
+/** "now", "4 min", "1 h 12 min". */
+export function elapsed(fromIso: string, to: Date | string = new Date()): string {
+  const ms = (typeof to === "string" ? Date.parse(to) : to.getTime()) - Date.parse(fromIso);
+  if (!Number.isFinite(ms) || ms < 60_000) return "now";
+  const min = Math.floor(ms / 60_000);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
+}
+
+export function prNumber(url?: string): string | null {
+  return url?.match(/\/pull\/(\d+)/)?.[1] ?? null;
+}
+
+/** What the run is about: the agent's claim, then the PR title, then the lane. */
+export function runTopic(run: AutoRunView): string {
+  return run.claim?.topic || run.title || (run.status === "running" ? "Choosing a topic" : run.laneName);
+}
+
+export interface TimelineGroup {
+  day: "today" | "yesterday";
+  label: string;
+  runs: AutoRunView[];
+}
+
+/** Finished runs (and today's live ones) by day, newest first. Live runs lead today. */
+export function timeline(state: AutoRunState | null): TimelineGroup[] {
+  if (!state) return [];
+  const byNewest = (a: AutoRunView, b: AutoRunView) => b.startedAt.localeCompare(a.startedAt);
+  const groups: TimelineGroup[] = [];
+  for (const day of ["today", "yesterday"] as const) {
+    const runs = state.runs.filter((r) => r.day === day && r.status !== "running").sort(byNewest);
+    if (runs.length) groups.push({ day, label: day === "today" ? "Today" : "Yesterday", runs });
+  }
+  return groups;
+}
+
+/** The phone-sized receipt: what happened, why, and where. Plain lines, no markdown. */
+export function receiptLines(run: AutoRunView): string[] {
+  const lines: string[] = [];
+  const pr = prNumber(run.prUrl);
+  switch (run.status) {
+    case "merged":
+      lines.push(`Merged${pr ? ` as PR #${pr}` : ""}${run.mergeCommit ? `, commit ${run.mergeCommit.slice(0, 7)}` : ""}.`);
+      if (run.notice) lines.push(run.notice);
+      break;
+    case "ready":
+      lines.push(`PR${pr ? ` #${pr}` : ""} is open and waiting for you.`);
+      break;
+    case "held":
+      lines.push(run.dryRun ? "Dry run: checked, nothing pushed." : "Held: nothing pushed.");
+      break;
+    case "failed":
+      lines.push("Failed: nothing pushed.");
+      break;
+    case "stopped":
+      lines.push("Stopped.");
+      break;
+    default:
+      break;
+  }
+  if (run.status !== "merged") for (const why of run.reasons ?? []) lines.push(why);
+  if (run.claim?.promise) lines.push(run.claim.promise);
+  if (run.steers?.length) lines.push(`Steered ${plural(run.steers.length, "time", "times")}.`);
+  if (run.revert?.status === "merged") lines.push(`Reverted${run.revert.mergeCommit ? ` in ${run.revert.mergeCommit.slice(0, 7)}` : ""}.`);
+  if (run.revert?.status === "failed" || run.revert?.status === "ready") {
+    lines.push(`The revert did not merge${run.revert.reasons?.[0] ? `: ${run.revert.reasons[0]}` : "."}`);
+  }
+  return lines;
+}
+
+/** One-line reason for a timeline row. */
+export function reasonLine(run: AutoRunView): string | null {
+  if (run.status === "merged") return run.notice ?? null;
+  return run.reasons?.[0] ?? null;
+}
+
+// ---- Per-button action state: pending, failed with retry ----
+
+export interface ActionEntry {
+  status: "pending" | "failed";
+  error?: string;
+}
+
+export type ActionState = Record<string, ActionEntry>;
+
+export type ActionEvent = { type: "start"; key: string } | { type: "done"; key: string } | { type: "fail"; key: string; error: string } | { type: "clear"; key: string };
+
+export function actionReducer(state: ActionState, ev: ActionEvent): ActionState {
+  const next = { ...state };
+  switch (ev.type) {
+    case "start":
+      next[ev.key] = { status: "pending" };
+      return next;
+    case "fail":
+      next[ev.key] = { status: "failed", error: ev.error };
+      return next;
+    case "done":
+    case "clear":
+      delete next[ev.key];
+      return next;
+    default:
+      return state;
+  }
+}
+
+/** Ids the sheet should mark as seen when it opens: finished runs that wait on Luka. */
+export function seenIds(state: AutoRunState | null): string[] {
+  return state ? state.runs.filter((r) => r.needsYou).map((r) => r.id) : [];
+}
+
+/** Steer placeholder and hint for a run, by whether it is live or picks up again. */
+export function steerCopy(run: AutoRunView): { placeholder: string; hint: string } {
+  return run.status === "running"
+    ? { placeholder: `Steer A${run.slot}…`, hint: `A${run.slot} pauses, reads this, and carries on in the same conversation.` }
+    : { placeholder: `Steer A${run.slot}…`, hint: `A${run.slot} picks up where it ${run.status === "stopped" ? "stopped" : "left off"}, then goes through the checks and the merge gate again.` };
+}
+
+/** "until 3:40 PM" or "until tomorrow 9:00 AM". */
+export function pausedUntilText(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay = d.toDateString() === now.toDateString();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toDateString() === d.toDateString();
+  return `until ${sameDay ? "" : tomorrow ? "tomorrow " : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} `}${time}`;
+}

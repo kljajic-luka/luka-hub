@@ -1287,3 +1287,33 @@
     animation-duration: var(--dur-fade-rm) !important;
   }
 }
+
+/* Auto-run supervisor (ADR 0027): the dot breathes only while an agent is working. */
+@keyframes auto-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+.auto-breathe {
+  animation: auto-breathe 2.4s var(--ease-in-out) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .auto-breathe {
+    animation: none !important;
+  }
+}
+/* Supervisor controls are real 44 pt targets on touch; the header pill keeps its look. */
+@media (pointer: coarse) {
+  .auto-tap {
+    min-height: 44px;
+  }
+  .hit-44.auto-pill::after {
+    inset: -8px -4px;
+  }
+}
