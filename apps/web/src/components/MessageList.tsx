@@ -21,14 +21,18 @@ import type {
   FileChangeSummary,
   GrokPersonaInfo,
   GrokRequestRecord,
+  KickoffPlanData,
   RunOutputRecord,
-  ThreadMessage
+  ThreadMessage,
+  ThreadMode
 } from "../types.ts";
+import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
+import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
 import { RunErrorCard } from "./RunErrorCard.tsx";
@@ -49,6 +53,9 @@ interface MessageListProps {
   worktreePath?: string | null;
   agentName?: string;
   canEdit?: boolean;
+  threadMode?: ThreadMode;
+  kickoffBuildAgentLabel?: string;
+  onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
   onOpenMascotLab?: () => void;
   onEditResend?: (content: string) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
@@ -117,6 +124,10 @@ interface MessageRowProps {
   distilling?: boolean;
   onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
   onSaveWhatWeLearned?: () => void;
+  threadMode?: ThreadMode;
+  kickoffBuildStarted?: boolean;
+  kickoffBuildAgentLabel?: string;
+  onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
   onAnswerQuestions: (
     threadId: string,
     messageId: string,
@@ -160,6 +171,10 @@ const MessageRow = memo(function MessageRow({
   distilling,
   onRunErrorAction,
   onSaveWhatWeLearned,
+  threadMode = "ask",
+  kickoffBuildStarted = false,
+  kickoffBuildAgentLabel,
+  onStartKickoffStep,
   onAnswerQuestions
 }: MessageRowProps) {
   const isUser = msg.role === "user";
@@ -365,8 +380,8 @@ const MessageRow = memo(function MessageRow({
         />
       )}
 
-      {/* End-of-run plain-English summary & Distill wrap-up */}
-      {!isStreamingThis && !meta.error && !meta.interrupted && meta.runSummary && (
+      {/* End-of-run plain-English summary & Distill wrap-up (replaced by KickoffPlanCard on kickoff turns) */}
+      {!isStreamingThis && !meta.error && !meta.interrupted && meta.runSummary && !(meta.kickoffPlan && changedFiles.length === 0) && (
         <RunSummaryCard
           summary={meta.runSummary}
           alreadyDistilled={alreadyDistilled}
@@ -395,6 +410,20 @@ const MessageRow = memo(function MessageRow({
             }
           />
         </div>
+      )}
+
+      {/* Day one: structured kickoff plan + one-click Start building */}
+      {meta.kickoffPlan && !isStreamingThis && !meta.error && !meta.interrupted && (
+        <KickoffPlanCard
+          plan={meta.kickoffPlan}
+          busy={busy}
+          buildStarted={kickoffBuildStarted}
+          hasUnansweredQuestions={questions.length > 0 && !meta.questionAnswers}
+          mode={threadMode}
+          canStartBuild={Boolean(onStartKickoffStep)}
+          buildAgentLabel={kickoffBuildAgentLabel}
+          onStartBuilding={() => onStartKickoffStep?.(msg, meta.kickoffPlan!)}
+        />
       )}
 
       {/* Outputs (screenshots, mockups, reports) */}
@@ -650,6 +679,9 @@ export function MessageList({
   worktreePath,
   agentName,
   canEdit,
+  threadMode,
+  kickoffBuildAgentLabel,
+  onStartKickoffStep,
   onEditResend,
   onOpenWorkspaceFile,
   onContinueInterrupted,
@@ -800,6 +832,12 @@ export function MessageList({
             distilling={distilling}
             onRunErrorAction={onRunErrorAction}
             onSaveWhatWeLearned={onSaveWhatWeLearned}
+            threadMode={threadMode}
+            kickoffBuildStarted={
+              msg.metadata?.kickoffPlan ? hasKickoffBuildStarted(messages, msg.id) : false
+            }
+            kickoffBuildAgentLabel={kickoffBuildAgentLabel}
+            onStartKickoffStep={onStartKickoffStep}
             onAnswerQuestions={onAnswerQuestions}
           />
         );

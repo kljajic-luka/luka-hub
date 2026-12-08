@@ -129,6 +129,7 @@ import type {
   GitStatusResult,
   GrokPersonaInfo,
   GrokRequestRecord,
+  KickoffPlanData,
   LessonRecord,
   PendingReviewSummary,
   ReviewItemRecord,
@@ -148,6 +149,10 @@ import type {
 } from "./types.ts";
 import type { UnseenThreadUpdate } from "./api.ts";
 import {
+  buildKickoffBuildPrompt,
+  pickCodingTeammate
+} from "./utils/dayOne.ts";
+import {
   isSoundEnabled,
   playSound,
   setSoundEnabled as persistSoundEnabled,
@@ -160,7 +165,7 @@ import {
   saveDismissedCapacityKeys,
   type CapacityOption
 } from "./utils/capacity.ts";
-import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
+import { copyToClipboard, getAgentVisual, resolveThreadContextUsage } from "./utils/format.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
 import { briefDateFromSearch } from "./utils/morningBrief.ts";
 import { seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
@@ -2767,8 +2772,8 @@ export function App() {
    * running. Throws before navigating when the project cannot be created, so the form keeps the
    * person's words and shows why.
    */
-  async function handleStartProject(intention: string, name?: string) {
-    const { thread, kickoffPrompt } = await createProject({ intention, name });
+  async function handleStartProject(intention: string, name?: string, defaultAgent?: string) {
+    const { thread, kickoffPrompt } = await createProject({ intention, name, defaultAgent });
     const { workspaces: wsList, discovered: discList } = await fetchWorkspaces(true);
     setWorkspaces(wsList);
     setDiscovered(discList);
@@ -2791,6 +2796,7 @@ export function App() {
     void runStreamingTurn({
       promptText: kickoffPrompt,
       agent: thread.activeAgent,
+      persona: thread.activeAgent === "grok" ? selectedPersona : undefined,
       threadId: thread.id,
       workspaceId: thread.workspaceId,
       mode: thread.mode,
@@ -2807,6 +2813,55 @@ export function App() {
     });
     showToast("Project created. Starting your kickoff…", "success");
   }
+
+  const handleStartKickoffStep = useCallback(
+    async (kickoffMsg: ThreadMessage, plan: KickoffPlanData) => {
+      const targetThread = threadsRef.current.find((t) => t.id === kickoffMsg.threadId);
+      if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
+      const currentAgent = getAgentForThread(targetThread);
+      const buildAgent =
+        currentAgent === "grok"
+          ? pickCodingTeammate(telemetry?.agents ?? [])
+          : currentAgent;
+      if (!buildAgent) {
+        showToast("Sign in to Antigravity or Claude first to edit code.", "error");
+        return;
+      }
+      if (buildAgent !== currentAgent) {
+        await handleSelectAgent(buildAgent);
+      }
+      if (targetThread.mode !== "edit") {
+        try {
+          let updated = await updateThread(targetThread.id, { mode: "edit" });
+          const wt = await ensureWorktree({
+            workspaceId: targetThread.workspaceId,
+            threadId: targetThread.id
+          });
+          if (wt.thread) updated = wt.thread;
+          setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+          showToast(`Worktree ready: ${wt.worktreeBranch}`, "success");
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Failed to switch to Edit mode";
+          setThreadError(targetThread.id, msg);
+          return;
+        }
+      }
+      const answeredDecisions = (kickoffMsg.metadata?.questions ?? []).flatMap((q) => {
+        const ans = kickoffMsg.metadata?.questionAnswers?.[q.id];
+        const answer = Array.isArray(ans) ? ans.join(", ").trim() : typeof ans === "string" ? ans.trim() : "";
+        return answer ? [{ question: q.question, answer }] : [];
+      });
+      const promptText = buildKickoffBuildPrompt(plan, answeredDecisions);
+      void runStreamingTurn({
+        promptText,
+        agent: buildAgent,
+        threadId: targetThread.id,
+        workspaceId: targetThread.workspaceId,
+        mode: "edit"
+      });
+    },
+    [getAgentForThread, handleSelectAgent, runStreamingTurn, setThreadError, showToast, telemetry?.agents]
+  );
 
   const lastAssistantAvailable = useMemo(
     () => messages.some((m) => m.role === "assistant" && m.content.trim().length > 0),
@@ -3725,6 +3780,8 @@ export function App() {
             onNewThread={(wsId) => void handleNewThread(wsId)}
             onRegisterRepo={handleRegisterRepo}
             onStartProject={handleStartProject}
+            agents={telemetry?.agents}
+            accounts={accountsState.accounts}
             onSaveRoles={handleSaveWorkspaceRoles}
             onOpenBrainTab={() => {
               activeWorkspaceIdRef.current = "global";
@@ -3794,6 +3851,16 @@ export function App() {
                       worktreePath={activeThread?.worktreePath}
                       agentName={agentDisplayName}
                       canEdit={activeWorkspace.kind === "repo"}
+                      threadMode={activeThread?.mode ?? "ask"}
+                      kickoffBuildAgentLabel={
+                        selectedAgent === "grok"
+                          ? (() => {
+                              const coder = pickCodingTeammate(telemetry?.agents ?? []);
+                              return coder ? getAgentVisual(coder).shortName : undefined;
+                            })()
+                          : undefined
+                      }
+                      onStartKickoffStep={activeWorkspace.kind === "repo" ? handleStartKickoffStep : undefined}
                       onEditResend={handleEditResend}
                       onOpenWorkspaceFile={handleOpenWorkspaceFile}
                       onContinueInterrupted={handleContinueInterrupted}

@@ -3,6 +3,7 @@ import type {
   ContextWindowUsage,
   InteractiveQuestion,
   PlanTodoItem,
+  KickoffPlanData,
   RunOutputRecord,
   RunSummaryData,
   StreamEvent,
@@ -330,6 +331,10 @@ export function applyStreamEventToMessage(
       ev.type === "done" && ev.data.runSummary && typeof ev.data.runSummary === "object"
         ? (ev.data.runSummary as RunSummaryData)
         : undefined;
+    const evKickoffPlan =
+      ev.type === "done" && ev.data.kickoffPlan && typeof ev.data.kickoffPlan === "object"
+        ? (ev.data.kickoffPlan as KickoffPlanData)
+        : undefined;
     const model = typeof ev.data.model === "string" ? ev.data.model : undefined;
     const effort = typeof ev.data.effort === "string" ? ev.data.effort : undefined;
     const serverMessageId =
@@ -351,6 +356,7 @@ export function applyStreamEventToMessage(
           ...(evQuestions ? { questions: evQuestions } : {}),
           ...(evTodos ? { todos: evTodos } : {}),
           ...(evSummary ? { runSummary: evSummary } : {}),
+          ...(evKickoffPlan ? { kickoffPlan: evKickoffPlan } : {}),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
           ...(parsedCtx ? { contextUsage: parsedCtx.ctx } : {})
