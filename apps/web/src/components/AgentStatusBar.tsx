@@ -107,12 +107,46 @@ export function AgentStatusBar({
   const visual = getAgentVisual(selectedAgent);
   const agyAccount = activeAgyAccountLabel(accounts);
   const chipLabel = selectedAgent === "grok" ? `Grok · ${grokChipLabel}` : visual.shortName;
+  const modeLabel = mode === "edit" ? "Edit" : "Ask";
 
   const rows = AGENT_ORDER.map((id) => ({
     id,
     visual: getAgentVisual(id),
     telemetry: agents.find((a) => a.id === id)
   }));
+  const modeControl = !alwaysEdit && (
+    <div
+      className="segmented shrink-0"
+      role="radiogroup"
+      aria-label="Thread mode"
+      title={
+        isEditLocked
+          ? "Global Brain is Markdown-only, so it stays in Ask. Repos support Edit in an isolated worktree."
+          : "Ask is read-only. Edit lets the agent work inside this thread's isolated git worktree."
+      }
+    >
+      <button
+        type="button"
+        role="radio"
+        aria-checked={mode === "ask"}
+        data-active={mode === "ask" ? "true" : undefined}
+        onClick={() => onToggleMode("ask")}
+      >
+        Ask
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={mode === "edit"}
+        disabled={isEditLocked}
+        data-accent={mode === "edit" ? "true" : undefined}
+        onClick={() => onToggleMode("edit")}
+      >
+        {isEditLocked && <Lock className="h-3 w-3" />}
+        Edit
+      </button>
+    </div>
+  );
 
   return (
     <div className="flex min-w-0 items-center gap-1.5">
@@ -120,11 +154,11 @@ export function AgentStatusBar({
         <Popover.Trigger asChild>
           <button
             type="button"
-            aria-label={`Agent: ${chipLabel}. Open agent status`}
-            className="inline-flex h-8 shrink-0 items-center gap-2 rounded-[10px] px-2 text-[13px] font-medium sm:px-2.5 text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)]"
+            aria-label={`Agent: ${chipLabel}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
+            className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] sm:gap-2 sm:px-2.5"
           >
             <AgentIcon agentId={selectedAgent} size={18} />
-            <span className={`dot ${toneDotClass(activeTone)}`} />
+            <span className={`dot shrink-0 ${toneDotClass(activeTone)}`} />
             {compactLabel ? (
               <>
                 <span className="max-w-[54vw] truncate sm:hidden">{compactLabel}</span>
@@ -139,7 +173,14 @@ export function AgentStatusBar({
               </span>
             )}
             {pendingGrokCount > 0 && (
-              <span className="text-[11.5px] font-normal text-[var(--text-muted)]">· {pendingGrokCount} waiting</span>
+              <span className="shrink-0 text-[11.5px] font-normal text-[var(--text-muted)]">
+                · {pendingGrokCount}<span className="max-[420px]:hidden"> waiting</span>
+              </span>
+            )}
+            {modeControl && !isEditLocked && (
+              <span className="hidden shrink-0 rounded-md bg-[var(--bg-card)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] max-[420px]:inline">
+                {modeLabel}
+              </span>
             )}
             {compactLabel && <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] sm:hidden" />}
             <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] sm:block" />
@@ -153,6 +194,12 @@ export function AgentStatusBar({
             collisionPadding={12}
             className="menu anim-pop max-h-[min(78vh,40rem)] w-[min(22rem,calc(100vw-16px))] overflow-y-auto p-1.5"
           >
+            {modeControl && (
+              <div className="hidden items-center justify-between gap-2 px-2.5 pb-1 pt-1 max-[420px]:flex">
+                <span className="text-[12px] text-[var(--text-muted)]">Thread mode</span>
+                {modeControl}
+              </div>
+            )}
             {pickers && (
               <div className="sm:hidden">
                 <div className="menu-label">Model &amp; thinking</div>
@@ -315,39 +362,7 @@ export function AgentStatusBar({
 
       {pickers && <div className={compactLabel ? "hidden min-w-0 items-center sm:flex" : "flex min-w-0 items-center"}>{pickers}</div>}
 
-      {!alwaysEdit && (
-      <div
-        className="segmented"
-        role="radiogroup"
-        aria-label="Thread mode"
-        title={
-          isEditLocked
-            ? "Global Brain is Markdown-only, so it stays in Ask. Repos support Edit in an isolated worktree."
-            : "Ask is read-only. Edit lets the agent work inside this thread's isolated git worktree."
-        }
-      >
-        <button
-          type="button"
-          role="radio"
-          aria-checked={mode === "ask"}
-          data-active={mode === "ask" ? "true" : undefined}
-          onClick={() => onToggleMode("ask")}
-        >
-          Ask
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={mode === "edit"}
-          disabled={isEditLocked}
-          data-accent={mode === "edit" ? "true" : undefined}
-          onClick={() => onToggleMode("edit")}
-        >
-          {isEditLocked && <Lock className="h-3 w-3" />}
-          Edit
-        </button>
-      </div>
-      )}
+      {modeControl && <div className="shrink-0 max-[420px]:hidden">{modeControl}</div>}
 
       {mode === "edit" && worktreeBranch && (
         <button

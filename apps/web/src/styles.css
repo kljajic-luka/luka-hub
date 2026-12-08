@@ -35,6 +35,7 @@
   --diff-del-bg: rgba(248, 113, 113, 0.08);
   --diff-del-fg: #fca5a5;
   --shadow-soft: 0 10px 30px -12px rgba(0, 0, 0, 0.7);
+  --composer-highlight: rgba(255, 255, 255, 0.035);
   --shadow-elevated: 0 24px 64px -16px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --scrim: rgba(0, 0, 0, 0.55);
   /*
@@ -84,6 +85,7 @@
   --diff-del-bg: rgba(220, 38, 38, 0.07);
   --diff-del-fg: #b91c1c;
   --shadow-soft: 0 10px 30px -14px rgba(20, 20, 24, 0.18);
+  --composer-highlight: rgba(255, 255, 255, 0.7);
   --shadow-elevated: 0 24px 64px -20px rgba(20, 20, 24, 0.22), 0 0 0 1px rgba(20, 20, 24, 0.06);
   --scrim: rgba(20, 20, 24, 0.28);
 }
@@ -218,6 +220,30 @@
 /* ---------- Primitives ---------- */
 
 @layer components {
+  .composer-card {
+    --composer-border: var(--border-hairline);
+    --composer-ring: var(--border-hairline);
+    border: 1px solid var(--composer-border);
+    border-radius: 20px;
+    background: var(--bg-surface);
+    box-shadow: inset 0 1px var(--composer-highlight), var(--shadow-soft);
+    transition: border-color var(--dur-select) var(--ease-out), box-shadow var(--dur-select) var(--ease-out);
+  }
+
+  .composer-card[data-mode="edit"] {
+    --composer-border: color-mix(in srgb, var(--accent) 30%, transparent);
+    --composer-ring: var(--accent-soft);
+  }
+
+  .composer-card:focus-within {
+    border-color: var(--border-strong);
+    box-shadow: inset 0 1px var(--composer-highlight), var(--shadow-soft), 0 0 0 3px var(--composer-ring);
+  }
+
+  .composer-card[data-mode="edit"]:focus-within {
+    border-color: var(--composer-border);
+  }
+
   .eyebrow {
     font-size: 12px;
     font-weight: 500;
@@ -837,7 +863,6 @@
   border-radius: 9999px;
   background: var(--border-strong);
 }
-/* The whole strip above a sheet's content drags it (swipe down to close). */
 /* Pull to refresh at the top of the thread list (phone). */
 .pull-indicator {
   display: flex;
@@ -850,16 +875,19 @@
   transition: height var(--dur-select) var(--ease-sheet);
 }
 
-.sheet-grab-zone {
-  display: flex;
-  height: 34px;
-  align-items: center;
-  justify-content: center;
-  cursor: grab;
-  touch-action: none;
-}
-.sheet-grab-zone:active {
-  cursor: grabbing;
+@layer components {
+  /* The full strip is a touch target. Responsive utility classes hide it on wider sheets. */
+  .sheet-grab-zone {
+    display: flex;
+    height: 34px;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    touch-action: none;
+  }
+  .sheet-grab-zone:active {
+    cursor: grabbing;
+  }
 }
 
 .typing-dots span {

@@ -12,7 +12,8 @@ import {
   Minimize2,
   MoreHorizontal,
   Pencil,
-  Send
+  Send,
+  Square
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -290,6 +291,12 @@ const MessageRow = memo(function MessageRow({
             className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hairline"
           >
             {modelBadge}
+          </span>
+        )}
+        {meta.cancelled && (
+          <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
+            <Square className="h-2.5 w-2.5" aria-hidden />
+            Stopped
           </span>
         )}
         {meta.chainStep && <span className="text-[12px] text-[var(--text-muted)]">{meta.chainStep}</span>}
@@ -687,7 +694,7 @@ export function MessageList({
     prevStreamingIdRef.current = streamingMessageId;
     if (prev && !streamingMessageId && lastAssistantId) {
       const lastMsg = messages.find((m) => m.id === lastAssistantId);
-      if (lastMsg && !lastMsg.metadata?.error && !lastMsg.metadata?.pending) {
+      if (lastMsg && !lastMsg.metadata?.error && !lastMsg.metadata?.pending && !lastMsg.metadata?.cancelled) {
         setCelebratingMessageId(lastAssistantId);
         const timer = window.setTimeout(() => setCelebratingMessageId(null), 3500);
         return () => window.clearTimeout(timer);
@@ -742,7 +749,7 @@ export function MessageList({
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-24 pt-4 sm:px-6 sm:pb-28 sm:pt-8">
+    <div className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg) => {
         const isStreamingThis = streamingMessageId === msg.id;
         const grokReqId = msg.metadata?.grokRequestId;

@@ -18,6 +18,11 @@ export function SheetGrabber({ className = "" }: { className?: string }) {
   } | null>(null);
 
   const settleBack = (sheet: HTMLElement) => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      sheet.style.transition = "";
+      sheet.style.transform = "";
+      return;
+    }
     sheet.style.transition = "transform 250ms cubic-bezier(0.2, 0.8, 0.2, 1)";
     sheet.style.transform = "";
     window.setTimeout(() => {
@@ -44,6 +49,7 @@ export function SheetGrabber({ className = "" }: { className?: string }) {
       className={`sheet-grab-zone shrink-0 ${className}`}
       aria-hidden
       onPointerDown={(e) => {
+        if (!e.isPrimary || e.button !== 0) return;
         const sheet = (e.currentTarget as HTMLElement).closest<HTMLElement>('[role="dialog"]');
         if (!sheet) return;
         e.currentTarget.setPointerCapture?.(e.pointerId);
