@@ -1,0 +1,268 @@
+import type { QuotaWindow } from "@luka-ai-hub/core";
+import type { CiRunStatus, PrStatus } from "./github.js";
+import type { QuotaStatus } from "./quota.js";
+import type { DriftItem } from "./stateDrift.js";
+import type { ObservationStatus } from "./store.js";
+import { worstLevel, type SystemStatus } from "./system.js";
+
+/**
+ * The 07:15 morning brief (ADR 0024 decision 9), built from one collector pass.
+ * Pure and deterministic: the same snapshot always gives the same brief. Times
+ * are relative to `collectedAt`, so the text doesn't depend on the time zone.
+ */
+
+export interface CollectorError {
+  collector: string;
+  message: string;
+}
+
+export interface WatchSnapshot {
+  collectedAt: string;
+  repos: string[];
+  /** False when no GitHub token is set (CI and PR sections are skipped). */
+  githubConfigured: boolean;
+  ci: CiRunStatus[];
+  openPrs: PrStatus[];
+  /** PRs merged in the last 24 hours. */
+  mergedPrs: PrStatus[];
+  stateDrift: DriftItem[];
+  quota: QuotaStatus;
+  system: SystemStatus | null;
+  /** Hub review items (decisions, ideas, lessons) waiting for Luka. */
+  pendingReviewItems: number | null;
+  errors: CollectorError[];
+}
+
+export interface BriefSection {
+  id: "dispatches" | "prs" | "ci" | "shadow" | "quota" | "decisions" | "machine" | "errors";
+  title: string;
+  level: ObservationStatus;
+  lines: string[];
+}
+
+export interface MorningBrief {
+  date: string;
+  headline: string;
+  level: ObservationStatus;
+  sections: BriefSection[];
+  markdown: string;
+  /** Short lines for the phone push body. */
+  pushLines: string[];
+}
+
+const MARK: Record<ObservationStatus, string> = { ok: "✓", info: "·", warn: "!", fail: "✗" };
+
+/** Local calendar date YYYY-MM-DD of `d` on this machine. */
+export function localDate(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function formatDuration(ms: number): string {
+  const mins = Math.round(Math.abs(ms) / 60_000);
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h < 48) return m ? `${h} h ${m} min` : `${h} h`;
+  return `${Math.round(h / 24)} d`;
+}
+
+function ago(iso: string | null | undefined, now: number): string {
+  if (!iso || Number.isNaN(Date.parse(iso))) return "at an unknown time";
+  return `${formatDuration(now - Date.parse(iso))} ago`;
+}
+
+function pct(w: QuotaWindow | null | undefined): string {
+  return w ? `${Math.round(w.usedFraction * 100)}%` : "n/a";
+}
+
+function resets(w: QuotaWindow | null | undefined, now: number): string {
+  if (!w?.resetsAt) return "";
+  const ms = Date.parse(w.resetsAt) - now;
+  return ms > 0 ? ` (resets in ${formatDuration(ms)})` : "";
+}
+
+/** One plain line for third-party text (PR titles, workflow names): no newlines or angle brackets. */
+export function plain(text: string): string {
+  return text.replace(/[\r\n]+/g, " ").replace(/[<>]/g, "").trim();
+}
+
+/**
+ * Escapes a brief line for Markdown, so third-party text can't become a link, an
+ * image (no remote images, ADR 0024 decision 10) or formatting.
+ */
+export function mdEscape(line: string): string {
+  // Escaping `[` alone already stops links and images; lines never start a heading.
+  return line.replace(/([\\[\]()`*_|])/g, "\\$1");
+}
+
+function prLine(pr: PrStatus): string {
+  const checks =
+    pr.checks === "failing"
+      ? `checks failing (${pr.failedChecks.join(", ")})`
+      : pr.checks === "passing"
+        ? "checks green"
+        : pr.checks === "running"
+          ? "checks running"
+          : "no checks";
+  const kind = pr.draft ? "draft" : "ready for review";
+  return `${pr.repo}#${pr.number} ${plain(pr.title)}: ${kind}, ${checks}`;
+}
+
+function prLevel(pr: PrStatus): ObservationStatus {
+  if (pr.checks === "failing") return "fail";
+  if (pr.checks === "running") return "info";
+  return pr.draft ? "info" : "warn";
+}
+
+export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBrief {
+  const now = Date.parse(snap.collectedAt);
+  const sections: BriefSection[] = [];
+
+  // 1. Overnight dispatches: none until Phase 4.
+  sections.push({
+    id: "dispatches",
+    title: "Overnight dispatches",
+    level: "info",
+    lines: ["None. The dispatcher arrives in Phase 2 (shadow) and Phase 4 (runs)."]
+  });
+
+  // 2. Pull requests and their checks.
+  const prLines: string[] = [];
+  let prSectionLevel: ObservationStatus = "ok";
+  if (!snap.githubConfigured) {
+    prLines.push("Not checked: HUB_GITHUB_READ_TOKEN is not set.");
+    prSectionLevel = "info";
+  } else {
+    const open = [...snap.openPrs].sort((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number);
+    for (const pr of open) prLines.push(`${MARK[prLevel(pr)]} ${prLine(pr)}`);
+    if (open.length === 0) prLines.push("No open pull requests.");
+    for (const pr of snap.mergedPrs) prLines.push(`✓ merged ${ago(pr.mergedAt, now)}: ${pr.repo}#${pr.number} ${plain(pr.title)}`);
+    prSectionLevel = worstLevel(open.map(prLevel));
+  }
+  sections.push({ id: "prs", title: "Pull requests", level: prSectionLevel, lines: prLines });
+
+  // 3. CI on the default branch.
+  const ciLines: string[] = [];
+  if (!snap.githubConfigured) {
+    ciLines.push("Not checked: HUB_GITHUB_READ_TOKEN is not set.");
+  } else if (snap.ci.length === 0) {
+    ciLines.push("No workflow runs found on main.");
+  } else {
+    for (const run of snap.ci) {
+      const result = run.status === "completed" ? (run.conclusion ?? "done") : run.status.replace(/_/g, " ");
+      ciLines.push(`${MARK[run.level]} ${run.repo} ${run.branch} · ${plain(run.workflow)}: ${result}, ${ago(run.updatedAt, now)}`);
+    }
+  }
+  const ciRed = snap.ci.filter((r) => r.level === "fail");
+  sections.push({
+    id: "ci",
+    title: "CI on main",
+    level: snap.githubConfigured ? worstLevel(snap.ci.map((r) => r.level)) : "info",
+    lines: ciLines
+  });
+
+  // 4. Shadow picks: Phase 2.
+  sections.push({ id: "shadow", title: "Shadow picks waiting for a tap", level: "info", lines: ["None yet (Phase 2)."] });
+
+  // 5. Quota.
+  const q = snap.quota;
+  const quotaLines: string[] = [];
+  if (q.claude) {
+    quotaLines.push(
+      `Claude: 5-hour ${pct(q.claude.fiveHour)}${resets(q.claude.fiveHour, now)}, weekly ${pct(q.claude.week)}${resets(q.claude.week, now)}. Read ${ago(q.claude.observedAt, now)} from ${q.claude.source === "statusline" ? "the status line" : "the hub's last run"}${q.claude.stale ? " (stale)" : ""}.`
+    );
+  } else {
+    quotaLines.push("Claude: no reading yet. Add the statusLine script or run one Claude turn in the hub.");
+  }
+  if (q.antigravity) {
+    const a = q.antigravity;
+    const worst = a.worst ? `${a.worst.group} ${a.worst.window.window === "5h" ? "5-hour" : "weekly"} ${pct(a.worst.window)}` : "no windows";
+    quotaLines.push(`Antigravity (${a.account}): ${a.signedOut ? "signed out" : worst}. Read ${ago(a.observedAt, now)}${a.stale ? " (stale)" : ""}.`);
+  } else {
+    quotaLines.push("Antigravity: no cached reading (the hub reads it when the accounts panel opens).");
+  }
+  quotaLines.push(q.gate.open ? "Dispatch gate: open." : `Dispatch gate: closed (${q.gate.reasons.join("; ")}).`);
+  sections.push({ id: "quota", title: "Quota", level: q.gate.open ? "ok" : "warn", lines: quotaLines });
+
+  // 6. Decisions waiting on Luka.
+  const decisionLines: string[] = [];
+  for (const d of snap.stateDrift) {
+    const prs = d.prs.map((p) => `${p.repo}#${p.number}`).join(", ");
+    decisionLines.push(`! STATE.md In flight, but ${prs} merged: move to Done? "${plain(d.text)}"`);
+  }
+  for (const run of ciRed) decisionLines.push(`✗ Red CI on ${run.repo} ${run.branch}: ${plain(run.workflow)}. Fix or re-run?`);
+  for (const pr of snap.openPrs.filter((p) => !p.draft && p.checks === "passing")) {
+    decisionLines.push(`! ${pr.repo}#${pr.number} is green and ready: review and merge?`);
+  }
+  if (snap.pendingReviewItems) decisionLines.push(`! ${snap.pendingReviewItems} hub review item(s) (decisions, ideas, lessons) waiting.`);
+  if (decisionLines.length === 0) decisionLines.push("Nothing waiting.");
+  sections.push({
+    id: "decisions",
+    title: "Waiting on you",
+    level: ciRed.length > 0 ? "fail" : decisionLines[0] === "Nothing waiting." ? "ok" : "warn",
+    lines: decisionLines
+  });
+
+  // 7. The machine.
+  const machineLines: string[] = [];
+  if (snap.system) {
+    const s = snap.system;
+    if (s.disk) {
+      machineLines.push(
+        `${MARK[s.disk.level]} Disk: ${(s.disk.freeBytes / 1024 ** 3).toFixed(0)} GB free of ${(s.disk.totalBytes / 1024 ** 3).toFixed(0)} GB.`
+      );
+    }
+    machineLines.push(
+      `${MARK[s.memory.level]} Memory pressure: ${s.memory.pressure}${s.memory.swapUsedMb !== null ? `, swap ${s.memory.swapUsedMb} MB used` : ""}.`
+    );
+  } else {
+    machineLines.push("Not checked.");
+  }
+  sections.push({ id: "machine", title: "Machine", level: snap.system?.level ?? "info", lines: machineLines });
+
+  if (snap.errors.length > 0) {
+    sections.push({
+      id: "errors",
+      title: "Could not check",
+      level: "warn",
+      lines: snap.errors.map((e) => `${e.collector}: ${plain(e.message).slice(0, 200)}`)
+    });
+  }
+
+  const level = worstLevel(sections.map((s) => s.level));
+  const waiting = sections.find((s) => s.id === "decisions")!;
+  const waitingCount = waiting.lines[0] === "Nothing waiting." ? 0 : waiting.lines.length;
+  const headlineParts = [
+    waitingCount ? `${waitingCount} thing${waitingCount === 1 ? "" : "s"} waiting on you` : "Nothing waiting on you",
+    !snap.githubConfigured ? "GitHub not checked" : ciRed.length ? `CI red (${ciRed.length})` : "CI green",
+    q.claude?.week ? `Claude week ${pct(q.claude.week)}` : "no Claude reading"
+  ];
+  const headline = headlineParts.join(" · ");
+
+  const md: string[] = [`# Morning brief, ${date}`, "", `**${mdEscape(headline)}**`, ""];
+  for (const s of sections) {
+    md.push(`## ${s.title}`, "");
+    for (const line of s.lines) md.push(`- ${mdEscape(line)}`);
+    md.push("");
+  }
+  md.push(`_Collected ${snap.collectedAt} from ${snap.repos.join(", ") || "no repos"}. Scripts only, no LLM (ADR 0024 Phase 1)._`, "");
+
+  const pushLines = [
+    ...waiting.lines.filter((l) => l !== "Nothing waiting.").slice(0, 3),
+    ...(q.gate.open ? [] : [`Gate closed: ${q.gate.reasons[0]}`])
+  ];
+
+  return { date, headline, level, sections, markdown: md.join("\n"), pushLines };
+}
+
+/** The outbox copy, with Luka's verdict appended once he gives one. */
+export function briefOutboxMarkdown(
+  markdown: string,
+  verdict?: { status: string; reason?: string | null; at?: string | null; edited?: boolean }
+): string {
+  if (!verdict || verdict.status === "pending") return markdown;
+  const lines = [markdown.trimEnd(), "", "---", "", `Verdict: **${verdict.status}**${verdict.at ? ` at ${verdict.at}` : ""}${verdict.edited ? " (edited by Luka)" : ""}.`];
+  if (verdict.reason) lines.push(`Reason: ${mdEscape(plain(verdict.reason))}`);
+  return `${lines.join("\n")}\n`;
+}
