@@ -378,7 +378,13 @@ const MessageRow = memo(function MessageRow({
 
       {/* Interactive decision / brainstorm questions */}
       {questions.length > 0 && !isStreamingThis && (
-        <div data-question-card={!meta.questionAnswers ? "true" : undefined}>
+        <div
+          data-question-card={!meta.questionAnswers ? "true" : undefined}
+          tabIndex={meta.questionAnswers ? undefined : -1}
+          role={meta.questionAnswers ? undefined : "group"}
+          aria-label={meta.questionAnswers ? undefined : "Agent questions"}
+          className="scroll-mt-3"
+        >
           <InteractiveQuestionCard
             messageId={msg.id}
             questions={questions}

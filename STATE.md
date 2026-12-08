@@ -122,6 +122,8 @@ Updated: 2026-12-08T11:25:00.000Z
 
 - **Resume from Home (Codex):** Home surfaces unanswered agent questions and completed background updates seen in the current tab, plus unsent drafts across workspaces. Open a conversation directly from the list. Drafts use the existing browser-tab storage.
 
+- **Decision workflow (Codex):** Question cards save answers with the accepted follow-up, preserve selections when the send fails, and offer an inline retry. Home shows questions awaiting a reply across sessions and opens the card directly. The recommendation shortcut fills only unselected questions with explicit recommendations. Verified with an isolated Hub and scripted agent in desktop and phone-sized Chromium.
+
 ## In flight
 - hub `feat/composer-buddy` / stacked PRs (#21, #22, #23 on top of pushed `feat/iphone-app`): ADR 0023 amended and verified live on Mac and iPhone. Backup of the previous live build is at `~/luka-hub-backups/2026-12-07-pre-premium/`. Until `feat/composer-buddy` / PR #23 merges, running `npm run build:mac` from the main checkout would overwrite `/Applications/Luka Hub.app` with the older `apps/mac/Sources/main.swift` and drop the Mac theme/title-bar work.
 - hub `feat/iphone-app`: pushed to `origin` as the base for PR #21 (still needs a PR against `main` when Luka is ready).

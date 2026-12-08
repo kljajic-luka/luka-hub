@@ -1,5 +1,5 @@
 import { Check, HelpCircle, Send, Sparkles } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
 
@@ -28,12 +28,18 @@ export function InteractiveQuestionCard({
   const selected = draft.selected;
   const customText = draft.customText;
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const focusOtherQidRef = useRef<string | null>(null);
+  const cardId = useId();
 
-  const hasAnyRecommended = useMemo(
-    () => questions.some((q) => q.options.some((o) => o.recommended)),
+  const recommendations = useMemo(
+    () => questions.flatMap((q) => {
+      const option = q.options.find((o) => o.recommended);
+      return option ? [{ id: q.id, label: option.label }] : [];
+    }),
     [questions]
   );
+  const canFillRecommended = recommendations.some(({ id }) => !selected[id]?.length);
 
   if (savedAnswers && Object.keys(savedAnswers).length > 0) {
     return (
@@ -96,16 +102,15 @@ export function InteractiveQuestionCard({
 
   const allAnswered = questions.every((q) => resolveAnswerForQuestion(q).length > 0);
 
-  function fillAllRecommended() {
-    const next: Record<string, string[]> = {};
-    for (const q of questions) {
-      const rec = q.options.find((o) => o.recommended) ?? q.options[0];
-      if (rec) next[q.id] = [rec.label];
-    }
-    updateDraft((prev) => ({
-      ...prev,
-      selected: { ...prev.selected, ...next }
-    }));
+  function fillRecommended() {
+    if (!canFillRecommended) return;
+    updateDraft((prev) => {
+      const next = { ...prev.selected };
+      for (const { id, label } of recommendations) {
+        if (!next[id]?.length) next[id] = [label];
+      }
+      return { ...prev, selected: next };
+    });
   }
 
   async function handleSubmit() {
@@ -125,8 +130,11 @@ export function InteractiveQuestionCard({
     });
 
     setSubmitting(true);
+    setSubmitError(null);
     try {
       await onSubmitAnswers(messageId, answers, replyLines.join("\n"));
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Could not send answers.");
     } finally {
       setSubmitting(false);
     }
@@ -141,15 +149,17 @@ export function InteractiveQuestionCard({
             {questions.length === 1 ? "Decision needed" : `${questions.length} decisions`}
           </span>
         </div>
-        {hasAnyRecommended && (
+        {recommendations.length > 0 && (
           <button
             type="button"
             disabled={busy || submitting}
-            onClick={fillAllRecommended}
-            className="btn btn-ghost btn-sm !h-7 text-[12px]"
+            aria-disabled={!canFillRecommended || undefined}
+            onClick={fillRecommended}
+            title="Fill unanswered questions with recommended choices"
+            className="btn btn-ghost btn-sm min-h-[44px] text-[12px] aria-disabled:opacity-40 sm:min-h-0"
           >
             <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-            Select recommended
+            Fill recommended
           </button>
         )}
       </div>
@@ -158,9 +168,10 @@ export function InteractiveQuestionCard({
         {questions.map((q, qIdx) => {
           const picks = selected[q.id] ?? [];
           const otherSelected = picks.includes(OTHER_KEY);
+          const questionLabelId = `${cardId}-${qIdx}`;
           return (
-            <div key={q.id} className="space-y-2">
-              <div className="text-[13.5px] font-medium leading-snug text-[var(--text-primary)]">
+            <div key={q.id} role="group" aria-labelledby={questionLabelId} className="space-y-2">
+              <div id={questionLabelId} className="break-words text-[13.5px] font-medium leading-snug text-[var(--text-primary)]">
                 {questions.length > 1 ? `${qIdx + 1}. ` : ""}
                 {q.question}
                 {q.multiSelect && (
@@ -178,8 +189,9 @@ export function InteractiveQuestionCard({
                       key={opt.label}
                       type="button"
                       disabled={busy || submitting}
+                      aria-pressed={active}
                       onClick={() => toggleOption(q, opt.label)}
-                      className={`flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                      className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors motion-reduce:transition-none sm:min-h-0 ${
                         active
                           ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                           : "border-[var(--border-hairline)] bg-[var(--bg-card)] hover:bg-[var(--bg-hover)]"
@@ -198,7 +210,7 @@ export function InteractiveQuestionCard({
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                          <span className="min-w-0 break-words text-[13px] font-medium text-[var(--text-primary)]">
                             {opt.label}
                           </span>
                           {opt.recommended && (
@@ -208,7 +220,7 @@ export function InteractiveQuestionCard({
                           )}
                         </span>
                         {opt.reason && (
-                          <span className="mt-0.5 block text-[12px] leading-snug text-[var(--text-muted)]">
+                          <span className="mt-0.5 block break-words text-[12px] leading-snug text-[var(--text-muted)]">
                             {opt.reason}
                           </span>
                         )}
@@ -219,7 +231,7 @@ export function InteractiveQuestionCard({
 
                 {/* Other (custom) option */}
                 <div
-                  className={`rounded-xl border px-3 py-2 transition-colors ${
+                  className={`rounded-xl border transition-colors motion-reduce:transition-none ${
                     otherSelected
                       ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                       : "border-[var(--border-hairline)] bg-[var(--bg-card)]"
@@ -228,8 +240,9 @@ export function InteractiveQuestionCard({
                   <button
                     type="button"
                     disabled={busy || submitting}
+                    aria-pressed={otherSelected}
                     onClick={() => toggleOption(q, OTHER_KEY)}
-                    className="flex w-full items-center gap-2.5 text-left"
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left sm:min-h-0"
                   >
                     <span
                       className={`flex h-4 w-4 shrink-0 items-center justify-center border ${
@@ -245,25 +258,29 @@ export function InteractiveQuestionCard({
                     <span className="text-[13px] text-[var(--text-secondary)]">Other (type custom)</span>
                   </button>
                   {otherSelected && (
-                    <input
-                      ref={(el) => {
-                        if (el && focusOtherQidRef.current === q.id) {
-                          focusOtherQidRef.current = null;
-                          el.focus();
-                        }
-                      }}
-                      type="text"
-                      placeholder="Type your answer…"
-                      value={customText[q.id] ?? ""}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        updateDraft((prev) => ({
-                          ...prev,
-                          customText: { ...prev.customText, [q.id]: val }
-                        }));
-                      }}
-                      className="field mt-2"
-                    />
+                    <div className="px-3 pb-2">
+                      <input
+                        ref={(el) => {
+                          if (el && focusOtherQidRef.current === q.id) {
+                            focusOtherQidRef.current = null;
+                            el.focus();
+                          }
+                        }}
+                        type="text"
+                        disabled={busy || submitting}
+                        aria-label={`Custom answer for ${q.question}`}
+                        placeholder="Type your answer…"
+                        value={customText[q.id] ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateDraft((prev) => ({
+                            ...prev,
+                            customText: { ...prev.customText, [q.id]: val }
+                          }));
+                        }}
+                        className="field"
+                      />
+                    </div>
                   )}
                 </div>
               </div>
@@ -272,15 +289,22 @@ export function InteractiveQuestionCard({
         })}
       </div>
 
+      {submitting && <p role="status" className="sr-only">Sending answers to the hub</p>}
+      {submitError && (
+        <p role="alert" className="break-words text-[13px] text-[var(--status-err)]">
+          {submitError} Your choices are still here.
+        </p>
+      )}
       <div className="flex justify-end pt-1">
         <button
           type="button"
-          disabled={!allAnswered || busy || submitting}
+          disabled={!allAnswered || (busy && !submitting)}
+          aria-disabled={submitting || undefined}
           onClick={() => void handleSubmit()}
-          className="btn btn-primary btn-sm"
+          className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
         >
           <Send className="h-3.5 w-3.5" />
-          {submitting ? "Sending…" : questions.length === 1 ? "Send answer" : "Send answers"}
+          {submitting ? "Sending…" : submitError ? "Retry send" : questions.length === 1 ? "Send answer" : "Send answers"}
         </button>
       </div>
     </div>

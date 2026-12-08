@@ -1240,6 +1240,36 @@ export function createAppServer(deps: AppServerDeps) {
     }
   });
 
+  function saveQuestionReply(
+    threadId: string,
+    reply: { messageId?: string; answers?: Record<string, string | string[]> },
+    prompt: string
+  ) {
+    const message = typeof reply.messageId === "string" ? db.getMessage(reply.messageId) : null;
+    const questions = message?.metadata?.questions as InteractiveQuestion[] | undefined;
+    if (!message || message.threadId !== threadId || message.role !== "assistant" ||
+        !Array.isArray(questions) || questions.length === 0) {
+      throw new HttpError(404, "This question card could not be found in the thread");
+    }
+    if (message.metadata?.questionAnswers) {
+      throw new HttpError(409, "These questions have already been answered");
+    }
+    const { answers } = reply;
+    if (!answers || typeof answers !== "object" || Array.isArray(answers) ||
+        Object.keys(answers).length !== questions.length ||
+        !questions.every((q) => {
+          if (!Object.hasOwn(answers, q.id)) return false;
+          const answer = answers[q.id];
+          return q.multiSelect
+            ? Array.isArray(answer) && answer.length > 0 &&
+                answer.every((value) => typeof value === "string" && value.trim())
+            : typeof answer === "string" && Boolean(answer.trim());
+        })) {
+      throw new HttpError(400, "Provide an answer for each question");
+    }
+    return db.addQuestionReply(message.id, threadId, answers, prompt);
+  }
+
   app.post("/api/chat/stream", async (c) => {
     const body = await readJsonBody<{
       agent?: string;
@@ -1250,6 +1280,7 @@ export function createAppServer(deps: AppServerDeps) {
       threadId?: string;
       workspaceId?: string;
       mode?: string;
+      questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
@@ -1258,6 +1289,9 @@ export function createAppServer(deps: AppServerDeps) {
     const thread = body.threadId ? db.getThread(body.threadId) : null;
     if (body.threadId && !thread) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
+    }
+    if (body.questionReply !== undefined && (!thread || !body.questionReply?.messageId)) {
+      throw new HttpError(400, "A question reply requires a thread and question message");
     }
     if (thread && !runs.tryReserveThread(thread.id)) {
       throw new HttpError(
@@ -1316,14 +1350,6 @@ export function createAppServer(deps: AppServerDeps) {
       const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
 
       const promptText = body.prompt;
-      const userMessage = target.activeThread
-        ? db.addMessage({
-            threadId: target.activeThread.id,
-            role: "user",
-            content: promptText
-          })
-        : null;
-
       const streamRunId = randomUUID();
       const savedConversationId = !adapter.stub
         ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
@@ -1356,6 +1382,12 @@ export function createAppServer(deps: AppServerDeps) {
         includeContext: body.includeContext,
         runId: streamRunId
       });
+
+      const userMessage = target.activeThread
+        ? body.questionReply
+          ? saveQuestionReply(target.activeThread.id, body.questionReply, promptText)
+          : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
+        : null;
 
       run = runs.start(
         {
@@ -1748,7 +1780,7 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.get("/api/runs/active", (c) => {
-    return c.json({ runs: runs.listActive() });
+    return c.json({ runs: runs.listActive(), needsReplyThreadIds: db.listThreadsAwaitingReply() });
   });
 
   app.get("/api/runs/:id/stream", (c) => {

@@ -1959,4 +1959,52 @@ describe("HTTP/SSE Hono server", () => {
     });
     expect(ansRes.status).toBe(200);
   });
+
+  it("saves answers with the accepted follow-up, and rejects duplicate submissions", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const thread = db.createThread({ workspaceId: "global", title: "Choose a rollout" });
+    const otherThread = db.createThread({ workspaceId: "global", title: "Other thread" });
+    const question = db.addMessage({
+      threadId: thread.id,
+      role: "assistant",
+      agent: "claude",
+      content: "Pick a rollout.",
+      metadata: {
+        questions: [
+          { id: "rollout", question: "Rollout?", options: [{ label: "Pilot" }] },
+          { id: "signals", question: "Signals?", multiSelect: true, options: [{ label: "Setup" }] }
+        ]
+      }
+    });
+    const prompt = "Pilot first. Track setup completion and support requests.";
+    const answers = { rollout: "Pilot", signals: ["Setup", "Support requests"] };
+    const submit = (overrides: Record<string, unknown> = {}) => fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id, agent: "claude", prompt,
+        questionReply: { messageId: question.id, answers },
+        ...overrides
+      })
+    });
+
+    expect((await submit({ agent: "missing" })).status).toBe(404);
+    expect((await submit({ threadId: otherThread.id })).status).toBe(404);
+    expect((await submit({
+      questionReply: { messageId: question.id, answers: { rollout: "Pilot", signals: [] } }
+    })).status).toBe(400);
+    expect(db.getMessage(question.id)?.metadata?.questionAnswers).toBeUndefined();
+    expect(db.listMessages(thread.id)).toHaveLength(1);
+    expect(db.listMessages(otherThread.id)).toHaveLength(0);
+
+    const [first, second] = await Promise.all([submit(), submit()]);
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    const accepted = first.ok ? first : second;
+    expect(await accepted.text()).toContain("event: run");
+    expect((await submit()).status).toBe(409);
+    expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual(answers);
+    expect(db.listMessages(thread.id).filter((message) => message.role === "user").map((message) => message.content))
+      .toEqual([prompt]);
+  });
+
 });

@@ -53,11 +53,10 @@ import {
   setSavedToken,
   cancelRun,
   fetchActiveRun,
-  fetchActiveRuns,
+  fetchRunActivity,
   streamChat,
   streamRun,
   submitGrokReply,
-  submitMessageQuestionAnswers,
   switchThreadCapacity,
   tidyVoiceTranscript,
   triggerBrainSync,
@@ -226,6 +225,7 @@ export function App() {
   const [viewMode, setViewMode] = useState<"hub" | "thread">(() =>
     initialSavedThreadId ? "thread" : "hub"
   );
+  const [threadsAwaitingReply, setThreadsAwaitingReply] = useState<ReadonlySet<string>>(new Set());
   const [messagesByThread, setMessagesByThread] = useState<Record<string, ThreadMessage[]>>({});
   const [runsByThread, setRunsByThread] = useState<Record<string, ActiveThreadRun>>({});
   const [threadLoads, setThreadLoads] = useState<
@@ -321,6 +321,7 @@ export function App() {
   const stoppingRunsRef = useRef(new Map<string, string>());
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const focusResumedThreadRef = useRef(false);
+  const resumedQuestionRef = useRef<{ threadId: string; focus: boolean } | null>(null);
   const threadContentRef = useRef<HTMLDivElement | null>(null);
   const prevActiveRunsRef = useRef<RunSnapshot[]>([]);
   const selectThreadRef = useRef<(thread: ThreadRecord) => Promise<void>>(async () => undefined);
@@ -750,6 +751,15 @@ export function App() {
         updateThreadMessages(threadId, (prev) =>
           mergeFetchedMessagesWithLive(data.messages, prev, runsByThreadRef.current[threadId])
         );
+        const latest = data.messages.findLast((message) => message.role === "assistant");
+        const awaitingReply = Boolean(latest?.metadata?.questions?.length && !latest.metadata.questionAnswers);
+        setThreadsAwaitingReply((prev) => {
+          if (awaitingReply === prev.has(threadId)) return prev;
+          const next = new Set(prev);
+          if (awaitingReply) next.add(threadId);
+          else next.delete(threadId);
+          return next;
+        });
         setThreads((prev) => prev.map((t) => (t.id === data.thread.id ? data.thread : t)));
         if (viewModeRef.current === "thread" && activeThreadIdRef.current === threadId) {
           setUnreadDoneThreadIds((prev) => {
@@ -916,8 +926,15 @@ export function App() {
     let cancelled = false;
     async function poll() {
       try {
-        const current = await fetchActiveRuns();
+        const { runs: current, needsReplyThreadIds } = await fetchRunActivity();
         if (cancelled) return;
+        setThreadsAwaitingReply(new Set(needsReplyThreadIds));
+        const knownThreads = new Set(threadsRef.current.map((thread) => thread.id));
+        if (needsReplyThreadIds.some((id) => !knownThreads.has(id))) {
+          void fetchThreads().then((refreshed) => {
+            if (!cancelled) setThreads(refreshed);
+          }).catch(() => undefined);
+        }
         const prev = prevActiveRunsRef.current;
         const endedCurrent = prev.find(
           (p) =>
@@ -1051,8 +1068,22 @@ export function App() {
     return () => observer.disconnect();
   }, [activeViewKey, updateScrollProximity]);
 
+  useLayoutEffect(() => {
+    const resume = resumedQuestionRef.current;
+    const scroll = mainScrollRef.current;
+    if (!resume || !scroll || resume.threadId !== activeViewKey || threadLoad) return;
+    resumedQuestionRef.current = null;
+    const cards = scroll.querySelectorAll<HTMLElement>('[data-question-card="true"]');
+    const question = cards[cards.length - 1];
+    if (!question) return;
+    question.scrollIntoView({ block: "start", behavior: "instant" });
+    if (resume.focus) question.focus({ preventScroll: true });
+    updateScrollProximity(scroll);
+  }, [activeViewKey, threadLoad, updateScrollProximity]);
+
   const handleSelectThread = useCallback(
-    async (thread: ThreadRecord) => {
+    async (thread: ThreadRecord, question?: { focus: boolean }) => {
+      resumedQuestionRef.current = question ? { threadId: thread.id, focus: question.focus } : null;
       saveCurrentScrollState();
       const prevWs = activeWorkspaceIdRef.current;
       activeWorkspaceIdRef.current = thread.workspaceId;
@@ -1552,6 +1583,7 @@ export function App() {
       workspaceId: string;
       mode: ThreadMode;
       onAccepted?: () => void;
+      questionReply?: { messageId: string; answers: Record<string, string | string[]> };
     }): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -1621,7 +1653,8 @@ export function App() {
               prompt: opts.promptText,
               threadId: opts.threadId,
               workspaceId: opts.workspaceId,
-              mode: opts.mode
+              mode: opts.mode,
+              questionReply: opts.questionReply
             },
             ac.signal
           ),
@@ -1642,7 +1675,7 @@ export function App() {
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
-          setThreadError(opts.threadId, streamErr);
+          if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
           if (opts.threadId !== activeThreadIdRef.current) {
             const label =
               threadsRef.current.find((t) => t.id === opts.threadId)?.title ?? "Background thread";
@@ -1653,7 +1686,7 @@ export function App() {
 
       if (!accepted && !streamErr && !ac.signal.aborted) {
         streamErr = "The hub did not confirm the message. Check the thread before trying again.";
-        setThreadError(opts.threadId, streamErr);
+        if (!opts.questionReply) setThreadError(opts.threadId, streamErr);
       }
       if (!accepted) {
         updateThreadMessages(opts.threadId, (prev) =>
@@ -1728,7 +1761,7 @@ export function App() {
 
       // Sync persisted DB messages & thread list without disturbing whichever thread is currently open.
       const syncWork: Promise<unknown>[] = [
-        fetchThreads().then((refreshed) => setThreads(refreshed)),
+        fetchThreads().then(setThreads).catch(() => undefined),
         loadThreadMessages(opts.threadId).catch(() => undefined)
       ];
       if (opts.workspaceId === activeWorkspaceIdRef.current) {
@@ -2071,53 +2104,39 @@ export function App() {
       formattedReply: string
     ) => {
       const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
-      if (!targetThread) return;
-      if (runsByThreadRef.current[targetThread.id]) {
-        showToast("Wait for this thread's active turn to finish before submitting answers");
-        return;
+      if (!targetThread || messageId.startsWith("local-")) {
+        throw new Error("Reopen this conversation to load the question, then try again.");
       }
-      setThreadError(targetThread.id, null);
-      try {
-        let resolvedMessageId = messageId;
-        if (resolvedMessageId.startsWith("local-")) {
-          const fresh = await fetchThread(targetThread.id).catch(() => null);
-          const candidate = fresh?.messages
-            .slice()
-            .reverse()
-            .find((m) => m.role === "assistant" && Array.isArray(m.metadata?.questions) && m.metadata.questions.length > 0);
-          if (candidate) {
-            resolvedMessageId = candidate.id;
-          }
-        }
-        if (!resolvedMessageId.startsWith("local-")) {
-          const updated = await submitMessageQuestionAnswers(resolvedMessageId, answers);
+      if (runsByThreadRef.current[targetThread.id]) {
+        throw new Error("Wait for the active turn to finish, then try again.");
+      }
+      let accepted = false;
+      const turnAgent = getAgentForThread(targetThread);
+      const result = await runStreamingTurn({
+        promptText: formattedReply,
+        agent: turnAgent,
+        persona: turnAgent === "grok" ? selectedPersona : undefined,
+        threadId: targetThread.id,
+        workspaceId: targetThread.workspaceId,
+        mode: targetThread.mode,
+        questionReply: { messageId, answers },
+        onAccepted: () => {
+          accepted = true;
           updateThreadMessages(targetThread.id, (prev) =>
             prev.map((m) =>
-              m.id === updated.id || m.id === messageId
-                ? { ...updated, clientKey: m.clientKey ?? m.id }
+              m.id === messageId
+                ? { ...m, metadata: { ...m.metadata, questionAnswers: answers } }
                 : m
             )
           );
           clearQuestionDraft(messageId);
-          clearQuestionDraft(resolvedMessageId);
         }
-        const turnAgent = getAgentForThread(targetThread);
-        await runStreamingTurn({
-          promptText: formattedReply,
-          agent: turnAgent,
-          persona: turnAgent === "grok" ? selectedPersona : undefined,
-          threadId: targetThread.id,
-          workspaceId: targetThread.workspaceId,
-          mode: targetThread.mode
-        });
-      } catch (err) {
-        setThreadError(
-          targetThread.id,
-          err instanceof Error ? err.message : "Failed to submit answer"
-        );
+      });
+      if (!accepted) {
+        throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, runStreamingTurn, selectedPersona, setThreadError, showToast, updateThreadMessages]
+    [getAgentForThread, runStreamingTurn, selectedPersona, updateThreadMessages]
   );
 
   const handleHandoff = useCallback(
@@ -2669,21 +2688,12 @@ export function App() {
   );
 
   const needsYouThreadIds = useMemo(() => {
-    const out = new Set<string>();
-    for (const [tid, list] of Object.entries(messagesByThread)) {
-      if (runsByThread[tid]) continue;
-      const lastA = [...list].reverse().find((m) => m.role === "assistant");
-      if (
-        lastA &&
-        Array.isArray(lastA.metadata?.questions) &&
-        lastA.metadata.questions.length > 0 &&
-        !lastA.metadata.questionAnswers
-      ) {
-        out.add(tid);
-      }
+    const out = new Set(threadsAwaitingReply);
+    for (const run of combinedActiveRuns) {
+      if (run.threadId) out.delete(run.threadId);
     }
     return out;
-  }, [messagesByThread, runsByThread]);
+  }, [threadsAwaitingReply, combinedActiveRuns]);
 
   const resumableThreads = useMemo(() => {
     if (viewMode !== "hub") return [];
@@ -3132,7 +3142,7 @@ export function App() {
             onResumeThread={(thread, reason, focusConversation) => {
               if (reason !== "Unsent draft") delete scrollStateByThreadRef.current[thread.id];
               focusResumedThreadRef.current = focusConversation;
-              void handleSelectThread(thread);
+              void handleSelectThread(thread, reason === "Needs reply" ? { focus: focusConversation } : undefined);
             }}
             brainSyncStatus={brainSyncStatus}
             brainSyncBusy={brainSyncBusy}

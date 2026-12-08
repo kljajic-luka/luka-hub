@@ -954,6 +954,27 @@ export class HubDatabase {
     return mapMessage(row);
   }
 
+  addQuestionReply(
+    messageId: string,
+    threadId: string,
+    answers: Record<string, string | string[]>,
+    content: string
+  ): MessageRecord {
+    this.db.exec("BEGIN");
+    try {
+      this.updateMessageMetadata(messageId, {
+        questionAnswers: answers,
+        questionAnsweredAt: new Date().toISOString()
+      });
+      const reply = this.addMessage({ threadId, role: "user", content });
+      this.db.exec("COMMIT");
+      return reply;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
   listMessages(threadId: string): MessageRecord[] {
     const rows = this.db
       .prepare(
@@ -963,6 +984,20 @@ export class HubDatabase {
       )
       .all(threadId) as unknown as MessageRow[];
     return rows.map(mapMessage);
+  }
+
+  listThreadsAwaitingReply(): string[] {
+    const rows = this.db.prepare(
+      `SELECT t.id FROM threads AS t
+       JOIN messages AS m ON m.rowid = (
+         SELECT rowid FROM messages
+         WHERE thread_id = t.id AND role = 'assistant'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1
+       )
+       WHERE json_array_length(m.metadata_json, '$.questions') > 0
+         AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
+    ).all() as Array<{ id: string }>;
+    return rows.map((row) => row.id);
   }
 
   getMessage(id: string): MessageRecord | null {

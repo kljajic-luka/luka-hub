@@ -460,20 +460,6 @@ export async function deleteOutput(id: string): Promise<void> {
   await apiJson(`/api/outputs/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-export async function submitMessageQuestionAnswers(
-  messageId: string,
-  answers: Record<string, string | string[]>
-): Promise<ThreadMessage> {
-  const data = await apiJson<{ message: ThreadMessage }>(
-    `/api/messages/${encodeURIComponent(messageId)}/answers`,
-    {
-      method: "POST",
-      body: JSON.stringify({ answers })
-    }
-  );
-  return data.message;
-}
-
 export async function fetchTelemetry(
   workspaceId: string,
   refreshTools = false
@@ -908,6 +894,7 @@ export async function* streamChat(
     threadId?: string;
     workspaceId?: string;
     mode?: ThreadMode;
+    questionReply?: { messageId: string; answers: Record<string, string | string[]> };
   },
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {
@@ -1044,9 +1031,8 @@ export async function askBtw(req: BtwRequest, signal?: AbortSignal): Promise<Btw
   });
 }
 
-export async function fetchActiveRuns(): Promise<RunSnapshot[]> {
-  const data = await apiJson<{ runs?: RunSnapshot[] }>("/api/runs/active");
-  return data.runs ?? [];
+export async function fetchRunActivity() {
+  return apiJson<{ runs: RunSnapshot[]; needsReplyThreadIds: string[] }>("/api/runs/active");
 }
 
 // ---- Morning brief (ADR 0024) -------------------------------------------------
