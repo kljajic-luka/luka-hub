@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { buildMorningBrief, briefOutboxMarkdown, localDate, type CollectorError, type WatchSnapshot } from "./brief.js";
+import { buildMorningBrief, briefOutboxMarkdown, localDate, type AutoRunDigest, type CollectorError, type WatchSnapshot } from "./brief.js";
 import {
   GitHubClient,
   collectCi,
@@ -62,6 +62,8 @@ export interface WatchServiceOptions {
   diskPath: string;
   agyQuota?: () => AgyQuotaReading | null;
   pendingReviewItems?: () => number;
+  /** Autonomous runs of the last 24 hours for the brief (ADR 0027). */
+  autoRuns?: () => AutoRunDigest | null;
   push?: PushSender;
   /** The hub's Tailscale URL, for push links (HUB_PUBLIC_URL). */
   publicUrl?: string;
@@ -138,6 +140,13 @@ export class WatchService {
       pendingReviewItems: null,
       errors
     };
+    if (this.opts.autoRuns) {
+      try {
+        snap.autoRuns = this.opts.autoRuns();
+      } catch (error) {
+        errors.push({ collector: "auto-runs", message: error instanceof Error ? error.message : String(error) });
+      }
+    }
     const fail = (collector: string, error: unknown) =>
       errors.push({ collector, message: error instanceof Error ? error.message : String(error) });
 

@@ -273,7 +273,9 @@ describe("session retro cascade", () => {
   it("waits for capacity instead of spending Claude's last 30%", async () => {
     const antigravity = new ScriptedAdapter("antigravity", () => JSON.stringify({ worthIt: true, reason: "Yes." }));
     const claude = new ScriptedAdapter("claude", () => "{}");
-    const resetsAt = "2026-12-08T15:00:00.000Z";
+    // Relative to now: a fixed date turns this test red once that moment has passed.
+    const resetMs = Date.now() + 2 * 60 * 60_000;
+    const resetsAt = new Date(resetMs).toISOString();
     const { req, thread, db } = await createTestApp({ claude, antigravity, claudeLeft: { left: 0.12, resetsAt } });
     const body = (await (await req(`/api/threads/${thread.id}/retro`, { method: "POST" })).json()) as {
       retro: { status: string; retryAfter: string };
@@ -283,8 +285,8 @@ describe("session retro cascade", () => {
 
     const due = (now: string) =>
       isRetroDue({ db, thread, hasActiveRun: false, now: new Date(now), idleMs: 0, maxAgeMs: Number.MAX_SAFE_INTEGER });
-    expect(due("2026-12-08T14:59:00.000Z")).toBe(false);
-    expect(due("2026-12-08T15:01:00.000Z")).toBe(true);
+    expect(due(new Date(resetMs - 60_000).toISOString())).toBe(false);
+    expect(due(new Date(resetMs + 60_000).toISOString())).toBe(true);
   });
 });
 

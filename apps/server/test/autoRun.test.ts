@@ -9,12 +9,13 @@ import {
   isQuotaPushback,
   parseNumstat,
   parseRunResult,
-  requiredCheckState,
-  type PullRequestSnapshot
+  requiredCheckState
 } from "../src/autoRun/guardrails.js";
 import { AutoRunLedger } from "../src/autoRun/ledger.js";
 import { fillAutoRunPrompt, formatPrContext, laneForSlot } from "../src/autoRun/prompt.js";
-import { AutoRunner, type Shell, type ShellOptions } from "../src/autoRun/runner.js";
+import type { AgentTurn } from "../src/autoRun/agentTurn.js";
+import { AutoRunner, RunnerError, type Shell } from "../src/autoRun/runner.js";
+import { fakeShell, fakeTurn, pr, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const tmpDirs: string[] = [];
 function tmp(): string {
@@ -53,21 +54,6 @@ describe("diff guardrails", () => {
     expect(checkDiffGuardrails(files, 1).ok).toBe(false);
   });
 });
-
-function pr(overrides: Partial<PullRequestSnapshot> = {}): PullRequestSnapshot {
-  return {
-    number: 40,
-    state: "OPEN",
-    isDraft: false,
-    baseRefName: "main",
-    headRefOid: "abc",
-    mergeable: "MERGEABLE",
-    labels: [{ name: "auto-run" }],
-    files: [{ path: "apps/web/src/App.tsx", additions: 10, deletions: 2 }],
-    statusCheckRollup: [{ name: "verify", status: "COMPLETED", conclusion: "SUCCESS" }],
-    ...overrides
-  };
-}
 
 describe("merge gate", () => {
   it("merges only a labelled, mergeable PR with a green verify check", () => {
@@ -144,67 +130,251 @@ describe("ledger", () => {
   });
 });
 
-/** A fake machine: git, npm and agy answer from a script; pushes are recorded. */
-function fakeShell(opts: { numstat: string; result?: object | null; agyOutput?: string }) {
-  const calls: { cmd: string; args: string[]; cwd: string }[] = [];
-  const shell: Shell = async (cmd, args, o: ShellOptions) => {
-    calls.push({ cmd, args, cwd: o.cwd });
-    if (cmd === "agy" && args[0] === "models") return { code: 0, stdout: "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n", stderr: "" };
-    if (cmd === "agy") {
-      const prompt = args[args.length - 1];
-      const resultFile = prompt.match(/write this JSON to `([^`]+)`/)?.[1];
-      if (resultFile && opts.result) fs.writeFileSync(resultFile, JSON.stringify(opts.result));
-      return { code: opts.result ? 0 : 1, stdout: opts.agyOutput ?? "{}", stderr: "" };
-    }
-    if (cmd === "git" && args[0] === "worktree" && args[1] === "add") {
-      fs.mkdirSync(args[5], { recursive: true });
-      fs.mkdirSync(path.join(args[5], "node_modules"));
-      return { code: 0, stdout: "", stderr: "" };
-    }
-    if (cmd === "git" && args[0] === "rev-list") return { code: 0, stdout: "1\n", stderr: "" };
-    if (cmd === "git" && args[0] === "diff") return { code: 0, stdout: opts.numstat, stderr: "" };
-    return { code: 0, stdout: "", stderr: "" };
-  };
-  return { shell, calls };
-}
-
-function runnerFixture(shell: Shell, extra: { dryRun?: boolean } = {}) {
+function runnerFixture(shell: Shell, agentTurn: AgentTurn, extra: { dryRun?: boolean; noMerge?: boolean } = {}) {
   const repoDir = tmp();
   fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
   fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
   const stateDir = path.join(repoDir, ".hub");
   fs.mkdirSync(path.join(stateDir, "agy-accounts", "1"), { recursive: true });
-  return new AutoRunner({ repoDir, stateDir, agyBin: "agy", gitIdentity: { name: "Luka", email: "luka@example.com" }, shell, ...extra });
+  return new AutoRunner({
+    repoDir,
+    stateDir,
+    agyBin: "agy",
+    gitIdentity: { name: "Luka", email: "luka@example.com" },
+    shell,
+    agentTurn,
+    ciPollMs: 5,
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+    owner: "hub",
+    ...extra
+  });
 }
 
-const goodResult = { type: "fix", slug: "brief-resume", title: "Resume from the brief", body: "## What and why\nx", notice: "One tap." };
 
 describe("AutoRunner", () => {
   it("holds a run that edits STATE.md and never pushes it", async () => {
-    const { shell, calls } = fakeShell({ numstat: "2\t0\tSTATE.md\n", result: goodResult });
-    const rec = await runnerFixture(shell).runOne(1, "");
+    const m = fakeShell({ numstat: "2\t0\tSTATE.md\n" });
+    const rec = await runnerFixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
     expect(rec.status).toBe("held");
     expect(rec.reasons?.[0]).toMatch(/STATE\.md/);
-    expect(calls.some((c) => c.cmd === "git" && c.args[0] === "push")).toBe(false);
+    expect(m.pushed()).toBe(false);
   });
 
   it("runs the agent on Hydrogen High under the account's own HOME, then stops before pushing in a dry run", async () => {
-    const { shell, calls } = fakeShell({ numstat: "12\t3\tapps/web/src/App.tsx\n", result: goodResult });
-    const runner = runnerFixture(shell, { dryRun: true });
+    const m = fakeShell({ numstat: "12\t3\tapps/web/src/App.tsx\n" });
+    const agent = fakeTurn(writes());
+    const runner = runnerFixture(m.shell, agent.turn, { dryRun: true });
     const rec = await runner.runOne(1, "");
     expect(rec.status).toBe("held");
     expect(rec.reasons).toEqual(["Dry run: nothing pushed."]);
-    const agent = calls.find((c) => c.cmd === "agy" && c.args[0] !== "models");
-    expect(agent?.args.slice(0, 4)).toEqual(["--model", "gemini-4-hydrogen", "--effort", "high"]);
-    expect(calls.filter((c) => c.cmd === "npm").map((c) => c.args[1])).toEqual(["typecheck", "lint", "test", "build"]);
-    expect(calls.some((c) => c.args[0] === "push")).toBe(false);
+    const input = agent.inputs[0];
+    expect([input.model, input.effort]).toEqual(["gemini-4-hydrogen", "high"]);
+    expect(input.home).toBe(path.join(runner.autoRunDir, "..", "agy-accounts", "1"));
+    expect(input.cwd).toBe(rec.worktree);
+    expect(rec.claim).toEqual({ topic: "Resume from the brief", promise: "Today, when I open the hub, I have to scroll. After this change, I can tap once." });
+    expect(rec.conversationId).toBe("conv-1");
+    expect(m.calls.filter((c) => c.cmd === "npm").map((c) => c.args[1])).toEqual(["typecheck", "lint", "test", "build"]);
+    expect(m.pushed()).toBe(false);
   });
 
   it("pauses the account for 24 h when Google pushes back", async () => {
-    const { shell } = fakeShell({ numstat: "", result: null, agyOutput: "Error: 429 Too Many Requests" });
-    const runner = runnerFixture(shell);
+    const m = fakeShell({ numstat: "" });
+    const runner = runnerFixture(m.shell, fakeTurn(() => ({ errors: ["429 Too Many Requests: RESOURCE_EXHAUSTED"] })).turn);
     const rec = await runner.runOne(1, "");
     expect(rec.status).toBe("failed");
     expect(runner.ledger.pausedUntil(1)).not.toBeNull();
+    expect(runner.ledger.pauseReason(1)).toBe("quota");
+  });
+
+  it("merges on green CI under the merge gate", async () => {
+    const m = fakeShell({ numstat: "12\t3\tapps/web/src/App.tsx\n" });
+    const rec = await runnerFixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(rec.mergeCommit).toBe("feedc0de");
+    expect(rec.phase).toBeUndefined();
+    expect(m.calls.some((c) => c.cmd === "gh" && c.args[1] === "merge" && c.args.includes("--match-head-commit"))).toBe(true);
+  });
+
+  it("leaves a red PR for Luka instead of merging", async () => {
+    const m = fakeShell({ numstat: "12\t3\tapps/web/src/App.tsx\n", ci: "failed" });
+    const rec = await runnerFixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
+    expect(rec.status).toBe("ready");
+    expect(m.calls.some((c) => c.cmd === "gh" && c.args[1] === "merge")).toBe(false);
+  });
+
+  it("Stop while the agent works kills it, records stopped and keeps the worktree", async () => {
+    const m = fakeShell({ numstat: "" });
+    const runner = runnerFixture(m.shell, fakeTurn(untilKilled).turn);
+    const done = runner.runOne(1, "");
+    await until(() => runner.ledger.runs()[0]?.phase === "building" && runner.ledger.runs()[0]?.agentPid !== undefined);
+    const id = runner.ledger.runs()[0].id;
+    expect(runner.stop(id)).toBe("building");
+    const rec = await done;
+    expect(rec.status).toBe("stopped");
+    expect(rec.reasons?.[0]).toMatch(/Stopped by Luka while the agent was working/);
+    expect(rec.agentPid).toBeUndefined();
+    expect(rec.worktree).toBeDefined();
+    expect(m.pushed()).toBe(false);
+    expect(runner.isLive(id)).toBe(false);
+  });
+
+  it("Stop during the push deletes the branch again and opens no PR", async () => {
+    let releasePush!: () => void;
+    const pushGate = new Promise<void>((r) => (releasePush = r));
+    let pushing = false;
+    const m = fakeShell({
+      numstat: "12\t3\tapps/web/src/App.tsx\n",
+      hold: async (cmd, args) => {
+        if (cmd === "git" && args[0] === "push" && !args.includes("--delete")) {
+          pushing = true;
+          await pushGate;
+        }
+      }
+    });
+    const runner = runnerFixture(m.shell, fakeTurn(writes()).turn);
+    const done = runner.runOne(1, "");
+    await until(() => pushing);
+    runner.stop(runner.ledger.runs()[0].id);
+    releasePush();
+    const rec = await done;
+    expect(rec.status).toBe("stopped");
+    expect(m.calls.some((c) => c.cmd === "git" && c.args[0] === "push" && c.args.includes("--delete"))).toBe(true);
+    expect(m.calls.some((c) => c.cmd === "gh" && c.args[1] === "create")).toBe(false);
+  });
+
+  it("Stop while waiting for CI leaves the PR open and never merges", async () => {
+    const m = fakeShell({ numstat: "12\t3\tapps/web/src/App.tsx\n", ci: "pending" });
+    const runner = runnerFixture(m.shell, fakeTurn(writes()).turn);
+    const done = runner.runOne(1, "");
+    await until(() => runner.ledger.runs()[0]?.phase === "waiting-ci");
+    runner.stop(runner.ledger.runs()[0].id);
+    const rec = await done;
+    expect(rec.status).toBe("ready");
+    expect(rec.reasons?.[0]).toMatch(/before merging; the PR stays open/);
+    expect(m.calls.some((c) => c.cmd === "gh" && c.args[1] === "merge")).toBe(false);
+  });
+
+  it("Stop during the merge waits for it: never half-merged", async () => {
+    let releaseMerge!: () => void;
+    const mergeGate = new Promise<void>((r) => (releaseMerge = r));
+    let merging = false;
+    const m = fakeShell({
+      numstat: "12\t3\tapps/web/src/App.tsx\n",
+      hold: async (cmd, args) => {
+        if (cmd === "gh" && args[1] === "merge") {
+          merging = true;
+          await mergeGate;
+        }
+      }
+    });
+    const runner = runnerFixture(m.shell, fakeTurn(writes()).turn);
+    const done = runner.runOne(1, "");
+    await until(() => merging);
+    expect(runner.stop(runner.ledger.runs()[0].id)).toBe("merging");
+    releaseMerge();
+    const rec = await done;
+    expect(rec.status).toBe("merged");
+    expect(rec.mergeCommit).toBe("feedc0de");
+  });
+
+  it("a live steer interrupts the agent and resumes the same conversation", async () => {
+    const m = fakeShell({ numstat: "12\t3\tapps/web/src/App.tsx\n" });
+    const agent = fakeTurn((input, n) => (n === 1 ? untilKilled(input) : writes()(input)));
+    const runner = runnerFixture(m.shell, agent.turn, { dryRun: true });
+    const done = runner.runOne(1, "");
+    await until(() => agent.inputs.length === 1 && runner.ledger.runs()[0]?.conversationId === undefined && runner.ledger.runs()[0]?.agentPid !== undefined);
+    const id = runner.ledger.runs()[0].id;
+    expect(runner.steer(id, "Only the phone layout, please.").mode).toBe("live");
+    const rec = await done;
+    expect(agent.inputs).toHaveLength(2);
+    expect(agent.inputs[1].conversationId).toBe("conv-1");
+    expect(agent.inputs[1].prompt).toContain("Only the phone layout, please.");
+    expect(rec.steers?.map((s) => s.message)).toEqual(["Only the phone layout, please."]);
+    expect(rec.status).toBe("held");
+  });
+
+  it("refuses a steer once the run is publishing", async () => {
+    const m = fakeShell({ numstat: "12\t3\tapps/web/src/App.tsx\n", ci: "pending" });
+    const runner = runnerFixture(m.shell, fakeTurn(writes()).turn);
+    const done = runner.runOne(1, "");
+    await until(() => runner.ledger.runs()[0]?.phase === "waiting-ci");
+    const id = runner.ledger.runs()[0].id;
+    expect(() => runner.steer(id, "change it")).toThrow(RunnerError);
+    runner.stop(id);
+    await done;
+  });
+
+  it("steers a stopped run back to life on the same conversation", async () => {
+    const m = fakeShell({ numstat: "12\t3\tapps/web/src/App.tsx\n" });
+    const agent = fakeTurn((input, n) => (n === 1 ? untilKilled(input) : writes()(input)));
+    const runner = runnerFixture(m.shell, agent.turn, { dryRun: true });
+    const first = runner.runOne(1, "");
+    await until(() => runner.ledger.runs()[0]?.agentPid !== undefined);
+    const id = runner.ledger.runs()[0].id;
+    runner.stop(id);
+    expect((await first).status).toBe("stopped");
+    const { mode, done } = runner.steer(id, "Try the smaller fix.");
+    expect(mode).toBe("resumed");
+    const rec = await done!;
+    expect(agent.inputs[1].conversationId).toBe("conv-1");
+    expect(rec.status).toBe("held");
+    expect(rec.reasons).toEqual(["Dry run: nothing pushed."]);
+  });
+
+  it("marks a run whose owner died as stopped after a restart", async () => {
+    const m = fakeShell({ numstat: "" });
+    const runner = runnerFixture(m.shell, fakeTurn().turn);
+    runner.ledger.start({ id: "a1-20261208-dead00", slot: 1, lane: "day-one" });
+    runner.ledger.update("a1-20261208-dead00", { phase: "building", owner: { pid: 2 ** 22 + 12345, kind: "hub" } });
+    const recovered = await runner.recoverOrphans();
+    expect(recovered.map((r) => r.status)).toEqual(["stopped"]);
+    expect(recovered[0].reasons?.[0]).toMatch(/restarted while it was building; nothing was pushed/);
+    expect(runner.ledger.get("a1-20261208-dead00")?.phase).toBeUndefined();
+  });
+
+  it("does not trust a recycled pid that is not an auto-run process", async () => {
+    const m = fakeShell({ numstat: "" });
+    const runner = runnerFixture(m.shell, fakeTurn().turn);
+    runner.ledger.start({ id: "a1-20261208-cli000", slot: 1, lane: "day-one" });
+    runner.ledger.update("a1-20261208-cli000", { phase: "building", owner: { pid: process.ppid, kind: "cli" } });
+    // The parent is alive but is not an auto-run process: a recycled pid must not keep a stale row.
+    const recovered = await runner.recoverOrphans();
+    expect(recovered.map((r) => r.id)).toEqual(["a1-20261208-cli000"]);
+  });
+
+  it("the kill switch blocks new batches", async () => {
+    const m = fakeShell({ numstat: "" });
+    const runner = runnerFixture(m.shell, fakeTurn().turn);
+    fs.mkdirSync(runner.autoRunDir, { recursive: true });
+    fs.writeFileSync(runner.stopFile, "");
+    await expect(runner.startBatch([1], 3)).rejects.toThrow(/Kill switch is on/);
+  });
+});
+
+describe("ledger cap and pauses", () => {
+  it("stores the app's cap and validates it", () => {
+    const ledger = new AutoRunLedger(path.join(tmp(), "ledger.json"));
+    expect(ledger.capSetting()).toBeUndefined();
+    ledger.setCap(5);
+    expect(ledger.capSetting()).toBe(5);
+    expect(() => ledger.setCap(16)).toThrow();
+  });
+
+  it("records who paused an account and resumes it", () => {
+    const ledger = new AutoRunLedger(path.join(tmp(), "ledger.json"));
+    ledger.pause(2, 2, "luka");
+    expect(ledger.pauseReason(2)).toBe("luka");
+    ledger.resume(2);
+    expect(ledger.pausedUntil(2)).toBeNull();
+  });
+
+  it("drops the phase and agent pid once a run is final", () => {
+    const ledger = new AutoRunLedger(path.join(tmp(), "ledger.json"));
+    ledger.start({ id: "x", slot: 1, lane: "day-one" });
+    ledger.update("x", { phase: "building", agentPid: 42 });
+    const rec = ledger.update("x", { status: "stopped" });
+    expect(rec?.phase).toBeUndefined();
+    expect(rec?.agentPid).toBeUndefined();
+    expect(rec?.finishedAt).toBeDefined();
   });
 });

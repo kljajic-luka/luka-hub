@@ -62,7 +62,10 @@ import {
   switchThreadCapacity,
   tidyVoiceTranscript,
   triggerBrainSync,
-  updateThread
+  updateThread,
+  followAutoRuns,
+  markAutoRunsSeen,
+  steerAutoRun
 } from "./api.ts";
 import { AgentStatusBar } from "./components/AgentStatusBar.tsx";
 import {
@@ -90,8 +93,10 @@ import { MorningBriefCard } from "./components/MorningBriefCard.tsx";
 import { OutputPreviewModal } from "./components/OutputPreviewModal.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
+import { AutoRunPill, AutoRunSheet, AutoRunThreadBar } from "./components/AutoRunSupervisor.tsx";
 import type {
   ActiveChainState,
+  AutoRunState,
   AuthIdentity,
   BrainSyncResult,
   BrainSyncStatus,
@@ -133,6 +138,7 @@ import {
 import { copyToClipboard, resolveThreadContextUsage } from "./utils/format.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
 import { briefDateFromSearch } from "./utils/morningBrief.ts";
+import { seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
 import {
@@ -230,6 +236,11 @@ function deriveThreadTitle(prompt: string): string {
 
 export function App() {
   const [openedBriefDate] = useState(() => briefDateFromSearch(window.location.search));
+  // Auto-run supervisor (ADR 0027): live state over SSE; a push opens the sheet with ?autoRuns=1.
+  const [autoRunState, setAutoRunState] = useState<AutoRunState | null>(null);
+  const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
+    () => new URLSearchParams(window.location.search).get("autoRuns") === "1"
+  );
   const initialSavedThreadId = useMemo(() => openedBriefDate ? null : getSavedLastThreadId(), [openedBriefDate]);
   const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
   const [booting, setBooting] = useState(true);
@@ -662,6 +673,12 @@ export function App() {
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeThreadId) ?? null,
     [threads, activeThreadId]
+  );
+  /** Auto-run threads stay out of every list; the supervisor is their home (ADR 0027). */
+  const visibleThreads = useMemo(() => threads.filter((t) => !t.autoRunId), [threads]);
+  const activeAutoRun = useMemo(
+    () => (activeThread?.autoRunId ? autoRunState?.runs.find((r) => r.id === activeThread.autoRunId) : undefined),
+    [activeThread?.autoRunId, autoRunState]
   );
 
   const selectedAgent = useMemo(() => {
@@ -1991,6 +2008,104 @@ export function App() {
 
   attachToRunRef.current = attachToRunSnapshot;
 
+  // Auto-run supervisor stream (ADR 0027). Snapshots are complete; the stream reconnects itself.
+  useEffect(() => {
+    if (booting || authBlocked) return;
+    const ac = new AbortController();
+    void followAutoRuns((state) => setAutoRunState(state), ac.signal);
+    return () => ac.abort();
+  }, [booting, authBlocked]);
+
+  // A push link (?autoRuns=1) opened the sheet: drop the parameter so a reload doesn't.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("autoRuns") !== "1") return;
+    params.delete("autoRuns");
+    const query = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+  }, []);
+
+  // Opening the sheet counts as seeing what waited on Luka.
+  const autoRunSeenRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!autoRunSheetOpen) return;
+    const ids = seenIds(autoRunState).filter((id) => !autoRunSeenRef.current.has(id));
+    if (ids.length === 0) return;
+    for (const id of ids) autoRunSeenRef.current.add(id);
+    void markAutoRunsSeen(ids).catch(() => {
+      for (const id of ids) autoRunSeenRef.current.delete(id);
+    });
+  }, [autoRunSheetOpen, autoRunState]);
+
+  // An open auto-run thread follows each new agent turn (a steer starts one) and picks up
+  // the receipt when the run finishes.
+  const autoRunHubRunId = activeAutoRun?.hubRunId;
+  useEffect(() => {
+    if (!activeThreadId || !autoRunHubRunId || runsByThreadRef.current[activeThreadId]) return;
+    const threadId = activeThreadId;
+    let cancelled = false;
+    void (async () => {
+      const run = await fetchActiveRun(threadId).catch(() => null);
+      if (!run || cancelled || runsByThreadRef.current[threadId]) return;
+      await attachToRunSnapshot(threadId, run);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThreadId, autoRunHubRunId, attachToRunSnapshot]);
+
+  const autoRunStatusKey = activeAutoRun
+    ? `${activeAutoRun.id}:${activeAutoRun.status}:${activeAutoRun.revert?.status ?? ""}:${activeAutoRun.steers?.length ?? 0}`
+    : "";
+  const autoRunStatusKeyRef = useRef("");
+  useEffect(() => {
+    const previous = autoRunStatusKeyRef.current;
+    autoRunStatusKeyRef.current = autoRunStatusKey;
+    if (!autoRunStatusKey || !activeThreadId || previous.split(":")[0] !== autoRunStatusKey.split(":")[0]) return;
+    if (previous === autoRunStatusKey) return;
+    void loadThreadMessages(activeThreadId).catch(() => undefined);
+  }, [autoRunStatusKey, activeThreadId, loadThreadMessages]);
+
+  /** Opens a run's hidden thread, fetching it first when this tab hasn't seen it yet. */
+  async function openAutoRunThread(threadId: string) {
+    setAutoRunSheetOpen(false);
+    let thread = threadsRef.current.find((t) => t.id === threadId);
+    if (!thread) {
+      const data = await fetchThread(threadId).catch(() => null);
+      if (!data) {
+        showToast("That run's thread is gone", "error");
+        return;
+      }
+      thread = data.thread;
+      const found = thread;
+      setThreads((prev) => (prev.some((t) => t.id === found.id) ? prev : [found, ...prev]));
+    }
+    await handleSelectThread(thread);
+  }
+
+  /** In an auto-run thread the composer steers the run instead of starting a chat turn. */
+  async function steerFromComposer(text: string) {
+    const thread = activeThread;
+    const run = activeAutoRun;
+    if (!thread || !run) {
+      showToast("The supervisor is still loading. Try again in a moment.", "error");
+      return;
+    }
+    if (!run.canSteer) {
+      showToast(run.status === "merged" ? "This run merged. Revert it from the supervisor." : `A${run.slot} can't be steered right now.`, "error");
+      return;
+    }
+    setPromptForKey(thread.id, "");
+    try {
+      const res = await steerAutoRun(run.id, text);
+      if (res.state) setAutoRunState(res.state);
+      showToast(res.mode === "live" ? `A${run.slot} pauses and reads your steer` : `A${run.slot} picks up again`, "success");
+    } catch (err) {
+      setPromptForKey(thread.id, text);
+      showToast(err instanceof Error ? err.message : "Could not steer the run", "error");
+    }
+  }
+
   // Fallback re-attach when opening a thread that has no live stream in this tab
   // (e.g. a run started from another tab).
   useEffect(() => {
@@ -2109,6 +2224,10 @@ export function App() {
     const trimmed = prompt.trim();
     if (!trimmed || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     haptic("light");
+    if (activeThread?.autoRunId) {
+      await steerFromComposer(trimmed);
+      return;
+    }
 
     const currentThread = activeThread;
     if (currentThread && runsByThreadRef.current[currentThread.id]) {
@@ -2841,14 +2960,14 @@ export function App() {
     if (viewMode !== "hub") return [];
     const unseen: Record<string, { kind: "review" | "stopped"; headline: string }> = {};
     for (const item of unseenUpdates) unseen[item.threadId] = { kind: item.kind, headline: item.headline };
-    return getResumableThreads(threads, {
+    return getResumableThreads(visibleThreads, {
       drafts: draftsByThread,
       awaitingReply: needsYouThreadIds,
       unread: unreadDoneThreadIds,
       running: new Set(combinedActiveRuns.map((run) => run.threadId ?? "")),
       unseen
     });
-  }, [viewMode, threads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates]);
+  }, [viewMode, visibleThreads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates]);
 
   const agyAccountSnap = useMemo(
     () => accountsState.accounts?.find((a) => a.agent === "antigravity") ?? null,
@@ -3014,7 +3133,7 @@ export function App() {
   const renderSidebar = (opts: { collapsed: boolean; onToggleCollapse?: () => void }) => (
     <WorkspaceSidebar
       workspaces={workspaces}
-      threads={threads}
+      threads={visibleThreads}
       activeRuns={combinedActiveRuns}
       unreadDoneThreadIds={unreadDoneThreadIds}
       needsYouThreadIds={needsYouThreadIds}
@@ -3153,6 +3272,7 @@ export function App() {
             </button>
 
             <div className="ml-auto flex items-center gap-0.5">
+              {!booting && <AutoRunPill state={autoRunState} onOpen={() => setAutoRunSheetOpen(true)} />}
               {!booting && showAccountControls && (
                 <UsageHeaderPill
                   state={accountsState}
@@ -3283,7 +3403,7 @@ export function App() {
           <CompanyHub
             workspaces={workspaces}
             discovered={discovered}
-            threads={threads}
+            threads={visibleThreads}
             resumableThreads={resumableThreads}
             openedBriefDate={openedBriefDate}
             onBriefVerdictSaved={showBriefVerdictSaved}
@@ -3562,6 +3682,12 @@ export function App() {
 
                 {renderLivingBuddy()}
 
+                {activeAutoRun && (
+                  <div className="mb-2">
+                    <AutoRunThreadBar run={activeAutoRun} onState={setAutoRunState} onOpenSupervisor={() => setAutoRunSheetOpen(true)} />
+                  </div>
+                )}
+
                 <form
                   onSubmit={handleSend}
                   aria-busy={sending}
@@ -3573,7 +3699,17 @@ export function App() {
                     rows={1}
                     aria-label="Message"
                     placeholder={
-                      selectedAgent === "grok"
+                      activeThread?.autoRunId
+                        ? !activeAutoRun
+                          ? "Steer this run…"
+                          : activeAutoRun.canSteer
+                            ? steerCopy(activeAutoRun).placeholder
+                            : activeAutoRun.status === "merged"
+                              ? "Merged. Revert it from the supervisor."
+                              : activeAutoRun.status === "running"
+                                ? `A${activeAutoRun.slot} is publishing; Stop it to change course.`
+                                : `A${activeAutoRun.slot} is done; start a new run from the supervisor.`
+                        : selectedAgent === "grok"
                         ? `Message @${selectedPersona}…`
                         : isEditMode
                           ? `Describe the change for ${activeWorkspace.name}…`
@@ -3741,11 +3877,19 @@ export function App() {
         }}
       />
 
+      <AutoRunSheet
+        open={autoRunSheetOpen}
+        onOpenChange={setAutoRunSheetOpen}
+        state={autoRunState}
+        onState={setAutoRunState}
+        onOpenThread={(threadId) => void openAutoRunThread(threadId)}
+      />
+
       <CommandPalette
         open={commandOpen}
         onOpenChange={setCommandOpen}
         workspaces={workspaces}
-        threads={threads}
+        threads={visibleThreads}
         personas={personas}
         theme={theme}
         activeWorkspaceKind={activeWorkspace.kind}

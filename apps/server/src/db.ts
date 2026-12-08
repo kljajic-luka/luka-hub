@@ -65,6 +65,8 @@ export interface ThreadRecord {
   agentContextUsage: Record<string, ThreadContextUsage>;
   compactedSummary: string | null;
   compactedAt: string | null;
+  /** Set on the hidden thread of an autonomous run (ADR 0027). */
+  autoRunId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -82,6 +84,7 @@ export interface CreateThreadInput {
   agentContextUsage?: Record<string, ThreadContextUsage>;
   compactedSummary?: string | null;
   compactedAt?: string | null;
+  autoRunId?: string | null;
 }
 
 export interface UpdateThreadInput {
@@ -325,6 +328,7 @@ interface ThreadRow {
   agent_context_usage_json: string | null;
   compacted_summary: string | null;
   compacted_at: string | null;
+  auto_run_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -495,6 +499,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     agentContextUsage,
     compactedSummary: row.compacted_summary ?? null,
     compactedAt: row.compacted_at ?? null,
+    ...(row.auto_run_id ? { autoRunId: row.auto_run_id } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -775,6 +780,7 @@ export class HubDatabase {
     this.ensureColumn("threads", "compacted_summary", "TEXT");
     this.ensureColumn("threads", "compacted_at", "TEXT");
     this.ensureColumn("threads", "reviewed_at", "TEXT");
+    this.ensureColumn("threads", "auto_run_id", "TEXT");
     // Existing threads were already seen. Only turns that finish after this point show on Home.
     this.db.prepare(`UPDATE threads SET reviewed_at = updated_at WHERE reviewed_at IS NULL`).run();
     this.ensureColumn("usage_events", "signal_code", "TEXT");
@@ -871,8 +877,8 @@ export class HubDatabase {
       Object.keys(initialMap).length > 0 ? JSON.stringify(initialMap) : null;
     this.db
       .prepare(
-        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, reviewed_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, reviewed_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -887,6 +893,7 @@ export class HubDatabase {
         agentContextUsageJson,
         input.compactedSummary ?? null,
         input.compactedAt ?? null,
+        input.autoRunId ?? null,
         now,
         now,
         now
@@ -904,14 +911,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -923,7 +930,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;

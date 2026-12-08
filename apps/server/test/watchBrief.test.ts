@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { buildMorningBrief, briefOutboxMarkdown, formatDuration, localDate, mdEscape, type WatchSnapshot } from "../src/watch/brief.js";
+import { autoRunDigest, buildMorningBrief, briefOutboxMarkdown, formatDuration, localDate, mdEscape, type WatchSnapshot } from "../src/watch/brief.js";
+import { AutoRunLedger } from "../src/autoRun/ledger.js";
 import type { PrStatus } from "../src/watch/github.js";
 import { NtfyPushSender, morningBriefPush, type PushMessage, type PushSender } from "../src/watch/push.js";
 import { registerWatchRoutes } from "../src/watch/routes.js";
@@ -80,6 +81,41 @@ function snapshot(overrides: Partial<WatchSnapshot> = {}): WatchSnapshot {
     ...overrides
   };
 }
+
+describe("morning brief auto-runs (ADR 0027)", () => {
+  it("lists the last 24 hours of runs with reasons and PR numbers, and leads the push with a summary", () => {
+    const now = new Date("2026-12-09T06:15:00.000Z");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "brief-auto-"));
+    try {
+      const ledger = new AutoRunLedger(path.join(dir, "ledger.json"), () => new Date("2026-12-08T22:00:00.000Z"));
+      ledger.start({ id: "a1", slot: 1, lane: "day-one" });
+      ledger.update("a1", { status: "merged", title: "Resume from the brief", prUrl: "https://github.com/x/y/pull/41", mergeCommit: "abc" });
+      ledger.start({ id: "a2", slot: 2, lane: "coming-back" });
+      ledger.update("a2", { status: "ready", title: "Repo rows say what moved", prUrl: "https://github.com/x/y/pull/42", reasons: ["The verify check is failed."] });
+      ledger.start({ id: "dry", slot: 3, lane: "on-the-phone", dryRun: true });
+      ledger.update("dry", { status: "held" });
+      ledger.pause(3, 24, "quota");
+      const digest = autoRunDigest(ledger, now);
+      expect(digest.runs.map((r) => r.slot)).toEqual([1, 2]);
+      const brief = buildMorningBrief(snapshot({ autoRuns: digest }));
+      const section = brief.sections.find((s) => s.id === "autoruns")!;
+      expect(section.title).toBe("Auto-runs");
+      expect(section.level).toBe("warn");
+      expect(section.lines[0]).toBe("✓ A1 merged: Resume from the brief (PR #41)");
+      expect(section.lines[1]).toBe("! A2 waiting for you: Repo rows say what moved: The verify check is failed. (PR #42)");
+      expect(section.lines[2]).toMatch(/^! A3 paused until .* \(Google pushed back\)$/);
+      expect(brief.pushLines[0]).toBe("Auto-runs: 1 merged, 1 waiting for you");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("has no section when the supervisor is off, and a calm line when nothing ran", () => {
+    expect(buildMorningBrief(snapshot()).sections.some((s) => s.id === "autoruns")).toBe(false);
+    const quiet = buildMorningBrief(snapshot({ autoRuns: { runs: [], paused: [] } }));
+    expect(quiet.sections.find((s) => s.id === "autoruns")?.lines).toEqual(["No auto-runs in the last 24 hours."]);
+  });
+});
 
 describe("morning brief builder", () => {
   it("is deterministic and covers every ADR 0024 section in order", () => {

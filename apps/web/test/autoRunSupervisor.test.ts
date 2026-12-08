@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import type { AutoRunState, AutoRunView } from "../src/types.ts";
+import {
+  actionReducer,
+  elapsed,
+  phaseIndex,
+  pillSummary,
+  receiptLines,
+  runTopic,
+  seenIds,
+  statusWords,
+  steerCopy,
+  timeline
+} from "../src/utils/autoRunSupervisor.ts";
+
+function run(overrides: Partial<AutoRunView> = {}): AutoRunView {
+  return {
+    id: "a1-x",
+    slot: 1,
+    lane: "day-one",
+    laneName: "Day one",
+    startedAt: "2026-12-08T09:00:00.000Z",
+    status: "running",
+    phase: "building",
+    day: "today",
+    live: true,
+    external: false,
+    hasWorktree: true,
+    canStop: true,
+    canSteer: true,
+    canDiscard: false,
+    canRevert: false,
+    needsYou: false,
+    ...overrides
+  };
+}
+
+function state(runs: AutoRunView[], overrides: Partial<AutoRunState> = {}): AutoRunState {
+  return {
+    enabled: true,
+    at: "2026-12-08T10:00:00.000Z",
+    killSwitch: false,
+    cap: 3,
+    capSource: "default",
+    usedToday: runs.length,
+    accounts: [],
+    runs,
+    ...overrides
+  };
+}
+
+describe("auto-run pill", () => {
+  it("says how many agents are building, and breathes only then", () => {
+    const s = pillSummary(state([run(), run({ id: "a2", slot: 2 }), run({ id: "a3", slot: 3, phase: "waiting-ci" })]))!;
+    expect(s).toMatchObject({ tone: "building", label: "3 agents building", short: "3", breathing: true });
+  });
+
+  it("does not breathe when every run only waits on CI", () => {
+    const s = pillSummary(state([run({ phase: "waiting-ci" })]))!;
+    expect(s).toMatchObject({ label: "A1 waiting for CI", breathing: false });
+  });
+
+  it("puts what needs Luka ahead of running work", () => {
+    const s = pillSummary(state([run(), run({ id: "a2", slot: 2, status: "ready", needsYou: true })]))!;
+    expect(s).toMatchObject({ tone: "attention", label: "A2 needs you", short: "A2", breathing: false });
+  });
+
+  it("counts today's merges when nothing runs, and ignores dry runs", () => {
+    const s = pillSummary(
+      state([
+        run({ status: "merged", phase: undefined }),
+        run({ id: "a2", slot: 2, status: "merged", phase: undefined }),
+        run({ id: "d", slot: 3, status: "merged", dryRun: true, phase: undefined }),
+        run({ id: "y", status: "merged", day: "yesterday", phase: undefined })
+      ])
+    )!;
+    expect(s).toMatchObject({ tone: "calm", label: "2 merged today" });
+  });
+
+  it("shows the kill switch first, and a quiet label when nothing happened", () => {
+    expect(pillSummary(state([run()], { killSwitch: true }))!.label).toBe("Auto-runs stopped");
+    expect(pillSummary(state([]))).toMatchObject({ tone: "idle", label: "Auto-runs", short: "" });
+    expect(pillSummary(null)).toBeNull();
+  });
+});
+
+describe("auto-run timeline and receipts", () => {
+  it("groups finished runs by day, newest first, and leaves live ones to the cards", () => {
+    const groups = timeline(
+      state([
+        run({ id: "live" }),
+        run({ id: "old", status: "held", startedAt: "2026-12-08T08:00:00.000Z" }),
+        run({ id: "new", status: "merged", startedAt: "2026-12-08T09:30:00.000Z" }),
+        run({ id: "y", status: "failed", day: "yesterday" })
+      ])
+    );
+    expect(groups.map((g) => [g.label, g.runs.map((r) => r.id)])).toEqual([
+      ["Today", ["new", "old"]],
+      ["Yesterday", ["y"]]
+    ]);
+  });
+
+  it("writes a phone-sized receipt with the PR, commit, notice and promise", () => {
+    const lines = receiptLines(
+      run({
+        status: "merged",
+        prUrl: "https://github.com/kljajic-luka/luka-hub/pull/41",
+        mergeCommit: "abcdef1234",
+        notice: "You can now resume from the brief.",
+        claim: { topic: "Resume", promise: "Today, when I open the hub, I have to scroll." },
+        steers: [{ at: "x", message: "y" }]
+      })
+    );
+    expect(lines).toEqual([
+      "Merged as PR #41, commit abcdef1.",
+      "You can now resume from the brief.",
+      "Today, when I open the hub, I have to scroll.",
+      "Steered 1 time."
+    ]);
+  });
+
+  it("explains held, failed and reverted runs in plain words", () => {
+    expect(receiptLines(run({ status: "held", reasons: ["STATE.md is off limits."] }))).toEqual(["Held: nothing pushed.", "STATE.md is off limits."]);
+    expect(receiptLines(run({ status: "held", dryRun: true }))[0]).toBe("Dry run: checked, nothing pushed.");
+    expect(statusWords(run({ status: "merged", revert: { status: "merged", at: "x", mergeCommit: "1234567890" } })).label).toBe("Reverted");
+    expect(statusWords(run({ status: "ready" }))).toEqual({ label: "PR ready", tone: "warn" });
+  });
+
+  it("names the topic from the claim, then the title, then the lane", () => {
+    expect(runTopic(run({ claim: { topic: "Claimed" }, title: "Title" }))).toBe("Claimed");
+    expect(runTopic(run({ title: "Title" }))).toBe("Title");
+    expect(runTopic(run())).toBe("Choosing a topic");
+    expect(runTopic(run({ status: "held" }))).toBe("Day one");
+  });
+
+  it("marks only runs that wait on Luka as seen", () => {
+    expect(seenIds(state([run({ id: "a", needsYou: true, status: "ready" }), run({ id: "b" })]))).toEqual(["a"]);
+  });
+});
+
+describe("auto-run helpers", () => {
+  it("formats elapsed time calmly", () => {
+    expect(elapsed("2026-12-08T09:00:00.000Z", "2026-12-08T09:00:30.000Z")).toBe("now");
+    expect(elapsed("2026-12-08T09:00:00.000Z", "2026-12-08T09:04:10.000Z")).toBe("4 min");
+    expect(elapsed("2026-12-08T09:00:00.000Z", "2026-12-08T10:12:00.000Z")).toBe("1 h 12 min");
+    expect(elapsed("2026-12-08T09:00:00.000Z", "2026-12-08T11:00:00.000Z")).toBe("2 h");
+  });
+
+  it("orders phases from getting ready to merging", () => {
+    expect(phaseIndex("preparing")).toBe(0);
+    expect(phaseIndex("merging")).toBe(5);
+    expect(phaseIndex(undefined)).toBe(-1);
+  });
+
+  it("tells Luka what a steer does, live or resumed", () => {
+    expect(steerCopy(run()).hint).toMatch(/pauses, reads this, and carries on/);
+    expect(steerCopy(run({ status: "stopped" })).hint).toMatch(/picks up where it stopped/);
+  });
+
+  it("tracks each button as pending, then done or failed with a reason", () => {
+    let s = actionReducer({}, { type: "start", key: "stop:a1" });
+    expect(s["stop:a1"]).toEqual({ status: "pending" });
+    s = actionReducer(s, { type: "fail", key: "stop:a1", error: "Network down" });
+    expect(s["stop:a1"]).toEqual({ status: "failed", error: "Network down" });
+    s = actionReducer(s, { type: "start", key: "stop:a1" });
+    s = actionReducer(s, { type: "done", key: "stop:a1" });
+    expect(s).toEqual({});
+  });
+});

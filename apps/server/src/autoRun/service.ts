@@ -1,0 +1,805 @@
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import { promisify } from "node:util";
+import {
+  appendProgressText,
+  finalTurnText,
+  type AgentActivityItem,
+  type AgentAdapter,
+  type AgentEvent,
+  type FileChangeSummary,
+  type GitIdentity
+} from "@luka-ai-hub/core";
+import type { AccountsService } from "../accounts.js";
+import { describeStep } from "../btw.js";
+import type { HubDatabase } from "../db.js";
+import { createRunNarrator, type RunNarratorController } from "../narrator.js";
+import { upsertRunActivity, type RunManager } from "../runs.js";
+import type { PushMessage, PushSender } from "../watch/push.js";
+import type { AgentTurn } from "./agentTurn.js";
+import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL } from "./guardrails.js";
+import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
+import { AUTO_RUN_LANES, laneForSlot } from "./prompt.js";
+import { AutoRunner, RunnerError, phaseWords, type BatchStart, type Shell, type TurnSink } from "./runner.js";
+
+/**
+ * The auto-run supervisor's server side (ADR 0027). Owns the `AutoRunner` inside the hub,
+ * so the app can start, stop, steer, pause and revert runs, and keeps one hidden hub
+ * thread per run: every agy turn is registered in the hub's `RunManager` with that
+ * thread's id, so opening the thread shows the live activity, the narrator and `/btw`
+ * like any other run. State goes to the app as small snapshots over SSE.
+ */
+
+export interface AutoRunServiceOptions {
+  repoDir: string;
+  stateDir: string;
+  agyBin: string;
+  agyMode?: string;
+  db: HubDatabase;
+  runs: RunManager;
+  /** The hub workspace of the repo the runs improve (registered on first use). */
+  ensureWorkspace: () => { id: string; name: string } | null;
+  /** Luka's personal git identity; refuses the start when it can't be resolved. */
+  resolveGitIdentity: () => Promise<GitIdentity>;
+  /** Antigravity for the plain-language narrator (Hydrogen low), only while Luka watches. */
+  narratorAdapter?: () => AgentAdapter | undefined;
+  accounts?: AccountsService;
+  push?: PushSender;
+  /** The hub's Tailscale URL, for push links (HUB_PUBLIC_URL). */
+  publicUrl?: string;
+  /** AUTO_RUN_DAILY_CAP; the app's own setting wins. */
+  defaultCap?: number;
+  ciPollMs?: number;
+  agentTimeoutMs?: number;
+  shell?: Shell;
+  agentTurn?: AgentTurn;
+  now?: () => Date;
+  log?: (message: string) => void;
+  /** Throttle for state snapshots (ms). */
+  changeThrottleMs?: number;
+}
+
+export interface AutoRunNow {
+  text: string;
+  source: "narrator" | "step" | "phase";
+  at: string;
+}
+
+export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | "log" | "worktree"> {
+  day: "today" | "yesterday" | "earlier";
+  /** This hub drives it, so Stop and Steer work. */
+  live: boolean;
+  /** Another process (the CLI fallback) drives it: read-only here. */
+  external: boolean;
+  hasWorktree: boolean;
+  /** The hub run streaming the current agy turn, if any. */
+  hubRunId?: string;
+  now?: AutoRunNow;
+  laneName: string;
+  canStop: boolean;
+  canSteer: boolean;
+  canDiscard: boolean;
+  canRevert: boolean;
+  needsYou: boolean;
+}
+
+export interface AutoRunAccountView {
+  slot: number;
+  label: string;
+  email: string | null;
+  signedIn: boolean;
+  lane: { id: string; name: string; focus: string };
+  pausedUntil: string | null;
+  pauseReason: "quota" | "luka" | null;
+  liveRunId: string | null;
+}
+
+export interface AutoRunState {
+  enabled: true;
+  at: string;
+  killSwitch: boolean;
+  cap: number;
+  capSource: "app" | "env" | "default";
+  usedToday: number;
+  accounts: AutoRunAccountView[];
+  /** Today's and yesterday's runs (plus any still running), newest first. */
+  runs: AutoRunView[];
+}
+
+export const AUTO_RUN_PHASE_LABEL: Record<NonNullable<AutoRunRecord["phase"]>, string> = {
+  preparing: "Getting ready",
+  building: "Building",
+  checking: "Running the checks",
+  publishing: "Publishing",
+  "waiting-ci": "Waiting for CI",
+  merging: "Merging"
+};
+
+function yesterdayOf(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 12);
+}
+
+function prNumber(url?: string): string | null {
+  return url?.match(/\/pull\/(\d+)/)?.[1] ?? null;
+}
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * What the run changed against main, committed or not: agents commit as they go, so the
+ * working-tree status alone would show nothing on a finished turn.
+ */
+export async function branchChanges(worktree: string): Promise<FileChangeSummary[] | undefined> {
+  const git = async (args: string[]) => (await execFileAsync("git", args, { cwd: worktree, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })).stdout;
+  try {
+    const base = (await git(["merge-base", "origin/main", "HEAD"])).trim();
+    const [numstat, names, untracked] = await Promise.all([
+      git(["diff", "--numstat", "--no-renames", base]),
+      git(["diff", "--name-status", "--no-renames", base]),
+      git(["ls-files", "--others", "--exclude-standard"])
+    ]);
+    const status = new Map<string, FileChangeSummary["status"]>();
+    for (const line of names.split("\n")) {
+      const [code, file] = line.split("\t");
+      if (code && file) status.set(file, (["M", "A", "D"].includes(code[0]!) ? code[0] : "M") as FileChangeSummary["status"]);
+    }
+    const out: FileChangeSummary[] = [];
+    for (const line of numstat.split("\n")) {
+      const [add, del, file] = line.split("\t");
+      if (!file) continue;
+      out.push({ path: file, status: status.get(file) ?? "M", staged: false, unstaged: false, untracked: false, additions: Number(add) || 0, deletions: Number(del) || 0 });
+    }
+    for (const file of untracked.split("\n").filter(Boolean)) {
+      out.push({ path: file, status: "?", staged: false, unstaged: true, untracked: true, additions: 0, deletions: 0 });
+    }
+    return out.slice(0, 200);
+  } catch {
+    return undefined;
+  }
+}
+
+const MUTATING_TOOL = /write|replace|edit|create|delete|remove|move|rename|patch/i;
+
+export class AutoRunService {
+  readonly runner: AutoRunner;
+  private readonly now: () => Date;
+  private readonly listeners = new Set<(state: AutoRunState) => void>();
+  /** autoRunId → the hub run streaming its current agy turn. */
+  private readonly turns = new Map<string, { hubRunId: string }>();
+  private changeTimer: NodeJS.Timeout | null = null;
+  private lastEmit = 0;
+  /** Runs that already sent a "needs you" push (no double push in the batch summary). */
+  private readonly pushedNeedsYou = new Set<string>();
+  private started = false;
+
+  constructor(private readonly opts: AutoRunServiceOptions) {
+    this.now = opts.now ?? (() => new Date());
+    this.runner = new AutoRunner({
+      repoDir: opts.repoDir,
+      stateDir: opts.stateDir,
+      agyBin: opts.agyBin,
+      agyMode: opts.agyMode,
+      gitIdentity: { name: "", email: "" },
+      owner: "hub",
+      now: opts.now,
+      log: (line) => opts.log?.(`[auto-run] ${line}`),
+      ...(opts.shell ? { shell: opts.shell } : {}),
+      ...(opts.agentTurn ? { agentTurn: opts.agentTurn } : {}),
+      ...(opts.ciPollMs ? { ciPollMs: opts.ciPollMs } : {}),
+      ...(opts.agentTimeoutMs ? { agentTimeoutMs: opts.agentTimeoutMs } : {}),
+      hooks: {
+        onCreate: (rec) => this.createThread(rec),
+        onChange: (rec) => {
+          this.retitle(rec);
+          this.changed();
+        },
+        onTurn: (rec, turn) => this.openTurn(rec, turn),
+        onFinish: (rec) => this.finished(rec),
+        onBatchDone: (batchId, runs) => void this.batchDone(batchId, runs)
+      }
+    });
+  }
+
+  /** Crash recovery at hub start (ADR 0027): orphaned rows, agy groups and worktrees. */
+  async start(): Promise<AutoRunRecord[]> {
+    if (this.started) return [];
+    this.started = true;
+    const recovered = await this.runner.recoverOrphans();
+    for (const rec of recovered) {
+      if (rec.threadId && this.opts.db.getThread(rec.threadId)) this.addReceipt(rec);
+    }
+    if (recovered.length) this.opts.log?.(`[auto-run] recovered ${recovered.length} orphaned run(s) after a restart.`);
+    this.changed(true);
+    return recovered;
+  }
+
+  /** Stops every running run and waits (up to `timeoutMs`) until each is recorded. */
+  async shutdown(timeoutMs = 8_000): Promise<void> {
+    if (this.changeTimer) clearTimeout(this.changeTimer);
+    this.runner.stopAll("The hub shut down");
+    await this.runner.settle(timeoutMs);
+  }
+
+  // ---- State ----
+
+  cap(): { cap: number; source: "app" | "env" | "default" } {
+    const app = this.runner.ledger.capSetting();
+    if (app !== undefined) return { cap: app, source: "app" };
+    if (isValidCap(this.opts.defaultCap)) return { cap: this.opts.defaultCap, source: "env" };
+    return { cap: DEFAULT_DAILY_CAP, source: "default" };
+  }
+
+  state(): AutoRunState {
+    const now = this.now();
+    const today = localDay(now);
+    const yesterday = localDay(yesterdayOf(now));
+    const ledger = this.runner.ledger;
+    const all = ledger.runs();
+    const shown = all
+      .filter((r) => {
+        const day = localDay(new Date(r.startedAt));
+        return day === today || day === yesterday || r.status === "running" || r.revert?.status === "running";
+      })
+      .reverse();
+    const accounts = this.runner.accounts().map((a): AutoRunAccountView => {
+      const lane = laneForSlot(a.slot);
+      const liveRun = shown.find((r) => r.slot === a.slot && r.status === "running");
+      return {
+        slot: a.slot,
+        label: `A${a.slot}`,
+        email: a.email,
+        signedIn: a.signedIn,
+        lane: { id: lane.id, name: lane.name, focus: lane.focus },
+        pausedUntil: ledger.pausedUntil(a.slot)?.toISOString() ?? null,
+        pauseReason: ledger.pauseReason(a.slot),
+        liveRunId: liveRun?.id ?? null
+      };
+    });
+    const { cap, source } = this.cap();
+    return {
+      enabled: true,
+      at: now.toISOString(),
+      killSwitch: this.runner.killSwitchOn,
+      cap,
+      capSource: source,
+      usedToday: ledger.startedToday().filter((r) => !r.dryRun).length,
+      accounts,
+      runs: shown.map((r) => this.view(r, today, yesterday))
+    };
+  }
+
+  private view(r: AutoRunRecord, today: string, yesterday: string): AutoRunView {
+    const { owner: _owner, agentPid: _pid, log: _log, worktree, ...rest } = r;
+    void _owner;
+    void _pid;
+    void _log;
+    const day = localDay(new Date(r.startedAt));
+    const live = this.runner.isLive(r.id);
+    const turn = this.turns.get(r.id);
+    const hasWorktree = Boolean(worktree && fs.existsSync(worktree));
+    const running = r.status === "running";
+    return {
+      ...rest,
+      day: day === today ? "today" : day === yesterday ? "yesterday" : "earlier",
+      live,
+      external: running && !live,
+      hasWorktree,
+      ...(turn ? { hubRunId: turn.hubRunId } : {}),
+      ...(running ? { now: this.nowLine(r, turn?.hubRunId) } : {}),
+      laneName: laneForSlot(r.slot).name,
+      canStop: live && r.phase !== "merging",
+      canSteer:
+        (live && (r.phase === "preparing" || r.phase === "building" || r.phase === "checking")) ||
+        (!running && ["held", "stopped", "failed"].includes(r.status) && hasWorktree && Boolean(r.conversationId)),
+      canDiscard: !running && hasWorktree && r.status !== "merged",
+      canRevert: r.status === "merged" && Boolean(r.mergeCommit) && (!r.revert || r.revert.status === "failed"),
+      needsYou: !r.seenAt && !r.dryRun && (r.status === "ready" || r.status === "failed")
+    };
+  }
+
+  /** What a running run is doing, in one plain line. */
+  private nowLine(r: AutoRunRecord, hubRunId?: string): AutoRunNow {
+    const snap = hubRunId ? this.opts.runs.get(hubRunId) : undefined;
+    const at = this.now().toISOString();
+    if (r.phase && r.phase !== "building") {
+      const detail =
+        r.phase === "waiting-ci" && r.prUrl
+          ? `Waiting for CI on PR #${prNumber(r.prUrl)}.`
+          : r.phase === "publishing" && !r.prUrl
+            ? "Waiting its turn to rebase, push and open the PR."
+            : `${AUTO_RUN_PHASE_LABEL[r.phase]}.`;
+      return { text: detail, source: "phase", at };
+    }
+    if (snap?.latestNarration) return { text: snap.latestNarration.text, source: "narrator", at: snap.latestNarration.at };
+    if (snap?.latestStep) {
+      if (snap.latestStep.kind === "thinking") return { text: "Thinking it through.", source: "step", at };
+      const step = describeStep({ title: snap.latestStep.title, detail: snap.latestStep.detail }, "running");
+      return { text: `${step.verb}${step.target ? ` ${step.target}` : ""}.`, source: "step", at };
+    }
+    return { text: r.phase === "building" ? "Starting the agent." : "Getting ready.", source: "phase", at };
+  }
+
+  subscribe(fn: (state: AutoRunState) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  get watcherCount(): number {
+    return this.listeners.size;
+  }
+
+  /** Coalesces bursts of changes into one snapshot every ~600 ms. */
+  changed(immediate = false): void {
+    if (this.listeners.size === 0) return;
+    const wait = immediate ? 0 : Math.max(0, (this.opts.changeThrottleMs ?? 600) - (Date.now() - this.lastEmit));
+    if (this.changeTimer) {
+      if (!immediate) return;
+      clearTimeout(this.changeTimer);
+    }
+    this.changeTimer = setTimeout(() => {
+      this.changeTimer = null;
+      this.lastEmit = Date.now();
+      const state = this.state();
+      for (const fn of this.listeners) fn(state);
+    }, wait);
+  }
+
+  // ---- Actions ----
+
+  async startRuns(input: { accounts?: number[]; dryRun?: boolean; noMerge?: boolean }): Promise<Omit<BatchStart, "done">> {
+    const identity = await this.opts.resolveGitIdentity().catch((err: unknown) => {
+      throw new RunnerError(409, `No personal git identity for the runs: ${err instanceof Error ? err.message : String(err)}`);
+    });
+    this.runner.setGitIdentity(identity);
+    const slots = input.accounts?.length ? input.accounts : this.runner.signedInSlots();
+    if (slots.length === 0) throw new RunnerError(409, "No signed-in Google accounts. Add one from the usage popover (ADR 0013).");
+    const { done, ...batch } = await this.runner.startBatch(slots, this.cap().cap, { dryRun: input.dryRun, noMerge: input.noMerge });
+    void done.catch((err: unknown) => this.opts.log?.(`[auto-run] batch failed: ${String(err)}`));
+    this.changed(true);
+    return batch;
+  }
+
+  stopRun(id: string): { phase?: string; waits: boolean } {
+    const phase = this.runner.stop(id);
+    this.changed(true);
+    return { ...(phase ? { phase } : {}), waits: phase === "merging" };
+  }
+
+  stopAll(): string[] {
+    const ids = this.runner.stopAll();
+    this.changed(true);
+    return ids;
+  }
+
+  async steer(id: string, message: string): Promise<{ mode: "live" | "resumed" }> {
+    const rec = this.runner.ledger.get(id);
+    if (rec && !this.runner.isLive(id)) {
+      this.runner.setGitIdentity(
+        await this.opts.resolveGitIdentity().catch((err: unknown) => {
+          throw new RunnerError(409, `No personal git identity: ${err instanceof Error ? err.message : String(err)}`);
+        })
+      );
+    }
+    const { mode, done } = this.runner.steer(id, message);
+    void done?.catch(() => undefined);
+    this.changed(true);
+    return { mode };
+  }
+
+  async discard(id: string): Promise<AutoRunRecord> {
+    const rec = await this.runner.discard(id);
+    this.changed(true);
+    return rec;
+  }
+
+  revert(id: string): { status: "running" } {
+    const rec = this.runner.ledger.get(id);
+    if (!rec) throw new RunnerError(404, "Unknown run.");
+    if (rec.status !== "merged" || !rec.mergeCommit) throw new RunnerError(409, "Only a merged run can be reverted.");
+    if (rec.revert && rec.revert.status !== "failed") throw new RunnerError(409, "This run was already reverted, or the revert is running.");
+    void this.runner
+      .revert(id)
+      .then((done) => {
+        if (done.revert?.status !== "merged") void this.pushNeedsYou(done, `Revert needs you: ${done.revert?.reasons?.[0] ?? "it did not merge"}`);
+        if (done.threadId && this.opts.db.getThread(done.threadId)) {
+          this.opts.db.addMessage({
+            threadId: done.threadId,
+            role: "assistant",
+            agent: "antigravity",
+            content:
+              done.revert?.status === "merged"
+                ? `**Reverted.** ${done.revert.prUrl ?? ""} merged as \`${(done.revert.mergeCommit ?? "").slice(0, 7)}\`.`
+                : `**Revert did not merge.** ${(done.revert?.reasons ?? []).join(" ")}${done.revert?.prUrl ? ` ${done.revert.prUrl}` : ""}`,
+            metadata: { autoRun: { id, kind: "receipt" } }
+          });
+        }
+        this.changed(true);
+      })
+      .catch((err: unknown) => {
+        this.opts.log?.(`[auto-run] revert ${id} failed: ${String(err)}`);
+        this.changed(true);
+      });
+    setTimeout(() => this.changed(true), 50);
+    return { status: "running" };
+  }
+
+  pause(slot: number, input: { hours?: number; resume?: boolean }): AutoRunAccountView {
+    if (![1, 2, 3].includes(slot)) throw new RunnerError(404, "Unknown account.");
+    if (input.resume) this.runner.ledger.resume(slot);
+    else {
+      const hours = input.hours ?? 24;
+      if (!Number.isFinite(hours) || hours <= 0 || hours > 24 * 30) throw new RunnerError(400, "hours must be between 0 and 720.");
+      this.runner.ledger.pause(slot, hours, "luka");
+    }
+    this.changed(true);
+    return this.state().accounts.find((a) => a.slot === slot) as AutoRunAccountView;
+  }
+
+  /** On: stop every running run and block new ones. Off: allow new runs. */
+  setKillSwitch(on: boolean): { killSwitch: boolean; stopped: string[] } {
+    const file = this.runner.stopFile;
+    let stopped: string[] = [];
+    if (on) {
+      fs.mkdirSync(this.runner.autoRunDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(file, `Kill switch turned on from the hub at ${this.now().toISOString()}.\n`, { mode: 0o600 });
+      stopped = this.runner.stopAll("Stopped by the kill switch");
+    } else {
+      fs.rmSync(file, { force: true });
+    }
+    this.changed(true);
+    return { killSwitch: this.runner.killSwitchOn, stopped };
+  }
+
+  setCap(cap: number): { cap: number } {
+    if (!isValidCap(cap)) throw new RunnerError(400, "The cap must be a whole number from 0 to 15.");
+    this.runner.ledger.setCap(cap);
+    this.changed(true);
+    return { cap };
+  }
+
+  markSeen(ids: string[]): void {
+    this.runner.ledger.markSeen(ids);
+    this.changed(true);
+  }
+
+  // ---- Threads (ADR 0027 decision 2) ----
+
+  private createThread(rec: AutoRunRecord): Partial<AutoRunRecord> {
+    const ws = this.opts.ensureWorkspace();
+    if (!ws) return {};
+    const lane = laneForSlot(rec.slot);
+    const thread = this.opts.db.createThread({
+      workspaceId: ws.id,
+      title: `A${rec.slot} · ${lane.name}${rec.dryRun ? " (dry run)" : ""}`,
+      activeAgent: "antigravity",
+      mode: "edit",
+      worktreePath: rec.worktree ?? null,
+      worktreeBranch: `auto/${rec.id}`,
+      autoRunId: rec.id
+    });
+    return { threadId: thread.id };
+  }
+
+  /** The thread takes the run's topic as soon as the agent claims one. */
+  private retitle(rec: AutoRunRecord): void {
+    if (!rec.threadId || !rec.claim?.topic) return;
+    try {
+      const thread = this.opts.db.getThread(rec.threadId);
+      const lane = laneForSlot(rec.slot);
+      if (thread && thread.title.startsWith(`A${rec.slot} · ${lane.name}`)) {
+        this.opts.db.updateThread(rec.threadId, { title: `A${rec.slot} · ${rec.claim.topic}`.slice(0, 120) });
+      }
+    } catch {
+      // The thread was deleted; the run goes on.
+    }
+  }
+
+  private watching(hubRunId: string | undefined): boolean {
+    return this.listeners.size > 0 || (hubRunId ? this.opts.runs.listenerCount(hubRunId) > 0 : false);
+  }
+
+  private openTurn(rec: AutoRunRecord, turn: { prompt: string; steer?: string }): TurnSink | undefined {
+    const threadId = rec.threadId;
+    const thread = threadId ? this.opts.db.getThread(threadId) : null;
+    if (!thread || !threadId) return undefined;
+    const lane = laneForSlot(rec.slot);
+    this.retitle(rec);
+    let userMessage: { id: string };
+    try {
+      userMessage = this.opts.db.addMessage({
+      threadId,
+      role: "user",
+      content: turn.steer
+        ? turn.steer
+        : [
+            `Autonomous run on **A${rec.slot}**, lane **${lane.name}**, ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT})${rec.dryRun ? ", dry run" : ""}.`,
+            "",
+            lane.focus,
+            "",
+            "Find one meaningful gap in this lane, build it, verify it, commit it and leave a receipt. The runner checks the guardrails and merges on green CI (ADR 0026)."
+          ].join("\n"),
+      metadata: { autoRun: { id: rec.id, kind: turn.steer ? "steer" : "brief" } }
+    });
+    } catch {
+      return undefined;
+    }
+
+    const activity: AgentActivityItem[] = [];
+    let progressText = "";
+    let doneText: string | undefined;
+    let narrator: RunNarratorController | null = null;
+    let emit: (event: string, data: unknown) => void = () => undefined;
+    let resolveEnd!: () => void;
+    const ended = new Promise<void>((resolve) => {
+      resolveEnd = resolve;
+    });
+    const startedAt = Date.now();
+    let lastDirtyAt = 0;
+    const worktreeBranch = rec.branch ?? `auto/${rec.id}`;
+
+    const hubRun = this.opts.runs.start(
+      { threadId, workspaceId: thread.workspaceId, agent: "antigravity", userMessageId: userMessage.id },
+      async (emitRaw, signal) => {
+        emit = emitRaw;
+        // The thread's own Stop button stops the whole run (ADR 0027 decision 3).
+        signal.addEventListener(
+          "abort",
+          () => {
+            try {
+              if (this.runner.isLive(rec.id)) this.runner.stop(rec.id);
+            } catch {
+              // Already finishing.
+            }
+          },
+          { once: true }
+        );
+        emitRaw("route", {
+          agentId: "antigravity",
+          reason: `Auto-run A${rec.slot} (${lane.name})`,
+          scores: {},
+          explicitOverride: true,
+          model: AUTO_RUN_MODEL,
+          effort: AUTO_RUN_EFFORT,
+          worktreeBranch
+        });
+        await ended;
+      }
+    );
+    this.turns.set(rec.id, { hubRunId: hubRun.id });
+    narrator = createRunNarrator({
+      getRunId: () => hubRun.id,
+      userRequest: rec.claim?.topic ?? `${lane.name}: ${lane.focus}`,
+      workspaceName: "Luka Hub",
+      cwd: rec.worktree ?? this.opts.repoDir,
+      antigravityAdapter: this.opts.narratorAdapter?.(),
+      accounts: this.opts.accounts,
+      emitNarration: (payload) => {
+        emit("narration", payload);
+        this.changed();
+      },
+      logWarn: (msg) => this.opts.log?.(msg)
+    });
+    this.changed(true);
+
+    return {
+      event: (ev: AgentEvent) => {
+        if (ev.type === "thinking" || ev.type === "tool") upsertRunActivity(activity, ev, 200);
+        if (ev.type === "delta" || ev.type === "message") progressText = appendProgressText(progressText, ev);
+        if (ev.type === "done") {
+          if (ev.text) doneText = ev.text;
+          return;
+        }
+        // A Stop or Steer kill shows as the run's end, not as an error card.
+        if (ev.type === "error" && ev.error === "Aborted") return;
+        if (ev.type === "start" && !ev.conversationId) return;
+        const { raw: _raw, ...payload } = ev;
+        void _raw;
+        emit(ev.type, payload);
+        if (ev.type === "tool" && (ev.toolStatus === "done" || ev.toolStatus === "error") && MUTATING_TOOL.test(ev.text ?? "") && Date.now() - lastDirtyAt > 3000) {
+          lastDirtyAt = Date.now();
+          emit("git_dirty", { workspaceId: thread.workspaceId, threadId });
+        }
+        if (narrator && this.watching(hubRun.id) && (ev.type === "thinking" || ev.type === "tool" || ev.type === "delta" || ev.type === "message")) {
+          narrator.notifyActivity(activity, finalTurnText(progressText, doneText));
+        }
+        if (ev.type === "tool" || ev.type === "thinking") this.changed();
+      },
+      end: async (result, run, interrupted) => {
+        try {
+          await this.endTurn({ result, run, interrupted, threadId, activity, progressText, doneText, startedAt, emit });
+        } catch (err) {
+          this.opts.log?.(`[auto-run] could not record the turn in its thread: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          narrator?.stop();
+          if (this.turns.get(run.id)?.hubRunId === hubRun.id) this.turns.delete(run.id);
+          resolveEnd();
+          this.changed(true);
+        }
+      }
+    };
+  }
+
+  private async endTurn(t: {
+    result: Parameters<TurnSink["end"]>[0];
+    run: AutoRunRecord;
+    interrupted: Parameters<TurnSink["end"]>[2];
+    threadId: string;
+    activity: AgentActivityItem[];
+    progressText: string;
+    doneText: string | undefined;
+    startedAt: number;
+    emit: (event: string, data: unknown) => void;
+  }): Promise<void> {
+    const { result, run, interrupted, threadId, activity, progressText, doneText, startedAt, emit } = t;
+    {
+        const text = finalTurnText(progressText, doneText ?? result.finalText).trim();
+        const changedFiles = run.worktree && fs.existsSync(run.worktree) ? await branchChanges(run.worktree) : undefined;
+        const note =
+          interrupted === "steer"
+            ? "_Paused here so Luka could steer._"
+            : interrupted === "stop"
+              ? "_Stopped by Luka._"
+              : interrupted === "timeout"
+                ? "_The agent ran out of time._"
+                : "";
+        const error = !interrupted && result.errors.length ? result.errors[result.errors.length - 1] : undefined;
+        const content = [text, note].filter(Boolean).join("\n\n") || (error ? `Error: ${error}` : "(No reply text.)");
+        const message = this.opts.db.addMessage({
+          threadId,
+          role: "assistant",
+          agent: "antigravity",
+          content,
+          metadata: {
+            ...(activity.length ? { activity } : {}),
+            ...(changedFiles ? { changedFiles } : {}),
+            ...(interrupted ? { cancelled: true } : {}),
+            ...(error ? { error } : {}),
+            worktreePath: run.worktree,
+            worktreeBranch: `auto/${run.id}`,
+            model: AUTO_RUN_MODEL,
+            effort: AUTO_RUN_EFFORT,
+            durationMs: Date.now() - startedAt,
+            autoRun: { id: run.id, kind: "turn" }
+          }
+        });
+        if (error) {
+          emit("error", { type: "error", agent: "antigravity", error });
+        } else {
+          emit("done", {
+            type: "done",
+            agent: "antigravity",
+            text: content,
+            messageId: message.id,
+            ...(changedFiles ? { changedFiles } : {}),
+            worktreeBranch: `auto/${run.id}`,
+            model: AUTO_RUN_MODEL,
+            effort: AUTO_RUN_EFFORT,
+            ...(result.conversationId ? { conversationId: result.conversationId } : {})
+          });
+        }
+    }
+  }
+
+  /** One short receipt message in the run's thread when it reaches a final status. */
+  private addReceipt(rec: AutoRunRecord): void {
+    if (!rec.threadId || !FINAL_STATUSES.includes(rec.status)) return;
+    const lines: string[] = [];
+    const pr = rec.prUrl ? ` [PR #${prNumber(rec.prUrl)}](${rec.prUrl})` : "";
+    switch (rec.status) {
+      case "merged":
+        lines.push(`**Merged** into main as \`${(rec.mergeCommit ?? "").slice(0, 7)}\`.${pr}`);
+        if (rec.notice) lines.push("", rec.notice);
+        break;
+      case "ready":
+        lines.push(`**Waiting for you.**${pr} The PR is open but was not merged.`);
+        break;
+      case "held":
+        lines.push(rec.dryRun ? "**Held (dry run).** Nothing was pushed." : "**Held.** Nothing was pushed.");
+        break;
+      case "failed":
+        lines.push("**Failed.**");
+        break;
+      case "stopped":
+        lines.push("**Stopped.**");
+        break;
+      default:
+        break;
+    }
+    for (const why of rec.reasons ?? []) lines.push(`- ${why}`);
+    if (["held", "stopped", "failed"].includes(rec.status) && rec.worktree && fs.existsSync(rec.worktree)) {
+      lines.push("", rec.conversationId ? "The worktree is kept: write below to steer it, or discard it from the supervisor." : "The worktree is kept: discard it from the supervisor.");
+    }
+    this.opts.db.addMessage({
+      threadId: rec.threadId,
+      role: "assistant",
+      agent: "antigravity",
+      content: lines.join("\n"),
+      metadata: { autoRun: { id: rec.id, kind: "receipt", status: rec.status } }
+    });
+  }
+
+  private finished(rec: AutoRunRecord): void {
+    this.turns.delete(rec.id);
+    try {
+      if (rec.threadId && this.opts.db.getThread(rec.threadId)) this.addReceipt(rec);
+    } catch (err) {
+      this.opts.log?.(`[auto-run] could not add the receipt: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!rec.dryRun && (rec.status === "ready" || rec.status === "failed")) {
+      const paused = rec.status === "failed" && this.runner.ledger.pauseReason(rec.slot) === "quota";
+      void this.pushNeedsYou(
+        rec,
+        paused
+          ? `A${rec.slot} paused: Google pushed back. ${rec.reasons?.[0] ?? ""}`
+          : `A${rec.slot} needs you: ${rec.title ?? laneForSlot(rec.slot).name}. ${rec.reasons?.[0] ?? ""}`
+      );
+    }
+    this.changed(true);
+  }
+
+  private openUrl(): string | undefined {
+    const base = this.opts.publicUrl?.replace(/\/+$/, "");
+    return base ? `${base}/?autoRuns=1` : undefined;
+  }
+
+  private async send(message: PushMessage): Promise<void> {
+    if (!this.opts.push) return;
+    try {
+      await this.opts.push.send(message);
+    } catch (err) {
+      this.opts.log?.(`[auto-run] push failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private async pushNeedsYou(rec: AutoRunRecord, body: string): Promise<void> {
+    if (this.pushedNeedsYou.has(rec.id)) return;
+    this.pushedNeedsYou.add(rec.id);
+    const url = this.openUrl();
+    await this.send({
+      title: `Auto-run A${rec.slot} needs you`,
+      body: body.trim().slice(0, 600),
+      ...(url ? { clickUrl: url, actions: [{ action: "view", label: "Open", url, clear: true }] } : {}),
+      priority: 4,
+      tags: ["warning"]
+    });
+  }
+
+  /** One calm summary per batch (ADR 0027 decision 4), unless every run already pushed. */
+  private async batchDone(_batchId: string, runs: AutoRunRecord[]): Promise<void> {
+    const real = runs.filter((r) => !r.dryRun);
+    if (real.length === 0 || real.every((r) => this.pushedNeedsYou.has(r.id))) return;
+    const count = (s: AutoRunRecord["status"]) => real.filter((r) => r.status === s).length;
+    const parts = (
+      [
+        ["merged", count("merged")],
+        ["waiting for you", count("ready")],
+        ["held", count("held")],
+        ["stopped", count("stopped")],
+        ["failed", count("failed")]
+      ] as const
+    )
+      .filter(([, n]) => n > 0)
+      .map(([label, n]) => `${n} ${label}`);
+    const merged = real.filter((r) => r.status === "merged" && r.title).map((r) => `A${r.slot}: ${r.title}`);
+    const url = this.openUrl();
+    await this.send({
+      title: `Auto-runs done: ${parts.join(", ")}`,
+      body: (merged.length ? merged.join("\n") : "Nothing merged this time.").slice(0, 800),
+      ...(url ? { clickUrl: url, actions: [{ action: "view", label: "Open", url, clear: true }] } : {}),
+      priority: 3,
+      tags: ["robot"]
+    });
+  }
+
+  // ---- Helpers for routes ----
+
+  lanes() {
+    return AUTO_RUN_LANES;
+  }
+
+  phaseWords(phase: NonNullable<AutoRunRecord["phase"]>): string {
+    return phaseWords(phase);
+  }
+}

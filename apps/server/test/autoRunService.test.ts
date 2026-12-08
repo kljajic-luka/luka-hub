@@ -1,0 +1,169 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Hono } from "hono";
+import { afterEach, describe, expect, it } from "vitest";
+import { registerAutoRunRoutes } from "../src/autoRun/routes.js";
+import { AutoRunService, type AutoRunState } from "../src/autoRun/service.js";
+import type { AgentTurn } from "../src/autoRun/agentTurn.js";
+import type { Shell } from "../src/autoRun/runner.js";
+import { HubDatabase } from "../src/db.js";
+import { RunManager } from "../src/runs.js";
+import type { PushMessage } from "../src/watch/push.js";
+import { fakeShell, fakeTurn, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const fn of cleanups.splice(0)) fn();
+});
+
+function setup(shell: Shell, agentTurn: AgentTurn) {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-svc-"));
+  fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
+  fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
+  const stateDir = path.join(repoDir, ".hub");
+  for (const n of [1, 2]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "2": "a2@example.com" } }));
+  const db = new HubDatabase(path.join(repoDir, "hub.db"));
+  const runs = new RunManager();
+  const pushes: PushMessage[] = [];
+  const service = new AutoRunService({
+    repoDir,
+    stateDir,
+    agyBin: "agy",
+    db,
+    runs,
+    shell,
+    agentTurn,
+    ciPollMs: 5,
+    changeThrottleMs: 0,
+    publicUrl: "https://hub.example.ts.net",
+    push: { send: async (m: PushMessage) => void pushes.push(m) } as never,
+    ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
+    resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" })
+  });
+  const app = new Hono();
+  registerAutoRunRoutes(app, service, { heartbeatMs: 1000 });
+  cleanups.push(() => {
+    db.close();
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  });
+  const call = async (method: string, url: string, body?: object) => {
+    const res = await app.request(url, { method, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> & { state?: AutoRunState } };
+  };
+  return { service, db, runs, pushes, app, call };
+}
+
+const numstat = "12\t3\tapps/web/src/App.tsx\n";
+
+describe("auto-run service and routes", () => {
+  it("answers enabled: false when the supervisor is off", async () => {
+    const app = new Hono();
+    registerAutoRunRoutes(app, undefined);
+    expect(await (await app.request("/api/auto-runs")).json()).toEqual({ enabled: false });
+    expect((await app.request("/api/auto-runs/start", { method: "POST" })).status).toBe(404);
+  });
+
+  it("starts a run in a hidden hub thread, streams its turn through RunManager and merges", async () => {
+    const m = fakeShell({ numstat });
+    const { service, db, runs, call, pushes } = setup(m.shell, fakeTurn(writes()).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    expect(start.status).toBe(202);
+    const id = (start.body.runs as { id: string; threadId?: string }[])[0].id;
+    const threadId = (start.body.runs as { threadId?: string }[])[0].threadId!;
+    expect(db.getThread(threadId)?.autoRunId).toBe(id);
+    await until(() => service.state().runs[0]?.status === "merged");
+    const view = service.state().runs[0];
+    expect(view).toMatchObject({ id, live: false, canRevert: true, canStop: false, needsYou: false, laneName: "Day one" });
+    expect(db.getThread(threadId)?.title).toBe("A1 · Resume from the brief");
+    const messages = db.listMessages(threadId);
+    expect(messages.map((msg) => (msg.metadata as { autoRun?: { kind: string } })?.autoRun?.kind)).toEqual(["brief", "turn", "receipt"]);
+    expect(messages[2].content).toMatch(/Merged.*`feedc0d`/s);
+    expect(runs.listActive()).toHaveLength(0);
+    // A merged run is good news: no "needs you" push, one batch summary.
+    await until(() => pushes.length === 1);
+    expect(pushes[0].title).toMatch(/Auto-runs done: 1 merged/);
+    expect(pushes[0].clickUrl).toBe("https://hub.example.ts.net/?autoRuns=1");
+  });
+
+  it("Stop from the app kills the agent, records stopped, and offers Steer and Discard", async () => {
+    const m = fakeShell({ numstat });
+    const { service, runs, call, pushes } = setup(m.shell, fakeTurn(untilKilled).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    const id = (start.body.runs as { id: string }[])[0].id;
+    await until(() => service.state().runs[0]?.phase === "building" && Boolean(service.state().runs[0]?.hubRunId));
+    expect(service.state().runs[0]).toMatchObject({ canStop: true, canSteer: true, live: true });
+    // The turn runs through the hub's own run machinery, so the thread view can follow it.
+    const hubRunId = service.state().runs[0].hubRunId!;
+    expect(runs.get(hubRunId)?.threadId).toBe(service.state().runs[0].threadId);
+    expect(runs.getEvents(hubRunId).map((e) => e.event)).toContain("route");
+    const stop = await call("POST", `/api/auto-runs/${id}/stop`);
+    expect(stop.status).toBe(200);
+    await until(() => service.state().runs[0]?.status === "stopped");
+    expect(service.state().runs[0]).toMatchObject({ canSteer: true, canDiscard: true, canStop: false, hasWorktree: true });
+    expect(m.pushed()).toBe(false);
+    // Stopped by Luka is not news to Luka.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(pushes.filter((p) => /needs you/.test(p.title))).toHaveLength(0);
+  });
+
+  it("a red PR pushes 'needs you' once and skips the batch summary", async () => {
+    const m = fakeShell({ numstat, ci: "failed" });
+    const { service, call, pushes } = setup(m.shell, fakeTurn(writes()).turn);
+    await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    await until(() => service.state().runs[0]?.status === "ready");
+    await until(() => pushes.length >= 1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0].title).toBe("Auto-run A1 needs you");
+    expect(service.state().runs[0].needsYou).toBe(true);
+    await call("POST", "/api/auto-runs/seen", { ids: [service.state().runs[0].id] });
+    expect(service.state().runs[0].needsYou).toBe(false);
+  });
+
+  it("the kill switch stops running work and refuses new runs until it is off", async () => {
+    const m = fakeShell({ numstat });
+    const { service, call } = setup(m.shell, fakeTurn(untilKilled).turn);
+    await call("POST", "/api/auto-runs/start", { accounts: [1, 2] });
+    await until(() => service.state().runs.filter((r) => r.phase === "building").length === 2);
+    const on = await call("PUT", "/api/auto-runs/kill-switch", { on: true });
+    expect(on.body.stopped).toHaveLength(2);
+    await until(() => service.state().runs.every((r) => r.status === "stopped"));
+    expect(service.state().runs[0].reasons?.[0]).toMatch(/kill switch/);
+    expect((await call("POST", "/api/auto-runs/start", {})).status).toBe(409);
+    expect((await call("PUT", "/api/auto-runs/kill-switch", { on: false })).body.killSwitch).toBe(false);
+  });
+
+  it("validates the cap, pauses and steers", async () => {
+    const m = fakeShell({ numstat });
+    const { call } = setup(m.shell, fakeTurn(writes()).turn);
+    expect((await call("PUT", "/api/auto-runs/cap", { cap: 99 })).status).toBe(400);
+    const cap = await call("PUT", "/api/auto-runs/cap", { cap: 5 });
+    expect(cap.body.state?.cap).toBe(5);
+    expect(cap.body.state?.capSource).toBe("app");
+    expect((await call("PUT", "/api/auto-runs/accounts/4/pause", {})).status).toBe(404);
+    const paused = await call("PUT", "/api/auto-runs/accounts/2/pause", { hours: 2 });
+    expect(paused.body.account).toMatchObject({ slot: 2, pauseReason: "luka" });
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [2] });
+    expect(start.body.skipped).toEqual([expect.stringMatching(/A2 is paused/)]);
+    expect((await call("PUT", "/api/auto-runs/accounts/2/pause", { resume: true })).body.account).toMatchObject({ pausedUntil: null });
+    expect((await call("POST", "/api/auto-runs/nope/steer", { message: "" })).status).toBe(400);
+    expect((await call("POST", "/api/auto-runs/nope/steer", { message: "go" })).status).toBe(404);
+    expect((await call("POST", "/api/auto-runs/nope/stop")).status).toBe(404);
+  });
+
+  it("streams state snapshots over SSE", async () => {
+    const m = fakeShell({ numstat });
+    const { app } = setup(m.shell, fakeTurn(writes()).turn);
+    const ctrl = new AbortController();
+    const res = await app.request("/api/auto-runs/stream", { signal: ctrl.signal });
+    expect(res.headers.get("content-type")).toMatch(/text\/event-stream/);
+    const reader = res.body!.getReader();
+    const { value } = await reader.read();
+    const text = new TextDecoder().decode(value);
+    expect(text).toMatch(/^event: state\ndata: \{"enabled":true/);
+    ctrl.abort();
+    await reader.cancel();
+  });
+});

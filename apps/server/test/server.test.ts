@@ -111,6 +111,35 @@ async function startTestServer(opts: Partial<AppServerDeps> = {}) {
   return { baseUrl, store, db, hubDir, brainDir, projectsRoot, rootDir };
 }
 
+describe("auto-run threads (ADR 0027)", () => {
+  it("only move through the runner: chat, hand-off, git and session changes are refused", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const ws = (await (await fetch(`${baseUrl}/api/workspaces`)).json()) as { workspaces: { id: string }[] };
+    const thread = db.createThread({ workspaceId: ws.workspaces[0].id, title: "A1 · Day one", activeAgent: "antigravity", autoRunId: "a1-20261208-abcdef" });
+    const normal = db.createThread({ workspaceId: ws.workspaces[0].id, title: "Mine", activeAgent: "claude" });
+    const post = (url: string, body: object) =>
+      fetch(`${baseUrl}${url}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    for (const [url, body] of [
+      ["/api/chat/stream", { threadId: thread.id, prompt: "hi" }],
+      ["/api/chat", { threadId: thread.id, prompt: "hi" }],
+      ["/api/handoff", { threadId: thread.id, from: "antigravity", to: "claude", output: "x" }],
+      ["/api/git/commit", { threadId: thread.id, message: "x" }],
+      [`/api/threads/${thread.id}/reset-session`, {}]
+    ] as const) {
+      const res = await post(url, body);
+      expect(res.status, url).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toMatch(/auto-run thread/);
+    }
+    // Other threads are untouched by the guard.
+    expect((await post(`/api/threads/${normal.id}/reset-session`, {})).status).not.toBe(409);
+    // The list still carries the marker, so the app can hide these threads.
+    const list = (await (await fetch(`${baseUrl}/api/threads`)).json()) as { threads: { id: string; autoRunId?: string }[] };
+    expect(list.threads.find((t) => t.id === thread.id)?.autoRunId).toBe("a1-20261208-abcdef");
+    // Without the supervisor configured, the endpoint says so instead of failing.
+    expect(await (await fetch(`${baseUrl}/api/auto-runs`)).json()).toEqual({ enabled: false });
+  });
+});
+
 describe("HTTP/SSE Hono server", () => {
   it("lists agents with stub/available flags and routes prompts", async () => {
     const { baseUrl } = await startTestServer();
