@@ -313,6 +313,10 @@ export interface RepoStoreLayout {
   adrDir?: string;
   decisionsDir?: string;
   lessonsDir?: string;
+  statePath?: string;
+  handoffPath?: string | null;
+  decisionsFilePath?: string;
+  lessonsFilePath?: string;
 }
 
 export type DecisionStatus = "current" | "superseded";
@@ -394,6 +398,7 @@ export interface ContextBundleSource {
     | "rules"
     | "profile"
     | "state"
+    | "handoff"
     | "ideas"
     | "adrs"
     | "decisions"

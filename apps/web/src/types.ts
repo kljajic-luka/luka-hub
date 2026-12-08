@@ -506,6 +506,7 @@ export interface ContextBudgetMeta {
   truncated: boolean;
   sources: ContextBundleSource[];
   injected?: boolean;
+  injectionMode?: "none" | "global-only" | "full";
   rootHasAgentsMd?: boolean;
 }
 

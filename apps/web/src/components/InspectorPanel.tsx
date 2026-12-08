@@ -26,6 +26,7 @@ import {
   requestNotificationPermission,
   writeNotificationsEnabled
 } from "../utils/notifications.ts";
+import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
 
@@ -52,7 +53,7 @@ interface InspectorPanelProps {
   alwaysEdit?: boolean;
   savedToken: string;
   onSyncBrain: (action: "pull" | "push" | "sync", confirmPush?: boolean) => Promise<void>;
-  onOpenDiffDrawer: () => void;
+  onOpenDiffDrawer: (filePath?: string | null) => void;
   onOpenCapture: (kind: "idea" | "adr" | "state") => void;
   onOpenDecisionHistory: (topic: string | null) => void;
   onOpenDistillReview: () => void;
@@ -136,6 +137,9 @@ export function InspectorPanel({
   onClose
 }: InspectorPanelProps) {
   const [tokenDraft, setTokenDraft] = useState(savedToken);
+  const [showAllIdeas, setShowAllIdeas] = useState(false);
+  const [showAllDecisions, setShowAllDecisions] = useState(false);
+  const [showAllLessons, setShowAllLessons] = useState(false);
   const [confirmPush, setConfirmPush] = useState(false);
   const [outputFilter, setOutputFilter] = useState<RunOutputKind | "all">("all");
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
@@ -262,13 +266,22 @@ export function InspectorPanel({
                 <p className="text-[13px] text-[var(--text-muted)]">Nothing captured yet.</p>
               ) : (
                 <Group>
-                  {(contextData?.ideas ?? []).slice(0, 8).map((idea) => (
+                  {(showAllIdeas ? (contextData?.ideas ?? []) : (contextData?.ideas ?? []).slice(0, 8)).map((idea) => (
                     <Row key={idea.path}>
                       <span className="min-w-0 truncate text-[var(--text-primary)]">{idea.title}</span>
                       <span className="shrink-0 text-[11.5px] text-[var(--text-subtle)]">{idea.date}</span>
                     </Row>
                   ))}
                 </Group>
+              )}
+              {(contextData?.ideas.length ?? 0) > 8 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllIdeas((v) => !v)}
+                  className="btn btn-ghost btn-sm mt-1 min-h-[44px] px-2 lg:min-h-0"
+                >
+                  {showAllIdeas ? "Show fewer" : `Show all (${contextData!.ideas.length})`}
+                </button>
               )}
             </Section>
 
@@ -329,7 +342,7 @@ export function InspectorPanel({
                   <p className="text-[13px] text-[var(--text-muted)]">No decisions recorded yet.</p>
                 ) : (
                   <Group>
-                    {decisions.slice(0, 14).map((d) => (
+                    {(showAllDecisions ? decisions : decisions.slice(0, 14)).map((d) => (
                       <Row key={d.id} onClick={() => onOpenDecisionHistory(d.topicSlug)}>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-medium text-[var(--text-primary)]">
@@ -345,6 +358,15 @@ export function InspectorPanel({
                       </Row>
                     ))}
                   </Group>
+                )}
+                {decisions.length > 14 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllDecisions((v) => !v)}
+                    className="btn btn-ghost btn-sm mt-1 min-h-[44px] px-2 lg:min-h-0"
+                  >
+                    {showAllDecisions ? "Show fewer" : `Show all (${decisions.length})`}
+                  </button>
                 )}
               </Section>
             )}
@@ -376,7 +398,7 @@ export function InspectorPanel({
                 )
               ) : (
                 <Group>
-                  {lessons.slice(0, 8).map((l) => (
+                  {(showAllLessons ? lessons : lessons.slice(0, 8)).map((l) => (
                     <Row key={l.id}>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-[var(--text-primary)]">
@@ -392,6 +414,15 @@ export function InspectorPanel({
                     </Row>
                   ))}
                 </Group>
+              )}
+              {lessons.length > 8 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllLessons((v) => !v)}
+                  className="btn btn-ghost btn-sm mt-1 min-h-[44px] px-2 lg:min-h-0"
+                >
+                  {showAllLessons ? "Show fewer" : `Show all (${lessons.length})`}
+                </button>
               )}
             </Section>
 
@@ -511,7 +542,7 @@ export function InspectorPanel({
                         ? "Isolated thread worktree. Main stays untouched until you merge."
                         : "Switch the composer to Edit to give this thread its own worktree."}
                     </p>
-                    <button type="button" onClick={onOpenDiffDrawer} className="btn btn-primary btn-sm mt-3 min-h-[44px] w-full lg:min-h-0">
+                    <button type="button" onClick={() => onOpenDiffDrawer(null)} className="btn btn-primary btn-sm mt-3 min-h-[44px] w-full lg:min-h-0">
                       Review changes
                     </button>
                   </div>
@@ -521,7 +552,7 @@ export function InspectorPanel({
                   <Section title="Files">
                     <Group>
                       {gitStatus?.files.map((f) => (
-                        <Row key={f.path} onClick={onOpenDiffDrawer}>
+                        <Row key={f.path} onClick={() => onOpenDiffDrawer(f.path)}>
                           <span className="flex min-w-0 items-center gap-2.5 font-mono text-[12px]">
                             <span className="w-3 shrink-0 text-[var(--text-subtle)]">{f.status}</span>
                             <span className="truncate text-[var(--text-secondary)]">{f.path}</span>
@@ -652,6 +683,15 @@ export function InspectorPanel({
                       {contextData?.workspace.kind === "brain"
                         ? "Full access · in place"
                         : "Full access · worktree"}
+                    </span>
+                  </Row>
+                )}
+                {hasNativeSettingsBridge() && (
+                  <Row onClick={() => void openNativeSettings()}>
+                    <span className="text-[var(--text-primary)]">iPhone app settings</span>
+                    <span className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                      Open
+                      <ChevronRight className="h-3.5 w-3.5" />
                     </span>
                   </Row>
                 )}

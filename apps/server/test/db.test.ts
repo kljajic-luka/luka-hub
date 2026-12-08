@@ -203,4 +203,34 @@ describe("HubDatabase (node:sqlite)", () => {
     expect(claude.totalOutputChars).toBe(200);
     expect(claude.lastStatus).toBe("rate_limited");
   });
+
+  it("supports withWriteTx, getThreadMessageStats, and pruneRunCheckpoints", () => {
+    const db = createTestDb();
+    db.upsertWorkspace({ id: "w", name: "Repo", path: "/tmp/repo", kind: "repo" });
+    const t = db.createThread({ workspaceId: "w", title: "Stats check" });
+    expect(db.getThreadMessageStats(t.id)).toEqual({
+      count: 0,
+      lastMessageId: null,
+      lastRole: null,
+      lastCreatedAt: null
+    });
+
+    db.withWriteTx(() => {
+      db.addMessage({ threadId: t.id, role: "user", agent: "user", content: "hi" });
+      db.addMessage({ threadId: t.id, role: "assistant", agent: "claude", content: "hello" });
+    });
+
+    const stats = db.getThreadMessageStats(t.id);
+    expect(stats.count).toBe(2);
+    expect(stats.lastRole).toBe("assistant");
+    expect(stats.lastMessageId).toBeTruthy();
+
+    for (let i = 0; i < 8; i++) {
+      const id = `cp-${i}`;
+      db.upsertRunCheckpoint({ id, threadId: t.id, workspaceId: "w", agent: "claude", prompt: `p${i}` });
+      db.finishRunCheckpoint(id, "completed");
+    }
+    const pruned = db.pruneRunCheckpoints(3, 14);
+    expect(pruned).toBe(5);
+  });
 });

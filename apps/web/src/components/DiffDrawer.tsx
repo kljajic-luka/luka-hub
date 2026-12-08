@@ -2,6 +2,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   GitBranch,
   GitCommit,
   GitMerge,
@@ -11,7 +13,7 @@ import {
   WrapText,
   X
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   commitGitChanges,
   discardGitChanges,
@@ -63,6 +65,9 @@ export function DiffDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const [editingBranch, setEditingBranch] = useState(false);
   const [branchDraft, setBranchDraft] = useState("");
+  const [hunkCursor, setHunkCursor] = useState(0);
+  const loadSeqRef = useRef(0);
+  const diffScrollRef = useRef<HTMLDivElement>(null);
   const [wrapLines, setWrapLines] = useState(() =>
     readDiffWrapPref(
       typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -75,7 +80,8 @@ export function DiffDrawer({
     setSelectedFile(initialFilePath ?? null);
   }, [initialFilePath]);
 
-  async function loadGit(fileFilter?: string | null) {
+  const loadGit = useCallback(async (fileFilter?: string | null) => {
+    const seq = ++loadSeqRef.current;
     setBusy(true);
     setError(null);
     try {
@@ -87,15 +93,18 @@ export function DiffDrawer({
           filePath: fileFilter ?? undefined
         })
       ]);
+      if (seq !== loadSeqRef.current) return;
       setStatus(st);
       onStatusChange?.(st);
       setDiffResult(df);
+      setHunkCursor(0);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load git status/diff");
     } finally {
-      setBusy(false);
+      if (seq === loadSeqRef.current) setBusy(false);
     }
-  }
+  }, [workspaceId, threadId, onStatusChange]);
 
   useEffect(() => {
     if (open) {
@@ -104,7 +113,7 @@ export function DiffDrawer({
       setEditingBranch(false);
       void loadGit(selectedFile);
     }
-  }, [open, workspaceId, threadId, selectedFile]);
+  }, [open, loadGit, selectedFile]);
 
   async function handleDiscardAll() {
     setBusy(true);
@@ -214,8 +223,24 @@ export function DiffDrawer({
   const branchDiff = status?.clean ? diffResult?.branchDiff : undefined;
   const showingBranchDiff = Boolean(branchDiff);
   const files = showingBranchDiff ? (branchDiff?.files ?? []) : (status?.files ?? []);
-  const diffLines = (showingBranchDiff ? (branchDiff?.diff ?? "") : (diffResult?.diff ?? "")).split("\n");
-  const hasDiffText = Boolean(showingBranchDiff ? branchDiff?.diff : diffResult?.diff);
+  const diffText = showingBranchDiff ? (branchDiff?.diff ?? "") : (diffResult?.diff ?? "");
+  const diffLines = useMemo(() => diffText.split("\n"), [diffText]);
+  const hunkIndices = useMemo(() => {
+    const out: number[] = [];
+    for (let i = 0; i < diffLines.length; i += 1) {
+      if (diffLines[i]?.startsWith("@@")) out.push(i);
+    }
+    return out;
+  }, [diffLines]);
+  const jumpToHunk = useCallback((nextIdx: number) => {
+    if (hunkIndices.length === 0) return;
+    const clamped = ((nextIdx % hunkIndices.length) + hunkIndices.length) % hunkIndices.length;
+    setHunkCursor(clamped);
+    const lineIdx = hunkIndices[clamped];
+    const el = diffScrollRef.current?.querySelector<HTMLElement>(`[data-diff-line="${lineIdx}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [hunkIndices]);
+  const hasDiffText = Boolean(diffText);
   const totalAdd = showingBranchDiff
     ? files.reduce((sum, f) => sum + (f.additions ?? 0), 0)
     : (status?.totalAdditions ?? files.reduce((sum, f) => sum + (f.additions ?? 0), 0));
@@ -329,6 +354,31 @@ export function DiffDrawer({
             </div>
 
             <div className="flex shrink-0 items-center gap-0.5">
+              {hunkIndices.length > 1 && (
+                <div className="flex items-center gap-0.5 pr-1">
+                  <button
+                    type="button"
+                    onClick={() => jumpToHunk(hunkCursor - 1)}
+                    aria-label="Previous change hunk"
+                    title="Previous hunk"
+                    className="btn-icon"
+                  >
+                    <ChevronUp className="h-4 w-4" />
+                  </button>
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--text-subtle)]">
+                    {hunkCursor + 1}/{hunkIndices.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => jumpToHunk(hunkCursor + 1)}
+                    aria-label="Next change hunk"
+                    title="Next hunk"
+                    className="btn-icon"
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={toggleWrapLines}
@@ -415,7 +465,7 @@ export function DiffDrawer({
           </div>
 
           {/* Unified diff */}
-          <div className="min-h-[30vh] flex-1 overflow-auto thin-scroll border-y border-[var(--border-hairline)] bg-[var(--bg-canvas)] font-mono text-[12px] leading-[1.65]">
+          <div ref={diffScrollRef} className="min-h-[30vh] flex-1 overflow-auto thin-scroll border-y border-[var(--border-hairline)] bg-[var(--bg-canvas)] font-mono text-[12px] leading-[1.65]">
             {!hasDiffText ? (
               <div className="flex h-full min-h-[30vh] flex-col items-center justify-center gap-1 px-6 text-center">
                 <span className="font-sans text-[14px] text-[var(--text-secondary)]">Working tree is clean</span>
@@ -445,7 +495,7 @@ export function DiffDrawer({
                     cls = "mt-4 pt-3 font-semibold text-[var(--text-primary)] border-t border-[var(--border-hairline)] first:mt-0 first:border-t-0 first:pt-0";
                   }
                   return (
-                    <span key={idx} className={`block px-3.5 sm:px-5 ${cls}`}>
+                    <span key={idx} data-diff-line={line.startsWith("@@") ? idx : undefined} className={`block px-3.5 sm:px-5 ${cls}`}>
                       {line || " "}
                     </span>
                   );

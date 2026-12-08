@@ -42,7 +42,10 @@ async function reloadAfterRestart(oldBoot: string, onTimeout: () => void) {
  * Reloads a page left open on an old build (another device updated the hub, or the
  * Mac restarted it) at the moment it comes back into view, before anything is typed.
  */
-export function useReloadOnNewBuild() {
+export function useReloadOnNewBuild(canReload?: () => boolean) {
+  const canReloadRef = useRef(canReload);
+  canReloadRef.current = canReload;
+
   useEffect(() => {
     let cancelled = false;
     let boot: string | null = null;
@@ -54,12 +57,16 @@ export function useReloadOnNewBuild() {
       .catch(() => undefined);
     const onVisible = async () => {
       if (document.visibilityState !== "visible" || !boot || !loadedRunning) return;
+      if (canReloadRef.current && !canReloadRef.current()) return;
       try {
         const now = await fetchHealthBoot();
         if (cancelled || !now || now === boot) return;
         const s = await fetchHubUpdate();
-        if (!cancelled && s.enabled && s.running && s.running !== loadedRunning) window.location.reload();
-        else boot = now;
+        if (!cancelled && s.enabled && s.running && s.running !== loadedRunning) {
+          if (!canReloadRef.current || canReloadRef.current()) window.location.reload();
+        } else {
+          boot = now;
+        }
       } catch {
         // Offline or restarting: try again next time.
       }

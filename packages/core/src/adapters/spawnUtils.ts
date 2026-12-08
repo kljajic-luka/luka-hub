@@ -3,6 +3,7 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import type {
   AgentEvent,
   AgentId,
@@ -16,7 +17,41 @@ import type {
 } from "../types.js";
 import { classifyUsageSignal, sanitizeContextUsage } from "./usageParser.js";
 
+const MAX_STDERR_CHARS = 64 * 1024;
+const MAX_STDOUT_LINE_CHARS = 2 * 1024 * 1024;
+
+export function appendBoundedTail(buf: string, addition: string, maxChars: number): string {
+  if (!addition) return buf;
+  const combined = buf + addition;
+  return combined.length <= maxChars ? combined : combined.slice(-maxChars);
+}
+
+export function killProcessTree(child: { pid?: number; kill(signal?: NodeJS.Signals | number): boolean }): void {
+  const pid = child.pid;
+  const send = (sig: NodeJS.Signals) => {
+    if (typeof pid === "number" && pid > 0 && process.platform !== "win32") {
+      try {
+        process.kill(-pid, sig);
+        return;
+      } catch {
+        // Process may not be a group leader (e.g. test stub); fall through to direct kill.
+      }
+    }
+    try {
+      child.kill(sig);
+    } catch {
+      // Child already exited.
+    }
+  };
+  send("SIGTERM");
+  if (typeof pid === "number" && pid > 0) {
+    const timer = setTimeout(() => send("SIGKILL"), 2000);
+    timer.unref();
+  }
+}
+
 export interface ChildProcessLike {
+  pid?: number;
   stdin?: Writable | null;
   stdout: Readable | null;
   stderr: Readable | null;
@@ -283,9 +318,20 @@ export async function* streamChildProcessNdjson(opts: {
   spawnFn: SpawnLike;
   parseLine: (line: string) => AgentEvent[];
 }): AsyncIterable<AgentEvent> {
+  if (opts.signal?.aborted) {
+    yield {
+      type: "error",
+      agent: opts.agentId,
+      error: "Aborted",
+      usage: classifyUsageSignal({ agentId: opts.agentId, error: "Aborted" })
+    };
+    return;
+  }
+
   const child = opts.spawnFn(opts.command, opts.args, {
     cwd: opts.cwd,
     env: opts.env,
+    detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"]
   });
 
@@ -293,8 +339,11 @@ export async function* streamChildProcessNdjson(opts: {
   let wake: (() => void) | null = null;
   let finished = false;
   let aborted = false;
+  let childExited = false;
   let stdoutBuf = "";
   let stderrBuf = "";
+  const stdoutDecoder = new StringDecoder("utf8");
+  const stderrDecoder = new StringDecoder("utf8");
   let lastUsage: UsageSignal | undefined;
   let emittedError = false;
   let emittedDone = false;
@@ -320,11 +369,7 @@ export async function* streamChildProcessNdjson(opts: {
 
   const onAbort = () => {
     aborted = true;
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      // Child may already have exited.
-    }
+    killProcessTree(child);
     const errMsg = "Aborted";
     push({
       type: "error",
@@ -339,7 +384,11 @@ export async function* streamChildProcessNdjson(opts: {
 
   child.stdout?.on("data", (chunk: Buffer | string) => {
     if (aborted) return;
-    stdoutBuf += chunk.toString();
+    const text = typeof chunk === "string" ? chunk : stdoutDecoder.write(chunk);
+    stdoutBuf += text;
+    if (stdoutBuf.length > MAX_STDOUT_LINE_CHARS && !stdoutBuf.includes("\n")) {
+      stdoutBuf = stdoutBuf.slice(-MAX_STDOUT_LINE_CHARS);
+    }
     const lines = stdoutBuf.split(/\r?\n/);
     stdoutBuf = lines.pop() ?? "";
     for (const line of lines) {
@@ -350,10 +399,12 @@ export async function* streamChildProcessNdjson(opts: {
 
   child.stderr?.on("data", (chunk: Buffer | string) => {
     if (aborted) return;
-    stderrBuf += chunk.toString();
+    const text = typeof chunk === "string" ? chunk : stderrDecoder.write(chunk);
+    stderrBuf = appendBoundedTail(stderrBuf, text, MAX_STDERR_CHARS);
   });
 
   child.on("error", (err: Error) => {
+    childExited = true;
     if (aborted) return;
     push({
       type: "error",
@@ -370,11 +421,14 @@ export async function* streamChildProcessNdjson(opts: {
   });
 
   child.on("close", (code) => {
+    childExited = true;
     if (aborted) {
       finished = true;
       wakeWaiter();
       return;
     }
+    stdoutBuf += stdoutDecoder.end();
+    stderrBuf = appendBoundedTail(stderrBuf, stderrDecoder.end(), MAX_STDERR_CHARS);
     if (stdoutBuf.trim()) {
       push(...opts.parseLine(stdoutBuf));
       stdoutBuf = "";
@@ -415,6 +469,10 @@ export async function* streamChildProcessNdjson(opts: {
     }
   } finally {
     opts.signal?.removeEventListener("abort", onAbort);
+    if (!childExited) {
+      aborted = true;
+      killProcessTree(child);
+    }
   }
 }
 

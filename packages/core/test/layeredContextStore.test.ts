@@ -212,6 +212,35 @@ describe("seedGlobalBrain & LayeredContextStore", () => {
     );
   });
 
+  it("keeps Global Brain Layer 1 in global-only mode and prevents huge STATE.md from starving ADRs/decisions", async () => {
+    const brainDir = await makeTempDir("luka-brain-");
+    const projectDir = await makeTempDir("luka-proj-");
+    await seedGlobalBrain(brainDir);
+    await fs.writeFile(path.join(projectDir, "AGENTS.md"), "# Repo rules\nREPO_ONLY", "utf8");
+    await fs.writeFile(
+      path.join(projectDir, "STATE.md"),
+      `# State\n\n## In flight\n- Active slice\n\n## Done\n${Array.from({ length: 400 }, (_, i) => `- Done item ${i} ${"x".repeat(120)}`).join("\n")}`,
+      "utf8"
+    );
+
+    const store = new LayeredContextStore({ brainDir, projectDir });
+    await store.addDecision({ topic: "Storage", decision: "Use SQLite", why: "Local" });
+    await store.addAdr({ title: "Bridge Auth", context: "Need origin check", decision: "Strict", consequences: "Safe" });
+
+    // global-only mode includes Layer 1 Global Brain without duplicating Layer 2 repo rules/state.
+    const globalOnly = await store.buildContextBundleWithMeta(16000, { mode: "global-only" });
+    expect(globalOnly.bundle).toContain("GLOBAL RULES");
+    expect(globalOnly.bundle).toContain("GLOBAL PROFILE");
+    expect(globalOnly.bundle).not.toContain("REPO_ONLY");
+
+    // full mode places static decisions & ADRs before compacted STATE.md so huge STATE never starves them.
+    const full = await store.buildContextBundleWithMeta(16000, { mode: "full" });
+    expect(full.bundle).toContain("PROJECT CURRENT DECISIONS");
+    expect(full.bundle).toContain("PROJECT RECENT ADRS");
+    expect(full.bundle).toContain("Active slice");
+    expect(full.bundle.indexOf("PROJECT CURRENT DECISIONS")).toBeLessThan(full.bundle.indexOf("PROJECT STATE"));
+  });
+
   it("computes accurate summary metadata for empty repos and placeholder STATE sections", async () => {
     const emptyDir = await makeTempDir("luka-empty-");
     const emptyStore = new RepoHubStore(emptyDir);

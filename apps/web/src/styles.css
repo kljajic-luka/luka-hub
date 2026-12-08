@@ -21,7 +21,7 @@
   --text-primary: #ededef;
   --text-secondary: #b4b4bb;
   --text-muted: #8b8b94;
-  --text-subtle: #5f5f68;
+  --text-subtle: #9696a4;
   --user-bubble: #1d1d22;
   --accent: #8b8cff;
   --accent-fg: #b4b5ff;
@@ -29,7 +29,7 @@
   --status-ok: #4ade80;
   --status-warn: #f5b544;
   --status-err: #f87171;
-  --status-idle: #5f5f68;
+  --status-idle: #9696a4;
   --diff-add-bg: rgba(74, 222, 128, 0.08);
   --diff-add-fg: #86efac;
   --diff-del-bg: rgba(248, 113, 113, 0.08);
@@ -70,16 +70,16 @@
   --border-strong: rgba(20, 20, 24, 0.14);
   --text-primary: #18181b;
   --text-secondary: #3f3f46;
-  --text-muted: #6b6b73;
-  --text-subtle: #a1a1a8;
+  --text-muted: #5a5a64;
+  --text-subtle: #565660;
   --user-bubble: #efefec;
   --accent: #5450e0;
   --accent-fg: #4642c9;
   --accent-soft: rgba(84, 80, 224, 0.1);
-  --status-ok: #16a34a;
-  --status-warn: #d48806;
-  --status-err: #dc2626;
-  --status-idle: #a1a1a8;
+  --status-ok: #147438;
+  --status-warn: #9a5b04;
+  --status-err: #c81e1e;
+  --status-idle: #565660;
   --diff-add-bg: rgba(22, 163, 74, 0.08);
   --diff-add-fg: #15803d;
   --diff-del-bg: rgba(220, 38, 38, 0.07);
@@ -108,6 +108,7 @@
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     overscroll-behavior: none;
+    overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
   }
 

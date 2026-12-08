@@ -125,6 +125,30 @@ function escapeXml(value) {
     .replace(/>/g, "&gt;");
 }
 
+function pickSigningIdentity() {
+  try {
+    const out = execFileSync("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], {
+      encoding: "utf8"
+    });
+    const localCert = out.match(/"(Luka Hub Local Signing)"/)?.[1];
+    if (localCert) return { identity: localCert, label: localCert };
+    const appleDev = out.match(/"(Apple Development: [^"]+)"/)?.[1];
+    if (appleDev) return { identity: appleDev, label: appleDev };
+  } catch {
+    // Fall back to ad-hoc signing when Keychain is locked or unavailable.
+  }
+  return { identity: "-", label: "ad-hoc (-)" };
+}
+
+function readPackageVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.1.0";
+  } catch {
+    return "0.1.0";
+  }
+}
+
 function buildApp() {
   const { outDir, skipWeb } = parseArgs(process.argv.slice(2));
   if (!skipWeb) {
@@ -132,34 +156,42 @@ function buildApp() {
     run("npm", ["run", "build"], { cwd: repoRoot });
   }
 
+  fs.mkdirSync(outDir, { recursive: true });
   const appBundle = path.join(outDir, "Luka Hub.app");
-  const contentsDir = path.join(appBundle, "Contents");
-  const macOsDir = path.join(contentsDir, "MacOS");
-  const resourcesDir = path.join(contentsDir, "Resources");
+  const stageDir = fs.mkdtempSync(path.join(outDir, ".luka-hub-stage-"));
+  const stagedBundle = path.join(stageDir, "Luka Hub.app");
 
-  fs.mkdirSync(macOsDir, { recursive: true });
-  fs.mkdirSync(resourcesDir, { recursive: true });
+  try {
+    const contentsDir = path.join(stagedBundle, "Contents");
+    const macOsDir = path.join(contentsDir, "MacOS");
+    const resourcesDir = path.join(contentsDir, "Resources");
 
-  const binaryOut = path.join(macOsDir, "LukaHub");
-  const swiftSrc = path.join(repoRoot, "apps/mac/Sources/main.swift");
-  console.log("Compiling native Swift wrapper...");
-  run("/usr/bin/swiftc", [
-    "-O",
-    "-framework",
-    "Cocoa",
-    "-framework",
-    "WebKit",
-    "-framework",
-    "IOKit",
-    swiftSrc,
-    "-o",
-    binaryOut
-  ]);
+    fs.mkdirSync(macOsDir, { recursive: true });
+    fs.mkdirSync(resourcesDir, { recursive: true });
 
-  console.log("Generating AppIcon.icns...");
-  renderIconIcns(path.join(resourcesDir, "AppIcon.icns"));
+    const binaryOut = path.join(macOsDir, "LukaHub");
+    const swiftSrc = path.join(repoRoot, "apps/mac/Sources/main.swift");
+    console.log("Compiling native Swift wrapper...");
+    run("/usr/bin/swiftc", [
+      "-O",
+      "-framework",
+      "Cocoa",
+      "-framework",
+      "WebKit",
+      "-framework",
+      "IOKit",
+      "-framework",
+      "UserNotifications",
+      swiftSrc,
+      "-o",
+      binaryOut
+    ]);
 
-  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+    console.log("Generating AppIcon.icns...");
+    renderIconIcns(path.join(resourcesDir, "AppIcon.icns"));
+
+    const version = readPackageVersion();
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -180,9 +212,20 @@ function buildApp() {
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.1.0</string>
+  <string>${escapeXml(version)}</string>
   <key>CFBundleVersion</key>
   <string>1</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>dev.lukakljajic.lukahub.url</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>lukahub</string>
+      </array>
+    </dict>
+  </array>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key>
@@ -198,13 +241,24 @@ function buildApp() {
 </dict>
 </plist>
 `;
-  fs.writeFileSync(path.join(contentsDir, "Info.plist"), plist, "utf8");
+    fs.writeFileSync(path.join(contentsDir, "Info.plist"), plist, "utf8");
 
-  console.log("Signing app bundle (ad-hoc)...");
-  run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", appBundle]);
+    const signing = pickSigningIdentity();
+    console.log(`Signing app bundle (${signing.label})...`);
+    run("/usr/bin/codesign", ["--force", "--deep", "--sign", signing.identity, stagedBundle]);
+    run("/usr/bin/codesign", ["--verify", "--deep", "--strict", stagedBundle]);
 
-  const stat = fs.statSync(binaryOut);
-  console.log(`Installed ${appBundle} (binary ${(stat.size / 1024).toFixed(0)} KB)`);
+    const backupBundle = path.join(stageDir, "Luka Hub.previous.app");
+    if (fs.existsSync(appBundle)) {
+      fs.renameSync(appBundle, backupBundle);
+    }
+    fs.renameSync(stagedBundle, appBundle);
+
+    const stat = fs.statSync(path.join(appBundle, "Contents", "MacOS", "LukaHub"));
+    console.log(`Installed ${appBundle} (v${version}, binary ${(stat.size / 1024).toFixed(0)} KB, signed: ${signing.label})`);
+  } finally {
+    fs.rmSync(stageDir, { recursive: true, force: true });
+  }
 }
 
 buildApp();

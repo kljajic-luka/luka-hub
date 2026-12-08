@@ -36,6 +36,10 @@ final class VoiceBridge: NSObject, WKScriptMessageHandlerWithReply {
     didReceive message: WKScriptMessage,
     replyHandler: @escaping (Any?, String?) -> Void
   ) {
+    guard Self.isAuthorizedMessage(message) else {
+      replyHandler(nil, "Unauthorized origin")
+      return
+    }
     let body = message.body as? [String: Any] ?? [:]
     let cmd = body["cmd"] as? String ?? ""
     if cmd != "status" && cmd != "read" { log.info("bridge \(cmd, privacy: .public) \(body["id"] as? String ?? "", privacy: .public)") }
@@ -49,6 +53,13 @@ final class VoiceBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
   }
 
+  private static func isAuthorizedMessage(_ message: WKScriptMessage) -> Bool {
+    guard message.frameInfo.isMainFrame else { return false }
+    let originHost = message.frameInfo.securityOrigin.host.lowercased()
+    let hubHost = HubSettings.hubURL.host?.lowercased() ?? ""
+    return !hubHost.isEmpty && originHost == hubHost
+  }
+
   private func handle(_ cmd: String, _ body: [String: Any]) async throws -> Any {
     switch cmd {
     case "status":
@@ -58,12 +69,12 @@ final class VoiceBridge: NSObject, WKScriptMessageHandlerWithReply {
     case "stop":
       return Self.json(try await recorder.stop())
     case "read":
-      guard let id = body["id"] as? String else { throw VoiceError.notFound }
+      guard let id = body["id"] as? String, VoiceRecorder.isValidId(id) else { throw VoiceError.notFound }
       let offset = (body["offset"] as? NSNumber)?.intValue ?? 0
       let length = min((body["length"] as? NSNumber)?.intValue ?? 1_000_000, 4_000_000)
       return try recorder.read(id: id, offset: offset, length: length).base64EncodedString()
     case "delete":
-      guard let id = body["id"] as? String else { throw VoiceError.notFound }
+      guard let id = body["id"] as? String, VoiceRecorder.isValidId(id) else { throw VoiceError.notFound }
       recorder.delete(id: id)
       return ["ok": true]
     case "settings":

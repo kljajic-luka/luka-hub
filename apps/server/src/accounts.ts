@@ -26,9 +26,11 @@ import {
   isAgyAccountSlot,
   readAgyAccountEmail,
   syncAgyConversation,
+  syncAgyConversationAsync,
   writeAgySignInScript,
   type AgyAccountSlot
 } from "./agyAccounts.js";
+import { parseStatusLineFile } from "./watch/quota.js";
 
 /**
  * Subscription accounts (Claude Code, Antigravity): live 5-hour / weekly usage,
@@ -143,6 +145,17 @@ const CLAUDE_LABEL_TO_ID: Record<string, string> = {
   "haiku 5.5": "haiku"
 };
 
+function resolveClaudeModelId(label: string): string | null {
+  const lower = label.toLowerCase().trim();
+  const exact = CLAUDE_LABEL_TO_ID[lower];
+  if (exact) return exact;
+  if (lower.includes("opus")) return "opus";
+  if (lower.includes("fable")) return "fable";
+  if (lower.includes("sonnet")) return "sonnet";
+  if (lower.includes("haiku")) return "haiku";
+  return null;
+}
+
 /** Highest supported level at or below `wanted`, else the lowest supported. */
 export function fitEffort(wanted: EffortLevel | null | undefined, supported: EffortLevel[]): EffortLevel | null {
   if (supported.length === 0) return null;
@@ -176,6 +189,8 @@ export interface AccountsServiceOptions {
   claudeEnv?: () => NodeJS.ProcessEnv;
   /** Runs one minimal Claude turn so Claude Code emits a fresh rate_limit_event. */
   claudeProbe?: () => Promise<void>;
+  /** Path to Claude Code statusline bridge file (`~/.hub/claude-statusline.json` / `.hub/claude-statusline.json`). */
+  statusLineFile?: string;
   run?: CommandRunner;
   now?: () => number;
   usageTtlMs?: number;
@@ -218,8 +233,10 @@ export class AccountsService {
   private readonly stateDir: string;
   private readonly selectionPath: string;
   private readonly claudeUsagePath: string;
+  private readonly agyUsageCachePath: string;
   private readonly agyAccountsPath: string;
   private readonly agyAccountsDir: string;
+  private readonly statusLineFile?: string;
   private readonly realHome: string;
   private activeAgy: AgyAccountSlot | null;
   private agyEmails: Record<string, string>;
@@ -239,8 +256,10 @@ export class AccountsService {
     this.stateDir = opts.stateDir;
     this.selectionPath = path.join(opts.stateDir, "agent-models.json");
     this.claudeUsagePath = path.join(opts.stateDir, "claude-usage.json");
+    this.agyUsageCachePath = path.join(opts.stateDir, "agy-usage-cache.json");
     this.agyAccountsPath = path.join(opts.stateDir, "agy-accounts.json");
     this.agyAccountsDir = opts.agyAccountsDir ?? path.join(opts.stateDir, "agy-accounts");
+    this.statusLineFile = opts.statusLineFile;
     this.realHome = opts.realHome ?? os.homedir();
     this.run = opts.run ?? defaultRunner;
     this.now = opts.now ?? Date.now;
@@ -248,9 +267,37 @@ export class AccountsService {
     this.catalogTtlMs = opts.catalogTtlMs ?? 30 * 60_000;
     this.selections = this.readJson<SelectionFile>(this.selectionPath) ?? {};
     this.claudeReading = this.readJson<ClaudeRateLimitSnapshot>(this.claudeUsagePath);
+    const savedAgyUsage = this.readJson<Record<string, Cached<AgyUsage>>>(this.agyUsageCachePath);
+    if (savedAgyUsage && typeof savedAgyUsage === "object") {
+      for (const [k, v] of Object.entries(savedAgyUsage)) {
+        if ((k === "host" || isAgyAccountSlot(Number(k))) && v && typeof v.at === "number" && v.value) {
+          this.agyUsage.set(k as AgyKey, v);
+        }
+      }
+    }
     const savedAccounts = this.readJson<AgyAccountsFile>(this.agyAccountsPath);
     this.activeAgy = isAgyAccountSlot(savedAccounts?.active) ? savedAccounts.active : null;
     this.agyEmails = { ...(savedAccounts?.emails ?? {}) };
+  }
+
+  private effectiveClaudeReading(): ClaudeRateLimitSnapshot | null {
+    let best = this.claudeReading;
+    if (this.statusLineFile) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(this.statusLineFile, "utf8")) as unknown;
+        const parsed = parseStatusLineFile(raw);
+        if (parsed) {
+          const slMs = Date.parse(parsed.observedAt);
+          const hubMs = best ? Date.parse(best.observedAt) : -1;
+          if (!best || (Number.isFinite(slMs) && slMs >= hubMs)) {
+            best = { observedAt: parsed.observedAt, windows: parsed.windows };
+          }
+        }
+      } catch {
+        // Ignore missing/unreadable statusline file.
+      }
+    }
+    return best;
   }
 
   private readJson<T>(file: string): T | null {
@@ -297,7 +344,7 @@ export class AccountsService {
    * counts as a full window.
    */
   claudeFiveHourLeft(now: Date = new Date()): { left: number; resetsAt: string | null } | null {
-    const window = this.claudeReading?.windows.find((w) => w.window === "5h");
+    const window = this.effectiveClaudeReading()?.windows.find((w) => w.window === "5h");
     if (!window) return null;
     if (window.resetsAt && Date.parse(window.resetsAt) <= now.getTime()) {
       return { left: 1, resetsAt: null };
@@ -405,6 +452,18 @@ export class AccountsService {
     return home;
   }
 
+  /** Non-blocking variant of `prepareAgyTurn` for request handlers. */
+  async prepareAgyTurnAsync(conversationId?: string): Promise<string | undefined> {
+    const slot = this.activeAgySlot();
+    if (!slot) return undefined;
+    const home = this.slotHome(slot);
+    if (conversationId) {
+      const sources = [this.realHome, ...this.addedSlots().filter((s) => s !== slot).map((s) => this.slotHome(s))];
+      await syncAgyConversationAsync(conversationId, home, sources);
+    }
+    return home;
+  }
+
   private async loadAgyUsage(key: AgyKey, force: boolean): Promise<AgyUsage> {
     const cached = this.agyUsage.get(key);
     if (!force && cached && this.now() - cached.at < this.usageTtlMs) return cached.value;
@@ -427,6 +486,11 @@ export class AccountsService {
         };
       }
       this.agyUsage.set(key, { at: this.now(), value });
+      try {
+        this.writeJson(this.agyUsageCachePath, Object.fromEntries(this.agyUsage.entries()));
+      } catch {
+        // Cache persistence is best-effort.
+      }
       return value;
     });
   }
@@ -628,7 +692,7 @@ export class AccountsService {
 
   private async claudeSnapshot(): Promise<AccountSnapshot> {
     const defaultLabel = await this.loadClaudeDefault().catch(() => null);
-    const defaultId = defaultLabel ? (CLAUDE_LABEL_TO_ID[defaultLabel.toLowerCase()] ?? null) : null;
+    const defaultId = defaultLabel ? resolveClaudeModelId(defaultLabel) : null;
     const models = CLAUDE_MODELS.map((m) => ({ ...m, efforts: [...m.efforts] }));
     const cliDefault = defaultLabel
       ? { model: defaultId ?? "", label: defaultLabel, effort: "medium" as EffortLevel }
@@ -637,7 +701,7 @@ export class AccountsService {
     const modelId = saved.model || defaultId || "opus";
     const model = models.find((m) => m.id === modelId);
     const effort = fitEffort(saved.effort ?? model?.defaultEffort ?? "medium", model?.efforts ?? [...EFFORT_LEVELS]);
-    const reading = this.claudeReading;
+    const reading = this.effectiveClaudeReading();
     return {
       agent: "claude",
       displayName: "Claude Code",

@@ -46,6 +46,10 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   )
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.frameInfo.isMainFrame,
+          let hubHost = HubSettings.hubURL.host?.lowercased(),
+          !hubHost.isEmpty,
+          message.frameInfo.securityOrigin.host.lowercased() == hubHost else { return }
     guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
     switch cmd {
     case "haptic":

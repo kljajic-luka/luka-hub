@@ -51,7 +51,7 @@ async function main() {
     editSkipPermissions: config.agyEditSkipPermissions,
     // ADR 0013: every turn runs on the Google account Luka picked (its own home folder),
     // with the conversation's local files copied there first so it can resume.
-    resolveAccountHome: (req) => late.accounts?.prepareAgyTurn(req.conversationId),
+    resolveAccountHome: (req) => late.accounts?.prepareAgyTurnAsync(req.conversationId),
     getSelection: () => late.accounts?.getSelection("antigravity") ?? {}
   });
 
@@ -62,6 +62,7 @@ async function main() {
     // Each Google account's own login (its home folder), never an API key.
     agyEnv: (home) => buildAntigravityChildEnv(process.env, { home }),
     claudeBin: config.claudeBin,
+    statusLineFile: config.statusLineFile,
     // Only ever the personal CLAUDE_CONFIG_DIR; never the host default ~/.claude.
     claudeEnv: claudeIsolated
       ? () =>
@@ -139,7 +140,7 @@ async function main() {
 
   // Late-bound: an update restarts through the same clean shutdown as SIGTERM.
   const lifecycle: { shutdown?: (code: number) => void } = {};
-  const { server, db, autoRun, updater } = createAppServer({
+  const { server, db, autoRun, updater, stopRetroScheduler } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, grokBotAdapter, grokModelAdapter],
     contextStore,
     grokBotAdapter,
@@ -228,6 +229,7 @@ async function main() {
     transcriber?.close();
     watch?.stop();
     updater?.stop();
+    stopRetroScheduler?.();
     // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
     void (autoRun ? autoRun.shutdown(8_000) : Promise.resolve()).finally(() => {
       // Open SSE streams would keep close() waiting; the exit can't wait for them.

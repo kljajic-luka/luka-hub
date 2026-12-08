@@ -137,7 +137,10 @@ export function buildClaudeChildEnv(
 ): NodeJS.ProcessEnv {
   const clean = scrubPersonalEnv(baseEnv, [
     /^(ANTHROPIC|CLAUDE)_/i,
-    /^PERSONAL_ANTHROPIC_API_KEY$/i
+    /^PERSONAL_ANTHROPIC_API_KEY$/i,
+    /^(GEMINI|GOOGLE)_API_KEY$/i,
+    /^XAI_API_KEY$/i,
+    /^AGY_/i
   ]);
   if (config.personalAnthropicApiKey) {
     clean.ANTHROPIC_API_KEY = config.personalAnthropicApiKey;
@@ -790,6 +793,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     }
     if (req.conversationId) {
       args.push("--resume", req.conversationId);
+    }
+    for (const dir of req.addDirs ?? []) {
+      args.push("--add-dir", dir);
     }
     return args;
   }

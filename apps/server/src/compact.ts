@@ -230,6 +230,14 @@ export async function compactThreadSession(opts: {
         ...(fast.model ? { model: fast.model } : {}),
         ...(fast.effort ? { effort: fast.effort } : {})
       });
+      opts.db.recordAgentUsage({
+        agent: chosenAdapter.id,
+        workspaceId: opts.workspace.id,
+        threadId: opts.thread.id,
+        model: fast.model ?? null,
+        kind: "compact",
+        response: res
+      });
       if (!res.error && res.text.trim().length > 20) {
         summary = res.text.trim().slice(0, 2500);
         method = "model";

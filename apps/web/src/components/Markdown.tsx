@@ -106,6 +106,53 @@ interface MarkdownProps {
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
 }
 
+const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
+  block,
+  components
+}: {
+  block: string;
+  components: Components;
+}) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      {block}
+    </ReactMarkdown>
+  );
+});
+
+/** Splits long Markdown into fence-safe top-level blocks so streaming only re-parses the tail block. */
+function splitMarkdownBlocks(src: string): string[] {
+  if (src.length < 1500) return [src];
+  const lines = src.split("\n");
+  const blocks: string[] = [];
+  let buf: string[] = [];
+  let inFence = false;
+  let fenceChar = "";
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const fenceMatch = /^(```+|~~~+)/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0]!;
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker;
+      } else if (marker === fenceChar) {
+        inFence = false;
+        fenceChar = "";
+      }
+    }
+    if (!inFence && trimmed === "" && buf.length > 0) {
+      blocks.push(buf.join("\n"));
+      buf = [];
+      continue;
+    }
+    buf.push(line);
+  }
+  if (buf.length > 0) blocks.push(buf.join("\n"));
+  return blocks.length > 0 ? blocks : [src];
+}
+
 /**
  * GitHub-flavoured Markdown for agent output. Raw HTML is not rendered
  * (react-markdown's default), so agent text can never inject markup.
@@ -156,11 +203,13 @@ export const Markdown = memo(function Markdown({
     [worktreePath, workspacePath, onOpenWorkspaceFile]
   );
 
+  const blocks = useMemo(() => splitMarkdownBlocks(children), [children]);
+
   return (
     <div className={`md ${size === "sm" ? "md-sm" : ""} ${className ?? ""}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {children}
-      </ReactMarkdown>
+      {blocks.map((block, idx) => (
+        <MemoMarkdownBlock key={idx} block={block} components={components} />
+      ))}
     </div>
   );
 });

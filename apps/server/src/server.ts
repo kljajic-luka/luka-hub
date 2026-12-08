@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { serveStatic } from "@hono/node-server/serve-static";
 import { bodyLimit } from "hono/body-limit";
 import { createAdaptorServer, type HttpBindings } from "@hono/node-server";
 import {
@@ -64,6 +63,7 @@ import {
   buildTurnAugmentation,
   distillThread,
   extractHubQuestions,
+  graduateReviewItem,
   type InteractiveQuestion
 } from "./distill.js";
 import {
@@ -82,6 +82,7 @@ import {
 } from "./outputs.js";
 import {
   assertPersonalGitIdentity,
+  batchAheadCommits,
   commitGitChanges,
   commitLocalFileIfClean,
   countAheadCommits,
@@ -94,6 +95,7 @@ import {
   getHeadBranch,
   getWorktreeActivity,
   GitError,
+  invalidateGitCache,
   isGitRepoWithHead,
   mergeThreadWorktreeToMain,
   renameWorktreeBranch,
@@ -101,7 +103,7 @@ import {
   type ThreadWorktreeSummary
 } from "./git.js";
 import { SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
-import { createRunNarrator, summarizeCompletedRun } from "./narrator.js";
+import { buildDeterministicRunSummary, createRunNarrator, summarizeCompletedRun } from "./narrator.js";
 import {
   btwAgentName,
   btwPresetQuestion,
@@ -122,9 +124,10 @@ import {
   isFileRolePath,
   parseLessonsMarkdown,
   readRoleFile,
+  resolveContextInjectionMode,
+  resolveRolePath,
   resolveWorkspaceRoles,
   rootHasAgentsMd,
-  shouldInjectContextBundle,
   validateRolePaths,
   type RoleSourceView
 } from "./workspaceMap.js";
@@ -233,6 +236,10 @@ class HttpError extends Error {
 }
 
 async function readJsonBody<T>(c: Context, maxBytes = 2 * 1024 * 1024): Promise<T> {
+  const contentLength = Number(c.req.header("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new HttpError(413, "Request body too large");
+  }
   const raw = await c.req.text();
   if (Buffer.byteLength(raw, "utf8") > maxBytes) {
     throw new HttpError(413, "Request body too large");
@@ -358,7 +365,7 @@ async function readStaticFile(reqPath: string, webDistDir: string): Promise<Resp
       await fs.access(fileToServe);
     }
   } catch {
-    if (!path.extname(cleanRel)) {
+    if (!path.extname(cleanRel) && !cleanRel.startsWith("assets/") && !cleanRel.startsWith("icons/")) {
       fileToServe = path.join(root, "index.html");
       try {
         await fs.access(fileToServe);
@@ -372,18 +379,23 @@ async function readStaticFile(reqPath: string, webDistDir: string): Promise<Resp
 
   const ext = path.extname(fileToServe).toLowerCase();
   const contentType = MIME_TYPES[ext] || "application/octet-stream";
+  const baseName = path.basename(fileToServe);
+  const isNoCache = baseName === "index.html" || baseName === "sw.js" || baseName === "manifest.webmanifest" || baseName === "version.json";
+  const cacheControl = isNoCache
+    ? "no-cache"
+    : cleanRel.startsWith("assets/")
+      ? "public, max-age=31536000, immutable"
+      : "public, max-age=3600";
   const content = await fs.readFile(fileToServe);
   return new Response(new Uint8Array(content), {
     status: 200,
     headers: {
       "content-type": contentType,
-      "content-length": String(content.length)
+      "content-length": String(content.length),
+      "cache-control": cacheControl
     }
   });
 }
-
-// Keep unused serveStatic import prevented or remove if readStaticFile handles everything cleanly.
-void serveStatic;
 
 export function createAppServer(deps: AppServerDeps) {
   const hubDir = path.resolve(
@@ -422,13 +434,17 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const safePath = workspaces.assertWorkspaceAllowed(workspace);
     const { roles } = resolveWorkspaceRoles(workspace);
-    // Record folders follow the workspace map; a role mapped to one Markdown file is read
-    // in place by the views instead (the record store keeps its default folder).
     const projectLayout =
       workspace.kind === "repo"
         ? {
-            ...(isFileRolePath(roles.decisions) ? {} : { decisionsDir: roles.decisions }),
-            ...(isFileRolePath(roles.lessons) ? {} : { lessonsDir: roles.lessons })
+            statePath: roles.state,
+            handoffPath: roles.handoff,
+            ...(isFileRolePath(roles.decisions)
+              ? { decisionsFilePath: roles.decisions }
+              : { decisionsDir: roles.decisions }),
+            ...(isFileRolePath(roles.lessons)
+              ? { lessonsFilePath: roles.lessons }
+              : { lessonsDir: roles.lessons })
           }
         : undefined;
     const store = new LayeredContextStore({
@@ -591,9 +607,35 @@ export function createAppServer(deps: AppServerDeps) {
     return { workspace, thread, targetDir };
   };
 
+  const buildAgentRouteHealth = (workspaceId: string) => {
+    const summary = db.getUsageSummary(workspaceId);
+    const nowMs = Date.now();
+    const health: Record<string, { cooldownActive?: boolean; lowQuota?: boolean }> = {};
+    for (const entry of summary) {
+      const cooldownActive = Boolean(
+        entry.lastCooldownUntil &&
+          Number.isFinite(Date.parse(entry.lastCooldownUntil)) &&
+          Date.parse(entry.lastCooldownUntil) > nowMs
+      );
+      health[entry.agent] = { cooldownActive };
+    }
+    if (deps.accounts) {
+      const claudeLeft = deps.accounts.claudeFiveHourLeft();
+      if (claudeLeft && claudeLeft.left <= 0.08) {
+        health.claude = { ...health.claude, lowQuota: true };
+      }
+      const agySnap = deps.accounts.cachedAgyQuota();
+      if (agySnap?.groups.some((g) => g.windows.some((w) => w.usedFraction >= 0.92))) {
+        health.antigravity = { ...health.antigravity, lowQuota: true };
+      }
+    }
+    return health;
+  };
+
   const buildTurnContext = async (opts: {
     store: LayeredContextStore;
     workspace: WorkspaceRecord;
+    cwd?: string;
     includeContext?: boolean;
     adapterIsStub: boolean;
     runId: string;
@@ -601,24 +643,32 @@ export function createAppServer(deps: AppServerDeps) {
     compactedSummary?: string | null;
     priorThreadContext?: string | null;
   }): Promise<{ context?: string; usedChars: number }> => {
-    const injectBundle = shouldInjectContextBundle({
+    const checkDir = opts.cwd || opts.workspace.path;
+    const injectionMode = resolveContextInjectionMode({
       workspaceKind: opts.workspace.kind,
       rootHasAgentsMd:
-        opts.workspace.kind === "repo" && (await rootHasAgentsMd(opts.workspace.path)),
+        opts.workspace.kind === "repo" && (await rootHasAgentsMd(checkDir)),
       includeContext: opts.includeContext,
       resumedSession: opts.resumedSession
     });
-    const bundleResult = injectBundle ? await opts.store.buildContextBundleWithMeta() : undefined;
+    const bundleResult =
+      injectionMode === "none"
+        ? undefined
+        : await opts.store.buildContextBundleWithMeta(undefined, {
+            mode: injectionMode === "global-only" ? "global-only" : "full"
+          });
+    // Static context bundle ALWAYS comes first; volatile handoff/session briefs & runId follow
+    // so prompt KV-cache prefixes stay byte-stable across turns.
     const baseParts: string[] = [];
+    if (bundleResult?.bundle) {
+      baseParts.push(bundleResult.bundle);
+    }
     if (!opts.resumedSession && opts.compactedSummary?.trim()) {
       baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.compactedSummary.trim()}`);
     } else if (!opts.resumedSession && opts.priorThreadContext?.trim()) {
       baseParts.push(
         `=== PRIOR THREAD CONTEXT ===\n(Continuing this thread in a fresh CLI session. Earlier messages in this thread:)\n${opts.priorThreadContext.trim()}`
       );
-    }
-    if (bundleResult?.bundle) {
-      baseParts.push(bundleResult.bundle);
     }
     const baseContext = baseParts.join("\n\n");
     if (opts.adapterIsStub) {
@@ -883,13 +933,16 @@ export function createAppServer(deps: AppServerDeps) {
     commitMessage: string;
     worktreePath?: string | null;
   }) {
-    const statePath = path.join(opts.workspace.path, "STATE.md");
+    const { roles } = resolveWorkspaceRoles(opts.workspace);
+    const stateRel = roles.state || "STATE.md";
+    const statePath = resolveRolePath(opts.workspace.path, stateRel, "state");
+    await fs.mkdir(path.dirname(statePath), { recursive: true });
     const tmpPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmpPath, opts.nextState, "utf8");
     await fs.rename(tmpPath, statePath);
     await commitLocalFileIfClean({
       repoPath: opts.workspace.path,
-      relPath: "STATE.md",
+      relPath: stateRel,
       commitMessage: opts.commitMessage,
       worktreePath: opts.worktreePath,
       personalGitName: deps.personalGitName,
@@ -1002,6 +1055,7 @@ export function createAppServer(deps: AppServerDeps) {
         runs,
         accounts: deps.accounts,
         narratorAdapter: () => adapterMap.get("antigravity"),
+        claudeReviewAdapter: () => adapterMap.get("claude"),
         resolveGitIdentity: () =>
           assertPersonalGitIdentity(deps.autoRun!.repoDir, { name: deps.personalGitName, email: deps.personalGitEmail }),
         ensureWorkspace: () => {
@@ -1104,6 +1158,18 @@ export function createAppServer(deps: AppServerDeps) {
     await next();
   });
 
+  const apiBodyLimit = bodyLimit({
+    maxSize: 2 * 1024 * 1024,
+    onError: (c) => c.json({ error: "Request body too large" }, 413)
+  });
+  app.use("/api/*", async (c, next) => {
+    if (c.req.path === "/api/transcribe") {
+      await next();
+      return;
+    }
+    return apiBodyLimit(c, next);
+  });
+
   // `boot` changes on every start, so an open page can tell the hub restarted (ADR 0028).
   app.get("/api/health", (c) => c.json({ ok: true, boot: BOOT_ID }));
 
@@ -1141,14 +1207,15 @@ export function createAppServer(deps: AppServerDeps) {
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
     }
-    const { store } = resolveWorkspaceContext(body.workspaceId);
+    const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
     const [availableAgents, personas] = await Promise.all([
       orchestrator.getAvailableAgentIds(),
       store.listPersonas()
     ]);
     const decision = routePrompt(body.prompt, {
       availableAgents,
-      knownPersonaIds: personas.map((p) => p.id)
+      knownPersonaIds: personas.map((p) => p.id),
+      agentHealth: buildAgentRouteHealth(workspace.id)
     });
     return c.json(decision);
   });
@@ -1197,7 +1264,8 @@ export function createAppServer(deps: AppServerDeps) {
         requested === "auto"
           ? routePrompt(body.prompt, {
               availableAgents,
-              knownPersonaIds: personas.map((p) => p.id)
+              knownPersonaIds: personas.map((p) => p.id),
+              agentHealth: buildAgentRouteHealth(workspace.id)
             })
           : {
               agentId: requested,
@@ -1251,6 +1319,7 @@ export function createAppServer(deps: AppServerDeps) {
       const { context, usedChars: contextChars } = await buildTurnContext({
         store,
         workspace,
+        cwd: target.cwd,
         includeContext: body.includeContext,
         adapterIsStub: adapter.stub,
         runId: chatRunId,
@@ -1467,7 +1536,8 @@ export function createAppServer(deps: AppServerDeps) {
         requested === "auto"
           ? routePrompt(body.prompt, {
               availableAgents,
-              knownPersonaIds: personas.map((p) => p.id)
+              knownPersonaIds: personas.map((p) => p.id),
+              agentHealth: buildAgentRouteHealth(workspace.id)
             })
           : {
               agentId: requested,
@@ -1514,6 +1584,7 @@ export function createAppServer(deps: AppServerDeps) {
       const { context, usedChars: contextChars } = await buildTurnContext({
         store,
         workspace,
+        cwd: target.cwd,
         includeContext: body.includeContext,
         adapterIsStub: adapter.stub,
         runId: streamRunId,
@@ -1618,6 +1689,15 @@ export function createAppServer(deps: AppServerDeps) {
               accounts: deps.accounts,
               emitNarration: (payload) => {
                 emitRaw("narration", JSON.stringify(payload));
+              },
+              onUsage: (res) => {
+                db.recordAgentUsage({
+                  agent: "antigravity",
+                  workspaceId: workspace.id,
+                  threadId: checkpointThreadId ?? null,
+                  kind: "narrator",
+                  response: res
+                });
               }
             })
           : null;
@@ -1757,6 +1837,7 @@ export function createAppServer(deps: AppServerDeps) {
               Date.now() - lastGitDirtyAt >= 3000
             ) {
               lastGitDirtyAt = Date.now();
+              invalidateGitCache(target.cwd);
               emit({
                 event: "git_dirty",
                 data: JSON.stringify({
@@ -1819,19 +1900,17 @@ export function createAppServer(deps: AppServerDeps) {
 
         const runSummary =
           !signal.aborted && !errorMsg && !pending && !adapter.stub
-            ? await summarizeCompletedRun({
-                getAntigravityAdapter: () => adapterMap.get("antigravity"),
-                accounts: deps.accounts,
+            ? buildDeterministicRunSummary({
                 userRequest: promptText,
-                finalResponseText: fullText,
                 activity,
-                changedFiles: postTurnChangedFiles ?? [],
-                cwd: target.cwd,
-                workspaceName: workspace.name
+                changedFiles: postTurnChangedFiles ?? []
               })
             : null;
 
         if (!signal.aborted && adapter.id === "grok" && pending && grokRequestId && resultPath) {
+          const webhookTriggered = Boolean(
+            (deferredDoneEvent as { webhookTriggered?: unknown } | null)?.webhookTriggered
+          );
           db.createGrokRequest({
             id: grokRequestId,
             workspaceId: workspace.id,
@@ -1849,7 +1928,8 @@ export function createAppServer(deps: AppServerDeps) {
                 workspaceName: workspace.name,
                 conversationId: grokRequestId
               }),
-            resultPath
+            resultPath,
+            webhookTriggered
           });
         }
 
@@ -1930,6 +2010,37 @@ export function createAppServer(deps: AppServerDeps) {
             event: "done",
             data: JSON.stringify(enrichedDone)
           });
+        }
+
+        // Non-blocking enrichment: refine deterministic summary with Flash after SSE `done` already landed.
+        if (runSummary && finalized.messageId && !signal.aborted && !errorMsg && !pending && !adapter.stub) {
+          const savedMsgId = finalized.messageId;
+          const summaryFiles = postTurnChangedFiles ?? [];
+          void summarizeCompletedRun({
+            getAntigravityAdapter: () => adapterMap.get("antigravity"),
+            accounts: deps.accounts,
+            userRequest: promptText,
+            finalResponseText: fullText,
+            activity,
+            changedFiles: summaryFiles,
+            cwd: target.cwd,
+            workspaceName: workspace.name,
+            onUsage: (res) => {
+              db.recordAgentUsage({
+                agent: "antigravity",
+                workspaceId: workspace.id,
+                threadId: checkpointThreadId ?? null,
+                kind: "run_summary",
+                response: res
+              });
+            }
+          })
+            .then((rich) => {
+              if (rich && rich.source === "flash") {
+                db.updateMessageMetadata(savedMsgId, { runSummary: rich });
+              }
+            })
+            .catch(() => undefined);
         }
       }
       );
@@ -2123,6 +2234,15 @@ export function createAppServer(deps: AppServerDeps) {
       clearTimeout(timer);
       c.req.raw.signal?.removeEventListener("abort", onClientGone);
     }
+    db.recordAgentUsage({
+      agent: chosenAdapter.id,
+      workspaceId: workspace.id,
+      threadId: thread?.id ?? null,
+      model: fast.model ?? null,
+      kind: "btw",
+      response,
+      durationMs: Date.now() - startedAt
+    });
     if (response.error && abort.signal.aborted) {
       const reason = abort.signal.reason instanceof Error ? abort.signal.reason.message : "cancelled";
       response = { ...response, error: reason };
@@ -2206,6 +2326,15 @@ export function createAppServer(deps: AppServerDeps) {
       clearTimeout(timer);
       c.req.raw.signal?.removeEventListener("abort", onClientGone);
     }
+    db.recordAgentUsage({
+      agent: adapter.id,
+      workspaceId: workspace.id,
+      threadId: thread?.id ?? null,
+      model: fast.model ?? null,
+      kind: "voice_tidy",
+      response,
+      durationMs: Date.now() - startedAt
+    });
     const tidied = cleanTidyOutput(response.text ?? "");
     if (!tidied) {
       throw new HttpError(502, friendlyBtwError(adapter.id, response.error ?? "The model returned nothing"));
@@ -2237,42 +2366,58 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
     }
     refuseAutoRunThread(thread?.id, "a hand-off");
-    const { workspace, store } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
-    const personas = await store.listPersonas();
-    const { agentInput, explicitPersona } = resolveGrokAgentInput(body.to, body.persona);
-    const targetId = agentInput || body.to;
-    const personaMeta =
-      targetId === "grok"
-        ? resolvePersonaMeta(explicitPersona ?? "grok-pm", personas)
-        : undefined;
-    const adapter = adapterMap.get(targetId);
-    if (!adapter) {
-      throw new HttpError(404, `Unknown agent: ${targetId}`);
+    if (thread && !runs.tryReserveThread(thread.id)) {
+      throw new HttpError(409, "Another run is already in progress on this thread.");
     }
-    const target = await resolveExecutionTarget({
-      workspace,
-      thread,
-      requestedMode: body.mode,
-      adapterIsStub: adapter.stub,
-      prompt: body.instruction
-    });
+    try {
+      const { workspace, store } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
+      const personas = await store.listPersonas();
+      const { agentInput, explicitPersona } = resolveGrokAgentInput(body.to, body.persona);
+      const targetId = agentInput || body.to;
+      const personaMeta =
+        targetId === "grok"
+          ? resolvePersonaMeta(explicitPersona ?? "grok-pm", personas)
+          : undefined;
+      const adapter = adapterMap.get(targetId);
+      if (!adapter) {
+        throw new HttpError(404, `Unknown agent: ${targetId}`);
+      }
+      const target = await resolveExecutionTarget({
+        workspace,
+        thread,
+        requestedMode: body.mode,
+        adapterIsStub: adapter.stub,
+        prompt: body.instruction
+      });
 
-    const scopedOrchestrator = new Orchestrator({
-      adapters: deps.adapters,
-      contextStore: store
-    });
-    const result = await scopedOrchestrator.handoff({
-      from: body.from,
-      to: targetId,
-      output: body.output,
-      instruction: body.instruction,
-      cwd: target.cwd,
-      executionMode: target.executionMode,
-      gitIdentity: target.gitIdentity,
-      persona: personaMeta,
-      workspaceName: workspace.name
-    });
-    return c.json(result, result.ok ? 200 : 502);
+      const scopedOrchestrator = new Orchestrator({
+        adapters: deps.adapters,
+        contextStore: store
+      });
+      const result = await scopedOrchestrator.handoff({
+        from: body.from,
+        to: targetId,
+        output: body.output,
+        instruction: body.instruction,
+        cwd: target.cwd,
+        executionMode: target.executionMode,
+        gitIdentity: target.gitIdentity,
+        persona: personaMeta,
+        workspaceName: workspace.name
+      });
+      for (const stepResult of result.results) {
+        db.recordAgentUsage({
+          agent: stepResult.resolvedAgent,
+          workspaceId: workspace.id,
+          threadId: thread?.id ?? null,
+          kind: "handoff",
+          response: stepResult.response
+        });
+      }
+      return c.json(result, result.ok ? 200 : 502);
+    } finally {
+      if (thread) runs.releaseReservation(thread.id);
+    }
   });
 
   app.post("/api/plan", async (c) => {
@@ -2286,24 +2431,42 @@ export function createAppServer(deps: AppServerDeps) {
     if (body.threadId && !thread) {
       throw new HttpError(404, `Unknown thread: ${body.threadId}`);
     }
-    const { workspace, store } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
-    const target = await resolveExecutionTarget({
-      workspace,
-      thread,
-      requestedMode: body.mode,
-      adapterIsStub: false
-    });
-    const scopedOrchestrator = new Orchestrator({
-      adapters: deps.adapters,
-      contextStore: store
-    });
-    const result = await scopedOrchestrator.runPlan(body, {
-      cwd: target.cwd,
-      executionMode: target.executionMode,
-      gitIdentity: target.gitIdentity,
-      workspaceName: workspace.name
-    });
-    return c.json(result, result.ok ? 200 : 502);
+    refuseAutoRunThread(thread?.id, "running a plan");
+    if (thread && !runs.tryReserveThread(thread.id)) {
+      throw new HttpError(409, "Another run is already in progress on this thread.");
+    }
+    try {
+      const { workspace, store } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
+      const target = await resolveExecutionTarget({
+        workspace,
+        thread,
+        requestedMode: body.mode,
+        adapterIsStub: false
+      });
+      const scopedOrchestrator = new Orchestrator({
+        adapters: deps.adapters,
+        contextStore: store
+      });
+      const result = await scopedOrchestrator.runPlan(body, {
+        cwd: target.cwd,
+        executionMode: target.executionMode,
+        gitIdentity: target.gitIdentity,
+        workspaceName: workspace.name
+      });
+      for (const stepResult of result.results) {
+        if (!stepResult.response) continue;
+        db.recordAgentUsage({
+          agent: stepResult.resolvedAgent,
+          workspaceId: workspace.id,
+          threadId: thread?.id ?? null,
+          kind: "plan",
+          response: stepResult.response
+        });
+      }
+      return c.json(result, result.ok ? 200 : 502);
+    } finally {
+      if (thread) runs.releaseReservation(thread.id);
+    }
   });
 
   app.get("/api/agents/grok/personas", async (c) => {
@@ -2872,6 +3035,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!thread) {
       throw new HttpError(404, `Unknown thread: ${threadId}`);
     }
+    refuseAutoRunThread(threadId, "running a session retro");
     if (runs.activeForThread(threadId)) {
       throw new HttpError(409, "The agent is still working in this thread. End the session after the run finishes.");
     }
@@ -2887,16 +3051,15 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ threadId, retro: db.latestSessionRetro(threadId) });
   });
 
-  if (deps.retroScheduler) {
-    const schedulerOpts = typeof deps.retroScheduler === "object" ? deps.retroScheduler : {};
-    startRetroScheduler({
-      db,
-      hasActiveRun: (threadId) => Boolean(runs.activeForThread(threadId)),
-      run: (thread) => runRetroForThread(thread, "idle"),
-      ...schedulerOpts,
-      logWarn: (msg) => console.warn(msg)
-    });
-  }
+  const stopRetroScheduler = deps.retroScheduler
+    ? startRetroScheduler({
+        db,
+        hasActiveRun: (threadId) => Boolean(runs.activeForThread(threadId)),
+        run: (thread) => runRetroForThread(thread, "idle"),
+        ...(typeof deps.retroScheduler === "object" ? deps.retroScheduler : {}),
+        logWarn: (msg) => console.warn(msg)
+      })
+    : undefined;
 
   app.post("/api/review-items/:id/approve", async (c) => {
     const itemId = c.req.param("id");
@@ -2933,6 +3096,34 @@ export function createAppServer(deps: AppServerDeps) {
       resolvedAt: new Date().toISOString()
     });
     return c.json({ item });
+  });
+
+  app.post("/api/review-items/:id/graduate", async (c) => {
+    const itemId = c.req.param("id");
+    const existing = db.getReviewItem(itemId);
+    if (!existing) {
+      throw new HttpError(404, `Unknown review item: ${itemId}`);
+    }
+    const body = await readJsonBody<{ target?: "agents-rule" | "verify-check" }>(c).catch(() => ({
+      target: undefined
+    }));
+    const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
+    const result = await graduateReviewItem({
+      db,
+      store,
+      workspace,
+      itemId,
+      target: body.target === "verify-check" ? "verify-check" : "agents-rule"
+    });
+    return c.json(result);
+  });
+
+  app.get("/api/learning/metrics", (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    return c.json({
+      workspaceId: workspaceId ?? null,
+      metrics: db.getLearningMetrics(workspaceId)
+    });
   });
 
   // ---- Step 5: Per-Run Outputs ----
@@ -3154,6 +3345,7 @@ export function createAppServer(deps: AppServerDeps) {
               const wtThreads = db
                 .listThreads(ws.id)
                 .filter((t) => !t.autoRunId && t.worktreePath && t.worktreeBranch);
+              const aheadMap = wtThreads.length > 0 ? await batchAheadCommits(ws.path, targetBranch) : null;
               const wtResults = await Promise.all(
                 wtThreads.map((t) =>
                   getWorktreeActivity({
@@ -3161,7 +3353,8 @@ export function createAppServer(deps: AppServerDeps) {
                     threadId: t.id,
                     worktreePath: t.worktreePath!,
                     worktreeBranch: t.worktreeBranch!,
-                    targetBranch
+                    targetBranch,
+                    ...(aheadMap ? { precomputedAheadCommits: aheadMap.get(t.worktreeBranch!) ?? 0 } : {})
                   }).catch(() => null)
                 )
               );
@@ -3747,16 +3940,25 @@ export function createAppServer(deps: AppServerDeps) {
       all?: boolean;
       includeUntracked?: boolean;
     }>(c);
+    if (!body.threadId) {
+      throw new HttpError(400, "threadId is required so git discard never mutates the main repository checkout directly");
+    }
+    if (runs.activeForThread(body.threadId)) {
+      throw new HttpError(409, "Wait for the active run on this thread to finish before discarding changes.");
+    }
     const { workspace, thread, targetDir } = await resolveRepoGitDir({
       workspaceId: body.workspaceId,
       threadId: body.threadId
     });
+    if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
+      throw new HttpError(400, "Thread does not have an isolated edit worktree");
+    }
     const status = await discardGitChanges(targetDir, {
       paths: body.paths,
       all: body.all,
       includeUntracked: body.includeUntracked
     });
-    return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, ...status });
+    return c.json({ workspaceId: workspace.id, threadId: thread.id, ...status });
   });
 
   app.post("/api/git/commit", async (c) => {
@@ -3767,13 +3969,22 @@ export function createAppServer(deps: AppServerDeps) {
       paths?: string[];
       all?: boolean;
     }>(c);
+    if (!body.threadId) {
+      throw new HttpError(400, "threadId is required so git commit never mutates the main repository checkout directly");
+    }
     if (!body.message?.trim()) {
       throw new HttpError(400, "message is required");
+    }
+    if (runs.activeForThread(body.threadId)) {
+      throw new HttpError(409, "Wait for the active run on this thread to finish before committing changes.");
     }
     const { workspace, thread, targetDir } = await resolveRepoGitDir({
       workspaceId: body.workspaceId,
       threadId: body.threadId
     });
+    if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
+      throw new HttpError(400, "Thread does not have an isolated edit worktree");
+    }
     const result = await commitGitChanges(targetDir, {
       message: body.message,
       paths: body.paths,
@@ -3781,7 +3992,7 @@ export function createAppServer(deps: AppServerDeps) {
       personalGitName: deps.personalGitName,
       personalGitEmail: deps.personalGitEmail
     });
-    return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, ...result });
+    return c.json({ workspaceId: workspace.id, threadId: thread.id, ...result });
   });
 
   app.post("/api/git/merge", async (c) => {
@@ -3860,18 +4071,22 @@ export function createAppServer(deps: AppServerDeps) {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const refreshTools = c.req.query("refresh") === "1";
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const [agentSummaries, usageSummary, bundleMeta, hasRootAgentsMd, personas, tools] = await Promise.all([
-      listAgentSummaries(),
-      Promise.resolve(db.getUsageSummary(workspace.id)),
-      store.buildContextBundleWithMeta(),
-      workspace.kind === "repo" ? rootHasAgentsMd(workspace.path) : Promise.resolve(false),
-      store.listPersonas(),
-      toolsMonitor.getStatus(refreshTools)
-    ]);
-    const bundleInjected = shouldInjectContextBundle({
+    const hasRootAgentsMd =
+      workspace.kind === "repo" ? await rootHasAgentsMd(workspace.path) : false;
+    const injectionMode = resolveContextInjectionMode({
       workspaceKind: workspace.kind,
       rootHasAgentsMd: hasRootAgentsMd
     });
+    const bundleInjected = injectionMode !== "none";
+    const [agentSummaries, usageSummary, bundleMeta, personas, tools] = await Promise.all([
+      listAgentSummaries(),
+      Promise.resolve(db.getUsageSummary(workspace.id)),
+      store.buildContextBundleWithMeta(undefined, {
+        mode: injectionMode === "global-only" ? "global-only" : "full"
+      }),
+      store.listPersonas(),
+      toolsMonitor.getStatus(refreshTools)
+    ]);
 
     const usageByAgent = new Map(usageSummary.map((u) => [u.agent, u]));
     const pendingGrokCount = db.countPendingGrokRequests(workspace.id);
@@ -3912,6 +4127,7 @@ export function createAppServer(deps: AppServerDeps) {
         truncated: bundleInjected ? bundleMeta.truncated : false,
         sources: bundleInjected ? bundleMeta.sources : [],
         injected: bundleInjected,
+        injectionMode,
         rootHasAgentsMd: hasRootAgentsMd
       },
       grok: {
@@ -3977,5 +4193,5 @@ export function createAppServer(deps: AppServerDeps) {
 
   const server = createAdaptorServer({ fetch: app.fetch });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater };
+  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, stopRetroScheduler };
 }

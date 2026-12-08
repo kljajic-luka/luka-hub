@@ -455,6 +455,24 @@ export async function dropReviewItem(id: string): Promise<{ item: ReviewItemReco
   });
 }
 
+export async function graduateReviewItem(opts: {
+  id: string;
+  target?: "agents-rule" | "verify-check";
+}): Promise<{ item: ReviewItemRecord; written: unknown; summary: WorkspaceContextSummary }> {
+  return apiJson(`/api/review-items/${encodeURIComponent(opts.id)}/graduate`, {
+    method: "POST",
+    body: JSON.stringify({ target: opts.target ?? "agents-rule" })
+  });
+}
+
+export async function fetchLearningMetrics(workspaceId?: string): Promise<{
+  workspaceId: string | null;
+  metrics: { frictionCount: number; firstPassVerifyCount: number; graduatedCheckCount: number };
+}> {
+  const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+  return apiJson(`/api/learning/metrics${qs}`);
+}
+
 export async function fetchOutputs(opts: {
   workspaceId?: string;
   threadId?: string;

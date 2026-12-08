@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const envFile = path.join(repoRoot, ".hub", "mac-app.env");
+const rootEnvFile = path.join(repoRoot, ".env");
 const HUB_PORT = 3001;
 const checkOnly = process.argv.includes("--check");
 
@@ -55,20 +56,20 @@ async function get(url, timeoutMs = 8000) {
   }
 }
 
-function readEnvLines() {
-  return fs.existsSync(envFile) ? fs.readFileSync(envFile, "utf8").split("\n") : [];
+function readEnvLines(file = envFile) {
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : [];
 }
 
-function currentEnvValue(key) {
-  for (const line of readEnvLines()) {
+function currentEnvValue(key, file = envFile) {
+  for (const line of readEnvLines(file)) {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
     if (m && m[1] === key) return m[2].replace(/^["']|["']$/g, "");
   }
   return undefined;
 }
 
-function writeEnvValue(key, value) {
-  const lines = readEnvLines();
+function writeEnvValue(key, value, file = envFile, header = "# Luka Hub.app environment overrides (KEY=value). Not committed.") {
+  const lines = readEnvLines(file);
   let replaced = false;
   const next = lines.map((line) => {
     const m = line.match(/^\s*([A-Z0-9_]+)\s*=/);
@@ -80,12 +81,12 @@ function writeEnvValue(key, value) {
   });
   if (!replaced) {
     while (next.length && next[next.length - 1] === "") next.pop();
-    if (next.length === 0) next.push("# Luka Hub.app environment overrides (KEY=value). Not committed.");
+    if (next.length === 0) next.push(header);
     next.push(`${key}=${value}`);
   }
-  fs.mkdirSync(path.dirname(envFile), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(envFile, next.join("\n") + "\n", { mode: 0o600 });
-  fs.chmodSync(envFile, 0o600);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, next.join("\n") + "\n", { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
 }
 
 function serveIsConfigured(serveStatus) {
@@ -123,15 +124,18 @@ async function main() {
   ok(`Tailscale connected as ${login}; this Mac is ${dnsName}.`);
   const phoneUrl = `https://${dnsName}`;
 
-  // 2. Allowed user for the hub
-  const existingUser = currentEnvValue("TAILSCALE_ALLOWED_USER");
-  if (existingUser === login) {
-    ok("Hub only accepts your Tailscale login (TAILSCALE_ALLOWED_USER is set).");
+  // 2. Allowed user for the hub (.hub/mac-app.env + .env for launchd)
+  const existingUser = currentEnvValue("TAILSCALE_ALLOWED_USER", envFile);
+  const existingRootUser = fs.existsSync(rootEnvFile) ? currentEnvValue("TAILSCALE_ALLOWED_USER", rootEnvFile) : undefined;
+  const rootNeedsSync = !fs.existsSync(rootEnvFile) || existingRootUser !== login;
+  if (existingUser === login && !rootNeedsSync) {
+    ok("Hub only accepts your Tailscale login (TAILSCALE_ALLOWED_USER is set in .hub/mac-app.env & .env).");
   } else if (checkOnly) {
-    fail("Hub is not set to accept your Tailscale login yet.", "Run `npm run setup:phone` (without --check).");
+    fail("Hub is not set to accept your Tailscale login across .hub/mac-app.env and .env yet.", "Run `npm run setup:phone` (without --check).");
   } else {
-    writeEnvValue("TAILSCALE_ALLOWED_USER", login);
-    ok(`Wrote TAILSCALE_ALLOWED_USER=${login} to .hub/mac-app.env${existingUser ? ` (was ${existingUser})` : ""}.`);
+    writeEnvValue("TAILSCALE_ALLOWED_USER", login, envFile);
+    writeEnvValue("TAILSCALE_ALLOWED_USER", login, rootEnvFile, "# Luka AI Hub local environment overrides. Not committed.");
+    ok(`Wrote TAILSCALE_ALLOWED_USER=${login} to .hub/mac-app.env and .env${existingUser ? ` (was ${existingUser})` : ""}.`);
   }
   if (currentEnvValue("HUB_TOKEN")) {
     warn("HUB_TOKEN is set in .hub/mac-app.env: the Mac app window will ask for it.", "Remove the HUB_TOKEN line unless you chose token login.");

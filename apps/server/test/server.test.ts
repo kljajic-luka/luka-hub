@@ -158,7 +158,15 @@ describe("HTTP/SSE Hono server", () => {
       body: JSON.stringify({ prompt: "Refactor this unit test" })
     });
     const routeBody = (await routeRes.json()) as { agentId: string };
-    expect(routeBody.agentId).toBe("claude");
+    expect(routeBody.agentId).toBe("antigravity");
+
+    const designRouteRes = await fetch(`${baseUrl}/api/route`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: "Design the UI layout and architecture" })
+    });
+    const designRouteBody = (await designRouteRes.json()) as { agentId: string };
+    expect(designRouteBody.agentId).toBe("claude");
   });
 
   it("streams SSE events from /api/chat/stream and supports grok reply + context endpoints", async () => {
@@ -173,7 +181,7 @@ describe("HTTP/SSE Hono server", () => {
     const sseText = await streamRes.text();
     expect(sseText).toContain("event: route");
     expect(sseText).toContain("event: delta");
-    expect(sseText).toContain('"text":"claude:"');
+    expect(sseText).toContain('"text":"antigravity:"');
     expect(sseText).toContain('"text":"Fix bug in parser"');
     expect(sseText).toContain("event: done");
 
@@ -1896,11 +1904,19 @@ describe("HTTP/SSE Hono server", () => {
 
     const telemRes = await fetch(`${baseUrl}/api/telemetry?workspaceId=${ws.id}`);
     const telem = (await telemRes.json()) as {
-      contextBudget: { usedChars: number; injected: boolean; rootHasAgentsMd: boolean };
+      contextBudget: {
+        usedChars: number;
+        injected: boolean;
+        injectionMode: string;
+        rootHasAgentsMd: boolean;
+        sources: Array<{ layer: string }>;
+      };
     };
-    expect(telem.contextBudget.injected).toBe(false);
+    expect(telem.contextBudget.injected).toBe(true);
+    expect(telem.contextBudget.injectionMode).toBe("global-only");
     expect(telem.contextBudget.rootHasAgentsMd).toBe(true);
-    expect(telem.contextBudget.usedChars).toBe(0);
+    expect(telem.contextBudget.usedChars).toBeGreaterThan(0);
+    expect(telem.contextBudget.sources.every((s) => s.layer === "global")).toBe(true);
 
     // Corrupt legacy DB value (>105% of window) is automatically sanitized on read
     const corrupt = db.createThread({
@@ -2153,6 +2169,86 @@ describe("HTTP/SSE Hono server", () => {
       ])
     );
     expect(data.pendingReviewItems).toHaveLength(2);
+  });
+
+  it("enforces worktree threadId on git discard/commit, 413 bodyLimit, and static asset 404/Cache-Control", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "luka-srv-hardening-"));
+    cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
+    const distDir = path.join(root, "dist");
+    await fs.mkdir(path.join(distDir, "assets"), { recursive: true });
+    await fs.writeFile(path.join(distDir, "index.html"), "<html>ok</html>");
+    await fs.writeFile(path.join(distDir, "sw.js"), "// sw");
+    await fs.writeFile(path.join(distDir, "assets", "app.js"), "console.log(1);");
+
+    const { baseUrl } = await startTestServer({ webDistDir: distDir });
+
+    // Missing /assets/* returns 404 instead of index.html fallback
+    const missingAsset = await fetch(`${baseUrl}/assets/missing-chunk.js`);
+    expect(missingAsset.status).toBe(404);
+    const missingAssetNoExt = await fetch(`${baseUrl}/assets/missing`);
+    expect(missingAssetNoExt.status).toBe(404);
+
+    // Cache-Control headers
+    const htmlRes = await fetch(`${baseUrl}/`);
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("cache-control")).toBe("no-cache");
+    const swRes = await fetch(`${baseUrl}/sw.js`);
+    expect(swRes.headers.get("cache-control")).toBe("no-cache");
+    const jsRes = await fetch(`${baseUrl}/assets/app.js`);
+    expect(jsRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+
+    // git discard/commit refuse missing threadId (never mutate main checkout)
+    const discardRes = await fetch(`${baseUrl}/api/git/discard`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ all: true })
+    });
+    expect(discardRes.status).toBe(400);
+    const commitRes = await fetch(`${baseUrl}/api/git/commit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "oops" })
+    });
+    expect(commitRes.status).toBe(400);
+
+    // 413 bodyLimit across /api/*
+    const huge = "x".repeat(2 * 1024 * 1024 + 512);
+    const bigRes = await fetch(`${baseUrl}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "global", title: huge })
+    });
+    expect(bigRes.status).toBe(413);
+  });
+
+  it("graduates a lesson review item and exposes learning metrics", async () => {
+    const { baseUrl, db, brainDir } = await startTestServer();
+    const item = db.addReviewItem({
+      workspaceId: "global",
+      threadId: null,
+      kind: "lesson",
+      origin: "distill",
+      title: "Forgot to run verification script",
+      payload: { date: "2026-12-08", mistake: "Forgot to run verification script", rule: "Run checks before committing." }
+    });
+
+    const gradRes = await fetch(`${baseUrl}/api/review-items/${item.id}/graduate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ target: "agents-rule" })
+    });
+    expect(gradRes.status).toBe(200);
+    const gradBody = (await gradRes.json()) as { item: { status: string; payload: { graduatedTo?: string } } };
+    expect(gradBody.item.status).toBe("approved");
+    expect(gradBody.item.payload.graduatedTo).toBe("agents-rule");
+    expect(await fs.readFile(path.join(brainDir, "AGENTS.md"), "utf8")).toContain("Run checks before committing.");
+
+    const metricsRes = await fetch(`${baseUrl}/api/learning/metrics?workspaceId=global`);
+    expect(metricsRes.status).toBe(200);
+    const metricsBody = (await metricsRes.json()) as {
+      metrics: { frictionCount: number; firstPassVerifyCount: number; graduatedCheckCount: number };
+    };
+    expect(metricsBody.metrics.graduatedCheckCount).toBe(1);
   });
 
 });

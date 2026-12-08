@@ -1,13 +1,15 @@
+import Network
 import SwiftUI
 import UIKit
 import WebKit
 
-/// Owns the one WKWebView showing the hub, plus the `lukaVoice` bridge.
+/// Owns the one WKWebView showing the hub, Tailscale/network recovery, deep links, and JS bridges.
 @MainActor
 final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
   @Published var loadError: String?
   @Published var isLoading = true
-  /// False until a page has finished loading once: the web view stays blank until then.
+  @Published var isSlowLoading = false
+  /// False until a page has finished loading once: the web view stays hidden until then.
   @Published private(set) var hasLoaded = false
   @Published var showSettings = false
   /// The page's theme ("light" or "dark"); drives the status bar and the app background.
@@ -16,6 +18,12 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   let webView: WKWebView
   let bridge = VoiceBridge()
   let appBridge = AppBridge()
+
+  private let pathMonitor = NWPathMonitor()
+  private var isPathSatisfied = true
+  private var slowLoadTask: Task<Void, Never>?
+  private var pendingDeepLink: String?
+  private var lastBackgroundAt: Date?
 
   override init() {
     let config = WKWebViewConfiguration()
@@ -55,17 +63,106 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     settingsGesture.cancelsTouchesInView = false
     webView.addGestureRecognizer(settingsGesture)
 
+    startPathMonitor()
+    SigningInfo.scheduleExpiryReminderIfNeeded()
     load()
+  }
+
+  deinit {
+    pathMonitor.cancel()
+  }
+
+  private func startPathMonitor() {
+    pathMonitor.pathUpdateHandler = { [weak self] path in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        let satisfied = path.status == .satisfied
+        let recovered = satisfied && (!self.isPathSatisfied || self.loadError != nil)
+        self.isPathSatisfied = satisfied
+        if recovered && self.loadError != nil {
+          self.load()
+        }
+      }
+    }
+    pathMonitor.start(queue: DispatchQueue(label: "com.kljajicluka.lukahub.net"))
   }
 
   func load() {
     loadError = nil
     isLoading = true
-    webView.load(URLRequest(url: HubSettings.hubURL, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 20))
+    scheduleSlowLoadHint()
+    webView.load(URLRequest(url: HubSettings.hubURL, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15))
   }
 
   func reload() {
-    if webView.url == nil { load() } else { loadError = nil; webView.reload() }
+    if webView.url == nil {
+      load()
+    } else {
+      loadError = nil
+      isLoading = true
+      scheduleSlowLoadHint()
+      webView.reload()
+    }
+  }
+
+  func onSceneBackground() {
+    lastBackgroundAt = Date()
+  }
+
+  func onSceneActive() {
+    SigningInfo.scheduleExpiryReminderIfNeeded()
+    if loadError != nil {
+      load()
+      return
+    }
+    guard hasLoaded, let bgAt = lastBackgroundAt, Date().timeIntervalSince(bgAt) > 5 else { return }
+    lastBackgroundAt = nil
+    Task { [weak self] in
+      await self?.probeHealthAfterWake()
+    }
+  }
+
+  private func probeHealthAfterWake() async {
+    let healthURL = HubSettings.hubURL.appendingPathComponent("api/health")
+    var req = URLRequest(url: healthURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 4)
+    req.httpMethod = "GET"
+    do {
+      let (_, response) = try await URLSession.shared.data(for: req)
+      if let http = response as? HTTPURLResponse, [502, 503, 504].contains(http.statusCode) {
+        self.loadError = "Hub returned HTTP \(http.statusCode) — check that Luka Hub is running on your Mac."
+      }
+    } catch {
+      let ns = error as NSError
+      if ns.code != NSURLErrorCancelled {
+        self.loadError = ns.localizedDescription
+      }
+    }
+  }
+
+  func handleDeepLink(_ url: URL) {
+    guard url.scheme?.lowercased() == "lukahub" else { return }
+    let raw = url.absoluteString
+    if hasLoaded {
+      dispatchDeepLink(raw)
+    } else {
+      pendingDeepLink = raw
+    }
+  }
+
+  private func dispatchDeepLink(_ raw: String) {
+    guard let data = try? JSONEncoder().encode(raw),
+          let literal = String(data: data, encoding: .utf8) else { return }
+    webView.evaluateJavaScript("window.__lukaDeepLink && window.__lukaDeepLink(\(literal))", completionHandler: nil)
+  }
+
+  private func scheduleSlowLoadHint() {
+    slowLoadTask?.cancel()
+    isSlowLoading = false
+    slowLoadTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 2_000_000_000)
+      guard !Task.isCancelled, let self, self.isLoading else { return }
+      self.isSlowLoading = true
+    }
   }
 
   @objc private func onSettingsGesture(_ gesture: UILongPressGestureRecognizer) {
@@ -91,10 +188,37 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     decisionHandler(.cancel)
   }
 
+  func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+               decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+    if navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse {
+      if [502, 503, 504].contains(http.statusCode) {
+        slowLoadTask?.cancel()
+        isLoading = false
+        isSlowLoading = false
+        loadError = "Hub returned HTTP \(http.statusCode) — Tailscale is connected, but Luka Hub on your Mac isn't responding."
+        return decisionHandler(.cancel)
+      }
+      if [401, 403].contains(http.statusCode) {
+        slowLoadTask?.cancel()
+        isLoading = false
+        isSlowLoading = false
+        loadError = "Hub refused the request (HTTP \(http.statusCode)). Check your Tailscale identity or HUB_TOKEN."
+        return decisionHandler(.cancel)
+      }
+    }
+    decisionHandler(.allow)
+  }
+
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    slowLoadTask?.cancel()
     isLoading = false
+    isSlowLoading = false
     hasLoaded = true
     loadError = nil
+    if let pending = pendingDeepLink {
+      pendingDeepLink = nil
+      dispatchDeepLink(pending)
+    }
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -108,13 +232,15 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     // iOS may drop the page's process while the phone is locked; the recorder lives in the app,
     // so reloading is safe and the page picks the recording back up.
-    webView.reload()
+    reload()
   }
 
   private func fail(_ error: Error) {
     let ns = error as NSError
     if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+    slowLoadTask?.cancel()
     isLoading = false
+    isSlowLoading = false
     loadError = ns.localizedDescription
   }
 
@@ -161,7 +287,13 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   private func present(_ alert: UIAlertController, actions: [UIAlertAction], onFail: () -> Void) {
     actions.forEach(alert.addAction)
-    guard var top = webView.window?.rootViewController else { return onFail() }
+    let keyRoot = webView.window?.rootViewController ??
+      UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .flatMap(\.windows)
+        .first(where: \.isKeyWindow)?
+        .rootViewController
+    guard var top = keyRoot else { return onFail() }
     while let next = top.presentedViewController { top = next }
     top.present(alert, animated: true)
   }

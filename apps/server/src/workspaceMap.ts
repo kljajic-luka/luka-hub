@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { LessonRecord } from "@luka-ai-hub/core";
@@ -39,8 +40,27 @@ export const RHYTHM_ROLE_PATHS: Readonly<WorkspaceRolePaths> = Object.freeze({
   lessons: "docs/LESSONS.md"
 });
 
+/** Luka Hub (`luka-ai-hub` or repos using `docs/adr` + `docs/LESSONS.md`). */
+export const LUKA_HUB_ROLE_PATHS: Readonly<WorkspaceRolePaths> = Object.freeze({
+  state: "STATE.md",
+  handoff: null,
+  decisions: "docs/adr",
+  lessons: "docs/LESSONS.md"
+});
+
 const RHYTHM_WORKSPACE_ID = "rhythm";
 const RHYTHM_REPO_PATH = path.join(os.homedir(), "Desktop", "MaliRitam");
+
+function hasHubLessonsLayout(workspacePath: string): boolean {
+  try {
+    return (
+      fsSync.statSync(path.join(workspacePath, "docs", "LESSONS.md")).isFile() &&
+      fsSync.statSync(path.join(workspacePath, "docs", "adr")).isDirectory()
+    );
+  } catch {
+    return false;
+  }
+}
 
 export class RolePathError extends Error {
   readonly status = 400;
@@ -150,6 +170,9 @@ export function resolveWorkspaceRoles(workspace: WorkspaceRecord): {
   if (isRhythmWorkspace(workspace)) {
     return { roles: { ...RHYTHM_ROLE_PATHS }, source: "preset" };
   }
+  if (workspace.id === "hub" || hasHubLessonsLayout(workspace.path)) {
+    return { roles: { ...LUKA_HUB_ROLE_PATHS }, source: "preset" };
+  }
   return { roles: { ...DEFAULT_ROLE_PATHS }, source: "default" };
 }
 
@@ -166,24 +189,46 @@ export function isFileRolePath(rel: string): boolean {
  * the hub stops prefixing them (ADR 0014). The Global Brain keeps its prefix: the hub seeds
  * its `AGENTS.md` itself. Session-continuity briefs are separate and unaffected.
  */
+export type ContextInjectionMode = "none" | "global-only" | "full";
+
+/**
+ * Resolves additive three-tier context injection:
+ * - `"none"` on resumed sessions or explicit `includeContext === false`.
+ * - `"global-only"` for repo workspaces whose active cwd already has `AGENTS.md`/`CLAUDE.md`
+ *   (CLI reads Layer 2 natively; hub injects immutable Layer 1 Global Brain so One Brain is preserved).
+ * - `"full"` otherwise (Global Brain or repo without root `AGENTS.md`/`CLAUDE.md`).
+ */
+export function resolveContextInjectionMode(opts: {
+  workspaceKind: WorkspaceRecord["kind"];
+  rootHasAgentsMd: boolean;
+  includeContext?: boolean;
+  resumedSession?: boolean;
+}): ContextInjectionMode {
+  if (opts.includeContext === false) return "none";
+  if (opts.resumedSession) return "none";
+  if (opts.workspaceKind === "repo" && opts.rootHasAgentsMd) return "global-only";
+  return "full";
+}
+
 export function shouldInjectContextBundle(opts: {
   workspaceKind: WorkspaceRecord["kind"];
   rootHasAgentsMd: boolean;
   includeContext?: boolean;
   resumedSession?: boolean;
 }): boolean {
-  if (opts.includeContext === false) return false;
-  if (opts.resumedSession) return false;
-  return !(opts.workspaceKind === "repo" && opts.rootHasAgentsMd);
+  return resolveContextInjectionMode(opts) === "full";
 }
 
 export async function rootHasAgentsMd(root: string): Promise<boolean> {
-  try {
-    const stat = await fs.stat(path.join(root, "AGENTS.md"));
-    return stat.isFile();
-  } catch {
-    return false;
+  for (const filename of ["AGENTS.md", "CLAUDE.md"]) {
+    try {
+      const stat = await fs.stat(path.join(root, filename));
+      if (stat.isFile()) return true;
+    } catch {
+      // continue checking
+    }
   }
+  return false;
 }
 
 // ---- Mapped file views ----

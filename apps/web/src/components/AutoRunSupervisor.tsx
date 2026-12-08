@@ -666,13 +666,15 @@ export function AutoRunSheet({
   onOpenChange,
   state,
   onState,
-  onOpenThread
+  onOpenThread,
+  modelLabel
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   state: AutoRunState | null;
   onState: (state: AutoRunState) => void;
   onOpenThread: (threadId: string) => void;
+  modelLabel?: string | null;
 }) {
   const actions = useActions(onState);
   const [now, setNow] = useState(() => new Date());
@@ -704,6 +706,7 @@ export function AutoRunSheet({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
+          onOpenAutoFocus={(e) => e.preventDefault()}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
             const back = returnFocus.current;
@@ -721,7 +724,8 @@ export function AutoRunSheet({
               <Dialog.Title className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">Auto-runs</Dialog.Title>
               {state && (
                 <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">
-                  Gemini 4 Hydrogen High · {state.usedToday} of {state.cap} today
+                  {modelLabel ? `${modelLabel} · ` : ""}
+                  {state.usedToday} of {state.cap} today
                 </p>
               )}
             </div>

@@ -184,54 +184,80 @@ export function ThinkingActivityPanel({
 
             return (
               <div key={item.id ?? idx} className="rounded-lg transition-colors">
-                <div
-                  onClick={
-                    hasOutput
-                      ? () =>
-                          setExpandedOutputs((prev) => ({
-                            ...prev,
-                            [idx]: !prev[idx]
-                          }))
-                      : undefined
-                  }
-                  className={`flex items-center gap-2 py-0.5 text-[var(--text-secondary)] ${
-                    hasOutput ? "cursor-pointer rounded-md px-1 -mx-1 hover:bg-[var(--bg-hover)]" : ""
-                  }`}
-                >
-                  {isRunning ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-fg)]" />
-                  ) : isError ? (
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--status-err)]" />
-                  ) : isDone ? (
-                    <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
-                  ) : (
-                    <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
-                  )}
+                {hasOutput ? (
+                  <button
+                    type="button"
+                    aria-expanded={outputOpen}
+                    onClick={() =>
+                      setExpandedOutputs((prev) => ({
+                        ...prev,
+                        [idx]: !prev[idx]
+                      }))
+                    }
+                    className="-mx-1 flex w-[calc(100%+0.5rem)] items-center gap-2 rounded-md px-1 py-1 text-left text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    {isRunning ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-fg)]" />
+                    ) : isError ? (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--status-err)]" />
+                    ) : isDone ? (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
+                    ) : (
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                    )}
 
-                  <span className="shrink-0 font-mono text-[11.5px] font-medium text-[var(--text-primary)]">
-                    {item.title}
-                  </span>
-
-                  {item.detail && (
-                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--text-muted)]">
-                      {item.detail}
+                    <span className="shrink-0 font-mono text-[11.5px] font-medium text-[var(--text-primary)]">
+                      {item.title}
                     </span>
-                  )}
 
-                  <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                    {item.durationMs !== undefined && (
-                      <span className="font-mono text-[11px] tabular-nums text-[var(--text-subtle)]">
-                        {formatDurationMs(item.durationMs)}
+                    {item.detail && (
+                      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--text-muted)]">
+                        {item.detail}
                       </span>
                     )}
-                    {hasOutput &&
-                      (outputOpen ? (
+
+                    <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                      {item.durationMs !== undefined && (
+                        <span className="font-mono text-[11px] tabular-nums text-[var(--text-subtle)]">
+                          {formatDurationMs(item.durationMs)}
+                        </span>
+                      )}
+                      {outputOpen ? (
                         <ChevronDown className="h-3 w-3 text-[var(--text-subtle)]" />
                       ) : (
                         <ChevronRight className="h-3 w-3 text-[var(--text-subtle)]" />
-                      ))}
-                  </span>
-                </div>
+                      )}
+                    </span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 py-0.5 text-[var(--text-secondary)]">
+                    {isRunning ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-fg)]" />
+                    ) : isError ? (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--status-err)]" />
+                    ) : isDone ? (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
+                    ) : (
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                    )}
+
+                    <span className="shrink-0 font-mono text-[11.5px] font-medium text-[var(--text-primary)]">
+                      {item.title}
+                    </span>
+
+                    {item.detail && (
+                      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--text-muted)]">
+                        {item.detail}
+                      </span>
+                    )}
+
+                    {item.durationMs !== undefined && (
+                      <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-subtle)]">
+                        {formatDurationMs(item.durationMs)}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {hasOutput && outputOpen && (
                   <pre className="mt-1 ml-5 max-h-[140px] overflow-auto rounded-lg bg-[var(--bg-card)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-muted)] hairline thin-scroll">

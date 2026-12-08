@@ -27,9 +27,15 @@ const PROTECTED_PATTERNS: readonly { pattern: RegExp; why: string }[] = [
   { pattern: /^\.github\//, why: "CI and repo settings" },
   { pattern: /^docs\/adr\//, why: "decisions are Luka's" },
   { pattern: /^ops\/prompts\//, why: "the auto-run prompt itself" },
+  { pattern: /^ops\/qa\//, why: "the QA verification harness" },
+  { pattern: /^ops\/launchd\//, why: "launchd supervisor scripts" },
+  { pattern: /^ops\/claude-statusline\.mjs$/, why: "Claude statusline bridge" },
+  { pattern: /^apps\/mac\//, why: "macOS native shell requires Xcode verification" },
+  { pattern: /^apps\/ios\//, why: "iOS native shell requires Xcode/device verification" },
   { pattern: /^apps\/server\/src\/autoRun\//, why: "the auto-run guardrails themselves" },
   { pattern: /^apps\/server\/src\/auth\.ts$/, why: "hub auth" },
-  { pattern: /^packages\/core\/src\/adapters\/agentGuards\.ts$/, why: "agent guards" },
+  { pattern: /^apps\/server\/src\/(?:selfUpdate|workspaces|workspaceMap|git|index|config)\.ts$/, why: "core hub infrastructure and boundaries" },
+  { pattern: /^packages\/core\/src\/adapters\//, why: "agent adapters and isolation boundaries" },
   { pattern: /(^|\/)\.env(\.|$)/, why: "env files" },
   { pattern: /(^|\/)\.hub\//, why: "hub data" },
   { pattern: /(^|\/)package-lock\.json$/, why: "dependency changes need Luka" },
@@ -76,14 +82,15 @@ export function parseNumstat(text: string): ChangedFile[] {
   for (const line of text.split("\n")) {
     const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
     if (!m) continue;
-    // Renames come as `old => new` or `dir/{old => new}/file`; guard both sides.
+    const additions = m[1] === "-" ? 0 : Number(m[1]);
+    const deletions = m[2] === "-" ? 0 : Number(m[2]);
+    // Renames come as `old => new` or `dir/{old => new}/file`; keep both paths for protected-path checks without double-counting lines.
     const raw = m[3];
-    const paths = raw.includes(" => ")
-      ? expandRename(raw)
-      : [raw];
-    for (const p of paths) {
-      out.push({ path: p, additions: m[1] === "-" ? 0 : Number(m[1]), deletions: m[2] === "-" ? 0 : Number(m[2]) });
-    }
+    const paths = raw.includes(" => ") ? expandRename(raw) : [raw];
+    paths.forEach((p, idx) => {
+      const isTarget = idx === paths.length - 1;
+      out.push({ path: p, additions: isTarget ? additions : 0, deletions: isTarget ? deletions : 0 });
+    });
   }
   return out;
 }
@@ -175,7 +182,18 @@ export function autoRunBranchName(result: Pick<AutoRunResult, "type" | "slug">, 
   return `${result.type}/auto-${result.slug}-a${slot}-${stamp}`;
 }
 
+/** Classifies agy output pushback into hard account quota exhaustion vs transient rate limit. */
+export function classifyPushback(output: string): "quota" | "transient" | null {
+  if (/resource[_ ]exhausted|quota (?:exceeded|exhausted)|account (?:suspended|restricted|disabled)/i.test(output)) {
+    return "quota";
+  }
+  if (/\b429\b|rate[- ]limit(?:ed)?|too many requests/i.test(output)) {
+    return "transient";
+  }
+  return null;
+}
+
 /** agy output that means this account ran out of room or Google pushed back. */
 export function isQuotaPushback(output: string): boolean {
-  return /\b429\b|resource[_ ]exhausted|quota (?:exceeded|exhausted)|rate[- ]limit(?:ed)?|too many requests|account (?:suspended|restricted|disabled)/i.test(output);
+  return classifyPushback(output) !== null;
 }

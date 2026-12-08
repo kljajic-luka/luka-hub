@@ -13,9 +13,11 @@ struct RecordingActivityAttributes: ActivityAttributes {
     var paused: Bool
     /// Hard stop (30 minutes), so the timer can show how much is left.
     var limitSeconds: TimeInterval
+    /// Active audio input route name, updated live on AirPods connect/disconnect.
+    var inputName: String
   }
 
-  /// Input name at start, e.g. "AirPods Pro".
+  /// Initial input name at start, e.g. "AirPods Pro".
   var inputName: String
 }
 

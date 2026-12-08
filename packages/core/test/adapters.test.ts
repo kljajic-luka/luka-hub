@@ -27,7 +27,7 @@ import {
   isClaudeResumeRefusal,
   parseClaudeNdjsonLine
 } from "../src/adapters/claudeCodeAdapter.js";
-import { collectStreamEvents, finalTurnText } from "../src/adapters/spawnUtils.js";
+import { collectStreamEvents, finalTurnText, streamChildProcessNdjson } from "../src/adapters/spawnUtils.js";
 import { GrokBotAdapter } from "../src/adapters/grokBotAdapter.js";
 import { GrokModelAdapter } from "../src/adapters/grokModelAdapter.js";
 import type { ChildProcessLike, SpawnLike } from "../src/adapters/spawnUtils.js";
@@ -1164,5 +1164,83 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
     expect(finalConvId).toBe("new-sess");
     expect(events).toContain("tool");
     expect(events).toContain("done");
+  });
+
+  it("retries agy --help probe after transient failure and scrubs XDG_* when home is overridden", async () => {
+    let probeCalls = 0;
+    const adapter = new AntigravityAdapter({
+      bin: "agy",
+      checkBinary: async () => true,
+      probeHelp: async () => {
+        probeCalls += 1;
+        return probeCalls === 1 ? "" : AGY_HELP;
+      }
+    });
+
+    expect(await adapter.available()).toBe(false);
+    expect(await adapter.available()).toBe(true);
+    expect(probeCalls).toBe(2);
+
+    const env = buildAntigravityChildEnv(
+      {
+        HOME: "/Users/luka",
+        XDG_CONFIG_HOME: "/Users/luka/.config",
+        XDG_DATA_HOME: "/Users/luka/.local/share",
+        GOOGLE_CLOUD_PROJECT: "proj"
+      },
+      { home: "/hub/.hub/agy-accounts/1" }
+    );
+    expect(env.XDG_CONFIG_HOME).toBeUndefined();
+    expect(env.XDG_DATA_HOME).toBeUndefined();
+    expect(env.GOOGLE_CLOUD_PROJECT).toBeUndefined();
+  });
+
+  it("refuses to spawn on pre-aborted signal and kills child when consumer exits early", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let spawned = 0;
+    const abortSpawn: SpawnLike = () => {
+      spawned += 1;
+      throw new Error("should not spawn");
+    };
+    const abortedEvents: AgentEvent[] = [];
+    for await (const ev of streamChildProcessNdjson({
+      agentId: "claude",
+      command: "claude",
+      args: [],
+      signal: controller.signal,
+      spawnFn: abortSpawn,
+      parseLine: () => []
+    })) {
+      abortedEvents.push(ev);
+    }
+    expect(spawned).toBe(0);
+    expect(abortedEvents[0]?.error).toBe("Aborted");
+
+    let killed = false;
+    const hangSpawn: SpawnLike = () => {
+      const emitter = new EventEmitter();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      queueMicrotask(() => stdout.write('{"type":"delta"}\n'));
+      return Object.assign(emitter, {
+        stdout,
+        stderr,
+        kill: () => {
+          killed = true;
+          return true;
+        }
+      }) as unknown as ChildProcessLike;
+    };
+    for await (const _ev of streamChildProcessNdjson({
+      agentId: "claude",
+      command: "claude",
+      args: [],
+      spawnFn: hangSpawn,
+      parseLine: (l) => [{ type: "delta", agent: "claude", text: l }]
+    })) {
+      break;
+    }
+    expect(killed).toBe(true);
   });
 });

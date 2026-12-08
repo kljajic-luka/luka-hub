@@ -6,9 +6,11 @@ import {
   autoRunBranchName,
   checkDiffGuardrails,
   checkMergeReady,
+  classifyPushback,
   isQuotaPushback,
   parseNumstat,
   parseRunResult,
+  protectedReason,
   requiredCheckState
 } from "../src/autoRun/guardrails.js";
 import { AutoRunLedger } from "../src/autoRun/ledger.js";
@@ -411,5 +413,31 @@ describe("ledger cap and pauses", () => {
     expect(rec?.phase).toBeUndefined();
     expect(rec?.agentPid).toBeUndefined();
     expect(rec?.finishedAt).toBeDefined();
+  });
+
+  it("protects native shells, qa, core adapters, avoids rename double-count, classifies transient 429, and notifies ledger subscribers", () => {
+    expect(protectedReason("apps/mac/Sources/main.swift")).toMatch(/macOS/);
+    expect(protectedReason("apps/ios/LukaHub/LukaHubApp.swift")).toMatch(/iOS/);
+    expect(protectedReason("ops/qa/shots.mjs")).toMatch(/QA/);
+    expect(protectedReason("apps/server/src/selfUpdate.ts")).toMatch(/infrastructure/);
+    expect(protectedReason("packages/core/src/adapters/claudeCodeAdapter.ts")).toMatch(/adapters/);
+
+    const renamed = parseNumstat("10\t5\tapps/web/src/{old.ts => new.ts}\n");
+    expect(renamed.reduce((sum, f) => sum + f.additions + f.deletions, 0)).toBe(15);
+
+    expect(classifyPushback("HTTP 429 Too Many Requests")).toBe("transient");
+    expect(classifyPushback("429 RESOURCE_EXHAUSTED quota exceeded")).toBe("quota");
+    expect(classifyPushback("ok")).toBeNull();
+
+    const ledger = new AutoRunLedger(path.join(tmp(), "sub-ledger.json"));
+    let notified = 0;
+    const unsub = ledger.subscribe(() => {
+      notified += 1;
+    });
+    ledger.start({ id: "r1", slot: 1, lane: "day-one" });
+    expect(notified).toBe(1);
+    unsub();
+    ledger.update("r1", { status: "held" });
+    expect(notified).toBe(1);
   });
 });

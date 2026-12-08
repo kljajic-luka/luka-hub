@@ -21,7 +21,7 @@ import {
   VolumeX,
   X
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
   captureContext,
@@ -78,24 +78,45 @@ import {
   useAccounts
 } from "./components/AccountControls.tsx";
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
-import { CaptureModal, type CaptureDraft } from "./components/CaptureModal.tsx";
+import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
-import { CommandPalette } from "./components/CommandPalette.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
-import { DecisionHistoryModal } from "./components/DecisionHistoryModal.tsx";
-import { DiffDrawer } from "./components/DiffDrawer.tsx";
-import { DistillReviewSheet } from "./components/DistillReviewSheet.tsx";
-import { InspectorPanel, type InspectorTab } from "./components/InspectorPanel.tsx";
+import type { InspectorTab } from "./components/InspectorPanel.tsx";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
-import { MascotLabModal } from "./components/MascotLabModal.tsx";
 import { MessageList } from "./components/MessageList.tsx";
-import { MorningBriefCard } from "./components/MorningBriefCard.tsx";
-import { OutputPreviewModal } from "./components/OutputPreviewModal.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
-import { AutoRunPill, AutoRunSheet, AutoRunThreadBar } from "./components/AutoRunSupervisor.tsx";
+import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunSupervisor.tsx";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
+
+const LazyAutoRunSheet = lazy(() =>
+  import("./components/AutoRunSupervisor.tsx").then((m) => ({ default: m.AutoRunSheet }))
+);
+const LazyCaptureModal = lazy(() =>
+  import("./components/CaptureModal.tsx").then((m) => ({ default: m.CaptureModal }))
+);
+const LazyCommandPalette = lazy(() =>
+  import("./components/CommandPalette.tsx").then((m) => ({ default: m.CommandPalette }))
+);
+const LazyDecisionHistoryModal = lazy(() =>
+  import("./components/DecisionHistoryModal.tsx").then((m) => ({ default: m.DecisionHistoryModal }))
+);
+const LazyDiffDrawer = lazy(() =>
+  import("./components/DiffDrawer.tsx").then((m) => ({ default: m.DiffDrawer }))
+);
+const LazyDistillReviewSheet = lazy(() =>
+  import("./components/DistillReviewSheet.tsx").then((m) => ({ default: m.DistillReviewSheet }))
+);
+const LazyInspectorPanel = lazy(() =>
+  import("./components/InspectorPanel.tsx").then((m) => ({ default: m.InspectorPanel }))
+);
+const LazyMascotLabModal = lazy(() =>
+  import("./components/MascotLabModal.tsx").then((m) => ({ default: m.MascotLabModal }))
+);
+const LazyOutputPreviewModal = lazy(() =>
+  import("./components/OutputPreviewModal.tsx").then((m) => ({ default: m.OutputPreviewModal }))
+);
 import type {
   ActiveChainState,
   AutoRunState,
@@ -239,9 +260,10 @@ function deriveThreadTitle(prompt: string): string {
 }
 
 export function App() {
-  // ADR 0028: a page left open on an old build reloads when it comes back into view.
-  useReloadOnNewBuild();
-  const [openedBriefDate] = useState(() => briefDateFromSearch(window.location.search));
+  const canAutoReloadRef = useRef(true);
+  // ADR 0028: only reload stale build when idle and no unsaved composer drafts exist.
+  useReloadOnNewBuild(() => canAutoReloadRef.current);
+  const [openedBriefDate, setOpenedBriefDate] = useState(() => briefDateFromSearch(window.location.search));
   // Auto-run supervisor (ADR 0027): live state over SSE; a push opens the sheet with ?autoRuns=1.
   const [autoRunState, setAutoRunState] = useState<AutoRunState | null>(null);
   const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
@@ -319,9 +341,18 @@ export function App() {
   } | null>(null);
   const reviewLoadSeqRef = useRef(0);
   const [previewOutput, setPreviewOutput] = useState<RunOutputRecord | null>(null);
+  const mascotLabAllowed = useMemo(() => {
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      return import.meta.env.DEV || qs.get("lab") === "mascot" || qs.get("mascotLab") === "1";
+    } catch {
+      return import.meta.env.DEV;
+    }
+  }, []);
   const [mascotLabOpen, setMascotLabOpen] = useState(() => {
     try {
-      return new URLSearchParams(window.location.search).get("lab") === "mascot";
+      const qs = new URLSearchParams(window.location.search);
+      return qs.get("lab") === "mascot" || qs.get("mascotLab") === "1";
     } catch {
       return false;
     }
@@ -381,6 +412,7 @@ export function App() {
   const resumedQuestionRef = useRef<{ threadId: string; focus: boolean } | null>(null);
   const threadContentRef = useRef<HTMLDivElement | null>(null);
   const prevActiveRunsRef = useRef<RunSnapshot[]>([]);
+  const lastPollSigRef = useRef<string>("");
   const selectThreadRef = useRef<(thread: ThreadRecord) => Promise<void>>(async () => undefined);
   const [alwaysEdit, setAlwaysEdit] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -541,9 +573,19 @@ export function App() {
     });
   }, []);
 
+  const draftsByThreadRef = useRef(draftsByThread);
+  draftsByThreadRef.current = draftsByThread;
   useEffect(() => {
-    saveComposerDrafts(draftsByThread);
+    const timer = window.setTimeout(() => {
+      saveComposerDrafts(draftsByThreadRef.current);
+    }, 400);
+    return () => window.clearTimeout(timer);
   }, [draftsByThread]);
+  useEffect(() => {
+    const flush = () => saveComposerDrafts(draftsByThreadRef.current);
+    window.addEventListener("beforeunload", flush);
+    return () => window.removeEventListener("beforeunload", flush);
+  }, []);
 
   const setPrompt = useCallback(
     (nextVal: string | ((cur: string) => string)) => {
@@ -1004,14 +1046,26 @@ export function App() {
         if (cancelled) return;
         const previous = prevActiveRunsRef.current;
         prevActiveRunsRef.current = current;
-        setActiveRuns(current);
-        setThreadsAwaitingReply(new Set(needsReplyThreadIds));
-        setPendingReviewItems(polledPending ?? []);
+        const nextNeeds = needsReplyThreadIds ?? [];
+        const nextPending = polledPending ?? [];
         const updates = polledUnseen ?? [];
         for (const id of [...pendingReviewRef.current]) {
           if (!updates.some((item) => item.threadId === id)) pendingReviewRef.current.delete(id);
         }
-        setUnseenUpdates(updates.filter((item) => !pendingReviewRef.current.has(item.threadId)));
+        const filteredUpdates = updates.filter((item) => !pendingReviewRef.current.has(item.threadId));
+        const sig = JSON.stringify({
+          r: current.map((x) => `${x.id}:${x.status}:${x.lastSeq ?? ""}:${x.latestStep?.title ?? ""}:${x.latestNarration?.at ?? ""}`),
+          n: nextNeeds,
+          p: nextPending.map((x) => x.id),
+          u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`)
+        });
+        if (sig !== lastPollSigRef.current) {
+          lastPollSigRef.current = sig;
+          setActiveRuns(current);
+          setThreadsAwaitingReply(new Set(nextNeeds));
+          setPendingReviewItems(nextPending);
+          setUnseenUpdates(filteredUpdates);
+        }
 
         const runningThreadIds = new Set(current.map((run) => run.threadId));
         const finishedInBackground: string[] = [];
@@ -1062,12 +1116,22 @@ export function App() {
         polling = false;
       }
     }
-    void poll();
+    const schedulePoll = () => {
+      if (cancelled) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      void poll();
+    };
+    schedulePoll();
     const shouldPollFast = anyRunBusy || viewMode === "hub";
-    const interval = window.setInterval(poll, shouldPollFast ? 3500 : 12000);
+    const interval = window.setInterval(schedulePoll, shouldPollFast ? 3500 : 12000);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [anyRunBusy, viewMode, loadThreadMessages]);
 
@@ -3130,13 +3194,23 @@ export function App() {
     [openDiff, showToast]
   );
 
-  const openMascotLab = useCallback(() => setMascotLabOpen(true), []);
+  const openMascotLab = useCallback(() => {
+    if (mascotLabAllowed) setMascotLabOpen(true);
+  }, [mascotLabAllowed]);
   const openOutputPreview = useCallback((out: RunOutputRecord) => setPreviewOutput(out), []);
 
   const activeAccountModel = useMemo(() => {
     if (!isAccountAgent(selectedAgent)) return undefined;
     return accountsState.accounts?.find((a) => a.agent === selectedAgent)?.selection.model;
   }, [accountsState.accounts, selectedAgent]);
+  const autoRunModelLabel = useMemo(() => {
+    const agy = accountsState.accounts?.find((a) => a.agent === "antigravity");
+    const sel = agy?.selection.model;
+    const label = agy?.models.find((m) => m.id === sel)?.label;
+    return label ? `${label}${agy?.selection.effort ? ` (${agy.selection.effort})` : ""}` : null;
+  }, [accountsState.accounts]);
+
+  canAutoReloadRef.current = !anyRunBusy && Object.keys(draftsByThread).length === 0;
 
   const { fraction: contextFraction } = useMemo(
     () => resolveThreadContextUsage(activeThread, selectedAgent, activeAccountModel),
@@ -3176,6 +3250,47 @@ export function App() {
       })
       .catch(() => undefined);
   }, [saveCurrentScrollState]);
+
+  useEffect(() => {
+    const win = window as Window & { __lukaDeepLink?: (rawUrl: string) => void };
+    win.__lukaDeepLink = (rawUrl: string) => {
+      try {
+        const parsed = new URL(rawUrl);
+        const route = [parsed.host, parsed.pathname.replace(/^\/+/, "")].filter(Boolean).join("/");
+        if (route === "auto-runs" || route === "autoruns") {
+          setAutoRunSheetOpen(true);
+        } else if (route === "home" || route === "") {
+          goHome();
+        } else if (route.startsWith("brief/")) {
+          const date = route.slice("brief/".length);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            setOpenedBriefDate(date);
+            goHome();
+          }
+        } else if (route.startsWith("workspace/")) {
+          const wsId = decodeURIComponent(route.slice("workspace/".length));
+          if (wsId) void handleOpenWorkspace(wsId);
+        } else if (route.startsWith("thread/")) {
+          const tid = decodeURIComponent(route.slice("thread/".length));
+          const found = threadsRef.current.find((t) => t.id === tid);
+          if (found) {
+            void selectThreadRef.current(found);
+          } else if (tid) {
+            void fetchThread(tid)
+              .then((res) => {
+                if (res?.thread) void selectThreadRef.current(res.thread);
+              })
+              .catch(() => undefined);
+          }
+        }
+      } catch {
+        // Ignore malformed deep links cleanly.
+      }
+    };
+    return () => {
+      delete win.__lukaDeepLink;
+    };
+  }, [goHome, handleOpenWorkspace]);
 
   function jumpToQuestion(focus = false) {
     const cards = mainScrollRef.current?.querySelectorAll<HTMLElement>('[data-question-card="true"]');
@@ -3245,7 +3360,7 @@ export function App() {
         onJumpToQuestions={() => jumpToQuestion()}
         composerTyping={composerTyping}
         onOpenFileDiff={(filePath) => openDiff(filePath)}
-        onOpenMascotLab={openMascotLab}
+        onOpenMascotLab={mascotLabAllowed ? openMascotLab : undefined}
       />
     );
   };
@@ -3289,49 +3404,51 @@ export function App() {
   );
 
   const renderInspector = (onClose?: () => void) => (
-    <InspectorPanel
-      tab={inspectorTab}
-      onTabChange={setInspectorTab}
-      contextData={contextData}
-      decisions={decisions}
-      lessons={lessons}
-      decisionsSource={decisionsSource}
-      lessonsSource={lessonsSource}
-      outputs={outputs}
-      pendingReviewCount={reviewItems.length}
-      telemetry={telemetry}
-      gitStatus={gitStatus}
-      brainSyncStatus={brainSyncStatus}
-      brainSyncBusy={brainSyncBusy}
-      lastBrainSyncResult={lastBrainSyncResult}
-      identity={identity}
-      theme={theme}
-      alwaysEdit={alwaysEdit}
-      savedToken={getSavedToken()}
-      onSyncBrain={handleSyncBrain}
-      onOpenDiffDrawer={() => openDiff(null)}
-      onOpenCapture={(kind) => {
-        setCaptureDraft({ kind });
-        setCaptureModalOpen(true);
-      }}
-      onOpenDecisionHistory={(topic) => {
-        setDecisionModalTopic(topic);
-        setDecisionModalOpen(true);
-      }}
-      onOpenDistillReview={() => setDistillSheetOpen(true)}
-      onOpenOutput={(out) => setPreviewOutput(out)}
-      onToggleTheme={toggleTheme}
-      onSaveToken={(token) => {
-        setSavedToken(token);
-        void refreshAll();
-      }}
-      onRefreshTools={async () => {
-        const tel = await fetchTelemetry(activeWorkspaceId, true);
-        setTelemetry(tel);
-        showToast("Refreshed host tool health");
-      }}
-      onClose={onClose}
-    />
+    <Suspense fallback={null}>
+      <LazyInspectorPanel
+        tab={inspectorTab}
+        onTabChange={setInspectorTab}
+        contextData={contextData}
+        decisions={decisions}
+        lessons={lessons}
+        decisionsSource={decisionsSource}
+        lessonsSource={lessonsSource}
+        outputs={outputs}
+        pendingReviewCount={reviewItems.length}
+        telemetry={telemetry}
+        gitStatus={gitStatus}
+        brainSyncStatus={brainSyncStatus}
+        brainSyncBusy={brainSyncBusy}
+        lastBrainSyncResult={lastBrainSyncResult}
+        identity={identity}
+        theme={theme}
+        alwaysEdit={alwaysEdit}
+        savedToken={getSavedToken()}
+        onSyncBrain={handleSyncBrain}
+        onOpenDiffDrawer={(filePath) => openDiff(filePath ?? null)}
+        onOpenCapture={(kind) => {
+          setCaptureDraft({ kind });
+          setCaptureModalOpen(true);
+        }}
+        onOpenDecisionHistory={(topic) => {
+          setDecisionModalTopic(topic);
+          setDecisionModalOpen(true);
+        }}
+        onOpenDistillReview={() => setDistillSheetOpen(true)}
+        onOpenOutput={(out) => setPreviewOutput(out)}
+        onToggleTheme={toggleTheme}
+        onSaveToken={(token) => {
+          setSavedToken(token);
+          void refreshAll();
+        }}
+        onRefreshTools={async () => {
+          const tel = await fetchTelemetry(activeWorkspaceId, true);
+          setTelemetry(tel);
+          showToast("Refreshed host tool health");
+        }}
+        onClose={onClose}
+      />
+    </Suspense>
   );
 
   return (
@@ -3352,7 +3469,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              aria-label="Open companies and threads"
+              aria-label="Open projects and threads"
               className="btn-icon lg:hidden"
             >
               <PanelLeft className="h-[18px] w-[18px]" />
@@ -3461,7 +3578,7 @@ export function App() {
                   onClick={() => void handleNewThread(activeWorkspaceId)}
                   aria-label="New thread"
                   title="New thread"
-                  className="btn-icon"
+                  className={`btn-icon ${changedCount > 0 || aheadCommits > 0 ? "hidden sm:inline-flex" : ""}`}
                 >
                   <SquarePen className="h-[18px] w-[18px]" />
                 </button>
@@ -3567,7 +3684,16 @@ export function App() {
         </div>
 
         {booting ? (
-          <div className="flex-1" />
+          <div className="flex-1 overflow-y-auto px-5 pt-10 sm:px-8" aria-busy="true" aria-label="Loading workspace">
+            <div className="mx-auto max-w-3xl space-y-6 animate-pulse">
+              <div className="space-y-2">
+                <div className="h-7 w-48 rounded-lg bg-[var(--bg-card)]" />
+                <div className="h-4 w-32 rounded-md bg-[var(--bg-surface)]" />
+              </div>
+              <div className="h-28 rounded-2xl bg-[var(--bg-surface)] hairline" />
+              <div className="h-40 rounded-2xl bg-[var(--bg-surface)] hairline" />
+            </div>
+          </div>
         ) : viewMode === "hub" ? (
           <CompanyHub
             workspaces={workspaces}
@@ -3576,6 +3702,8 @@ export function App() {
             resumableThreads={resumableThreads}
             pendingReviewItems={pendingReviewItems}
             openedBriefDate={openedBriefDate}
+            autoRunState={autoRunState}
+            onOpenAutoRuns={() => setAutoRunSheetOpen(true)}
             onBriefVerdictSaved={showBriefVerdictSaved}
             onResumeThread={(thread, reason, focusConversation) => {
               if (reason !== "Unsent draft") delete scrollStateByThreadRef.current[thread.id];
@@ -3643,9 +3771,6 @@ export function App() {
                 onScroll={(event) => updateScrollProximity(event.currentTarget)}
                 className="flex-1 overflow-y-auto outline-offset-[-2px] [overflow-anchor:none] thin-scroll"
               >
-                <div className="px-3 sm:px-6">
-                  <MorningBriefCard onVerdictSaved={showBriefVerdictSaved} />
-                </div>
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
                   {awaitingHistory ? (
                     <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-[14px] text-[var(--text-muted)]">
@@ -3683,6 +3808,7 @@ export function App() {
                       activeAgySlot={agyAccountSnap?.activeAccount ?? null}
                       alreadyDistilled={alreadyDistilledOnThread}
                       distilling={distillBusy}
+                      onOpenMascotLab={mascotLabAllowed ? openMascotLab : undefined}
                       onRunErrorAction={handleRunErrorAction}
                       onSaveWhatWeLearned={handleSaveWhatWeLearned}
                       onAnswerQuestions={handleAnswerQuestions}
@@ -3857,13 +3983,13 @@ export function App() {
                   </div>
                 )}
 
-                {renderLivingBuddy()}
-
                 {activeAutoRun && (
                   <div className="mb-2">
                     <AutoRunThreadBar run={activeAutoRun} onState={setAutoRunState} onOpenSupervisor={() => setAutoRunSheetOpen(true)} />
                   </div>
                 )}
+
+                {renderLivingBuddy()}
 
                 <form
                   onSubmit={handleSend}
@@ -3934,6 +4060,8 @@ export function App() {
                       onOpenWorktreeDiff={() => openDiff(null)}
                       accounts={accountsState.accounts ?? []}
                       compactLabel={showAccountControls ? compactSelectionLabel(accountsState, selectedAgent) : null}
+                      onPickModel={(agent, model) => void accountsState.select(agent, { model })}
+                      onPickEffort={(agent, effort) => void accountsState.select(agent, { effort })}
                       pickers={
                         showAccountControls ? (
                           <>
@@ -4042,200 +4170,219 @@ export function App() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      <DiffDrawer
-        open={diffDrawerOpen}
-        onOpenChange={setDiffDrawerOpen}
-        workspaceId={activeWorkspaceId}
-        workspaceName={activeWorkspace.name}
-        threadId={activeThreadId}
-        threadTitle={activeThread?.title}
-        initialFilePath={diffInitialFile}
-        onStatusChange={(next) => {
-          if (
-            next.workspaceId === activeWorkspaceIdRef.current &&
-            (next.threadId ?? null) === activeThreadIdRef.current
-          ) {
-            setGitStatus(next);
-          }
-        }}
-        onAfterMutate={async () => {
-          await refreshAll();
-        }}
-      />
+      <Suspense fallback={null}>
+        {diffDrawerOpen && (
+          <LazyDiffDrawer
+            open={diffDrawerOpen}
+            onOpenChange={setDiffDrawerOpen}
+            workspaceId={activeWorkspaceId}
+            workspaceName={activeWorkspace.name}
+            threadId={activeThreadId}
+            threadTitle={activeThread?.title}
+            initialFilePath={diffInitialFile}
+            onStatusChange={(next) => {
+              if (
+                next.workspaceId === activeWorkspaceIdRef.current &&
+                (next.threadId ?? null) === activeThreadIdRef.current
+              ) {
+                setGitStatus(next);
+              }
+            }}
+            onAfterMutate={async () => {
+              await refreshAll();
+            }}
+          />
+        )}
 
-      <AutoRunSheet
-        open={autoRunSheetOpen}
-        onOpenChange={setAutoRunSheetOpen}
-        state={autoRunState}
-        onState={setAutoRunState}
-        onOpenThread={(threadId) => void openAutoRunThread(threadId)}
-      />
+        {autoRunSheetOpen && (
+          <LazyAutoRunSheet
+            open={autoRunSheetOpen}
+            onOpenChange={setAutoRunSheetOpen}
+            state={autoRunState}
+            onState={setAutoRunState}
+            modelLabel={autoRunModelLabel}
+            onOpenThread={(threadId) => void openAutoRunThread(threadId)}
+          />
+        )}
 
-      <CommandPalette
-        open={commandOpen}
-        onOpenChange={setCommandOpen}
-        workspaces={workspaces}
-        threads={visibleThreads}
-        personas={personas}
-        theme={theme}
-        activeWorkspaceKind={activeWorkspace.kind}
-        onGoHome={goHome}
-        onSelectWorkspace={(wsId) => void handleOpenWorkspace(wsId)}
-        onSelectThread={(thread) => void handleSelectThread(thread)}
-        onNewThread={() => void handleNewThread(activeWorkspaceId)}
-        onSelectAgent={(agentId, personaId) => void handleSelectAgent(agentId, personaId)}
-        onOpenCapture={(kind) => {
-          setCaptureDraft({ kind });
-          setCaptureModalOpen(true);
-        }}
-        onOpenDistillReview={() => {
-          if (viewMode === "hub" && pendingReviewItems.length > 0) {
-            const first = pendingReviewItems[0]!;
-            const sameWs = pendingReviewItems.filter((i) => i.workspaceId === first.workspaceId);
-            const singleThread =
-              first.threadId && sameWs.every((i) => i.threadId === first.threadId)
-                ? first.threadId
-                : null;
-            void openReviewForScope({ workspaceId: first.workspaceId, threadId: singleThread });
-            return;
-          }
-          setReviewSheetTarget(null);
-          setDistillSheetOpen(true);
-        }}
-        onNewDecision={() => {
-          setDecisionModalTopic(null);
-          setDecisionModalOpen(true);
-        }}
-        onOpenOutputs={() => openInspector("outputs")}
-        pendingReviewCount={viewMode === "hub" ? pendingReviewItems.length : reviewItems.length}
-        onOpenDiffDrawer={() => openDiff(null)}
-        onSyncBrain={() => void handleSyncBrain("sync", false)}
-        onToggleTheme={toggleTheme}
-        soundEnabled={soundEnabled}
-        onToggleSound={toggleSound}
-        onOpenMascotLab={() => setMascotLabOpen(true)}
-        onStartChain={(preset, goal) => void handleStartChain(preset, goal)}
-      />
+        {commandOpen && (
+          <LazyCommandPalette
+            open={commandOpen}
+            onOpenChange={setCommandOpen}
+            workspaces={workspaces}
+            threads={visibleThreads}
+            personas={personas}
+            theme={theme}
+            activeWorkspaceKind={activeWorkspace.kind}
+            onGoHome={goHome}
+            onSelectWorkspace={(wsId) => void handleOpenWorkspace(wsId)}
+            onSelectThread={(thread) => void handleSelectThread(thread)}
+            onNewThread={() => void handleNewThread(activeWorkspaceId)}
+            onSelectAgent={(agentId, personaId) => void handleSelectAgent(agentId, personaId)}
+            onOpenCapture={(kind) => {
+              setCaptureDraft({ kind });
+              setCaptureModalOpen(true);
+            }}
+            onOpenDistillReview={() => {
+              if (viewMode === "hub" && pendingReviewItems.length > 0) {
+                const first = pendingReviewItems[0]!;
+                const sameWs = pendingReviewItems.filter((i) => i.workspaceId === first.workspaceId);
+                const singleThread =
+                  first.threadId && sameWs.every((i) => i.threadId === first.threadId)
+                    ? first.threadId
+                    : null;
+                void openReviewForScope({ workspaceId: first.workspaceId, threadId: singleThread });
+                return;
+              }
+              setReviewSheetTarget(null);
+              setDistillSheetOpen(true);
+            }}
+            onNewDecision={() => {
+              setDecisionModalTopic(null);
+              setDecisionModalOpen(true);
+            }}
+            onOpenOutputs={() => openInspector("outputs")}
+            pendingReviewCount={viewMode === "hub" ? pendingReviewItems.length : reviewItems.length}
+            onOpenDiffDrawer={() => openDiff(null)}
+            onSyncBrain={() => void handleSyncBrain("sync", false)}
+            onToggleTheme={toggleTheme}
+            soundEnabled={soundEnabled}
+            onToggleSound={toggleSound}
+            onOpenMascotLab={mascotLabAllowed ? () => setMascotLabOpen(true) : undefined}
+            onStartChain={(preset, goal) => void handleStartChain(preset, goal)}
+          />
+        )}
 
-      <MascotLabModal
-        open={mascotLabOpen}
-        onOpenChange={setMascotLabOpen}
-      />
+        {mascotLabAllowed && mascotLabOpen && (
+          <LazyMascotLabModal
+            open={mascotLabOpen}
+            onOpenChange={setMascotLabOpen}
+          />
+        )}
 
-      <CaptureModal
-        open={captureModalOpen}
-        onOpenChange={setCaptureModalOpen}
-        workspaceId={activeWorkspaceId}
-        workspaceName={activeWorkspace.name}
-        draft={captureDraft}
-        onSaved={async (msg) => {
-          await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
-          showToast(msg);
-        }}
-      />
+        {captureModalOpen && (
+          <LazyCaptureModal
+            open={captureModalOpen}
+            onOpenChange={setCaptureModalOpen}
+            workspaceId={activeWorkspaceId}
+            workspaceName={activeWorkspace.name}
+            draft={captureDraft}
+            onSaved={async (msg) => {
+              await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
+              showToast(msg);
+            }}
+          />
+        )}
 
-      <DecisionHistoryModal
-        open={decisionModalOpen}
-        onOpenChange={setDecisionModalOpen}
-        workspaceId={activeWorkspaceId}
-        workspaceName={activeWorkspace.name}
-        initialTopic={decisionModalTopic}
-        fileSource={decisionsSource?.kind === "file" ? decisionsSource : null}
-        onSaved={async (msg) => {
-          await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
-          showToast(msg);
-        }}
-      />
+        {decisionModalOpen && (
+          <LazyDecisionHistoryModal
+            open={decisionModalOpen}
+            onOpenChange={setDecisionModalOpen}
+            workspaceId={activeWorkspaceId}
+            workspaceName={activeWorkspace.name}
+            initialTopic={decisionModalTopic}
+            fileSource={decisionsSource?.kind === "file" ? decisionsSource : null}
+            onSaved={async (msg) => {
+              await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
+              showToast(msg);
+            }}
+          />
+        )}
 
-      <DistillReviewSheet
-        open={distillSheetOpen}
-        onOpenChange={(open) => {
-          setDistillSheetOpen(open);
-          if (!open) {
-            reviewLoadSeqRef.current += 1;
-            setReviewSheetTarget(null);
-          }
-        }}
-        workspaceName={
-          reviewSheetTarget
-            ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.name ?? activeWorkspace.name)
-            : activeWorkspace.name
-        }
-        threadId={reviewSheetTarget ? reviewSheetTarget.threadId : activeThreadId}
-        items={reviewSheetTarget ? reviewSheetTarget.items : reviewItems}
-        loading={reviewSheetTarget?.loading ?? false}
-        loadError={reviewSheetTarget?.error ?? null}
-        onRetryLoad={
-          reviewSheetTarget
-            ? () => void openReviewForScope({
-                workspaceId: reviewSheetTarget.workspaceId,
-                threadId: reviewSheetTarget.threadId
-              })
-            : undefined
-        }
-        onRefresh={async () => {
-          const activityPromise = fetchRunActivity()
-            .then((res) => setPendingReviewItems(res.pendingReviewItems ?? []))
-            .catch(() => undefined);
-          if (reviewSheetTarget) {
-            const target = reviewSheetTarget;
-            await Promise.all([
-              activityPromise,
-              openReviewForScope({ workspaceId: target.workspaceId, threadId: target.threadId }),
-              fetchWorkspaces(false)
-                .then(({ workspaces: wsList }) => setWorkspaces(wsList))
-                .catch(() => undefined),
-              target.workspaceId === activeWorkspaceIdRef.current
-                ? loadWorkspaceDetails(activeWorkspaceIdRef.current, activeThreadIdRef.current)
-                : Promise.resolve()
-            ]);
-            return;
-          }
-          await Promise.all([
-            activityPromise,
-            loadWorkspaceDetails(activeWorkspaceId, activeThreadId),
-            fetchWorkspaces(false)
-              .then(({ workspaces: wsList }) => setWorkspaces(wsList))
-              .catch(() => undefined)
-          ]);
-        }}
-        onToast={showToast}
-        isRepo={
-          reviewSheetTarget
-            ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.kind ?? "brain") === "repo"
-            : activeWorkspace.kind === "repo"
-        }
-        onJumpToMessage={(messageId, itemThreadId) => {
-          const targetThreadId = itemThreadId ?? reviewSheetTarget?.threadId ?? activeThreadIdRef.current;
-          setDistillSheetOpen(false);
-          setReviewSheetTarget(null);
-          if (!targetThreadId) return;
-          if (viewModeRef.current === "thread" && activeThreadIdRef.current === targetThreadId) {
-            window.setTimeout(() => {
-              const el = mainScrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-              const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-              el?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
-            }, 220);
-            return;
-          }
-          const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
-          if (targetThread) {
-            pendingJumpMessageRef.current = { threadId: targetThread.id, messageId };
-            void handleSelectThread(targetThread);
-          }
-        }}
-      />
+        {distillSheetOpen && (
+          <LazyDistillReviewSheet
+            open={distillSheetOpen}
+            onOpenChange={(open) => {
+              setDistillSheetOpen(open);
+              if (!open) {
+                reviewLoadSeqRef.current += 1;
+                setReviewSheetTarget(null);
+              }
+            }}
+            workspaceName={
+              reviewSheetTarget
+                ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.name ?? activeWorkspace.name)
+                : activeWorkspace.name
+            }
+            threadId={reviewSheetTarget ? reviewSheetTarget.threadId : activeThreadId}
+            items={reviewSheetTarget ? reviewSheetTarget.items : reviewItems}
+            loading={reviewSheetTarget?.loading ?? false}
+            loadError={reviewSheetTarget?.error ?? null}
+            onRetryLoad={
+              reviewSheetTarget
+                ? () => void openReviewForScope({
+                    workspaceId: reviewSheetTarget.workspaceId,
+                    threadId: reviewSheetTarget.threadId
+                  })
+                : undefined
+            }
+            onRefresh={async () => {
+              const activityPromise = fetchRunActivity()
+                .then((res) => setPendingReviewItems(res.pendingReviewItems ?? []))
+                .catch(() => undefined);
+              if (reviewSheetTarget) {
+                const target = reviewSheetTarget;
+                await Promise.all([
+                  activityPromise,
+                  openReviewForScope({ workspaceId: target.workspaceId, threadId: target.threadId }),
+                  fetchWorkspaces(false)
+                    .then(({ workspaces: wsList }) => setWorkspaces(wsList))
+                    .catch(() => undefined),
+                  target.workspaceId === activeWorkspaceIdRef.current
+                    ? loadWorkspaceDetails(activeWorkspaceIdRef.current, activeThreadIdRef.current)
+                    : Promise.resolve()
+                ]);
+                return;
+              }
+              await Promise.all([
+                activityPromise,
+                loadWorkspaceDetails(activeWorkspaceId, activeThreadId),
+                fetchWorkspaces(false)
+                  .then(({ workspaces: wsList }) => setWorkspaces(wsList))
+                  .catch(() => undefined)
+              ]);
+            }}
+            onToast={showToast}
+            isRepo={
+              reviewSheetTarget
+                ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.kind ?? "brain") === "repo"
+                : activeWorkspace.kind === "repo"
+            }
+            onJumpToMessage={(messageId, itemThreadId) => {
+              const targetThreadId = itemThreadId ?? reviewSheetTarget?.threadId ?? activeThreadIdRef.current;
+              setDistillSheetOpen(false);
+              setReviewSheetTarget(null);
+              if (!targetThreadId) return;
+              if (viewModeRef.current === "thread" && activeThreadIdRef.current === targetThreadId) {
+                window.setTimeout(() => {
+                  const el = mainScrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+                  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                  el?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
+                }, 220);
+                return;
+              }
+              const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
+              if (targetThread) {
+                pendingJumpMessageRef.current = { threadId: targetThread.id, messageId };
+                void handleSelectThread(targetThread);
+              }
+            }}
+          />
+        )}
 
-      <OutputPreviewModal
-        output={previewOutput}
-        onClose={() => setPreviewOutput(null)}
-        onDelete={async (id) => {
-          await deleteOutput(id);
-          await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
-          if (activeThreadId) await loadThreadMessages(activeThreadId);
-          showToast("Deleted output");
-        }}
-      />
+        {previewOutput && (
+          <LazyOutputPreviewModal
+            output={previewOutput}
+            onClose={() => setPreviewOutput(null)}
+            onDelete={async (id) => {
+              await deleteOutput(id);
+              await loadWorkspaceDetails(activeWorkspaceId, activeThreadId);
+              if (activeThreadId) await loadThreadMessages(activeThreadId);
+              showToast("Deleted output");
+            }}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

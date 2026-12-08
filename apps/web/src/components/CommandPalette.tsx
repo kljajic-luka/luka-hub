@@ -55,7 +55,7 @@ interface CommandPaletteProps {
   onToggleTheme: () => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
-  onOpenMascotLab: () => void;
+  onOpenMascotLab?: () => void;
   onStartChain: (preset: TwoStepChainPreset, prompt: string) => void;
 }
 
@@ -278,20 +278,24 @@ export function CommandPalette({
           closeAndReset();
         }
       },
-      {
-        id: "mascot-lab",
-        group: "Preferences",
-        label: "Open Mascot Lab",
-        hint: "Pixel rig & motion",
-        icon: FlaskConical,
-        run: () => {
-          closeAndReset();
-          onOpenMascotLab();
-        }
-      },
+      ...(onOpenMascotLab
+        ? [
+            {
+              id: "mascot-lab",
+              group: "Preferences",
+              label: "Open Mascot Lab",
+              hint: "Pixel rig & motion",
+              icon: FlaskConical,
+              run: () => {
+                closeAndReset();
+                onOpenMascotLab();
+              }
+            }
+          ]
+        : []),
       ...workspaces.map((ws) => ({
         id: `ws-${ws.id}`,
-        group: "Companies",
+        group: "Projects",
         label: ws.name,
         hint: ws.kind === "brain" ? "~/luka-brain" : ws.path,
         icon: ws.kind === "brain" ? Brain : FolderGit2,
@@ -302,7 +306,7 @@ export function CommandPalette({
       }))
     ];
 
-    const order = ["Navigation", "Companies", "Agents", "Capture", "Git and brain", "Preferences"];
+    const order = ["Navigation", "Projects", "Agents", "Capture", "Git and brain", "Preferences"];
     items.sort((x, y) => order.indexOf(x.group) - order.indexOf(y.group));
 
     const q = query.trim().toLowerCase();

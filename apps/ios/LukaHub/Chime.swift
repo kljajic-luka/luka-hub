@@ -10,13 +10,17 @@ enum Chime {
 
   /// Rising two-note chime. Returns after it has played, so it isn't recorded over the start.
   static func start() async {
-    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    if HubSettings.hapticsEnabled {
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
     await play(notes: [660, 990])
   }
 
   /// Falling two-note chime.
   static func stop() async {
-    UINotificationFeedbackGenerator().notificationOccurred(.success)
+    if HubSettings.hapticsEnabled {
+      UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
     await play(notes: [990, 660])
   }
 

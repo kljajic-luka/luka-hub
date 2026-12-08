@@ -219,6 +219,10 @@ export class HubUpdater {
     };
   }
 
+  isUpdating(): boolean {
+    return this.status === "updating" || this.status === "restarting";
+  }
+
   /** Starts the update and answers at once; progress shows in `state()`. */
   async apply(): Promise<HubUpdateState> {
     if (this.status === "updating" || this.status === "restarting") throw new UpdateError(409, "The update is already running.");
@@ -242,16 +246,18 @@ export class HubUpdater {
   private async run(): Promise<void> {
     const repo = this.opts.repoDir;
     const logFile = path.join(repo, ".hub", "update.log");
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    fs.writeFileSync(logFile, `Update started ${this.now().toISOString()} from ${this.running}\n`);
     const npm = (args: string[], timeoutMs: number) => this.sh("npm", args, { cwd: repo, logFile, timeoutMs });
-    const before = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
+    let before = "";
     let pulled = false;
+    let lockChanged = false;
     try {
+      fs.mkdirSync(path.dirname(logFile), { recursive: true });
+      fs.writeFileSync(logFile, `Update started ${this.now().toISOString()} from ${this.running}\n`);
+      before = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
       const pull = await this.sh("git", ["pull", "--ff-only", "--quiet", "origin", "main"], { cwd: repo, logFile, timeoutMs: 120_000 });
       if (pull.code !== 0) throw new Error(`git pull failed: ${pull.stderr.trim().split("\n").pop() ?? ""}`);
       pulled = true;
-      const lockChanged = (await this.git(["diff", "--quiet", before, "HEAD", "--", "package-lock.json"])).code !== 0;
+      lockChanged = (await this.git(["diff", "--quiet", before, "HEAD", "--", "package-lock.json"])).code !== 0;
       if (lockChanged || !fs.existsSync(path.join(repo, "node_modules", ".package-lock.json"))) {
         this.setStep("Installing dependencies");
         const ci = await npm(["ci", "--no-audit", "--no-fund"], 15 * 60_000);
@@ -266,6 +272,10 @@ export class HubUpdater {
         this.setStep(`Built. Restarting when this finishes: ${busy[0].replace(/\.$/, "")}`);
         await new Promise((r) => setTimeout(r, this.opts.waitMs ?? 5_000));
       }
+      const remainingBusy = this.opts.busy?.() ?? [];
+      if (remainingBusy.length > 0) {
+        throw new Error(`Timed out waiting for active work to finish (${remainingBusy[0]}). Restart was skipped.`);
+      }
       this.status = "restarting";
       this.setStep("Restarting");
       // Answer the last state polls first, then stop cleanly and let the supervisor start us.
@@ -273,8 +283,11 @@ export class HubUpdater {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // Put the checkout back on the commit that is running, and its build with it.
-      if (pulled) {
+      if (pulled && before) {
         await this.git(["reset", "--hard", "--quiet", before]);
+        if (lockChanged) {
+          await npm(["ci", "--no-audit", "--no-fund"], 15 * 60_000);
+        }
         const rebuilt = await npm(["run", "build"], 15 * 60_000);
         if (rebuilt.code !== 0) this.opts.log?.("[update] the rollback build failed too; run npm run build by hand.");
       }

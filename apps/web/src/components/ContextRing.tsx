@@ -62,6 +62,13 @@ export function ContextRing({
     pctLabel = formatTokens(ctxUsage.usedTokens);
     headline = `${formatTokens(ctxUsage.usedTokens)} input tokens`;
     detail = sessionId ? `CLI session ${sessionId.slice(0, 8)} active` : "Latest turn usage";
+  } else if (contextBudget && contextBudget.injectionMode === "global-only") {
+    fraction = contextBudget.maxChars > 0 ? Math.min(1, Math.max(0, contextBudget.usedChars / contextBudget.maxChars)) : 0;
+    const pct = Math.round(fraction * 100);
+    headline = `${formatChars(contextBudget.usedChars)} Global Brain + repo AGENTS.md (${pct}%)`;
+    detail = sessionId
+      ? `CLI session ${sessionId.slice(0, 8)} active · Global Brain injected`
+      : "Global Brain injected · repo reads its own AGENTS.md";
   } else if (contextBudget && contextBudget.injected === false) {
     fraction = 0;
     pctLabel = null;
@@ -202,9 +209,11 @@ export function ContextRing({
 
           {contextBudget && (
             <div className="mt-2.5 border-t border-[var(--border-hairline)] pt-2 text-[11.5px] text-[var(--text-subtle)]">
-              {contextBudget.injected === false
-                ? "Repo instructions: AGENTS.md directly (0 hub prefix)"
-                : `Brain bundle: ${formatChars(contextBudget.usedChars)} / ${formatChars(contextBudget.maxChars)}${sessionId ? " (sent on turn 1; CLI keeps history)" : ""}`}
+              {contextBudget.injectionMode === "global-only"
+                ? `Layer 1 Global Brain (${formatChars(contextBudget.usedChars)}) + repo AGENTS.md`
+                : contextBudget.injected === false
+                  ? "Repo instructions: AGENTS.md directly (0 hub prefix)"
+                  : `Brain bundle: ${formatChars(contextBudget.usedChars)} / ${formatChars(contextBudget.maxChars)}${sessionId ? " (sent on turn 1; CLI keeps history)" : ""}`}
             </div>
           )}
 

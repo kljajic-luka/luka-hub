@@ -87,6 +87,12 @@ describe("createProjectRepo", () => {
     expect(state).toContain("## Open questions");
     const log = await runGit(["log", "--format=%an|%s"], { cwd: project.path });
     expect(log.stdout.trim()).toBe("Luka Test|chore: start project in Luka Hub");
+    // Day-1 kit artifacts are all committed cleanly.
+    expect(await fs.readFile(path.join(project.path, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+    expect(await fs.readFile(path.join(project.path, "CHARTER.md"), "utf8")).toContain("Sell sourdough from a tiny bakery site");
+    expect(await fs.readFile(path.join(project.path, "docs", "LESSONS.md"), "utf8")).toContain("# Lessons");
+    expect(await fs.readFile(path.join(project.path, "docs", "decisions", "000-template.md"), "utf8")).toContain("## Decision");
+    expect((await fs.stat(path.join(project.path, "scripts", "verify.sh"))).mode & 0o111).toBeGreaterThan(0);
     // Run outputs live in .hub/: creating one must not dirty the fresh project.
     await fs.mkdir(path.join(project.path, ".hub", "runs"), { recursive: true });
     await fs.writeFile(path.join(project.path, ".hub", "runs", "x.txt"), "x");

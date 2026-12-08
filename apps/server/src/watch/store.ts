@@ -152,18 +152,21 @@ export class WatchStore {
   private readonly db: DatabaseSync;
 
   constructor(
-    dbPath: string,
+    private readonly dbPath: string,
     private readonly now: () => Date = () => new Date()
   ) {
     if (dbPath !== ":memory:") {
       fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
     }
-    this.db = new DatabaseSync(dbPath);
+    this.db = new DatabaseSync(dbPath, { timeout: 5000 });
     if (dbPath !== ":memory:") {
       this.db.exec("PRAGMA journal_mode = WAL;");
+      this.db.exec("PRAGMA synchronous = NORMAL;");
     }
+    this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.migrate();
+    this.pruneOldObservations();
   }
 
   private migrate(): void {
@@ -219,7 +222,37 @@ export class WatchStore {
   }
 
   close(): void {
+    try {
+      if (this.dbPath !== ":memory:") {
+        this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      }
+      this.db.exec("PRAGMA optimize;");
+    } catch {
+      // Ignore shutdown pragma failures.
+    }
     this.db.close();
+  }
+
+  private withWriteTx<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const res = fn();
+      this.db.exec("COMMIT");
+      return res;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // Ignore rollback errors.
+      }
+      throw err;
+    }
+  }
+
+  pruneOldObservations(maxAgeDays = 90): number {
+    const cutoff = new Date(this.now().getTime() - maxAgeDays * 86_400_000).toISOString();
+    const res = this.db.prepare("DELETE FROM watch_observations WHERE last_seen_at < ?").run(cutoff);
+    return Number(res.changes);
   }
 
   // ---- Observations --------------------------------------------------------
@@ -229,25 +262,27 @@ export class WatchStore {
    * `last_seen_at`, so polling an unchanged state every 5 minutes adds no rows.
    */
   record(input: ObservationInput): { inserted: boolean; record: ObservationRecord } {
-    const at = this.now().toISOString();
-    const res = this.db
-      .prepare(
-        `INSERT INTO watch_observations
-           (idempotency_key, collector, subject, status, data_json, observed_at, last_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(idempotency_key) DO NOTHING`
-      )
-      .run(input.idempotencyKey, input.collector, input.subject, input.status, JSON.stringify(input.data ?? null), at, at);
-    const inserted = Number(res.changes) > 0;
-    if (!inserted) {
-      this.db
-        .prepare("UPDATE watch_observations SET last_seen_at = ? WHERE idempotency_key = ?")
-        .run(at, input.idempotencyKey);
-    }
-    const row = this.db
-      .prepare("SELECT * FROM watch_observations WHERE idempotency_key = ?")
-      .get(input.idempotencyKey) as unknown as ObservationRow;
-    return { inserted, record: toObservation(row) };
+    return this.withWriteTx(() => {
+      const at = this.now().toISOString();
+      const res = this.db
+        .prepare(
+          `INSERT INTO watch_observations
+             (idempotency_key, collector, subject, status, data_json, observed_at, last_seen_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(idempotency_key) DO NOTHING`
+        )
+        .run(input.idempotencyKey, input.collector, input.subject, input.status, JSON.stringify(input.data ?? null), at, at);
+      const inserted = Number(res.changes) > 0;
+      if (!inserted) {
+        this.db
+          .prepare("UPDATE watch_observations SET last_seen_at = ? WHERE idempotency_key = ?")
+          .run(at, input.idempotencyKey);
+      }
+      const row = this.db
+        .prepare("SELECT * FROM watch_observations WHERE idempotency_key = ?")
+        .get(input.idempotencyKey) as unknown as ObservationRow;
+      return { inserted, record: toObservation(row) };
+    });
   }
 
   /** The most recently seen observation per subject for one collector. */
@@ -335,20 +370,22 @@ export class WatchStore {
    * The last edit is kept even after a later Approve or Reject; `status` says which applies.
    */
   setVerdict(date: string, input: BriefVerdictInput): MorningBriefRecord | null {
-    const at = this.now().toISOString();
-    const onlyPending = input.via === "push" ? " AND status = 'pending'" : "";
-    const res = this.db
-      .prepare(
-        `UPDATE morning_briefs
-         SET status = ?, edited_markdown = COALESCE(?, edited_markdown), reason = ?, verdict_at = ?
-         WHERE date = ?${onlyPending}`
-      )
-      .run(input.verdict, input.editedMarkdown ?? null, input.reason ?? null, at, date);
-    if (Number(res.changes) === 0) return null;
-    this.db
-      .prepare("INSERT INTO morning_brief_verdicts (date, verdict, reason, via, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(date, input.verdict, input.reason ?? null, input.via ?? "card", at);
-    return this.getBrief(date);
+    return this.withWriteTx(() => {
+      const at = this.now().toISOString();
+      const onlyPending = input.via === "push" ? " AND status = 'pending'" : "";
+      const res = this.db
+        .prepare(
+          `UPDATE morning_briefs
+           SET status = ?, edited_markdown = COALESCE(?, edited_markdown), reason = ?, verdict_at = ?
+           WHERE date = ?${onlyPending}`
+        )
+        .run(input.verdict, input.editedMarkdown ?? null, input.reason ?? null, at, date);
+      if (Number(res.changes) === 0) return null;
+      this.db
+        .prepare("INSERT INTO morning_brief_verdicts (date, verdict, reason, via, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(date, input.verdict, input.reason ?? null, input.via ?? "card", at);
+      return this.getBrief(date);
+    });
   }
 
   listVerdicts(date: string): Array<{ verdict: BriefVerdict; reason: string | null; via: string; createdAt: string }> {

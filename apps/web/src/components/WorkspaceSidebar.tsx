@@ -61,15 +61,8 @@ function rowClass(active: boolean): string {
   }`;
 }
 
-function RailTooltip({ label }: { label: string }) {
-  return (
-    <span
-      role="tooltip"
-      className="pointer-events-none invisible absolute left-[calc(100%+8px)] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] opacity-0 shadow-[var(--shadow-elevated)] hairline transition-opacity duration-150 group-hover/rail:visible group-hover/rail:opacity-100 group-focus-within/rail:visible group-focus-within/rail:opacity-100"
-    >
-      {label}
-    </span>
-  );
+function RailTooltip({ label: _label }: { label: string }) {
+  return null;
 }
 
 function SidebarElapsed({ startedAt }: { startedAt: string }) {
@@ -134,10 +127,24 @@ export function WorkspaceSidebar({
   onOpenCommandPalette,
   onRefresh
 }: WorkspaceSidebarProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const t = window.setTimeout(() => setConfirmDeleteId(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDeleteId]);
+
   const listRef = useRef<HTMLDivElement>(null);
   const pull = usePullToRefresh(listRef, collapsed ? undefined : onRefresh);
-  const workspaceThreads = threads.filter((t) => t.workspaceId === activeWorkspaceId);
+  const workspaceThreads =
+    viewMode === "hub"
+      ? threads.slice(0, 12)
+      : threads.filter((t) => t.workspaceId === activeWorkspaceId);
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
+  const defaultNewThreadWsId =
+    viewMode === "hub"
+      ? (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId)
+      : activeWorkspaceId;
   const runningByThreadId = new Map<string, RunSnapshot>();
   const runningWorkspaceIds = new Set<string>();
   const unseenByThreadId = new Map<string, { kind: "review" | "stopped"; headline: string }>();
@@ -196,7 +203,7 @@ export function WorkspaceSidebar({
         </div>
 
         {/* Scrollable icons */}
-        <div className="mt-2 flex flex-1 flex-col items-center gap-1.5 overflow-y-auto no-scrollbar px-1.5 pb-3">
+        <div className="mt-2 flex flex-1 flex-col items-center gap-1.5 overflow-y-auto overflow-x-hidden no-scrollbar px-1.5 pb-3">
           <div className="group/rail relative">
             <button
               type="button"
@@ -213,6 +220,27 @@ export function WorkspaceSidebar({
             </button>
             <RailTooltip label="Home" />
           </div>
+
+          {needsYouThreads.map((t) => {
+            const active = t.id === activeThreadId && viewMode === "thread";
+            return (
+              <div key={`need-${t.id}`} className="group/rail relative">
+                <button
+                  type="button"
+                  onClick={() => onSelectThread(t)}
+                  aria-label={`${t.title} (Needs you)`}
+                  title={`${t.title} · Needs you`}
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] text-[13px] font-semibold text-[var(--status-warn)] transition-colors ${
+                    active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  ?
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--status-warn)] ring-2 ring-[var(--bg-sidebar)]" />
+                </button>
+                <RailTooltip label={`${t.title} (Needs you)`} />
+              </div>
+            );
+          })}
 
           <div className="my-1 h-px w-6 bg-[var(--border-hairline)]" />
 
@@ -253,7 +281,7 @@ export function WorkspaceSidebar({
             );
           })}
 
-          {(runningThreads.length > 0 || needsYouThreads.length > 0 || finishedUnreadThreads.length > 0 || reviewThreads.length > 0) && (
+          {(runningThreads.length > 0 || finishedUnreadThreads.length > 0 || reviewThreads.length > 0) && (
             <>
               <div className="my-1 h-px w-6 bg-[var(--border-hairline)]" />
               {runningThreads.map((t) => {
@@ -283,27 +311,6 @@ export function WorkspaceSidebar({
                   </div>
                 );
               })}
-
-              {needsYouThreads.map((t) => {
-                  const active = t.id === activeThreadId && viewMode === "thread";
-                  return (
-                    <div key={`need-${t.id}`} className="group/rail relative">
-                      <button
-                        type="button"
-                        onClick={() => onSelectThread(t)}
-                        aria-label={`${t.title} (Needs you)`}
-                        title={`${t.title} · Needs you`}
-                        className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] text-[13px] font-semibold text-[var(--status-warn)] transition-colors ${
-                          active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
-                        }`}
-                      >
-                        ?
-                        <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--status-warn)] ring-2 ring-[var(--bg-sidebar)]" />
-                      </button>
-                      <RailTooltip label={`${t.title} (Needs you)`} />
-                    </div>
-                  );
-                })}
 
               {reviewThreads.map((t) => {
                 const active = t.id === activeThreadId && viewMode === "thread";
@@ -447,9 +454,9 @@ export function WorkspaceSidebar({
           </button>
         </nav>
 
-        {/* Companies */}
+        {/* Projects */}
         <section>
-          <div className="eyebrow px-2.5 pb-1.5">Companies</div>
+          <div className="eyebrow px-2.5 pb-1.5">Projects</div>
           <div className="space-y-0.5">
             {workspaces.map((ws) => {
               const active = ws.id === activeWorkspaceId && viewMode === "thread";
@@ -508,15 +515,19 @@ export function WorkspaceSidebar({
           </div>
         </section>
 
-        {/* Threads in active company */}
+        {/* Threads in active project or recent across all projects */}
         <section>
           <div className="flex items-center justify-between pb-1.5 pl-2.5 pr-1">
             <span className="eyebrow truncate">
-              {activeWorkspace ? `${activeWorkspace.name} threads` : "Threads"}
+              {viewMode === "hub"
+                ? "Recent threads"
+                : activeWorkspace
+                  ? `${activeWorkspace.name} threads`
+                  : "Threads"}
             </span>
             <button
               type="button"
-              onClick={() => onNewThread(activeWorkspaceId)}
+              onClick={() => onNewThread(defaultNewThreadWsId)}
               title="New thread"
               aria-label="New thread"
               className="btn-icon btn-icon-sm !h-7 !w-7"
@@ -528,7 +539,7 @@ export function WorkspaceSidebar({
           {workspaceThreads.length === 0 ? (
             <button
               type="button"
-              onClick={() => onNewThread(activeWorkspaceId)}
+              onClick={() => onNewThread(defaultNewThreadWsId)}
               className="min-h-[44px] w-full rounded-[10px] px-2.5 py-2 text-left text-[13px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:min-h-0"
             >
               Start the first thread
@@ -629,14 +640,38 @@ export function WorkspaceSidebar({
                         </div>
                       )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteThread(t.id)}
-                      aria-label={`Delete thread ${t.title}`}
-                      className="btn-icon btn-icon-sm mr-1 opacity-0 hover:!text-[var(--status-err)] focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-60"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {confirmDeleteId === t.id ? (
+                      <div className="mr-1 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            onDeleteThread(t.id);
+                          }}
+                          aria-label={`Confirm delete thread ${t.title}`}
+                          className="min-h-[32px] rounded-md bg-[var(--diff-del-bg)] px-2 text-[11px] font-medium text-[var(--status-err)] hover:opacity-90"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          aria-label="Cancel delete"
+                          className="min-h-[32px] rounded-md px-1.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-active)]"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(t.id)}
+                        aria-label={`Delete thread ${t.title}`}
+                        className="btn-icon btn-icon-sm mr-1 opacity-0 hover:!text-[var(--status-err)] focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-60"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 );
               })}

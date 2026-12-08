@@ -14,7 +14,7 @@ import {
   autoRunBranchName,
   checkDiffGuardrails,
   checkMergeReady,
-  isQuotaPushback,
+  classifyPushback,
   parseNumstat,
   parseRunResult,
   requiredCheckState,
@@ -154,6 +154,8 @@ export interface RunnerHooks {
   onFinish?: (run: AutoRunRecord) => void;
   /** Every run of a batch has finished. */
   onBatchDone?: (batchId: string, runs: AutoRunRecord[]) => void;
+  /** Run verified cleanly on its first pass (zero repair turns). */
+  onVerifiedFirstPass?: (run: AutoRunRecord) => void;
 }
 
 export interface AutoRunnerOptions {
@@ -180,6 +182,8 @@ export interface AutoRunnerOptions {
   ciTimeoutMs?: number;
   ciPollMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Optional read-only diff review before squash-merging an auto-run PR. */
+  preMergeReview?: (input: { id: string; slot: number; worktree: string; title: string }) => Promise<{ ok: boolean; reason?: string }>;
 }
 
 const CHECK_SCRIPTS = ["typecheck", "lint", "test", "build"] as const;
@@ -667,9 +671,12 @@ export class AutoRunner {
         }
         if (raw === undefined) {
           const output = `${agent.errors.join("\n")}\n${readLogTail(p.logFile)}`;
-          if (isQuotaPushback(output)) {
-            const until = this.ledger.pause(slot);
-            return (result = this.finish(id, { status: "failed", reasons: [`Google pushed back (quota or rate limit). A${slot} paused until ${until.toISOString()}.`] }));
+          const pushback = classifyPushback(output);
+          if (pushback) {
+            const hours = pushback === "transient" ? 0.25 : 24;
+            const until = this.ledger.pause(slot, hours);
+            const detail = pushback === "transient" ? "Transient rate limit (429)" : "Google pushed back (quota or rate limit)";
+            return (result = this.finish(id, { status: "failed", reasons: [`${detail}. A${slot} paused until ${until.toISOString()}.`] }));
           }
           const why = agent.timedOut
             ? "The agent timed out."
@@ -740,6 +747,10 @@ export class AutoRunner {
     const checks = await this.localChecks(worktree, runDir, signal);
     if (checks.aborted) return "aborted";
     if (!checks.ok) return { kind: "checks", reasons: checks.reasons, ...(checks.tail ? { details: checks.tail } : {}) };
+    const rec = this.ledger.get(id);
+    if (rec && (!rec.repairs || rec.repairs.length === 0)) {
+      this.opts.hooks?.onVerifiedFirstPass?.(rec);
+    }
     this.checkedHead.set(id, await this.head(worktree));
     return "ok";
   }
@@ -895,7 +906,11 @@ export class AutoRunner {
    * after our own fetch missed moves that another fetch had already picked up.
    */
   async syncWithMain(worktree: string): Promise<{ moved: boolean; conflict?: string[] }> {
-    await this.git(["fetch", "--quiet", "origin", "main"], worktree, { timeoutMs: 120_000 });
+    const fetched = await this.git(["fetch", "--quiet", "origin", "main"], worktree, { timeoutMs: 120_000 });
+    if (fetched.code !== 0) {
+      this.log(`git fetch origin main failed: ${fetched.stderr.trim() || `exit ${fetched.code}`}`);
+      return { moved: false };
+    }
     const contained = await this.git(["merge-base", "--is-ancestor", "origin/main", "HEAD"], worktree);
     if (contained.code === 0) return { moved: false };
     const who = this.opts.gitIdentity;
@@ -1139,6 +1154,20 @@ export class AutoRunner {
       }
       if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
 
+      if (this.opts.preMergeReview) {
+        const review = await this.opts.preMergeReview({ id, slot: p.slot, worktree, title: result.title }).catch(() => ({ ok: true as const }));
+        if (!review.ok) {
+          return {
+            repair: {
+              kind: "checks",
+              reasons: [review.reason || "Pre-merge review flagged an issue."],
+              details: review.reason
+            },
+            hasPr
+          };
+        }
+      }
+
       // From here Stop waits: the merge call is never interrupted.
       this.setPhase(id, "merging");
       const merge = await this.gh(["pr", "merge", prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
@@ -1296,7 +1325,8 @@ export class AutoRunner {
     return this.enqueuePublish(control, `revert-${id}`, async (): Promise<AutoRunRecord> => {
       const wt = path.join(this.autoRunDir, "worktrees", `revert-${id}`);
       const branch = autoRunBranchName({ type: "fix", slug: `revert-${id}`.slice(0, 40) }, rec.slot, startedAt);
-      await this.git(["fetch", "--quiet", "origin", "main"], this.opts.repoDir, { timeoutMs: 120_000 });
+      const fetch = await this.git(["fetch", "--quiet", "origin", "main"], this.opts.repoDir, { timeoutMs: 120_000 });
+      if (fetch.code !== 0) return fail([`git fetch origin main failed: ${fetch.stderr.trim() || `exit ${fetch.code}`}`]);
       const add = await this.git(["worktree", "add", "--quiet", "--no-track", "-b", branch, wt, "origin/main"]);
       if (add.code !== 0) return fail([`git worktree add failed: ${add.stderr.trim()}`]);
       try {
