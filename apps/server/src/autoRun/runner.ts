@@ -1099,10 +1099,16 @@ export class AutoRunner {
 
       let prUrl = known?.prUrl;
       if (!prUrl) {
+        let shots = 0;
+        try {
+          shots = fs.readdirSync(path.join(p.paths.runDir, "shots")).filter((f) => f.endsWith(".png")).length;
+        } catch {
+          shots = 0;
+        }
         const footer = [
           "",
           "---",
-          `Autonomous improvement run (ADR 0026): A${p.slot}, lane "${p.laneName}", ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT}). The runner checked the diff guardrails and ran typecheck, lint, test and build on the rebased branch before pushing.`
+          `Autonomous improvement run (ADR 0026): A${p.slot}, lane "${p.laneName}", ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT}). The runner checked the diff guardrails and ran typecheck, lint, test and build on the rebased branch before pushing.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
         ].join("\n");
         const bodyFile = path.join(p.paths.runDir, "pr-body.md");
         fs.writeFileSync(bodyFile, `${result.body}${footer}\n`, { mode: 0o600 });

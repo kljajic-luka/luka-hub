@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import {
   appendProgressText,
@@ -17,9 +18,9 @@ import { createRunNarrator, type RunNarratorController } from "../narrator.js";
 import { upsertRunActivity, type RunManager } from "../runs.js";
 import type { PushMessage, PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
-import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL } from "./guardrails.js";
+import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, MAX_CHANGED_FILES, MAX_CHANGED_LINES } from "./guardrails.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
-import { AUTO_RUN_LANES, laneForSlot } from "./prompt.js";
+import { AUTO_RUN_LANES, clipWords, laneForSlot } from "./prompt.js";
 import { AutoRunner, RunnerError, phaseWords, type BatchStart, type Shell, type TurnSink } from "./runner.js";
 
 /**
@@ -65,6 +66,13 @@ export interface AutoRunNow {
   at: string;
 }
 
+/** A screenshot the run left in its run folder (ADR 0028): its visual receipt. */
+export interface AutoRunShot {
+  file: string;
+  width?: number;
+  theme?: "light" | "dark";
+}
+
 export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | "log" | "worktree"> {
   day: "today" | "yesterday" | "earlier";
   /** This hub drives it, so Stop and Steer work. */
@@ -81,6 +89,12 @@ export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | 
   canDiscard: boolean;
   canRevert: boolean;
   needsYou: boolean;
+  /** In the publish queue: 1 is publishing now, 2 is next (ADR 0028). */
+  queuePosition?: number;
+  /** The repair turn running now, in one line. */
+  repairing?: string;
+  /** Screenshots in the run folder, served by `/api/auto-runs/:id/shots/:file`. */
+  shots?: AutoRunShot[];
 }
 
 export interface AutoRunAccountView {
@@ -101,6 +115,8 @@ export interface AutoRunState {
   cap: number;
   capSource: "app" | "env" | "default";
   usedToday: number;
+  /** The diff guardrails' size limits, for the budget meter (guardrails.ts). */
+  limits: { lines: number; files: number };
   accounts: AutoRunAccountView[];
   /** Today's and yesterday's runs (plus any still running), newest first. */
   runs: AutoRunView[];
@@ -160,12 +176,29 @@ export async function branchChanges(worktree: string): Promise<FileChangeSummary
 
 const MUTATING_TOOL = /write|replace|edit|create|delete|remove|move|rename|patch/i;
 
+/** A screenshot file name the shots route will serve: plain, PNG, no path parts. */
+export const SHOT_FILE = /^[a-z0-9][a-z0-9._-]{0,90}\.png$/i;
+
+/** `home-390-dark.png` → width 390, dark (the QA kit's naming). */
+function describeShot(file: string): AutoRunShot {
+  const m = file.match(/-(\d{3,4})-(light|dark)(?:-reduced)?\.png$/i);
+  return m ? { file, width: Number(m[1]), theme: m[2].toLowerCase() as "light" | "dark" } : { file };
+}
+
+/** Phone widths first, then the desktop, dark before light: the phone is where Luka reads. */
+function shotOrder(a: AutoRunShot, b: AutoRunShot): number {
+  const w = (s: AutoRunShot) => (s.width ? (s.width < 700 ? s.width : 10_000 + s.width) : 99_999);
+  return w(a) - w(b) || (a.theme === b.theme ? a.file.localeCompare(b.file) : a.theme === "dark" ? -1 : 1);
+}
+
 export class AutoRunService {
   readonly runner: AutoRunner;
   private readonly now: () => Date;
   private readonly listeners = new Set<(state: AutoRunState) => void>();
   /** autoRunId → the hub run streaming its current agy turn. */
   private readonly turns = new Map<string, { hubRunId: string }>();
+  /** autoRunId → when its agent last thought or used a tool (the "now" line's clock). */
+  private readonly stepAt = new Map<string, number>();
   private changeTimer: NodeJS.Timeout | null = null;
   private lastEmit = 0;
   /** Runs that already sent a "needs you" push (no double push in the batch summary). */
@@ -263,6 +296,7 @@ export class AutoRunService {
       cap,
       capSource: source,
       usedToday: ledger.startedToday().filter((r) => !r.dryRun).length,
+      limits: { lines: MAX_CHANGED_LINES, files: MAX_CHANGED_FILES },
       accounts,
       runs: shown.map((r) => this.view(r, today, yesterday))
     };
@@ -285,7 +319,10 @@ export class AutoRunService {
       external: running && !live,
       hasWorktree,
       ...(turn ? { hubRunId: turn.hubRunId } : {}),
-      ...(running ? { now: this.nowLine(r, turn?.hubRunId) } : {}),
+      ...(running ? { now: this.nowLine(r, turn?.hubRunId, worktree) } : {}),
+      ...(this.runner.queuePosition(r.id) ? { queuePosition: this.runner.queuePosition(r.id) } : {}),
+      ...(running && r.repairs?.length && !r.repairs[r.repairs.length - 1].endedAt ? { repairing: r.repairs[r.repairs.length - 1].summary } : {}),
+      ...this.shotsOf(r.id),
       laneName: laneForSlot(r.slot).name,
       canStop: live && r.phase !== "merging",
       canSteer:
@@ -297,25 +334,64 @@ export class AutoRunService {
     };
   }
 
-  /** What a running run is doing, in one plain line. */
-  private nowLine(r: AutoRunRecord, hubRunId?: string): AutoRunNow {
+  /** The run's screenshots, phone first, from `runs/<id>/shots` (ADR 0028). */
+  private shotsOf(id: string): { shots?: AutoRunShot[] } {
+    try {
+      const dir = path.join(this.runner.autoRunDir, "runs", id, "shots");
+      const files = fs.readdirSync(dir).filter((f) => SHOT_FILE.test(f));
+      return files.length ? { shots: files.map(describeShot).sort(shotOrder).slice(0, 12) } : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** The absolute path of one of a run's screenshots, or null when it isn't one. */
+  shotPath(id: string, file: string): string | null {
+    if (!SHOT_FILE.test(file) || !this.runner.ledger.get(id)) return null;
+    const dir = path.join(this.runner.autoRunDir, "runs", id, "shots");
+    const full = path.join(dir, file);
+    if (path.dirname(full) !== dir) return null;
+    try {
+      // A symlink out of the run's own shots folder is never served.
+      const real = fs.realpathSync(full);
+      return path.dirname(real) === fs.realpathSync(dir) && fs.statSync(real).isFile() ? real : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * What a running run is doing, in one plain line. The newest of the narrator's sentence
+   * and the agent's last step wins (an older sentence never hides a newer step), and paths
+   * are shown from the worktree, not from the disk root.
+   */
+  private nowLine(r: AutoRunRecord, hubRunId?: string, worktree?: string): AutoRunNow {
     const snap = hubRunId ? this.opts.runs.get(hubRunId) : undefined;
     const at = this.now().toISOString();
+    const queue = this.runner.queuePosition(r.id);
     if (r.phase && r.phase !== "building") {
       const detail =
         r.phase === "waiting-ci" && r.prUrl
           ? `Waiting for CI on PR #${prNumber(r.prUrl)}.`
-          : r.phase === "publishing" && !r.prUrl
-            ? "Waiting its turn to rebase, push and open the PR."
-            : `${AUTO_RUN_PHASE_LABEL[r.phase]}.`;
+          : r.phase === "publishing" && queue && queue > 1
+            ? `${queue === 2 ? "Next" : ordinal(queue)} in line to merge. It rebases on main when its turn comes.`
+            : r.phase === "publishing" && !r.prUrl
+              ? "Rebasing on main, then pushing and opening the PR."
+              : `${AUTO_RUN_PHASE_LABEL[r.phase]}.`;
       return { text: detail, source: "phase", at };
     }
-    if (snap?.latestNarration) return { text: snap.latestNarration.text, source: "narrator", at: snap.latestNarration.at };
+    const repairing = r.repairs?.length && !r.repairs[r.repairs.length - 1].endedAt ? r.repairs[r.repairs.length - 1].summary : null;
+    const narration = snap?.latestNarration;
+    const stepAt = this.stepAt.get(r.id) ?? 0;
+    if (narration && Date.parse(narration.at) >= stepAt - 1_500) return { text: narration.text, source: "narrator", at: narration.at };
     if (snap?.latestStep) {
-      if (snap.latestStep.kind === "thinking") return { text: "Thinking it through.", source: "step", at };
-      const step = describeStep({ title: snap.latestStep.title, detail: snap.latestStep.detail }, "running");
-      return { text: `${step.verb}${step.target ? ` ${step.target}` : ""}.`, source: "step", at };
+      const stepIso = new Date(stepAt || Date.now()).toISOString();
+      if (snap.latestStep.kind === "thinking") return { text: repairing ? `${repairing}.` : "Thinking it through.", source: "step", at: stepIso };
+      const strip = (t?: string) => (t && worktree ? t.split(`${worktree}/`).join("").split(worktree).join(".") : t);
+      const step = describeStep({ title: snap.latestStep.title, detail: strip(snap.latestStep.detail) }, "running");
+      return { text: `${step.verb}${step.target ? ` ${step.target}` : ""}.`, source: "step", at: stepIso };
     }
+    if (repairing) return { text: `${repairing}.`, source: "phase", at };
     return { text: r.phase === "building" ? "Starting the agent." : "Getting ready.", source: "phase", at };
   }
 
@@ -489,7 +565,7 @@ export class AutoRunService {
       const thread = this.opts.db.getThread(rec.threadId);
       const lane = laneForSlot(rec.slot);
       if (thread && thread.title.startsWith(`A${rec.slot} · ${lane.name}`)) {
-        this.opts.db.updateThread(rec.threadId, { title: `A${rec.slot} · ${rec.claim.topic}`.slice(0, 120) });
+        this.opts.db.updateThread(rec.threadId, { title: clipWords(`A${rec.slot} · ${rec.claim.topic}`, 120) });
       }
     } catch {
       // The thread was deleted; the run goes on.
@@ -500,7 +576,7 @@ export class AutoRunService {
     return this.listeners.size > 0 || (hubRunId ? this.opts.runs.listenerCount(hubRunId) > 0 : false);
   }
 
-  private openTurn(rec: AutoRunRecord, turn: { prompt: string; steer?: string }): TurnSink | undefined {
+  private openTurn(rec: AutoRunRecord, turn: { prompt: string; steer?: string; repair?: string }): TurnSink | undefined {
     const threadId = rec.threadId;
     const thread = threadId ? this.opts.db.getThread(threadId) : null;
     if (!thread || !threadId) return undefined;
@@ -513,14 +589,16 @@ export class AutoRunService {
       role: "user",
       content: turn.steer
         ? turn.steer
-        : [
+        : turn.repair
+          ? `**Repair from the runner.** ${turn.repair}. The agent gets the exact reason and fixes it in this conversation; the guardrails, the checks and the merge gate run again afterwards.`
+          : [
             `Autonomous run on **A${rec.slot}**, lane **${lane.name}**, ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT})${rec.dryRun ? ", dry run" : ""}.`,
             "",
             lane.focus,
             "",
             "Find one meaningful gap in this lane, build it, verify it, commit it and leave a receipt. The runner checks the guardrails and merges on green CI (ADR 0026)."
           ].join("\n"),
-      metadata: { autoRun: { id: rec.id, kind: turn.steer ? "steer" : "brief" } }
+      metadata: { autoRun: { id: rec.id, kind: turn.steer ? "steer" : turn.repair ? "repair" : "brief" } }
     });
     } catch {
       return undefined;
@@ -585,7 +663,10 @@ export class AutoRunService {
 
     return {
       event: (ev: AgentEvent) => {
-        if (ev.type === "thinking" || ev.type === "tool") upsertRunActivity(activity, ev, 200);
+        if (ev.type === "thinking" || ev.type === "tool") {
+          upsertRunActivity(activity, ev, 200);
+          this.stepAt.set(rec.id, Date.now());
+        }
         if (ev.type === "delta" || ev.type === "message") progressText = appendProgressText(progressText, ev);
         if (ev.type === "done") {
           if (ev.text) doneText = ev.text;
@@ -708,6 +789,9 @@ export class AutoRunService {
         break;
     }
     for (const why of rec.reasons ?? []) lines.push(`- ${why}`);
+    if (rec.repairs?.length) lines.push(`- Repaired ${rec.repairs.length === 1 ? "once" : `${rec.repairs.length} times`}: ${rec.repairs.map((x) => x.summary).join("; ")}.`);
+    const shots = this.shotsOf(rec.id).shots?.length ?? 0;
+    if (shots) lines.push("", `${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the receipt in the supervisor.`);
     if (["held", "stopped", "failed"].includes(rec.status) && rec.worktree && fs.existsSync(rec.worktree)) {
       lines.push("", rec.conversationId ? "The worktree is kept: write below to steer it, or discard it from the supervisor." : "The worktree is kept: discard it from the supervisor.");
     }
@@ -722,6 +806,7 @@ export class AutoRunService {
 
   private finished(rec: AutoRunRecord): void {
     this.turns.delete(rec.id);
+    this.stepAt.delete(rec.id);
     try {
       if (rec.threadId && this.opts.db.getThread(rec.threadId)) this.addReceipt(rec);
     } catch (err) {
@@ -802,4 +887,8 @@ export class AutoRunService {
   phaseWords(phase: NonNullable<AutoRunRecord["phase"]>): string {
     return phaseWords(phase);
   }
+}
+
+function ordinal(n: number): string {
+  return n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`;
 }

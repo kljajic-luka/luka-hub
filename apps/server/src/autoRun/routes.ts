@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import type { Context, Env, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { RunnerError } from "./runner.js";
@@ -147,6 +148,19 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     } catch (err) {
       return fail(c, err);
     }
+  });
+
+  // A run's visual receipt (ADR 0028): PNGs from its own shots folder, nothing else.
+  app.get("/api/auto-runs/:id/shots/:file", async (c) => {
+    if (!service) return c.json(off, 404);
+    const file = service.shotPath(c.req.param("id"), c.req.param("file"));
+    if (!file) return c.json({ error: "No such screenshot." }, 404);
+    const data = await fs.readFile(file);
+    return c.body(new Uint8Array(data), 200, {
+      "content-type": "image/png",
+      "cache-control": "private, max-age=86400, immutable",
+      "x-content-type-options": "nosniff"
+    });
   });
 
   app.post("/api/auto-runs/:id/revert", (c) => {
