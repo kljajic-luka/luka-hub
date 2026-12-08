@@ -58,7 +58,7 @@ export function RunSummaryCard({
       )}
 
       {onSaveWhatWeLearned && !alreadyDistilled && (
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5">
           <span className="text-[12px] text-[var(--text-muted)]">
             Capture decisions and lessons before moving on?
           </span>
@@ -66,7 +66,7 @@ export function RunSummaryCard({
             type="button"
             disabled={distilling}
             onClick={onSaveWhatWeLearned}
-            className="btn btn-sm inline-flex items-center gap-1.5"
+            className="btn btn-sm inline-flex min-h-[44px] shrink-0 items-center gap-1.5 sm:min-h-0"
           >
             <Sparkles className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
             {distilling ? "Saving..." : "Save what we learned?"}

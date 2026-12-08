@@ -134,15 +134,15 @@ function RoleMapForm({
             type="button"
             disabled={saving}
             onClick={() => void run(null)}
-            className="btn btn-ghost btn-sm mr-auto"
+            className="btn btn-ghost btn-sm mr-auto min-h-[44px] sm:min-h-0"
           >
             Reset
           </button>
         )}
-        <button type="button" onClick={onClose} className="btn btn-ghost btn-sm">
+        <button type="button" onClick={onClose} className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0">
           Cancel
         </button>
-        <button type="submit" disabled={saving} className="btn btn-primary btn-sm">
+        <button type="submit" disabled={saving} className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0">
           {saving ? "Saving…" : "Save"}
         </button>
       </div>
@@ -311,21 +311,21 @@ export function CompanyHub({
                 </p>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   disabled={brainSyncBusy}
                   onClick={() => void onSyncBrain("sync", false)}
-                  className="btn btn-ghost"
+                  className="btn btn-ghost min-h-[44px] sm:min-h-0"
                   title="Pull and commit Markdown (never pushes without asking)"
                 >
                   <RefreshCw className={`h-4 w-4 ${brainSyncBusy ? "animate-spin" : ""}`} />
                   Sync
                 </button>
-                <button type="button" onClick={onOpenBrainTab} className="btn btn-ghost">
+                <button type="button" onClick={onOpenBrainTab} className="btn btn-ghost min-h-[44px] sm:min-h-0">
                   Inspect
                 </button>
-                <button type="button" onClick={() => onOpenWorkspace(globalWs.id)} className="btn btn-primary">
+                <button type="button" onClick={() => onOpenWorkspace(globalWs.id)} className="btn btn-primary min-h-[44px] sm:min-h-0">
                   Open
                 </button>
               </div>
@@ -363,7 +363,7 @@ export function CompanyHub({
                     type="button"
                     disabled={brainSyncBusy}
                     onClick={() => setConfirmingPush(true)}
-                    className="btn btn-sm"
+                    className="btn btn-sm min-h-[44px] sm:min-h-0"
                   >
                     <UploadCloud className="h-3.5 w-3.5" />
                     Push to GitHub…
@@ -380,11 +380,11 @@ export function CompanyHub({
                         await onSyncBrain("push", true);
                         setConfirmingPush(false);
                       }}
-                      className="btn btn-primary btn-sm"
+                      className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
                     >
                       Confirm push
                     </button>
-                    <button type="button" onClick={() => setConfirmingPush(false)} className="btn btn-ghost btn-sm">
+                    <button type="button" onClick={() => setConfirmingPush(false)} className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0">
                       Cancel
                     </button>
                   </div>
@@ -510,7 +510,7 @@ export function CompanyHub({
               type="button"
               onClick={() => setShowDiscovered((v) => !v)}
               aria-expanded={showDiscovered}
-              className="flex items-center gap-1.5 px-1 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+              className="flex min-h-[44px] items-center gap-1.5 px-1 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] sm:min-h-0"
             >
               {showDiscovered ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
               Found in projects folder ({unregistered.length})
@@ -541,7 +541,7 @@ export function CompanyHub({
                             setRegisteringPath(null);
                           }
                         }}
-                        className="btn btn-sm shrink-0"
+                        className="btn btn-sm min-h-[44px] shrink-0 sm:min-h-0"
                       >
                         {isBusy ? "Adding…" : "Register"}
                       </button>

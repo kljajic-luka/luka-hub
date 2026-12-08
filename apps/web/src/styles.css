@@ -498,23 +498,20 @@
   }
 }
 
-/* Touch: every icon control gets at least a 44 pt hit area without changing its look. */
+/* Touch: every icon or compact control gets at least a 44 pt hit area without changing its look. */
 @media (pointer: coarse) {
+  .hit-44 {
+    position: relative;
+  }
   .btn-icon::after,
   .hit-44::after {
     content: "";
     position: absolute;
-    inset: -4px;
-  }
-  .btn-icon-sm::after {
-    inset: -7px;
-  }
-  .hit-44 {
-    position: relative;
-  }
-  .hit-44.h-8::after,
-  .hit-44.\!h-8::after {
-    inset: -6px;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
   }
   .menu-item {
     min-height: 44px;
@@ -1312,8 +1309,5 @@
 @media (pointer: coarse) {
   .auto-tap {
     min-height: 44px;
-  }
-  .hit-44.auto-pill::after {
-    inset: -8px -4px;
   }
 }

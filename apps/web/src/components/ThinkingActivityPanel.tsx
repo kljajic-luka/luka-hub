@@ -144,7 +144,7 @@ export function ThinkingActivityPanel({
               userToggledRef.current = true;
               setExpanded((v) => !v);
             }}
-            className="inline-flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="hit-44 inline-flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <Brain className="h-3.5 w-3.5 shrink-0 text-[var(--text-subtle)]" />
             <span className="min-w-0 truncate font-medium">{summaryLabel}</span>

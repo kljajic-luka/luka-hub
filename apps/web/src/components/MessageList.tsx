@@ -199,7 +199,7 @@ const MessageRow = memo(function MessageRow({
               onClick={() => void onCopyText(msg.id, msg.content)}
               aria-label={isCopied ? "Copied" : "Copy message"}
               title={isCopied ? "Copied" : "Copy"}
-              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-2"
+              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
             >
               {isCopied ? (
                 <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
@@ -213,7 +213,7 @@ const MessageRow = memo(function MessageRow({
                 onClick={() => onEditResend(msg.content)}
                 aria-label="Edit and resend"
                 title="Edit and resend"
-                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-2"
+                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>
@@ -236,7 +236,7 @@ const MessageRow = memo(function MessageRow({
           <button
             type="button"
             onClick={() => onToggleCompact(msg.id)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-card)] px-3 py-1 text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hairline"
+            className="hit-44 inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-card)] px-3 py-1 text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hairline"
           >
             <Minimize2 className="h-3 w-3 text-[var(--accent-fg)]" />
             <span>Session compacted{prevTok}</span>
@@ -427,7 +427,7 @@ const MessageRow = memo(function MessageRow({
                 </span>
               )}
             </span>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenFileDiff(null)}>
+            <button type="button" className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0" onClick={() => onOpenFileDiff(null)}>
               Review
             </button>
           </div>
@@ -437,7 +437,7 @@ const MessageRow = memo(function MessageRow({
                 key={f.path}
                 type="button"
                 onClick={() => onOpenFileDiff(f.path)}
-                className="flex w-full items-center gap-3 px-3.5 py-2 text-left font-mono text-[12px] transition-colors hover:bg-[var(--bg-hover)]"
+                className="flex min-h-[44px] w-full items-center gap-3 px-3.5 py-2 text-left font-mono text-[12px] transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0"
               >
                 <span className="w-3 shrink-0 text-[var(--text-subtle)]">{f.status}</span>
                 <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">{f.path}</span>
@@ -464,7 +464,7 @@ const MessageRow = memo(function MessageRow({
             <button
               type="button"
               onClick={() => void onCopyText(`pack-${msg.id}`, packedPrompt)}
-              className="btn btn-sm"
+              className="btn btn-sm min-h-[44px] sm:min-h-0"
             >
               {copiedPack ? (
                 <>
@@ -502,7 +502,7 @@ const MessageRow = memo(function MessageRow({
                 });
                 onGrokDraftChange(grokReqId, "");
               }}
-              className="btn btn-primary btn-sm"
+              className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
             >
               <Send className="h-3.5 w-3.5" />
               Log reply
@@ -532,7 +532,7 @@ const MessageRow = memo(function MessageRow({
               <button
                 type="button"
                 disabled={busy}
-                className="btn btn-ghost btn-sm"
+                className="btn btn-ghost btn-sm hit-44"
                 aria-label="Hand off to another agent"
               >
                 <ArrowRightLeft className="h-3.5 w-3.5" />

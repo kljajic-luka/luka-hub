@@ -79,7 +79,7 @@ function Row({ children, onClick }: { children: ReactNode; onClick?: () => void 
   const cls =
     "flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-[13px] border-t border-[var(--border-hairline)] first:border-t-0";
   return onClick ? (
-    <button type="button" onClick={onClick} className={`${cls} transition-colors hover:bg-[var(--bg-hover)]`}>
+    <button type="button" onClick={onClick} className={`${cls} min-h-[44px] transition-colors hover:bg-[var(--bg-hover)] lg:min-h-0`}>
       {children}
     </button>
   ) : (
@@ -218,7 +218,7 @@ export function InspectorPanel({
             <button
               type="button"
               onClick={onOpenDistillReview}
-              className={`flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-medium transition-colors ${
+              className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-medium transition-colors lg:min-h-0 ${
                 pendingReviewCount > 0
                   ? "bg-[var(--accent-soft)] text-[var(--text-primary)] hover:opacity-90"
                   : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -245,13 +245,13 @@ export function InspectorPanel({
                 )}
               </div>
               <div className="mt-2 flex flex-wrap gap-1">
-                <button type="button" onClick={() => onOpenCapture("state")} className="btn btn-ghost btn-sm">
+                <button type="button" onClick={() => onOpenCapture("state")} className="btn btn-ghost btn-sm min-h-[44px] lg:min-h-0">
                   Update state
                 </button>
-                <button type="button" onClick={() => onOpenCapture("idea")} className="btn btn-ghost btn-sm">
+                <button type="button" onClick={() => onOpenCapture("idea")} className="btn btn-ghost btn-sm min-h-[44px] lg:min-h-0">
                   New idea
                 </button>
-                <button type="button" onClick={() => onOpenCapture("adr")} className="btn btn-ghost btn-sm">
+                <button type="button" onClick={() => onOpenCapture("adr")} className="btn btn-ghost btn-sm min-h-[44px] lg:min-h-0">
                   New ADR
                 </button>
               </div>
@@ -410,14 +410,14 @@ export function InspectorPanel({
                   type="button"
                   disabled={brainSyncBusy}
                   onClick={() => void onSyncBrain("sync", false)}
-                  className="btn btn-ghost btn-sm"
+                  className="btn btn-ghost btn-sm min-h-[44px] lg:min-h-0"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${brainSyncBusy ? "animate-spin" : ""}`} />
                   Sync
                 </button>
               </div>
               {canPushBrain && !confirmPush && (
-                <button type="button" onClick={() => setConfirmPush(true)} className="btn btn-sm mt-2 w-full">
+                <button type="button" onClick={() => setConfirmPush(true)} className="btn btn-sm mt-2 min-h-[44px] w-full lg:min-h-0">
                   <UploadCloud className="h-3.5 w-3.5" />
                   Push to GitHub…
                 </button>
@@ -431,11 +431,11 @@ export function InspectorPanel({
                       await onSyncBrain("push", true);
                       setConfirmPush(false);
                     }}
-                    className="btn btn-primary btn-sm flex-1"
+                    className="btn btn-primary btn-sm min-h-[44px] flex-1 lg:min-h-0"
                   >
                     Confirm push
                   </button>
-                  <button type="button" onClick={() => setConfirmPush(false)} className="btn btn-ghost btn-sm">
+                  <button type="button" onClick={() => setConfirmPush(false)} className="btn btn-ghost btn-sm min-h-[44px] lg:min-h-0">
                     Cancel
                   </button>
                 </div>
@@ -459,7 +459,7 @@ export function InspectorPanel({
                   key={chip.id}
                   type="button"
                   onClick={() => setOutputFilter(chip.id)}
-                  className={`rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                  className={`hit-44 rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
                     outputFilter === chip.id
                       ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                       : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -507,7 +507,7 @@ export function InspectorPanel({
                         ? "Isolated thread worktree. Main stays untouched until you merge."
                         : "Switch the composer to Edit to give this thread its own worktree."}
                     </p>
-                    <button type="button" onClick={onOpenDiffDrawer} className="btn btn-primary btn-sm mt-3 w-full">
+                    <button type="button" onClick={onOpenDiffDrawer} className="btn btn-primary btn-sm mt-3 min-h-[44px] w-full lg:min-h-0">
                       Review changes
                     </button>
                   </div>
@@ -595,7 +595,7 @@ export function InspectorPanel({
                   <button
                     type="button"
                     onClick={() => void onRefreshTools()}
-                    className="text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="hit-44 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   >
                     Refresh
                   </button>
@@ -673,7 +673,7 @@ export function InspectorPanel({
                       onChange={(e) => setTokenDraft(e.target.value)}
                       className="field min-w-0 flex-1"
                     />
-                    <button type="button" onClick={() => onSaveToken(tokenDraft.trim())} className="btn">
+                    <button type="button" onClick={() => onSaveToken(tokenDraft.trim())} className="btn min-h-[44px] lg:min-h-0">
                       Save
                     </button>
                   </div>

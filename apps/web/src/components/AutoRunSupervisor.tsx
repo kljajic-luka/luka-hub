@@ -696,7 +696,7 @@ export function AutoRunSheet({
                         setConfirmKill(false);
                         actions.run("kill", () => setAutoRunKillSwitch(true));
                       }}
-                      className={`btn hit-44 w-full ${confirmKill ? "btn-danger-solid" : "btn-danger"}`}
+                      className={`btn hit-44 auto-tap w-full ${confirmKill ? "btn-danger-solid" : "btn-danger"}`}
                       aria-label={confirmKill ? "Tap again: stop every agent and block new runs" : "Kill switch: stop every agent and block new runs"}
                     >
                       {actions.actions.kill?.status === "pending" ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <OctagonX className="h-4 w-4" aria-hidden />}

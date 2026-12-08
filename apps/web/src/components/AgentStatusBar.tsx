@@ -155,7 +155,7 @@ export function AgentStatusBar({
           <button
             type="button"
             aria-label={`Agent: ${chipLabel}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
-            className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] sm:gap-2 sm:px-2.5"
+            className="hit-44 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] data-[state=open]:bg-[var(--bg-hover)] sm:gap-2 sm:px-2.5"
           >
             <AgentIcon agentId={selectedAgent} size={18} />
             <span className={`dot shrink-0 ${toneDotClass(activeTone)}`} />
@@ -221,7 +221,7 @@ export function AgentStatusBar({
                     <button
                       type="button"
                       onClick={() => onSelectAgent(id)}
-                      className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                      className="flex min-h-[44px] min-w-0 flex-1 items-start gap-2.5 text-left sm:min-h-0"
                     >
                       <AgentIcon agentId={id} size={22} className="mt-px" />
                       <span className="min-w-0 flex-1">
@@ -257,7 +257,7 @@ export function AgentStatusBar({
                       <button
                         type="button"
                         onClick={() => onQuickHandoff(id)}
-                        className="btn btn-sm shrink-0 !h-7 !px-2 !text-[12px]"
+                        className="btn btn-sm hit-44 shrink-0 !h-7 !px-2 !text-[12px]"
                         title={`Hand the last answer to ${v.shortName}`}
                       >
                         <ArrowRightLeft className="h-3 w-3" />
@@ -279,7 +279,7 @@ export function AgentStatusBar({
                               onSelectPersona(p.id);
                               onSelectAgent("grok");
                             }}
-                            className={`h-7 rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
+                            className={`hit-44 h-7 rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
                               active
                                 ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                                 : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
@@ -303,7 +303,7 @@ export function AgentStatusBar({
                 <button
                   type="button"
                   onClick={() => onQuickHandoff(recommendedFallback)}
-                  className="btn btn-primary btn-sm !h-7"
+                  className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0 sm:!h-7"
                 >
                   Hand off to {getAgentVisual(recommendedFallback).shortName}
                 </button>

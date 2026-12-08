@@ -237,7 +237,7 @@ export function DiffDrawer({
                       autoFocus
                       aria-label="New branch name"
                       placeholder="feat/concise-slug"
-                      className="h-8 w-48 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 font-mono text-[16px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none sm:h-7 sm:text-[12px]"
+                      className="h-8 min-w-0 max-w-48 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 font-mono text-[16px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none sm:h-7 sm:text-[12px]"
                     />
                     <button
                       type="submit"
@@ -264,7 +264,7 @@ export function DiffDrawer({
                       setEditingBranch(true);
                     }}
                     title="Click to rename session branch"
-                    className="inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[12px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                    className="hit-44 inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[12px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   >
                     <span className="truncate">{status.worktreeBranch || status.branch || "—"}</span>
                     <Pencil className="h-3 w-3 shrink-0 opacity-65" />
@@ -313,11 +313,11 @@ export function DiffDrawer({
           )}
 
           {/* File filter */}
-          <div className="flex items-center gap-1 overflow-x-auto px-5 pb-3 no-scrollbar">
+          <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-5 pb-3 no-scrollbar">
             <button
               type="button"
               onClick={() => setSelectedFile(null)}
-              className={`h-8 shrink-0 rounded-lg px-3 text-[12.5px] font-medium transition-colors ${
+              className={`hit-44 h-8 shrink-0 rounded-lg px-3 text-[12.5px] font-medium transition-colors ${
                 selectedFile === null
                   ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                   : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
@@ -331,7 +331,7 @@ export function DiffDrawer({
                 type="button"
                 onClick={() => setSelectedFile(f.path)}
                 title={f.path}
-                className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-lg px-3 font-mono text-[12px] transition-colors ${
+                className={`hit-44 inline-flex h-8 shrink-0 items-center gap-2 rounded-lg px-3 font-mono text-[12px] transition-colors ${
                   selectedFile === f.path
                     ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
                     : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
@@ -402,7 +402,7 @@ export function DiffDrawer({
                 type="button"
                 disabled={busy || !commitMsg.trim() || status?.clean}
                 onClick={() => void handleLocalCommit()}
-                className="btn btn-primary"
+                className="btn btn-primary min-h-[44px] sm:min-h-0"
                 title="Commit locally. Nothing is pushed."
               >
                 <GitCommit className="h-4 w-4" />
@@ -416,13 +416,13 @@ export function DiffDrawer({
                   type="button"
                   disabled={busy || status?.clean}
                   onClick={() => setConfirmDiscard(true)}
-                  className="btn btn-danger btn-sm"
+                  className="btn btn-danger btn-sm min-h-[44px] sm:min-h-0"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {selectedFile ? "Discard file" : "Discard all"}
                 </button>
               ) : (
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[12.5px] text-[var(--text-secondary)]">
                     {selectedFile ? "Discard this file?" : "Discard every change?"}
                   </span>
@@ -430,11 +430,11 @@ export function DiffDrawer({
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDiscardAll()}
-                    className="btn btn-danger-solid btn-sm"
+                    className="btn btn-danger-solid btn-sm min-h-[44px] sm:min-h-0"
                   >
                     Discard
                   </button>
-                  <button type="button" onClick={() => setConfirmDiscard(false)} className="btn btn-ghost btn-sm">
+                  <button type="button" onClick={() => setConfirmDiscard(false)} className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0">
                     Cancel
                   </button>
                 </div>
@@ -450,7 +450,7 @@ export function DiffDrawer({
                       ? "Merge this worktree branch into main locally. Pushing stays manual."
                       : "Commit or discard worktree changes first"
                   }
-                  className="btn btn-sm"
+                  className="btn btn-sm min-h-[44px] sm:min-h-0"
                 >
                   <GitMerge className="h-3.5 w-3.5" />
                   Merge into main

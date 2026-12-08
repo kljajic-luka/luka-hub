@@ -49,7 +49,7 @@ interface WorkspaceSidebarProps {
 }
 
 function rowClass(active: boolean): string {
-  return `relative flex w-full min-h-[36px] items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13.5px] transition-colors ${
+  return `relative flex w-full min-h-[44px] lg:min-h-[36px] items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13.5px] transition-colors ${
     active
       ? "bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium"
       : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -369,7 +369,7 @@ export function WorkspaceSidebar({
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="mt-2 flex h-9 w-full items-center gap-2 rounded-[10px] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)]"
+          className="mt-2 flex min-h-[44px] w-full items-center gap-2 rounded-[10px] bg-[var(--bg-card)] px-2.5 text-[13px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] lg:h-9 lg:min-h-0"
         >
           <Search className="h-4 w-4 shrink-0" />
           <span className="flex-1 truncate text-left">Search or jump to…</span>
@@ -462,7 +462,7 @@ export function WorkspaceSidebar({
             <button
               type="button"
               onClick={() => onNewThread(activeWorkspaceId)}
-              className="w-full rounded-[10px] px-2.5 py-2 text-left text-[13px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="min-h-[44px] w-full rounded-[10px] px-2.5 py-2 text-left text-[13px] text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:min-h-0"
             >
               Start the first thread
             </button>
@@ -485,7 +485,7 @@ export function WorkspaceSidebar({
                     <button
                       type="button"
                       onClick={() => onSelectThread(t)}
-                      className="min-w-0 flex-1 py-2 pl-2.5 pr-1 text-left"
+                      className="min-h-[44px] min-w-0 flex-1 py-2 pl-2.5 pr-1 text-left lg:min-h-0"
                     >
                       <div className="flex items-center gap-1.5">
                         {running && runInfo && (
