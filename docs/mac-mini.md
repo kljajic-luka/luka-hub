@@ -32,14 +32,14 @@ The plist hard-codes `HOST=127.0.0.1`, `KeepAlive`, the personal `CLAUDE_CONFIG_
 
 ## 2. Collector inputs
 
-- **GitHub:** create a fine-grained PAT on `kljajic-luka`, scoped to the watched repos only, with read-only **Actions**, **Pull requests** and **Metadata**, valid for 90 days. Put it in `.env` as `HUB_GITHUB_READ_TOKEN`. Every poll sends `If-None-Match`, so an unchanged answer is a 304 that costs no rate limit. The token is stripped from every agent's environment.
+- **GitHub:** create a fine-grained PAT on `kljajic-luka`, scoped to the watched repos only, with read-only **Actions**, **Contents**, **Pull requests** and **Metadata**, valid for 90 days. Contents is for `STATE.md`: the drift check reads it from `main` on GitHub, so it never lags the Mac mini's checkout. Put it in `.env` as `HUB_GITHUB_READ_TOKEN`. Every poll sends `If-None-Match`, so an unchanged answer is a 304 that costs no rate limit. The token is stripped from every agent's environment.
 - **Claude quota:** add the statusLine to `~/.claude-personal/settings.json`:
   ```json
   "statusLine": { "type": "command", "command": "node /path/to/luka-ai-hub/ops/claude-statusline.mjs" }
   ```
   It writes `rate_limits` to `.hub/claude-statusline.json`. The hub also uses the reading from its own last Claude run, whichever is newer. Nothing polls `/api/oauth/usage`.
 - **Antigravity quota:** the active account's cached reading only; the loop never runs `agy`.
-- **STATE.md:** `In flight` items whose PRs (`#N`, `PR #N`, `#2-#8`, branch names) are all merged.
+- **STATE.md:** `In flight` items whose PRs (`#N`, `PR #N`, `#2-#8`, branch names) are all merged, read from `main` on GitHub (`HUB_WATCH_STATE_REPO`, default the first watched repo). A bare `#N` or branch name means a PR in that repo; write `repo#N` or `owner/repo#N` for another watched repo.
 - **Machine:** free disk, `kern.memorystatus_vm_pressure_level`, swap in use.
 
 Observations go to `.hub/watch.sqlite`, one row per idempotency key: polling an unchanged state only refreshes `last_seen_at`.

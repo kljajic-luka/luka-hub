@@ -1,7 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { buildMorningBrief, briefOutboxMarkdown, localDate, type CollectorError, type WatchSnapshot } from "./brief.js";
-import { GitHubClient, collectCi, collectPullRequests, ciObservation, prObservation, type FetchLike, type PrStatus } from "./github.js";
+import {
+  GitHubClient,
+  collectCi,
+  collectPullRequests,
+  ciObservation,
+  getRepoTextFile,
+  prObservation,
+  type FetchLike,
+  type PrStatus
+} from "./github.js";
 import { morningBriefPush, type PushSender } from "./push.js";
 import { collectQuota, quotaObservations, type AgyQuotaReading } from "./quota.js";
 import { findMergedInFlight, parseInFlight, stateDriftObservation } from "./stateDrift.js";
@@ -39,8 +48,13 @@ export interface WatchServiceOptions {
   /** `owner/repo` list to watch. */
   repos: string[];
   githubToken?: string;
-  /** STATE.md whose In flight items are checked against merged PRs. */
-  stateFile: string;
+  /**
+   * The repo whose STATE.md In flight items are checked against merged PRs, read
+   * from its default branch on GitHub (Contents: read). Defaults to `repos[0]`.
+   */
+  stateRepo?: string;
+  /** Path of STATE.md inside `stateRepo`. */
+  statePath?: string;
   statusLineFile: string;
   claudeUsageFile: string;
   /** Directory for `morning-brief-YYYY-MM-DD.md` (`.hub/outbox`). */
@@ -153,11 +167,18 @@ export class WatchService {
     }
 
     // STATE.md drift needs both open and merged PRs; skip it if any PR fetch failed.
+    // It reads STATE.md from GitHub (the default branch), not this checkout, so it
+    // never lags what is merged.
     if (githubOk) {
+      const stateRepo = this.opts.stateRepo ?? this.opts.repos[0];
+      const statePath = this.opts.statePath ?? "STATE.md";
       try {
-        const markdown = fs.readFileSync(this.opts.stateFile, "utf8");
-        snap.stateDrift = findMergedInFlight(parseInFlight(markdown), snap.openPrs, allMerged);
-        store.record(stateDriftObservation(this.opts.stateFile, snap.stateDrift));
+        if (!stateRepo || !this.opts.repos.some((r) => r.toLowerCase() === stateRepo.toLowerCase())) {
+          throw new Error(`${stateRepo || "No STATE.md repo"} is not in HUB_WATCH_REPOS, so its PRs are not polled`);
+        }
+        const markdown = await getRepoTextFile(this.github, stateRepo, statePath);
+        snap.stateDrift = findMergedInFlight(parseInFlight(markdown), snap.openPrs, allMerged, stateRepo);
+        store.record(stateDriftObservation(`${stateRepo}:${statePath}`, snap.stateDrift));
       } catch (error) {
         fail("STATE.md", error);
       }

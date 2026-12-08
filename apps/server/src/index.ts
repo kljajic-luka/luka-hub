@@ -112,7 +112,7 @@ async function main() {
         store: watchStore,
         repos: config.watchRepos,
         githubToken: config.githubReadToken,
-        stateFile: config.watchStateFile,
+        stateRepo: config.watchStateRepo || undefined,
         statusLineFile: config.statusLineFile,
         claudeUsageFile: path.join(stateDir, "claude-usage.json"),
         outboxDir: path.join(stateDir, "outbox"),

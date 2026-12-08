@@ -69,11 +69,19 @@ describe("STATE.md drift", () => {
     expect(parseStateSection(STATE, "Missing")).toEqual([]);
   });
 
-  it("extracts PR numbers, ranges, links and branch names", () => {
-    expect(extractRefs("stacked PRs (#21, #22, #23 on top)").prNumbers).toEqual([21, 22, 23]);
-    expect(extractRefs("Dependabot PRs #2-#4 open").prNumbers).toEqual([2, 3, 4]);
-    expect(extractRefs("see https://github.com/a/b/pull/17 and PR #5").prNumbers).toEqual([5, 17]);
-    expect(extractRefs("commit `abc#12` and a&#39;b").prNumbers).toEqual([]);
+  it("extracts PR numbers, ranges, links, repo-qualified refs and branch names", () => {
+    const bare = (text: string) => extractRefs(text).prRefs.filter((r) => r.repo === null).map((r) => r.number);
+    expect(bare("stacked PRs (#21, #22, #23 on top)")).toEqual([21, 22, 23]);
+    expect(bare("Dependabot PRs #2-#4 open")).toEqual([2, 3, 4]);
+    expect(extractRefs("see https://github.com/a/b/pull/17 and PR #5").prRefs).toEqual([
+      { repo: null, number: 5 },
+      { repo: "a/b", number: 17 }
+    ]);
+    expect(bare("commit `abc#12` and a&#39;b")).toEqual([]);
+    expect(extractRefs("other#25 and kljajic-luka/luka-hub#7").prRefs).toEqual([
+      { repo: "kljajic-luka/luka-hub", number: 7 },
+      { repo: "other", number: 25 }
+    ]);
     expect(extractRefs("hub `feat/iphone-app` and fix/x-y.").branches).toEqual(["feat/iphone-app", "fix/x-y"]);
   });
 
@@ -82,7 +90,8 @@ describe("STATE.md drift", () => {
     const drift = findMergedInFlight(
       items,
       [pr(22, "open"), pr(3, "open")],
-      [pr(21, "merged", "feat/iphone-app"), pr(23, "merged"), pr(30, "merged", "fix/tailscale-loopback-auth")]
+      [pr(21, "merged", "feat/iphone-app"), pr(23, "merged"), pr(30, "merged", "fix/tailscale-loopback-auth")],
+      "kljajic-luka/luka-hub"
     );
     // Item 1: #22 still open → not drift. Item 2: #21 merged (and its branch) → drift.
     // Item 3: one branch merged, the other unknown → drift. Item 4: #3 open → not drift.
@@ -93,6 +102,16 @@ describe("STATE.md drift", () => {
     expect(obs.status).toBe("warn");
     expect(stateDriftObservation("/hub/STATE.md", drift).idempotencyKey).toBe(obs.idempotencyKey);
     expect(stateDriftObservation("/hub/STATE.md", []).status).toBe("ok");
+  });
+
+  it("matches bare #N and branch names only against the STATE.md repo's PRs", () => {
+    const items = parseInFlight(
+      "## In flight\n- luka-hub PR #25 closed, redo it\n- hub `feat/x` waiting\n- MaliRitam other#7 waiting for review\n"
+    );
+    const other = (n: number, head: string | null = null): PrStatus => ({ ...pr(n, "merged", head), repo: "kljajic-luka/other" });
+    const drift = findMergedInFlight(items, [], [other(25, "feat/x"), other(7)], "kljajic-luka/luka-hub");
+    // other#25 and other's feat/x are not luka-hub's #25 or feat/x; only the explicit other#7 counts.
+    expect(drift.map((d) => d.prs.map((p) => `${p.repo}#${p.number}`))).toEqual([["kljajic-luka/other#7"]]);
   });
 });
 

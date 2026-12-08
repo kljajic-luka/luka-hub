@@ -206,12 +206,17 @@ class RecordingPush implements PushSender {
 
 function makeService(opts: { push?: PushSender; githubToken?: string; now?: () => Date } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "watch-brief-"));
-  fs.writeFileSync(path.join(dir, "STATE.md"), "## In flight\n- hub `feat/old`: waiting on PR #3\n\n## Next\n");
+  const stateMd = "## In flight\n- hub `feat/old`: waiting on PR #3\n\n## Next\n";
   fs.writeFileSync(
     path.join(dir, "sl.json"),
     JSON.stringify({ written_at: "2026-12-09T05:00:00Z", rate_limits: { seven_day: { used_percentage: 30 } } })
   );
   const gh = fakeGitHub({
+    "/repos/a/b": { body: { default_branch: "main" }, etag: '"repo"' },
+    "/repos/a/b/contents/STATE.md": {
+      body: { type: "file", encoding: "base64", content: Buffer.from(stateMd).toString("base64") },
+      etag: '"state"'
+    },
     "/repos/a/b/actions/runs?branch=main&exclude_pull_requests=true&per_page=20": {
       body: { workflow_runs: [{ id: 1, name: "CI", status: "completed", conclusion: "success" }] },
       etag: '"ci"'
@@ -227,7 +232,6 @@ function makeService(opts: { push?: PushSender; githubToken?: string; now?: () =
     store,
     repos: ["a/b"],
     githubToken: opts.githubToken ?? "ro",
-    stateFile: path.join(dir, "STATE.md"),
     statusLineFile: path.join(dir, "sl.json"),
     claudeUsageFile: path.join(dir, "none.json"),
     outboxDir: path.join(dir, "outbox"),
@@ -292,13 +296,13 @@ describe("WatchService", () => {
   });
 
   it("records verdicts and rewrites the outbox copy, with no other side effects", async () => {
-    const { service, dir } = makeService();
+    const { service, gh } = makeService();
     const brief = await service.generateBrief();
-    const stateBefore = fs.readFileSync(path.join(dir, "STATE.md"), "utf8");
+    const callsBefore = gh.calls.length;
     const edited = service.setVerdict(brief.date, { verdict: "edited", editedMarkdown: "# My brief\n", reason: "shorter" });
     expect(edited).toMatchObject({ status: "edited", editedMarkdown: "# My brief\n" });
     expect(fs.readFileSync(brief.outboxPath!, "utf8")).toMatch(/^# My brief\n\n---\n\nVerdict: \*\*edited\*\*.*\(edited by Luka\)\.\nReason: shorter\n$/);
-    expect(fs.readFileSync(path.join(dir, "STATE.md"), "utf8")).toBe(stateBefore);
+    expect(gh.calls.length).toBe(callsBefore);
   });
 
   it("ticks: collects when due and builds the brief only from 07:15", async () => {

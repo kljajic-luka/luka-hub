@@ -3,6 +3,7 @@ import {
   GitHubClient,
   collectCi,
   collectPullRequests,
+  getRepoTextFile,
   latestRunsPerWorkflow,
   prObservation,
   runLevel,
@@ -71,17 +72,41 @@ describe("CI collector", () => {
     ]);
   });
 
-  it("collects main's runs through the client", async () => {
+  it("collects the default branch's runs through the client", async () => {
     const store = new WatchStore(":memory:");
     const gh = fakeGitHub({
+      "/repos/a/b": { body: { default_branch: "main" }, etag: '"repo"' },
       "/repos/a/b/actions/runs?branch=main&exclude_pull_requests=true&per_page=20": {
         body: { workflow_runs: [run(9, "CI", "completed", "success")] },
         etag: '"r"'
+      },
+      "/repos/a/old": { body: { default_branch: "master" }, etag: '"old"' },
+      "/repos/a/old/actions/runs?branch=master&exclude_pull_requests=true&per_page=20": {
+        body: { workflow_runs: [run(4, "CI", "completed", "failure")] }
       }
     });
-    const ci = await collectCi(new GitHubClient({ token: "t", store, fetch: gh.fetch }), "a/b");
+    const client = new GitHubClient({ token: "t", store, fetch: gh.fetch });
+    const ci = await collectCi(client, "a/b");
     expect(ci).toHaveLength(1);
     expect(ci[0]).toMatchObject({ repo: "a/b", branch: "main", runId: 9, level: "ok" });
+    expect(await collectCi(client, "a/old")).toEqual([expect.objectContaining({ branch: "master", level: "fail" })]);
+  });
+
+  it("reads a text file from the default branch, and refuses anything else", async () => {
+    const store = new WatchStore(":memory:");
+    const gh = fakeGitHub({
+      "/repos/a/b/contents/STATE.md": {
+        body: { type: "file", encoding: "base64", content: Buffer.from("## In flight\n- PR #3 ✓\n").toString("base64") },
+        etag: '"s"'
+      },
+      "/repos/a/b/contents/docs": { body: [{ type: "file", name: "x.md" }] }
+    });
+    const client = new GitHubClient({ token: "t", store, fetch: gh.fetch });
+    expect(await getRepoTextFile(client, "a/b", "STATE.md")).toBe("## In flight\n- PR #3 ✓\n");
+    expect(await getRepoTextFile(client, "a/b", "STATE.md")).toBe("## In flight\n- PR #3 ✓\n");
+    expect(gh.calls[1].headers["If-None-Match"]).toBe('"s"');
+    await expect(getRepoTextFile(client, "a/b", "docs")).rejects.toThrow("not a readable file");
+    await expect(getRepoTextFile(client, "a/b", "missing.md")).rejects.toThrow("GitHub 404");
   });
 });
 

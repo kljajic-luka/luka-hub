@@ -52,7 +52,8 @@ export interface ServerConfig {
   watchRepos: string[];
   watchIntervalMinutes: number;
   watchDbPath: string;
-  watchStateFile: string;
+  /** Repo whose STATE.md (on GitHub, default branch) the drift check reads (HUB_WATCH_STATE_REPO). */
+  watchStateRepo: string;
   statusLineFile: string;
   /** Read-only GitHub token for the collectors; never passed to agents. */
   githubReadToken?: string;
@@ -196,7 +197,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
       return Number.isFinite(v) && v >= 1 ? v : 5;
     })(),
     watchDbPath: path.resolve(hubDir, expandHome(process.env.HUB_WATCH_DB_PATH || path.join(".hub", "watch.sqlite"))),
-    watchStateFile: path.resolve(hubDir, expandHome(process.env.HUB_WATCH_STATE_FILE || "STATE.md")),
+    watchStateRepo: (process.env.HUB_WATCH_STATE_REPO || "").trim(),
     statusLineFile: path.resolve(
       hubDir,
       expandHome(process.env.HUB_STATUSLINE_FILE || path.join(".hub", "claude-statusline.json"))

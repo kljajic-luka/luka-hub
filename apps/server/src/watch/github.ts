@@ -105,6 +105,29 @@ export function isRepoSlug(value: string): boolean {
   return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
 }
 
+// ---- Repo metadata and files ------------------------------------------------
+
+/** The repo's default branch (`main`, `master`, ...). ETag-cached, so a repeat is a free 304. */
+export async function getDefaultBranch(client: GitHubClient, repo: string): Promise<string> {
+  const { data } = await client.get<{ default_branch?: unknown }>(`/repos/${repo}`);
+  return typeof data?.default_branch === "string" && data.default_branch ? data.default_branch : "main";
+}
+
+/**
+ * A text file from the repo's default branch (Contents API, needs Contents: read).
+ * Used for STATE.md, so drift follows what is merged, not a local checkout.
+ */
+export async function getRepoTextFile(client: GitHubClient, repo: string, filePath: string): Promise<string> {
+  const encoded = filePath.split("/").map(encodeURIComponent).join("/");
+  const { data } = await client.get<{ type?: unknown; encoding?: unknown; content?: unknown }>(
+    `/repos/${repo}/contents/${encoded}`
+  );
+  if (data?.type !== "file" || data.encoding !== "base64" || typeof data.content !== "string") {
+    throw new GitHubError(0, `${repo}/${filePath} is not a readable file`);
+  }
+  return Buffer.from(data.content, "base64").toString("utf8");
+}
+
 // ---- CI on the default branch ----------------------------------------------
 
 interface WorkflowRunJson {
@@ -177,7 +200,8 @@ export function ciObservation(run: CiRunStatus): ObservationInput {
   };
 }
 
-export async function collectCi(client: GitHubClient, repo: string, branch = "main"): Promise<CiRunStatus[]> {
+export async function collectCi(client: GitHubClient, repo: string, branch?: string): Promise<CiRunStatus[]> {
+  branch ??= await getDefaultBranch(client, repo);
   const q = `/repos/${repo}/actions/runs?branch=${encodeURIComponent(branch)}&exclude_pull_requests=true&per_page=20`;
   const { data } = await client.get<{ workflow_runs?: WorkflowRunJson[] }>(q);
   return latestRunsPerWorkflow(repo, branch, data.workflow_runs ?? []);

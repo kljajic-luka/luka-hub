@@ -35,7 +35,8 @@ Luka also wants the loop to be **deterministic AI**: the same inputs always give
 | P1 | Phone push | **Self-hosted ntfy** on the Mac mini, reached over Tailscale, with the ntfy iOS app. The free Apple ID can't use APNs. ntfy.sh only gets a poll request (message id), never the text. ntfy has no supported macOS server build, so it is **built from source and run under launchd** (about 20-30 MB of RAM), not in a Docker VM. |
 | P2 | FileVault | **Off, with automatic login and a UPS.** Claude Code's login lives in the Keychain, so the hub is a LaunchAgent in a logged-in session that comes back unattended after a power cut. |
 | P3 | Hub placement | The collectors and the brief run **only where `HUB_MORNING_BRIEF=true`** (the Mac mini). The MacBook keeps its interactive hub with them off. |
-| P4 | Brief actions | Approve / Edit / Reject **record a verdict only** (SQLite verdict log for Phase 3 scoring). No repo writes. The push's Approve button posts the same verdict. |
+| P4 | Brief actions | Approve / Edit / Reject **record a verdict only** (SQLite verdict log for Phase 3 scoring). No repo writes. The push's Approve button posts the same verdict, but only while the brief is still pending, so a late tap never replaces a verdict given on the card. |
+| P5 | STATE drift source (2026-12-08) | The drift check reads **`STATE.md` from the default branch on GitHub** (Contents API, ETag-cached), not the Mac mini checkout, so it never lags what is merged. The read-only PAT gains **Contents: read**. A bare `#N` or branch name in STATE.md means a PR in that repo (`HUB_WATCH_STATE_REPO`, default the first watched repo); other repos need `repo#N`. |
 
 Phase 1 also settled the report defaults below: a fine-grained read-only PAT (`HUB_GITHUB_READ_TOKEN`, stripped from agent envs) with ETag polling every 5 minutes, and the `statusLine` quota file. Setup is in `docs/mac-mini.md`.
 
@@ -68,3 +69,4 @@ Every phase ends with a stop check. Stopping is a valid result.
 - Tier 2 Haiku fallback: keep or drop?
 - ~~Does the whole hub move to the Mac mini?~~ Settled for Phase 1 (P3): the MacBook keeps an interactive hub with the watch loop off.
 - ~~FileVault on the Mac mini?~~ Settled (P2): off, with automatic login and a UPS.
+- ~~Should STATE drift read the local checkout or GitHub?~~ Settled (P5): GitHub's default branch.
