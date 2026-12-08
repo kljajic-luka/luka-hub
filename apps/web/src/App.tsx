@@ -162,6 +162,16 @@ const LAST_THREAD_KEY = "luka_last_thread_id";
 const VOICE_TIDY_MIN_WORDS = 25;
 const THEME_KEY = "luka_hub_theme";
 
+type QueuedPrompt = {
+  id: string;
+  text: string;
+  agent: string;
+  persona?: string;
+  threadId: string;
+  paused?: boolean;
+  unconfirmed?: boolean;
+};
+
 function getInitialTheme(): "dark" | "light" {
   try {
     const saved = localStorage.getItem(THEME_KEY);
@@ -289,9 +299,9 @@ export function App() {
   const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
   const [dismissedNudgeKey, setDismissedNudgeKey] = useState<string | null>(null);
-  const [queuedPrompts, setQueuedPrompts] = useState<
-    Array<{ id: string; text: string; agent: string; persona?: string; threadId: string; paused?: boolean }>
-  >([]);
+  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
+  const sendingQueueRef = useRef(new Map<string, string>());
+  const [sendingQueue, setSendingQueue] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [stoppingThreads, setStoppingThreads] = useState<ReadonlySet<string>>(() => new Set());
   const [recentlyFinishedThreadId, setRecentlyFinishedThreadId] = useState<string | null>(null);
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
@@ -1985,27 +1995,49 @@ export function App() {
     [runStreamingTurn]
   );
 
-  // Auto-pop next non-paused queued follow-up prompt when that specific thread finishes
-  useEffect(() => {
-    for (const next of queuedPrompts) {
-      if (next.paused) continue;
-      if (runsByThreadRef.current[next.threadId] || stoppingRunsRef.current.has(next.threadId)) continue;
+  const sendQueuedPrompt = useCallback(async (item: QueuedPrompt) => {
+    const { threadId } = item;
+    const thread = threadsRef.current.find((t) => t.id === threadId);
+    const sendingItems = sendingQueueRef.current;
+    if (!thread || sendingItems.has(threadId) || runsByThreadRef.current[threadId] ||
+        stoppingRunsRef.current.has(threadId)) return;
 
-      const thread = threadsRef.current.find((t) => t.id === next.threadId);
-      if (!thread) continue;
-
-      setQueuedPrompts((prev) => prev.filter((q) => q.id !== next.id));
-      void executePromptInThread({
-        promptText: next.text,
-        agent: next.agent,
-        persona: next.persona,
-        threadId: thread.id,
+    sendingItems.set(threadId, item.id);
+    setSendingQueue(new Map(sendingItems));
+    let accepted = false;
+    try {
+      await runStreamingTurn({
+        promptText: item.text,
+        agent: item.agent,
+        persona: item.persona,
+        threadId,
         workspaceId: thread.workspaceId,
-        mode: thread.mode
+        mode: thread.mode,
+        onAccepted: () => {
+          accepted = true;
+          setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id));
+        }
       });
-      break;
+    } finally {
+      if (!accepted) {
+        setQueuedPrompts((prev) => prev.map((q) =>
+          q.id === item.id ? { ...q, paused: true, unconfirmed: true } : q
+        ));
+      }
+      sendingItems.delete(threadId);
+      setSendingQueue(new Map(sendingItems));
     }
-  }, [queuedPrompts, runsByThread, threads, executePromptInThread]);
+  }, [runStreamingTurn]);
+
+  useEffect(() => {
+    const visitedThreads = new Set<string>();
+    for (const next of queuedPrompts) {
+      if (visitedThreads.has(next.threadId)) continue;
+      visitedThreads.add(next.threadId);
+      if (next.paused || sendingQueue.has(next.threadId)) continue;
+      void sendQueuedPrompt(next);
+    }
+  }, [queuedPrompts, runsByThread, threads, sendingQueue, sendQueuedPrompt]);
 
   async function handleSend(e?: FormEvent) {
     e?.preventDefault();
@@ -3271,55 +3303,54 @@ export function App() {
                 )}
 
                 {threadQueue.length > 0 && (
-                  <div className="mb-2 space-y-1.5">
-                    {threadQueue.map((item, idx) => (
-                      <div
-                        key={item.id}
-                        className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] hairline anim-rise"
-                      >
-                        <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">
-                          {item.paused ? "Paused" : `Queued ${threadQueue.length > 1 ? `#${idx + 1}` : ""}`}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">
-                          {item.text}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={stopping || (busy && !activeRunId)}
-                          onClick={() => {
-                            if (runsByThreadRef.current[item.threadId]) {
-                              stopGeneration(item.threadId, item.id);
-                            } else {
-                              const thread = threadsRef.current.find((t) => t.id === item.threadId);
-                              if (!thread) return;
-                              setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id));
-                              void executePromptInThread({
-                                promptText: item.text,
-                                agent: item.agent,
-                                persona: item.persona,
-                                threadId: thread.id,
-                                workspaceId: thread.workspaceId,
-                                mode: thread.mode
-                              });
+                  <div className="mb-2 max-h-[25dvh] space-y-1.5 overflow-y-auto thin-scroll" aria-label="Follow-up queue" role="region">
+                    {threadQueue.map((item, idx) => {
+                      const sendingItem = sendingQueue.get(item.threadId) === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] hairline anim-rise"
+                        >
+                          <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">
+                            {sendingItem ? "Sending…" : item.unconfirmed ? "Unconfirmed" : item.paused ? "Paused" : threadQueue.length > 1 ? `Queued #${idx + 1}` : "Queued"}
+                          </span>
+                          <span className="min-w-0 flex-1 text-[var(--text-secondary)]">
+                            <span className="block truncate" title={item.text}>{item.text}</span>
+                            {item.unconfirmed && !sendingItem && (
+                              <span className="block text-[11.5px] text-[var(--text-muted)]" role="status">
+                                Check the thread before retrying.
+                              </span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={stopping || (busy ? !activeRunId : sendingQueue.has(item.threadId))}
+                            onClick={() => {
+                              if (runsByThreadRef.current[item.threadId]) {
+                                stopGeneration(item.threadId, item.id);
+                              } else {
+                                void sendQueuedPrompt(item);
+                              }
+                            }}
+                            className="btn btn-ghost btn-sm min-h-[44px] shrink-0 !px-2 !text-[11.5px] text-[var(--accent-fg)] sm:min-h-8"
+                          >
+                            <Send aria-hidden className="h-3 w-3" />
+                            {busy && !sendingItem ? "Stop & send" : item.unconfirmed ? "Retry" : "Send now"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={sendingItem}
+                            aria-label="Remove queued message"
+                            onClick={() =>
+                              setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
                             }
-                          }}
-                          className="btn btn-ghost btn-sm !h-6 !px-2 !text-[11.5px] text-[var(--accent-fg)]"
-                        >
-                          <Send className="h-3 w-3" />
-                          {busy ? "Stop & send" : "Send now"}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Remove queued message"
-                          onClick={() =>
-                            setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
-                          }
-                          className="btn-icon btn-icon-sm !h-6 !w-6"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
+                            className="btn-icon !h-11 !w-11 shrink-0 sm:!h-8 sm:!w-8"
+                          >
+                            <X aria-hidden className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
