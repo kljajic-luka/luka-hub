@@ -1147,3 +1147,67 @@ export async function syncGlobalBrain(
     status: finalStatus
   };
 }
+
+/**
+ * Commits a single hub-managed file (such as `STATE.md` after kickoff) when the repo is a clean
+ * local repo with no configured remotes, and fast-forwards an idle worktree if it is clean.
+ */
+export async function commitLocalFileIfClean(opts: {
+  repoPath: string;
+  relPath: string;
+  commitMessage: string;
+  worktreePath?: string | null;
+  personalGitName?: string;
+  personalGitEmail?: string;
+}): Promise<boolean> {
+  const realRepo = await fs.realpath(opts.repoPath);
+  return withRepoGitLock(realRepo, async () => {
+    if (!(await isGitRepoWithHead(realRepo))) return false;
+    const remotes = await runGit(["remote"], { cwd: realRepo, allowFailure: true });
+    if (remotes.exitCode !== 0 || remotes.stdout.trim() !== "") return false;
+
+    const status = await getGitStatus(realRepo);
+    const safeRel = validateRepoRelativePath(realRepo, opts.relPath);
+    if (status.files.length !== 1 || status.files[0]?.path !== safeRel) {
+      return false;
+    }
+
+    const identity = await assertPersonalGitIdentity(realRepo, {
+      name: opts.personalGitName,
+      email: opts.personalGitEmail
+    });
+    await runGit(["add", "--", safeRel], { cwd: realRepo });
+    await runGit(
+      [
+        "-c",
+        `user.name=${identity.name}`,
+        "-c",
+        `user.email=${identity.email}`,
+        "commit",
+        "-q",
+        "-m",
+        opts.commitMessage
+      ],
+      { cwd: realRepo }
+    );
+
+    if (opts.worktreePath && status.branch && status.branch !== "HEAD") {
+      try {
+        const realWt = await fs.realpath(opts.worktreePath);
+        if (await isGitRepoWithHead(realWt)) {
+          const wtStatus = await getGitStatus(realWt);
+          if (wtStatus.clean) {
+            await runGit(["merge", "--ff-only", status.branch], {
+              cwd: realWt,
+              allowFailure: true
+            });
+          }
+        }
+      } catch {
+        // Best-effort sync for an idle worktree.
+      }
+    }
+
+    return true;
+  });
+}

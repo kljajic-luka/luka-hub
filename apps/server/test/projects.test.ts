@@ -1,12 +1,24 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { GrokBotAdapter, parseStateMarkdown } from "@luka-ai-hub/core";
+import {
+  GrokBotAdapter,
+  parseStateMarkdown,
+  type AgentAdapter,
+  type AgentEvent,
+  type AgentId,
+  type AgentRequest,
+  type HandoffPayload
+} from "@luka-ai-hub/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  applyKickoffPlanToState,
   buildKickoffPrompt,
   createProjectRepo,
   deriveProjectName,
+  isInitialKickoffState,
+  parseKickoffReply,
+  resolveQuestionsInState,
   seedStateMarkdown
 } from "../src/projects.js";
 import { createAppServer } from "../src/server.js";
@@ -187,5 +199,245 @@ describe("POST /api/projects", () => {
     const a = (await (await post({ intention: "Tiny bakery" })).json()) as { workspace: { path: string } };
     const b = (await (await post({ intention: "Tiny bakery" })).json()) as { workspace: { path: string } };
     expect(a.workspace.path).not.toBe(b.workspace.path);
+  });
+});
+
+describe("kickoff STATE.md sync", () => {
+  it("parses numbered markdown headings, marked starting step, and card questions", () => {
+    const reply = `### 1. Done for a first version
+A single-page site for Tiny Bakery with today's sourdough menu and pickup requests.
+
+### 2. First three steps
+1. **Start here:** Scaffold \`index.html\`, styles, and \`menu.json\`.
+2. Build the pickup order form with time-slot selection.
+3. Polish mobile layout and test an order submission.
+
+### 3. Blocking questions
+See the question cards below.`;
+
+    const plan = parseKickoffReply(reply, [
+      { question: "How should pickup orders reach you?" },
+      { question: "What pickup hours should be selectable?" }
+    ]);
+    expect(plan).toEqual({
+      v1Summary: "A single-page site for Tiny Bakery with today's sourdough menu and pickup requests.",
+      startingStep: "Scaffold `index.html`, styles, and `menu.json`.",
+      nextSteps: [
+        "Build the pickup order form with time-slot selection.",
+        "Polish mobile layout and test an order submission."
+      ],
+      openQuestions: [
+        "How should pickup orders reach you?",
+        "What pickup hours should be selectable?"
+      ]
+    });
+  });
+
+  it("handles a middle step marked as start and falls back to inline questions", () => {
+    const reply = `1. **Done for v1:** A habit tracker in localStorage with a 7-day streak bar.
+
+2. **First three steps:**
+   - Sketch the habit data model
+   - Build the daily check-in list *(start with this)*
+   - Add the 7-day streak summary
+
+3. **Questions:**
+- Should habits reset at midnight local time?
+- Do you want preset starter habits?`;
+
+    expect(parseKickoffReply(reply, [])).toEqual({
+      v1Summary: "A habit tracker in localStorage with a 7-day streak bar.",
+      startingStep: "Build the daily check-in list",
+      nextSteps: ["Sketch the habit data model", "Add the 7-day streak summary"],
+      openQuestions: ["Should habits reset at midnight local time?", "Do you want preset starter habits?"]
+    });
+  });
+
+  it("applies kickoff plan only to seeded STATE.md and resolves answered questions", () => {
+    const seeded = seedStateMarkdown({ name: "Bakery", intention: "Tiny bakery site", now: new Date(0) });
+    expect(isInitialKickoffState(seeded)).toBe(true);
+
+    const updated = applyKickoffPlanToState(
+      seeded,
+      {
+        v1Summary: "One-page bakery menu and pickup form.",
+        startingStep: "Create menu.json and index.html",
+        nextSteps: ["Add pickup form", "Test on mobile"],
+        openQuestions: ["How should pickup orders reach you?", "Which pickup days are open?"]
+      },
+      new Date("2026-12-08T12:00:00.000Z")
+    );
+    expect(updated).toContain("> Intention: Tiny bakery site");
+    expect(updated).toContain("> First version: One-page bakery menu and pickup form.");
+    expect(isInitialKickoffState(updated!)).toBe(false);
+    expect(parseStateMarkdown(updated!)).toMatchObject({
+      done: ["Project created in Luka Hub", "Kickoff plan drafted"],
+      inFlight: ["Create menu.json and index.html"],
+      next: ["Add pickup form", "Test on mobile"],
+      openQuestions: ["How should pickup orders reach you?", "Which pickup days are open?"]
+    });
+
+    // Never overwrites a STATE.md that already moved past the initial seed.
+    expect(
+      applyKickoffPlanToState(updated!, { v1Summary: "X", startingStep: "Y", nextSteps: [], openQuestions: [] })
+    ).toBeNull();
+
+    // Resolving one question keeps the other open and records the decision.
+    const afterOne = resolveQuestionsInState(
+      updated!,
+      [{ question: "How should pickup orders reach you?", answer: "Email me each order" }],
+      new Date("2026-12-08T12:05:00.000Z")
+    );
+    expect(parseStateMarkdown(afterOne!)).toMatchObject({
+      openQuestions: ["Which pickup days are open?"],
+      done: [
+        "Project created in Luka Hub",
+        "Kickoff plan drafted",
+        "Decided: How should pickup orders reach you? -> Email me each order"
+      ]
+    });
+    expect(resolveQuestionsInState(afterOne!, [{ question: "Unrelated question?", answer: "Yes" }])).toBeNull();
+  });
+
+  it("syncs kickoff plan to STATE.md after /api/chat/stream and clears open questions when answered", async () => {
+    const root = await tmpRoot();
+    const hubDir = path.join(root, "hub");
+    const brainDir = path.join(root, "luka-brain");
+    const projectsRoot = path.join(root, "projects");
+    await Promise.all([hubDir, brainDir].map((d) => fs.mkdir(d, { recursive: true })));
+
+    let failNext = false;
+    const questionsJson = JSON.stringify([
+      {
+        id: "q1",
+        question: "How should pickup orders reach you?",
+        options: [{ label: "Email me", recommended: true }, { label: "Save to Google Sheet" }]
+      }
+    ]);
+    const scriptedReply = `### 1. Done for a first version
+A clean sourdough menu page with a pickup order request form.
+
+### 2. First three steps
+1. **Start here:** Build \`index.html\` and \`menu.json\`.
+2. Add the pickup order form.
+3. Check mobile responsiveness.
+
+\`\`\`hub-questions
+${questionsJson}
+\`\`\``;
+
+    const adapter: AgentAdapter = {
+      id: "antigravity",
+      displayName: "Antigravity",
+      stub: false,
+      capabilities: ["code", "chat"],
+      mode: "mock",
+      available: async () => true,
+      send: async () => ({ agent: "antigravity", text: scriptedReply }),
+      async *stream(req: AgentRequest): AsyncIterable<AgentEvent> {
+        yield { type: "start", agent: "antigravity" };
+        if (failNext) {
+          yield { type: "error", agent: "antigravity", error: "Temporary outage" };
+          return;
+        }
+        const text = req.prompt.includes("How should pickup orders reach you?")
+          ? "Great, I'll send pickup orders to your email and start building step 1."
+          : scriptedReply;
+        yield { type: "delta", agent: "antigravity", text };
+        yield { type: "done", agent: "antigravity", text };
+      },
+      handoff: async (_from: AgentId, payload: HandoffPayload) => ({ agent: "antigravity", text: payload.output })
+    };
+
+    const grok = new GrokBotAdapter({ hubDir, webhookUrl: "" });
+    const { app, db } = createAppServer({
+      adapters: [adapter, grok],
+      grokBotAdapter: grok,
+      hubDir,
+      brainDir,
+      projectsRoot,
+      extraAllowedRoots: [hubDir],
+      alwaysEdit: true,
+      getRemoteAddress: () => "127.0.0.1",
+      ...IDENTITY
+    });
+    cleanups.push(async () => db.close());
+
+    const reqJson = (urlPath: string, body?: unknown) =>
+      app.fetch(
+        new Request(`http://127.0.0.1:3001${urlPath}`, {
+          method: body ? "POST" : "GET",
+          headers: body
+            ? { host: "127.0.0.1:3001", "content-type": "application/json" }
+            : { host: "127.0.0.1:3001" },
+          ...(body ? { body: JSON.stringify(body) } : {})
+        })
+      );
+
+    const createRes = await reqJson("/api/projects", { intention: "Tiny sourdough bakery website" });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      workspace: { id: string; path: string };
+      thread: { id: string; workspaceId: string };
+      kickoffPrompt: string;
+    };
+
+    // Failed kickoff turn must leave the initial seed intact.
+    failNext = true;
+    await (await reqJson("/api/chat/stream", {
+      agent: "antigravity",
+      threadId: created.thread.id,
+      workspaceId: created.workspace.id,
+      prompt: created.kickoffPrompt
+    })).text();
+    expect(isInitialKickoffState(await fs.readFile(path.join(created.workspace.path, "STATE.md"), "utf8"))).toBe(true);
+
+    // Retry succeeds and syncs the kickoff plan + open question into STATE.md.
+    failNext = false;
+    await (await reqJson("/api/chat/stream", {
+      agent: "antigravity",
+      threadId: created.thread.id,
+      workspaceId: created.workspace.id,
+      prompt: created.kickoffPrompt
+    })).text();
+
+    const stateAfterKickoff = await fs.readFile(path.join(created.workspace.path, "STATE.md"), "utf8");
+    const parsedAfterKickoff = parseStateMarkdown(stateAfterKickoff);
+    expect(parsedAfterKickoff.inFlight).toEqual(["Build `index.html` and `menu.json`."]);
+    expect(parsedAfterKickoff.next).toEqual(["Add the pickup order form.", "Check mobile responsiveness."]);
+    expect(parsedAfterKickoff.openQuestions).toEqual(["How should pickup orders reach you?"]);
+
+    // Main repo and idle kickoff worktree stay clean and synced.
+    expect((await runGit(["status", "--porcelain"], { cwd: created.workspace.path })).stdout.trim()).toBe("");
+    const updatedThread = db.getThread(created.thread.id);
+    expect(updatedThread?.worktreePath).toBeTruthy();
+    expect(await fs.readFile(path.join(updatedThread!.worktreePath!, "STATE.md"), "utf8")).toBe(stateAfterKickoff);
+
+    const readWsSummary = async () => {
+      const data = (await (await reqJson("/api/workspaces")).json()) as {
+        workspaces: Array<{ id: string; summary: { stateHeadline: string; openQuestionsCount: number } }>;
+      };
+      return data.workspaces.find((w) => w.id === created.workspace.id)!.summary;
+    };
+    expect(await readWsSummary()).toMatchObject({
+      stateHeadline: "Build `index.html` and `menu.json`.",
+      openQuestionsCount: 1
+    });
+
+    // Answer the kickoff question card via /api/chat/stream.
+    const questionMsg = db.listMessages(created.thread.id).find((m) => Array.isArray(m.metadata?.questions));
+    expect(questionMsg).toBeTruthy();
+    await (await reqJson("/api/chat/stream", {
+      agent: "antigravity",
+      threadId: created.thread.id,
+      workspaceId: created.workspace.id,
+      prompt: "1. How should pickup orders reach you? -> Email me",
+      questionReply: { messageId: questionMsg!.id, answers: { q1: "Email me" } }
+    })).text();
+
+    const parsedAfterAnswer = parseStateMarkdown(await fs.readFile(path.join(created.workspace.path, "STATE.md"), "utf8"));
+    expect(parsedAfterAnswer.openQuestions).toEqual([]);
+    expect(parsedAfterAnswer.done).toContain("Decided: How should pickup orders reach you? -> Email me");
+    expect((await readWsSummary()).openQuestionsCount).toBe(0);
   });
 });
