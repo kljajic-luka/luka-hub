@@ -166,7 +166,8 @@ export function seedAutoRunLedger(stateDir, { receiptShotsDir } = {}) {
         promise: "Today, when I start a project from one sentence, I have to copy the plan into STATE.md myself. After this change, the kickoff fills it in and Home shows what to decide."
       },
       filesTouched: ["apps/server/src/projects.ts", "apps/web/src/components/StartProjectCard.tsx", "apps/server/test/projects.test.ts"],
-      diff: { lines: 412, files: 3 }
+      diff: { lines: 668, files: 3 },
+      repairs: [{ at: iso(2), kind: "checks", summary: "Fixing a red check: npm run lint failed" }]
     },
     {
       id: `a2-${today}-qa0002`,

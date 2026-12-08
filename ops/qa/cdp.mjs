@@ -22,6 +22,17 @@ const CANDIDATES = [
   "/usr/bin/chromium-browser"
 ];
 
+const KEYS = {
+  Enter: ["Enter", 13, "\r"],
+  Space: ["Space", 32, " "],
+  Tab: ["Tab", 9],
+  Escape: ["Escape", 27],
+  ArrowLeft: ["ArrowLeft", 37],
+  ArrowUp: ["ArrowUp", 38],
+  ArrowRight: ["ArrowRight", 39],
+  ArrowDown: ["ArrowDown", 40]
+};
+
 export function findChrome() {
   const fromEnv = process.env.CHROME_BIN;
   if (fromEnv && fs.existsSync(fromEnv)) return fromEnv;
@@ -109,6 +120,7 @@ export async function connect(wsUrl) {
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
     const errors = [];
+    let themeScript = null;
     const waiters = new Set();
     listeners.add((msg) => {
       if (msg.sessionId !== sessionId) return;
@@ -168,9 +180,14 @@ export async function connect(wsUrl) {
       await call("Input.insertText", { text });
       await sleep(150);
     };
-    const press = async (key) => {
-      await call("Input.dispatchKeyEvent", { type: "keyDown", key });
-      await call("Input.dispatchKeyEvent", { type: "keyUp", key });
+    /** A real key press (Enter and Space activate buttons, Tab moves focus). Shift+Tab: "Shift+Tab". */
+    const press = async (combo) => {
+      const shift = combo.startsWith("Shift+");
+      const key = shift ? combo.slice(6) : combo;
+      const [code, keyCode, text] = KEYS[key] ?? [key, 0, key.length === 1 ? key : undefined];
+      const base = { key: key === "Space" ? " " : key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 };
+      await call("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...base, ...(text ? { text, unmodifiedText: text } : {}) });
+      await call("Input.dispatchKeyEvent", { type: "keyUp", ...base });
       await sleep(150);
     };
 
@@ -194,6 +211,12 @@ export async function connect(wsUrl) {
             { name: "prefers-reduced-motion", value: reducedMotion ? "reduce" : "no-preference" }
           ]
         });
+        // The hub remembers the last theme in localStorage, which beats the media query:
+        // set it before the page's own code runs on every load.
+        if (themeScript) await call("Page.removeScriptToEvaluateOnNewDocument", { identifier: themeScript }).catch(() => undefined);
+        ({ identifier: themeScript } = await call("Page.addScriptToEvaluateOnNewDocument", {
+          source: `try { localStorage.setItem("luka_hub_theme", ${JSON.stringify(theme)}); } catch {}`
+        }));
       },
       async goto(url) {
         const loaded = once("Page.loadEventFired", 20_000);
