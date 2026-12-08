@@ -357,6 +357,23 @@ export class AccountsService {
   }
 
   /**
+   * The active Google account's last cached `agy usage` reading, or null. Never runs
+   * agy: the watch loop (ADR 0024) reads quota, it doesn't spend or poll it, and it
+   * never looks at the accounts that are not active.
+   */
+  cachedAgyQuota(): { label: string; observedAt: string; groups: AgyQuotaGroup[]; signedOut: boolean } | null {
+    const key = this.activeKey();
+    const cached = this.agyUsage.get(key);
+    if (!cached || cached.value.error) return null;
+    return {
+      label: key === "host" ? "host login" : agyAccountLabel(Number(key) as AgyAccountSlot),
+      observedAt: new Date(cached.at).toISOString(),
+      groups: cached.value.groups,
+      signedOut: Boolean(cached.value.signedOut)
+    };
+  }
+
+  /**
    * Called by the Antigravity adapter at the start of every turn: the active account's
    * home folder (undefined = host login), with the conversation's newest local files
    * copied in first so `--conversation` can try to resume there.
