@@ -3349,7 +3349,7 @@ export function App() {
                   onClick={() => openDiff(null)}
                   title={`${aheadCommits} ${aheadCommits === 1 ? "commit" : "commits"} ahead of ${gitStatus?.targetBranch ?? "main"} — review and merge`}
                   aria-label={`Review and merge ${aheadCommits} committed ${aheadCommits === 1 ? "change" : "changes"}`}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[10px] bg-[var(--diff-add-bg)] px-2.5 text-[12.5px] font-medium text-[var(--status-ok)] transition-colors hover:opacity-90"
+                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--diff-add-bg)] px-2 text-[12px] font-medium text-[var(--status-ok)] transition-colors hover:opacity-90 sm:px-2.5 sm:text-[12.5px]"
                 >
                   <GitMerge className="h-3.5 w-3.5 shrink-0" />
                   <span>{aheadCommits}</span>
@@ -3918,6 +3918,7 @@ export function App() {
         workspaceId={activeWorkspaceId}
         workspaceName={activeWorkspace.name}
         threadId={activeThreadId}
+        threadTitle={activeThread?.title}
         initialFilePath={diffInitialFile}
         onStatusChange={(next) => {
           if (
