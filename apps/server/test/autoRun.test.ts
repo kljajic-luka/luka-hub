@@ -132,6 +132,8 @@ describe("ledger", () => {
     ledger.start({ id: "a1", slot: 1, lane: "day-one" });
     ledger.start({ id: "a2", slot: 2, lane: "coming-back" });
     expect(ledger.remainingToday(3)).toBe(1);
+    ledger.start({ id: "dry", slot: 3, lane: "on-the-phone", dryRun: true });
+    expect(ledger.remainingToday(3)).toBe(1);
     ledger.update("a1", { status: "merged", mergeCommit: "deadbeef" });
     expect(ledger.runs()[0].finishedAt).toBeDefined();
     ledger.pause(3);

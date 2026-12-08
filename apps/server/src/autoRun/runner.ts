@@ -229,7 +229,7 @@ export class AutoRunner {
     const logFile = path.join(runDir, "agy.log");
     fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(claimsDir, { recursive: true, mode: 0o700 });
-    const run = this.ledger.start({ id, slot, lane: lane.id, worktree, log: logFile });
+    const run = this.ledger.start({ id, slot, lane: lane.id, worktree, log: logFile, ...(this.opts.dryRun ? { dryRun: true } : {}) });
     const finish = (patch: Partial<AutoRunRecord>) => {
       const rec = this.ledger.update(id, patch) ?? { ...run, ...patch };
       this.log(`A${slot} ${id}: ${rec.status}${rec.reasons?.length ? ` (${rec.reasons.join(" ")})` : ""}${rec.prUrl ? ` ${rec.prUrl}` : ""}`);

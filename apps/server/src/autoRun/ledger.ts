@@ -33,6 +33,8 @@ export interface AutoRunRecord {
   mergeCommit?: string;
   reasons?: string[];
   log?: string;
+  /** Dry runs never push and don't count against the daily cap. */
+  dryRun?: boolean;
 }
 
 interface LedgerFile {
@@ -74,14 +76,15 @@ export class AutoRunLedger {
     return this.read().runs;
   }
 
-  /** Runs started on the local day of `now` (every status counts against the cap). */
+  /** Runs started on the local day of `now`, dry runs included. */
   startedToday(): AutoRunRecord[] {
     const today = localDay(this.now());
     return this.read().runs.filter((r) => localDay(new Date(r.startedAt)) === today);
   }
 
+  /** Every real run counts against the cap, whatever its status; dry runs don't. */
   remainingToday(cap: number): number {
-    return Math.max(0, cap - this.startedToday().length);
+    return Math.max(0, cap - this.startedToday().filter((r) => !r.dryRun).length);
   }
 
   start(record: Omit<AutoRunRecord, "startedAt" | "status">): AutoRunRecord {
