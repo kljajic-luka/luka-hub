@@ -66,7 +66,12 @@ import {
   extractHubQuestions,
   type InteractiveQuestion
 } from "./distill.js";
-import { MAX_INTENTION_CHARS, createProjectRepo } from "./projects.js";
+import {
+  MAX_INTENTION_CHARS,
+  createProjectRepo,
+  recordAnsweredQuestionsInState,
+  syncKickoffPlanToState
+} from "./projects.js";
 import { runSessionRetro, startRetroScheduler } from "./retro.js";
 import {
   detectIosProject,
@@ -855,6 +860,28 @@ export function createAppServer(deps: AppServerDeps) {
       });
     }
 
+    if (
+      !opts.errorMsg &&
+      !opts.cancelled &&
+      !opts.pending &&
+      !opts.adapterIsStub &&
+      opts.workspace.kind === "repo" &&
+      opts.thread &&
+      (cleanedText || questions.length > 0) &&
+      (opts.thread.title.startsWith("Kickoff: ") ||
+        opts.promptText.trim().startsWith("I'm starting a new project,"))
+    ) {
+      await syncKickoffPlanToState({
+        workspace: opts.workspace,
+        replyText: cleanedText,
+        questions,
+        changedFilePaths: opts.changedFiles?.map((f) => f.path),
+        worktreePath: opts.worktreePath ?? opts.thread.worktreePath,
+        personalGitName: deps.personalGitName,
+        personalGitEmail: deps.personalGitEmail
+      }).catch(() => undefined);
+    }
+
     return { messageId: savedMessageId, cleanedText, questions, outputs };
   };
 
@@ -1441,6 +1468,21 @@ export function createAppServer(deps: AppServerDeps) {
           ? saveQuestionReply(target.activeThread.id, body.questionReply, promptText)
           : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
         : null;
+
+      if (body.questionReply?.messageId && body.questionReply.answers) {
+        const qMsg = db.getMessage(body.questionReply.messageId);
+        const qList = qMsg?.metadata?.questions as InteractiveQuestion[] | undefined;
+        if (qList && qList.length > 0) {
+          await recordAnsweredQuestionsInState({
+            workspace,
+            questions: qList,
+            answers: body.questionReply.answers,
+            worktreePath: target.worktreePath ?? target.activeThread?.worktreePath,
+            personalGitName: deps.personalGitName,
+            personalGitEmail: deps.personalGitEmail
+          }).catch(() => undefined);
+        }
+      }
 
       run = runs.start(
         {
@@ -2378,6 +2420,21 @@ export function createAppServer(deps: AppServerDeps) {
       questionAnswers: body.answers,
       questionAnsweredAt: new Date().toISOString()
     });
+    const qList = message?.metadata?.questions as InteractiveQuestion[] | undefined;
+    if (message && qList && qList.length > 0) {
+      const thread = db.getThread(message.threadId);
+      const ws = thread ? workspaces.getWorkspace(thread.workspaceId) : null;
+      if (ws) {
+        await recordAnsweredQuestionsInState({
+          workspace: ws,
+          questions: qList,
+          answers: body.answers,
+          worktreePath: thread?.worktreePath,
+          personalGitName: deps.personalGitName,
+          personalGitEmail: deps.personalGitEmail
+        }).catch(() => undefined);
+      }
+    }
     return c.json({ message });
   });
 

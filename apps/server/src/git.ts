@@ -190,7 +190,7 @@ export async function resolveUniqueBranchName(repoPath: string, baseBranch: stri
 const repoGitLocks = new Map<string, Promise<void>>();
 
 /** Serializes repo-level git worktree/branch mutations by canonical repo path. */
-async function withRepoGitLock<T>(realRepoPath: string, fn: () => Promise<T>): Promise<T> {
+export async function withRepoGitLock<T>(realRepoPath: string, fn: () => Promise<T>): Promise<T> {
   const prev = repoGitLocks.get(realRepoPath) ?? Promise.resolve();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
