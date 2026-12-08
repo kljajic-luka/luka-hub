@@ -199,4 +199,25 @@ describe("one-tap hub update (ADR 0028)", () => {
     const check = await app.request("/api/hub/update/check", { method: "POST" });
     expect(((await check.json()) as { behind: number }).behind).toBe(2);
   });
+
+  it("re-runs npm ci on rollback when package-lock.json changed", async () => {
+    let builds = 0;
+    const { updater, npmCalls, work } = setup({
+      lockChange: true,
+      npm: (args) => (args[1] === "build" && ++builds === 1 ? 1 : 0)
+    });
+    const before = git(work, "rev-parse", "HEAD");
+    await updater.start();
+    updater.stop();
+    await updater.refresh(true);
+    await updater.apply();
+    await until(() => updater.state().status === "failed");
+    expect(git(work, "rev-parse", "HEAD")).toBe(before);
+    expect(npmCalls).toEqual([
+      ["ci", "--no-audit", "--no-fund"],
+      ["run", "build"],
+      ["ci", "--no-audit", "--no-fund"],
+      ["run", "build"]
+    ]);
+  });
 });

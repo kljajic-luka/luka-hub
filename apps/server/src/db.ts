@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { sanitizeContextUsage } from "@luka-ai-hub/core";
+import { classifyUsageSignal, sanitizeContextUsage, type UsageSignal } from "@luka-ai-hub/core";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo";
@@ -52,12 +52,16 @@ export interface ThreadContextUsage {
   updatedAt: string;
 }
 
+export type ThreadKind = "execution" | "council";
+
 export interface ThreadRecord {
   id: string;
   workspaceId: string;
   title: string;
   activeAgent: string;
   mode: ThreadMode;
+  threadKind: ThreadKind;
+  participants: string[] | null;
   worktreePath: string | null;
   worktreeBranch: string | null;
   agentSessions: Record<string, string>;
@@ -77,6 +81,8 @@ export interface CreateThreadInput {
   title: string;
   activeAgent?: string;
   mode?: ThreadMode;
+  threadKind?: ThreadKind;
+  participants?: string[] | null;
   worktreePath?: string | null;
   worktreeBranch?: string | null;
   agentSessions?: Record<string, string>;
@@ -85,6 +91,14 @@ export interface CreateThreadInput {
   compactedSummary?: string | null;
   compactedAt?: string | null;
   autoRunId?: string | null;
+}
+
+export type LearningSignalKind = "friction" | "first_pass_verify" | "graduated_check";
+
+export interface LearningMetricsSummary {
+  frictionCount: number;
+  firstPassVerifyCount: number;
+  graduatedCheckCount: number;
 }
 
 export interface UpdateThreadInput {
@@ -492,6 +506,10 @@ function mapThread(row: ThreadRow): ThreadRecord {
     title: row.title,
     activeAgent: row.active_agent,
     mode: row.mode,
+    threadKind: (row as { thread_kind?: string | null }).thread_kind === "council" ? "council" : "execution",
+    participants: (row as { participants_json?: string | null }).participants_json
+      ? (parseJsonArray((row as { participants_json?: string | null }).participants_json!) as string[])
+      : null,
     worktreePath: row.worktree_path ?? null,
     worktreeBranch: row.worktree_branch ?? null,
     agentSessions,
@@ -594,17 +612,49 @@ function mapRunOutput(row: RunOutputRow): RunOutputRecord {
  */
 export class HubDatabase {
   private readonly db: DatabaseSync;
+  private txDepth = 0;
 
-  constructor(dbPath: string) {
+  constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
       fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
     }
-    this.db = new DatabaseSync(dbPath);
+    this.db = new DatabaseSync(dbPath, { timeout: 5000 });
     if (dbPath !== ":memory:") {
       this.db.exec("PRAGMA journal_mode = WAL;");
+      this.db.exec("PRAGMA synchronous = NORMAL;");
     }
+    this.db.exec("PRAGMA temp_store = MEMORY;");
     this.db.exec("PRAGMA foreign_keys = ON;");
+    this.db.exec("PRAGMA busy_timeout = 5000;");
     this.migrate();
+    this.pruneRunCheckpoints();
+  }
+
+  /** Serializes write and read-modify-write sequences using `BEGIN IMMEDIATE` (safe for nested calls). */
+  withWriteTx<T>(fn: () => T): T {
+    const isOuter = this.txDepth === 0;
+    if (isOuter) {
+      this.db.exec("BEGIN IMMEDIATE");
+    }
+    this.txDepth += 1;
+    try {
+      const result = fn();
+      this.txDepth -= 1;
+      if (isOuter) {
+        this.db.exec("COMMIT");
+      }
+      return result;
+    } catch (err) {
+      this.txDepth -= 1;
+      if (isOuter) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          // Ignore rollback failure when transaction is no longer active
+        }
+      }
+      throw err;
+    }
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -769,6 +819,17 @@ export class HubDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_session_retros_thread_created
         ON session_retros(thread_id, created_at);
+
+      CREATE TABLE IF NOT EXISTS learning_signals (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK(kind IN ('friction', 'first_pass_verify', 'graduated_check')),
+        signature TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_learning_signals_ws_kind
+        ON learning_signals(workspace_id, kind, created_at);
     `);
 
     this.ensureColumn("workspaces", "role_paths_json", "TEXT");
@@ -781,6 +842,30 @@ export class HubDatabase {
     this.ensureColumn("threads", "compacted_at", "TEXT");
     this.ensureColumn("threads", "reviewed_at", "TEXT");
     this.ensureColumn("threads", "auto_run_id", "TEXT");
+    this.ensureColumn("threads", "thread_kind", "TEXT NOT NULL DEFAULT 'execution'");
+    this.ensureColumn("threads", "participants_json", "TEXT");
+
+    // Covering composite indexes for hot queries (after ensureColumn ensures columns exist on legacy DBs).
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_messages_thread_role_created
+        ON messages(thread_id, role, created_at);
+      CREATE INDEX IF NOT EXISTS idx_threads_auto_run
+        ON threads(auto_run_id);
+      CREATE INDEX IF NOT EXISTS idx_threads_updated
+        ON threads(updated_at);
+      CREATE INDEX IF NOT EXISTS idx_usage_ws_agent_id
+        ON usage_events(workspace_id, agent, id);
+      CREATE INDEX IF NOT EXISTS idx_review_status_created
+        ON review_items(status, created_at);
+      CREATE INDEX IF NOT EXISTS idx_review_thread
+        ON review_items(thread_id);
+      CREATE INDEX IF NOT EXISTS idx_outputs_thread
+        ON run_outputs(thread_id);
+      CREATE INDEX IF NOT EXISTS idx_outputs_run
+        ON run_outputs(run_id);
+      CREATE INDEX IF NOT EXISTS idx_checkpoints_thread
+        ON run_checkpoints(thread_id);
+    `);
     // Existing threads were already seen. Only turns that finish after this point show on Home.
     this.db.prepare(`UPDATE threads SET reviewed_at = updated_at WHERE reviewed_at IS NULL`).run();
     this.ensureColumn("usage_events", "signal_code", "TEXT");
@@ -792,6 +877,14 @@ export class HubDatabase {
   }
 
   close(): void {
+    try {
+      if (this.dbPath !== ":memory:") {
+        this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      }
+      this.db.exec("PRAGMA optimize;");
+    } catch {
+      // Ignore optimization errors on shutdown.
+    }
     this.db.close();
   }
 
@@ -877,8 +970,8 @@ export class HubDatabase {
       Object.keys(initialMap).length > 0 ? JSON.stringify(initialMap) : null;
     this.db
       .prepare(
-        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, reviewed_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, reviewed_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -886,6 +979,8 @@ export class HubDatabase {
         input.title,
         activeAgent,
         mode,
+        input.threadKind ?? "execution",
+        input.participants ? JSON.stringify(input.participants) : null,
         input.worktreePath ?? null,
         input.worktreeBranch ?? null,
         agentSessionsJson,
@@ -911,14 +1006,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -930,7 +1025,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -938,66 +1033,68 @@ export class HubDatabase {
   }
 
   updateThread(id: string, patch: UpdateThreadInput): ThreadRecord | null {
-    const existing = this.getThread(id);
-    if (!existing) return null;
+    return this.withWriteTx(() => {
+      const existing = this.getThread(id);
+      if (!existing) return null;
 
-    const now = new Date().toISOString();
-    const title = patch.title ?? existing.title;
-    const activeAgent = patch.activeAgent ?? existing.activeAgent;
-    const mode = patch.mode ?? existing.mode;
-    const worktreePath =
-      patch.worktreePath !== undefined ? patch.worktreePath : existing.worktreePath;
-    const worktreeBranch =
-      patch.worktreeBranch !== undefined ? patch.worktreeBranch : existing.worktreeBranch;
-    const agentSessions =
-      patch.agentSessions !== undefined ? patch.agentSessions : existing.agentSessions;
-    const contextUsage =
-      patch.contextUsage !== undefined
-        ? sanitizeThreadContextUsage(patch.contextUsage)
-        : existing.contextUsage;
-    let nextAgentContextUsage: Record<string, ThreadContextUsage>;
-    if (patch.agentContextUsage !== undefined) {
-      nextAgentContextUsage = {};
-      for (const [k, v] of Object.entries(patch.agentContextUsage)) {
-        const clean = sanitizeThreadContextUsage(v);
-        if (clean) nextAgentContextUsage[k] = clean;
+      const now = new Date().toISOString();
+      const title = patch.title ?? existing.title;
+      const activeAgent = patch.activeAgent ?? existing.activeAgent;
+      const mode = patch.mode ?? existing.mode;
+      const worktreePath =
+        patch.worktreePath !== undefined ? patch.worktreePath : existing.worktreePath;
+      const worktreeBranch =
+        patch.worktreeBranch !== undefined ? patch.worktreeBranch : existing.worktreeBranch;
+      const agentSessions =
+        patch.agentSessions !== undefined ? patch.agentSessions : existing.agentSessions;
+      const contextUsage =
+        patch.contextUsage !== undefined
+          ? sanitizeThreadContextUsage(patch.contextUsage)
+          : existing.contextUsage;
+      let nextAgentContextUsage: Record<string, ThreadContextUsage>;
+      if (patch.agentContextUsage !== undefined) {
+        nextAgentContextUsage = {};
+        for (const [k, v] of Object.entries(patch.agentContextUsage)) {
+          const clean = sanitizeThreadContextUsage(v);
+          if (clean) nextAgentContextUsage[k] = clean;
+        }
+      } else {
+        nextAgentContextUsage = { ...existing.agentContextUsage };
+        if (patch.contextUsage === null && existing.contextUsage) {
+          delete nextAgentContextUsage[existing.contextUsage.agent];
+        }
       }
-    } else {
-      nextAgentContextUsage = { ...existing.agentContextUsage };
-      if (patch.contextUsage === null && existing.contextUsage) {
-        delete nextAgentContextUsage[existing.contextUsage.agent];
+      if (patch.contextUsage && contextUsage) {
+        nextAgentContextUsage[contextUsage.agent] = contextUsage;
       }
-    }
-    if (patch.contextUsage && contextUsage) {
-      nextAgentContextUsage[contextUsage.agent] = contextUsage;
-    }
-    const compactedSummary =
-      patch.compactedSummary !== undefined ? patch.compactedSummary : existing.compactedSummary;
-    const compactedAt =
-      patch.compactedAt !== undefined ? patch.compactedAt : existing.compactedAt;
+      const compactedSummary =
+        patch.compactedSummary !== undefined ? patch.compactedSummary : existing.compactedSummary;
+      const compactedAt =
+        patch.compactedAt !== undefined ? patch.compactedAt : existing.compactedAt;
 
-    this.db
-      .prepare(
-        `UPDATE threads
-         SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, agent_context_usage_json = ?, compacted_summary = ?, compacted_at = ?, updated_at = ?
-         WHERE id = ?`
-      )
-      .run(
-        title,
-        activeAgent,
-        mode,
-        worktreePath,
-        worktreeBranch,
-        Object.keys(agentSessions).length > 0 ? JSON.stringify(agentSessions) : null,
-        contextUsage ? JSON.stringify(contextUsage) : null,
-        Object.keys(nextAgentContextUsage).length > 0 ? JSON.stringify(nextAgentContextUsage) : null,
-        compactedSummary,
-        compactedAt,
-        now,
-        id
-      );
+      this.db
+        .prepare(
+          `UPDATE threads
+           SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, agent_context_usage_json = ?, compacted_summary = ?, compacted_at = ?, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          title,
+          activeAgent,
+          mode,
+          worktreePath,
+          worktreeBranch,
+          Object.keys(agentSessions).length > 0 ? JSON.stringify(agentSessions) : null,
+          contextUsage ? JSON.stringify(contextUsage) : null,
+          Object.keys(nextAgentContextUsage).length > 0 ? JSON.stringify(nextAgentContextUsage) : null,
+          compactedSummary,
+          compactedAt,
+          now,
+          id
+        );
 
-    return this.getThread(id);
+      return this.getThread(id);
+    });
   }
 
   deleteThread(id: string): boolean {
@@ -1006,26 +1103,28 @@ export class HubDatabase {
   }
 
   addMessage(input: AddMessageInput): MessageRecord {
-    const now = new Date().toISOString();
-    const id = input.id ?? randomUUID();
-    const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
+    return this.withWriteTx(() => {
+      const now = new Date().toISOString();
+      const id = input.id ?? randomUUID();
+      const metadataJson = input.metadata ? JSON.stringify(input.metadata) : null;
 
-    this.db
-      .prepare(
-        `INSERT INTO messages (id, thread_id, role, agent, content, metadata_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(id, input.threadId, input.role, input.agent ?? null, input.content, metadataJson, now);
+      this.db
+        .prepare(
+          `INSERT INTO messages (id, thread_id, role, agent, content, metadata_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(id, input.threadId, input.role, input.agent ?? null, input.content, metadataJson, now);
 
-    this.db.prepare(`UPDATE threads SET updated_at = ? WHERE id = ?`).run(now, input.threadId);
+      this.db.prepare(`UPDATE threads SET updated_at = ? WHERE id = ?`).run(now, input.threadId);
 
-    const row = this.db
-      .prepare(
-        `SELECT id, thread_id, role, agent, content, metadata_json, created_at
-         FROM messages WHERE id = ?`
-      )
-      .get(id) as unknown as MessageRow;
-    return mapMessage(row);
+      const row = this.db
+        .prepare(
+          `SELECT id, thread_id, role, agent, content, metadata_json, created_at
+           FROM messages WHERE id = ?`
+        )
+        .get(id) as unknown as MessageRow;
+      return mapMessage(row);
+    });
   }
 
   addQuestionReply(
@@ -1034,19 +1133,13 @@ export class HubDatabase {
     answers: Record<string, string | string[]>,
     content: string
   ): MessageRecord {
-    this.db.exec("BEGIN");
-    try {
+    return this.withWriteTx(() => {
       this.updateMessageMetadata(messageId, {
         questionAnswers: answers,
         questionAnsweredAt: new Date().toISOString()
       });
-      const reply = this.addMessage({ threadId, role: "user", content });
-      this.db.exec("COMMIT");
-      return reply;
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+      return this.addMessage({ threadId, role: "user", content });
+    });
   }
 
   listMessages(threadId: string): MessageRecord[] {
@@ -1141,14 +1234,40 @@ export class HubDatabase {
     return row ? mapMessage(row) : null;
   }
 
+  getThreadMessageStats(threadId: string): {
+    count: number;
+    lastMessageId: string | null;
+    lastRole: MessageRole | null;
+    lastCreatedAt: string | null;
+  } {
+    const countRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM messages WHERE thread_id = ?`)
+      .get(threadId) as unknown as { cnt: number };
+    const lastRow = this.db
+      .prepare(
+        `SELECT id, role, created_at FROM messages
+         WHERE thread_id = ?
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      )
+      .get(threadId) as unknown as { id: string; role: MessageRole; created_at: string } | undefined;
+    return {
+      count: Number(countRow?.cnt ?? 0),
+      lastMessageId: lastRow?.id ?? null,
+      lastRole: lastRow?.role ?? null,
+      lastCreatedAt: lastRow?.created_at ?? null
+    };
+  }
+
   updateMessageMetadata(id: string, patch: Record<string, unknown>): MessageRecord | null {
-    const existing = this.getMessage(id);
-    if (!existing) return null;
-    const merged = { ...(existing.metadata ?? {}), ...patch };
-    this.db
-      .prepare(`UPDATE messages SET metadata_json = ? WHERE id = ?`)
-      .run(JSON.stringify(merged), id);
-    return this.getMessage(id);
+    return this.withWriteTx(() => {
+      const existing = this.getMessage(id);
+      if (!existing) return null;
+      const merged = { ...(existing.metadata ?? {}), ...patch };
+      this.db
+        .prepare(`UPDATE messages SET metadata_json = ? WHERE id = ?`)
+        .run(JSON.stringify(merged), id);
+      return this.getMessage(id);
+    });
   }
 
   recordUsage(input: UsageEventInput): void {
@@ -1177,6 +1296,51 @@ export class HubDatabase {
         input.detail ?? null,
         now
       );
+  }
+
+  /** Records usage for side-channel turns (btw, voice_tidy, compact, distill, retro, narrator, handoff, plan). */
+  recordAgentUsage(opts: {
+    agent: string;
+    workspaceId?: string | null;
+    threadId?: string | null;
+    kind: string;
+    model?: string | null;
+    response?: {
+      text?: string;
+      error?: string;
+      usage?: UsageSignal;
+      contextUsage?: { model?: string } | null;
+    } | null;
+    durationMs?: number;
+  }): void {
+    const res = opts.response;
+    const signal =
+      res?.usage ??
+      classifyUsageSignal({
+        agentId: opts.agent,
+        error: res?.error
+      });
+    const model = opts.model ?? res?.contextUsage?.model ?? null;
+    const detailParts = [
+      `kind=${opts.kind}`,
+      ...(model ? [`model=${model}`] : []),
+      ...(res?.error ? [res.error.slice(0, 200)] : [])
+    ];
+    this.recordUsage({
+      agent: opts.agent,
+      workspaceId: opts.workspaceId ?? null,
+      threadId: opts.threadId ?? null,
+      status: signal.status,
+      signalCode: signal.code,
+      cooldownUntil: signal.cooldownUntil ?? null,
+      hint: signal.hint ?? null,
+      suggestedHandoffTo: signal.suggestedHandoffTo ?? null,
+      inputTokens: signal.inputTokens ?? null,
+      outputTokens: signal.outputTokens ?? null,
+      outputChars: res?.text?.length ?? 0,
+      durationMs: opts.durationMs ?? 0,
+      detail: detailParts.join(" · ")
+    });
   }
 
   getUsageSummary(workspaceId?: string): AgentUsageSummary[] {
@@ -1345,17 +1509,19 @@ export class HubDatabase {
   }
 
   markGrokRequestReplied(id: string, replyText: string): GrokRequestRecord | null {
-    const existing = this.getGrokRequest(id);
-    if (!existing) return null;
-    const now = new Date().toISOString();
-    this.db
-      .prepare(
-        `UPDATE grok_requests
-         SET status = 'replied', reply_text = ?, replied_at = ?
-         WHERE id = ?`
-      )
-      .run(replyText, now, id);
-    return this.getGrokRequest(id);
+    return this.withWriteTx(() => {
+      const existing = this.getGrokRequest(id);
+      if (!existing) return null;
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          `UPDATE grok_requests
+           SET status = 'replied', reply_text = ?, replied_at = ?
+           WHERE id = ?`
+        )
+        .run(replyText, now, id);
+      return this.getGrokRequest(id);
+    });
   }
 
   countPendingGrokRequests(workspaceId?: string): number {
@@ -1456,21 +1622,23 @@ export class HubDatabase {
       resolvedAt?: string | null;
     }
   ): ReviewItemRecord | null {
-    const existing = this.getReviewItem(id);
-    if (!existing) return null;
-    const title = patch.title ?? existing.title;
-    const payload = patch.payload ?? existing.payload;
-    const status = patch.status ?? existing.status;
-    const resolvedAt =
-      patch.resolvedAt !== undefined ? patch.resolvedAt : existing.resolvedAt;
-    this.db
-      .prepare(
-        `UPDATE review_items
-         SET title = ?, payload_json = ?, status = ?, resolved_at = ?
-         WHERE id = ?`
-      )
-      .run(title, JSON.stringify(payload), status, resolvedAt, id);
-    return this.getReviewItem(id);
+    return this.withWriteTx(() => {
+      const existing = this.getReviewItem(id);
+      if (!existing) return null;
+      const title = patch.title ?? existing.title;
+      const payload = patch.payload ?? existing.payload;
+      const status = patch.status ?? existing.status;
+      const resolvedAt =
+        patch.resolvedAt !== undefined ? patch.resolvedAt : existing.resolvedAt;
+      this.db
+        .prepare(
+          `UPDATE review_items
+           SET title = ?, payload_json = ?, status = ?, resolved_at = ?
+           WHERE id = ?`
+        )
+        .run(title, JSON.stringify(payload), status, resolvedAt, id);
+      return this.getReviewItem(id);
+    });
   }
 
   countPendingReviewItems(workspaceId?: string): number {
@@ -1646,68 +1814,91 @@ export class HubDatabase {
   }
 
   markOrphanedRunsInterrupted(): number {
-    const rows = this.db
-      .prepare(
-        `SELECT id, thread_id, workspace_id, agent, model, prompt, partial_text, activity_json, started_at
-         FROM run_checkpoints
-         WHERE status = 'running'
-         ORDER BY started_at ASC`
-      )
-      .all() as unknown as Array<{
-      id: string;
-      thread_id: string;
-      workspace_id: string;
-      agent: string;
-      model: string | null;
-      prompt: string;
-      partial_text: string;
-      activity_json: string | null;
-      started_at: string;
-    }>;
-
-    if (rows.length === 0) return 0;
-    const now = new Date().toISOString();
-    let recovered = 0;
-
-    for (const row of rows) {
-      this.db
+    return this.withWriteTx(() => {
+      const rows = this.db
         .prepare(
-          `UPDATE run_checkpoints
-           SET status = 'interrupted', updated_at = ?, finished_at = ?
-           WHERE id = ?`
+          `SELECT id, thread_id, workspace_id, agent, model, prompt, partial_text, activity_json, started_at
+           FROM run_checkpoints
+           WHERE status = 'running'
+           ORDER BY started_at ASC`
         )
-        .run(now, now, row.id);
+        .all() as unknown as Array<{
+        id: string;
+        thread_id: string;
+        workspace_id: string;
+        agent: string;
+        model: string | null;
+        prompt: string;
+        partial_text: string;
+        activity_json: string | null;
+        started_at: string;
+      }>;
 
-      const thread = this.getThread(row.thread_id);
-      if (!thread) continue;
+      if (rows.length === 0) return 0;
+      const now = new Date().toISOString();
+      let recovered = 0;
 
-      let activity: unknown[] | undefined;
-      if (row.activity_json) {
-        try {
-          const parsed: unknown = JSON.parse(row.activity_json);
-          if (Array.isArray(parsed) && parsed.length > 0) activity = parsed;
-        } catch {
-          activity = undefined;
+      for (const row of rows) {
+        this.db
+          .prepare(
+            `UPDATE run_checkpoints
+             SET status = 'interrupted', updated_at = ?, finished_at = ?
+             WHERE id = ?`
+          )
+          .run(now, now, row.id);
+
+        const thread = this.getThread(row.thread_id);
+        if (!thread) continue;
+
+        let activity: unknown[] | undefined;
+        if (row.activity_json) {
+          try {
+            const parsed: unknown = JSON.parse(row.activity_json);
+            if (Array.isArray(parsed) && parsed.length > 0) activity = parsed;
+          } catch {
+            activity = undefined;
+          }
         }
+
+        this.addMessage({
+          threadId: row.thread_id,
+          role: "assistant",
+          agent: row.agent,
+          content: row.partial_text || "",
+          metadata: {
+            interrupted: true,
+            interruptedRunId: row.id,
+            interruptedPrompt: row.prompt,
+            ...(row.model ? { model: row.model } : {}),
+            ...(activity ? { activity } : {})
+          }
+        });
+        recovered += 1;
       }
 
-      this.addMessage({
-        threadId: row.thread_id,
-        role: "assistant",
-        agent: row.agent,
-        content: row.partial_text || "",
-        metadata: {
-          interrupted: true,
-          interruptedRunId: row.id,
-          interruptedPrompt: row.prompt,
-          ...(row.model ? { model: row.model } : {}),
-          ...(activity ? { activity } : {})
-        }
-      });
-      recovered += 1;
-    }
+      return recovered;
+    });
+  }
 
-    return recovered;
+  /** Keeps finished checkpoints bounded per thread and prunes stale checkpoints older than `maxAgeDays`. */
+  pruneRunCheckpoints(keepPerThread = 5, maxAgeDays = 14): number {
+    const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
+    const res = this.db
+      .prepare(
+        `DELETE FROM run_checkpoints
+         WHERE status != 'running'
+           AND (
+             updated_at < ?
+             OR id NOT IN (
+               SELECT rc2.id FROM run_checkpoints rc2
+               WHERE rc2.thread_id = run_checkpoints.thread_id
+               ORDER BY rc2.updated_at DESC, rc2.rowid DESC
+               LIMIT ?
+             )
+           )`
+      )
+      .run(cutoff, keepPerThread);
+    return Number(res.changes);
   }
 
   // ---- Session retros (ADR 0025) ----
@@ -1737,13 +1928,55 @@ export class HubDatabase {
         now,
         now
       );
-    return this.listSessionRetros({ threadId: input.threadId }).find((r) => r.id === id)!;
+    return this.getSessionRetro(id)!;
+  }
+
+  getSessionRetro(id: string): SessionRetroRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, thread_id, workspace_id, trigger, status, reason, signals_json, triage_json,
+                lesson_count, last_message_id, retry_after, created_at, updated_at
+         FROM session_retros WHERE id = ?`
+      )
+      .get(id) as unknown as
+      | {
+          id: string;
+          thread_id: string;
+          workspace_id: string;
+          trigger: SessionRetroTrigger;
+          status: SessionRetroStatus;
+          reason: string | null;
+          signals_json: string;
+          triage_json: string | null;
+          lesson_count: number;
+          last_message_id: string | null;
+          retry_after: string | null;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      threadId: row.thread_id,
+      workspaceId: row.workspace_id,
+      trigger: row.trigger,
+      status: row.status,
+      reason: row.reason,
+      signals: parseJsonArray(row.signals_json),
+      triage: row.triage_json ? parseJsonRecord(row.triage_json) : null,
+      lessonCount: Number(row.lesson_count) || 0,
+      lastMessageId: row.last_message_id,
+      retryAfter: row.retry_after,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
   }
 
   /** Newest first. */
-  listSessionRetros(opts: { threadId?: string; status?: SessionRetroStatus } = {}): SessionRetroRecord[] {
+  listSessionRetros(opts: { threadId?: string; status?: SessionRetroStatus; limit?: number } = {}): SessionRetroRecord[] {
     const clauses: string[] = [];
-    const params: string[] = [];
+    const params: Array<string | number> = [];
     if (opts.threadId) {
       clauses.push("thread_id = ?");
       params.push(opts.threadId);
@@ -1753,12 +1986,14 @@ export class HubDatabase {
       params.push(opts.status);
     }
     const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limitSql = opts.limit && opts.limit > 0 ? `LIMIT ?` : "";
+    if (limitSql && opts.limit) params.push(opts.limit);
     const rows = this.db
       .prepare(
         `SELECT id, thread_id, workspace_id, trigger, status, reason, signals_json, triage_json,
                 lesson_count, last_message_id, retry_after, created_at, updated_at
          FROM session_retros ${whereSql}
-         ORDER BY created_at DESC, rowid DESC`
+         ORDER BY created_at DESC, rowid DESC ${limitSql}`
       )
       .all(...params) as unknown as Array<{
       id: string;
@@ -1793,7 +2028,47 @@ export class HubDatabase {
   }
 
   latestSessionRetro(threadId: string): SessionRetroRecord | null {
-    return this.listSessionRetros({ threadId })[0] ?? null;
+    return this.listSessionRetros({ threadId, limit: 1 })[0] ?? null;
+  }
+
+  // ---- Learning Signals (Lesson Graduation Ladder) ----
+
+  recordLearningSignal(input: { workspaceId: string; kind: LearningSignalKind; signature: string }): void {
+    this.db
+      .prepare(
+        `INSERT INTO learning_signals (id, workspace_id, kind, signature, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(randomUUID(), input.workspaceId, input.kind, input.signature, new Date().toISOString());
+  }
+
+  getLearningMetrics(workspaceId?: string): LearningMetricsSummary {
+    const row = (
+      workspaceId
+        ? this.db
+            .prepare(
+              `SELECT
+                 SUM(CASE WHEN kind = 'friction' THEN 1 ELSE 0 END) AS friction_count,
+                 SUM(CASE WHEN kind = 'first_pass_verify' THEN 1 ELSE 0 END) AS first_pass_count,
+                 SUM(CASE WHEN kind = 'graduated_check' THEN 1 ELSE 0 END) AS graduated_count
+               FROM learning_signals WHERE workspace_id = ?`
+            )
+            .get(workspaceId)
+        : this.db
+            .prepare(
+              `SELECT
+                 SUM(CASE WHEN kind = 'friction' THEN 1 ELSE 0 END) AS friction_count,
+                 SUM(CASE WHEN kind = 'first_pass_verify' THEN 1 ELSE 0 END) AS first_pass_count,
+                 SUM(CASE WHEN kind = 'graduated_check' THEN 1 ELSE 0 END) AS graduated_count
+               FROM learning_signals`
+            )
+            .get()
+    ) as unknown as { friction_count: number | null; first_pass_count: number | null; graduated_count: number | null };
+    return {
+      frictionCount: Number(row?.friction_count ?? 0),
+      firstPassVerifyCount: Number(row?.first_pass_count ?? 0),
+      graduatedCheckCount: Number(row?.graduated_count ?? 0)
+    };
   }
 }
 

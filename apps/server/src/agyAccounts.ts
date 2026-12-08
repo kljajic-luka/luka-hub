@@ -175,6 +175,59 @@ export function syncAgyConversation(id: string, targetHome: string, sourceHomes:
   return best.home;
 }
 
+async function mtimeOfAsync(file: string): Promise<number> {
+  try {
+    return (await fs.promises.stat(file)).mtimeMs;
+  } catch {
+    return -1;
+  }
+}
+
+async function pathExistsAsync(file: string): Promise<boolean> {
+  try {
+    await fs.promises.access(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Non-blocking variant of `syncAgyConversation` using async `fs/promises` staging + atomic rename. */
+export async function syncAgyConversationAsync(
+  id: string,
+  targetHome: string,
+  sourceHomes: string[]
+): Promise<string | null> {
+  if (!CONVERSATION_ID.test(id)) return null;
+  const dbRel = path.join("conversations", `${id}.db`);
+  const targetDb = path.join(agyCliDir(targetHome), dbRel);
+  const targetTime = await mtimeOfAsync(targetDb);
+  let best: { home: string; time: number } | null = null;
+  for (const home of sourceHomes) {
+    if (path.resolve(home) === path.resolve(targetHome)) continue;
+    const time = await mtimeOfAsync(path.join(agyCliDir(home), dbRel));
+    if (time > targetTime && (!best || time > best.time)) best = { home, time };
+  }
+  if (!best) return null;
+  for (const rel of conversationEntries(id)) {
+    const from = path.join(agyCliDir(best.home), rel);
+    const to = path.join(agyCliDir(targetHome), rel);
+    if (!(await pathExistsAsync(from))) {
+      if (rel.endsWith("-wal") || rel.endsWith("-shm")) {
+        await fs.promises.rm(to, { force: true });
+      }
+      continue;
+    }
+    await fs.promises.mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
+    const stage = `${to}.staging-${process.pid}-${Date.now()}`;
+    await fs.promises.rm(stage, { recursive: true, force: true });
+    await fs.promises.cp(from, stage, { recursive: true, preserveTimestamps: true });
+    await fs.promises.rm(to, { recursive: true, force: true });
+    await fs.promises.rename(stage, to);
+  }
+  return best.home;
+}
+
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }

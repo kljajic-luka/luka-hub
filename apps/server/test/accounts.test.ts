@@ -410,4 +410,31 @@ describe("Google accounts (ADR 0013)", () => {
     expect((await call("PUT", "active-account", { slot: "1" })).status).toBe(400);
     expect((await call("POST", "add-account", { slot: 9 })).status).toBe(400);
   });
+
+  it("merges newer claude-statusline.json readings and hydrates persisted agy usage cache on boot", async () => {
+    const stateDir = await tmpDir();
+    const statusLineFile = path.join(stateDir, "claude-statusline.json");
+    const observedAt = new Date(Date.now() + 60_000).toISOString();
+    await fs.writeFile(
+      statusLineFile,
+      JSON.stringify({
+        written_at: observedAt,
+        rate_limits: {
+          five_hour: { used_percentage: 42, resets_at: Math.floor((Date.now() + 3_600_000) / 1000) }
+        }
+      })
+    );
+
+    const calls: string[][] = [];
+    const s1 = new AccountsService({ stateDir, statusLineFile, run: fakeRunner(calls) });
+    const left = s1.claudeFiveHourLeft(new Date());
+    expect(left).not.toBeNull();
+    expect(left!.left).toBeCloseTo(0.58, 2);
+
+    // Fetch agy usage once so cache is persisted to disk
+    await s1.snapshot("antigravity", { refresh: true });
+    const s2 = new AccountsService({ stateDir, statusLineFile, run: fakeRunner([]) });
+    expect(s2.cachedAgyQuota()).not.toBeNull();
+    expect(s2.cachedAgyQuota()!.groups.length).toBeGreaterThan(0);
+  });
 });

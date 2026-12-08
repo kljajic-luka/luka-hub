@@ -306,6 +306,13 @@ describe("isRetroDue", () => {
 
     await req(`/api/threads/${thread.id}/retro`, { method: "POST" });
     expect(isRetroDue({ ...base, hasActiveRun: false, now: at(30) })).toBe(false);
+
+    // Auto-run threads never enter retro scheduling or manual retro
+    const autoThread = db.createThread({ workspaceId: thread.workspaceId, title: "Auto", autoRunId: "a1-run" });
+    db.addMessage({ threadId: autoThread.id, role: "assistant", agent: "claude", content: "done" });
+    expect(isRetroDue({ ...base, thread: autoThread, hasActiveRun: false, now: at(60) })).toBe(false);
+    const manualAutoRes = await req(`/api/threads/${autoThread.id}/retro`, { method: "POST" });
+    expect(manualAutoRes.status).toBe(409);
   });
 });
 

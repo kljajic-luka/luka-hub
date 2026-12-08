@@ -381,6 +381,14 @@ async function triageSession(opts: RunSessionRetroOptions & {
         ...(flash.effort ? { effort: flash.effort } : {})
       })
     );
+    opts.db.recordAgentUsage({
+      agent: "antigravity",
+      workspaceId: opts.workspace.id,
+      threadId: opts.thread.id,
+      model: flash.model ?? null,
+      kind: "retro_triage",
+      response: res
+    });
     const parsed = !res.error ? extractJsonObject(res.text) : null;
     if (!parsed || typeof parsed.worthIt !== "boolean") return rules();
     return {
@@ -403,6 +411,9 @@ const inflight = new Set<string>();
  */
 export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<SessionRetroResult> {
   const { db, thread, workspace } = opts;
+  if (thread.autoRunId) {
+    throw new CaptureHttpError(409, "Autonomous run threads are managed separately; retros do not run on them.");
+  }
   if (inflight.has(thread.id)) {
     throw new CaptureHttpError(409, "A retro is already running for this thread.");
   }
@@ -483,7 +494,17 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
         model: RETRO_WRITER_MODEL.model,
         effort: RETRO_WRITER_MODEL.effort
       })
-    ).catch((err: unknown) => ({ text: "", error: err instanceof Error ? err.message : String(err) }));
+    ).catch((err: unknown) => ({ text: "", usage: undefined, error: err instanceof Error ? err.message : String(err) }));
+    if ("usage" in res && res.usage) {
+      db.recordAgentUsage({
+        agent: "claude",
+        workspaceId: workspace.id,
+        threadId: thread.id,
+        model: RETRO_WRITER_MODEL.model,
+        kind: "retro_write",
+        response: res
+      });
+    }
 
     if (res.error) {
       return {
@@ -543,11 +564,13 @@ export function isRetroDue(opts: {
   idleMs: number;
   maxAgeMs: number;
 }): boolean {
-  if (opts.hasActiveRun || inflight.has(opts.thread.id)) return false;
-  const messages = opts.db.listMessages(opts.thread.id);
-  const last = messages.at(-1);
-  if (!last || last.role !== "assistant") return false;
-  const age = opts.now.getTime() - Date.parse(last.createdAt);
+  if (opts.thread.autoRunId || opts.hasActiveRun || inflight.has(opts.thread.id)) return false;
+  // Cheap pre-filter before touching messages: if the thread updated within idleMs, wait; if older than maxAgeMs + 1h, skip.
+  const threadAgeMs = opts.now.getTime() - Date.parse(opts.thread.updatedAt);
+  if (Number.isFinite(threadAgeMs) && threadAgeMs < opts.idleMs * 0.5) return false;
+  const stats = opts.db.getThreadMessageStats(opts.thread.id);
+  if (!stats.lastMessageId || stats.lastRole !== "assistant" || !stats.lastCreatedAt) return false;
+  const age = opts.now.getTime() - Date.parse(stats.lastCreatedAt);
   if (!(age >= opts.idleMs) || age > opts.maxAgeMs) return false;
 
   const latest = opts.db.latestSessionRetro(opts.thread.id);
@@ -556,7 +579,7 @@ export function isRetroDue(opts: {
     return !latest.retryAfter || Date.parse(latest.retryAfter) <= opts.now.getTime();
   }
   // error, done or skipped: only when new messages arrived since.
-  return latest.lastMessageId !== last.id;
+  return latest.lastMessageId !== stats.lastMessageId;
 }
 
 /**
@@ -576,17 +599,29 @@ export function startRetroScheduler(opts: {
   const idleMs = opts.idleMs ?? 20 * 60_000;
   const maxAgeMs = opts.maxAgeMs ?? 24 * 60 * 60_000;
   let busy = false;
+  const backoffUntil = new Map<string, number>();
   const tick = async () => {
     if (busy) return;
     busy = true;
     try {
       const now = new Date();
+      const nowMs = now.getTime();
       const due = opts.db
         .listThreads()
-        .find((thread) =>
-          isRetroDue({ db: opts.db, thread, hasActiveRun: opts.hasActiveRun(thread.id), now, idleMs, maxAgeMs })
-        );
-      if (due) await opts.run(due);
+        .find((thread) => {
+          if (thread.autoRunId) return false;
+          const retryAt = backoffUntil.get(thread.id);
+          if (retryAt && retryAt > nowMs) return false;
+          return isRetroDue({ db: opts.db, thread, hasActiveRun: opts.hasActiveRun(thread.id), now, idleMs, maxAgeMs });
+        });
+      if (due) {
+        try {
+          await opts.run(due);
+        } catch (err) {
+          backoffUntil.set(due.id, Date.now() + 60 * 60_000);
+          opts.logWarn?.(`[retro] scheduled retro skipped for ${due.id}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
     } catch (err) {
       opts.logWarn?.(`[retro] scheduler tick failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {

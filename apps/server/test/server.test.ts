@@ -2171,4 +2171,54 @@ describe("HTTP/SSE Hono server", () => {
     expect(data.pendingReviewItems).toHaveLength(2);
   });
 
+  it("enforces worktree threadId on git discard/commit, 413 bodyLimit, and static asset 404/Cache-Control", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "luka-srv-hardening-"));
+    cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
+    const distDir = path.join(root, "dist");
+    await fs.mkdir(path.join(distDir, "assets"), { recursive: true });
+    await fs.writeFile(path.join(distDir, "index.html"), "<html>ok</html>");
+    await fs.writeFile(path.join(distDir, "sw.js"), "// sw");
+    await fs.writeFile(path.join(distDir, "assets", "app.js"), "console.log(1);");
+
+    const { baseUrl } = await startTestServer({ webDistDir: distDir });
+
+    // Missing /assets/* returns 404 instead of index.html fallback
+    const missingAsset = await fetch(`${baseUrl}/assets/missing-chunk.js`);
+    expect(missingAsset.status).toBe(404);
+    const missingAssetNoExt = await fetch(`${baseUrl}/assets/missing`);
+    expect(missingAssetNoExt.status).toBe(404);
+
+    // Cache-Control headers
+    const htmlRes = await fetch(`${baseUrl}/`);
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("cache-control")).toBe("no-cache");
+    const swRes = await fetch(`${baseUrl}/sw.js`);
+    expect(swRes.headers.get("cache-control")).toBe("no-cache");
+    const jsRes = await fetch(`${baseUrl}/assets/app.js`);
+    expect(jsRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+
+    // git discard/commit refuse missing threadId (never mutate main checkout)
+    const discardRes = await fetch(`${baseUrl}/api/git/discard`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ all: true })
+    });
+    expect(discardRes.status).toBe(400);
+    const commitRes = await fetch(`${baseUrl}/api/git/commit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "oops" })
+    });
+    expect(commitRes.status).toBe(400);
+
+    // 413 bodyLimit across /api/*
+    const huge = "x".repeat(2 * 1024 * 1024 + 512);
+    const bigRes = await fetch(`${baseUrl}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "global", title: huge })
+    });
+    expect(bigRes.status).toBe(413);
+  });
+
 });

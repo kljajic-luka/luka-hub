@@ -355,7 +355,10 @@ export async function distillThread(opts: {
   ]);
 
   const transcript = messages
-    .map((m) => `[${m.agent ? `${m.role}/${m.agent}` : m.role}]: ${m.content}`)
+    .map((m) => {
+      const body = m.content.length > 1500 ? `${m.content.slice(0, 1499)}…` : m.content;
+      return `[${m.agent ? `${m.role}/${m.agent}` : m.role}]: ${body}`;
+    })
     .join("\n\n");
 
   const decisionSummary = decisionsInRepoFile
@@ -409,7 +412,16 @@ export async function distillThread(opts: {
     cwd: opts.workspace.path,
     executionMode: "ask",
     workspaceName: opts.workspace.name,
-    threadId: opts.thread.id
+    sideQuestion: true,
+    signal: AbortSignal.timeout(60_000)
+  });
+
+  opts.db.recordAgentUsage({
+    agent: adapter.id,
+    workspaceId: opts.workspace.id,
+    threadId: opts.thread.id,
+    kind: "distill",
+    response
   });
 
   if (response.error) {
@@ -527,6 +539,8 @@ async function resolveLessonWorktree(
   return fs.realpath(worktreePath);
 }
 
+const approvingReviewIds = new Set<string>();
+
 export async function approveReviewItem(opts: {
   db: HubDatabase;
   store: LayeredContextStore;
@@ -542,108 +556,119 @@ export async function approveReviewItem(opts: {
   written: unknown;
   summary: WorkspaceContextSummary;
 }> {
-  const existing = opts.db.getReviewItem(opts.itemId);
-  if (!existing) {
-    throw new CaptureHttpError(404, `Unknown review item: ${opts.itemId}`);
+  if (approvingReviewIds.has(opts.itemId)) {
+    throw new CaptureHttpError(409, `Review item ${opts.itemId} is already being approved`);
   }
-  if (existing.status !== "pending") {
-    throw new CaptureHttpError(409, `Review item ${opts.itemId} is already ${existing.status}`);
-  }
-
-  const mergedPayload: Record<string, unknown> = {
-    ...existing.payload,
-    ...(opts.edits?.payload ?? {})
-  };
-  let nextTitle = opts.edits?.title?.trim() || existing.title;
-  let written: unknown;
-  const { roles } = resolveWorkspaceRoles(opts.workspace);
-  const isRepo = opts.workspace.kind === "repo";
-
-  if (existing.kind === "decision") {
-    if (isRepo && isFileRolePath(roles.decisions)) {
-      throw new CaptureHttpError(
-        409,
-        `Decisions for ${opts.workspace.name} live in ${roles.decisions}; the hub doesn't write that file. Edit it in the repo, or drop this item.`
-      );
-    }
-    const topic = asNonEmptyString(mergedPayload.topic) || nextTitle;
-    const decision = asNonEmptyString(mergedPayload.decision);
-    const why = asNonEmptyString(mergedPayload.why) || "Approved from review queue.";
-    const supersedes = asNonEmptyString(mergedPayload.supersedes) || null;
-    const changeSummary = asNonEmptyString(mergedPayload.changeSummary) || null;
-    if (!topic || !decision) {
-      throw new CaptureHttpError(400, "Decision approval requires non-empty topic and decision");
-    }
-    nextTitle = topic;
-    written = await opts.store.addDecision({
-      topic,
-      decision,
-      why,
-      supersedes,
-      changeSummary,
-      source: existing.proposedBy ?? existing.origin
+  approvingReviewIds.add(opts.itemId);
+  try {
+    const existing = opts.db.withWriteTx(() => {
+      const found = opts.db.getReviewItem(opts.itemId);
+      if (!found) {
+        throw new CaptureHttpError(404, `Unknown review item: ${opts.itemId}`);
+      }
+      if (found.status !== "pending") {
+        throw new CaptureHttpError(409, `Review item ${opts.itemId} is already ${found.status}`);
+      }
+      return found;
     });
-  } else if (existing.kind === "idea") {
-    const title = asNonEmptyString(mergedPayload.title) || nextTitle;
-    const body = asNonEmptyString(mergedPayload.body);
-    const agent = asNonEmptyString(mergedPayload.agent) || existing.proposedBy || "luka";
-    if (!title || !body) {
-      throw new CaptureHttpError(400, "Idea approval requires non-empty title and body");
-    }
-    nextTitle = title;
-    written = await opts.store.appendIdea({ title, body, agent });
-  } else {
-    const lesson = lessonFromPayload(mergedPayload, nextTitle, todayIsoDate(opts.now));
-    if (!lesson) {
-      throw new CaptureHttpError(400, "Lesson approval requires a mistake and a rule");
-    }
-    nextTitle = lesson.mistake;
-    Object.assign(mergedPayload, { ...lesson, line: formatLessonLine(lesson) });
-    const source = existing.proposedBy ?? existing.origin;
 
-    if (!isRepo) {
-      // Global Brain: cross-project lessons stay records in ~/luka-brain/lessons.
-      written = await opts.store.addLesson({
-        title: lesson.mistake,
-        lesson: lesson.rule,
-        context: asNonEmptyString(mergedPayload.context) || null,
-        date: lesson.date,
-        source
+    const mergedPayload: Record<string, unknown> = {
+      ...existing.payload,
+      ...(opts.edits?.payload ?? {})
+    };
+    let nextTitle = opts.edits?.title?.trim() || existing.title;
+    let written: unknown;
+    const { roles } = resolveWorkspaceRoles(opts.workspace);
+    const isRepo = opts.workspace.kind === "repo";
+
+    if (existing.kind === "decision") {
+      if (isRepo && isFileRolePath(roles.decisions)) {
+        throw new CaptureHttpError(
+          409,
+          `Decisions for ${opts.workspace.name} live in ${roles.decisions}; the hub doesn't write that file. Edit it in the repo, or drop this item.`
+        );
+      }
+      const topic = asNonEmptyString(mergedPayload.topic) || nextTitle;
+      const decision = asNonEmptyString(mergedPayload.decision);
+      const why = asNonEmptyString(mergedPayload.why) || "Approved from review queue.";
+      const supersedes = asNonEmptyString(mergedPayload.supersedes) || null;
+      const changeSummary = asNonEmptyString(mergedPayload.changeSummary) || null;
+      if (!topic || !decision) {
+        throw new CaptureHttpError(400, "Decision approval requires non-empty topic and decision");
+      }
+      nextTitle = topic;
+      written = await opts.store.addDecision({
+        topic,
+        decision,
+        why,
+        supersedes,
+        changeSummary,
+        source: existing.proposedBy ?? existing.origin
       });
+    } else if (existing.kind === "idea") {
+      const title = asNonEmptyString(mergedPayload.title) || nextTitle;
+      const body = asNonEmptyString(mergedPayload.body);
+      const agent = asNonEmptyString(mergedPayload.agent) || existing.proposedBy || "luka";
+      if (!title || !body) {
+        throw new CaptureHttpError(400, "Idea approval requires non-empty title and body");
+      }
+      nextTitle = title;
+      written = await opts.store.appendIdea({ title, body, agent });
     } else {
-      const worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
-      if (mergedPayload.form === "agents-rule") {
-        // Lesson ladder (ADR 0025): a rule every agent reads at session start.
-        const appended = await appendAgentsRule({ root: worktreePath, lesson });
-        written = { ...appended, worktreePath };
-      } else if (isFileRolePath(roles.lessons)) {
-        const appended = await appendLessonLine({
-          root: worktreePath,
-          relPath: roles.lessons,
-          lesson
-        });
-        written = { ...appended, worktreePath };
-      } else {
-        resolveRolePath(worktreePath, roles.lessons, "lessons");
-        const worktreeStore = new RepoHubStore(worktreePath, { lessonsDir: roles.lessons });
-        const record = await worktreeStore.addLesson({
+      const lesson = lessonFromPayload(mergedPayload, nextTitle, todayIsoDate(opts.now));
+      if (!lesson) {
+        throw new CaptureHttpError(400, "Lesson approval requires a mistake and a rule");
+      }
+      nextTitle = lesson.mistake;
+      Object.assign(mergedPayload, { ...lesson, line: formatLessonLine(lesson) });
+      const source = existing.proposedBy ?? existing.origin;
+
+      if (!isRepo) {
+        // Global Brain: cross-project lessons stay records in ~/luka-brain/lessons.
+        written = await opts.store.addLesson({
           title: lesson.mistake,
           lesson: lesson.rule,
+          context: asNonEmptyString(mergedPayload.context) || null,
           date: lesson.date,
           source
         });
-        written = { record, worktreePath };
+      } else {
+        const worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
+        if (mergedPayload.form === "agents-rule") {
+          // Lesson ladder (ADR 0025): a rule every agent reads at session start.
+          const appended = await appendAgentsRule({ root: worktreePath, lesson });
+          written = { ...appended, worktreePath };
+        } else if (isFileRolePath(roles.lessons)) {
+          const appended = await appendLessonLine({
+            root: worktreePath,
+            relPath: roles.lessons,
+            lesson
+          });
+          written = { ...appended, worktreePath };
+        } else {
+          resolveRolePath(worktreePath, roles.lessons, "lessons");
+          const worktreeStore = new RepoHubStore(worktreePath, { lessonsDir: roles.lessons });
+          const record = await worktreeStore.addLesson({
+            title: lesson.mistake,
+            lesson: lesson.rule,
+            date: lesson.date,
+            source
+          });
+          written = { record, worktreePath };
+        }
       }
     }
+
+    const updated = opts.db.updateReviewItem(existing.id, {
+      title: nextTitle,
+      payload: mergedPayload,
+      status: "approved",
+      resolvedAt: new Date().toISOString()
+    })!;
+
+    const summary = await opts.store.getSummary();
+    return { item: updated, written, summary };
+  } finally {
+    approvingReviewIds.delete(opts.itemId);
   }
-
-  const updated = opts.db.updateReviewItem(existing.id, {
-    title: nextTitle,
-    payload: mergedPayload,
-    status: "approved",
-    resolvedAt: new Date().toISOString()
-  })!;
-
-  const summary = await opts.store.getSummary();
-  return { item: updated, written, summary };
 }

@@ -1,6 +1,7 @@
 import type {
   AgentActivityItem,
   AgentAdapter,
+  AgentResponse,
   FileChangeSummary,
   RunSummaryCheck,
   RunSummaryData
@@ -179,6 +180,7 @@ export interface CreateRunNarratorOptions {
   phaseCooldownMs?: number;
   timeoutMs?: number;
   logWarn?: (msg: string) => void;
+  onUsage?: (res: AgentResponse) => void;
 }
 
 /**
@@ -293,6 +295,7 @@ export function createRunNarrator(opts: CreateRunNarratorOptions): RunNarratorCo
         ...(flash.model ? { model: flash.model } : {}),
         ...(flash.effort ? { effort: flash.effort } : {})
       });
+      opts.onUsage?.(res);
 
       if (stopped || ac.signal.aborted) return;
       if (res.error) {
@@ -442,6 +445,32 @@ function cleanRunSummaryText(raw: string): string | null {
  * Generates an end-of-run summary for qualifying runs (files changed or > 6 tool steps).
  * Uses Gemini Flash once with a deterministic free fallback if unavailable or slow.
  */
+/** Zero-latency deterministic run summary used when closing SSE without waiting on an LLM turn. */
+export function buildDeterministicRunSummary(opts: {
+  userRequest: string;
+  activity: AgentActivityItem[];
+  changedFiles: FileChangeSummary[];
+}): RunSummaryData | null {
+  const toolCount = opts.activity.filter((a) => a.kind === "tool").length;
+  if (opts.changedFiles.length === 0 && toolCount <= 6) {
+    return null;
+  }
+  const checks = extractRunChecks(opts.activity);
+  const stepCount = opts.activity.length;
+  const files = opts.changedFiles.map((f) => ({
+    path: f.path,
+    additions: f.additions,
+    deletions: f.deletions
+  }));
+  const fallback = buildFallbackRunSummary({
+    changedFiles: opts.changedFiles,
+    checks,
+    stepCount,
+    userRequest: opts.userRequest
+  });
+  return { summary: fallback, source: "rules", files, checks, stepCount };
+}
+
 export async function summarizeCompletedRun(opts: {
   getAntigravityAdapter: () => AgentAdapter | undefined;
   accounts?: AccountsService;
@@ -452,6 +481,7 @@ export async function summarizeCompletedRun(opts: {
   cwd?: string;
   workspaceName?: string;
   timeoutMs?: number;
+  onUsage?: (res: AgentResponse) => void;
 }): Promise<RunSummaryData | null> {
   const toolCount = opts.activity.filter((a) => a.kind === "tool").length;
   if (opts.changedFiles.length === 0 && toolCount <= 6) {
@@ -517,6 +547,7 @@ export async function summarizeCompletedRun(opts: {
       ...(flash.model ? { model: flash.model } : {}),
       ...(flash.effort ? { effort: flash.effort } : {})
     });
+    opts.onUsage?.(res);
     const cleaned = !res.error ? cleanRunSummaryText(res.text) : null;
     if (cleaned) {
       return { summary: cleaned, source: "flash", files, checks, stepCount };
