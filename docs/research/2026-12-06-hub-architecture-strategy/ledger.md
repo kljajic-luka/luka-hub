@@ -1,0 +1,64 @@
+# Personal AI Hub Architecture Strategy
+
+- Report date: 2026-12-06 (Gemini deep research)
+- Decisions: ADR 0014 agreed in part
+- Checked against code: 2026-12-08 (`8c9166c`)
+- Read with care: it cites many blogs, and several of its vendor claims were never verified.
+
+## Claims
+
+| ID | Recommendation | Status | Evidence / why |
+|---|---|---|---|
+| S01 | Private GitHub repos for the hub and the brain, with CI | built | `.github/workflows/ci.yml#npm test`. ADR 0015. |
+| S02 | Scan for secrets and hidden Unicode characters in CI | open | CI runs the four checks only. |
+| S03 | Numbered database migrations instead of adding columns on start | open | Columns are still added at start by `ensureColumn` in the database module. |
+| S04 | Back up the hub database itself | open | The report asked for continuous replication (rejected, ADR 0014). Git does not hold the database, and nothing else snapshots it. |
+| S05 | Upgrade to Node 24 for full-text search | rejected | ADR 0014: full-text search already works on Node 22. |
+| S06 | Sandbox every agent and deny access to credentials | rejected | ADR 0014: full access stays on a single-user Mac. |
+| S07 | Check where requests come from and verify Tailscale identity | partial | `apps/server/src/auth.ts#export function checkRequestOrigin`, `apps/server/src/auth.ts#cameThroughTailscaleServe`. Missing: asking Tailscale who the caller is, and per-device tokens. |
+| S08 | Persist every run event and run agents detached so restarts lose nothing | rejected | ADR 0014: event sourcing is overkill. Runs replay from memory and leave checkpoints for a "Continue session" card. |
+| S09 | Split the large server module into domain modules | open | The server module has grown from about 3,100 to 4,200 lines. |
+| S10 | Replay recorded agent streams in tests | built | `packages/core/test/adapters.test.ts#parses agy 1.5 stream-json` |
+| S11 | Stop asking for lessons at the end of every turn | built | `apps/server/test/distillOutputs.test.ts#no longer asks for or extracts per-turn hub-lessons` |
+| S12 | Log friction automatically and reflect on demand | built | `apps/server/src/retro.ts#export function extractFrictionSignals`, `apps/web/src/components/DistillReviewSheet.tsx#runThreadRetro` |
+| S13 | Filter proposals hard and turn them into checks before prose | partial | `apps/server/src/retro.ts#RETRO_MAX_LESSONS`, `apps/server/src/distill.ts#export async function graduateReviewItem`. Missing: drafting the lint rule or test itself, and weekly batching. |
+| S14 | Keep AGENTS.md short and link to detail | built | `AGENTS.md#Shared Agent Rules` |
+| S15 | Full-text and vector hybrid search over the brain | rejected | ADR 0014: no data to justify it. |
+| S16 | A nightly job that consolidates memory | rejected | ADR 0014: no data to justify it. |
+| S17 | Guard memory writes: strip invisible characters, mark provenance, require approval | partial | `apps/server/src/distill.ts#approveReviewItem`. Missing: stripping invisible and direction-changing characters. |
+| S18 | Measure whether lessons help, including runs with and without them | partial | `apps/server/src/db.ts#learning_signals`, `apps/web/src/api.ts#graduatedCheckCount`. Missing: the with-and-without comparison. |
+| S19 | Upgrade to Claude Max and run background calls on its API credits | parked | ADR 0014: the claim is unverified. Reopen when: Anthropic's own pricing page confirms the credits. |
+| S20 | Drive Antigravity through its agent protocol server instead of command flags | open | The adapter still probes the command's flags. |
+| S21 | Give Grok read-only GitHub access to the brain and turn its training off | open | The webhook bridge exists; the connector and the privacy setting are set inside Grok. |
+| S22 | A short handoff brief and one-click review of a diff by a different model family | partial | `apps/server/src/server.ts#switch-capacity`, `apps/server/src/autoRun/service.ts#runPreMergeReview`. Missing: the one-click review in a normal thread. |
+| S23 | Remove the keyword router | rejected | ADR 0029 kept a deterministic router and added quota failover. |
+| S24 | Add a Codex adapter | rejected | ADR 0014: not a fourth engine. |
+| S25 | Read each project's own state, decision and lesson files without changing their format | built | Role paths in the hub rather than a manifest in the repo (ADR 0014): `apps/server/src/workspaceMap.ts#WORKSPACE_ROLES` |
+| S26 | Show pull requests and CI failures in the attention inbox | partial | `apps/server/src/watch/github.ts#If-None-Match`, `apps/web/src/components/CompanyHub.tsx#inboxFilter`. Missing: they appear in the Morning Brief only, not as inbox rows. |
+| S27 | Shape Up style pitches with appetite and no-gos | open | |
+| S28 | A weekly shipping digest and a deterministic "what next" | open | |
+| S29 | A design token contract that keeps agents on style | partial | `docs/ui-spec.md#--bg-canvas`. Missing: a check that fails on off-spec values. |
+| S30 | Push to the phone when a run finishes, fails or needs you | partial | `apps/server/src/watch/push.ts#ntfy` (ADR 0024 chose self-hosted ntfy over Web Push). Missing: pushes for runs; only the Morning Brief sends one. |
+| S31 | A command palette with prefixes, highlighted matches and recency ranking | partial | `apps/web/src/components/CommandPalette.tsx#group: "Navigation"`. Missing: prefixes, highlights and ranking. |
+| S32 | Queue follow-ups while a run is working, and collapse tool activity | built | `apps/web/src/App.tsx#queuedPrompts`, `apps/web/src/components/ThinkingActivityPanel.tsx#ThinkingActivityPanel` |
+| S33 | Virtualize long streams and large diffs | open | |
+| S34 | Fit the phone screen: dynamic height and safe areas | built | `apps/web/src/styles.css#100dvh`, `apps/web/src/styles.css#env(safe-area-inset-bottom)` |
+| S35 | Add mascot states for blocked, rate limited and overnight | open | |
+| S36 | Rebuild the mascot in Rive | parked | ADR 0016 ships a canvas renderer and keeps the Rive file buildable. Reopen when: the Rive account leaves the free plan, which adds a splash screen. |
+| S37 | Install a pinned set of third-party agent skills | open | ADR 0014's rule applies: nothing is added because it might help. |
+| S38 | Give the hub its own way to verify the running app | built | `ops/qa/shots.mjs#contrastRatio`, `ops/qa/checks.mjs#const ALL` |
+| S39 | Scan, log and retire installed skills | parked | Reopen when: the hub installs third-party skills. |
+| S40 | Put effort into the cross-provider brain and the founder cockpit, not into running agents | built | Agreed in `docs/adr/0014-repo-owned-loop-and-roadmap.md#owning the brain` |
+| S41 | An in-browser code editor | rejected | On the report's own do-not-build list: pair with real editors (ADR 0014). |
+| S42 | Notion sync, and removal of the stub that exists for it | partial | Sync is not being built (ADR 0014). `packages/core/src/store/notionStore.ts#is not implemented`. Missing: deleting the stub. |
+| S43 | No native iPhone or Mac wrappers | rejected | Both were built: voice recording with a locked screen needs a native app (ADR 0019, ADR 0022). |
+| S44 | Multi-user accounts, a server database or shared subscriptions | rejected | The report's own do-not-build list: no payoff for one person. |
+
+## Facts that expire
+
+| Fact | As of | Recheck by |
+|---|---|---|
+| Tailscale versions below 1.98.9 have a local privilege escalation | 2026-12-06 | 2027-01-06 |
+| Antigravity documents an agent protocol server for outside clients | 2026-12-06 | 2027-03-01 |
+| Subscription prices and plan limits for Claude, Google, Grok and ChatGPT | 2026-12-06 | 2027-02-01 |
+| Competing tools that run agents (Happy, Emdash, Zed, Conductor) still have no shared memory across providers | 2026-12-06 | 2027-03-01 |
