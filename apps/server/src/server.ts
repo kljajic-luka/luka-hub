@@ -65,6 +65,7 @@ import {
   extractHubQuestions,
   type InteractiveQuestion
 } from "./distill.js";
+import { runSessionRetro, startRetroScheduler } from "./retro.js";
 import {
   detectIosProject,
   ensureRunOutputsDir,
@@ -162,6 +163,8 @@ export interface AppServerDeps {
   accounts?: AccountsService;
   /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
   watch?: WatchService;
+  /** Session retro idle scheduler (ADR 0025). Off unless set; index.ts turns it on. */
+  retroScheduler?: boolean | { intervalMs?: number; idleMs?: number };
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
@@ -2635,6 +2638,53 @@ export function createAppServer(deps: AppServerDeps) {
       ...result
     });
   });
+
+  const runRetroForThread = (thread: ThreadRecord, trigger: "idle" | "manual") => {
+    const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
+    return runSessionRetro({
+      db,
+      store,
+      workspace,
+      thread,
+      adapterMap,
+      accounts: deps.accounts,
+      trigger,
+      logWarn: (msg) => console.warn(msg)
+    });
+  };
+
+  // End session (ADR 0024): run the retro now on what happened since the last one.
+  app.post("/api/threads/:id/retro", async (c) => {
+    const threadId = c.req.param("id");
+    const thread = db.getThread(threadId);
+    if (!thread) {
+      throw new HttpError(404, `Unknown thread: ${threadId}`);
+    }
+    if (runs.activeForThread(threadId)) {
+      throw new HttpError(409, "The agent is still working in this thread. End the session after the run finishes.");
+    }
+    const result = await runRetroForThread(thread, "manual");
+    return c.json({ threadId, ...result });
+  });
+
+  app.get("/api/threads/:id/retro", (c) => {
+    const threadId = c.req.param("id");
+    if (!db.getThread(threadId)) {
+      throw new HttpError(404, `Unknown thread: ${threadId}`);
+    }
+    return c.json({ threadId, retro: db.latestSessionRetro(threadId) });
+  });
+
+  if (deps.retroScheduler) {
+    const schedulerOpts = typeof deps.retroScheduler === "object" ? deps.retroScheduler : {};
+    startRetroScheduler({
+      db,
+      hasActiveRun: (threadId) => Boolean(runs.activeForThread(threadId)),
+      run: (thread) => runRetroForThread(thread, "idle"),
+      ...schedulerOpts,
+      logWarn: (msg) => console.warn(msg)
+    });
+  }
 
   app.post("/api/review-items/:id/approve", async (c) => {
     const itemId = c.req.param("id");

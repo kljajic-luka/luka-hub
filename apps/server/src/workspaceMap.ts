@@ -317,6 +317,68 @@ function lessonKey(mistake: string, rule: string): string {
  * file with a `# Lessons` header when missing, keeps a trailing newline and skips a lesson
  * whose mistake and rule are already in the file. Never writes through a symlink.
  */
+export const LEARNED_RULES_HEADING = "## Learned rules";
+
+/** One `AGENTS.md` rule line from the lesson ladder (ADR 0024). */
+export function formatAgentsRuleLine(lesson: LessonLine): string {
+  const clean = (t: string) => t.replace(/\s+/g, " ").trim();
+  return `- ${clean(lesson.rule)} _(learned ${lesson.date}: ${clean(lesson.mistake)})_`;
+}
+
+/**
+ * Appends a learned rule to the `## Learned rules` section of `AGENTS.md` under `root`
+ * (the thread's worktree), creating the section at the end of the file when it is missing.
+ * A rule whose text is already in the file is not added twice.
+ */
+export async function appendAgentsRule(opts: {
+  root: string;
+  lesson: LessonLine;
+}): Promise<{ path: string; line: string; appended: boolean }> {
+  const relPath = "AGENTS.md";
+  const abs = path.join(opts.root, relPath);
+  const line = formatAgentsRuleLine(opts.lesson);
+  let existing: string;
+  try {
+    const stat = await fs.lstat(abs);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new RolePathError(`${relPath} is not a regular file`);
+    }
+    existing = await fs.readFile(abs, "utf8");
+  } catch (err) {
+    if (err instanceof RolePathError) throw err;
+    throw new RolePathError(`This repo has no ${relPath}, so there is nowhere to add the rule. Save it as a lesson instead.`);
+  }
+
+  const ruleKey = opts.lesson.rule.replace(/\s+/g, " ").trim().toLowerCase();
+  if (existing.replace(/\s+/g, " ").toLowerCase().includes(ruleKey)) {
+    return { path: relPath, line, appended: false };
+  }
+
+  const lines = existing.split(/\r?\n/);
+  const headingIdx = lines.findIndex((l) => l.trim() === LEARNED_RULES_HEADING);
+  let next: string;
+  if (headingIdx === -1) {
+    const base = existing.length === 0 || existing.endsWith("\n") ? existing : `${existing}\n`;
+    next = `${base}\n${LEARNED_RULES_HEADING}\n\n${line}\n`;
+  } else {
+    // Insert after the last bullet of the section (before the next heading or EOF).
+    let insertAt = headingIdx + 1;
+    for (let i = headingIdx + 1; i < lines.length; i++) {
+      if (/^#{1,6}\s/.test(lines[i]!)) break;
+      if (lines[i]!.trim()) insertAt = i + 1;
+    }
+    if (insertAt === headingIdx + 1) {
+      lines.splice(insertAt, 0, "", line);
+    } else {
+      lines.splice(insertAt, 0, line);
+    }
+    next = lines.join("\n");
+    if (!next.endsWith("\n")) next += "\n";
+  }
+  await fs.writeFile(abs, next, "utf8");
+  return { path: relPath, line, appended: true };
+}
+
 export async function appendLessonLine(opts: {
   root: string;
   relPath: string;

@@ -1,0 +1,599 @@
+import type { AgentActivityItem, AgentAdapter, LayeredContextStore } from "@luka-ai-hub/core";
+import type { AccountsService } from "./accounts.js";
+import { resolveFlashNarratorModel, type BtwModelCatalog } from "./btw.js";
+import { CaptureHttpError, extractJsonObject } from "./capture.js";
+import type {
+  HubDatabase,
+  MessageRecord,
+  ReviewItemRecord,
+  SessionRetroRecord,
+  SessionRetroTrigger,
+  ThreadRecord,
+  WorkspaceRecord
+} from "./db.js";
+import { listWorkspaceLessons } from "./distill.js";
+import { extractRunChecks } from "./narrator.js";
+import { formatAgentsRuleLine, formatLessonLine, todayIsoDate, type LessonLine } from "./workspaceMap.js";
+
+/**
+ * Session retro (ADR 0024): when a session ends, a cheap cascade looks back at it and
+ * proposes only playbook-grade practices. Free friction gate → Gemini Hydrogen triage →
+ * Claude Sonnet (medium) writer, gated on Claude capacity. Proposals land in the review
+ * queue; nothing is written to a repo without Luka's approval.
+ */
+
+export type FrictionKind = "correction" | "tool_error" | "repeat_failure" | "check_failed" | "run_error";
+
+export interface FrictionSignal {
+  /** Short id the models cite as a receipt, e.g. "s3". */
+  id: string;
+  kind: FrictionKind;
+  messageId: string;
+  summary: string;
+}
+
+export type LessonForm = "lesson" | "agents-rule";
+
+export interface RetroLessonDraft {
+  trigger: string;
+  rule: string;
+  why: string;
+  form: LessonForm;
+  receipts: Array<{ id: string; kind: FrictionKind | "message"; messageId: string; summary: string }>;
+}
+
+export const RETRO_MAX_LESSONS = 3;
+export const RETRO_MAX_SIGNALS = 12;
+/** Sonnet writes only while at least this share of Claude's 5h window is left. */
+export const RETRO_MIN_CLAUDE_LEFT = 0.3;
+export const RETRO_WRITER_MODEL = { model: "sonnet", effort: "medium" as const, label: "Sonnet 5.5 · medium" };
+
+const CORRECTION_START =
+  /^(no\b|nope\b|wrong\b|not (quite|that|what)\b|that'?s (not|wrong)\b|don'?t\b|do not\b|stop\b|undo\b|revert\b|actually\b|instead\b|wait\b|why did you\b|you (forgot|missed|broke|didn'?t)\b|i (said|told|asked|meant)\b|again\b|still\b)/i;
+const CORRECTION_ANYWHERE =
+  /\b(you forgot|you missed|you broke|i told you|i already (said|told|asked)|not what i (asked|meant|wanted)|that broke|still (doesn'?t|does not|isn'?t|not) work|still (broken|failing)|doesn'?t work|didn'?t work|please don'?t|stop doing|wrong file|wrong branch)\b/i;
+const QUOTA_NOISE = /quota|rate.?limit|429|usage limit|exhausted|aborted|cancel/i;
+
+function clip(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+function activityOf(message: MessageRecord): AgentActivityItem[] {
+  const raw = message.metadata?.activity;
+  return Array.isArray(raw) ? (raw as AgentActivityItem[]) : [];
+}
+
+/** True when a user message reads as Luka correcting the agent. */
+export function isCorrection(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  return CORRECTION_START.test(trimmed) || CORRECTION_ANYWHERE.test(trimmed);
+}
+
+/**
+ * Deterministic, zero-quota friction extraction over a session's stored messages:
+ * corrections, failed tool steps (folded into repeat failures when the same step fails
+ * more than once), failed checks and run errors. Capped at {@link RETRO_MAX_SIGNALS}.
+ */
+export function extractFrictionSignals(messages: MessageRecord[]): FrictionSignal[] {
+  const raw: Array<Omit<FrictionSignal, "id">> = [];
+  const toolFailures = new Map<string, { messageId: string; count: number; summary: string }>();
+  let sawAssistant = false;
+
+  for (const m of messages) {
+    if (m.role === "user") {
+      if (sawAssistant && isCorrection(m.content)) {
+        raw.push({ kind: "correction", messageId: m.id, summary: `Luka: "${clip(m.content, 180)}"` });
+      }
+      continue;
+    }
+    if (m.role !== "assistant") continue;
+    sawAssistant = true;
+
+    const error = typeof m.metadata?.error === "string" ? m.metadata.error : "";
+    if (error && !QUOTA_NOISE.test(error)) {
+      raw.push({ kind: "run_error", messageId: m.id, summary: `Run failed: ${clip(error, 160)}` });
+    }
+
+    const activity = activityOf(m);
+    for (const item of activity) {
+      if (item.kind !== "tool" || item.status !== "error") continue;
+      const key = clip(item.title, 80).toLowerCase();
+      const preview = item.outputPreview ? ` → ${clip(item.outputPreview, 120)}` : "";
+      const prior = toolFailures.get(key);
+      if (prior) {
+        prior.count += 1;
+      } else {
+        toolFailures.set(key, { messageId: m.id, count: 1, summary: `${clip(item.title, 100)}${preview}` });
+      }
+    }
+    for (const check of extractRunChecks(activity)) {
+      if (check.status === "failed") {
+        raw.push({ kind: "check_failed", messageId: m.id, summary: `${check.label} failed` });
+      }
+    }
+  }
+
+  for (const failure of toolFailures.values()) {
+    raw.push(
+      failure.count > 1
+        ? { kind: "repeat_failure", messageId: failure.messageId, summary: `Failed ${failure.count}×: ${failure.summary}` }
+        : { kind: "tool_error", messageId: failure.messageId, summary: `Tool failed: ${failure.summary}` }
+    );
+  }
+
+  // Corrections and repeat failures carry the most signal; keep them when capping.
+  const weight: Record<FrictionKind, number> = {
+    correction: 0,
+    repeat_failure: 1,
+    check_failed: 2,
+    run_error: 3,
+    tool_error: 4
+  };
+  const order = new Map(messages.map((m, i) => [m.id, i]));
+  return raw
+    .sort((a, b) => weight[a.kind] - weight[b.kind] || (order.get(a.messageId) ?? 0) - (order.get(b.messageId) ?? 0))
+    .slice(0, RETRO_MAX_SIGNALS)
+    .sort((a, b) => (order.get(a.messageId) ?? 0) - (order.get(b.messageId) ?? 0))
+    .map((s, i) => ({ id: `s${i + 1}`, ...s }));
+}
+
+/**
+ * The free gate before any model runs. A session is worth a look when it had friction, or
+ * was long enough that a working practice may have emerged.
+ */
+export function retroGate(messages: MessageRecord[], signals: FrictionSignal[]): { pass: boolean; reason: string } {
+  const userTurns = messages.filter((m) => m.role === "user").length;
+  if (userTurns < 2) return { pass: false, reason: "Too short to learn from (fewer than two requests)." };
+  if (signals.length > 0) return { pass: true, reason: `${signals.length} friction signal(s).` };
+  if (userTurns >= 4) return { pass: true, reason: `Long session (${userTurns} requests) with no friction.` };
+  return { pass: false, reason: "Short session with no friction." };
+}
+
+function transcriptOf(messages: MessageRecord[], maxPer: number): string {
+  return messages
+    .map((m, i) => {
+      const who = m.role === "user" ? "Luka" : m.role === "assistant" ? `agent/${m.agent ?? "?"}` : "system";
+      const files = Array.isArray(m.metadata?.changedFiles) ? ` (changed ${m.metadata.changedFiles.length} files)` : "";
+      return `[m${i + 1}] ${who}${files}: ${clip(m.content, maxPer)}`;
+    })
+    .join("\n");
+}
+
+function signalsText(signals: FrictionSignal[], messages: MessageRecord[]): string {
+  if (signals.length === 0) return "(none)";
+  const idx = new Map(messages.map((m, i) => [m.id, i + 1]));
+  return signals.map((s) => `- ${s.id} [${s.kind}, at m${idx.get(s.messageId) ?? "?"}]: ${s.summary}`).join("\n");
+}
+
+const PLAYBOOK_BAR = [
+  "The bar is high. Every worktree is a small AI-native company; propose only practices that would go in its team playbook.",
+  "A lesson must pass both tests: (1) a senior engineer at a top AI-native startup would add it to the team playbook; (2) it changes what an agent does in a FUTURE session of this project.",
+  "Reject: task-specific trivia, one-off facts, generic advice (\"write tests\", \"be careful\"), and anything already covered by the existing lessons."
+].join("\n");
+
+export function buildTriagePrompt(opts: {
+  workspaceName: string;
+  messages: MessageRecord[];
+  signals: FrictionSignal[];
+}): string {
+  return [
+    `You triage a finished coding-agent session in workspace "${opts.workspaceName}". Decide whether it holds a lesson worth writing up.`,
+    PLAYBOOK_BAR,
+    "Most sessions do NOT qualify. Say yes only when the session shows a reusable practice: a correction that will recur, a repeated failure with a clear fix, or a workflow that clearly worked better.",
+    'Return ONLY JSON: {"worthIt": true|false, "reason": "one short sentence", "focus": ["s1"]}',
+    "",
+    "Friction signals:",
+    signalsText(opts.signals, opts.messages),
+    "",
+    "Session (condensed):",
+    transcriptOf(opts.messages.slice(-24), 260)
+  ].join("\n");
+}
+
+export function buildWriterPrompt(opts: {
+  workspaceName: string;
+  isRepo: boolean;
+  messages: MessageRecord[];
+  signals: FrictionSignal[];
+  triageReason?: string;
+  existingLessons: Array<{ mistake: string; rule: string }>;
+  today: string;
+}): string {
+  const existing =
+    opts.existingLessons.length > 0
+      ? opts.existingLessons.slice(0, 30).map((l) => `- ${l.mistake} → ${l.rule}`).join("\n")
+      : "(none)";
+  const forms = opts.isRepo
+    ? '"lesson" (a line in the repo\'s LESSONS.md, for situational know-how) or "agents-rule" (a standing rule in AGENTS.md that every agent reads at session start; use it only for rules that apply to almost every session)'
+    : '"lesson"';
+  return [
+    `You write the retro for a finished coding-agent session in workspace "${opts.workspaceName}".`,
+    PLAYBOOK_BAR,
+    `Propose at most ${RETRO_MAX_LESSONS} lessons. Zero is the normal result; return {"lessons": []} when nothing clears the bar.`,
+    "Each lesson:",
+    '- "trigger": the situation, starting with "When" (under 100 characters)',
+    '- "rule": what to do, imperative and specific to this project (under 200 characters)',
+    '- "why": one sentence of evidence from this session',
+    `- "form": ${forms}`,
+    '- "receipts": the ids it is based on: friction signal ids ("s2") or message ids ("m7"); at least one',
+    'Return ONLY JSON: {"lessons": [{"trigger": "", "rule": "", "why": "", "form": "lesson", "receipts": ["s1"]}]}',
+    opts.triageReason ? `\nTriage note: ${opts.triageReason}` : "",
+    "",
+    "Existing lessons (do not repeat):",
+    existing,
+    "",
+    "Friction signals:",
+    signalsText(opts.signals, opts.messages),
+    "",
+    "Session:",
+    transcriptOf(opts.messages, 1200)
+  ].join("\n");
+}
+
+function asText(v: unknown): string {
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+}
+
+function lessonKey(trigger: string, rule: string): string {
+  return `${trigger.toLowerCase()}\u0000${rule.toLowerCase()}`;
+}
+
+/**
+ * Parses the writer's JSON. Drops lessons without a trigger, rule or valid receipt, and
+ * duplicates of existing lessons; caps at {@link RETRO_MAX_LESSONS}.
+ */
+export function parseRetroLessons(
+  parsed: Record<string, unknown> | null,
+  opts: {
+    signals: FrictionSignal[];
+    messages: MessageRecord[];
+    existingLessons: Array<{ mistake: string; rule: string }>;
+    isRepo: boolean;
+  }
+): RetroLessonDraft[] {
+  const list = parsed && Array.isArray(parsed.lessons) ? parsed.lessons : [];
+  const bySignal = new Map(opts.signals.map((s) => [s.id, s]));
+  const seen = new Set(opts.existingLessons.map((l) => lessonKey(asText(l.mistake), asText(l.rule))));
+  const out: RetroLessonDraft[] = [];
+  for (const entry of list) {
+    if (out.length >= RETRO_MAX_LESSONS) break;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const trigger = asText(obj.trigger).replace(/→/g, "->");
+    const rule = asText(obj.rule).replace(/→/g, "->");
+    if (!trigger || !rule) continue;
+    const key = lessonKey(trigger, rule);
+    if (seen.has(key)) continue;
+
+    const receipts: RetroLessonDraft["receipts"] = [];
+    const ids = Array.isArray(obj.receipts) ? obj.receipts : [];
+    for (const rawId of ids) {
+      const id = asText(rawId).toLowerCase();
+      const signal = bySignal.get(id);
+      if (signal) {
+        receipts.push({ id, kind: signal.kind, messageId: signal.messageId, summary: signal.summary });
+        continue;
+      }
+      const m = /^m(\d+)$/.exec(id);
+      const message = m ? opts.messages[Number(m[1]) - 1] : undefined;
+      if (message) {
+        receipts.push({
+          id,
+          kind: "message",
+          messageId: message.id,
+          summary: `${message.role === "user" ? "Luka" : "Agent"}: "${clip(message.content, 120)}"`
+        });
+      }
+    }
+    if (receipts.length === 0) continue; // No receipt, no lesson.
+
+    seen.add(key);
+    out.push({
+      trigger,
+      rule,
+      why: asText(obj.why),
+      form: opts.isRepo && obj.form === "agents-rule" ? "agents-rule" : "lesson",
+      receipts
+    });
+  }
+  return out;
+}
+
+export interface RunSessionRetroOptions {
+  db: HubDatabase;
+  store: LayeredContextStore;
+  workspace: WorkspaceRecord;
+  thread: ThreadRecord;
+  adapterMap: Map<string, AgentAdapter>;
+  accounts?: AccountsService;
+  trigger: SessionRetroTrigger;
+  now?: Date;
+  timeoutMs?: number;
+  logWarn?: (msg: string) => void;
+}
+
+export interface SessionRetroResult {
+  retro: SessionRetroRecord;
+  items: ReviewItemRecord[];
+}
+
+/** Messages after the last retro that finished (done or skipped) on this thread. */
+export function messagesSinceLastRetro(db: HubDatabase, threadId: string): MessageRecord[] {
+  const messages = db.listMessages(threadId);
+  const last = db
+    .listSessionRetros({ threadId })
+    .find((r) => (r.status === "done" || r.status === "skipped") && r.lastMessageId);
+  if (!last) return messages;
+  const idx = messages.findIndex((m) => m.id === last.lastMessageId);
+  return idx === -1 ? messages : messages.slice(idx + 1);
+}
+
+async function withTimeout<T>(
+  ms: number,
+  fn: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(new Error("timed out")), ms);
+  try {
+    return await fn(ac.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function triageSession(opts: RunSessionRetroOptions & {
+  messages: MessageRecord[];
+  signals: FrictionSignal[];
+}): Promise<{ worthIt: boolean; reason: string; source: "hydrogen" | "rules"; model?: string }> {
+  const rules = () => {
+    const corrections = opts.signals.filter((s) => s.kind === "correction").length;
+    const worthIt = corrections > 0 || opts.signals.some((s) => s.kind === "repeat_failure") || opts.signals.length >= 3;
+    return {
+      worthIt,
+      reason: worthIt ? "Corrections or repeat failures in the session." : "No strong friction; triage model unavailable.",
+      source: "rules" as const
+    };
+  };
+
+  const adapter = opts.adapterMap.get("antigravity");
+  if (!adapter || adapter.stub || opts.accounts?.isAgyGeminiLowQuota()) return rules();
+  try {
+    if (!(await adapter.available())) return rules();
+    const catalog: BtwModelCatalog | undefined = opts.accounts
+      ? await opts.accounts.modelCatalog("antigravity").catch(() => undefined)
+      : undefined;
+    const flash = resolveFlashNarratorModel(catalog);
+    const res = await withTimeout(opts.timeoutMs ?? 60_000, (signal) =>
+      adapter.send({
+        prompt: buildTriagePrompt({
+          workspaceName: opts.workspace.name,
+          messages: opts.messages,
+          signals: opts.signals
+        }),
+        cwd: opts.workspace.path,
+        executionMode: "ask",
+        workspaceName: opts.workspace.name,
+        sideQuestion: true,
+        signal,
+        ...(flash.model ? { model: flash.model } : {}),
+        ...(flash.effort ? { effort: flash.effort } : {})
+      })
+    );
+    const parsed = !res.error ? extractJsonObject(res.text) : null;
+    if (!parsed || typeof parsed.worthIt !== "boolean") return rules();
+    return {
+      worthIt: parsed.worthIt,
+      reason: asText(parsed.reason) || (parsed.worthIt ? "Worth a retro." : "Nothing playbook-grade."),
+      source: "hydrogen",
+      ...(flash.model ? { model: flash.model } : {})
+    };
+  } catch (err) {
+    opts.logWarn?.(`[retro] triage fell back to rules: ${err instanceof Error ? err.message : String(err)}`);
+    return rules();
+  }
+}
+
+const inflight = new Set<string>();
+
+/**
+ * Runs one session retro on the messages since the last finished retro, and records the
+ * attempt. Never throws for model failures: they end as an `error` retro.
+ */
+export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<SessionRetroResult> {
+  const { db, thread, workspace } = opts;
+  if (inflight.has(thread.id)) {
+    throw new CaptureHttpError(409, "A retro is already running for this thread.");
+  }
+  inflight.add(thread.id);
+  try {
+    const messages = messagesSinceLastRetro(db, thread.id);
+    const lastMessageId = messages.at(-1)?.id ?? null;
+    const base = { threadId: thread.id, workspaceId: workspace.id, trigger: opts.trigger, lastMessageId };
+    const record = (input: Omit<Parameters<HubDatabase["addSessionRetro"]>[0], keyof typeof base>) =>
+      db.addSessionRetro({ ...base, ...input });
+
+    if (messages.length === 0) {
+      const latest = db.latestSessionRetro(thread.id);
+      if (latest) return { retro: latest, items: [] };
+      return { retro: record({ status: "skipped", reason: "No messages yet." }), items: [] };
+    }
+
+    if (workspace.kind === "repo" && !thread.worktreePath) {
+      return {
+        retro: record({ status: "skipped", reason: "Ask-only thread: nothing shipped in a worktree, so there is nowhere to commit a lesson." }),
+        items: []
+      };
+    }
+
+    const signals = extractFrictionSignals(messages);
+    const gate = retroGate(messages, signals);
+    if (!gate.pass) {
+      return { retro: record({ status: "skipped", reason: gate.reason, signals }), items: [] };
+    }
+
+    const triage = await triageSession({ ...opts, messages, signals });
+    if (!triage.worthIt) {
+      return { retro: record({ status: "skipped", reason: triage.reason, signals, triage }), items: [] };
+    }
+
+    const capacity = opts.accounts?.claudeFiveHourLeft(opts.now);
+    if (capacity && capacity.left < RETRO_MIN_CLAUDE_LEFT) {
+      return {
+        retro: record({
+          status: "waiting_capacity",
+          reason: `Claude has ${Math.round(capacity.left * 100)}% of its 5-hour window left; the retro waits so it never takes quota from real work.`,
+          signals,
+          triage,
+          retryAfter: capacity.resetsAt
+        }),
+        items: []
+      };
+    }
+
+    const writer = opts.adapterMap.get("claude");
+    if (!writer || writer.stub || !(await writer.available().catch(() => false))) {
+      return {
+        retro: record({ status: "error", reason: "Claude Code is not available to write the retro.", signals, triage }),
+        items: []
+      };
+    }
+
+    const today = todayIsoDate(opts.now);
+    const isRepo = workspace.kind === "repo";
+    const existingLessons = await listWorkspaceLessons(opts.store, workspace).catch(() => []);
+    const window = messages.slice(-30);
+    const res = await withTimeout(opts.timeoutMs ?? 180_000, (signal) =>
+      writer.send({
+        prompt: buildWriterPrompt({
+          workspaceName: workspace.name,
+          isRepo,
+          messages: window,
+          signals,
+          triageReason: triage.reason,
+          existingLessons,
+          today
+        }),
+        cwd: workspace.path,
+        executionMode: "ask",
+        workspaceName: workspace.name,
+        sideQuestion: true,
+        signal,
+        model: RETRO_WRITER_MODEL.model,
+        effort: RETRO_WRITER_MODEL.effort
+      })
+    ).catch((err: unknown) => ({ text: "", error: err instanceof Error ? err.message : String(err) }));
+
+    if (res.error) {
+      return {
+        retro: record({ status: "error", reason: `Writer failed: ${clip(res.error, 200)}`, signals, triage }),
+        items: []
+      };
+    }
+
+    const drafts = parseRetroLessons(extractJsonObject(res.text), {
+      signals,
+      messages: window,
+      existingLessons,
+      isRepo
+    });
+
+    const retro = record({
+      status: "done",
+      reason: drafts.length === 0 ? "Nothing cleared the playbook bar." : null,
+      signals,
+      triage,
+      lessonCount: drafts.length
+    });
+
+    const items = drafts.map((d) => {
+      const lesson: LessonLine = { date: today, mistake: d.trigger, rule: d.rule };
+      return db.addReviewItem({
+        workspaceId: workspace.id,
+        threadId: thread.id,
+        kind: "lesson",
+        origin: "distill",
+        title: d.trigger,
+        payload: {
+          source: "retro",
+          retroId: retro.id,
+          ...lesson,
+          why: d.why,
+          form: d.form,
+          receipts: d.receipts,
+          line: d.form === "agents-rule" ? formatAgentsRuleLine(lesson) : formatLessonLine(lesson)
+        },
+        proposedBy: `retro · ${RETRO_WRITER_MODEL.label}`
+      });
+    });
+
+    return { retro, items };
+  } finally {
+    inflight.delete(thread.id);
+  }
+}
+
+/** Whether the idle scheduler should start a retro for this thread now. */
+export function isRetroDue(opts: {
+  db: HubDatabase;
+  thread: ThreadRecord;
+  hasActiveRun: boolean;
+  now: Date;
+  idleMs: number;
+  maxAgeMs: number;
+}): boolean {
+  if (opts.hasActiveRun || inflight.has(opts.thread.id)) return false;
+  const messages = opts.db.listMessages(opts.thread.id);
+  const last = messages.at(-1);
+  if (!last || last.role !== "assistant") return false;
+  const age = opts.now.getTime() - Date.parse(last.createdAt);
+  if (!(age >= opts.idleMs) || age > opts.maxAgeMs) return false;
+
+  const latest = opts.db.latestSessionRetro(opts.thread.id);
+  if (!latest) return true;
+  if (latest.status === "waiting_capacity") {
+    return !latest.retryAfter || Date.parse(latest.retryAfter) <= opts.now.getTime();
+  }
+  // error, done or skipped: only when new messages arrived since.
+  return latest.lastMessageId !== last.id;
+}
+
+/**
+ * Idle scheduler: every `intervalMs`, starts at most one retro for a thread that went quiet
+ * `idleMs` after a finished run (or whose capacity wait has passed). Returns a stop function.
+ */
+export function startRetroScheduler(opts: {
+  db: HubDatabase;
+  hasActiveRun: (threadId: string) => boolean;
+  run: (thread: ThreadRecord) => Promise<unknown>;
+  intervalMs?: number;
+  idleMs?: number;
+  maxAgeMs?: number;
+  logWarn?: (msg: string) => void;
+}): () => void {
+  const intervalMs = opts.intervalMs ?? 5 * 60_000;
+  const idleMs = opts.idleMs ?? 20 * 60_000;
+  const maxAgeMs = opts.maxAgeMs ?? 24 * 60 * 60_000;
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const now = new Date();
+      const due = opts.db
+        .listThreads()
+        .find((thread) =>
+          isRetroDue({ db: opts.db, thread, hasActiveRun: opts.hasActiveRun(thread.id), now, idleMs, maxAgeMs })
+        );
+      if (due) await opts.run(due);
+    } catch (err) {
+      opts.logWarn?.(`[retro] scheduler tick failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      busy = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}
