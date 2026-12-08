@@ -72,6 +72,16 @@ describe("CI collector", () => {
     ]);
   });
 
+  it("skips GitHub's dynamic runs (Dependabot updates, Copilot review), in CI and PR checks", () => {
+    const runs = [
+      run(5, "npm_and_yarn in / for typescript - Update #1761552846", "completed", "failure", { event: "dynamic" }),
+      run(4, "Running Copilot Code Review", "completed", "failure", { event: "dynamic" }),
+      run(3, "CI", "completed", "success", { event: "push" })
+    ];
+    expect(latestRunsPerWorkflow("a/b", "main", runs).map((r) => r.workflow)).toEqual(["CI"]);
+    expect(summarizeChecks("a/b", runs)).toEqual({ checks: "passing", failedChecks: [] });
+  });
+
   it("collects the default branch's runs through the client", async () => {
     const store = new WatchStore(":memory:");
     const gh = fakeGitHub({

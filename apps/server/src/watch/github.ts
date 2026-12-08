@@ -140,6 +140,8 @@ interface WorkflowRunJson {
   html_url?: string;
   head_sha?: string;
   head_branch?: string | null;
+  /** `push`, `pull_request`, `schedule`, ... or `dynamic` for GitHub-run jobs (Dependabot updates, Copilot review, CodeQL default setup). */
+  event?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -167,10 +169,15 @@ export function runLevel(status: string | null | undefined, conclusion: string |
   return "warn";
 }
 
-/** Latest run per workflow (GitHub lists runs newest first). */
+/**
+ * Latest run per workflow (GitHub lists runs newest first). `dynamic` runs are
+ * GitHub's own jobs, not the repo's CI: each Dependabot update gets its own name,
+ * so they would crowd the list, and a failed one would read as red CI.
+ */
 export function latestRunsPerWorkflow(repo: string, branch: string, runs: WorkflowRunJson[]): CiRunStatus[] {
   const seen = new Map<string, CiRunStatus>();
   for (const run of runs) {
+    if (run.event === "dynamic") continue;
     const workflow = run.name || `workflow ${run.workflow_id ?? "?"}`;
     if (seen.has(workflow)) continue;
     seen.set(workflow, {
