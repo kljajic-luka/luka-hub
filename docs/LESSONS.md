@@ -1,0 +1,10 @@
+# Lessons
+
+Short dated lessons for AI agents, one line each: the situation or mistake → the rule that prevents it.
+Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yourself when you were corrected or repeated a mistake. Newest at the bottom.
+
+<!-- Example (format is fixed: `- YYYY-MM-DD: <situation or mistake> → <rule>`):
+- 2026-12-06: Edited files while still on `main` → Run `git branch --show-current` and branch before the first edit.
+-->
+
+- 2026-12-08: When git push or gh is denied by the session's permission settings → Stop retrying gh or push. Finish commits and the PR description locally, then give Luka the exact push, PR and check commands to copy and run in chat.
