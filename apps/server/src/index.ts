@@ -13,6 +13,9 @@ import { AccountsService } from "./accounts.js";
 import { authStartupWarnings } from "./auth.js";
 import { createAppServer } from "./server.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
+import { NtfyPushSender } from "./watch/push.js";
+import { WatchService, parseBriefTime } from "./watch/service.js";
+import { WatchStore } from "./watch/store.js";
 
 async function main() {
   const config = loadConfig();
@@ -101,6 +104,32 @@ async function main() {
       })
     : undefined;
 
+  // ADR 0024 Phase 1: the watch loop and the 07:15 brief run only on the Mac mini.
+  const watchStore = config.morningBrief ? new WatchStore(config.watchDbPath) : undefined;
+  const lateDb: { pendingReviewItems?: () => number } = {};
+  const watch = watchStore
+    ? new WatchService({
+        store: watchStore,
+        repos: config.watchRepos,
+        githubToken: config.githubReadToken,
+        stateFile: config.watchStateFile,
+        statusLineFile: config.statusLineFile,
+        claudeUsageFile: path.join(stateDir, "claude-usage.json"),
+        outboxDir: path.join(stateDir, "outbox"),
+        diskPath: config.hubDir,
+        agyQuota: () => accounts.cachedAgyQuota(),
+        pendingReviewItems: () => lateDb.pendingReviewItems?.() ?? 0,
+        push:
+          config.ntfyUrl && config.ntfyTopic
+            ? new NtfyPushSender({ url: config.ntfyUrl, topic: config.ntfyTopic, token: config.ntfyToken })
+            : undefined,
+        publicUrl: config.publicUrl,
+        briefTime: parseBriefTime(config.morningBriefTime),
+        intervalMs: config.watchIntervalMinutes * 60_000,
+        log: (message) => console.warn(`[luka-ai-hub] ${message}`)
+      })
+    : undefined;
+
   const { server, db } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, grokBotAdapter, grokModelAdapter],
     contextStore,
@@ -123,8 +152,10 @@ async function main() {
     contextMaxChars: config.contextMaxChars,
     webDistDir: config.webDistDir,
     transcriber,
-    accounts
+    accounts,
+    watch
   });
+  lateDb.pendingReviewItems = () => db.countPendingReviewItems();
 
   server.listen(config.port, config.host, () => {
     console.log(
@@ -138,6 +169,12 @@ async function main() {
     for (const warning of authStartupWarnings(config)) {
       console.warn(`[luka-ai-hub] WARNING: ${warning}`);
     }
+    if (watch) {
+      watch.start();
+      console.log(
+        `[luka-ai-hub] watch loop on: ${config.watchRepos.join(", ")} every ${config.watchIntervalMinutes} min, brief at ${config.morningBriefTime}${config.githubReadToken ? "" : " (no GitHub token: CI/PR skipped)"}`
+      );
+    }
   });
 
   // Never leave a whisper-server child behind, however the hub exits.
@@ -146,8 +183,10 @@ async function main() {
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.on(sig, () => {
       transcriber?.close();
+      watch?.stop();
       server.close(() => {
         db.close();
+        watchStore?.close();
         process.exit(0);
       });
     });
