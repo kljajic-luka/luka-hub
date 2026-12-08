@@ -3018,6 +3018,7 @@ export function App() {
       activeRuns={combinedActiveRuns}
       unreadDoneThreadIds={unreadDoneThreadIds}
       needsYouThreadIds={needsYouThreadIds}
+      unseenUpdates={unseenUpdates}
       activeWorkspaceId={activeWorkspaceId}
       activeThreadId={activeThreadId}
       viewMode={viewMode}
