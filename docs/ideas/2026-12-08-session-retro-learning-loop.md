@@ -2,7 +2,7 @@
 
 - Date: 2026-12-08
 - Agent: Claude Code (brainstorm with Luka, 10 interactive answers)
-- Decision record: `docs/adr/0024-session-retro-learning-loop.md`
+- Decision record: `docs/adr/0025-session-retro-learning-loop.md`
 
 ## The idea
 

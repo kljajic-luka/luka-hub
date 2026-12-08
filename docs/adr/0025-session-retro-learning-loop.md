@@ -1,7 +1,7 @@
-# 0024. Session retro: a cheap-model learning loop with a high bar
+# 0025. Session retro: a cheap-model learning loop with a high bar
 
 - Date: 2026-12-08
-- Status: Accepted (slice 1 in build)
+- Status: Accepted (slice 1 in PR #31)
 - Deciders: Luka (10 interactive answers), Claude Code
 - Amends: ADR 0014 (decision 10 and its "Do not build" list), ADR 0009 (Distill & Approve)
 - Idea: `docs/ideas/2026-12-08-session-retro-learning-loop.md`

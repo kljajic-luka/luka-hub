@@ -613,7 +613,7 @@ export async function approveReviewItem(opts: {
     } else {
       const worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
       if (mergedPayload.form === "agents-rule") {
-        // Lesson ladder (ADR 0024): a rule every agent reads at session start.
+        // Lesson ladder (ADR 0025): a rule every agent reads at session start.
         const appended = await appendAgentsRule({ root: worktreePath, lesson });
         written = { ...appended, worktreePath };
       } else if (isFileRolePath(roles.lessons)) {

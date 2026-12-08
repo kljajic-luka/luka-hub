@@ -213,7 +213,7 @@ export interface ReviewItemRecord {
 export type SessionRetroTrigger = "idle" | "manual";
 export type SessionRetroStatus = "skipped" | "waiting_capacity" | "done" | "error";
 
-/** One session retro attempt (ADR 0024). */
+/** One session retro attempt (ADR 0025). */
 export interface SessionRetroRecord {
   id: string;
   threadId: string;
@@ -1634,7 +1634,7 @@ export class HubDatabase {
     return recovered;
   }
 
-  // ---- Session retros (ADR 0024) ----
+  // ---- Session retros (ADR 0025) ----
 
   addSessionRetro(input: CreateSessionRetroInput): SessionRetroRecord {
     const id = randomUUID();

@@ -319,7 +319,7 @@ function lessonKey(mistake: string, rule: string): string {
  */
 export const LEARNED_RULES_HEADING = "## Learned rules";
 
-/** One `AGENTS.md` rule line from the lesson ladder (ADR 0024). */
+/** One `AGENTS.md` rule line from the lesson ladder (ADR 0025). */
 export function formatAgentsRuleLine(lesson: LessonLine): string {
   const clean = (t: string) => t.replace(/\s+/g, " ").trim();
   return `- ${clean(lesson.rule)} _(learned ${lesson.date}: ${clean(lesson.mistake)})_`;

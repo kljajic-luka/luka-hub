@@ -2653,7 +2653,7 @@ export function createAppServer(deps: AppServerDeps) {
     });
   };
 
-  // End session (ADR 0024): run the retro now on what happened since the last one.
+  // End session (ADR 0025): run the retro now on what happened since the last one.
   app.post("/api/threads/:id/retro", async (c) => {
     const threadId = c.req.param("id");
     const thread = db.getThread(threadId);

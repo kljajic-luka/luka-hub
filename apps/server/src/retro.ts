@@ -16,7 +16,7 @@ import { extractRunChecks } from "./narrator.js";
 import { formatAgentsRuleLine, formatLessonLine, todayIsoDate, type LessonLine } from "./workspaceMap.js";
 
 /**
- * Session retro (ADR 0024): when a session ends, a cheap cascade looks back at it and
+ * Session retro (ADR 0025): when a session ends, a cheap cascade looks back at it and
  * proposes only playbook-grade practices. Free friction gate → Gemini Hydrogen triage →
  * Claude Sonnet (medium) writer, gated on Claude capacity. Proposals land in the review
  * queue; nothing is written to a repo without Luka's approval.

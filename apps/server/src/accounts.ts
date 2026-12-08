@@ -292,7 +292,7 @@ export class AccountsService {
   }
 
   /**
-   * The share of Claude's 5-hour window still left, from the last reading (ADR 0024 retro
+   * The share of Claude's 5-hour window still left, from the last reading (ADR 0025 retro
    * budget). Null when there is no reading yet. A reading whose window has already reset
    * counts as a full window.
    */

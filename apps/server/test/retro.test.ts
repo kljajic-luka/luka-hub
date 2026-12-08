@@ -138,7 +138,7 @@ async function createTestApp(opts: {
   return { req, db, thread };
 }
 
-describe("friction extraction (ADR 0024)", () => {
+describe("friction extraction (ADR 0025)", () => {
   it("finds corrections, folds repeat failures, and ignores quota noise", () => {
     const messages = [
       msg("user", "Build the login form"),

@@ -2,7 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { RetroReceipt, ReviewItemRecord } from "../types.ts";
 
-/** Lesson-ladder rungs available in slice 1 (ADR 0024). */
+/** Lesson-ladder rungs available in slice 1 (ADR 0025). */
 type LessonForm = "lesson" | "agents-rule";
 
 const FORM_LABEL: Record<LessonForm, string> = {

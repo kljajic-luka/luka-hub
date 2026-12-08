@@ -14,7 +14,7 @@ interface DistillReviewSheetProps {
   items: ReviewItemRecord[];
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
-  /** Repo workspaces can take AGENTS.md rules (ADR 0024 lesson ladder). */
+  /** Repo workspaces can take AGENTS.md rules (ADR 0025 lesson ladder). */
   isRepo?: boolean;
   /** Closes the sheet and scrolls the thread to a retro receipt. */
   onJumpToMessage?: (messageId: string) => void;

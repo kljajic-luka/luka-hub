@@ -68,7 +68,7 @@ export interface ReviewItemRecord {
   resolvedAt: string | null;
 }
 
-/** Session retro (ADR 0024). */
+/** Session retro (ADR 0025). */
 export type SessionRetroStatus = "skipped" | "waiting_capacity" | "done" | "error";
 
 export interface SessionRetroRecord {

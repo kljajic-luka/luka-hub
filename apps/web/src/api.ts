@@ -411,7 +411,7 @@ export async function distillThread(opts: {
   });
 }
 
-/** End session (ADR 0024): run the session retro now. */
+/** End session (ADR 0025): run the session retro now. */
 export async function runThreadRetro(threadId: string): Promise<{
   threadId: string;
   retro: SessionRetroRecord;
