@@ -226,6 +226,9 @@ export function App() {
   );
   const [messagesByThread, setMessagesByThread] = useState<Record<string, ThreadMessage[]>>({});
   const [runsByThread, setRunsByThread] = useState<Record<string, ActiveThreadRun>>({});
+  const [threadLoads, setThreadLoads] = useState<
+    Record<string, { status: "loading" } | { status: "error"; message: string } | undefined>
+  >({});
   const [draftsByThread, setDraftsByThread] = useState(loadComposerDrafts);
   const [sendingByThread, setSendingByThread] = useState<ReadonlySet<string>>(() => new Set());
   const [errorsByThread, setErrorsByThread] = useState<Record<string, string | null>>({});
@@ -348,6 +351,8 @@ export function App() {
     () => (activeThreadId ? (messagesByThread[activeThreadId] ?? []) : []),
     [activeThreadId, messagesByThread]
   );
+  const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
+  const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
   const activeThreadRun = activeThreadId ? runsByThread[activeThreadId] : undefined;
   const busy = Boolean(activeThreadRun);
   const streamingMessageId = activeThreadRun?.streamingMessageId ?? null;
@@ -730,21 +735,34 @@ export function App() {
     async (threadId: string, opts?: { syncSelectedAgent?: boolean }) => {
       const seq = (threadLoadSeqRef.current[threadId] ?? 0) + 1;
       threadLoadSeqRef.current[threadId] = seq;
-      const data = await fetchThread(threadId);
-      if (threadLoadSeqRef.current[threadId] !== seq) {
+      setThreadLoads((prev) => ({ ...prev, [threadId]: { status: "loading" } }));
+      try {
+        const data = await fetchThread(threadId);
+        if (threadLoadSeqRef.current[threadId] !== seq) return data.thread;
+
+        updateThreadMessages(threadId, (prev) =>
+          mergeFetchedMessagesWithLive(data.messages, prev, runsByThreadRef.current[threadId])
+        );
+        setThreads((prev) => prev.map((t) => (t.id === data.thread.id ? data.thread : t)));
+        if (opts?.syncSelectedAgent) {
+          setSelectedAgentForThread(threadId, data.thread.activeAgent || "claude");
+        }
+        if (data.activeRun && !runsByThreadRef.current[threadId]) {
+          void attachToRunRef.current(threadId, data.activeRun);
+        }
+        setThreadLoads((prev) => {
+          const next = { ...prev };
+          delete next[threadId];
+          return next;
+        });
         return data.thread;
+      } catch (err) {
+        if (threadLoadSeqRef.current[threadId] === seq) {
+          const message = err instanceof Error ? err.message : "The hub did not return the conversation.";
+          setThreadLoads((prev) => ({ ...prev, [threadId]: { status: "error", message } }));
+        }
+        throw err;
       }
-      updateThreadMessages(threadId, (prev) =>
-        mergeFetchedMessagesWithLive(data.messages, prev, runsByThreadRef.current[threadId])
-      );
-      setThreads((prev) => prev.map((t) => (t.id === data.thread.id ? data.thread : t)));
-      if (opts?.syncSelectedAgent) {
-        setSelectedAgentForThread(threadId, data.thread.activeAgent || "claude");
-      }
-      if (data.activeRun && !runsByThreadRef.current[threadId]) {
-        void attachToRunRef.current(threadId, data.activeRun);
-      }
-      return data.thread;
     },
     [setSelectedAgentForThread, updateThreadMessages]
   );
@@ -824,7 +842,7 @@ export function App() {
             setViewMode("thread");
             saveLastThreadId(fallbackThread.id);
             await Promise.all([
-              loadThreadMessages(fallbackThread.id, { syncSelectedAgent: true }),
+              loadThreadMessages(fallbackThread.id, { syncSelectedAgent: true }).catch(() => undefined),
               loadWorkspaceDetails(fallbackThread.workspaceId, fallbackThread.id)
             ]);
           } else {
@@ -850,10 +868,10 @@ export function App() {
 
         const curWsId = activeWorkspaceIdRef.current;
         const curThreadId = activeThreadIdRef.current;
-        await loadWorkspaceDetails(curWsId, curThreadId);
-        if (curThreadId) {
-          await loadThreadMessages(curThreadId);
-        }
+        await Promise.all([
+          loadWorkspaceDetails(curWsId, curThreadId),
+          curThreadId ? loadThreadMessages(curThreadId).catch(() => undefined) : undefined
+        ]);
         setError(null);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
@@ -1045,22 +1063,12 @@ export function App() {
       if (prevWs !== thread.workspaceId) {
         setGitStatus(null);
       }
-      try {
-        const latest = await loadThreadMessages(thread.id, { syncSelectedAgent: true });
-        void loadWorkspaceDetails(latest.workspaceId, latest.id, undefined, {
-          onlyIfStale: prevWs === latest.workspaceId
-        }).catch(() => undefined);
-      } catch (err) {
-        setThreadError(thread.id, err instanceof Error ? err.message : "Failed to load thread");
-      }
+      void loadWorkspaceDetails(thread.workspaceId, thread.id, undefined, {
+        onlyIfStale: prevWs === thread.workspaceId
+      }).catch(() => undefined);
+      await loadThreadMessages(thread.id, { syncSelectedAgent: true }).catch(() => undefined);
     },
-    [
-      loadThreadMessages,
-      loadWorkspaceDetails,
-      saveCurrentScrollState,
-      setSelectedAgentForThread,
-      setThreadError
-    ]
+    [loadThreadMessages, loadWorkspaceDetails, saveCurrentScrollState, setSelectedAgentForThread]
   );
 
   selectThreadRef.current = handleSelectThread;
@@ -1128,6 +1136,12 @@ export function App() {
       setQueuedPrompts((prev) => prev.filter((q) => q.threadId !== threadId));
       try {
         await deleteThread(threadId);
+        delete threadLoadSeqRef.current[threadId];
+        setThreadLoads((prev) => {
+          const next = { ...prev };
+          delete next[threadId];
+          return next;
+        });
         setPromptForKey(threadId, "");
         const remaining = threads.filter((t) => t.id !== threadId);
         setThreads(remaining);
@@ -1702,7 +1716,7 @@ export function App() {
       // Sync persisted DB messages & thread list without disturbing whichever thread is currently open.
       const syncWork: Promise<unknown>[] = [
         fetchThreads().then((refreshed) => setThreads(refreshed)),
-        loadThreadMessages(opts.threadId)
+        loadThreadMessages(opts.threadId).catch(() => undefined)
       ];
       if (opts.workspaceId === activeWorkspaceIdRef.current) {
         lastLoadedWsRef.current = null;
@@ -1951,7 +1965,7 @@ export function App() {
   async function handleSend(e?: FormEvent) {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
+    if (!trimmed || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     haptic("light");
 
     const currentThread = activeThread;
@@ -3110,6 +3124,31 @@ export function App() {
         ) : (
           <>
             <div className="relative flex min-h-0 flex-1 flex-col">
+              {threadLoad?.status === "error" && activeThreadId && (
+                <div className="mx-auto mt-2 w-full max-w-3xl px-4 sm:px-6">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 hairline">
+                    <div role="alert" className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-err)]" aria-hidden />
+                      <div className="min-w-0 break-words text-[13px]">
+                        <p className="font-medium text-[var(--text-primary)]">
+                          {awaitingHistory ? "Couldn't load this conversation" : "Couldn't refresh this conversation"}
+                        </p>
+                        <p className="mt-0.5 text-[var(--text-muted)]">{threadLoad.message}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm min-h-[44px] shrink-0 sm:min-h-8"
+                      onClick={() => {
+                        mainScrollRef.current?.focus({ preventScroll: true });
+                        void loadThreadMessages(activeThreadId).catch(() => undefined);
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                </div>
+              )}
               <main
                 key={activeViewKey}
                 ref={mainScrollRef}
@@ -3119,36 +3158,47 @@ export function App() {
                 className="flex-1 overflow-y-auto outline-offset-[-2px] [overflow-anchor:none] thin-scroll"
               >
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
-                  <MessageList
-                    messages={messages}
-                    pendingGrokRequests={pendingGrokRequests}
-                    personas={personas}
-                    busy={busy}
-                    streamingMessageId={streamingMessageId}
-                    threadId={activeThreadId}
-                    workspaceName={activeWorkspace.name}
-                    workspacePath={activeWorkspace.path}
-                    worktreePath={activeThread?.worktreePath}
-                    agentName={agentDisplayName}
-                    canEdit={activeWorkspace.kind === "repo"}
-                    onEditResend={handleEditResend}
-                    onOpenWorkspaceFile={handleOpenWorkspaceFile}
-                    onContinueInterrupted={handleContinueInterrupted}
-                    onHandoff={handleHandoff}
-                    onCaptureFromMessage={handleCaptureFromMessage}
-                    onCopyForGrok={handleCopyForGrok}
-                    onSubmitGrokReply={handleSubmitGrokReply}
-                    onOpenFileDiff={openDiff}
-                    onOpenOutput={openOutputPreview}
-                    gitFiles={gitStatus?.files}
-                    agyAccounts={agyAccountSnap?.agyAccounts}
-                    activeAgySlot={agyAccountSnap?.activeAccount ?? null}
-                    alreadyDistilled={alreadyDistilledOnThread}
-                    distilling={distillBusy}
-                    onRunErrorAction={handleRunErrorAction}
-                    onSaveWhatWeLearned={handleSaveWhatWeLearned}
-                    onAnswerQuestions={handleAnswerQuestions}
-                  />
+                  {awaitingHistory ? (
+                    <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-[14px] text-[var(--text-muted)]">
+                      {threadLoad?.status === "loading" && (
+                        <>
+                          <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden />
+                          Loading conversation…
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <MessageList
+                      messages={messages}
+                      pendingGrokRequests={pendingGrokRequests}
+                      personas={personas}
+                      busy={busy}
+                      streamingMessageId={streamingMessageId}
+                      threadId={activeThreadId}
+                      workspaceName={activeWorkspace.name}
+                      workspacePath={activeWorkspace.path}
+                      worktreePath={activeThread?.worktreePath}
+                      agentName={agentDisplayName}
+                      canEdit={activeWorkspace.kind === "repo"}
+                      onEditResend={handleEditResend}
+                      onOpenWorkspaceFile={handleOpenWorkspaceFile}
+                      onContinueInterrupted={handleContinueInterrupted}
+                      onHandoff={handleHandoff}
+                      onCaptureFromMessage={handleCaptureFromMessage}
+                      onCopyForGrok={handleCopyForGrok}
+                      onSubmitGrokReply={handleSubmitGrokReply}
+                      onOpenFileDiff={openDiff}
+                      onOpenOutput={openOutputPreview}
+                      gitFiles={gitStatus?.files}
+                      agyAccounts={agyAccountSnap?.agyAccounts}
+                      activeAgySlot={agyAccountSnap?.activeAccount ?? null}
+                      alreadyDistilled={alreadyDistilledOnThread}
+                      distilling={distillBusy}
+                      onRunErrorAction={handleRunErrorAction}
+                      onSaveWhatWeLearned={handleSaveWhatWeLearned}
+                      onAnswerQuestions={handleAnswerQuestions}
+                    />
+                  )}
                 </div>
               </main>
               {!isNearBottom && messages.length > 0 && (
@@ -3420,7 +3470,7 @@ export function App() {
                       ) : (
                         <button
                           type="submit"
-                          disabled={!prompt.trim()}
+                          disabled={!prompt.trim() || awaitingHistory}
                           aria-label="Send message"
                           className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-subtle)] disabled:opacity-100"
                         >
