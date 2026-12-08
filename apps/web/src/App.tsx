@@ -305,6 +305,13 @@ export function App() {
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
   const [dismissedNudgeKey, setDismissedNudgeKey] = useState<string | null>(null);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
+  // Publish queue transitions before releasing the send guard so an older effect cannot resend an item.
+  const queuedPromptsRef = useRef<QueuedPrompt[]>(queuedPrompts);
+  const updateQueuedPrompts = useCallback((update: (current: QueuedPrompt[]) => QueuedPrompt[]) => {
+    const next = update(queuedPromptsRef.current);
+    queuedPromptsRef.current = next;
+    setQueuedPrompts(next);
+  }, []);
   const sendingQueueRef = useRef(new Map<string, string>());
   const [sendingQueue, setSendingQueue] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [stoppingThreads, setStoppingThreads] = useState<ReadonlySet<string>>(() => new Set());
@@ -1187,7 +1194,7 @@ export function App() {
         liveRun.abortController.abort();
         clearThreadRun(threadId, liveRun.streamingMessageId);
       }
-      setQueuedPrompts((prev) => prev.filter((q) => q.threadId !== threadId));
+      updateQueuedPrompts((prev) => prev.filter((q) => q.threadId !== threadId));
       try {
         await deleteThread(threadId);
         delete threadLoadSeqRef.current[threadId];
@@ -1222,7 +1229,7 @@ export function App() {
         setError(err instanceof Error ? err.message : "Failed to delete thread");
       }
     },
-    [threads, handleSelectThread, clearThreadRun, setError, setPromptForKey]
+    [threads, handleSelectThread, clearThreadRun, setError, setPromptForKey, updateQueuedPrompts]
   );
 
   const handleToggleMode = useCallback(
@@ -1406,11 +1413,11 @@ export function App() {
   );
 
   const pauseFollowUps = useCallback((threadId: string) => {
-    setQueuedPrompts((prev) => prev.some((item) => item.threadId === threadId && !item.paused)
+    updateQueuedPrompts((prev) => prev.some((item) => item.threadId === threadId && !item.paused)
       ? prev.map((item) => item.threadId === threadId ? { ...item, paused: true } : item)
       : prev
     );
-  }, []);
+  }, [updateQueuedPrompts]);
 
   const consumeRunEvents = useCallback(
     async (opts: {
@@ -1975,7 +1982,7 @@ export function App() {
     haptic("light");
 
     if (nextQueuedId) {
-      setQueuedPrompts((prev) => {
+      updateQueuedPrompts((prev) => {
         const next = prev.find((item) => item.id === nextQueuedId);
         return next ? [{ ...next, paused: false }, ...prev.filter((item) => item.id !== nextQueuedId)] : prev;
       });
@@ -2032,23 +2039,23 @@ export function App() {
         mode: thread.mode,
         onAccepted: () => {
           accepted = true;
-          setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id));
+          updateQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id));
         }
       });
     } finally {
       if (!accepted) {
-        setQueuedPrompts((prev) => prev.map((q) =>
+        updateQueuedPrompts((prev) => prev.map((q) =>
           q.id === item.id ? { ...q, paused: true, unconfirmed: true } : q
         ));
       }
       sendingItems.delete(threadId);
       setSendingQueue(new Map(sendingItems));
     }
-  }, [runStreamingTurn, isWaitingForDecision, activeRuns]);
+  }, [runStreamingTurn, isWaitingForDecision, activeRuns, updateQueuedPrompts]);
 
   useEffect(() => {
     const visitedThreads = new Set<string>();
-    for (const next of queuedPrompts) {
+    for (const next of queuedPromptsRef.current) {
       if (visitedThreads.has(next.threadId)) continue;
       visitedThreads.add(next.threadId);
       const latest = messagesByThreadRef.current[next.threadId]?.findLast((message) => message.role === "assistant");
@@ -2072,7 +2079,7 @@ export function App() {
         persona: selectedAgent === "grok" ? selectedPersona : undefined,
         threadId: currentThread.id
       };
-      setQueuedPrompts((prev) => [...prev, queuedItem]);
+      updateQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
       showToast("Follow-up queued");
       return;
@@ -3377,7 +3384,7 @@ export function App() {
                             disabled={sendingItem}
                             aria-label="Remove queued message"
                             onClick={() =>
-                              setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
+                              updateQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
                             }
                             className="btn-icon !h-11 !w-11 shrink-0 sm:!h-8 sm:!w-8"
                           >
