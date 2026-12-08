@@ -1,0 +1,280 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { AgentTurn } from "../src/autoRun/agentTurn.js";
+import { buildRepairPrompt, clipWords, parseClaim, renderBoard, repairSummary } from "../src/autoRun/prompt.js";
+import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type Shell } from "../src/autoRun/runner.js";
+import { fakeShell, fakeTurn, goodResult, writes } from "./helpers/autoRunFakes.js";
+
+/** ADR 0028: merge train, repair turns, the board, isolated dependencies. */
+
+const tmpDirs: string[] = [];
+function tmp(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-flow-"));
+  tmpDirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+function fixture(shell: Shell, agentTurn: AgentTurn, extra: { dryRun?: boolean; slots?: number[]; onBatchDone?: (id: string, n: number) => void } = {}) {
+  const repoDir = tmp();
+  fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
+  fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
+  const stateDir = path.join(repoDir, ".hub");
+  const slots = extra.slots ?? [1];
+  for (const n of slots) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: Object.fromEntries(slots.map((n) => [String(n), `a${n}@example.com`])) }));
+  return new AutoRunner({
+    repoDir,
+    stateDir,
+    agyBin: "agy",
+    gitIdentity: { name: "Luka", email: "luka@example.com" },
+    shell,
+    agentTurn,
+    ciPollMs: 5,
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+    owner: "hub",
+    ...(extra.dryRun ? { dryRun: true } : {}),
+    ...(extra.onBatchDone ? { hooks: { onBatchDone: (id, runs) => extra.onBatchDone?.(id, runs.length) } } : {})
+  });
+}
+
+const numstat = "12\t3\tapps/web/src/App.tsx\n";
+const checkRuns = (m: ReturnType<typeof fakeShell>) => m.calls.filter((c) => c.cmd === "npm" && c.args[0] === "run" && c.args.length === 2).map((c) => c.args[1]);
+
+describe("merge train", () => {
+  it("rebases when main is not in HEAD, even if another fetch already moved the shared ref, and checks once", async () => {
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => (cmd === "git" && args[0] === "merge-base" && args[1] === "--is-ancestor" ? { code: 1 } : undefined)
+    });
+    const rec = await fixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
+    expect(rec.status).toBe("merged");
+    const rebases = m.calls.filter((c) => c.cmd === "git" && c.args.includes("rebase") && !c.args.includes("--abort"));
+    expect(rebases.length).toBeGreaterThanOrEqual(1);
+    expect(rebases[0].args).toEqual(expect.arrayContaining(["-c", "user.email=luka@example.com", "--autostash", "origin/main"]));
+    // The rebase happens before the first check pass; publishing doesn't repeat an unchanged pass.
+    const firstRebase = m.calls.indexOf(rebases[0]);
+    const firstCheck = m.calls.findIndex((c) => c.cmd === "npm" && c.args[1] === "typecheck");
+    expect(firstRebase).toBeLessThan(firstCheck);
+  });
+
+  it("checks once when main did not move", async () => {
+    const m = fakeShell({ numstat });
+    const rec = await fixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(checkRuns(m)).toEqual(["typecheck", "lint", "test", "build"]);
+  });
+
+  it("retries when GitHub says the branch is behind: rebases, force-pushes with lease and merges", async () => {
+    let merges = 0;
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => {
+        if (cmd === "gh" && args[1] === "merge" && ++merges === 1) {
+          return { code: 1, stderr: "X Pull request #43 is not mergeable: the head branch is not up to date with the base branch." };
+        }
+        return undefined;
+      }
+    });
+    const rec = await fixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(merges).toBe(2);
+    const pushes = m.calls.filter((c) => c.cmd === "git" && c.args[0] === "push" && !c.args.includes("--delete"));
+    expect(pushes).toHaveLength(2);
+    expect(pushes[1].args).toContain("--force-with-lease");
+    // One PR, reused.
+    expect(m.calls.filter((c) => c.cmd === "gh" && c.args[1] === "create")).toHaveLength(1);
+  });
+
+  it("knows GitHub's 'behind main' refusals", () => {
+    expect(isBehindMain("the head branch is not up to date with the base branch")).toBe(true);
+    expect(isBehindMain("Required status check \"verify\" is failing")).toBe(false);
+  });
+});
+
+describe("repair turns", () => {
+  it("sends a conflict back to the same conversation, then merges", async () => {
+    let rebased = false;
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => {
+        if (cmd !== "git") return undefined;
+        if (args[0] === "merge-base" && args[1] === "--is-ancestor") return { code: rebased ? 0 : 1 };
+        if (args.includes("rebase") && !args.includes("--abort")) return { code: 1, stderr: "CONFLICT (content)" };
+        if (args[0] === "diff" && args.includes("--diff-filter=U")) return { code: 0, stdout: "apps/web/src/App.tsx\n" };
+        return undefined;
+      }
+    });
+    const agent = fakeTurn((input, n) => {
+      if (n === 2) rebased = true; // the agent ran `git rebase origin/main` and resolved it
+      return writes()(input);
+    });
+    const runner = fixture(m.shell, agent.turn);
+    const rec = await runner.runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(agent.inputs).toHaveLength(2);
+    expect(agent.inputs[1].conversationId).toBe("conv-1");
+    expect(agent.inputs[1].prompt).toMatch(/git rebase origin\/main/);
+    expect(agent.inputs[1].prompt).toContain("- apps/web/src/App.tsx");
+    expect(rec.repairs).toHaveLength(1);
+    expect(rec.repairs?.[0]).toMatchObject({ kind: "conflict", summary: "Resolving conflicts with main in App.tsx" });
+    expect(rec.repairs?.[0].endedAt).toBeDefined();
+    expect(m.calls.some((c) => c.cmd === "git" && c.args.includes("--abort"))).toBe(true);
+  });
+
+  it("sends a red check back with the tail of its output", async () => {
+    let lintRuns = 0;
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => (cmd === "npm" && args[1] === "lint" && ++lintRuns === 1 ? { code: 1, stdout: "\u001b[31msrc/a.ts:3:1 error no-unused-vars\u001b[0m\n" } : undefined)
+    });
+    const agent = fakeTurn(writes());
+    const rec = await fixture(m.shell, agent.turn).runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(agent.inputs[1].prompt).toContain("src/a.ts:3:1 error no-unused-vars");
+    expect(agent.inputs[1].prompt).not.toContain("\u001b[");
+    expect(rec.repairs?.map((r) => r.kind)).toEqual(["checks"]);
+  });
+
+  it("holds the run once the repair turns are used up, with the reason", async () => {
+    const m = fakeShell({ numstat: "2\t0\tSTATE.md\n" });
+    const agent = fakeTurn(writes());
+    const rec = await fixture(m.shell, agent.turn).runOne(1, "");
+    expect(rec.status).toBe("held");
+    expect(agent.inputs).toHaveLength(1 + MAX_REPAIRS);
+    expect(rec.reasons?.[0]).toMatch(/STATE\.md/);
+    expect(rec.reasons?.at(-1)).toMatch(/after 2 repair turns/);
+    expect(m.pushed()).toBe(false);
+  });
+
+  it("writes a short repair prompt and a card summary", () => {
+    const prompt = buildRepairPrompt(
+      { kind: "guardrails", reasons: ["Changes 891 lines (limit 800)."] },
+      { resultFile: "/r/result.json", boardFile: "/r/board.md", attempt: 1, maxAttempts: 2 }
+    );
+    expect(prompt).toContain("repair 1 of 2");
+    expect(prompt).toContain("Changes 891 lines (limit 800).");
+    expect(repairSummary({ kind: "conflict", reasons: [], details: "a/App.tsx\nb/server.ts\nc/git.ts" })).toBe("Resolving conflicts with main in App.tsx, server.ts and 1 more");
+    expect(outputTail("a\n\n\u001b[2mb\u001b[0m\r\n", 1)).toBe("b");
+  });
+});
+
+describe("isolation", () => {
+  it("clones node_modules when the lockfile matches and treats a cache-only folder as no install", async () => {
+    const m = fakeShell({ numstat });
+    const runner = fixture(m.shell, fakeTurn(writes()).turn, { dryRun: true });
+    const repoDir = path.dirname(runner.autoRunDir).replace(/\/\.hub$/, "");
+    fs.writeFileSync(path.join(repoDir, "package-lock.json"), '{"lockfileVersion":3}');
+    fs.mkdirSync(path.join(repoDir, "node_modules"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "node_modules", ".package-lock.json"), "{}");
+    const wt = tmp();
+    fs.writeFileSync(path.join(wt, "package-lock.json"), '{"lockfileVersion":3}');
+    fs.mkdirSync(path.join(wt, "node_modules", ".vite"), { recursive: true });
+    const res = await runner.prepareDeps(wt, tmp());
+    expect(res.ok).toBe(true);
+    if (process.platform === "darwin") {
+      expect(res.how).toBe("cloned");
+      expect(m.calls.some((c) => c.cmd === "cp" && c.args.join(" ") === `-c -R ${path.join(repoDir, "node_modules")} ${path.join(wt, "node_modules")}`)).toBe(true);
+      expect(fs.existsSync(path.join(wt, "node_modules", ".vite"))).toBe(false);
+    } else {
+      expect(res.how).toBe("installed");
+    }
+    expect(m.calls.some((c) => c.cmd === "npm" && c.args.join(" ") === "run build -w @luka-ai-hub/core")).toBe(true);
+  });
+
+  it("installs with npm ci when the lockfile differs", async () => {
+    const m = fakeShell({ numstat });
+    const runner = fixture(m.shell, fakeTurn().turn);
+    const wt = tmp();
+    fs.writeFileSync(path.join(wt, "package-lock.json"), '{"other":true}');
+    const res = await runner.prepareDeps(wt, tmp());
+    expect(res).toMatchObject({ ok: true, how: "installed" });
+    expect(m.calls.some((c) => c.cmd === "npm" && c.args[0] === "ci")).toBe(true);
+    // Installed once: a second call finds the install marker.
+    expect((await runner.prepareDeps(wt, tmp())).how).toBe("ready");
+  });
+
+  it("diffs against the merge base and counts new files against the budget", async () => {
+    const wt = tmp();
+    fs.writeFileSync(path.join(wt, "new.ts"), "a\nb\nc\n");
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => {
+        if (cmd === "git" && args[0] === "merge-base" && args[1] === "origin/main") return { code: 0, stdout: "fork\n" };
+        if (cmd === "git" && args[0] === "ls-files") return { code: 0, stdout: "new.ts\n" };
+        return undefined;
+      }
+    });
+    const runner = fixture(m.shell, fakeTurn().turn);
+    expect(await runner.diffStat(wt)).toEqual({ files: ["apps/web/src/App.tsx", "new.ts"], lines: 18 });
+    expect(m.calls.some((c) => c.cmd === "git" && c.args.join(" ") === "diff --numstat fork")).toBe(true);
+  });
+
+  it("keeps the claim and the board in the run's own folder", async () => {
+    const m = fakeShell({ numstat });
+    const runner = fixture(m.shell, fakeTurn(writes()).turn, { dryRun: true });
+    const rec = await runner.runOne(1, "");
+    const runDir = path.join(runner.autoRunDir, "runs", rec.id);
+    expect(fs.readFileSync(path.join(runDir, "claim.txt"), "utf8")).toMatch(/^Resume from the brief/);
+    expect(fs.readFileSync(path.join(runDir, "board.md"), "utf8")).toMatch(/# Board for A1/);
+    expect(fs.existsSync(path.join(runner.autoRunDir, "claims"))).toBe(false);
+    expect(fs.readFileSync(path.join(runDir, "prompt.md"), "utf8")).toContain(path.join(runDir, "board.md"));
+  });
+});
+
+describe("batches", () => {
+  it("a start while runs are working joins their batch: one summary", async () => {
+    const summaries: [string, number][] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const m = fakeShell({ numstat });
+    const agent = fakeTurn(async (input) => {
+      await gate;
+      return writes()(input);
+    });
+    const runner = fixture(m.shell, agent.turn, { dryRun: true, slots: [1, 2], onBatchDone: (id, n) => summaries.push([id, n]) });
+    const first = await runner.startBatch([1], 3);
+    const second = await runner.startBatch([2], 3);
+    expect(second.batchId).toBe(first.batchId);
+    release();
+    await Promise.all([first.done, second.done]);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(summaries).toEqual([[first.batchId, 2]]);
+  });
+});
+
+describe("words", () => {
+  it("clips titles at a word boundary", () => {
+    const long = "On the phone: unclip 320 px headers and review sheets, and bring verdict, diff, and resume controls up to 44 pt touch targets.";
+    const out = clipWords(long, 100);
+    expect(out.length).toBeLessThanOrEqual(100);
+    expect(out.endsWith("…")).toBe(true);
+    expect(long.startsWith(out.slice(0, -1))).toBe(true);
+    expect(out).not.toMatch(/\s…$/);
+    expect(long.charAt(out.length - 1)).toMatch(/[\s,]/);
+    expect(clipWords("short", 100)).toBe("short");
+    expect(parseClaim(`Topic\n${"word ".repeat(120)}`)?.promise?.endsWith("word…")).toBe(true);
+  });
+
+  it("renders the board with others' work and the budget", () => {
+    const text = renderBoard({
+      self: { id: "a1", slot: 1, laneName: "Day one", status: "running" },
+      others: [
+        { id: "a2", slot: 2, laneName: "Coming back", status: "running", phase: "building", claim: { topic: "Pending proposals on Home", promise: "Today..." }, filesTouched: ["apps/web/src/App.tsx"] },
+        { id: "a1-old", slot: 1, laneName: "Day one", status: "held", title: goodResult.title, reasons: ["Conflicts with what merged meanwhile; rebase aborted."] }
+      ],
+      diff: { lines: 700, files: 9 },
+      limits: { lines: 800, files: 40 },
+      at: new Date(2026, 11, 8, 17, 5)
+    });
+    expect(text).toContain("700 of 800 changed lines, 9 of 40 files");
+    expect(text).toContain("close to the limit");
+    expect(text).toContain("A2 (Coming back), building: Pending proposals on Home");
+    expect(text).toContain("Editing: apps/web/src/App.tsx");
+    expect(text).toContain("- A1, held: Resume from the brief (Conflicts with what merged meanwhile; rebase aborted)");
+  });
+});
