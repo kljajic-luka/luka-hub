@@ -92,8 +92,9 @@ export function plain(text: string): string {
  * image (no remote images, ADR 0024 decision 10) or formatting.
  */
 export function mdEscape(line: string): string {
-  // Escaping `[` alone already stops links and images; lines never start a heading.
-  return line.replace(/([\\[\]()`*_|])/g, "\\$1");
+  // Escaping `[` already stops links and images; lines never start a heading, and
+  // intraword `_` (HUB_GITHUB_READ_TOKEN) is not emphasis in CommonMark.
+  return line.replace(/([\\[\]`*|])/g, "\\$1");
 }
 
 function prLine(pr: PrStatus): string {

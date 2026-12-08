@@ -111,8 +111,8 @@ describe("morning brief builder", () => {
   it("never lets third-party text become an image, link or formatting in the markdown", () => {
     const md = buildMorningBrief(snapshot(), "2026-12-09").markdown;
     expect(md).not.toMatch(/!\[x\]\(https/);
-    expect(md).toContain("!\\[x\\]\\(https://evil.example/p.png\\)");
-    expect(mdEscape("a *b* [c](d)")).toBe("a \\*b\\* \\[c\\]\\(d\\)");
+    expect(md).toContain("!\\[x\\](https://evil.example/p.png)");
+    expect(mdEscape("a *b* [c](d) `e`")).toBe("a \\*b\\* \\[c\\](d) \\`e\\`");
   });
 
   it("says what was not checked instead of guessing", () => {
