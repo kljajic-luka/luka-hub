@@ -29,6 +29,7 @@ interface WorkspaceSidebarProps {
   activeRuns?: RunSnapshot[];
   unreadDoneThreadIds?: ReadonlySet<string>;
   needsYouThreadIds?: ReadonlySet<string>;
+  unseenUpdates?: ReadonlyArray<{ threadId: string; kind: "review" | "stopped"; headline: string }>;
   activeWorkspaceId: string;
   activeThreadId: string | null;
   viewMode: "hub" | "thread";
@@ -110,6 +111,7 @@ export function WorkspaceSidebar({
   activeRuns = [],
   unreadDoneThreadIds,
   needsYouThreadIds,
+  unseenUpdates,
   activeWorkspaceId,
   activeThreadId,
   viewMode,
@@ -132,6 +134,8 @@ export function WorkspaceSidebar({
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
   const runningByThreadId = new Map<string, RunSnapshot>();
   const runningWorkspaceIds = new Set<string>();
+  const unseenByThreadId = new Map<string, { kind: "review" | "stopped"; headline: string }>();
+  for (const update of unseenUpdates ?? []) unseenByThreadId.set(update.threadId, update);
   for (const run of activeRuns) {
     if (run.status !== "running") continue;
     if (run.workspaceId) runningWorkspaceIds.add(run.workspaceId);
@@ -141,7 +145,9 @@ export function WorkspaceSidebar({
   if (collapsed) {
     const runningThreads = threads.filter((t) => runningByThreadId.has(t.id));
     const finishedUnreadThreads = threads.filter(
-      (t) => !runningByThreadId.has(t.id) && unreadDoneThreadIds?.has(t.id)
+      (t) => !runningByThreadId.has(t.id) && !needsYouThreadIds?.has(t.id) && (
+        unreadDoneThreadIds?.has(t.id) || unseenByThreadId.has(t.id)
+      )
     );
 
     return (
@@ -275,23 +281,32 @@ export function WorkspaceSidebar({
 
               {finishedUnreadThreads.map((t) => {
                 const active = t.id === activeThreadId && viewMode === "thread";
+                const unseen = unseenByThreadId.get(t.id);
+                const stopped = unseen?.kind === "stopped";
+                const label = unseen?.headline
+                  ? `${t.title}: ${unseen.headline}`
+                  : `${t.title} (finished)`;
                 return (
                   <div key={t.id} className="group/rail relative">
                     <button
                       type="button"
                       onClick={() => onSelectThread(t)}
-                      aria-label={`${t.title} (finished)`}
-                      title={`${t.title} · Done`}
+                      aria-label={label}
+                      title={label}
                       className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
                         active
                           ? "bg-[var(--bg-hover)] text-[var(--status-ok)]"
-                          : "text-[var(--status-ok)] hover:bg-[var(--bg-hover)]"
+                          : stopped
+                            ? "text-[var(--status-err)] hover:bg-[var(--bg-hover)]"
+                            : "text-[var(--status-ok)] hover:bg-[var(--bg-hover)]"
                       }`}
                     >
-                      <Check className="h-4 w-4" />
-                      <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--status-ok)] ring-2 ring-[var(--bg-sidebar)]" />
+                      {stopped ? "!" : <Check className="h-4 w-4" />}
+                      <span className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--bg-sidebar)] ${
+                        stopped ? "bg-[var(--status-err)]" : "bg-[var(--status-ok)]"
+                      }`} />
                     </button>
-                    <RailTooltip label={`${t.title} (Done)`} />
+                    <RailTooltip label={label} />
                   </div>
                 );
               })}
@@ -458,7 +473,8 @@ export function WorkspaceSidebar({
                 const running = runningByThreadId.get(t.id);
                 const runInfo = running ? describeSidebarRun(running) : null;
                 const needsYou = !running && Boolean(needsYouThreadIds?.has(t.id));
-                const unreadDone = !running && !needsYou && unreadDoneThreadIds?.has(t.id);
+                const unseen = !running && !needsYou ? unseenByThreadId.get(t.id) : undefined;
+                const unreadDone = !running && !needsYou && !unseen && unreadDoneThreadIds?.has(t.id);
                 return (
                   <div
                     key={t.id}
@@ -485,6 +501,9 @@ export function WorkspaceSidebar({
                         {unreadDone && (
                           <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
                         )}
+                        {unseen?.kind === "review" && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
+                        )}
                         <span
                           className={`min-w-0 flex-1 truncate text-[13.5px] ${
                             active ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
@@ -497,7 +516,12 @@ export function WorkspaceSidebar({
                             Needs you
                           </span>
                         )}
-                        {unreadDone && (
+                        {unseen?.kind === "stopped" && (
+                          <span className="shrink-0 rounded-full bg-[var(--status-err)]/12 px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-err)]">
+                            Stopped
+                          </span>
+                        )}
+                        {(unreadDone || unseen?.kind === "review") && (
                           <span className="dot shrink-0 bg-[var(--status-ok)]" title="Finished" />
                         )}
                       </div>
@@ -507,6 +531,10 @@ export function WorkspaceSidebar({
                             {runInfo.line}
                           </span>
                           <SidebarElapsed startedAt={running.startedAt} />
+                        </div>
+                      ) : unseen ? (
+                        <div className="mt-0.5 truncate text-[11.5px] text-[var(--text-secondary)]" title={unseen.headline}>
+                          {unseen.headline}
                         </div>
                       ) : (
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-subtle)]">

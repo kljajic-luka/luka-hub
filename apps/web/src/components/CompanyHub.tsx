@@ -21,13 +21,13 @@ import type {
 import { formatRelativeTime } from "../utils/format.ts";
 import { MorningBriefCard } from "./MorningBriefCard.tsx";
 import { StartProjectCard } from "./StartProjectCard.tsx";
-import type { ResumeReason } from "../utils/resumableThreads.ts";
+import type { ResumableThread, ResumeReason } from "../utils/resumableThreads.ts";
 
 interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
   discovered: DiscoveredRepo[];
   threads: ThreadRecord[];
-  resumableThreads: Array<{ thread: ThreadRecord; reason: ResumeReason }>;
+  resumableThreads: ResumableThread[];
   openedBriefDate: string | null;
   onBriefVerdictSaved: (message: string) => void;
   onResumeThread: (thread: ThreadRecord, reason: ResumeReason, focusConversation: boolean) => void;
@@ -241,11 +241,12 @@ export function CompanyHub({
               Pick up where you left off
             </h2>
             <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
-              {(showAllResumable ? resumableThreads : resumableThreads.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason }) => (
+              {(showAllResumable ? resumableThreads : resumableThreads.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason, headline }) => (
                 <li key={thread.id} className="first:rounded-t-2xl last:rounded-b-2xl">
                   <button
                     type="button"
                     onClick={(event) => onResumeThread(thread, reason, event.detail === 0)}
+                    aria-label={[thread.title, reason, headline].filter(Boolean).join(". ")}
                     className="flex min-h-[52px] w-full items-center gap-2 rounded-[inherit] px-3 py-2.5 text-left outline-offset-[-2px] transition-colors hover:bg-[var(--bg-hover)] sm:gap-3 sm:px-4"
                   >
                     <span className="min-w-0 flex-1">
@@ -255,11 +256,21 @@ export function CompanyHub({
                       <span className="block truncate text-[12px] text-[var(--text-muted)]">
                         {workspaces.find((ws) => ws.id === thread.workspaceId)?.name ?? thread.workspaceId}
                       </span>
+                      {headline && (
+                        <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-secondary)]" title={headline}>
+                          {headline}
+                        </span>
+                      )}
                     </span>
-                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${reason === "Needs reply"
-                      ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
-                      : "bg-[var(--bg-card)] text-[var(--text-secondary)]"}`}>
+                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
+                      reason === "Needs reply"
+                        ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+                        : reason === "Stopped"
+                          ? "bg-[var(--status-err)]/12 text-[var(--status-err)]"
+                          : "bg-[var(--bg-card)] text-[var(--text-secondary)]"
+                    }`}>
                       {reason === "Running" && <Clock3 aria-hidden className="h-3 w-3" />}
+                      {reason === "Stopped" && <AlertTriangle aria-hidden className="h-3 w-3" />}
                       {reason}
                     </span>
                     <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />

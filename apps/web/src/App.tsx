@@ -55,6 +55,7 @@ import {
   cancelRun,
   fetchActiveRun,
   fetchRunActivity,
+  markThreadReviewed,
   streamChat,
   streamRun,
   submitGrokReply,
@@ -115,6 +116,7 @@ import type {
   WorkspaceRolePaths,
   WorkspaceWithMeta
 } from "./types.ts";
+import type { UnseenThreadUpdate } from "./api.ts";
 import {
   isSoundEnabled,
   playSound,
@@ -318,6 +320,9 @@ export function App() {
   const [stoppingThreads, setStoppingThreads] = useState<ReadonlySet<string>>(() => new Set());
   const [recentlyFinishedThreadId, setRecentlyFinishedThreadId] = useState<string | null>(null);
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
+  const [unseenUpdates, setUnseenUpdates] = useState<UnseenThreadUpdate[]>([]);
+  const pendingReviewRef = useRef(new Set<string>());
+  const reviewedAckRef = useRef<string | null>(null);
   const [errorThreadIds, setErrorThreadIds] = useState<Set<string>>(() => new Set());
   const [distillBusy, setDistillBusy] = useState(false);
   const [distillOfferTick, setDistillOfferTick] = useState(0);
@@ -957,12 +962,17 @@ export function App() {
       if (polling) return;
       polling = true;
       try {
-        const { runs: current, needsReplyThreadIds } = await fetchRunActivity();
+        const { runs: current, needsReplyThreadIds, unseenUpdates: polledUnseen } = await fetchRunActivity();
         if (cancelled) return;
         const previous = prevActiveRunsRef.current;
         prevActiveRunsRef.current = current;
         setActiveRuns(current);
         setThreadsAwaitingReply(new Set(needsReplyThreadIds));
+        const updates = polledUnseen ?? [];
+        for (const id of [...pendingReviewRef.current]) {
+          if (!updates.some((item) => item.threadId === id)) pendingReviewRef.current.delete(id);
+        }
+        setUnseenUpdates(updates.filter((item) => !pendingReviewRef.current.has(item.threadId)));
 
         const runningThreadIds = new Set(current.map((run) => run.threadId));
         const finishedInBackground: string[] = [];
@@ -1016,6 +1026,35 @@ export function App() {
       window.clearInterval(interval);
     };
   }, [anyRunBusy, viewMode, loadThreadMessages]);
+
+  useEffect(() => {
+    if (booting || viewMode !== "thread" || !activeThreadId) return;
+    const load = threadLoads[activeThreadId];
+    if (load?.status === "loading" || load?.status === "error") return;
+    if (runsByThread[activeThreadId] || activeRuns.some((run) => run.threadId === activeThreadId)) return;
+    const msgs = messagesByThread[activeThreadId];
+    if (!msgs) return;
+    const last = msgs[msgs.length - 1];
+    const key = `${activeThreadId}:${msgs.length}:${last?.id ?? ""}`;
+    if (reviewedAckRef.current === key) return;
+    const threadId = activeThreadId;
+    reviewedAckRef.current = key;
+    void markThreadReviewed(threadId).then(() => {
+      pendingReviewRef.current.add(threadId);
+      setUnseenUpdates((prev) => prev.filter((item) => item.threadId !== threadId));
+      setUnreadDoneThreadIds((prev) => {
+        if (!prev.has(threadId)) return prev;
+        const next = new Set(prev);
+        next.delete(threadId);
+        return next;
+      });
+    }).catch(() => {
+      if (reviewedAckRef.current === key) reviewedAckRef.current = null;
+      window.setTimeout(() => {
+        setUnseenUpdates((prev) => prev.slice());
+      }, 3000);
+    });
+  }, [activeRuns, activeThreadId, booting, messagesByThread, runsByThread, threadLoads, viewMode]);
 
   useEffect(() => {
     if (!recentlyFinishedThreadId) return;
@@ -2800,13 +2839,16 @@ export function App() {
 
   const resumableThreads = useMemo(() => {
     if (viewMode !== "hub") return [];
+    const unseen: Record<string, { kind: "review" | "stopped"; headline: string }> = {};
+    for (const item of unseenUpdates) unseen[item.threadId] = { kind: item.kind, headline: item.headline };
     return getResumableThreads(threads, {
       drafts: draftsByThread,
       awaitingReply: needsYouThreadIds,
       unread: unreadDoneThreadIds,
-      running: new Set(combinedActiveRuns.map((run) => run.threadId ?? ""))
+      running: new Set(combinedActiveRuns.map((run) => run.threadId ?? "")),
+      unseen
     });
-  }, [viewMode, threads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns]);
+  }, [viewMode, threads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates]);
 
   const agyAccountSnap = useMemo(
     () => accountsState.accounts?.find((a) => a.agent === "antigravity") ?? null,
@@ -2976,6 +3018,7 @@ export function App() {
       activeRuns={combinedActiveRuns}
       unreadDoneThreadIds={unreadDoneThreadIds}
       needsYouThreadIds={needsYouThreadIds}
+      unseenUpdates={unseenUpdates}
       activeWorkspaceId={activeWorkspaceId}
       activeThreadId={activeThreadId}
       viewMode={viewMode}
