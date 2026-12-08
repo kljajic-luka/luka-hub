@@ -373,6 +373,18 @@ describe("agent guards", () => {
     );
   });
 
+  it("strips the watch loop's read-only GitHub token and the ntfy token (ADR 0024)", () => {
+    const env = applyAgentGuards({
+      PATH: "/usr/bin",
+      HUB_GITHUB_READ_TOKEN: "github_pat_x",
+      HUB_PUSH_NTFY_TOKEN: "tk_x",
+      HUB_PUSH_NTFY_TOPIC: "brief"
+    });
+    expect(env.HUB_GITHUB_READ_TOKEN).toBeUndefined();
+    expect(env.HUB_PUSH_NTFY_TOKEN).toBeUndefined();
+    expect(env.HUB_PUSH_NTFY_TOPIC).toBe("brief");
+  });
+
   it("only requires an identity in edit mode", () => {
     expect(editModeIdentityError("ask", undefined)).toBeUndefined();
     expect(editModeIdentityError("edit", undefined)).toMatch(/identity/);

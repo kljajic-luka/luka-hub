@@ -84,6 +84,7 @@ import { InspectorPanel, type InspectorTab } from "./components/InspectorPanel.t
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MascotLabModal } from "./components/MascotLabModal.tsx";
 import { MessageList } from "./components/MessageList.tsx";
+import { MorningBriefCard } from "./components/MorningBriefCard.tsx";
 import { OutputPreviewModal } from "./components/OutputPreviewModal.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
@@ -3191,6 +3192,9 @@ export function App() {
                 onScroll={(event) => updateScrollProximity(event.currentTarget)}
                 className="flex-1 overflow-y-auto outline-offset-[-2px] [overflow-anchor:none] thin-scroll"
               >
+                <div className="px-3 sm:px-6">
+                  <MorningBriefCard />
+                </div>
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
                   {awaitingHistory ? (
                     <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-[14px] text-[var(--text-muted)]">

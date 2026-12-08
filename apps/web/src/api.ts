@@ -19,6 +19,7 @@ import type {
   GrokPersonaInfo,
   GrokRequestRecord,
   LessonRecord,
+  MorningBriefRecord,
   PersonalToolsSnapshot,
   ReviewItemRecord,
   ReviewItemStatus,
@@ -1032,4 +1033,28 @@ export async function askBtw(req: BtwRequest, signal?: AbortSignal): Promise<Btw
 
 export async function fetchRunActivity() {
   return apiJson<{ runs: RunSnapshot[]; needsReplyThreadIds: string[] }>("/api/runs/active");
+}
+
+// ---- Morning brief (ADR 0024) -------------------------------------------------
+
+export async function fetchMorningBrief(date?: string): Promise<{ enabled: boolean; brief: MorningBriefRecord | null }> {
+  if (!date) return apiJson("/api/morning-brief");
+  try {
+    const data = await apiJson<{ brief: MorningBriefRecord }>(`/api/morning-brief/${encodeURIComponent(date)}`);
+    return { enabled: true, brief: data.brief };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return { enabled: true, brief: null };
+    throw error;
+  }
+}
+
+export async function setMorningBriefVerdict(
+  date: string,
+  input: { verdict: "approved" | "edited" | "rejected"; markdown?: string; reason?: string }
+): Promise<MorningBriefRecord> {
+  const data = await apiJson<{ brief: MorningBriefRecord }>(`/api/morning-brief/${encodeURIComponent(date)}/verdict`, {
+    method: "POST",
+    body: JSON.stringify({ ...input, via: "card" })
+  });
+  return data.brief;
 }
