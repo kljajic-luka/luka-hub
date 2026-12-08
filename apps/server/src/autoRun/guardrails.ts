@@ -1,0 +1,181 @@
+import { BRANCH_TYPES, type BranchType } from "../branchName.js";
+
+/**
+ * Autonomous improvement runs (ADR 0026). The agent only edits and commits in its own
+ * worktree; it cannot push or use `gh` (the hub's agent guards). The runner applies these
+ * checks before it pushes, and again before it squash-merges. They are enforced in code,
+ * not only asked for in the prompt.
+ */
+
+export const AUTO_RUN_LABEL = "auto-run";
+export const AUTO_RUN_MODEL = "gemini-4-hydrogen";
+export const AUTO_RUN_EFFORT = "high" as const;
+/** Added plus deleted lines across the whole change. */
+export const MAX_CHANGED_LINES = 800;
+export const MAX_CHANGED_FILES = 40;
+/** The CI job that has to pass before a merge (`.github/workflows/ci.yml`). */
+export const REQUIRED_CHECK = "verify";
+
+/**
+ * Paths an autonomous run may never change. `STATE.md` is left to the Morning Brief so
+ * three parallel runs never conflict on it; the rest is policy, CI, secrets and auth.
+ */
+const PROTECTED_PATTERNS: readonly { pattern: RegExp; why: string }[] = [
+  { pattern: /^STATE\.md$/, why: "STATE.md is updated by Luka's sessions, not by auto-runs" },
+  { pattern: /^AGENTS\.md$/, why: "repo rules" },
+  { pattern: /^CLAUDE\.md$/, why: "repo rules" },
+  { pattern: /^\.github\//, why: "CI and repo settings" },
+  { pattern: /^docs\/adr\//, why: "decisions are Luka's" },
+  { pattern: /^ops\/prompts\//, why: "the auto-run prompt itself" },
+  { pattern: /^apps\/server\/src\/autoRun\//, why: "the auto-run guardrails themselves" },
+  { pattern: /^apps\/server\/src\/auth\.ts$/, why: "hub auth" },
+  { pattern: /^packages\/core\/src\/adapters\/agentGuards\.ts$/, why: "agent guards" },
+  { pattern: /(^|\/)\.env(\.|$)/, why: "env files" },
+  { pattern: /(^|\/)\.hub\//, why: "hub data" },
+  { pattern: /(^|\/)package-lock\.json$/, why: "dependency changes need Luka" },
+  { pattern: /(^|\/)package\.json$/, why: "dependency and script changes need Luka" }
+];
+
+export function protectedReason(file: string): string | null {
+  const hit = PROTECTED_PATTERNS.find((p) => p.pattern.test(file));
+  return hit ? hit.why : null;
+}
+
+export interface ChangedFile {
+  path: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface GuardrailResult {
+  ok: boolean;
+  reasons: string[];
+}
+
+/** Checks the run's diff against `main`, before anything leaves the machine. */
+export function checkDiffGuardrails(files: ChangedFile[], commits: number): GuardrailResult {
+  const reasons: string[] = [];
+  if (commits === 0 || files.length === 0) reasons.push("The run made no commits.");
+  for (const f of files) {
+    const why = protectedReason(f.path);
+    if (why) reasons.push(`Touches ${f.path} (${why}).`);
+  }
+  if (files.length > MAX_CHANGED_FILES) {
+    reasons.push(`Changes ${files.length} files (limit ${MAX_CHANGED_FILES}).`);
+  }
+  const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
+  if (lines > MAX_CHANGED_LINES) {
+    reasons.push(`Changes ${lines} lines (limit ${MAX_CHANGED_LINES}).`);
+  }
+  return { ok: reasons.length === 0, reasons };
+}
+
+/** `git diff --numstat` output → changed files. Binary files count as 0 lines. */
+export function parseNumstat(text: string): ChangedFile[] {
+  const out: ChangedFile[] = [];
+  for (const line of text.split("\n")) {
+    const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+    if (!m) continue;
+    // Renames come as `old => new` or `dir/{old => new}/file`; guard both sides.
+    const raw = m[3];
+    const paths = raw.includes(" => ")
+      ? expandRename(raw)
+      : [raw];
+    for (const p of paths) {
+      out.push({ path: p, additions: m[1] === "-" ? 0 : Number(m[1]), deletions: m[2] === "-" ? 0 : Number(m[2]) });
+    }
+  }
+  return out;
+}
+
+function expandRename(raw: string): string[] {
+  const brace = raw.match(/^(.*)\{(.*) => (.*)\}(.*)$/);
+  if (brace) {
+    const [, pre, from, to, post] = brace;
+    return [`${pre}${from}${post}`.replace(/\/\//g, "/"), `${pre}${to}${post}`.replace(/\/\//g, "/")];
+  }
+  const [from, to] = raw.split(" => ");
+  return [from, to];
+}
+
+/** The PR as `gh pr view --json ...` reports it. */
+export interface PullRequestSnapshot {
+  number: number;
+  state: string;
+  isDraft: boolean;
+  baseRefName: string;
+  headRefOid: string;
+  mergeable: string;
+  labels: { name: string }[];
+  files: ChangedFile[];
+  statusCheckRollup: { name?: string; context?: string; status?: string; conclusion?: string | null; state?: string }[];
+}
+
+export type CheckState = "passed" | "pending" | "failed" | "missing";
+
+/** The state of the required `verify` check on the PR's head. */
+export function requiredCheckState(pr: Pick<PullRequestSnapshot, "statusCheckRollup">, name = REQUIRED_CHECK): CheckState {
+  const runs = pr.statusCheckRollup.filter((c) => (c.name ?? c.context) === name);
+  if (runs.length === 0) return "missing";
+  if (runs.some((c) => c.status && c.status !== "COMPLETED")) return "pending";
+  if (runs.some((c) => c.state === "PENDING" || c.state === "EXPECTED")) return "pending";
+  const ok = (c: (typeof runs)[number]) => c.conclusion === "SUCCESS" || c.state === "SUCCESS";
+  return runs.every(ok) ? "passed" : "failed";
+}
+
+/** Final gate before `gh pr merge --squash`. Re-checks the diff on GitHub's side. */
+export function checkMergeReady(pr: PullRequestSnapshot): GuardrailResult {
+  const reasons: string[] = [];
+  if (pr.state !== "OPEN") reasons.push(`The PR is ${pr.state.toLowerCase()}.`);
+  if (pr.isDraft) reasons.push("The PR is a draft.");
+  if (pr.baseRefName !== "main") reasons.push(`The PR targets ${pr.baseRefName}, not main.`);
+  if (!pr.labels.some((l) => l.name === AUTO_RUN_LABEL)) reasons.push(`The PR has no ${AUTO_RUN_LABEL} label.`);
+  if (pr.mergeable !== "MERGEABLE") reasons.push(`GitHub reports the PR as ${pr.mergeable.toLowerCase()}.`);
+  const check = requiredCheckState(pr);
+  if (check !== "passed") reasons.push(`The ${REQUIRED_CHECK} check is ${check}.`);
+  const diff = checkDiffGuardrails(pr.files, pr.files.length > 0 ? 1 : 0);
+  reasons.push(...diff.reasons);
+  return { ok: reasons.length === 0, reasons };
+}
+
+/** What the agent writes to its result file when it is done. */
+export interface AutoRunResult {
+  type: BranchType;
+  slug: string;
+  title: string;
+  /** PR body: user problem, what changed, how it was verified, try-it path. */
+  body: string;
+  /** Short phone-sized receipt: what Luka will notice. */
+  notice: string;
+}
+
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export function parseRunResult(raw: unknown): { result?: AutoRunResult; error?: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "The result file is not a JSON object." };
+  const r = raw as Record<string, unknown>;
+  const str = (k: string) => (typeof r[k] === "string" ? (r[k] as string).trim() : "");
+  const type = str("type");
+  const slug = str("slug").toLowerCase();
+  const title = str("title");
+  const body = str("body");
+  const notice = str("notice");
+  if (!(BRANCH_TYPES as readonly string[]).includes(type)) return { error: `type must be one of ${BRANCH_TYPES.join(", ")}.` };
+  if (!SLUG.test(slug) || slug.length > 40) return { error: "slug must be kebab-case, at most 40 characters." };
+  if (!title || title.length > 100) return { error: "title is required (at most 100 characters)." };
+  if (!body) return { error: "body is required." };
+  if (!notice) return { error: "notice is required." };
+  return { result: { type: type as BranchType, slug, title, body: body.slice(0, 20_000), notice: notice.slice(0, 600) } };
+}
+
+/** `<type>/auto-<slug>-a<n>-<yyyymmdd-hhmm>` (ADR 0011 types, ADR 0026 naming). */
+export function autoRunBranchName(result: Pick<AutoRunResult, "type" | "slug">, slot: number, startedAt: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${startedAt.getFullYear()}${p(startedAt.getMonth() + 1)}${p(startedAt.getDate())}-${p(startedAt.getHours())}${p(startedAt.getMinutes())}`;
+  return `${result.type}/auto-${result.slug}-a${slot}-${stamp}`;
+}
+
+/** agy output that means this account ran out of room or Google pushed back. */
+export function isQuotaPushback(output: string): boolean {
+  return /\b429\b|resource[_ ]exhausted|quota (?:exceeded|exhausted)|rate[- ]limit(?:ed)?|too many requests|account (?:suspended|restricted|disabled)/i.test(output);
+}
