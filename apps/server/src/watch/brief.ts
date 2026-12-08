@@ -30,11 +30,95 @@ export interface WatchSnapshot {
   system: SystemStatus | null;
   /** Hub review items (decisions, ideas, lessons) waiting for Luka. */
   pendingReviewItems: number | null;
+  /** Autonomous runs of the last 24 hours (ADR 0027 decision 7); absent when off. */
+  autoRuns?: AutoRunDigest | null;
   errors: CollectorError[];
 }
 
+export interface AutoRunDigestRun {
+  slot: number;
+  status: "running" | "merged" | "ready" | "held" | "failed" | "stopped";
+  title?: string;
+  reason?: string;
+  prUrl?: string;
+  startedAt: string;
+  dryRun?: boolean;
+  reverted?: boolean;
+}
+
+export interface AutoRunDigest {
+  runs: AutoRunDigestRun[];
+  paused: { slot: number; until: string; reason: "quota" | "luka" }[];
+}
+
+/** The ledger's last 24 hours as plain data for the brief (no I/O in the brief itself). */
+export function autoRunDigest(
+  ledger: {
+    runs(): { slot: number; status: AutoRunDigestRun["status"]; title?: string; reasons?: string[]; prUrl?: string; startedAt: string; dryRun?: boolean; revert?: { status: string } }[];
+    pausedUntil(slot: number): Date | null;
+    pauseReason(slot: number): "quota" | "luka" | null;
+  },
+  now: Date
+): AutoRunDigest {
+  const since = now.getTime() - DAY_MS;
+  const runs = ledger
+    .runs()
+    .filter((r) => Date.parse(r.startedAt) >= since && !r.dryRun)
+    .map((r) => ({
+      slot: r.slot,
+      status: r.status,
+      ...(r.title ? { title: r.title } : {}),
+      ...(r.reasons?.[0] ? { reason: r.reasons[0] } : {}),
+      ...(r.prUrl ? { prUrl: r.prUrl } : {}),
+      startedAt: r.startedAt,
+      ...(r.revert?.status === "merged" ? { reverted: true } : {})
+    }));
+  const paused = [1, 2, 3].flatMap((slot) => {
+    const until = ledger.pausedUntil(slot);
+    return until ? [{ slot, until: until.toISOString(), reason: ledger.pauseReason(slot) ?? "quota" }] : [];
+  });
+  return { runs, paused };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const AUTO_RUN_WORDS: Record<AutoRunDigestRun["status"], { mark: ObservationStatus; word: string }> = {
+  merged: { mark: "ok", word: "merged" },
+  ready: { mark: "warn", word: "waiting for you" },
+  held: { mark: "info", word: "held" },
+  failed: { mark: "fail", word: "failed" },
+  stopped: { mark: "info", word: "stopped" },
+  running: { mark: "info", word: "still running" }
+};
+
+function autoRunLines(digest: AutoRunDigest): { lines: string[]; level: ObservationStatus; summary: string | null } {
+  const lines: string[] = [];
+  const levels: ObservationStatus[] = [];
+  const sorted = [...digest.runs].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  for (const r of sorted) {
+    const w = AUTO_RUN_WORDS[r.status];
+    levels.push(w.mark);
+    const pr = r.prUrl?.match(/\/pull\/(\d+)/)?.[1];
+    const what = r.title ? plain(r.title) : "no topic";
+    const why = r.status === "merged" ? "" : r.reason ? `: ${plain(r.reason).slice(0, 160)}` : "";
+    lines.push(`${MARK[w.mark]} A${r.slot} ${w.word}${r.reverted ? " (reverted)" : ""}: ${what}${why}${pr ? ` (PR #${pr})` : ""}`);
+  }
+  for (const p of digest.paused) {
+    levels.push("warn");
+    lines.push(`! A${p.slot} paused until ${p.until.slice(0, 16).replace("T", " ")}${p.reason === "quota" ? " (Google pushed back)" : " (by you)"}`);
+  }
+  if (lines.length === 0) return { lines: ["No auto-runs in the last 24 hours."], level: "info", summary: null };
+  const count = (s: AutoRunDigestRun["status"]) => digest.runs.filter((r) => r.status === s).length;
+  const parts = [
+    count("merged") ? `${count("merged")} merged` : "",
+    count("ready") ? `${count("ready")} waiting for you` : "",
+    count("failed") ? `${count("failed")} failed` : ""
+  ].filter(Boolean);
+  return { lines, level: worstLevel(levels), summary: parts.length ? `Auto-runs: ${parts.join(", ")}` : null };
+}
+
 export interface BriefSection {
-  id: "dispatches" | "prs" | "ci" | "shadow" | "quota" | "decisions" | "machine" | "errors";
+  id: "dispatches" | "autoruns" | "prs" | "ci" | "shadow" | "quota" | "decisions" | "machine" | "errors";
   title: string;
   level: ObservationStatus;
   lines: string[];
@@ -127,6 +211,10 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
     level: "info",
     lines: ["None. The dispatcher arrives in Phase 2 (shadow) and Phase 4 (runs)."]
   });
+
+  // 1b. Autonomous runs (ADR 0027): what the three accounts did since yesterday.
+  const auto = snap.autoRuns ? autoRunLines(snap.autoRuns) : null;
+  if (auto) sections.push({ id: "autoruns", title: "Auto-runs", level: auto.level, lines: auto.lines });
 
   // 2. Pull requests and their checks.
   const prLines: string[] = [];
@@ -250,6 +338,7 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
   md.push(`_Collected ${snap.collectedAt} from ${snap.repos.join(", ") || "no repos"}. Scripts only, no LLM (ADR 0024 Phase 1)._`, "");
 
   const pushLines = [
+    ...(auto?.summary ? [auto.summary] : []),
     ...waiting.lines.filter((l) => l !== "Nothing waiting.").slice(0, 3),
     ...(q.gate.open ? [] : [`Gate closed: ${q.gate.reasons[0]}`])
   ];
