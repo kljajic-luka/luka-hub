@@ -4,9 +4,11 @@ import type { ReactNode } from "react";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { AgyAccountBadge, MiniUsage, activeAgyAccountLabel } from "./AccountControls.tsx";
 import type {
+  AccountAgentId,
   AccountSnapshot,
   AgentTelemetry,
   ContextBudgetMeta,
+  EffortLevel,
   GrokPersonaInfo,
   PersonalToolsSnapshot,
   ThreadMode,
@@ -43,6 +45,9 @@ interface AgentStatusBarProps {
   accounts?: AccountSnapshot[];
   /** Model + thinking pickers for the selected agent, right after the agent chip. */
   pickers?: ReactNode;
+  /** Inline flat model/thinking selectors on mobile instead of nested popovers. */
+  onPickModel?: (agent: AccountAgentId, model: string) => void;
+  onPickEffort?: (agent: AccountAgentId, effort: EffortLevel) => void;
   /**
    * Phone only (below `sm`): the chip shows this "model · thinking" label instead of
    * the agent name, and the pickers move into the agent sheet (ADR 0021).
@@ -78,6 +83,8 @@ export function AgentStatusBar({
   onOpenWorktreeDiff,
   accounts = [],
   pickers,
+  onPickModel,
+  onPickEffort,
   compactLabel
 }: AgentStatusBarProps) {
   const activePersona =
@@ -200,13 +207,71 @@ export function AgentStatusBar({
                 {modeControl}
               </div>
             )}
-            {pickers && (
-              <div className="sm:hidden">
-                <div className="menu-label">Model &amp; thinking</div>
-                <div className="flex flex-wrap items-center gap-1 px-1 pb-1">{pickers}</div>
-                <div className="menu-sep" />
-              </div>
-            )}
+            {(() => {
+              const activeSnap =
+                selectedAgent === "claude" || selectedAgent === "antigravity"
+                  ? accounts.find((a) => a.agent === selectedAgent)
+                  : undefined;
+              if (activeSnap && onPickModel && onPickEffort) {
+                const currentModel = activeSnap.models.find((m) => m.id === activeSnap.selection.model);
+                const efforts = currentModel?.efforts ?? [];
+                return (
+                  <div className="sm:hidden">
+                    <div className="menu-label">Model &amp; thinking</div>
+                    <div className="space-y-1.5 px-2 pb-2">
+                      <div className="flex flex-wrap gap-1">
+                        {activeSnap.models.map((m) => {
+                          const active = m.id === activeSnap.selection.model;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => onPickModel(activeSnap.agent, m.id)}
+                              className={`min-h-[34px] rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
+                                active
+                                  ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                                  : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {efforts.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {efforts.map((eff) => {
+                            const active = eff === activeSnap.selection.effort;
+                            return (
+                              <button
+                                key={eff}
+                                type="button"
+                                onClick={() => onPickEffort(activeSnap.agent, eff)}
+                                className={`min-h-[30px] rounded-md px-2 text-[11.5px] font-medium capitalize transition-colors ${
+                                  active
+                                    ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+                                    : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                                }`}
+                              >
+                                {eff}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    <div className="menu-sep" />
+                  </div>
+                );
+              }
+              return pickers ? (
+                <div className="sm:hidden">
+                  <div className="menu-label">Model &amp; thinking</div>
+                  <div className="flex flex-wrap items-center gap-1 px-1 pb-1">{pickers}</div>
+                  <div className="menu-sep" />
+                </div>
+              ) : null;
+            })()}
             <div className="menu-label">Agents</div>
             {rows.map(({ id, visual: v, telemetry: t }) => {
               const tone = t ? getHonestTone(t.statusLabel, t.available) : "ok";

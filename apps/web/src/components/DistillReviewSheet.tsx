@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Flag, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Flag, GraduationCap, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { approveReviewItem, distillThread, dropReviewItem, runThreadRetro } from "../api.ts";
+import { approveReviewItem, distillThread, dropReviewItem, graduateReviewItem, runThreadRetro } from "../api.ts";
 import type { ReviewItemRecord } from "../types.ts";
 import { isRetroItem, RetroDeck } from "./RetroDeck.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
@@ -214,6 +214,20 @@ export function DistillReviewSheet({
     }
   }
 
+  async function handleGraduate(item: ReviewItemRecord) {
+    setBusyId(item.id);
+    setError(null);
+    try {
+      await graduateReviewItem({ id: item.id, target: "agents-rule" });
+      await onRefresh();
+      onToast(`Graduated rule to AGENTS.md: ${item.title}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Graduation failed");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -339,6 +353,18 @@ export function DistillReviewSheet({
                           <Trash2 className="h-3.5 w-3.5" />
                           Drop
                         </button>
+                        {item.kind === "lesson" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleGraduate(item)}
+                            title="Graduate this lesson directly into AGENTS.md rule"
+                            className="btn btn-sm min-h-[44px] bg-[var(--accent-soft)] text-[var(--accent-fg)] sm:min-h-0"
+                          >
+                            <GraduationCap className="h-3.5 w-3.5" />
+                            Graduate
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={isBusy}

@@ -7,9 +7,8 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // Keep the Markdown pipeline in its own cacheable chunk.
+        // Keep Markdown pipeline separated without breaking react-dom/client graph.
         manualChunks: {
-          react: ["react", "react-dom"],
           markdown: ["react-markdown", "remark-gfm"]
         }
       }

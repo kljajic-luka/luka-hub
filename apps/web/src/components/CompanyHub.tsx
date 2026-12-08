@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock3,
@@ -12,8 +11,9 @@ import {
   Sparkles,
   UploadCloud
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type {
+  AutoRunState,
   BrainSyncResult,
   BrainSyncStatus,
   DiscoveredRepo,
@@ -51,6 +51,8 @@ interface CompanyHubProps {
   /** Saves a repo's file map (ADR 0014); null resets it to the preset or hub conventions. */
   onSaveRoles: (workspaceId: string, roles: WorkspaceRolePaths | null) => Promise<void>;
   onOpenBrainTab: () => void;
+  autoRunState?: AutoRunState | null;
+  onOpenAutoRuns?: () => void;
 }
 
 const VISIBLE_RESUMABLE_THREADS = 4;
@@ -186,9 +188,13 @@ export function CompanyHub({
   onRegisterRepo,
   onStartProject,
   onSaveRoles,
-  onOpenBrainTab
+  onOpenBrainTab,
+  autoRunState,
+  onOpenAutoRuns
 }: CompanyHubProps) {
   const [showAllResumable, setShowAllResumable] = useState(false);
+  const [inboxFilter, setInboxFilter] = useState<"all" | "needs-you" | "reviews" | "auto-runs">("all");
+  const [selectedInboxIdx, setSelectedInboxIdx] = useState(0);
   const [registeringPath, setRegisteringPath] = useState<string | null>(null);
   const [confirmingPush, setConfirmingPush] = useState(false);
   const [showDiscovered, setShowDiscovered] = useState(false);
@@ -202,7 +208,59 @@ export function CompanyHub({
   for (const item of pendingReviewItems) {
     reviewCountByWorkspace.set(item.workspaceId, (reviewCountByWorkspace.get(item.workspaceId) ?? 0) + 1);
   }
-  const globalReviewCount = globalWs ? (reviewCountByWorkspace.get(globalWs.id) ?? 0) : 0;
+  const autoRunAttentionRuns = useMemo(
+    () => (autoRunState?.runs ?? []).filter((r) => r.needsYou || r.status === "running"),
+    [autoRunState]
+  );
+
+  const filteredResumable = useMemo(() => {
+    if (inboxFilter === "all") return resumableThreads;
+    if (inboxFilter === "needs-you") {
+      return resumableThreads.filter((r) => r.reason === "Needs reply" || r.reason === "Stopped" || r.reason === "Ready to merge");
+    }
+    if (inboxFilter === "reviews") {
+      return resumableThreads.filter((r) => r.reason === "Needs review" || (r.reviewCount ?? 0) > 0 || r.reason === "Uncommitted");
+    }
+    return [];
+  }, [inboxFilter, resumableThreads]);
+
+  useEffect(() => {
+    setSelectedInboxIdx(0);
+  }, [inboxFilter]);
+
+  useEffect(() => {
+    const visibleItems = showAllResumable ? filteredResumable : filteredResumable.slice(0, VISIBLE_RESUMABLE_THREADS);
+    if (visibleItems.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "j" || e.key === "J") {
+        e.preventDefault();
+        setSelectedInboxIdx((idx) => Math.min(visibleItems.length - 1, idx + 1));
+      } else if (e.key === "k" || e.key === "K") {
+        e.preventDefault();
+        setSelectedInboxIdx((idx) => Math.max(0, idx - 1));
+      } else if (e.key === "1") {
+        const picked = visibleItems[selectedInboxIdx];
+        if (!picked) return;
+        e.preventDefault();
+        onResumeThread(picked.thread, picked.reason, true);
+      } else if (e.key === "2") {
+        const picked = visibleItems[selectedInboxIdx];
+        if (!picked) return;
+        if (picked.worktree && onReviewWorktree) {
+          e.preventDefault();
+          onReviewWorktree(picked.thread);
+        } else if ((picked.reviewCount ?? 0) > 0 && onReviewProposals) {
+          e.preventDefault();
+          onReviewProposals({ workspaceId: picked.thread.workspaceId, threadId: picked.thread.id });
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [filteredResumable, onResumeThread, onReviewProposals, onReviewWorktree, selectedInboxIdx, showAllResumable]);
 
   const latestThreadFor = (wsId: string) =>
     threads.find((t) => t.workspaceId === wsId) ?? null;
@@ -240,7 +298,7 @@ export function CompanyHub({
             {greeting()}, Luka
           </h1>
           <p className="mt-1.5 text-[14px] text-[var(--text-muted)]">
-            {workspaces.length} {workspaces.length === 1 ? "company" : "companies"} · {threads.length}{" "}
+            {repoWorkspaces.length} {repoWorkspaces.length === 1 ? "project" : "projects"} · {threads.length}{" "}
             {threads.length === 1 ? "thread" : "threads"}
           </p>
         </header>
@@ -254,222 +312,184 @@ export function CompanyHub({
         {/* ADR 0028: what auto-runs merged since this version, live in one tap. */}
         <HubUpdateCard />
 
-        {resumableThreads.length > 0 && (
+        {(resumableThreads.length > 0 || autoRunAttentionRuns.length > 0) && (
           <section aria-labelledby="resume-heading">
-            <h2 id="resume-heading" className="mb-3 px-1 text-[13px] font-semibold text-[var(--text-primary)]">
-              Pick up where you left off
-            </h2>
-            <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
-              {(showAllResumable ? resumableThreads : resumableThreads.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason, headline, worktree, reviewCount, reviewHeadline }) => (
-                <li key={thread.id} className="flex items-center gap-1 pr-1.5 first:rounded-t-2xl last:rounded-b-2xl sm:pr-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
+              <h2 id="resume-heading" className="text-[13px] font-semibold text-[var(--text-primary)]">
+                Inbox
+              </h2>
+              <div role="tablist" aria-label="Filter inbox" className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { id: "all", label: "All", count: resumableThreads.length },
+                    {
+                      id: "needs-you",
+                      label: "Needs you",
+                      count: resumableThreads.filter((r) => r.reason === "Needs reply" || r.reason === "Stopped" || r.reason === "Ready to merge").length
+                    },
+                    {
+                      id: "reviews",
+                      label: "Reviews",
+                      count: resumableThreads.filter((r) => r.reason === "Needs review" || (r.reviewCount ?? 0) > 0 || r.reason === "Uncommitted").length
+                    },
+                    { id: "auto-runs", label: "Auto-runs", count: autoRunAttentionRuns.length }
+                  ] as const
+                ).map((f) => (
                   <button
+                    key={f.id}
                     type="button"
-                    onClick={(event) => onResumeThread(thread, reason, event.detail === 0)}
-                    aria-label={[thread.title, reason, headline].filter(Boolean).join(". ")}
-                    className="flex min-h-[52px] min-w-0 flex-1 items-center gap-2 rounded-[inherit] py-2.5 pl-3 pr-1.5 text-left outline-offset-[-2px] transition-colors hover:bg-[var(--bg-hover)] sm:gap-3 sm:pl-4 sm:pr-2"
+                    role="tab"
+                    aria-selected={inboxFilter === f.id}
+                    onClick={() => setInboxFilter(f.id)}
+                    className={`min-h-[30px] rounded-full px-2.5 text-[12px] font-medium transition-colors ${
+                      inboxFilter === f.id
+                        ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                        : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    }`}
                   >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[14px] font-medium text-[var(--text-primary)]">
-                        {thread.title}
-                      </span>
-                      <span className="block truncate text-[12px] text-[var(--text-muted)]">
-                        {workspaces.find((ws) => ws.id === thread.workspaceId)?.name ?? thread.workspaceId}
-                        {reason === "Needs review" && worktree
-                          ? worktree.changedCount > 0
-                            ? ` · ${worktree.changedCount} changed`
-                            : ` · ${worktree.aheadCommits} to merge`
-                          : reason !== "Needs review" && worktree && (reviewCount ?? 0) > 0
-                            ? ` · ${reviewCount} to review`
-                            : ""}
-                      </span>
-                      {headline && (
-                        <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-secondary)]" title={headline}>
-                          {headline}
-                        </span>
-                      )}
-                    </span>
-                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
-                      reason === "Needs reply" || reason === "Needs review"
-                        ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
-                        : reason === "Stopped"
-                          ? "bg-[var(--status-err)]/12 text-[var(--status-err)]"
-                          : reason === "Ready to merge"
-                            ? "bg-[var(--diff-add-bg)] text-[var(--status-ok)]"
-                            : reason === "Uncommitted"
-                              ? "bg-[var(--bg-card)] text-[var(--text-primary)]"
-                              : "bg-[var(--bg-card)] text-[var(--text-secondary)]"
-                    }`}>
-                      {reason === "Running" && <Clock3 aria-hidden className="h-3 w-3" />}
-                      {reason === "Stopped" && <AlertTriangle aria-hidden className="h-3 w-3" />}
-                      {reason === "Needs review" && <Sparkles aria-hidden className="h-3 w-3" />}
-                      {reason === "Uncommitted" && <GitBranch aria-hidden className="h-3 w-3" />}
-                      {reason === "Ready to merge" && <GitMerge aria-hidden className="h-3 w-3" />}
-                      {reason}
-                    </span>
-                    <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
+                    {f.label}
+                    {f.count > 0 ? ` · ${f.count}` : ""}
                   </button>
-                  {reason !== "Needs review" && worktree && onReviewWorktree ? (
-                    <button
-                      type="button"
-                      onClick={() => onReviewWorktree(thread)}
-                      title={worktree.changedCount > 0 ? "Review uncommitted worktree changes" : "Review branch diff and merge into main"}
-                      aria-label={worktree.changedCount > 0 ? `Review changes for ${thread.title}` : `Review and merge ${thread.title}`}
-                      className="btn-icon hit-44 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-[12px] sm:font-medium"
-                    >
-                      {worktree.changedCount > 0 ? (
-                        <GitBranch aria-hidden className="h-4 w-4 shrink-0" />
-                      ) : (
-                        <GitMerge aria-hidden className="h-4 w-4 shrink-0 text-[var(--status-ok)]" />
-                      )}
-                      <span className="hidden sm:inline">
-                        {worktree.changedCount > 0 ? "Review" : "Merge"}
-                      </span>
-                    </button>
-                  ) : (reviewCount ?? 0) > 0 && onReviewProposals ? (
-                    <button
-                      type="button"
-                      onClick={() => onReviewProposals({ workspaceId: thread.workspaceId, threadId: thread.id })}
-                      title={reviewHeadline || "Review pending proposals"}
-                      aria-label={`Review ${reviewCount} ${reviewCount === 1 ? "proposal" : "proposals"} for ${thread.title}`}
-                      className="btn-icon hit-44 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-[12px] sm:font-medium"
-                    >
-                      <Sparkles aria-hidden className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                      <span className="hidden sm:inline">Review</span>
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-            {resumableThreads.length > VISIBLE_RESUMABLE_THREADS && (
-              <button
-                type="button"
-                className="btn btn-ghost mt-1 min-h-[44px] px-2"
-                aria-expanded={showAllResumable}
-                onClick={() => setShowAllResumable((visible) => !visible)}
-              >
-                {showAllResumable ? "Show fewer" : `Show ${resumableThreads.length - VISIBLE_RESUMABLE_THREADS} more`}
-              </button>
-            )}
-          </section>
-        )}
-
-        {/* Global Brain */}
-        {globalWs && (
-          <section className="rounded-2xl bg-[var(--bg-surface)] p-5 hairline sm:p-6">
-            <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0">
-                <div className="flex items-baseline gap-2.5">
-                  <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-                    {globalWs.name}
-                  </h2>
-                  <span className="font-mono text-[12px] text-[var(--text-subtle)]">~/luka-brain</span>
-                </div>
-                <p className="mt-1.5 text-[14px] leading-relaxed text-[var(--text-secondary)] line-clamp-2">
-                  {globalWs.summary.stateHeadline || "Your cross-project brain: ideas, decisions and personas."}
-                </p>
-                <p className="mt-3 text-[12.5px] text-[var(--text-muted)]">
-                  {brainMeta.join(" · ")}
-                  {globalWs.pendingGrokCount > 0 && ` · ${globalWs.pendingGrokCount} Grok waiting`}
-                </p>
-              </div>
-
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                {globalReviewCount > 0 && onReviewProposals && (
-                  <button
-                    type="button"
-                    onClick={() => onReviewProposals({ workspaceId: globalWs.id })}
-                    className="btn btn-sm min-h-[44px] bg-[var(--accent-soft)] text-[var(--accent-fg)] sm:min-h-0"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                    {globalReviewCount} to review
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={brainSyncBusy}
-                  onClick={() => void onSyncBrain("sync", false)}
-                  className="btn btn-ghost min-h-[44px] sm:min-h-0"
-                  title="Pull and commit Markdown (never pushes without asking)"
-                >
-                  <RefreshCw className={`h-4 w-4 ${brainSyncBusy ? "animate-spin" : ""}`} />
-                  Sync
-                </button>
-                <button type="button" onClick={onOpenBrainTab} className="btn btn-ghost min-h-[44px] sm:min-h-0">
-                  Inspect
-                </button>
-                <button type="button" onClick={() => onOpenWorkspace(globalWs.id)} className="btn btn-primary min-h-[44px] sm:min-h-0">
-                  Open
-                </button>
+                ))}
               </div>
             </div>
-
-            {/* Explicit push confirmation (never automatic) */}
-            {showSyncStrip && (
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-4 text-[13px]">
-                <div className="flex min-w-0 items-center gap-2 text-[var(--text-muted)]">
-                  {brainSyncStatus?.blockedNonMarkdown.length ? (
-                    <>
-                      <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--status-warn)]" />
-                      <span>
-                        Skipped {brainSyncStatus.blockedNonMarkdown.length} non-Markdown file(s).
-                      </span>
-                    </>
-                  ) : lastBrainSyncResult?.pushed ? (
-                    <>
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--status-ok)]" />
-                      <span>Pushed Markdown to your personal brain repo.</span>
-                    </>
-                  ) : (
-                    <span>
-                      {lastBrainSyncResult?.committed
-                        ? `Committed locally (${lastBrainSyncResult.commitSha}).`
-                        : brainSyncStatus?.remoteConfigured
-                          ? `${brainSyncStatus.ahead} ahead · ${brainSyncStatus.behind} behind on ${brainSyncStatus.branch}`
-                          : "No origin remote configured yet (kljajic-luka/luka-brain)."}
-                    </span>
-                  )}
-                </div>
-
-                {canPush && !confirmingPush && (
+            {inboxFilter === "auto-runs" ? (
+              autoRunAttentionRuns.length === 0 ? (
+                <p className="rounded-2xl bg-[var(--bg-surface)] px-4 py-5 text-[13px] text-[var(--text-muted)] hairline">
+                  No active or pending auto-runs right now.
+                </p>
+              ) : (
+                <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
+                  {autoRunAttentionRuns.map((run) => (
+                    <li key={run.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                      <div className="min-w-0">
+                        <div className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                          A{run.slot} · {run.title || run.laneName}
+                        </div>
+                        <div className="truncate text-[12px] text-[var(--text-muted)]">
+                          {run.now?.text || run.notice || run.status}
+                        </div>
+                      </div>
+                      {onOpenAutoRuns && (
+                        <button type="button" onClick={onOpenAutoRuns} className="btn btn-sm shrink-0">
+                          Inspect
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : filteredResumable.length === 0 ? (
+              <p className="rounded-2xl bg-[var(--bg-surface)] px-4 py-5 text-[13px] text-[var(--text-muted)] hairline">
+                Nothing in this filter.
+              </p>
+            ) : (
+              <>
+                <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
+                  {(showAllResumable ? filteredResumable : filteredResumable.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason, headline, worktree, reviewCount, reviewHeadline }, idx) => (
+                    <li
+                      key={thread.id}
+                      className={`flex items-center gap-1 pr-1.5 first:rounded-t-2xl last:rounded-b-2xl sm:pr-2 ${
+                        idx === selectedInboxIdx && filteredResumable.length > 1 ? "ring-1 ring-inset ring-[var(--accent)]/40" : ""
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={(event) => onResumeThread(thread, reason, event.detail === 0)}
+                        aria-label={[thread.title, reason, headline].filter(Boolean).join(". ")}
+                        className="flex min-h-[52px] min-w-0 flex-1 items-center gap-2 rounded-[inherit] py-2.5 pl-3 pr-1.5 text-left outline-offset-[-2px] transition-colors hover:bg-[var(--bg-hover)] sm:gap-3 sm:pl-4 sm:pr-2"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14px] font-medium text-[var(--text-primary)]">
+                            {thread.title}
+                          </span>
+                          <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                            {workspaces.find((ws) => ws.id === thread.workspaceId)?.name ?? thread.workspaceId}
+                            {reason === "Needs review" && worktree
+                              ? worktree.changedCount > 0
+                                ? ` · ${worktree.changedCount} changed`
+                                : ` · ${worktree.aheadCommits} to merge`
+                              : reason !== "Needs review" && worktree && (reviewCount ?? 0) > 0
+                                ? ` · ${reviewCount} to review`
+                                : ""}
+                          </span>
+                          {headline && (
+                            <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-secondary)]" title={headline}>
+                              {headline}
+                            </span>
+                          )}
+                        </span>
+                        <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
+                          reason === "Needs reply" || reason === "Needs review"
+                            ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+                            : reason === "Stopped"
+                              ? "bg-[var(--status-err)]/12 text-[var(--status-err)]"
+                              : reason === "Ready to merge"
+                                ? "bg-[var(--diff-add-bg)] text-[var(--status-ok)]"
+                                : reason === "Uncommitted"
+                                  ? "bg-[var(--bg-card)] text-[var(--text-primary)]"
+                                  : "bg-[var(--bg-card)] text-[var(--text-secondary)]"
+                        }`}>
+                          {reason === "Running" && <Clock3 aria-hidden className="h-3 w-3" />}
+                          {reason === "Stopped" && <AlertTriangle aria-hidden className="h-3 w-3" />}
+                          {reason === "Needs review" && <Sparkles aria-hidden className="h-3 w-3" />}
+                          {reason === "Uncommitted" && <GitBranch aria-hidden className="h-3 w-3" />}
+                          {reason === "Ready to merge" && <GitMerge aria-hidden className="h-3 w-3" />}
+                          {reason}
+                        </span>
+                        <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
+                      </button>
+                      {reason !== "Needs review" && worktree && onReviewWorktree ? (
+                        <button
+                          type="button"
+                          onClick={() => onReviewWorktree(thread)}
+                          title={worktree.changedCount > 0 ? "Review uncommitted worktree changes" : "Review branch diff and merge into main"}
+                          aria-label={worktree.changedCount > 0 ? `Review changes for ${thread.title}` : `Review and merge ${thread.title}`}
+                          className="btn-icon hit-44 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-[12px] sm:font-medium"
+                        >
+                          {worktree.changedCount > 0 ? (
+                            <GitBranch aria-hidden className="h-4 w-4 shrink-0" />
+                          ) : (
+                            <GitMerge aria-hidden className="h-4 w-4 shrink-0 text-[var(--status-ok)]" />
+                          )}
+                          <span className="hidden sm:inline">
+                            {worktree.changedCount > 0 ? "Review" : "Merge"}
+                          </span>
+                        </button>
+                      ) : (reviewCount ?? 0) > 0 && onReviewProposals ? (
+                        <button
+                          type="button"
+                          onClick={() => onReviewProposals({ workspaceId: thread.workspaceId, threadId: thread.id })}
+                          title={reviewHeadline || "Review pending proposals"}
+                          aria-label={`Review ${reviewCount} ${reviewCount === 1 ? "proposal" : "proposals"} for ${thread.title}`}
+                          className="btn-icon hit-44 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-[12px] sm:font-medium"
+                        >
+                          <Sparkles aria-hidden className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                          <span className="hidden sm:inline">Review</span>
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+                {filteredResumable.length > VISIBLE_RESUMABLE_THREADS && (
                   <button
                     type="button"
-                    disabled={brainSyncBusy}
-                    onClick={() => setConfirmingPush(true)}
-                    className="btn btn-sm min-h-[44px] sm:min-h-0"
+                    className="btn btn-ghost mt-1 min-h-[44px] px-2"
+                    aria-expanded={showAllResumable}
+                    onClick={() => setShowAllResumable((visible) => !visible)}
                   >
-                    <UploadCloud className="h-3.5 w-3.5" />
-                    Push to GitHub…
+                    {showAllResumable ? "Show fewer" : `Show ${filteredResumable.length - VISIBLE_RESUMABLE_THREADS} more`}
                   </button>
                 )}
-
-                {confirmingPush && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[var(--text-primary)]">Push to {brainSyncStatus?.remoteUrl}?</span>
-                    <button
-                      type="button"
-                      disabled={brainSyncBusy}
-                      onClick={async () => {
-                        await onSyncBrain("push", true);
-                        setConfirmingPush(false);
-                      }}
-                      className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
-                    >
-                      Confirm push
-                    </button>
-                    <button type="button" onClick={() => setConfirmingPush(false)} className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0">
-                      Cancel
-                    </button>
-                  </div>
-                )}
-              </div>
+              </>
             )}
           </section>
         )}
 
-        {/* Repositories */}
+        {/* Projects */}
         <section>
           <div className="mb-3 flex items-center justify-between gap-2 px-1">
-            <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">Repositories</h2>
+            <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">Projects</h2>
             {repoWorkspaces.length > 0 && !startingProject && (
               <button
                 type="button"
@@ -489,11 +509,11 @@ export function CompanyHub({
 
           {repoWorkspaces.length === 0 ? (
             <div className="rounded-2xl bg-[var(--bg-surface)] px-6 py-10 text-center hairline">
-              <p className="text-[14px] text-[var(--text-secondary)]">No repositories yet</p>
+              <p className="text-[14px] text-[var(--text-secondary)]">No projects yet</p>
               <p className="mt-1 text-[13px] text-[var(--text-muted)]">
                 {unregistered.length > 0
                   ? "Register one of the repositories found in your projects folder below."
-                  : "Repositories under your projects root will show up here."}
+                  : "Projects under your projects root will show up here."}
               </p>
             </div>
           ) : (
@@ -650,6 +670,74 @@ export function CompanyHub({
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </section>
+        )}
+        {/* Quiet Global Brain footer */}
+        {globalWs && (
+          <section className="rounded-xl bg-[var(--bg-surface)] px-4 py-3 hairline">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+              <div className="min-w-0">
+                <span className="font-medium text-[var(--text-primary)]">{globalWs.name}</span>
+                <span className="ml-2 text-[var(--text-muted)]">{brainMeta.join(" · ")}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  disabled={brainSyncBusy}
+                  onClick={() => void onSyncBrain("sync", false)}
+                  className="btn btn-ghost btn-sm min-h-[36px]"
+                  title="Pull and commit Markdown"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${brainSyncBusy ? "animate-spin" : ""}`} />
+                  Sync
+                </button>
+                <button type="button" onClick={onOpenBrainTab} className="btn btn-ghost btn-sm min-h-[36px]">
+                  Inspect
+                </button>
+                <button type="button" onClick={() => onOpenWorkspace(globalWs.id)} className="btn btn-sm min-h-[36px]">
+                  Open
+                </button>
+              </div>
+            </div>
+            {showSyncStrip && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-[12.5px]">
+                <span className="text-[var(--text-muted)]">
+                  {lastBrainSyncResult?.pushed
+                    ? "Pushed Markdown to personal brain repo."
+                    : brainSyncStatus?.blockedNonMarkdown.length
+                      ? `Skipped ${brainSyncStatus.blockedNonMarkdown.length} non-Markdown file(s).`
+                      : lastBrainSyncResult?.committed
+                        ? `Committed locally (${lastBrainSyncResult.commitSha}).`
+                        : brainSyncStatus?.remoteConfigured
+                          ? `${brainSyncStatus.ahead} ahead · ${brainSyncStatus.behind} behind`
+                          : "Local only."}
+                </span>
+                {canPush && !confirmingPush && (
+                  <button type="button" disabled={brainSyncBusy} onClick={() => setConfirmingPush(true)} className="btn btn-sm">
+                    <UploadCloud className="h-3.5 w-3.5" />
+                    Push Markdown…
+                  </button>
+                )}
+                {confirmingPush && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={brainSyncBusy}
+                      onClick={async () => {
+                        await onSyncBrain("push", true);
+                        setConfirmingPush(false);
+                      }}
+                      className="btn btn-primary btn-sm"
+                    >
+                      Confirm push
+                    </button>
+                    <button type="button" onClick={() => setConfirmingPush(false)} className="btn btn-ghost btn-sm">
+                      Cancel
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>

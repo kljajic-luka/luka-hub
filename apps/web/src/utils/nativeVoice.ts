@@ -49,6 +49,26 @@ export interface NativeVoice {
   remove: (id: string) => Promise<void>;
 }
 
+export function hasNativeSettingsBridge(
+  win: Window | undefined = typeof window === "undefined" ? undefined : window
+): boolean {
+  return Boolean((win as WebkitWindow | undefined)?.webkit?.messageHandlers?.lukaVoice);
+}
+
+/** Opens the iOS native Settings sheet when running inside LukaHub WKWebView. */
+export async function openNativeSettings(
+  win: Window | undefined = typeof window === "undefined" ? undefined : window
+): Promise<boolean> {
+  const handler = (win as WebkitWindow | undefined)?.webkit?.messageHandlers?.lukaVoice;
+  if (!handler) return false;
+  try {
+    await handler.postMessage({ cmd: "settings" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function nativeVoice(win: Window | undefined = typeof window === "undefined" ? undefined : window): NativeVoice | null {
   const handler = (win as WebkitWindow | undefined)?.webkit?.messageHandlers?.lukaVoice;
   if (!handler) return null;
