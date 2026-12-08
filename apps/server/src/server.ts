@@ -66,7 +66,13 @@ import {
   extractHubQuestions,
   type InteractiveQuestion
 } from "./distill.js";
-import { MAX_INTENTION_CHARS, createProjectRepo } from "./projects.js";
+import {
+  MAX_INTENTION_CHARS,
+  applyKickoffPlanToState,
+  createProjectRepo,
+  parseKickoffReply,
+  resolveQuestionsInState
+} from "./projects.js";
 import { runSessionRetro, startRetroScheduler } from "./retro.js";
 import {
   detectIosProject,
@@ -77,6 +83,7 @@ import {
 import {
   assertPersonalGitIdentity,
   commitGitChanges,
+  commitLocalFileIfClean,
   countAheadCommits,
   discardGitChanges,
   ensureThreadWorktree,
@@ -853,10 +860,94 @@ export function createAppServer(deps: AppServerDeps) {
         prompt: opts.promptText,
         output: cleanedText
       });
+      if (!opts.pending) {
+        await syncKickoffStateFromReply({
+          workspace: opts.workspace,
+          store: opts.store,
+          thread: opts.thread,
+          cleanedText,
+          questions
+        });
+      }
     }
 
     return { messageId: savedMessageId, cleanedText, questions, outputs };
   };
+
+  async function persistWorkspaceState(opts: {
+    workspace: WorkspaceRecord;
+    nextState: string;
+    commitMessage: string;
+    worktreePath?: string | null;
+  }) {
+    const statePath = path.join(opts.workspace.path, "STATE.md");
+    const tmpPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmpPath, opts.nextState, "utf8");
+    await fs.rename(tmpPath, statePath);
+    await commitLocalFileIfClean({
+      repoPath: opts.workspace.path,
+      relPath: "STATE.md",
+      commitMessage: opts.commitMessage,
+      worktreePath: opts.worktreePath,
+      personalGitName: deps.personalGitName,
+      personalGitEmail: deps.personalGitEmail
+    });
+  }
+
+  async function syncKickoffStateFromReply(opts: {
+    workspace: WorkspaceRecord;
+    store: LayeredContextStore;
+    thread?: ThreadRecord | null;
+    cleanedText: string;
+    questions: InteractiveQuestion[];
+  }) {
+    if (opts.workspace.kind !== "repo" || !opts.thread?.title.startsWith("Kickoff:") || !opts.cleanedText.trim()) {
+      return;
+    }
+    try {
+      const currentState = await opts.store.readState();
+      const plan = parseKickoffReply(opts.cleanedText, opts.questions);
+      const nextState = applyKickoffPlanToState(currentState, plan);
+      if (!nextState) return;
+      await persistWorkspaceState({
+        workspace: opts.workspace,
+        nextState,
+        commitMessage: "chore: record kickoff plan in STATE.md",
+        worktreePath: opts.thread.worktreePath
+      });
+    } catch {
+      // Never fail a completed turn because post-turn STATE sync hit a filesystem/git snag.
+    }
+  }
+
+  async function syncResolvedQuestionsToState(opts: {
+    workspace: WorkspaceRecord;
+    store: LayeredContextStore;
+    thread?: ThreadRecord | null;
+    questions: InteractiveQuestion[];
+    answers: Record<string, string | string[]>;
+  }) {
+    if (opts.workspace.kind !== "repo" || opts.questions.length === 0) return;
+    const resolved = opts.questions.flatMap((q) => {
+      const val = opts.answers[q.id];
+      const answer = Array.isArray(val) ? val.join(", ").trim() : typeof val === "string" ? val.trim() : "";
+      return answer ? [{ question: q.question, answer }] : [];
+    });
+    if (resolved.length === 0) return;
+    try {
+      const currentState = await opts.store.readState();
+      const nextState = resolveQuestionsInState(currentState, resolved);
+      if (!nextState) return;
+      await persistWorkspaceState({
+        workspace: opts.workspace,
+        nextState,
+        commitMessage: "chore: record kickoff decisions in STATE.md",
+        worktreePath: opts.thread?.worktreePath
+      });
+    } catch {
+      // Best-effort sync; question answers are already persisted in SQLite.
+    }
+  }
 
   async function storeRecordTurnSafe(
     store: LayeredContextStore,
@@ -1441,6 +1532,19 @@ export function createAppServer(deps: AppServerDeps) {
           ? saveQuestionReply(target.activeThread.id, body.questionReply, promptText)
           : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
         : null;
+      if (target.activeThread && body.questionReply?.messageId && body.questionReply.answers) {
+        const qMsg = db.getMessage(body.questionReply.messageId);
+        const msgQuestions = qMsg?.metadata?.questions as InteractiveQuestion[] | undefined;
+        if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
+          await syncResolvedQuestionsToState({
+            workspace,
+            store,
+            thread: target.activeThread,
+            questions: msgQuestions,
+            answers: body.questionReply.answers
+          });
+        }
+      }
 
       run = runs.start(
         {
@@ -2319,8 +2423,9 @@ export function createAppServer(deps: AppServerDeps) {
     const updatedReq = existingReq ? db.markGrokRequestReplied(body.id, grokCleanedReply) : null;
 
     let injectedMessage = null;
+    let targetThread: ThreadRecord | null = null;
     if (targetThreadId) {
-      const targetThread = db.getThread(targetThreadId);
+      targetThread = db.getThread(targetThreadId);
       if (targetThread) {
         injectedMessage = db.addMessage({
           threadId: targetThread.id,
@@ -2357,6 +2462,16 @@ export function createAppServer(deps: AppServerDeps) {
       output: grokCleanedReply
     });
 
+    if (targetThread && grokCleanedReply) {
+      await syncKickoffStateFromReply({
+        workspace,
+        store,
+        thread: targetThread,
+        cleanedText: grokCleanedReply,
+        questions: parsedGrok.questions
+      });
+    }
+
     return c.json({
       response,
       request: updatedReq,
@@ -2378,6 +2493,20 @@ export function createAppServer(deps: AppServerDeps) {
       questionAnswers: body.answers,
       questionAnsweredAt: new Date().toISOString()
     });
+    const msgQuestions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
+    if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
+      const thread = db.getThread(existing.threadId);
+      if (thread) {
+        const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
+        await syncResolvedQuestionsToState({
+          workspace,
+          store,
+          thread,
+          questions: msgQuestions,
+          answers: body.answers
+        });
+      }
+    }
     return c.json({ message });
   });
 

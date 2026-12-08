@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { parseStateMarkdown } from "@luka-ai-hub/core";
 import { assertPersonalGitIdentity, runGit } from "./git.js";
 
 /**
@@ -9,6 +10,8 @@ import { assertPersonalGitIdentity, runGit } from "./git.js";
  */
 
 export const MAX_INTENTION_CHARS = 2000;
+export const INITIAL_KICKOFF_IN_FLIGHT = "Kickoff: turning the intention into a first plan";
+export const INITIAL_KICKOFF_NEXT = "The kickoff thread proposes the first steps";
 
 /** Words that describe the act of starting, not the thing being started. */
 const FILLER_WORDS = new Set([
@@ -79,10 +82,10 @@ export function seedStateMarkdown(opts: { name: string; intention: string; now: 
     "- Project created in Luka Hub",
     "",
     "## In flight",
-    "- Kickoff: turning the intention into a first plan",
+    `- ${INITIAL_KICKOFF_IN_FLIGHT}`,
     "",
     "## Next",
-    "- The kickoff thread proposes the first steps",
+    `- ${INITIAL_KICKOFF_NEXT}`,
     "",
     "## Open questions",
     ""
@@ -188,4 +191,317 @@ export async function createProjectRepo(opts: {
     throw err;
   }
   return { name, slug, path: dir, kickoffPrompt: buildKickoffPrompt({ name, intention }) };
+}
+
+export interface KickoffPlan {
+  v1Summary: string | null;
+  startingStep: string | null;
+  nextSteps: string[];
+  openQuestions: string[];
+}
+
+export function isInitialKickoffState(markdown: string): boolean {
+  const parsed = parseStateMarkdown(markdown);
+  return (
+    parsed.inFlight.length === 1 &&
+    parsed.inFlight[0] === INITIAL_KICKOFF_IN_FLIGHT &&
+    parsed.next.length === 1 &&
+    parsed.next[0] === INITIAL_KICKOFF_NEXT &&
+    parsed.openQuestions.length === 0
+  );
+}
+
+const SECTION_PREFIX = String.raw`^(?:#{1,4}\s*)?(?:\*\*\s*)?`;
+const SECTION_SUFFIX = String.raw`(?:(?::\s*\*\*|\*\*\s*[:—–-]?|[:—–-]+)\s*|\s*$)(.*)$`;
+
+const V1_HEADER_RE = new RegExp(
+  `${SECTION_PREFIX}(?:1[.)]\\s*)?(?:\\*\\*\\s*)?(?:what\\s+["“]?done for (?:a )?first version["”]?\\s+looks like|done for (?:a )?first version|done for v1|first version(?:\\s+scope|\\s+goal)?|v1(?:\\s+scope|\\s+goal)?)${SECTION_SUFFIX}`,
+  "i"
+);
+const STEPS_HEADER_RE = new RegExp(
+  `${SECTION_PREFIX}(?:2[.)]\\s*)?(?:\\*\\*\\s*)?(?:proposed\\s+)?(?:the\\s+)?(?:first\\s+(?:three|\\d+)\\s+steps|first steps|next steps|steps(?:\\s+to\\s+start)?|plan)${SECTION_SUFFIX}`,
+  "i"
+);
+const QUESTIONS_HEADER_RE = new RegExp(
+  `${SECTION_PREFIX}(?:3[.)]\\s*)?(?:\\*\\*\\s*)?(?:blocking\\s+|open\\s+)?questions(?:\\s+that\\s+block\\s+those\\s+steps)?${SECTION_SUFFIX}`,
+  "i"
+);
+const STARTING_STEP_MARKER_RE =
+  /\b(start here|start with this|start with|starting point|starting step|begin here|first up|recommended first)\b/i;
+
+function stripWrappingBold(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("**") && trimmed.endsWith("**") && trimmed.length > 4) {
+    return trimmed.slice(2, -2).trim();
+  }
+  return trimmed;
+}
+
+function cleanStepText(raw: string): { text: string; isStart: boolean } {
+  const isStart = STARTING_STEP_MARKER_RE.test(raw);
+  let text = raw
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "")
+    .replace(/^\s*(?:\*\*|__)?\[?\s*(?:start here|start with this|start with|starting point|starting step|begin here|recommended first)\s*\]?(?:\*\*|__)?\s*[:—–-]?\s*/i, "")
+    .replace(/\s*(?:\*|_)?[([\s]*(?:start here|start with this|start with|starting point|starting step|begin here|recommended first)[)\]\s]*(?:\*|_)?\.?$/i, "")
+    .trim();
+  // Remove leftover leading "**Label:**" wrapper only if unbalanced, otherwise keep clean markdown
+  if (text.startsWith("**") && !text.slice(2).includes("**")) {
+    text = text.slice(2).trim();
+  }
+  return { text: oneLine(stripWrappingBold(text), 200), isStart };
+}
+
+function extractListItems(lines: string[], opts: { includeQuestions?: boolean } = {}): string[] {
+  const items: string[] = [];
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    const match = trimmed.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
+    if (!match) continue;
+    const item = match[1].trim();
+    if (!item) continue;
+    if (!opts.includeQuestions && item.endsWith("?")) continue;
+    items.push(item);
+  }
+  return items;
+}
+
+/**
+ * Deterministically extracts the v1 summary, proposed steps, and open questions from a kickoff
+ * reply (zero extra LLM calls).
+ */
+export function parseKickoffReply(
+  cleanedText: string,
+  questions: ReadonlyArray<{ question: string }>
+): KickoffPlan {
+  const sections: Record<"intro" | "v1" | "steps" | "questions", string[]> = {
+    intro: [],
+    v1: [],
+    steps: [],
+    questions: []
+  };
+  let active: "intro" | "v1" | "steps" | "questions" = "intro";
+
+  const sectionMatchers: ReadonlyArray<["v1" | "steps" | "questions", RegExp]> = [
+    ["v1", V1_HEADER_RE],
+    ["steps", STEPS_HEADER_RE],
+    ["questions", QUESTIONS_HEADER_RE]
+  ];
+
+  for (const rawLine of cleanedText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      sections[active].push("");
+      continue;
+    }
+
+    let matchedSection = false;
+    for (const [sectionKey, re] of sectionMatchers) {
+      const m = trimmed.match(re);
+      if (!m) continue;
+      active = sectionKey;
+      const rest = m[1]?.replace(/^\*\*\s*/, "").trim();
+      if (rest) sections[sectionKey].push(rest);
+      matchedSection = true;
+      break;
+    }
+    if (matchedSection) continue;
+
+    // Numbered top-level heading like `## 1. Something` or `**1. Something**` when not inside steps.
+    if (active !== "steps") {
+      const numHeading = trimmed.match(/^(?:#{1,4}\s*|\*\*)([123])[.)]\s+(.+?)(?:\*\*)?$/);
+      if (numHeading) {
+        const idx = numHeading[1];
+        active = idx === "1" ? "v1" : idx === "2" ? "steps" : "questions";
+        const body = stripWrappingBold(numHeading[2]).trim();
+        if (active === "v1" && body && !/^(done|first version)/i.test(body)) {
+          sections.v1.push(body);
+        }
+        continue;
+      }
+    }
+
+    sections[active].push(rawLine);
+  }
+
+  const pickParagraph = (lines: string[]): string | null => {
+    const nonEmpty: string[] = [];
+    for (const l of lines) {
+      const t = l.trim();
+      if (!t) {
+        if (nonEmpty.length > 0) break;
+        continue;
+      }
+      if (/^(?:#{1,4}\s|[-*•]\s|\d+[.)]\s)/.test(t)) {
+        if (nonEmpty.length > 0) break;
+        continue;
+      }
+      nonEmpty.push(t);
+    }
+    const joined = stripWrappingBold(nonEmpty.join(" "));
+    return joined ? oneLine(joined, 240) : null;
+  };
+
+  let v1Summary = pickParagraph(sections.v1);
+  if (!v1Summary) {
+    const introCandidate = pickParagraph(sections.intro);
+    if (introCandidate && !/^(here is|sure|below|i'?ve)/i.test(introCandidate)) {
+      v1Summary = introCandidate;
+    }
+  }
+
+  let rawSteps = extractListItems(sections.steps);
+  if (rawSteps.length === 0) {
+    rawSteps = extractListItems(sections.intro);
+  }
+  const cleanedSteps = rawSteps
+    .slice(0, 5)
+    .map(cleanStepText)
+    .filter((s) => s.text.length > 0);
+
+  let startingStep: string | null = null;
+  let nextSteps: string[] = [];
+  if (cleanedSteps.length > 0) {
+    const startIdx = Math.max(0, cleanedSteps.findIndex((s) => s.isStart));
+    startingStep = cleanedSteps[startIdx]!.text;
+    nextSteps = cleanedSteps.filter((_, i) => i !== startIdx).map((s) => s.text);
+  }
+
+  const cardQuestions = questions.map((q) => oneLine(q.question, 200)).filter(Boolean);
+  let openQuestions = cardQuestions;
+  if (openQuestions.length === 0) {
+    openQuestions = extractListItems(sections.questions, { includeQuestions: true })
+      .filter((item) => item.includes("?"))
+      .map((item) => oneLine(stripWrappingBold(item), 200))
+      .slice(0, 3);
+  }
+
+  return { v1Summary, startingStep, nextSteps, openQuestions };
+}
+
+function serializeStateMarkdown(opts: {
+  title: string;
+  updated: string;
+  quotes: string[];
+  done: string[];
+  inFlight: string[];
+  next: string[];
+  openQuestions: string[];
+  extraSections: string[];
+}): string {
+  const section = (heading: string, items: string[]) => [`## ${heading}`, ...items.map((i) => `- ${i}`), ""];
+  return [
+    opts.title || "# State",
+    "",
+    `Updated: ${opts.updated}`,
+    ...(opts.quotes.length > 0 ? ["", ...opts.quotes] : []),
+    "",
+    ...section("Done", opts.done),
+    ...section("In flight", opts.inFlight),
+    ...section("Next", opts.next),
+    ...section("Open questions", opts.openQuestions),
+    ...(opts.extraSections.length > 0 ? [...opts.extraSections, ""] : [])
+  ].join("\n");
+}
+
+function splitStateShell(markdown: string): { title: string; quotes: string[]; extraSections: string[] } {
+  const title = markdown.match(/^#\s+.+$/m)?.[0]?.trim() || "# State";
+  const quotes: string[] = [];
+  const extraSections: string[] = [];
+  const std = new Set(["done", "in flight", "in-flight", "next", "open questions", "open-questions"]);
+  let seenSection = false;
+  let inExtra = false;
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    const heading = trimmed.match(/^##\s+(.+)$/);
+    if (heading) {
+      seenSection = true;
+      inExtra = !std.has(heading[1].trim().toLowerCase());
+      if (inExtra) extraSections.push(rawLine);
+      continue;
+    }
+    if (!seenSection && trimmed.startsWith(">")) quotes.push(trimmed);
+    else if (inExtra) extraSections.push(rawLine);
+  }
+  return { title, quotes, extraSections };
+}
+
+/**
+ * Replaces the seeded kickoff placeholders in `STATE.md` with the parsed kickoff plan and open
+ * questions. Returns `null` if `STATE.md` has already moved past the initial seed or the reply
+ * yielded no plan items.
+ */
+export function applyKickoffPlanToState(existingMarkdown: string, plan: KickoffPlan, now = new Date()): string | null {
+  if (!isInitialKickoffState(existingMarkdown)) return null;
+  if (!plan.v1Summary && !plan.startingStep && plan.nextSteps.length === 0 && plan.openQuestions.length === 0) {
+    return null;
+  }
+  const parsed = parseStateMarkdown(existingMarkdown);
+  const shell = splitStateShell(existingMarkdown);
+  const quotes = [...shell.quotes];
+  if (plan.v1Summary && !quotes.some((q) => /^>\s*First version:/i.test(q))) {
+    quotes.push(`> First version: ${oneLine(plan.v1Summary, 320)}`);
+  }
+  const done = parsed.done.includes("Kickoff plan drafted") ? [...parsed.done] : [...parsed.done, "Kickoff plan drafted"];
+  const inFlight = plan.startingStep ? [plan.startingStep] : [plan.v1Summary || "Kickoff plan ready"];
+  const next = plan.nextSteps.length > 0 ? plan.nextSteps : plan.startingStep ? [] : ["Start the first build step from the kickoff thread"];
+  return serializeStateMarkdown({
+    title: shell.title,
+    updated: now.toISOString(),
+    quotes,
+    done,
+    inFlight,
+    next,
+    openQuestions: plan.openQuestions,
+    extraSections: shell.extraSections
+  });
+}
+
+const normalizeQuestionKey = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+
+/**
+ * Removes answered questions from `STATE.md`'s `## Open questions` and logs the chosen answers
+ * under `## Done`. Returns `null` when none of the answered questions appear in `STATE.md`.
+ */
+export function resolveQuestionsInState(
+  existingMarkdown: string,
+  resolved: ReadonlyArray<{ question: string; answer: string }>,
+  now = new Date()
+): string | null {
+  if (resolved.length === 0 || !existingMarkdown.trim()) return null;
+  const parsed = parseStateMarkdown(existingMarkdown);
+  if (parsed.openQuestions.length === 0) return null;
+
+  const resolvedMap = new Map<string, { question: string; answer: string }>();
+  for (const item of resolved) {
+    const key = normalizeQuestionKey(item.question);
+    if (key && item.answer.trim()) resolvedMap.set(key, item);
+  }
+  if (resolvedMap.size === 0) return null;
+
+  const remainingQuestions: string[] = [];
+  const matchedDecisions: string[] = [];
+  for (const openQ of parsed.openQuestions) {
+    const key = normalizeQuestionKey(openQ);
+    const match =
+      resolvedMap.get(key) ??
+      [...resolvedMap.entries()].find(([rKey]) => key.startsWith(rKey) || rKey.startsWith(key))?.[1];
+    if (match) matchedDecisions.push(`Decided: ${oneLine(match.question, 100)} -> ${oneLine(match.answer, 100)}`);
+    else remainingQuestions.push(openQ);
+  }
+  if (matchedDecisions.length === 0) return null;
+
+  const shell = splitStateShell(existingMarkdown);
+  const done = [...parsed.done];
+  for (const line of matchedDecisions) if (!done.includes(line)) done.push(line);
+
+  return serializeStateMarkdown({
+    title: shell.title,
+    updated: now.toISOString(),
+    quotes: shell.quotes,
+    done,
+    inFlight: parsed.inFlight,
+    next: parsed.next,
+    openQuestions: remainingQuestions,
+    extraSections: shell.extraSections
+  });
 }
