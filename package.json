@@ -21,7 +21,8 @@
     "dev:web": "npm run dev -w @luka-ai-hub/web",
     "verify:host": "node ops/verify-host.mjs",
     "qa:shots": "node ops/qa/shots.mjs",
-    "qa:checks": "node ops/qa/checks.mjs"
+    "qa:checks": "node ops/qa/checks.mjs",
+    "research": "node ops/research/research.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.24.0",

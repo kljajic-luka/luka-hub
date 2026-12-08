@@ -1,0 +1,44 @@
+# AI-Native Personal Hub Blueprint
+
+- Report date: 2026-12-08
+- Covers: the report's master evaluation table (section 6). Most of it was built by ADR 0029 (#49).
+- Checked against code: 2026-12-08 (`8c9166c`)
+- Read with care: it calls the Mac mini an M4 (it is an M6), and mixes primary sources with blogs and forum posts.
+
+## Claims
+
+| ID | Recommendation | Status | Evidence / why |
+|---|---|---|---|
+| B01 | One typed triage inbox in place of several attention surfaces | partial | Home has four filters with shortcuts: `apps/web/src/components/CompanyHub.tsx#inboxFilter`. Missing: one inbox for the Morning Brief card and the lesson review sheet, which are still separate surfaces. |
+| B02 | Split the root App component, keep composer state local, turn on the React Compiler | partial | Heavy modals load lazily and draft writes are debounced: `apps/web/src/App.tsx#LazyDiffDrawer`, `apps/web/src/App.tsx#saveComposerDrafts`. Missing: the feature split (App.tsx is still about 4,400 lines with composer state at the root) and the React Compiler. |
+| B03 | Event-driven streaming and lock-free, batched git status | built | `apps/server/src/git.ts#--no-optional-locks`, `apps/server/src/git.ts#export async function batchAheadCommits`, `apps/server/src/autoRun/ledger.ts#new EventEmitter`. A 3 s cache is used where the report suggested file watching. |
+| B04 | Harden SQLite: busy timeout, WAL, immediate write transactions, indexes, checkpoint when idle | built | `apps/server/src/db.ts#PRAGMA busy_timeout = 5000`, `apps/server/src/db.ts#withWriteTx<T>`, `apps/server/src/db.ts#wal_checkpoint(TRUNCATE)`, `apps/server/src/db.ts#idx_messages_thread_role_created` |
+| B05 | Keep the shared brain when a repo has its own AGENTS.md, and start new projects with a small kit | built | `apps/server/src/workspaceMap.ts#"global-only"`, `apps/server/src/projects.ts#seedCharterMarkdown` |
+| B06 | Keep the prompt prefix stable and mask old tool output in blocks | partial | Static context goes first: `packages/core/src/store/layeredContextStore.ts#KV-cache prefix stability`. Missing: saving tool output over 4 KB to files and masking stale blocks. The CLIs own their transcripts, so check what the hub can control first. |
+| B07 | No blocking model call at the end of a turn | built | `apps/server/src/server.ts#buildDeterministicRunSummary` |
+| B08 | Route by task and live quota with a small deterministic router, no model-based router | built | `packages/core/src/router.ts#cooldownActive` |
+| B09 | A stronger model reviews weaker models' diffs before they merge | partial | `apps/server/src/autoRun/service.ts#runPreMergeReview`. Missing: it lets the run through when it cannot review (no Claude, low quota, error, unreadable answer) and only reads the first 12,000 characters of the diff. |
+| B10 | Give each parallel run its own file scope before it starts | open | Runs see each other's topics on a board, but nothing stops two from editing the same files. |
+| B11 | Verify, diff-size and screenshot gates run outside the model | partial | `apps/server/src/autoRun/guardrails.ts#MAX_CHANGED_LINES`, `ops/qa/shots.mjs#contrastRatio`. Missing: the runner counts screenshots but does not require the screenshot audit to pass. |
+| B12 | A human-approved ready-for-auto queue, at most three changes a day and a weekly cleanup run | partial | `apps/server/src/autoRun/ledger.ts#DEFAULT_DAILY_CAP = 3`. Missing: the approved queue and the cleanup run. |
+| B13 | Lessons graduate into checks, with a cap, hit counts and pruning | partial | `apps/server/src/distill.ts#export async function graduateReviewItem`, `apps/web/src/components/DistillReviewSheet.tsx#graduateReviewItem`. Missing: a cap on LESSONS.md, hit counts and pruning. |
+| B14 | OKLCH palette with contrast checks, calm streaming and one-column diffs on phones | partial | `ops/qa/shots.mjs#contrastRatio`, `apps/web/src/App.tsx#isNearBottomRef`. Missing: the OKLCH palette and APCA. |
+| B15 | Split the bundle and recover from missing chunks after an update | built | `apps/web/src/main.tsx#vite:preloadError`, `apps/web/src/App.tsx#LazyDiffDrawer`, `apps/server/src/server.ts#max-age=31536000, immutable` |
+| B16 | Harden the Mac app: stable signing, supervised server, menu bar item, deep links | built | `apps/mac/Sources/main.swift#actor ServerSupervisor`, `apps/mac/Sources/main.swift#NSStatusItem`, `ops/build-mac-app.mjs#find-identity` |
+| B17 | Harden the iPhone app: reconnect, error screens, segmented recording, deep links | built | `apps/ios/LukaHub/HubWebView.swift#NWPathMonitor`, `apps/ios/LukaHub/HubWebView.swift#[401, 403]`, `apps/ios/LukaHub/VoiceRecorder.swift#AVMutableComposition` |
+| B18 | Handle the 7-day free signing: pay for a developer account, or warn before expiry | built | The warning, not the paid account: `apps/ios/LukaHub/SigningInfo.swift#signing-expiry-day6` |
+| B19 | Add a thread kind and participants to the database now | built | `apps/server/src/db.ts#thread_kind`, `apps/server/src/db.ts#participants_json` |
+| B20 | Short multi-agent council rooms: blind first round, two rounds at most, human judge | parked | The report says to build it after the must-haves. Reopen when: the app split, the review gate and lesson graduation are finished and a decision needs a second model's view. |
+| B21 | Put local inference behind one configurable provider for background jobs | parked | Reopen when: Phase 2 of the Mac mini dispatcher starts (ADR 0024). |
+| B22 | Permanent Slack-like channels where agents chat | rejected | The report's own skip list: many times the tokens, drift and agreement for its own sake. |
+| B23 | A vector database, semantic retrieval or a knowledge graph | rejected | ADR 0014: no data to justify it. Plain Markdown in git is faster to audit. |
+| B24 | Heavy spec-driven waterfall toolkits | rejected | The report's own skip list: more documentation than code, soon stale. |
+| B25 | A telemetry stack per worktree, or cloud microVMs | rejected | The report's own skip list: too much memory and upkeep for one person. |
+| B26 | A trained or model-based router | rejected | The report's own skip list: latency and upkeep outweigh the savings at this volume. |
+
+## Facts that expire
+
+| Fact | As of | Recheck by |
+|---|---|---|
+| Model rankings, prices and benchmark figures quoted for routing and review | 2026-12-08 | 2027-03-01 |
+| Free Apple signing lasts 7 days and cannot send push or update Live Activities remotely | 2026-12-08 | 2027-06-01 |

@@ -1,8 +1,9 @@
 # State
 
-Updated: 2026-12-08T20:50:00.000Z
+Updated: 2026-12-08T22:30:00.000Z
 
 ## Done
+- **Research library (ADR 0030, `feat/research-library`, 2026-12-08, Claude Code):** the three deep research reports now live in `docs/research/`, each with a claim ledger checked against the code (90 recommendations: 26 built, 19 partial, 15 open, 10 parked, 20 rejected). `npm test` fails when a referenced line disappears; `npm run research -- brief "question"` writes the prompt for the next research with names and paths removed; `-- add` imports a new report; `AGENTS.md` rule 10 sends agents to the ledgers first.
 - **"Keychain Not Found … 'Chrome'" during auto-runs fixed (`fix/auto-run-chrome-keychain`, 2026-12-08, Claude Code):** agy turns have no `Library/Keychains` (ADR 0013), and Chrome tried to store its Safe Storage key there (`SecItemAdd` → `-25307` in the system log of a live run's QA-kit Chrome). `launchChrome` now passes `--use-mock-keychain` and `--password-store=basic` and kills a Chrome that fails to start. Ad-hoc agent scripts had also left 4 headless Chromes running for 4 hours, because agy gives each command its own process group: the runner now stops orphans working in the run's folders after every turn and in crash recovery (`autoRun/strays.ts`), and the prompt forbids starting Chrome directly. Those 4 were stopped with the new sweep. Verified with a keychain-less `HOME`: `shots.mjs` exit 0, 6 screenshots, no audit issues, no Chrome left, no `SecItemAdd` or `-25307`.
 - **ADR 0029 Craft & Deterministic Harness Upgrade (`feat/hub-95-craft-and-harness`, 2026-12-08, Antigravity):**
   - **One Brain, Routing & Kickoff (`packages/core`, `apps/server`):** Preserved Global Brain Layer 1 via `"global-only"` injection alongside custom `role_paths` (`statePath`, `handoffPath`, `decisionsFilePath`, `lessonsFilePath`), static-first prompt prefix ordering, `router.ts` alignment with `PROFILE.md` + health failover, bounded process-tree cancellation (`killProcessTree`), retryable `getCliSupport()`, accurate `usageParser` + `claude-statusline.json` / `agy-usage-cache.json` hydration, 7-artifact Day-1 `POST /api/projects` kit, and `graduateReviewItem` (`POST /api/review-items/:id/graduate` + `learning_signals`).
@@ -142,12 +143,13 @@ Updated: 2026-12-08T20:50:00.000Z
 - **Session retro brainstorm + slice 1 (ADR 0025, 2026-12-08, Claude Code, PR #31 `feat/session-retro`):** 10 interactive answers locked: natural-boundary trigger, `gemini-4-hydrogen` low triage → Sonnet 5.5 medium writer, friction signals with receipts, lesson ladder, retro deck + phone push, living lessons, coverage everywhere, local-first auto-promote, capacity-aware budget, slice-by-slice rollout. Bar: "playbook-grade practices only; zero is normal". Slice 1: `apps/server/src/retro.ts` (free friction gate, triage, writer, ≥30% Claude 5h gate with a `waiting_capacity` queue, idle scheduler 20 min / 5 min tick, `HUB_RETRO=off`), `session_retros` table, `POST/GET /api/threads/:id/retro`, `AccountsService.claudeFiveHourLeft`, `appendAgentsRule` (`## Learned rules` in the worktree `AGENTS.md`), web `RetroDeck` + **End session** in the review sheet, receipts jump to `data-message-id`. Renumbered 0024 → 0025 after rebasing on `main` (0024 is the Mac mini dispatcher). Verified: typecheck, lint, test, build, and live against the real CLIs on a copy of the hub DB (port 3011, scheduler off): Hydrogen skipped 3 real threads with sensible reasons (~6 s each); a synthetic friction thread went Hydrogen → Sonnet medium in ~11 s and produced one receipted lesson. The deck UI was not clicked through in a browser
 
 ## In flight
-- `fix/auto-run-chrome-keychain` PR waiting for Luka's squash merge. After it: pull `main`, `npm run build`, `npm run build:mac`, relaunch Luka Hub (the running hub keeps the old runner and prompt until then).
+- `feat/research-library` PR waiting for Luka's squash merge. Nothing to rebuild or relaunch: docs, a script and a test.
 - Rhythm `docs/lessons-file`: `782cce7`, waiting for Rhythm's own PR flow (another repo; the hub's drift check can't see it)
 - `~/luka-brain`: waiting for Luka to create the private repo `kljajic-luka/luka-brain`, add the remote and push `main`
 - Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
 
 ## Next
+- Before the next deep research: `npm run research -- brief "<question>"`, read it, paste it. When the report arrives, add it and have an agent fill its ledger.
 - ADR 0028 is live: merged auto-run work now goes live with **Update now** on Home. Watch the next batches: how many conflicts the repair turns fix, and whether the board stops repeated topics.
 - Start the next batch from the supervisor: 3 of today's 10 runs are left, and nothing from the old runner is waiting. Ideas the discarded A1 run had (a Home `Next` preview per project, a kickoff teammate picker) can come back as their own small runs.
 - Leftover processes: A3's #40 run left a test hub running from its deleted worktree (stopped by hand on 2026-12-08). Runs now take screenshots with the QA kit, which stops its hub; if strays come back, the runner should end processes started in a run's worktree when the run finishes.
@@ -167,6 +169,9 @@ Updated: 2026-12-08T20:50:00.000Z
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
 ## Open questions
+- From the ledgers (B09): the auto-run pre-merge review passes a run it could not review and reads only the first 12,000 characters of the diff. Fix it?
+- From the ledgers (S04): nothing backs up `.hub/hub.sqlite` (git does not hold it). Add a local snapshot?
+- From the ledgers (M14): the Markdown renderer loads remote images from agent messages. Block them?
 - Keychain: a browser or tool that an agy turn starts without `launchChrome` (an ad-hoc script despite the prompt, or a hub chat turn in another repo) can still raise the dialog. Give each account folder its own empty keychain? Untested, and it would amend ADR 0013.
 - Auto-runs: Hydrogen bundled four changes in one run despite "one improvement". Tighten the prompt, or let the build step use Neon High? (Branch protection is answered: the `protect-main` ruleset already requires a strict `verify`.)
 - One-tap update: should it also rebuild the Mac app when `apps/mac` changes (today the card only says so)?
