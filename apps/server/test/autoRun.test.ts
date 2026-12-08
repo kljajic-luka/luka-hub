@@ -345,6 +345,38 @@ describe("AutoRunner", () => {
     expect(recovered.map((r) => r.id)).toEqual(["a1-20261208-cli000"]);
   });
 
+  it("settles runs left ready once their PR is merged or closed on GitHub", async () => {
+    const answers: Record<string, string> = { "/pull/43": "MERGED\tfeedc0de\n", "/pull/44": "CLOSED\t\n", "/pull/48": "OPEN\t\n" };
+    const m = fakeShell({
+      numstat: "",
+      on: (cmd, args) => {
+        if (cmd !== "gh" || args[1] !== "view") return undefined;
+        const key = Object.keys(answers).find((k) => args[2]?.endsWith(k));
+        return key ? { code: 0, stdout: answers[key] } : undefined;
+      }
+    });
+    const runner = runnerFixture(m.shell, fakeTurn().turn);
+    const runs = [["a2-20261208-merged", 43], ["a1-20261208-closed", 44], ["a3-20261208-opened", 48]] as const;
+    for (const [id, n] of runs) {
+      const worktree = path.join(runner.autoRunDir, "worktrees", id);
+      fs.mkdirSync(worktree, { recursive: true });
+      runner.ledger.start({ id, slot: 1, lane: "day-one" });
+      runner.ledger.update(id, { status: "ready", prUrl: `https://github.com/kljajic-luka/luka-hub/pull/${n}`, branch: `feat/auto-x-${id}`, worktree });
+    }
+    const recovered = await runner.recoverOrphans();
+    expect(recovered.map((r) => [r.id, r.status])).toEqual([
+      ["a2-20261208-merged", "merged"],
+      ["a1-20261208-closed", "stopped"]
+    ]);
+    expect(runner.ledger.get("a2-20261208-merged")?.mergeCommit).toBe("feedc0de");
+    expect(runner.ledger.get("a2-20261208-merged")?.worktree).toBeUndefined();
+    expect(runner.ledger.get("a3-20261208-opened")).toMatchObject({ status: "ready" });
+    expect(fs.existsSync(path.join(runner.autoRunDir, "worktrees", "a1-20261208-closed"))).toBe(false);
+    const deleted = m.calls.filter((c) => c.cmd === "git" && c.args[0] === "branch" && c.args[1] === "-D").map((c) => c.args[2]);
+    expect(deleted).toContain("feat/auto-x-a2-20261208-merged");
+    expect(deleted).not.toContain("feat/auto-x-a3-20261208-opened");
+  });
+
   it("the kill switch blocks new batches", async () => {
     const m = fakeShell({ numstat: "" });
     const runner = runnerFixture(m.shell, fakeTurn().turn);
