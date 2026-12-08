@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type {
   AgentAdapter,
   AgentCapability,
@@ -12,10 +13,12 @@ import type {
   ModelSelection
 } from "../types.js";
 import {
+  appendBoundedTail,
   clipToolOutput,
   collectStreamEvents,
   defaultCheckBinary,
   defaultSpawn,
+  killProcessTree,
   refusedStream,
   formatHandoffPrompt,
   formatPromptWithContext,
@@ -24,7 +27,7 @@ import {
   type BinaryChecker,
   type SpawnLike
 } from "./spawnUtils.js";
-import { classifyUsageSignal, scrubPersonalEnv } from "./usageParser.js";
+import { classifyUsageSignal, inferContextWindow, scrubPersonalEnv } from "./usageParser.js";
 import { applyAgentGuards, editModeIdentityError } from "./agentGuards.js";
 
 export interface AntigravityConfig {
@@ -104,7 +107,10 @@ export function agySupportError(
   if (missing.length > 0) {
     return `Installed agy CLI does not list ${missing.join(", ")} in \`agy --help\`; refusing to run (Ask mode could not be kept read-only). Update AntigravityAdapter for this agy version.`;
   }
-  const unknownModes = [modes.askMode, modes.editMode].filter((m) => !support.helpText.includes(m));
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const unknownModes = [modes.askMode, modes.editMode].filter(
+    (m) => !new RegExp(`(^|[^\\w-])${escapeRe(m)}(?![\\w-])`).test(support.helpText)
+  );
   if (unknownModes.length > 0) {
     return `\`agy --help\` does not mention mode(s) ${unknownModes.map((m) => `"${m}"`).join(", ")}; set AGY_ASK_MODE / AGY_EDIT_MODE to modes this agy supports.`;
   }
@@ -134,12 +140,19 @@ export function buildAntigravityChildEnv(
   baseEnv: NodeJS.ProcessEnv,
   config: { home?: string } = {}
 ): NodeJS.ProcessEnv {
-  const clean = scrubPersonalEnv(baseEnv, [
+  const blocked: RegExp[] = [
     /^(ANTHROPIC|CLAUDE)_/i,
     /^PERSONAL_ANTHROPIC_API_KEY$/i,
     /^(GEMINI|GOOGLE)_API_KEY$/i,
+    /^GOOGLE_APPLICATION_CREDENTIALS$/i,
+    /^(GOOGLE_CLOUD|VERTEX|GCLOUD)_/i,
+    /^XAI_API_KEY$/i,
     /^AGY_ACCOUNT$/i
-  ]);
+  ];
+  if (config.home) {
+    blocked.push(/^XDG_(CONFIG|DATA|CACHE|STATE)_HOME$/i);
+  }
+  const clean = scrubPersonalEnv(baseEnv, blocked);
   if (config.home) {
     clean.HOME = config.home;
     clean[AGY_FORCE_FILE_TOKEN_STORAGE_ENV] = "1";
@@ -625,12 +638,24 @@ export class AntigravityAdapter implements AgentAdapter {
     }
   }
 
-  /** Probes `agy --help` once (cached) to learn which flags really exist. */
+  /** Probes `agy --help` once (cached on success; transient empty/failed probes retry). */
   getCliSupport(): Promise<AgyCliSupport> {
     if (!this.supportPromise) {
-      this.supportPromise = this.probeHelp(this.bin)
-        .then(parseAgyHelp)
-        .catch(() => parseAgyHelp(""));
+      const pending = this.probeHelp(this.bin)
+        .then((text) => {
+          const parsed = parseAgyHelp(text);
+          if (!text.trim() && this.supportPromise === pending) {
+            this.supportPromise = null;
+          }
+          return parsed;
+        })
+        .catch(() => {
+          if (this.supportPromise === pending) {
+            this.supportPromise = null;
+          }
+          return parseAgyHelp("");
+        });
+      this.supportPromise = pending;
     }
     return this.supportPromise;
   }
@@ -788,16 +813,30 @@ export class AntigravityAdapter implements AgentAdapter {
   }
 
   private sendOnce(req: AgentRequest, env: NodeJS.ProcessEnv, support: AgyCliSupport): Promise<AgentResponse> {
+    if (req.signal?.aborted) {
+      return Promise.resolve({
+        agent: this.id,
+        text: "",
+        error: "Aborted",
+        usage: classifyUsageSignal({ agentId: this.id, error: "Aborted" })
+      });
+    }
     return new Promise<AgentResponse>((resolve) => {
       const child = this.spawnFn(this.bin, this.buildArgs(req, "json", support), {
         cwd: req.cwd ?? this.workspace,
         env,
+        detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe"]
       });
 
+      const MAX_JSON_STDOUT = 8 * 1024 * 1024;
+      const MAX_STDERR = 64 * 1024;
       let stdout = "";
       let stderr = "";
+      const stdoutDecoder = new StringDecoder("utf8");
+      const stderrDecoder = new StringDecoder("utf8");
       let settled = false;
+      const selection = this.resolveSelection(req);
 
       const finish = (res: AgentResponse) => {
         if (settled) return;
@@ -807,7 +846,7 @@ export class AntigravityAdapter implements AgentAdapter {
       };
 
       const onAbort = () => {
-        child.kill("SIGTERM");
+        killProcessTree(child);
         finish({
           agent: this.id,
           text: stdout.trim(),
@@ -818,10 +857,14 @@ export class AntigravityAdapter implements AgentAdapter {
       req.signal?.addEventListener("abort", onAbort, { once: true });
 
       child.stdout?.on("data", (chunk: Buffer | string) => {
-        stdout += chunk.toString();
+        const text = typeof chunk === "string" ? chunk : stdoutDecoder.write(chunk);
+        if (stdout.length < MAX_JSON_STDOUT) {
+          stdout += text.slice(0, MAX_JSON_STDOUT - stdout.length);
+        }
       });
       child.stderr?.on("data", (chunk: Buffer | string) => {
-        stderr += chunk.toString();
+        const text = typeof chunk === "string" ? chunk : stderrDecoder.write(chunk);
+        stderr = appendBoundedTail(stderr, text, MAX_STDERR);
       });
       child.on("error", (err) => {
         finish({
@@ -832,6 +875,8 @@ export class AntigravityAdapter implements AgentAdapter {
         });
       });
       child.on("close", (code) => {
+        stdout += stdoutDecoder.end();
+        stderr = appendBoundedTail(stderr, stderrDecoder.end(), MAX_STDERR);
         if (code !== 0 && code !== null) {
           const errText = agyJsonError(stdout) || stderr.trim() || `${this.bin} exited with code ${code}`;
           finish({
@@ -850,6 +895,9 @@ export class AntigravityAdapter implements AgentAdapter {
         const trimmed = stdout.trim();
         try {
           const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+          const parsedModel =
+            typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : selection.model;
+          const contextWindow = inferContextWindow(this.id, parsedModel);
           if (typeof parsed.error === "string" && parsed.error.trim()) {
             finish({
               agent: this.id,
@@ -867,11 +915,22 @@ export class AntigravityAdapter implements AgentAdapter {
           if (typeof parsed.response === "string" || typeof parsed.status === "string") {
             const interpreted = interpretAgyResult(parsed);
             const rawUsage = extractAgyRawUsage(parsed);
+            const contextUsage =
+              rawUsage?.inputTokens !== undefined
+                ? {
+                    usedTokens: rawUsage.inputTokens,
+                    contextWindow,
+                    outputTokens: rawUsage.outputTokens,
+                    model: parsedModel,
+                    source: this.id
+                  }
+                : undefined;
             finish({
               agent: this.id,
               text: interpreted.text,
               error: interpreted.error,
               conversationId: interpreted.conversationId,
+              ...(contextUsage ? { contextUsage } : {}),
               usage: classifyUsageSignal({
                 agentId: this.id,
                 rawUsage,
@@ -894,10 +953,21 @@ export class AntigravityAdapter implements AgentAdapter {
                 ? parsed.conversation_id
                 : undefined;
           const rawUsage = extractAgyRawUsage(parsed);
+          const contextUsage =
+            rawUsage?.inputTokens !== undefined
+              ? {
+                  usedTokens: rawUsage.inputTokens,
+                  contextWindow,
+                  outputTokens: rawUsage.outputTokens,
+                  model: parsedModel,
+                  source: this.id
+                }
+              : undefined;
           finish({
             agent: this.id,
             text,
             conversationId,
+            ...(contextUsage ? { contextUsage } : {}),
             usage: classifyUsageSignal({ agentId: this.id, rawUsage }),
             raw: parsed
           });

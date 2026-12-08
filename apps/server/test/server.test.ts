@@ -158,7 +158,15 @@ describe("HTTP/SSE Hono server", () => {
       body: JSON.stringify({ prompt: "Refactor this unit test" })
     });
     const routeBody = (await routeRes.json()) as { agentId: string };
-    expect(routeBody.agentId).toBe("claude");
+    expect(routeBody.agentId).toBe("antigravity");
+
+    const designRouteRes = await fetch(`${baseUrl}/api/route`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: "Design the UI layout and architecture" })
+    });
+    const designRouteBody = (await designRouteRes.json()) as { agentId: string };
+    expect(designRouteBody.agentId).toBe("claude");
   });
 
   it("streams SSE events from /api/chat/stream and supports grok reply + context endpoints", async () => {
@@ -173,7 +181,7 @@ describe("HTTP/SSE Hono server", () => {
     const sseText = await streamRes.text();
     expect(sseText).toContain("event: route");
     expect(sseText).toContain("event: delta");
-    expect(sseText).toContain('"text":"claude:"');
+    expect(sseText).toContain('"text":"antigravity:"');
     expect(sseText).toContain('"text":"Fix bug in parser"');
     expect(sseText).toContain("event: done");
 
@@ -1896,11 +1904,19 @@ describe("HTTP/SSE Hono server", () => {
 
     const telemRes = await fetch(`${baseUrl}/api/telemetry?workspaceId=${ws.id}`);
     const telem = (await telemRes.json()) as {
-      contextBudget: { usedChars: number; injected: boolean; rootHasAgentsMd: boolean };
+      contextBudget: {
+        usedChars: number;
+        injected: boolean;
+        injectionMode: string;
+        rootHasAgentsMd: boolean;
+        sources: Array<{ layer: string }>;
+      };
     };
-    expect(telem.contextBudget.injected).toBe(false);
+    expect(telem.contextBudget.injected).toBe(true);
+    expect(telem.contextBudget.injectionMode).toBe("global-only");
     expect(telem.contextBudget.rootHasAgentsMd).toBe(true);
-    expect(telem.contextBudget.usedChars).toBe(0);
+    expect(telem.contextBudget.usedChars).toBeGreaterThan(0);
+    expect(telem.contextBudget.sources.every((s) => s.layer === "global")).toBe(true);
 
     // Corrupt legacy DB value (>105% of window) is automatically sanitized on read
     const corrupt = db.createThread({

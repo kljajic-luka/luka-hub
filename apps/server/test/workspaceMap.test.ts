@@ -23,6 +23,7 @@ import {
   normalizeRolePath,
   parseLessonLine,
   parseLessonsMarkdown,
+  resolveContextInjectionMode,
   resolveWorkspaceRoles,
   shouldInjectContextBundle,
   validateRolePaths
@@ -208,16 +209,18 @@ describe("workspace map: role paths", () => {
 });
 
 describe("workspace map: AGENTS.md injection rule", () => {
-  it("stops the context bundle prefix only for repo workspaces with an AGENTS.md", () => {
+  it("uses global-only for repos with AGENTS.md so Layer 1 Global Brain is never dropped", () => {
+    expect(resolveContextInjectionMode({ workspaceKind: "repo", rootHasAgentsMd: true })).toBe("global-only");
+    expect(resolveContextInjectionMode({ workspaceKind: "repo", rootHasAgentsMd: false })).toBe("full");
+    expect(resolveContextInjectionMode({ workspaceKind: "brain", rootHasAgentsMd: true })).toBe("full");
+    expect(
+      resolveContextInjectionMode({ workspaceKind: "repo", rootHasAgentsMd: false, resumedSession: true })
+    ).toBe("none");
+    expect(
+      resolveContextInjectionMode({ workspaceKind: "brain", rootHasAgentsMd: false, includeContext: false })
+    ).toBe("none");
     expect(shouldInjectContextBundle({ workspaceKind: "repo", rootHasAgentsMd: true })).toBe(false);
     expect(shouldInjectContextBundle({ workspaceKind: "repo", rootHasAgentsMd: false })).toBe(true);
-    expect(shouldInjectContextBundle({ workspaceKind: "brain", rootHasAgentsMd: true })).toBe(true);
-    expect(
-      shouldInjectContextBundle({ workspaceKind: "repo", rootHasAgentsMd: false, resumedSession: true })
-    ).toBe(false);
-    expect(
-      shouldInjectContextBundle({ workspaceKind: "brain", rootHasAgentsMd: false, includeContext: false })
-    ).toBe(false);
   });
 });
 
@@ -416,7 +419,7 @@ describe("workspace map: persistence and API", () => {
 });
 
 describe("workspace map: turns and views", () => {
-  it("drops the context bundle prefix for repos with AGENTS.md but keeps hub-questions and handoff briefs", async () => {
+  it("preserves Global Brain Layer 1 for repos with AGENTS.md while skipping duplicate Layer 2 repo files", async () => {
     const contexts: Array<string | undefined> = [];
     const { req, db, registerRepo } = await createTestApp(async (r) => {
       contexts.push(r.context);
@@ -443,10 +446,13 @@ describe("workspace map: turns and views", () => {
     expect(contexts).toHaveLength(2);
     const [agentsCtx, plainCtx] = contexts;
     expect(agentsCtx).not.toContain("STATE_MARKER");
-    expect(agentsCtx).not.toContain("GLOBAL RULES");
+    expect(agentsCtx).not.toContain("REPO_RULES_MARKER");
+    expect(agentsCtx).toContain("GLOBAL RULES");
     expect(agentsCtx).toContain("COMPACTED SESSION HANDOFF");
     expect(agentsCtx).toContain("COMPACT_BRIEF_MARKER");
     expect(agentsCtx).toContain("HUB INTERACTIVE QUESTIONS");
+    // Static Global Brain comes BEFORE volatile COMPACTED SESSION HANDOFF for KV cache stability.
+    expect(agentsCtx!.indexOf("GLOBAL RULES")).toBeLessThan(agentsCtx!.indexOf("COMPACTED SESSION HANDOFF"));
     expect(plainCtx).toContain("PLAIN_STATE_MARKER");
     expect(plainCtx).toContain("HUB INTERACTIVE QUESTIONS");
   });

@@ -134,7 +134,7 @@ export function inferContextWindow(agentId: string, model?: string): number | un
   if (/gemini-(?:2\.5|3|4)|orchestrator/i.test(normModel)) {
     return 1_000_000;
   }
-  if (/claude-(?:opus|sonnet)-5|(?:\[1m\]|\b1m\b)/i.test(normModel)) {
+  if (/claude-(?:opus|sonnet|fable)-5|(?:\[1m\]|\b1m\b)/i.test(normModel)) {
     return 1_000_000;
   }
   if (normModel.startsWith("claude-")) {
@@ -190,20 +190,23 @@ export function classifyUsageSignal(opts: {
     };
   }
 
-  const combined = [opts.error, opts.stderr].filter(Boolean).join("\n").trim();
+  const stderrTail = opts.stderr ? opts.stderr.trim().slice(-800) : "";
+  const combined = [opts.error, stderrTail].filter(Boolean).join("\n").trim();
   const hasFailure =
     combined.length > 0 ||
     (opts.exitCode !== undefined && opts.exitCode !== null && opts.exitCode !== 0);
 
   if (hasFailure) {
     const rateLimitRegex =
-      /429|rate.?limit|too many requests|quota|resource_exhausted|usage limit|overloaded|hit your limit/i;
+      /\b429\b|rate.?limit|too many requests|\bquota\b|resource_exhausted|usage limit|overloaded|high demand|hit your limit/i;
 
     if (rateLimitRegex.test(combined)) {
       const { retryAfterSeconds, cooldownUntil } = parseRetryAfterSeconds(combined, opts.now);
-      const code = /quota|resource_exhausted|hit your limit/i.test(combined)
+      const isHardQuota = /usage limit|hit your limit|quota\s*(?:exceeded|exhausted)|resource_exhausted/i.test(combined);
+      const isTransientDemand = /\b429\b|too many requests|overloaded|high demand/i.test(combined);
+      const code = isHardQuota
         ? "quota_exceeded"
-        : /overloaded/i.test(combined)
+        : isTransientDemand && /overloaded|high demand/i.test(combined)
           ? "overloaded"
           : "rate_limited";
       const label = cooldownUntil ? formatCooldownLabel(cooldownUntil) : "Rate-limited";

@@ -122,9 +122,10 @@ import {
   isFileRolePath,
   parseLessonsMarkdown,
   readRoleFile,
+  resolveContextInjectionMode,
+  resolveRolePath,
   resolveWorkspaceRoles,
   rootHasAgentsMd,
-  shouldInjectContextBundle,
   validateRolePaths,
   type RoleSourceView
 } from "./workspaceMap.js";
@@ -422,13 +423,17 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const safePath = workspaces.assertWorkspaceAllowed(workspace);
     const { roles } = resolveWorkspaceRoles(workspace);
-    // Record folders follow the workspace map; a role mapped to one Markdown file is read
-    // in place by the views instead (the record store keeps its default folder).
     const projectLayout =
       workspace.kind === "repo"
         ? {
-            ...(isFileRolePath(roles.decisions) ? {} : { decisionsDir: roles.decisions }),
-            ...(isFileRolePath(roles.lessons) ? {} : { lessonsDir: roles.lessons })
+            statePath: roles.state,
+            handoffPath: roles.handoff,
+            ...(isFileRolePath(roles.decisions)
+              ? { decisionsFilePath: roles.decisions }
+              : { decisionsDir: roles.decisions }),
+            ...(isFileRolePath(roles.lessons)
+              ? { lessonsFilePath: roles.lessons }
+              : { lessonsDir: roles.lessons })
           }
         : undefined;
     const store = new LayeredContextStore({
@@ -591,9 +596,35 @@ export function createAppServer(deps: AppServerDeps) {
     return { workspace, thread, targetDir };
   };
 
+  const buildAgentRouteHealth = (workspaceId: string) => {
+    const summary = db.getUsageSummary(workspaceId);
+    const nowMs = Date.now();
+    const health: Record<string, { cooldownActive?: boolean; lowQuota?: boolean }> = {};
+    for (const entry of summary) {
+      const cooldownActive = Boolean(
+        entry.lastCooldownUntil &&
+          Number.isFinite(Date.parse(entry.lastCooldownUntil)) &&
+          Date.parse(entry.lastCooldownUntil) > nowMs
+      );
+      health[entry.agent] = { cooldownActive };
+    }
+    if (deps.accounts) {
+      const claudeLeft = deps.accounts.claudeFiveHourLeft();
+      if (claudeLeft && claudeLeft.left <= 0.08) {
+        health.claude = { ...health.claude, lowQuota: true };
+      }
+      const agySnap = deps.accounts.cachedAgyQuota();
+      if (agySnap?.groups.some((g) => g.windows.some((w) => w.usedFraction >= 0.92))) {
+        health.antigravity = { ...health.antigravity, lowQuota: true };
+      }
+    }
+    return health;
+  };
+
   const buildTurnContext = async (opts: {
     store: LayeredContextStore;
     workspace: WorkspaceRecord;
+    cwd?: string;
     includeContext?: boolean;
     adapterIsStub: boolean;
     runId: string;
@@ -601,24 +632,32 @@ export function createAppServer(deps: AppServerDeps) {
     compactedSummary?: string | null;
     priorThreadContext?: string | null;
   }): Promise<{ context?: string; usedChars: number }> => {
-    const injectBundle = shouldInjectContextBundle({
+    const checkDir = opts.cwd || opts.workspace.path;
+    const injectionMode = resolveContextInjectionMode({
       workspaceKind: opts.workspace.kind,
       rootHasAgentsMd:
-        opts.workspace.kind === "repo" && (await rootHasAgentsMd(opts.workspace.path)),
+        opts.workspace.kind === "repo" && (await rootHasAgentsMd(checkDir)),
       includeContext: opts.includeContext,
       resumedSession: opts.resumedSession
     });
-    const bundleResult = injectBundle ? await opts.store.buildContextBundleWithMeta() : undefined;
+    const bundleResult =
+      injectionMode === "none"
+        ? undefined
+        : await opts.store.buildContextBundleWithMeta(undefined, {
+            mode: injectionMode === "global-only" ? "global-only" : "full"
+          });
+    // Static context bundle ALWAYS comes first; volatile handoff/session briefs & runId follow
+    // so prompt KV-cache prefixes stay byte-stable across turns.
     const baseParts: string[] = [];
+    if (bundleResult?.bundle) {
+      baseParts.push(bundleResult.bundle);
+    }
     if (!opts.resumedSession && opts.compactedSummary?.trim()) {
       baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.compactedSummary.trim()}`);
     } else if (!opts.resumedSession && opts.priorThreadContext?.trim()) {
       baseParts.push(
         `=== PRIOR THREAD CONTEXT ===\n(Continuing this thread in a fresh CLI session. Earlier messages in this thread:)\n${opts.priorThreadContext.trim()}`
       );
-    }
-    if (bundleResult?.bundle) {
-      baseParts.push(bundleResult.bundle);
     }
     const baseContext = baseParts.join("\n\n");
     if (opts.adapterIsStub) {
@@ -883,13 +922,16 @@ export function createAppServer(deps: AppServerDeps) {
     commitMessage: string;
     worktreePath?: string | null;
   }) {
-    const statePath = path.join(opts.workspace.path, "STATE.md");
+    const { roles } = resolveWorkspaceRoles(opts.workspace);
+    const stateRel = roles.state || "STATE.md";
+    const statePath = resolveRolePath(opts.workspace.path, stateRel, "state");
+    await fs.mkdir(path.dirname(statePath), { recursive: true });
     const tmpPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmpPath, opts.nextState, "utf8");
     await fs.rename(tmpPath, statePath);
     await commitLocalFileIfClean({
       repoPath: opts.workspace.path,
-      relPath: "STATE.md",
+      relPath: stateRel,
       commitMessage: opts.commitMessage,
       worktreePath: opts.worktreePath,
       personalGitName: deps.personalGitName,
@@ -1141,14 +1183,15 @@ export function createAppServer(deps: AppServerDeps) {
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
     }
-    const { store } = resolveWorkspaceContext(body.workspaceId);
+    const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
     const [availableAgents, personas] = await Promise.all([
       orchestrator.getAvailableAgentIds(),
       store.listPersonas()
     ]);
     const decision = routePrompt(body.prompt, {
       availableAgents,
-      knownPersonaIds: personas.map((p) => p.id)
+      knownPersonaIds: personas.map((p) => p.id),
+      agentHealth: buildAgentRouteHealth(workspace.id)
     });
     return c.json(decision);
   });
@@ -1197,7 +1240,8 @@ export function createAppServer(deps: AppServerDeps) {
         requested === "auto"
           ? routePrompt(body.prompt, {
               availableAgents,
-              knownPersonaIds: personas.map((p) => p.id)
+              knownPersonaIds: personas.map((p) => p.id),
+              agentHealth: buildAgentRouteHealth(workspace.id)
             })
           : {
               agentId: requested,
@@ -1251,6 +1295,7 @@ export function createAppServer(deps: AppServerDeps) {
       const { context, usedChars: contextChars } = await buildTurnContext({
         store,
         workspace,
+        cwd: target.cwd,
         includeContext: body.includeContext,
         adapterIsStub: adapter.stub,
         runId: chatRunId,
@@ -1467,7 +1512,8 @@ export function createAppServer(deps: AppServerDeps) {
         requested === "auto"
           ? routePrompt(body.prompt, {
               availableAgents,
-              knownPersonaIds: personas.map((p) => p.id)
+              knownPersonaIds: personas.map((p) => p.id),
+              agentHealth: buildAgentRouteHealth(workspace.id)
             })
           : {
               agentId: requested,
@@ -1514,6 +1560,7 @@ export function createAppServer(deps: AppServerDeps) {
       const { context, usedChars: contextChars } = await buildTurnContext({
         store,
         workspace,
+        cwd: target.cwd,
         includeContext: body.includeContext,
         adapterIsStub: adapter.stub,
         runId: streamRunId,
@@ -3860,18 +3907,22 @@ export function createAppServer(deps: AppServerDeps) {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const refreshTools = c.req.query("refresh") === "1";
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const [agentSummaries, usageSummary, bundleMeta, hasRootAgentsMd, personas, tools] = await Promise.all([
-      listAgentSummaries(),
-      Promise.resolve(db.getUsageSummary(workspace.id)),
-      store.buildContextBundleWithMeta(),
-      workspace.kind === "repo" ? rootHasAgentsMd(workspace.path) : Promise.resolve(false),
-      store.listPersonas(),
-      toolsMonitor.getStatus(refreshTools)
-    ]);
-    const bundleInjected = shouldInjectContextBundle({
+    const hasRootAgentsMd =
+      workspace.kind === "repo" ? await rootHasAgentsMd(workspace.path) : false;
+    const injectionMode = resolveContextInjectionMode({
       workspaceKind: workspace.kind,
       rootHasAgentsMd: hasRootAgentsMd
     });
+    const bundleInjected = injectionMode !== "none";
+    const [agentSummaries, usageSummary, bundleMeta, personas, tools] = await Promise.all([
+      listAgentSummaries(),
+      Promise.resolve(db.getUsageSummary(workspace.id)),
+      store.buildContextBundleWithMeta(undefined, {
+        mode: injectionMode === "global-only" ? "global-only" : "full"
+      }),
+      store.listPersonas(),
+      toolsMonitor.getStatus(refreshTools)
+    ]);
 
     const usageByAgent = new Map(usageSummary.map((u) => [u.agent, u]));
     const pendingGrokCount = db.countPendingGrokRequests(workspace.id);
@@ -3912,6 +3963,7 @@ export function createAppServer(deps: AppServerDeps) {
         truncated: bundleInjected ? bundleMeta.truncated : false,
         sources: bundleInjected ? bundleMeta.sources : [],
         injected: bundleInjected,
+        injectionMode,
         rootHasAgentsMd: hasRootAgentsMd
       },
       grok: {

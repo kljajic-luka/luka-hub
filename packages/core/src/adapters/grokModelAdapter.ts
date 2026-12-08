@@ -8,6 +8,9 @@ import type {
   HandoffPayload
 } from "../types.js";
 import {
+  classifyUsageSignal
+} from "./usageParser.js";
+import {
   formatHandoffPrompt,
   formatPromptWithContext,
   type FetchLike
@@ -70,17 +73,19 @@ export class GrokModelAdapter implements AgentAdapter {
         authorization: `Bearer ${this.apiKey}`
       },
       body: JSON.stringify({
-        model: this.model,
+        model: req.model || this.model,
         input
       }),
       signal: req.signal
     });
 
     if (!res.ok) {
+      const error = `xAI Responses API error: ${res.status} ${res.statusText}`;
       return {
         agent: this.id,
         text: "",
-        error: `xAI Responses API error: ${res.status} ${res.statusText}`
+        error,
+        usage: classifyUsageSignal({ agentId: this.id, error, exitCode: res.status })
       };
     }
 
@@ -102,6 +107,7 @@ export class GrokModelAdapter implements AgentAdapter {
       agent: this.id,
       text,
       conversationId: data.id,
+      usage: classifyUsageSignal({ agentId: this.id }),
       raw: data
     };
   }

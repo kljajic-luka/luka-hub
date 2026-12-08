@@ -22,7 +22,7 @@ import type {
   WorkspaceContextSummary
 } from "../types.js";
 import type { ContextStore } from "./contextStore.js";
-import { RepoHubStore, truncateText } from "./repoHubStore.js";
+import { compactStateForBundle, RepoHubStore, truncateText } from "./repoHubStore.js";
 
 export interface StarterPersonaTemplate {
   id: string;
@@ -84,7 +84,7 @@ export const STARTER_PERSONAS: readonly StarterPersonaTemplate[] = [
 const STARTER_GLOBAL_AGENTS = [
   "# Global Personal Rules (`AGENTS.md`)",
   "",
-  "This directory (`BRAIN_DIR`, `~/luka-brain`) is Luka's personal Global Brain. It holds only lessons and preferences that apply to every repo. Project and hub decisions, state and lessons live in each repo (`docs/adr`, its state file, `docs/LESSONS.md`).",
+  "This directory (`BRAIN_DIR`, `~/luka-brain`) is Luka's personal Global Brain. It holds only lessons and preferences that apply to every repo. When repo `AGENTS.md` contradicts Global Brain defaults, follow repo `AGENTS.md`. Project and hub decisions, state and lessons live in each repo (`docs/adr`, its state file, `docs/LESSONS.md`).",
   "",
   "## Boundaries",
   "- Personal accounts only: GitHub `kljajic-luka`, Luka's personal Claude login (`CLAUDE_CONFIG_DIR=~/.claude-personal`), and up to three of Luka's own Google AI Pro accounts for `agy`, each signed in once in its own hub folder.",
@@ -243,11 +243,13 @@ export interface LayeredContextStoreOptions {
   brainDir: string;
   projectDir?: string;
   /**
-   * Where the project layer keeps its decision and lesson records (repo-relative
-   * directories). Defaults to the hub conventions `docs/decisions` and `docs/lessons`;
-   * the workspace map (ADR 0014) can point them elsewhere.
+   * Where the project layer keeps its state, handoff, decision, and lesson records.
+   * Defaults to the hub conventions; the workspace map (ADR 0014) can point them elsewhere.
    */
-  projectLayout?: Pick<RepoStoreLayout, "decisionsDir" | "lessonsDir">;
+  projectLayout?: Pick<
+    RepoStoreLayout,
+    "decisionsDir" | "lessonsDir" | "statePath" | "handoffPath" | "decisionsFilePath" | "lessonsFilePath"
+  >;
   defaultMaxChars?: number;
   autoSeed?: boolean;
 }
@@ -282,7 +284,11 @@ export class LayeredContextStore implements ContextStore {
           ideasDir: "docs/ideas",
           adrDir: "docs/adr",
           decisionsDir: options.projectLayout?.decisionsDir ?? "docs/decisions",
-          lessonsDir: options.projectLayout?.lessonsDir ?? "docs/lessons"
+          lessonsDir: options.projectLayout?.lessonsDir ?? "docs/lessons",
+          statePath: options.projectLayout?.statePath ?? "STATE.md",
+          handoffPath: options.projectLayout?.handoffPath ?? null,
+          decisionsFilePath: options.projectLayout?.decisionsFilePath,
+          lessonsFilePath: options.projectLayout?.lessonsFilePath
         })
       : undefined;
   }
@@ -470,41 +476,37 @@ export class LayeredContextStore implements ContextStore {
     return this.activeStore.getSummary();
   }
 
-  async buildContextBundleWithMeta(maxChars = this.defaultMaxChars): Promise<ContextBundleResult> {
+  async buildContextBundleWithMeta(
+    maxChars = this.defaultMaxChars,
+    opts?: { mode?: "full" | "global-only" }
+  ): Promise<ContextBundleResult> {
     await this.ensureSeeded();
+    const globalOnlyMode = this.isGlobalOnly || opts?.mode === "global-only";
 
     const [
       globalRules,
       globalProfile,
-      globalIdeas,
       globalDecisions,
+      globalAdrs,
       globalLessons,
+      globalIdeas,
       personas,
       globalState,
-      globalAdrs,
       globalTurns
     ] = await Promise.all([
       this.globalStore.readRules(),
       this.globalStore.readProfile(),
-      this.globalStore.listIdeas(),
       this.globalStore.listDecisions({ status: "current" }),
+      this.isGlobalOnly ? this.globalStore.listAdrs() : Promise.resolve([]),
       this.globalStore.listLessons(),
+      this.globalStore.listIdeas(),
       this.listPersonas(),
       this.isGlobalOnly ? this.globalStore.readState() : Promise.resolve(""),
-      this.isGlobalOnly ? this.globalStore.listAdrs() : Promise.resolve([]),
       this.isGlobalOnly ? this.globalStore.readRecentTurns(3) : Promise.resolve([])
     ]);
 
+    // Static Global Brain Layer 1 first for KV-cache prefix stability across repos/turns.
     const globalSections: BundleSectionSpec[] = [];
-    if (globalRules.trim()) {
-      globalSections.push({
-        layer: "global",
-        kind: "rules",
-        label: "Global Rules (AGENTS.md)",
-        path: "AGENTS.md",
-        text: `=== GLOBAL RULES (AGENTS.md) ===\n${globalRules.trim()}`
-      });
-    }
     if (globalProfile.trim()) {
       globalSections.push({
         layer: "global",
@@ -512,6 +514,15 @@ export class LayeredContextStore implements ContextStore {
         label: "Global Profile (PROFILE.md)",
         path: "PROFILE.md",
         text: `=== GLOBAL PROFILE (PROFILE.md) ===\n${globalProfile.trim()}`
+      });
+    }
+    if (globalRules.trim()) {
+      globalSections.push({
+        layer: "global",
+        kind: "rules",
+        label: "Global Rules (AGENTS.md)",
+        path: "AGENTS.md",
+        text: `=== GLOBAL RULES (AGENTS.md) ===\n${globalRules.trim()}`
       });
     }
     if (globalDecisions.length > 0) {
@@ -524,6 +535,19 @@ export class LayeredContextStore implements ContextStore {
         label: "Global Current Decisions",
         path: "decisions",
         text: `=== GLOBAL CURRENT DECISIONS ===\n${decisionLines}`
+      });
+    }
+    if (globalAdrs.length > 0) {
+      const recentAdrs = globalAdrs
+        .slice(0, 5)
+        .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)
+        .join("\n");
+      globalSections.push({
+        layer: "global",
+        kind: "adrs",
+        label: "Global Recent ADRs",
+        path: "adr",
+        text: `=== GLOBAL RECENT ADRS ===\n${recentAdrs}`
       });
     }
     if (globalLessons.length > 0) {
@@ -539,54 +563,41 @@ export class LayeredContextStore implements ContextStore {
         text: `=== GLOBAL LESSONS ===\n${lessonLines}`
       });
     }
+    if (personas.length > 0) {
+      const personaLines = personas.map((p) => `- ${p.handle} (${p.role})`).join("\n");
+      globalSections.push({
+        layer: "global",
+        kind: "personas",
+        label: "Available Personas",
+        path: "personas",
+        text: `=== AVAILABLE PERSONAS ===\n${personaLines}`
+      });
+    }
+    if (globalIdeas.length > 0) {
+      const recent = globalIdeas
+        .slice(0, this.isGlobalOnly ? 5 : 3)
+        .map((i) => `- [${i.date}] (${i.agent}) ${i.title}`)
+        .join("\n");
+      globalSections.push({
+        layer: "global",
+        kind: "ideas",
+        label: "Global Recent Ideas",
+        path: "ideas",
+        text: `=== GLOBAL RECENT IDEAS ===\n${recent}`
+      });
+    }
 
-    if (this.isGlobalOnly) {
-      if (globalState.trim()) {
+    if (globalOnlyMode) {
+      if (this.isGlobalOnly && globalState.trim()) {
         globalSections.push({
           layer: "global",
           kind: "state",
           label: "Global State (STATE.md)",
           path: "STATE.md",
-          text: `=== GLOBAL STATE (STATE.md) ===\n${globalState.trim()}`
+          text: `=== GLOBAL STATE (STATE.md) ===\n${compactStateForBundle(globalState)}`
         });
       }
-      if (globalIdeas.length > 0) {
-        const recent = globalIdeas
-          .slice(0, 5)
-          .map((i) => `- [${i.date}] (${i.agent}) ${i.title}`)
-          .join("\n");
-        globalSections.push({
-          layer: "global",
-          kind: "ideas",
-          label: "Global Recent Ideas",
-          path: "ideas",
-          text: `=== GLOBAL RECENT IDEAS ===\n${recent}`
-        });
-      }
-      if (globalDecisions.length === 0 && globalAdrs.length > 0) {
-        const recentAdrs = globalAdrs
-          .slice(0, 5)
-          .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)
-          .join("\n");
-        globalSections.push({
-          layer: "global",
-          kind: "adrs",
-          label: "Global Recent ADRs",
-          path: "adr",
-          text: `=== GLOBAL RECENT ADRS ===\n${recentAdrs}`
-        });
-      }
-      if (personas.length > 0) {
-        const personaLines = personas.map((p) => `- ${p.handle} (${p.role})`).join("\n");
-        globalSections.push({
-          layer: "global",
-          kind: "personas",
-          label: "Available Personas",
-          path: "personas",
-          text: `=== AVAILABLE PERSONAS ===\n${personaLines}`
-        });
-      }
-      if (globalTurns.length > 0) {
+      if (this.isGlobalOnly && globalTurns.length > 0) {
         const turnLines = globalTurns
           .map((t) => `- [${t.agent}] ${t.output.slice(0, 300)}`)
           .join("\n");
@@ -604,45 +615,25 @@ export class LayeredContextStore implements ContextStore {
       return finalizeSections(globalSections, [], maxChars);
     }
 
-    // Two-layer mode: Global Brain + Active Project
-    if (globalIdeas.length > 0) {
-      const recentGlobalIdeas = globalIdeas
-        .slice(0, 3)
-        .map((i) => `- [${i.date}] (${i.agent}) ${i.title}`)
-        .join("\n");
-      globalSections.push({
-        layer: "global",
-        kind: "ideas",
-        label: "Global Recent Ideas",
-        path: "ideas",
-        text: `=== GLOBAL RECENT IDEAS ===\n${recentGlobalIdeas}`
-      });
-    }
-    if (personas.length > 0) {
-      const personaLines = personas.map((p) => `- ${p.handle} (${p.role})`).join("\n");
-      globalSections.push({
-        layer: "global",
-        kind: "personas",
-        label: "Available Personas",
-        path: "personas",
-        text: `=== AVAILABLE PERSONAS ===\n${personaLines}`
-      });
-    }
-
+    // Two-layer mode: Static Global Brain + Static Project Knowledge -> Volatile Project Tail.
     const projectStore = this.projectStore!;
     const [
       projRules,
       projState,
+      projHandoff,
       projIdeas,
       projDecisions,
+      projDecisionsMd,
       projLessons,
       projAdrs,
       projTurns
     ] = await Promise.all([
       projectStore.readRules(),
       projectStore.readState(),
+      projectStore.readHandoff(),
       projectStore.listIdeas(),
       projectStore.listDecisions({ status: "current" }),
+      projectStore.readDecisionsMarkdown(),
       projectStore.listLessons(),
       projectStore.listAdrs(),
       projectStore.readRecentTurns(3)
@@ -658,15 +649,6 @@ export class LayeredContextStore implements ContextStore {
         text: `=== PROJECT RULES (AGENTS.md) ===\n${projRules.trim()}`
       });
     }
-    if (projState.trim()) {
-      projectSections.push({
-        layer: "project",
-        kind: "state",
-        label: "Project State (STATE.md)",
-        path: "STATE.md",
-        text: `=== PROJECT STATE (STATE.md) ===\n${projState.trim()}`
-      });
-    }
     if (projDecisions.length > 0) {
       const lines = projDecisions
         .map((d) => `- [${d.topic}] ${d.decision}${d.why ? ` (Why: ${d.why})` : ""}`)
@@ -678,6 +660,28 @@ export class LayeredContextStore implements ContextStore {
         path: projectStore.decisionsDir,
         text: `=== PROJECT CURRENT DECISIONS ===\n${lines}`
       });
+    } else if (projDecisionsMd.trim() && projectStore.decisionsFilePath) {
+      projectSections.push({
+        layer: "project",
+        kind: "decisions",
+        label: `Project Decisions (${projectStore.decisionsFilePath})`,
+        path: projectStore.decisionsFilePath,
+        text: `=== PROJECT DECISIONS (${projectStore.decisionsFilePath}) ===\n${truncateText(projDecisionsMd.trim(), 1800).text}`
+      });
+    }
+    // Always include recent ADRs even when docs/decisions/ also has entries.
+    if (projAdrs.length > 0) {
+      const recentProjAdrs = projAdrs
+        .slice(0, 6)
+        .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)
+        .join("\n");
+      projectSections.push({
+        layer: "project",
+        kind: "adrs",
+        label: "Project Recent ADRs",
+        path: projectStore.adrDir,
+        text: `=== PROJECT RECENT ADRS ===\n${recentProjAdrs}`
+      });
     }
     if (projLessons.length > 0) {
       const lines = projLessons
@@ -688,7 +692,7 @@ export class LayeredContextStore implements ContextStore {
         layer: "project",
         kind: "lessons",
         label: "Project Lessons",
-        path: projectStore.lessonsDir,
+        path: projectStore.lessonsFilePath ?? projectStore.lessonsDir,
         text: `=== PROJECT LESSONS ===\n${lines}`
       });
     }
@@ -701,21 +705,27 @@ export class LayeredContextStore implements ContextStore {
         layer: "project",
         kind: "ideas",
         label: "Project Recent Ideas",
-        path: "docs/ideas",
+        path: projectStore.ideasDir,
         text: `=== PROJECT RECENT IDEAS ===\n${recentProjIdeas}`
       });
     }
-    if (projDecisions.length === 0 && projAdrs.length > 0) {
-      const recentProjAdrs = projAdrs
-        .slice(0, 5)
-        .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)
-        .join("\n");
+    // Volatile working state & handoff at the end of the bundle so static prefixes stay cache-warm.
+    if (projState.trim()) {
       projectSections.push({
         layer: "project",
-        kind: "adrs",
-        label: "Project Recent ADRs",
-        path: "docs/adr",
-        text: `=== PROJECT RECENT ADRS ===\n${recentProjAdrs}`
+        kind: "state",
+        label: `Project State (${projectStore.statePath})`,
+        path: projectStore.statePath,
+        text: `=== PROJECT STATE (${projectStore.statePath}) ===\n${compactStateForBundle(projState)}`
+      });
+    }
+    if (projHandoff.trim() && projectStore.handoffPath) {
+      projectSections.push({
+        layer: "project",
+        kind: "handoff",
+        label: `Project Handoff (${projectStore.handoffPath})`,
+        path: projectStore.handoffPath,
+        text: `=== PROJECT HANDOFF (${projectStore.handoffPath}) ===\n${truncateText(projHandoff.trim(), 1500).text}`
       });
     }
     if (projTurns.length > 0) {

@@ -161,12 +161,67 @@ export function truncateText(text: string, maxChars: number): { text: string; tr
   };
 }
 
+function normalizeRelativePath(rel: string): string {
+  return rel.trim().replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
+}
+
+function parseLessonLinesFromMarkdown(markdown: string, relPath: string): LessonRecord[] {
+  const cleaned = markdown.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ""));
+  const records: LessonRecord[] = [];
+  const lines = cleaned.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = /^\s*[-*]\s+(\d{4}-\d{2}-\d{2}):\s*(.+?)\s*(?:→|->)\s*(.+?)\s*$/.exec(lines[i] ?? "");
+    if (!match) continue;
+    const title = match[2].replace(/\s+/g, " ").trim();
+    const lesson = match[3].replace(/\s+/g, " ").trim();
+    if (!title || !lesson) continue;
+    records.push({
+      id: `${relPath}:${i + 1}`,
+      title,
+      lesson,
+      context: null,
+      date: match[1],
+      source: null,
+      filename: path.posix.basename(relPath),
+      path: relPath
+    });
+  }
+  return records.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+}
+
+export function compactStateForBundle(markdown: string, maxChars = 2200): string {
+  const trimmed = markdown.trim();
+  if (!trimmed || trimmed.length <= maxChars) return trimmed;
+  const parsed = parseStateMarkdown(trimmed);
+  const title = trimmed.match(/^#\s+.+$/m)?.[0]?.trim() || "# State";
+  const parts: string[] = [title];
+  if (parsed.updated) parts.push(`Updated: ${parsed.updated}`);
+  if (parsed.inFlight.length > 0) {
+    parts.push("## In flight", ...parsed.inFlight.slice(0, 8).map((item) => `- ${item}`));
+  }
+  if (parsed.next.length > 0) {
+    parts.push("## Next", ...parsed.next.slice(0, 8).map((item) => `- ${item}`));
+  }
+  if (parsed.openQuestions.length > 0) {
+    parts.push("## Open questions", ...parsed.openQuestions.slice(0, 8).map((item) => `- ${item}`));
+  }
+  if (parsed.done.length > 0) {
+    parts.push("## Recent Done", ...parsed.done.slice(0, 3).map((item) => `- ${item}`));
+  }
+  const compacted = parts.join("\n");
+  return compacted.length <= maxChars ? compacted : truncateText(compacted, maxChars).text;
+}
+
 export class RepoHubStore implements ContextStore {
   readonly hubDir: string;
   readonly ideasDir: string;
   readonly adrDir: string;
   readonly decisionsDir: string;
   readonly lessonsDir: string;
+  readonly statePath: string;
+  readonly handoffPath: string | null;
+  readonly decisionsFilePath?: string;
+  readonly lessonsFilePath?: string;
 
   constructor(
     hubDir: string = process.env.HUB_DIR || process.cwd(),
@@ -177,15 +232,31 @@ export class RepoHubStore implements ContextStore {
     const adrDir = normalizeRelativeDir(layout?.adrDir ?? "docs/adr");
     const decisionsDir = normalizeRelativeDir(layout?.decisionsDir ?? "docs/decisions");
     const lessonsDir = normalizeRelativeDir(layout?.lessonsDir ?? "docs/lessons");
-    // Validate layout directories against hubDir immediately so traversal is blocked.
+    const statePath = normalizeRelativePath(layout?.statePath ?? "STATE.md") || "STATE.md";
+    const handoffPath = layout?.handoffPath ? normalizeRelativePath(layout.handoffPath) || null : null;
+    const decisionsFilePath = layout?.decisionsFilePath
+      ? normalizeRelativePath(layout.decisionsFilePath) || undefined
+      : undefined;
+    const lessonsFilePath = layout?.lessonsFilePath
+      ? normalizeRelativePath(layout.lessonsFilePath) || undefined
+      : undefined;
+    // Validate layout paths against hubDir immediately so traversal is blocked.
     this.resolve(ideasDir);
     this.resolve(adrDir);
     this.resolve(decisionsDir);
     this.resolve(lessonsDir);
+    this.resolve(statePath);
+    if (handoffPath) this.resolve(handoffPath);
+    if (decisionsFilePath) this.resolve(decisionsFilePath);
+    if (lessonsFilePath) this.resolve(lessonsFilePath);
     this.ideasDir = ideasDir;
     this.adrDir = adrDir;
     this.decisionsDir = decisionsDir;
     this.lessonsDir = lessonsDir;
+    this.statePath = statePath;
+    this.handoffPath = handoffPath;
+    this.decisionsFilePath = decisionsFilePath;
+    this.lessonsFilePath = lessonsFilePath;
   }
 
   resolve(relativePath: string): string {
@@ -201,7 +272,17 @@ export class RepoHubStore implements ContextStore {
   }
 
   async readState(): Promise<string> {
-    return readOptionalFile(this.resolve("STATE.md"));
+    return readOptionalFile(this.resolve(this.statePath));
+  }
+
+  async readHandoff(): Promise<string> {
+    if (!this.handoffPath) return "";
+    return readOptionalFile(this.resolve(this.handoffPath));
+  }
+
+  async readDecisionsMarkdown(): Promise<string> {
+    if (!this.decisionsFilePath) return "";
+    return readOptionalFile(this.resolve(this.decisionsFilePath));
   }
 
   async writeState(summary: SessionSummary): Promise<string> {
@@ -223,7 +304,7 @@ export class RepoHubStore implements ContextStore {
       formatBullets(summary.openQuestions),
       ""
     ].join("\n");
-    await atomicWriteFile(this.resolve("STATE.md"), content);
+    await atomicWriteFile(this.resolve(this.statePath), content);
     return content;
   }
 
@@ -484,6 +565,10 @@ export class RepoHubStore implements ContextStore {
   }
 
   async listLessons(): Promise<LessonRecord[]> {
+    if (this.lessonsFilePath) {
+      const content = await readOptionalFile(this.resolve(this.lessonsFilePath));
+      return content ? parseLessonLinesFromMarkdown(content, this.lessonsFilePath) : [];
+    }
     const entries = await listMarkdownFilenames(this.resolve(this.lessonsDir));
     const records: LessonRecord[] = [];
     for (const filename of entries) {
@@ -537,7 +622,7 @@ export class RepoHubStore implements ContextStore {
     let lastUpdated = parsed.updated;
     if (!lastUpdated && stateContent.trim()) {
       try {
-        const stat = await fs.stat(this.resolve("STATE.md"));
+        const stat = await fs.stat(this.resolve(this.statePath));
         lastUpdated = stat.mtime.toISOString();
       } catch {
         lastUpdated = null;
@@ -567,7 +652,28 @@ export class RepoHubStore implements ContextStore {
   }
 
   async readRecentTurns(limit = 3): Promise<TurnRecord[]> {
-    const turnsRaw = await readOptionalFile(this.resolve(".hub/turns.jsonl"));
+    const turnsPath = this.resolve(".hub/turns.jsonl");
+    let handle: fs.FileHandle | null = null;
+    let turnsRaw = "";
+    try {
+      handle = await fs.open(turnsPath, "r");
+      const stat = await handle.stat();
+      if (stat.size <= 0) return [];
+      const readBytes = Math.min(stat.size, 65_536);
+      const offset = stat.size - readBytes;
+      const buf = Buffer.allocUnsafe(readBytes);
+      await handle.read(buf, 0, readBytes, offset);
+      turnsRaw = buf.toString("utf8");
+      if (offset > 0) {
+        const firstNewline = turnsRaw.indexOf("\n");
+        turnsRaw = firstNewline >= 0 ? turnsRaw.slice(firstNewline + 1) : "";
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
+    } finally {
+      await handle?.close().catch(() => undefined);
+    }
     if (!turnsRaw.trim()) return [];
     const lines = turnsRaw.trim().split("\n").slice(-limit);
     const parsed: TurnRecord[] = [];
@@ -585,11 +691,13 @@ export class RepoHubStore implements ContextStore {
     maxChars = 8000,
     layer: "global" | "project" = "project"
   ): Promise<ContextBundleResult> {
-    const [rules, state, ideas, currentDecisions, lessons, turns] = await Promise.all([
+    const [rules, state, handoff, ideas, currentDecisions, adrs, lessons, turns] = await Promise.all([
       this.readRules(),
       this.readState(),
+      this.readHandoff(),
       this.listIdeas(),
       this.listDecisions({ status: "current" }),
+      this.listAdrs(),
       this.listLessons(),
       this.readRecentTurns(3)
     ]);
@@ -601,20 +709,13 @@ export class RepoHubStore implements ContextStore {
       text: string;
     }> = [];
 
+    // Static instructions and durable decisions first for prompt-cache stability.
     if (rules.trim()) {
       sectionSpecs.push({
         kind: "rules",
         label: "Shared Rules (AGENTS.md)",
         path: "AGENTS.md",
         text: `=== SHARED RULES (AGENTS.md) ===\n${rules.trim()}`
-      });
-    }
-    if (state.trim()) {
-      sectionSpecs.push({
-        kind: "state",
-        label: "Current State (STATE.md)",
-        path: "STATE.md",
-        text: `=== CURRENT STATE (STATE.md) ===\n${state.trim()}`
       });
     }
     if (currentDecisions.length > 0) {
@@ -628,12 +729,24 @@ export class RepoHubStore implements ContextStore {
         text: `=== CURRENT DECISIONS ===\n${lines}`
       });
     }
+    if (adrs.length > 0) {
+      const recentAdrs = adrs
+        .slice(0, 5)
+        .map((a) => `- ${String(a.number).padStart(4, "0")}. ${a.title}`)
+        .join("\n");
+      sectionSpecs.push({
+        kind: "adrs",
+        label: "Recent ADRs",
+        path: this.adrDir,
+        text: `=== RECENT ADRS ===\n${recentAdrs}`
+      });
+    }
     if (lessons.length > 0) {
       const lines = lessons.slice(0, 10).map((l) => `- [${l.title}] ${l.lesson}`).join("\n");
       sectionSpecs.push({
         kind: "lessons",
         label: "Lessons",
-        path: this.lessonsDir,
+        path: this.lessonsFilePath ?? this.lessonsDir,
         text: `=== LESSONS ===\n${lines}`
       });
     }
@@ -647,6 +760,25 @@ export class RepoHubStore implements ContextStore {
         label: "Recent Ideas",
         path: this.ideasDir,
         text: `=== RECENT IDEAS ===\n${recentIdeas}`
+      });
+    }
+    // Volatile working state and handoff tail last.
+    if (state.trim()) {
+      const compactState = compactStateForBundle(state);
+      sectionSpecs.push({
+        kind: "state",
+        label: `Current State (${this.statePath})`,
+        path: this.statePath,
+        text: `=== CURRENT STATE (${this.statePath}) ===\n${compactState}`
+      });
+    }
+    if (handoff.trim() && this.handoffPath) {
+      const compactHandoff = truncateText(handoff.trim(), 1500).text;
+      sectionSpecs.push({
+        kind: "handoff",
+        label: `Handoff (${this.handoffPath})`,
+        path: this.handoffPath,
+        text: `=== HANDOFF (${this.handoffPath}) ===\n${compactHandoff}`
       });
     }
     if (turns.length > 0) {
