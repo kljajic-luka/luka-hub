@@ -9,13 +9,13 @@ import {
   AUTO_RUN_EFFORT,
   AUTO_RUN_LABEL,
   AUTO_RUN_MODEL,
-  MAX_CHANGED_FILES,
-  MAX_CHANGED_LINES,
   REQUIRED_CHECK,
+  SIZE_LIMITS,
   autoRunBranchName,
   checkDiffGuardrails,
   checkMergeReady,
   classifyPushback,
+  measureDiff,
   parseNumstat,
   parseRunResult,
   requiredCheckState,
@@ -827,7 +827,7 @@ export class AutoRunner {
       void this.diffStat(p.worktree).then((stat) => {
         if (!stat) return;
         if (stat.files.length) this.ledger.addFilesTouched(id, stat.files);
-        this.patch(id, { diff: { lines: stat.lines, files: stat.files.length } });
+        this.patch(id, { diff: { lines: stat.lines, files: stat.files.length, productionLines: stat.productionLines, productionFiles: stat.productionFiles } });
       });
     };
     const fallbackTail = turn.steer ? `## Luka's steer\n\n${turn.steer}` : turn.repair ? `## The runner's repair request\n\n${turn.prompt}` : "";
@@ -880,20 +880,20 @@ export class AutoRunner {
    * the files for the card and the board, and the line count against the budget. Diffing
    * against the moving `origin/main` instead would list everything merged since.
    */
-  async diffStat(worktree: string): Promise<{ files: string[]; lines: number } | null> {
+  async diffStat(worktree: string): Promise<{ files: string[]; lines: number; productionLines: number; productionFiles: number } | null> {
     const base = (await this.git(["merge-base", "origin/main", "HEAD"], worktree)).stdout.trim() || "origin/main";
     const numstat = await this.git(["diff", "--numstat", base], worktree);
     if (numstat.code !== 0) return null;
     const untracked = await this.git(["ls-files", "--others", "--exclude-standard"], worktree);
     const changed = parseNumstat(numstat.stdout);
-    let lines = changed.reduce((n, f) => n + f.additions + f.deletions, 0);
-    const files = new Set(changed.map((f) => f.path));
+    const seen = new Set(changed.map((f) => f.path));
     for (const f of untracked.stdout.split("\n").map((l) => l.trim()).filter(Boolean)) {
-      if (files.has(f)) continue;
-      files.add(f);
-      lines += countLines(path.join(worktree, f));
+      if (seen.has(f)) continue;
+      seen.add(f);
+      changed.push({ path: f, additions: countLines(path.join(worktree, f)), deletions: 0 });
     }
-    return { files: [...files], lines };
+    const size = measureDiff(changed);
+    return { files: [...seen], lines: size.lines, productionLines: size.productionLines, productionFiles: size.productionFiles };
   }
 
   /** Files changed in the worktree against main: committed, uncommitted and new. */
@@ -994,7 +994,7 @@ export class AutoRunner {
       .filter((r) => r.id !== id && !r.dryRun && (r.status === "running" || days.has(localDay(new Date(r.startedAt)))))
       .reverse()
       .map(board);
-    const text = renderBoard({ self: board(self), others, ...(self.diff ? { diff: self.diff } : {}), limits: { lines: MAX_CHANGED_LINES, files: MAX_CHANGED_FILES }, at: now });
+    const text = renderBoard({ self: board(self), others, ...(self.diff ? { diff: self.diff } : {}), limits: SIZE_LIMITS, at: now });
     const file = this.paths(self).boardFile;
     const body = (t: string | null) => t?.slice(t.indexOf("\n") + 1) ?? null;
     if (body(readText(file)) === body(text)) return;

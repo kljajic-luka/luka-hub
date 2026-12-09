@@ -10,9 +10,79 @@ import { BRANCH_TYPES, type BranchType } from "../branchName.js";
 export const AUTO_RUN_LABEL = "auto-run";
 export const AUTO_RUN_MODEL = "gemini-4-hydrogen";
 export const AUTO_RUN_EFFORT = "high" as const;
-/** Added plus deleted lines across the whole change. */
-export const MAX_CHANGED_LINES = 800;
+/**
+ * Size policy (ADR 0032 decision 4, the pilot). Additions plus deletions. Production code
+ * has its own, smaller budget; tests, fixtures and docs count toward the total. A renamed
+ * file counts both paths as touched. Above a limit the work is held for Luka, never split.
+ */
+export const MAX_PRODUCTION_LINES = 300;
+export const MAX_PRODUCTION_FILES = 6;
+/** Every changed line, tests and fixtures included. */
+export const MAX_CHANGED_LINES = 600;
+/** Backstop on touched files of any kind. */
 export const MAX_CHANGED_FILES = 40;
+
+/** The limits as one object, for the board, the supervisor and the repair prompt. */
+export const SIZE_LIMITS = {
+  productionLines: MAX_PRODUCTION_LINES,
+  productionFiles: MAX_PRODUCTION_FILES,
+  lines: MAX_CHANGED_LINES,
+  files: MAX_CHANGED_FILES
+} as const;
+
+export type SizeLimits = { productionLines: number; productionFiles: number; lines: number; files: number };
+
+export type PathKind = "production" | "test" | "docs";
+
+/**
+ * A test is a file under a `test` or `tests` directory, or named `*.test.*` or `*.spec.*`
+ * (fixtures under a test directory are tests). Docs are Markdown outside source folders.
+ * Everything else is production, configs and scripts included.
+ */
+export function classifyPath(file: string): PathKind {
+  const parts = file.split("/");
+  const base = parts[parts.length - 1] ?? "";
+  if (parts.slice(0, -1).some((d) => d === "test" || d === "tests")) return "test";
+  if (/\.(?:test|spec)\.[^/]+$/.test(base)) return "test";
+  if (/\.(?:md|mdx|markdown)$/i.test(base) && !parts.slice(0, -1).includes("src")) return "docs";
+  return "production";
+}
+
+/** The change's size, split the way the policy counts it. */
+export interface DiffSize {
+  lines: number;
+  files: number;
+  productionLines: number;
+  productionFiles: number;
+  testLines: number;
+  docsLines: number;
+}
+
+export function measureDiff(files: readonly ChangedFile[]): DiffSize {
+  const size: DiffSize = { lines: 0, files: 0, productionLines: 0, productionFiles: 0, testLines: 0, docsLines: 0 };
+  for (const f of files) {
+    const n = f.additions + f.deletions;
+    const kind = classifyPath(f.path);
+    size.lines += n;
+    size.files += 1;
+    if (kind === "production") {
+      size.productionLines += n;
+      size.productionFiles += 1;
+    } else if (kind === "test") size.testLines += n;
+    else size.docsLines += n;
+  }
+  return size;
+}
+
+/** The reasons a change is over the size policy (empty when it fits). */
+export function sizeReasons(size: DiffSize, limits: SizeLimits = SIZE_LIMITS): string[] {
+  const reasons: string[] = [];
+  if (size.productionLines > limits.productionLines) reasons.push(`Changes ${size.productionLines} production lines (limit ${limits.productionLines}).`);
+  if (size.productionFiles > limits.productionFiles) reasons.push(`Changes ${size.productionFiles} production files (limit ${limits.productionFiles}).`);
+  if (size.lines > limits.lines) reasons.push(`Changes ${size.lines} lines including tests and docs (limit ${limits.lines}).`);
+  if (size.files > limits.files) reasons.push(`Changes ${size.files} files (limit ${limits.files}).`);
+  return reasons;
+}
 /** The CI job that has to pass before a merge (`.github/workflows/ci.yml`). */
 export const REQUIRED_CHECK = "verify";
 
@@ -66,13 +136,7 @@ export function checkDiffGuardrails(files: ChangedFile[], commits: number): Guar
     const why = protectedReason(f.path);
     if (why) reasons.push(`Touches ${f.path} (${why}).`);
   }
-  if (files.length > MAX_CHANGED_FILES) {
-    reasons.push(`Changes ${files.length} files (limit ${MAX_CHANGED_FILES}).`);
-  }
-  const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
-  if (lines > MAX_CHANGED_LINES) {
-    reasons.push(`Changes ${lines} lines (limit ${MAX_CHANGED_LINES}).`);
-  }
+  reasons.push(...sizeReasons(measureDiff(files)));
   return { ok: reasons.length === 0, reasons };
 }
 

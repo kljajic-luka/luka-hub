@@ -52,6 +52,9 @@ export interface AutoRunRepair {
 export interface AutoRunDiff {
   lines: number;
   files: number;
+  /** Production code only (ADR 0032 size policy); absent on runs from before it. */
+  productionLines?: number;
+  productionFiles?: number;
 }
 
 export interface AutoRunRevert {

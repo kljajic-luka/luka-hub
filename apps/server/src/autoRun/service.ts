@@ -18,7 +18,7 @@ import { createRunNarrator, type RunNarratorController } from "../narrator.js";
 import { upsertRunActivity, type RunManager } from "../runs.js";
 import type { PushMessage, PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
-import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, MAX_CHANGED_FILES, MAX_CHANGED_LINES } from "./guardrails.js";
+import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { AUTO_RUN_LANES, clipWords, laneForSlot } from "./prompt.js";
 import { AutoRunner, RunnerError, phaseWords, type BatchStart, type Shell, type TurnSink } from "./runner.js";
@@ -117,8 +117,8 @@ export interface AutoRunState {
   cap: number;
   capSource: "app" | "env" | "default";
   usedToday: number;
-  /** The diff guardrails' size limits, for the budget meter (guardrails.ts). */
-  limits: { lines: number; files: number };
+  /** The size policy's limits, for the budget meter (guardrails.ts, ADR 0032). */
+  limits: SizeLimits;
   accounts: AutoRunAccountView[];
   /** Today's and yesterday's runs (plus any still running), newest first. */
   runs: AutoRunView[];
@@ -364,7 +364,7 @@ export class AutoRunService {
       cap,
       capSource: source,
       usedToday: ledger.startedToday().filter((r) => !r.dryRun).length,
-      limits: { lines: MAX_CHANGED_LINES, files: MAX_CHANGED_FILES },
+      limits: { ...SIZE_LIMITS },
       accounts,
       runs: shown.map((r) => this.view(r, today, yesterday))
     };

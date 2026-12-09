@@ -32,7 +32,7 @@ import {
   stopAllAutoRuns,
   stopAutoRun
 } from "../api.ts";
-import type { AutoRunAccountView, AutoRunState, AutoRunView } from "../types.ts";
+import type { AutoRunAccountView, AutoRunLimits, AutoRunState, AutoRunView } from "../types.ts";
 import {
   PHASES,
   actionReducer,
@@ -295,7 +295,7 @@ function FilesTouched({ files }: { files: string[] }) {
 }
 
 /** How much of the diff guardrails the run has used (ADR 0028): it warns before the runner holds it. */
-function DiffMeter({ run, limits }: { run: AutoRunView; limits?: { lines: number; files: number } }) {
+function DiffMeter({ run, limits }: { run: AutoRunView; limits?: AutoRunLimits }) {
   const budget = diffBudget(run, limits);
   if (!budget) return null;
   const bar = budget.tone === "over" ? "bg-[var(--status-err)]" : budget.tone === "warn" ? "bg-[var(--status-warn)]" : "bg-[var(--accent)]";

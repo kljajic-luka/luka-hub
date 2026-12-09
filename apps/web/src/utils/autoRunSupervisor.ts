@@ -1,4 +1,4 @@
-import type { AutoRunPhase, AutoRunState, AutoRunStatus, AutoRunView } from "../types.ts";
+import type { AutoRunLimits, AutoRunPhase, AutoRunState, AutoRunStatus, AutoRunView } from "../types.ts";
 
 /**
  * Pure helpers for the auto-run supervisor (ADR 0027): what the header pill says, how
@@ -212,27 +212,34 @@ export function pausedUntilText(iso: string, now: Date = new Date()): string {
 
 // ---- Merge train and budget (ADR 0028) ----
 
-/** The runner's diff guardrails, used when an older server doesn't send them. */
-export const DEFAULT_LIMITS = { lines: 800, files: 40 };
+/** The runner's size policy (ADR 0032), used when an older server doesn't send it. */
+export const DEFAULT_LIMITS: Required<AutoRunLimits> = { productionLines: 300, productionFiles: 6, lines: 600, files: 40 };
 /** The runner gives a run this many repair turns before it holds it. */
 export const MAX_REPAIRS = 2;
 
 export interface DiffBudget {
   label: string;
-  /** The fuller of the two budgets, 0 to 1 (capped for the bar). */
+  /** The fullest of the budgets, 0 to 1 (capped for the bar). */
   ratio: number;
   tone: "ok" | "warn" | "over";
 }
 
-/** "412 of 800 lines · 3 of 40 files", warning from 80 % of either limit. */
-export function diffBudget(run: AutoRunView, limits = DEFAULT_LIMITS): DiffBudget | null {
+/**
+ * "120 of 300 production lines · 2 of 6 files · 340 of 600 in total", warning from 80 %
+ * of any limit. Runs or servers from before the production split show the total only.
+ */
+export function diffBudget(run: AutoRunView, limits: AutoRunLimits = DEFAULT_LIMITS): DiffBudget | null {
   if (!run.diff || (run.diff.lines === 0 && run.diff.files === 0)) return null;
-  const used = Math.max(run.diff.lines / limits.lines, run.diff.files / limits.files);
-  return {
-    label: `${run.diff.lines} of ${limits.lines} lines · ${run.diff.files} of ${limits.files} files`,
-    ratio: Math.min(1, used),
-    tone: used > 1 ? "over" : used >= 0.8 ? "warn" : "ok"
-  };
+  const d = run.diff;
+  const split = d.productionLines !== undefined && d.productionFiles !== undefined && limits.productionLines !== undefined && limits.productionFiles !== undefined;
+  const ratios = [d.lines / limits.lines, d.files / limits.files];
+  let label = `${d.lines} of ${limits.lines} lines · ${d.files} of ${limits.files} files`;
+  if (split) {
+    ratios.push(d.productionLines! / limits.productionLines!, d.productionFiles! / limits.productionFiles!);
+    label = `${d.productionLines} of ${limits.productionLines} production lines · ${d.productionFiles} of ${limits.productionFiles} files · ${d.lines} of ${limits.lines} in total`;
+  }
+  const used = Math.max(...ratios);
+  return { label, ratio: Math.min(1, used), tone: used > 1 ? "over" : used >= 0.8 ? "warn" : "ok" };
 }
 
 /** "Repair 1 of 2: Resolving conflicts with main in App.tsx" while a repair runs. */

@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
+import { SIZE_LIMITS } from "../src/autoRun/guardrails.js";
 import { buildRepairPrompt, clipWords, parseClaim, renderBoard, repairSummary } from "../src/autoRun/prompt.js";
 import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type Shell } from "../src/autoRun/runner.js";
 import { fakeShell, fakeTurn, goodResult, writes } from "./helpers/autoRunFakes.js";
@@ -153,11 +154,13 @@ describe("repair turns", () => {
 
   it("writes a short repair prompt and a card summary", () => {
     const prompt = buildRepairPrompt(
-      { kind: "guardrails", reasons: ["Changes 891 lines (limit 800)."] },
+      { kind: "guardrails", reasons: ["Changes 340 production lines (limit 300)."] },
       { resultFile: "/r/result.json", boardFile: "/r/board.md", attempt: 1, maxAttempts: 2 }
     );
     expect(prompt).toContain("repair 1 of 2");
-    expect(prompt).toContain("Changes 891 lines (limit 800).");
+    expect(prompt).toContain("Changes 340 production lines (limit 300).");
+    expect(prompt).toContain("at most 300 changed production lines in 6 production files, and 600 changed lines in total");
+    expect(prompt).toContain("Never delete or weaken a test");
     expect(repairSummary({ kind: "conflict", reasons: [], details: "a/App.tsx\nb/server.ts\nc/git.ts" })).toBe("Resolving conflicts with main in App.tsx, server.ts and 1 more");
     expect(outputTail("a\n\n\u001b[2mb\u001b[0m\r\n", 1)).toBe("b");
   });
@@ -201,16 +204,18 @@ describe("isolation", () => {
   it("diffs against the merge base and counts new files against the budget", async () => {
     const wt = tmp();
     fs.writeFileSync(path.join(wt, "new.ts"), "a\nb\nc\n");
+    fs.mkdirSync(path.join(wt, "test"));
+    fs.writeFileSync(path.join(wt, "test", "new.test.ts"), "x\ny\n");
     const m = fakeShell({
       numstat,
       on: (cmd, args) => {
         if (cmd === "git" && args[0] === "merge-base" && args[1] === "origin/main") return { code: 0, stdout: "fork\n" };
-        if (cmd === "git" && args[0] === "ls-files") return { code: 0, stdout: "new.ts\n" };
+        if (cmd === "git" && args[0] === "ls-files") return { code: 0, stdout: "new.ts\ntest/new.test.ts\n" };
         return undefined;
       }
     });
     const runner = fixture(m.shell, fakeTurn().turn);
-    expect(await runner.diffStat(wt)).toEqual({ files: ["apps/web/src/App.tsx", "new.ts"], lines: 18 });
+    expect(await runner.diffStat(wt)).toEqual({ files: ["apps/web/src/App.tsx", "new.ts", "test/new.test.ts"], lines: 20, productionLines: 18, productionFiles: 2 });
     expect(m.calls.some((c) => c.cmd === "git" && c.args.join(" ") === "diff --numstat fork")).toBe(true);
   });
 
@@ -267,12 +272,13 @@ describe("words", () => {
         { id: "a2", slot: 2, laneName: "Coming back", status: "running", phase: "building", claim: { topic: "Pending proposals on Home", promise: "Today..." }, filesTouched: ["apps/web/src/App.tsx"] },
         { id: "a1-old", slot: 1, laneName: "Day one", status: "held", title: goodResult.title, reasons: ["Conflicts with what merged meanwhile; rebase aborted."] }
       ],
-      diff: { lines: 700, files: 9 },
-      limits: { lines: 800, files: 40 },
+      diff: { lines: 420, files: 9, productionLines: 250, productionFiles: 3 },
+      limits: SIZE_LIMITS,
       at: new Date(2026, 11, 8, 17, 5)
     });
-    expect(text).toContain("700 of 800 changed lines, 9 of 40 files");
+    expect(text).toContain("250 of 300 production lines in 3 of 6 production files; 420 of 600 lines and 9 of 40 files in total");
     expect(text).toContain("close to the limit");
+    expect(text).toContain("Never delete tests");
     expect(text).toContain("A2 (Coming back), building: Pending proposals on Home");
     expect(text).toContain("Editing: apps/web/src/App.tsx");
     expect(text).toContain("- A1, held: Resume from the brief (Conflicts with what merged meanwhile; rebase aborted)");

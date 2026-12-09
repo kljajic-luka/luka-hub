@@ -173,12 +173,22 @@ describe("auto-run helpers", () => {
 });
 
 describe("merge train and budget (ADR 0028)", () => {
-  it("measures the fuller budget and warns from 80 %", () => {
+  it("measures the fullest budget and warns from 80 %", () => {
     expect(diffBudget(run())).toBeNull();
-    expect(diffBudget(run({ diff: { lines: 412, files: 3 } }))).toEqual({ label: "412 of 800 lines · 3 of 40 files", ratio: 0.515, tone: "ok" });
+    // Runs from before the production split show the total against 600 lines and 40 files.
+    expect(diffBudget(run({ diff: { lines: 300, files: 3 } }))).toEqual({ label: "300 of 600 lines · 3 of 40 files", ratio: 0.5, tone: "ok" });
     expect(diffBudget(run({ diff: { lines: 100, files: 33 } }))?.tone).toBe("warn");
     expect(diffBudget(run({ diff: { lines: 891, files: 4 } }))).toMatchObject({ ratio: 1, tone: "over" });
     expect(diffBudget(run({ diff: { lines: 50, files: 2 } }), { lines: 60, files: 40 })?.tone).toBe("warn");
+  });
+
+  it("shows the production budget first (ADR 0032)", () => {
+    const d = (productionLines: number, productionFiles: number, lines: number, files: number) => run({ diff: { lines, files, productionLines, productionFiles } });
+    expect(diffBudget(d(120, 2, 300, 4))).toEqual({ label: "120 of 300 production lines · 2 of 6 files · 300 of 600 in total", ratio: 0.5, tone: "ok" });
+    expect(diffBudget(d(250, 2, 300, 4))?.tone).toBe("warn");
+    expect(diffBudget(d(100, 7, 300, 9))).toMatchObject({ ratio: 1, tone: "over" });
+    // An older server sends no production limits: the total only.
+    expect(diffBudget(d(120, 2, 300, 4), { lines: 800, files: 40 })?.label).toBe("300 of 800 lines · 4 of 40 files");
   });
 
   it("names the repair turn", () => {

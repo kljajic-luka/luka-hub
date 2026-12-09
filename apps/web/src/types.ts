@@ -251,15 +251,30 @@ export interface AutoRunView {
   canRevert: boolean;
   needsYou: boolean;
   /** Runner repair turns (ADR 0028): conflicts, red checks or guardrails sent back. */
-  repairs?: { at: string; kind: "conflict" | "checks" | "guardrails"; summary: string; endedAt?: string }[];
+  repairs?: { at: string; kind: "conflict" | "checks" | "guardrails" | "proof" | "review"; summary: string; endedAt?: string }[];
   /** The repair running now, in one line. */
   repairing?: string;
-  /** Changed lines and files against main, for the budget meter. */
-  diff?: { lines: number; files: number };
+  /** Changed lines and files against main, for the budget meter (production split since ADR 0032). */
+  diff?: AutoRunDiffSize;
   /** In the merge queue: 1 is publishing now, 2 is next. */
   queuePosition?: number;
   /** Screenshots the run left as its visual receipt. */
   shots?: { file: string; width?: number; theme?: "light" | "dark" }[];
+}
+
+export interface AutoRunDiffSize {
+  lines: number;
+  files: number;
+  productionLines?: number;
+  productionFiles?: number;
+}
+
+/** Older servers send only `lines` and `files`. */
+export interface AutoRunLimits {
+  lines: number;
+  files: number;
+  productionLines?: number;
+  productionFiles?: number;
 }
 
 export interface AutoRunAccountView {
@@ -280,8 +295,8 @@ export interface AutoRunState {
   cap: number;
   capSource: "app" | "env" | "default";
   usedToday: number;
-  /** The diff guardrails' size limits (ADR 0028), for the budget meter. */
-  limits?: { lines: number; files: number };
+  /** The size policy's limits (ADR 0032), for the budget meter. */
+  limits?: AutoRunLimits;
   accounts: AutoRunAccountView[];
   runs: AutoRunView[];
 }

@@ -6,6 +6,8 @@ import {
   autoRunBranchName,
   checkDiffGuardrails,
   checkMergeReady,
+  classifyPath,
+  measureDiff,
   classifyPushback,
   isQuotaPushback,
   parseNumstat,
@@ -47,7 +49,41 @@ describe("diff guardrails", () => {
   it("holds empty and oversized changes", () => {
     expect(checkDiffGuardrails([], 0).reasons).toContain("The run made no commits.");
     const big = checkDiffGuardrails([{ path: "apps/web/src/a.ts", additions: 700, deletions: 200 }], 1);
-    expect(big.reasons[0]).toMatch(/900 lines/);
+    expect(big.reasons).toEqual(["Changes 900 production lines (limit 300).", "Changes 900 lines including tests and docs (limit 600)."]);
+  });
+
+  it("classifies paths as production, test or docs (ADR 0032)", () => {
+    expect(classifyPath("apps/web/src/App.tsx")).toBe("production");
+    expect(classifyPath("apps/server/test/autoRunFlow.test.ts")).toBe("test");
+    expect(classifyPath("apps/server/test/helpers/autoRunFakes.ts")).toBe("test");
+    expect(classifyPath("packages/core/tests/fixtures/a.json")).toBe("test");
+    expect(classifyPath("apps/web/src/utils/x.spec.tsx")).toBe("test");
+    expect(classifyPath("docs/auto-run.md")).toBe("docs");
+    expect(classifyPath("README.md")).toBe("docs");
+    expect(classifyPath("apps/web/src/notes.md")).toBe("production");
+    expect(classifyPath("ops/qa/shots.mjs")).toBe("production");
+    expect(classifyPath("vitest.config.ts")).toBe("production");
+    expect(classifyPath("apps/web/src/latest.ts")).toBe("production");
+  });
+
+  it("counts production against 300 lines and 6 files, and everything against 600 (ADR 0032)", () => {
+    const prod = (n: number, lines = 10) => Array.from({ length: n }, (_, i) => ({ path: `apps/web/src/f${i}.ts`, additions: lines, deletions: 0 }));
+    // 300 production lines plus 300 test lines is exactly at both limits.
+    const atLimit = [...prod(6, 50), { path: "apps/web/test/a.test.ts", additions: 250, deletions: 50 }];
+    expect(checkDiffGuardrails(atLimit, 1)).toEqual({ ok: true, reasons: [] });
+    expect(measureDiff(atLimit)).toEqual({ lines: 600, files: 7, productionLines: 300, productionFiles: 6, testLines: 300, docsLines: 0 });
+    expect(checkDiffGuardrails(prod(7), 1).reasons).toEqual(["Changes 7 production files (limit 6)."]);
+    expect(checkDiffGuardrails([...prod(1, 301)], 1).reasons).toEqual(["Changes 301 production lines (limit 300)."]);
+    // Tests and docs count toward the 600 even when production is small.
+    const testHeavy = [...prod(1, 20), { path: "apps/server/test/x.test.ts", additions: 500, deletions: 0 }, { path: "docs/x.md", additions: 81, deletions: 0 }];
+    expect(checkDiffGuardrails(testHeavy, 1).reasons).toEqual(["Changes 601 lines including tests and docs (limit 600)."]);
+    // A rename counts both paths as touched production files.
+    const renames = parseNumstat("1\t1\tapps/web/src/{a.ts => b.ts}\n1\t1\tapps/web/src/{c.ts => d.ts}\n1\t1\tapps/web/src/{e.ts => f.ts}\n1\t0\tapps/web/src/g.ts\n");
+    expect(measureDiff(renames).productionFiles).toBe(7);
+    expect(checkDiffGuardrails(renames, 1).reasons).toEqual(["Changes 7 production files (limit 6)."]);
+    // 40 files stays as a backstop, whatever the kind.
+    const docs = Array.from({ length: 41 }, (_, i) => ({ path: `docs/ideas/x${i}.md`, additions: 1, deletions: 0 }));
+    expect(checkDiffGuardrails(docs, 1).reasons).toEqual(["Changes 41 files (limit 40)."]);
   });
 
   it("reads numstat including binaries and renames into a protected path", () => {
