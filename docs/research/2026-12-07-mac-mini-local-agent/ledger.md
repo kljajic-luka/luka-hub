@@ -27,14 +27,14 @@
 | M16 | Prefer Ollama as the runtime | rejected | ADR 0024: hidden cache memory, a structured-output hang and security flaws. |
 | M17 | Buy the 24 GB machine for larger models | rejected | ADR 0024: the 16 GB machine is already owned. |
 | M18 | Adopt OpenClaw, the GitHub MCP server or an agent framework | rejected | The report advises against all three: security record, injection risk and needless weight (ADR 0024). |
-| M19 | Never rotate Google accounts automatically or use two at once on one machine | rejected | ADR 0026: all three run in parallel, and the risk that Google restricts them is accepted. The terms were never read first-hand. |
+| M19 | Never rotate Google accounts automatically or use two at once on one machine | rejected | ADR 0026: all three run in parallel, and the risk that Google restricts them is accepted. Confirmed again on 2026-12-09 (ADR 0032) after reading Google's terms, FAQ and forum replies first-hand: the terms do not mention one person owning several accounts, and the "Not Supported" wording comes from forum replies. |
 | M20 | Turn off telemetry in every Antigravity profile | open | A setting inside the app; the code cannot show it. |
 
 ## Facts that expire
 
 | Fact | As of | Recheck by |
 |---|---|---|
-| Google's Antigravity terms (30 November 2026) allow unmodified headless use but ban account rotation and two or more paid consumer accounts on one machine. Second-hand: not read on Google's own page | 2026-12-07 | 2026-12-14 |
+| Google's Antigravity terms allow unmodified headless use (`agy -p`). They do not ban two or more paid accounts on one machine: their pooling clause covers "multiple users", and the penalty is suspension of Antigravity access only, with an appeal path. The ban on concurrent accounts and on automated rotation appears only in forum replies of 16 Nov and 28 Sep (no staff marker on the pages). Read first-hand on Google's own pages | 2026-12-09 | 2026-12-14 |
 | Unmodified Claude Code headless use on a personal plan is allowed; the planned separate billing for it is paused, not cancelled | 2026-12-07 | 2027-02-01 |
 | Claude Max and Ultra plans include monthly API credits. Unverified | 2026-12-07 | 2027-01-07 |
 | Best resident model for 16 GB is Qwen3.5-9B, with Gemma 4 12B second | 2026-12-07 | 2027-03-01 |
