@@ -4,8 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentEvent } from "@luka-ai-hub/core";
 import { createAgyTurn, type AgentTurnInput } from "../src/autoRun/agentTurn.js";
-import { attemptSpent, emptyUsage, withTurn, type AutoRunTurnUsage } from "../src/autoRun/ledger.js";
+import { attemptSpent, emptyUsage, withTurn, type AutoRunRecord, type AutoRunTurnUsage } from "../src/autoRun/ledger.js";
 import { NO_TOKENS, UsageMeter, compactCount, tokensOf } from "../src/autoRun/usage.js";
+import { collectRunUsage, readLogUsage, usageSummary, usageTable } from "../src/autoRun/usageReport.js";
 
 /**
  * Token capture (ADR 0032 slice 3). The fixtures are the stream-json shape recorded from the
@@ -201,5 +202,36 @@ describe("a run's usage on the ledger", () => {
     usage = withTurn(usage, turn({ stage: "repair", tokens: { input: 10, output: 1, thinking: 0, cacheRead: 0 } }));
     expect(attemptSpent(usage)).toMatchObject({ input: 50, output: 5 });
     expect(usage.total.input).toBe(750);
+  });
+});
+
+describe("measuring past runs from their logs (read-only)", () => {
+  const rec = (id: string, over: Partial<AutoRunRecord> = {}): AutoRunRecord => ({ id, slot: 1, startedAt: "2026-12-08T10:00:00.000Z", status: "merged", ...over });
+
+  it("reads a log the way the runner appends turns to it: steps add up to the last cumulative counters", () => {
+    const log = fs.readFileSync(fixture("agy-usage-turn-1.jsonl"), "utf8") + "stderr noise\n" + fs.readFileSync(fixture("agy-usage-turn-2.jsonl"), "utf8");
+    const usage = readLogUsage(log);
+    expect(usage).toMatchObject({ results: 2, toolSteps: 4, durationSeconds: 100, agrees: true });
+    expect(usage.tokens).toEqual({ input: 43_981, output: 1_392, thinking: 664, cacheRead: 152_636 });
+    expect(usage.reported).toEqual(usage.tokens);
+  });
+
+  it("prints one row per run with its outcome, and says so when a log has no usage event", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-usage-report-"));
+    dirs.push(dir);
+    const runsDir = path.join(dir, "runs");
+    for (const id of ["a1-ok", "a2-old"]) fs.mkdirSync(path.join(runsDir, id), { recursive: true });
+    fs.writeFileSync(path.join(runsDir, "a1-ok", "agy.log"), fs.readFileSync(fixture("agy-usage-turn-1.jsonl")));
+    fs.writeFileSync(path.join(runsDir, "a2-old", "agy.log"), "[runner] started\n");
+    const before = fs.readdirSync(runsDir, { recursive: true }).sort();
+    const rows = collectRunUsage(runsDir, [rec("a1-ok", { repairs: [{ at: "x", kind: "checks", summary: "lint" }] }), rec("a2-old", { status: "held", reasons: ["Changes 891 lines (limit 800)."] }), rec("a3-missing")]);
+    expect(rows.map((r) => r.id)).toEqual(["a1-ok", "a2-old", "a3-missing"]);
+    expect(rows[2].log).toBeNull();
+    const table = usageTable(rows.filter((r) => r.log));
+    expect(table).toContain("| a1-ok | merged | 1 (1 repairs, 0 steers) | 3 | 1 min | 33k | 942 (504) | 43k | 0.2x | 0x |");
+    expect(table).toContain("| a2-old | held (Changes 891 lines (limit 800).) | - | - | - | no usage event in its log |");
+    expect(usageSummary(rows)).toMatch(/1 runs with a usage event \(2 without\)/);
+    // Read-only: nothing was written next to the logs.
+    expect(fs.readdirSync(runsDir, { recursive: true }).sort()).toEqual(before);
   });
 });
