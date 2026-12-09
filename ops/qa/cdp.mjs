@@ -276,6 +276,7 @@ export async function connect(wsUrl) {
 
   return {
     page,
+    shutdown: () => send("Browser.close").catch(() => undefined),
     close() {
       try {
         ws.close();
