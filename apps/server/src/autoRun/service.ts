@@ -140,6 +140,18 @@ export interface AutoRunOutcomeView {
   qcPoints: number | null;
   qcStatus: QuotaDeltaStatus;
   claudeUsage?: { input: number; output: number; cacheRead: number; durationMs: number };
+  timing?: {
+    fixMs: number;
+    proofMs: number;
+    proofRuns: number;
+    trainWaitMs: number;
+    trainServiceMs: number;
+    ciWaitMs: number;
+    ciExecutions: number;
+    mainCiExecutions: number;
+    ciWallMs: number;
+    ciBilledMinutes: number;
+  };
 }
 
 export interface AutoRunCohortView {
@@ -329,6 +341,10 @@ export class AutoRunService {
       owner: "hub",
       findings: opts.db.findings,
       outcomes: opts.db.outcomes,
+      activeLessons: () => {
+        const ws = opts.ensureWorkspace();
+        return ws ? opts.db.lessonGovernance.listActive(ws.id) : [];
+      },
       ...(opts.qaSweep === false ? { qaSweep: false } : {}),
       now: opts.now,
       log: (line) => opts.log?.(`[auto-run] ${line}`),
@@ -528,6 +544,22 @@ export class AutoRunService {
               output: o.claudeOutputTokens,
               cacheRead: o.claudeCacheReadTokens,
               durationMs: o.claudeDurationMs
+            }
+          }
+        : {}),
+      ...(o.fixMs > 0 || o.trainServiceMs > 0 || o.ciExecutions > 0 || o.proofRuns > 0
+        ? {
+            timing: {
+              fixMs: o.fixMs,
+              proofMs: o.proofMs,
+              proofRuns: o.proofRuns,
+              trainWaitMs: o.trainWaitMs,
+              trainServiceMs: o.trainServiceMs,
+              ciWaitMs: o.ciWaitMs,
+              ciExecutions: o.ciExecutions,
+              mainCiExecutions: o.mainCiExecutions,
+              ciWallMs: o.ciWallMs,
+              ciBilledMinutes: o.ciBilledMinutes
             }
           }
         : {})

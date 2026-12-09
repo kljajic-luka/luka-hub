@@ -22,6 +22,9 @@ import type {
   MorningBriefRecord,
   PendingReviewSummary,
   PersonalToolsSnapshot,
+  LessonEvaluation,
+  LessonProvenance,
+  LessonVersionRecord,
   ReviewItemRecord,
   SessionRetroRecord,
   ReviewItemStatus,
@@ -470,6 +473,44 @@ export async function graduateReviewItem(opts: {
   return apiJson(`/api/review-items/${encodeURIComponent(opts.id)}/graduate`, {
     method: "POST",
     body: JSON.stringify({ target: opts.target ?? "agents-rule" })
+  });
+}
+
+export async function evaluateReviewItem(opts: {
+  id: string;
+  title?: string;
+  payload?: Record<string, unknown>;
+}): Promise<{ evaluation: LessonEvaluation; provenance: LessonProvenance }> {
+  return apiJson(`/api/review-items/${encodeURIComponent(opts.id)}/evaluate`, {
+    method: "POST",
+    body: JSON.stringify({ title: opts.title, payload: opts.payload })
+  });
+}
+
+export async function fetchLessonVersions(workspaceId?: string): Promise<{
+  workspaceId: string;
+  maxRules: number;
+  maxTokens: number;
+  active: LessonVersionRecord[];
+  versions: LessonVersionRecord[];
+}> {
+  const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+  return apiJson(`/api/lessons/versions${qs}`);
+}
+
+export async function rollbackLessonVersion(
+  versionId: string,
+  reason?: string
+): Promise<{
+  workspaceId: string;
+  rolledBack: LessonVersionRecord;
+  restored: LessonVersionRecord[];
+  active: LessonVersionRecord[];
+  versions: LessonVersionRecord[];
+}> {
+  return apiJson(`/api/lessons/versions/${encodeURIComponent(versionId)}/rollback`, {
+    method: "POST",
+    body: JSON.stringify({ ...(reason ? { reason } : {}) })
   });
 }
 

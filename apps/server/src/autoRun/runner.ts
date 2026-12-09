@@ -24,8 +24,22 @@ import {
   type MergeAuthorization,
   type PullRequestSnapshot
 } from "./guardrails.js";
-import { AutoRunLedger, attemptSpent, emptyUsage, localDay, withTurn, type AutoRunBreach, type AutoRunPhase, type AutoRunProof, type AutoRunRecord, type AutoRunTurnNow } from "./ledger.js";
-import { TASK_CHAR_BUDGET, buildFixerPack, estimateTokens } from "./pack.js";
+import {
+  AutoRunLedger,
+  attemptSpent,
+  emptyTiming,
+  emptyUsage,
+  localDay,
+  withTurn,
+  type AutoRunBreach,
+  type AutoRunPhase,
+  type AutoRunProof,
+  type AutoRunRecord,
+  type AutoRunTiming,
+  type AutoRunTurnNow
+} from "./ledger.js";
+import { extractCiExecutions, mergeCiExecutions } from "./throughput.js";
+import { TASK_CHAR_BUDGET, buildFixerPack, estimateTokens, type PackActiveLesson } from "./pack.js";
 import { quotaRoom, readingFromUsage, type QuotaReading } from "./quota.js";
 import { STAGE_BUDGETS, breachOf, canRepair, describeBreach, triageBreach, turnCeilings, type BudgetBreach } from "./budget.js";
 import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
@@ -212,6 +226,8 @@ export interface AutoRunnerOptions {
   findings: FindingStore;
   /** End-to-end auto-run outcomes & cohort yield metrics (ADR 0032, slice 5). */
   outcomes?: OutcomeStore;
+  /** Owner-approved active lessons capped at 3 / 500 tokens (ADR 0032, slice 6). */
+  activeLessons?: () => readonly PackActiveLesson[];
   /** Run the QA kit on main before a batch and queue what it finds (default true). */
   qaSweep?: boolean;
   /** The QA sweep's time limit (default 10 minutes). */
@@ -513,6 +529,7 @@ export class AutoRunner {
       "title" in patch ||
       "prUrl" in patch ||
       "mergeCommit" in patch ||
+      "timing" in patch ||
       Boolean(patch.usage && !patch.usage.now);
     if (!meaningful) return;
     try {
@@ -567,6 +584,12 @@ export class AutoRunner {
     if (!f) return `${label} is gone from the queue.`;
     if (f.claimRunId && f.claimRunId !== id) return `${label} was claimed again by ${f.claimRunId} after this run's lease expired.`;
     return `${label} is no longer claimed by this run (${f.status}).`;
+  }
+
+  private recordTiming(id: string, fn: (t: AutoRunTiming) => AutoRunTiming): void {
+    const cur = this.ledger.get(id)?.timing ?? emptyTiming();
+    const next = fn({ ...cur, ...(cur.ciChecks ? { ciChecks: [...cur.ciChecks] } : {}) });
+    this.patch(id, { timing: next });
   }
 
   private setPhase(id: string, phase: AutoRunPhase) {
@@ -824,6 +847,13 @@ export class AutoRunner {
     const stopped = (where: string) =>
       this.finish(id, { status: "stopped", reasons: [`${control.stopReason} ${where}.`] });
     let result: AutoRunRecord | undefined;
+    let fixSegmentStartedAt: number | null = this.now().getTime();
+    const flushFixMs = () => {
+      if (fixSegmentStartedAt === null) return;
+      const delta = Math.max(0, this.now().getTime() - fixSegmentStartedAt);
+      fixSegmentStartedAt = null;
+      this.recordTiming(id, (t) => ({ ...t, fixMs: t.fixMs + delta }));
+    };
     try {
       let turn: TurnSpec;
       if ("context" in start) {
@@ -861,7 +891,8 @@ export class AutoRunner {
           root: p.worktree,
           finding: vars.finding,
           sha: (await this.git(["rev-parse", "origin/main"])).stdout.trim() || undefined,
-          maxChars: Math.max(1_200, TASK_CHAR_BUDGET - bare.taskChars)
+          maxChars: Math.max(1_200, TASK_CHAR_BUDGET - bare.taskChars),
+          activeLessons: this.opts.activeLessons?.()
         });
         let prompt = fillAutoRunPrompt(template, { ...vars, pack: pack.text });
         const sizes = promptSizes(prompt);
@@ -951,21 +982,28 @@ export class AutoRunner {
         }
 
         const latest = this.ledger.get(id) ?? rec;
-        if (latest.dryRun) return (result = this.finish(id, { status: "held", reasons: ["Dry run: nothing pushed."] }));
+        if (latest.dryRun) {
+          flushFixMs();
+          return (result = this.finish(id, { status: "held", reasons: ["Dry run: nothing pushed."] }));
+        }
+        flushFixMs();
         const out = await this.enqueuePublish(
           control,
           id,
           () => this.publish({ id, slot, paths: p, startedAt: new Date(rec.startedAt), result: res, control, noMerge: Boolean(latest.noMerge) }),
           (): PublishOutcome => ({ record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }) })
         );
-        if ("record" in out) return (result = out.record);
+        if ("record" in out) return (result = this.ledger.get(id) ?? out.record);
+        fixSegmentStartedAt = this.now().getTime();
         const next = this.repairOrHold(id, p, out.repair, out.hasPr);
         if ("record" in next) return (result = next.record);
         turn = next.turn;
       }
     } catch (err) {
+      flushFixMs();
       return (result = this.finish(id, { status: "failed", reasons: [err instanceof Error ? err.message : String(err)] }));
     } finally {
+      flushFixMs();
       this.controls.delete(id);
       this.checkedHead.delete(id);
       await this.recordQuotaAfter(id, slot);
@@ -1277,7 +1315,10 @@ export class AutoRunner {
           const findingRoute = this.ledger.get(id)?.finding?.route;
           const auditRoutes = findingRoute && findingRoute.startsWith("/") ? [...new Set(["/", findingRoute])] : ["/"];
           this.log(`${id}: waiting for the proof lock.`);
+          const proofStarted = this.now().getTime();
           verdict = await this.withProofLock(() => verifyProof(env, { spec, base, head, redCommit: commits[0], auditRoutes }));
+          const proofElapsed = Math.max(0, verdict.status === "proved" ? verdict.receipt.durationMs || this.now().getTime() - proofStarted : this.now().getTime() - proofStarted);
+          this.recordTiming(id, (t) => ({ ...t, proofMs: t.proofMs + proofElapsed, proofRuns: t.proofRuns + 1 }));
           if (verdict.status === "proved" && verdict.receipt.audit?.screenshots.length) {
             const shotSrcDir = path.join(outDir, verdict.receipt.kind === "qa-script" ? "head-1" : "head-shots");
             const shotDestDir = path.join(p.runDir, "shots");
@@ -1676,12 +1717,30 @@ export class AutoRunner {
     });
     this.publishQueue = prev.then(() => mine);
     this.publishOrder.push(id);
+    const depth = this.publishOrder.length;
+    const queuedAt = this.now().getTime();
     control.publishing = true;
     try {
       this.setPhase(id, "publishing");
       const stoppedFirst = await Promise.race([prev.then(() => false, () => false), control.stopSignal.then(() => true)]);
+      const acquiredAt = this.now().getTime();
+      const waitMs = Math.max(0, acquiredAt - queuedAt);
+      this.recordTiming(id, (t) => ({
+        ...t,
+        trainWaitMs: t.trainWaitMs + waitMs,
+        maxQueueDepth: Math.max(t.maxQueueDepth ?? 0, depth)
+      }));
       if (stoppedFirst || control.stopRequested) return onStopped();
-      return await fn();
+      try {
+        return await fn();
+      } finally {
+        const serviceMs = Math.max(0, this.now().getTime() - acquiredAt);
+        this.recordTiming(id, (t) => ({
+          ...t,
+          trainServiceMs: t.trainServiceMs + serviceMs,
+          publishAttempts: t.publishAttempts + 1
+        }));
+      }
     } finally {
       const at = this.publishOrder.indexOf(id);
       if (at >= 0) this.publishOrder.splice(at, 1);
@@ -1814,7 +1873,11 @@ export class AutoRunner {
       }
 
       this.setPhase(id, "waiting-ci");
+      const ciStarted = this.now().getTime();
       const pr = await this.waitForCi(prUrl, control, pushedHead);
+      const ciElapsed = Math.max(0, this.now().getTime() - ciStarted);
+      const ciExecs = extractCiExecutions(pr, pushedHead, ciElapsed, REQUIRED_CHECK);
+      this.recordTiming(id, (t) => mergeCiExecutions(t, ciExecs, ciElapsed));
       if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
       if (!pr) return leftForLuka("Could not read the PR from GitHub.");
       let gate = checkMergeReady(pr, this.mergeAuth(id));
@@ -1863,6 +1926,7 @@ export class AutoRunner {
       const done = this.ledger.get(id)?.finding;
       await this.comment(prUrl, `**Receipt (A${p.slot}${done ? `, ${findingLabel(done.id)}` : ""})**\n\n${result.notice}\n\nMerged into main as ${mergeCommit}. Revert with \`git revert ${mergeCommit}\` or GitHub's Revert button.`);
       await this.cleanup(worktree, branch);
+      this.recordTiming(id, (t) => ({ ...t, mainCiExecutions: t.mainCiExecutions + 1 }));
       return finish({ status: "merged", mergeCommit, worktree: undefined });
     }
   }

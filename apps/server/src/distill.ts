@@ -7,6 +7,12 @@ import {
   type WorkspaceContextSummary
 } from "@luka-ai-hub/core";
 import { CaptureHttpError, extractJsonObject } from "./capture.js";
+import {
+  buildLessonProvenance,
+  type LessonEvaluation,
+  type LessonForm,
+  type LessonProvenance
+} from "./autoRun/lessonGovernance.js";
 import type {
   HubDatabase,
   ReviewItemRecord,
@@ -15,7 +21,6 @@ import type {
 } from "./db.js";
 import {
   appendAgentsRule,
-  appendLessonLine,
   formatAgentsRuleLine,
   formatLessonLine,
   isFileRolePath,
@@ -543,6 +548,60 @@ async function resolveLessonWorktree(
 
 const approvingReviewIds = new Set<string>();
 
+function resolveLessonProvenance(
+  existing: ReviewItemRecord,
+  mergedPayload: Record<string, unknown>,
+  lesson: LessonLine,
+  form: LessonForm
+): LessonProvenance {
+  const raw = mergedPayload.provenance as Partial<LessonProvenance> | undefined;
+  const findingId = typeof mergedPayload.findingId === "number" ? mergedPayload.findingId : undefined;
+  const runId = typeof mergedPayload.runId === "string" ? mergedPayload.runId : undefined;
+  return buildLessonProvenance({
+    source: raw?.source ?? (mergedPayload.autoRunOutcome ? "auto-run-outcomes" : mergedPayload.source === "retro" ? "retro" : "distill"),
+    findingId,
+    findingIds: raw?.findingIds,
+    runId,
+    runIds: raw?.runIds,
+    retroKey: raw?.retroKey ?? asNonEmptyString(mergedPayload.autoRunKey) ?? asNonEmptyString(mergedPayload.retroId) ?? undefined,
+    regressionFixtureRef: raw?.regressionFixtureRef ?? (asNonEmptyString(mergedPayload.regressionFixtureRef) || undefined),
+    scope: asNonEmptyString(mergedPayload.scope) || raw?.scope || "global",
+    lessonKey: asNonEmptyString(mergedPayload.lessonKey) || raw?.lessonKey || undefined,
+    trigger: lesson.mistake,
+    rule: lesson.rule,
+    form,
+    createdAt: raw?.createdAt ?? existing.createdAt
+  });
+}
+
+/** Previews frozen regression evaluation & before/after diff for one review item without mutating state. */
+export function evaluateReviewItemCandidate(opts: {
+  db: HubDatabase;
+  itemId: string;
+  edits?: { title?: string; payload?: Record<string, unknown> };
+  now?: Date;
+}): { evaluation: LessonEvaluation; provenance: LessonProvenance } {
+  const existing = opts.db.getReviewItem(opts.itemId);
+  if (!existing) throw new CaptureHttpError(404, `Unknown review item: ${opts.itemId}`);
+  if (existing.kind !== "lesson") throw new CaptureHttpError(400, "Only lesson review items support frozen case evaluation");
+  const mergedPayload: Record<string, unknown> = { ...existing.payload, ...(opts.edits?.payload ?? {}) };
+  const nextTitle = opts.edits?.title?.trim() || existing.title;
+  const lesson = lessonFromPayload(mergedPayload, nextTitle, todayIsoDate(opts.now));
+  if (!lesson) throw new CaptureHttpError(400, "Lesson evaluation requires a trigger/mistake and a rule");
+  const form: LessonForm = mergedPayload.form === "agents-rule" ? "agents-rule" : "lesson";
+  const provenance = resolveLessonProvenance(existing, mergedPayload, lesson, form);
+  const evaluation = opts.db.lessonGovernance.evaluateCandidate({
+    workspaceId: existing.workspaceId,
+    trigger: lesson.mistake,
+    rule: lesson.rule,
+    form,
+    provenance,
+    replacesVersionId: asNonEmptyString(mergedPayload.replacesVersionId) || undefined,
+    now: opts.now
+  });
+  return { evaluation, provenance };
+}
+
 export async function approveReviewItem(opts: {
   db: HubDatabase;
   store: LayeredContextStore;
@@ -625,9 +684,27 @@ export async function approveReviewItem(opts: {
       Object.assign(mergedPayload, { ...lesson, line: formatLessonLine(lesson) });
       const source = existing.proposedBy ?? existing.origin;
 
+      const form: LessonForm = mergedPayload.form === "agents-rule" ? "agents-rule" : "lesson";
+      const provenance = resolveLessonProvenance(existing, mergedPayload, lesson, form);
+      const evaluation = opts.db.lessonGovernance.evaluateCandidate({
+        workspaceId: opts.workspace.id,
+        trigger: lesson.mistake,
+        rule: lesson.rule,
+        form,
+        provenance,
+        replacesVersionId: asNonEmptyString(mergedPayload.replacesVersionId) || undefined,
+        now: opts.now
+      });
+      if (!evaluation.passed) {
+        throw new CaptureHttpError(409, evaluation.blockerReason ?? "Candidate lesson failed frozen regression evaluation.");
+      }
+
+      let worktreePath: string | null = null;
+      let storeWrite: unknown = null;
+      let writeFileInActivate = false;
       if (!isRepo) {
-        // Global Brain: cross-project lessons stay records in ~/luka-brain/lessons.
-        written = await opts.store.addLesson({
+        // Global Brain: cross-project lessons stay records in ~/luka-brain/lessons plus versioned governance.
+        storeWrite = await opts.store.addLesson({
           title: lesson.mistake,
           lesson: lesson.rule,
           context: asNonEmptyString(mergedPayload.context) || null,
@@ -635,32 +712,12 @@ export async function approveReviewItem(opts: {
           source
         });
       } else {
-        let worktreePath: string | null = null;
         try {
           worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
         } catch (err) {
           if (mergedPayload.autoRunOutcome !== true) throw err;
         }
-        if (!worktreePath) {
-          // Auto-run outcome retro candidates can outlive their run worktree (e.g. merged
-          // and later reverted). Record Luka's approval without writing into main directly.
-          written = {
-            pendingCommit: true,
-            target: mergedPayload.form === "agents-rule" ? "AGENTS.md" : roles.lessons,
-            line: mergedPayload.line
-          };
-        } else if (mergedPayload.form === "agents-rule") {
-          // Lesson ladder (ADR 0025): a rule every agent reads at session start.
-          const appended = await appendAgentsRule({ root: worktreePath, lesson });
-          written = { ...appended, worktreePath };
-        } else if (isFileRolePath(roles.lessons)) {
-          const appended = await appendLessonLine({
-            root: worktreePath,
-            relPath: roles.lessons,
-            lesson
-          });
-          written = { ...appended, worktreePath };
-        } else {
+        if (worktreePath && form !== "agents-rule" && !isFileRolePath(roles.lessons)) {
           resolveRolePath(worktreePath, roles.lessons, "lessons");
           const worktreeStore = new RepoHubStore(worktreePath, { lessonsDir: roles.lessons });
           const record = await worktreeStore.addLesson({
@@ -669,8 +726,48 @@ export async function approveReviewItem(opts: {
             date: lesson.date,
             source
           });
-          written = { record, worktreePath };
+          storeWrite = { record, worktreePath };
+        } else {
+          writeFileInActivate = true;
         }
+      }
+
+      const activated = await opts.db.lessonGovernance.activateCandidate({
+        workspaceId: opts.workspace.id,
+        workspaceKind: isRepo ? "repo" : "global",
+        reviewItemId: existing.id,
+        trigger: lesson.mistake,
+        rule: lesson.rule,
+        form,
+        provenance,
+        evaluation,
+        replacesVersionId: asNonEmptyString(mergedPayload.replacesVersionId) || undefined,
+        worktreePath: writeFileInActivate ? worktreePath : null,
+        lessonsRelPath: roles.lessons,
+        date: lesson.date,
+        now: opts.now
+      });
+      Object.assign(mergedPayload, {
+        provenance,
+        evaluation,
+        versionId: activated.version.id,
+        versionLabel: activated.version.versionLabel,
+        scope: provenance.scope,
+        lessonKey: provenance.lessonKey
+      });
+      if (!isRepo) {
+        written = { ...(typeof storeWrite === "object" && storeWrite ? storeWrite : { added: storeWrite }), version: activated.version };
+      } else if (storeWrite) {
+        written = { ...(storeWrite as Record<string, unknown>), version: activated.version };
+      } else if (!worktreePath) {
+        written = {
+          pendingCommit: true,
+          target: form === "agents-rule" ? "AGENTS.md" : roles.lessons,
+          line: mergedPayload.line,
+          version: activated.version
+        };
+      } else {
+        written = { ...(activated.written as Record<string, unknown>), version: activated.version };
       }
     }
 

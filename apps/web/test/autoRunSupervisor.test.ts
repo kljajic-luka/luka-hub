@@ -348,7 +348,19 @@ describe("day-14 outcomes, attention timer and cohort display (ADR 0032, slice 5
         qgStatus: "measured",
         qcPoints: 1.2,
         qcStatus: "measured",
-        claudeUsage: { input: 18_000, output: 1_500, cacheRead: 0, durationMs: 5000 }
+        claudeUsage: { input: 18_000, output: 1_500, cacheRead: 0, durationMs: 5000 },
+        timing: {
+          fixMs: 120_000,
+          proofMs: 30_000,
+          proofRuns: 1,
+          trainWaitMs: 60_000,
+          trainServiceMs: 300_000,
+          ciWaitMs: 180_000,
+          ciExecutions: 2,
+          mainCiExecutions: 1,
+          ciWallMs: 240_000,
+          ciBilledMinutes: 4
+        }
       }
     });
     const lines = receiptLines(done);
@@ -356,6 +368,8 @@ describe("day-14 outcomes, attention timer and cohort display (ADR 0032, slice 5
     expect(lines).toContain("Claude weekly pool: 1.2 points.");
     expect(lines).toContain("Seen 3 times on this surface (day 14 reached).");
     expect(lines).toContain("Verdict (brief): kept & noticed.");
+    expect(lines).toContain("Train timing: fix 2 min, train 5 min (waited 1 min).");
+    expect(lines).toContain("CI checks: 2 PR runs (4 billed min) + 1 main.");
   });
 
   it("accumulates visible active owner attention while ignoring hidden tabs and long idle gaps", () => {
@@ -412,6 +426,34 @@ describe("day-14 outcomes, attention timer and cohort display (ADR 0032, slice 5
           qc5hPoints: 1,
           googleTokens: { input: 500_000, output: 80_000, thinking: 20_000, cacheRead: 1_000_000 },
           claudeTokens: { input: 30_000, output: 3_000, cacheRead: 10_000 }
+        },
+        throughput: {
+          candidatesProduced: 4,
+          mergedCount: 2,
+          fixMinutes: { count: 4, totalMinutes: 16, avgMinutes: 4, p50Minutes: 3.5, p90Minutes: 7 },
+          trainServiceMinutes: { count: 2, totalMinutes: 10, avgMinutes: 5, p50Minutes: 4.5, p90Minutes: 5.5, occupiedPerMergeMinutes: 5 },
+          queueWaitMinutes: { count: 1, waitedRuns: 1, totalMinutes: 1, p50Minutes: 1, p90Minutes: 1, maxWaitMinutes: 1, maxQueueDepth: 2 },
+          proofMinutes: { count: 4, totalMinutes: 2, p50Minutes: 0.5, p90Minutes: 0.8 },
+          ci: {
+            prExecutions: 5,
+            mainExecutions: 2,
+            wallMinutes: 9.2,
+            prBilledMinutes: 10,
+            estimatedMainBilledMinutes: 4,
+            totalBilledMinutes: 14,
+            p50PrRunMinutes: 1.8,
+            p90PrRunMinutes: 2.5,
+            monthlyProjectedMinutes: 30
+          },
+          saturation: {
+            workersObserved: 2,
+            fMinutes: 4,
+            tMinutes: 5,
+            maxMergesPerHour: 12,
+            bottleneck: "train-bound",
+            recommendAreaLeases: false,
+            note: "Merge train T (5 min/merge) binds ahead of fix rate; CI latency or rebases govern throughput before area leases."
+          }
         }
       },
       awaitingVerdict: []
@@ -419,5 +461,7 @@ describe("day-14 outcomes, attention timer and cohort display (ADR 0032, slice 5
     expect(view.headline).toBe("2 kept & noticed (K14) · 2 pending day-14 · 60% smoothed");
     expect(view.details[0]).toContain("Mature bounds 2..3 (1 unknown at maturity, 1 reverted/disliked)");
     expect(view.details[1]).toContain("Owner time A: 12 min (6/K14) · Google QG: 10 pts (5/K14) · Claude QC: 2 pts + reset/unknown.");
+    expect(view.details[2]).toContain("Train F: p50 3.5 / p90 7 min · T: p50 4.5 / p90 5.5 min (1 waited, depth 2).");
+    expect(view.details[3]).toContain("CI billed: 14 min (5 PR + 2 main, ~30/30d)");
   });
 });

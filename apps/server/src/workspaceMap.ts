@@ -469,3 +469,46 @@ export async function appendLessonLine(opts: {
   await fs.writeFile(abs, `${base}${line}\n`, "utf8");
   return { path: opts.relPath, line, appended: true, created: existing === null };
 }
+
+/**
+ * Removes a matching rule or lesson line from `AGENTS.md` or a lessons file inside `root`
+ * during a versioned lesson rollback. Never follows symlinks.
+ */
+export async function removeRuleOrLessonLine(opts: {
+  root: string;
+  form: "lesson" | "agents-rule";
+  lessonsRelPath: string;
+  rule: string;
+}): Promise<{ path: string; removed: boolean }> {
+  const relPath = opts.form === "agents-rule" ? "AGENTS.md" : opts.lessonsRelPath;
+  const abs = opts.form === "agents-rule" ? path.join(opts.root, "AGENTS.md") : resolveRolePath(opts.root, relPath, "lessons");
+  let existing: string;
+  try {
+    const stat = await fs.lstat(abs);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new RolePathError(`${relPath} is not a regular file`);
+    }
+    existing = await fs.readFile(abs, "utf8");
+  } catch (err) {
+    if (err instanceof RolePathError) throw err;
+    return { path: relPath, removed: false };
+  }
+
+  const normalizedRule = oneLine(opts.rule).toLowerCase();
+  const lines = existing.split(/\r?\n/);
+  const filtered = lines.filter((line) => {
+    const t = line.trim();
+    if (!t.startsWith("- ")) return true;
+    if (opts.form === "agents-rule") {
+      return !oneLine(t).toLowerCase().includes(`- ${normalizedRule} _(learned`);
+    }
+    const parsed = parseLessonLine(t);
+    return !(parsed && oneLine(parsed.rule).toLowerCase() === normalizedRule);
+  });
+  if (filtered.length === lines.length) {
+    return { path: relPath, removed: false };
+  }
+  const next = filtered.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+  await fs.writeFile(abs, next ? `${next}\n` : "", "utf8");
+  return { path: relPath, removed: true };
+}

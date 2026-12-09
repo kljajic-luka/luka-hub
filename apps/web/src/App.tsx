@@ -4389,6 +4389,7 @@ export function App() {
                 setReviewSheetTarget(null);
               }
             }}
+            workspaceId={reviewSheetTarget ? reviewSheetTarget.workspaceId : activeWorkspaceId}
             workspaceName={
               reviewSheetTarget
                 ? (workspaces.find((w) => w.id === reviewSheetTarget.workspaceId)?.name ?? activeWorkspace.name)

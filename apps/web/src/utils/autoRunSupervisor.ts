@@ -214,6 +214,20 @@ export function receiptLines(run: AutoRunView): string[] {
     if (run.outcome.verdictLabel) {
       lines.push(`Verdict (${run.outcome.verdictVia ?? "receipt"}): ${run.outcome.verdictLabel}.`);
     }
+    const t = run.outcome.timing;
+    if (t) {
+      const fmtMin = (ms: number) => `${Math.round((ms / 60_000) * 10) / 10} min`;
+      if (t.fixMs > 0 || t.trainServiceMs > 0) {
+        lines.push(
+          `Train timing: fix ${fmtMin(t.fixMs)}, train ${fmtMin(t.trainServiceMs)}${t.trainWaitMs > 0 ? ` (waited ${fmtMin(t.trainWaitMs)})` : ""}.`
+        );
+      }
+      if (t.ciExecutions > 0) {
+        lines.push(
+          `CI checks: ${plural(t.ciExecutions, "PR run", "PR runs")} (${t.ciBilledMinutes} billed min)${t.mainCiExecutions > 0 ? ` + ${t.mainCiExecutions} main` : ""}.`
+        );
+      }
+    }
   }
   return lines;
 }
@@ -531,5 +545,14 @@ export function cohortDisplay(view: AutoRunCohortView | undefined): CohortDispla
     `Mature bounds ${k14.lowerBound}..${k14.upperBound} (${k14.unknownMature} unknown at maturity, ${k14.revertedOrDisliked} reverted/disliked).`,
     `Owner time A: ${owner} · Google QG: ${qg} · Claude QC: ${qc}.`
   ];
+  const tp = view.summary.throughput;
+  if (tp && (tp.candidatesProduced > 0 || tp.trainServiceMinutes.count > 0 || tp.ci.prExecutions > 0 || tp.fixMinutes.count > 0)) {
+    details.push(
+      `Train F: p50 ${tp.fixMinutes.p50Minutes} / p90 ${tp.fixMinutes.p90Minutes} min · T: p50 ${tp.trainServiceMinutes.p50Minutes} / p90 ${tp.trainServiceMinutes.p90Minutes} min (${tp.queueWaitMinutes.waitedRuns} waited, depth ${tp.queueWaitMinutes.maxQueueDepth}).`
+    );
+    details.push(
+      `CI billed: ${tp.ci.totalBilledMinutes} min (${tp.ci.prExecutions} PR + ${tp.ci.mainExecutions} main${tp.ci.monthlyProjectedMinutes !== null ? `, ~${tp.ci.monthlyProjectedMinutes}/30d` : ""}) · ${tp.saturation.note}`
+    );
+  }
   return { headline, details };
 }

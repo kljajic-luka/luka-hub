@@ -154,5 +154,17 @@ export function cohortReport(s: AutoRunCohortSummary): string {
       `Source ${src.source}: observed ${src.observed} (declined ${src.declined}, correctness ${src.sourceCorrectness === null ? "n/a" : pct(src.sourceCorrectness)}), attempts ${src.attempts} (${src.merged} merged, ${src.held} held, ${src.failed} failed, ${src.reverted} reverted), K14 ${src.confirmedK14} (smoothed ${pct(src.smoothedPrecision)}).`
     );
   }
+  const tp = s.throughput;
+  if (tp) {
+    const fPart = tp.fixMinutes.count > 0 ? `p50 ${tp.fixMinutes.p50Minutes} / p90 ${tp.fixMinutes.p90Minutes} min (${tp.fixMinutes.count} candidates)` : "n/a";
+    const tPart = tp.trainServiceMinutes.count > 0 ? `p50 ${tp.trainServiceMinutes.p50Minutes} / p90 ${tp.trainServiceMinutes.p90Minutes} min (${tp.trainServiceMinutes.occupiedPerMergeMinutes ?? tp.trainServiceMinutes.avgMinutes} occupied/merge)` : "n/a";
+    lines.push(
+      `Train throughput: fix F ${fPart}; train service T ${tPart}; queue wait ${tp.queueWaitMinutes.waitedRuns} waited (max depth ${tp.queueWaitMinutes.maxQueueDepth}, max ${tp.queueWaitMinutes.maxWaitMinutes} min); proof ${tp.proofMinutes.totalMinutes} min (${tp.proofMinutes.count} runs).`
+    );
+    lines.push(
+      `CI minutes: ${tp.ci.prExecutions} PR runs (${tp.ci.prBilledMinutes} billed min, p50 ${tp.ci.p50PrRunMinutes} / p90 ${tp.ci.p90PrRunMinutes} min) + ${tp.ci.mainExecutions} main runs (${tp.ci.estimatedMainBilledMinutes} est min) = ${tp.ci.totalBilledMinutes} total min${tp.ci.monthlyProjectedMinutes !== null ? ` (~${tp.ci.monthlyProjectedMinutes} min/30d)` : ""}.`
+    );
+    lines.push(`Train saturation: ${tp.saturation.bottleneck}${tp.saturation.maxMergesPerHour !== null ? ` (cap ~${tp.saturation.maxMergesPerHour} merges/hr)` : ""} - ${tp.saturation.note}`);
+  }
   return lines.join("\n");
 }
