@@ -1,0 +1,363 @@
+import fs from "node:fs";
+import path from "node:path";
+import { protectedReason } from "./guardrails.js";
+import type { AutoRunPackInfo } from "./ledger.js";
+import { clipWords, type PromptFinding } from "./prompt.js";
+
+/**
+ * The fixer pack (ADR 0032 slice 3, report R3): what a run is handed besides its finding, so
+ * it does not have to explore the repo to start. Built before the agent starts, from the
+ * worktree the agent will work in (a fresh checkout of `origin/main`), with no model call:
+ *
+ * - the files and exported symbols the finding's route and words point at, with line ranges;
+ * - one neighbouring test, so the red test goes where the repo already tests that code;
+ * - one or two decisions (ADRs) that apply.
+ *
+ * It is a deterministic guess, not a limit: the agent may read anything. The report asks for
+ * the TypeScript compiler's route/export map; this one reads exports and registered API
+ * routes with line patterns, because the hub runs from `dist` and should not load the
+ * compiler for it. The output is the same kind of map (path, symbol, line range).
+ *
+ * Sizes are estimated at 4 characters per token (`CHARS_PER_TOKEN`), the usual rule of thumb
+ * for English and code; agy reports real counts after the turn, so the estimate can be checked
+ * against the first call's measured input.
+ */
+
+export const CHARS_PER_TOKEN = 4;
+/** The report's start: at most 4k task-specific tokens (the finding block, this pack, the PR context). */
+export const TASK_TOKEN_BUDGET = 4_000;
+export const TASK_CHAR_BUDGET = TASK_TOKEN_BUDGET * CHARS_PER_TOKEN;
+
+export const estimateTokens = (chars: number): number => Math.ceil(chars / CHARS_PER_TOKEN);
+
+const SOURCE_ROOTS = ["apps/web/src", "apps/server/src", "packages/core/src"] as const;
+const TEST_ROOTS = ["apps/web/test", "apps/server/test", "packages/core/test"] as const;
+const MAX_FILE_BYTES = 400_000;
+const MAX_FILES = 5;
+const MAX_SYMBOLS = 3;
+const RANGE = 110;
+
+interface SourceFile {
+  path: string;
+  lines: number;
+  exports: { name: string; line: number }[];
+  pathTokens: Set<string>;
+  text: string;
+}
+
+interface TestFile {
+  path: string;
+  imports: Set<string>;
+  tokens: Set<string>;
+}
+
+interface Adr {
+  path: string;
+  title: string;
+  tokens: Set<string>;
+  text: string;
+}
+
+interface ApiRoute {
+  method: string;
+  path: string;
+  file: string;
+  line: number;
+}
+
+interface Index {
+  files: SourceFile[];
+  tests: TestFile[];
+  adrs: Adr[];
+  routes: ApiRoute[];
+}
+
+const STOP = new Set(
+  "the and for with when what that this from have has had not but are was were you your can could would should does did into onto out over under about than then there their they them its got get way gets had been being only just also any all some more most very too one two off its isn dont doesnt cant wont luka hub note screen route width view theme dark light desktop phone friction console error click tap button thing things".split(" ")
+);
+
+/** Lower-case words of an identifier or sentence: camelCase and punctuation split, short and common words dropped. */
+export function wordsOf(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/)) {
+    const w = raw.toLowerCase();
+    if (w.length >= 3 && !STOP.has(w) && !/^\d+$/.test(w)) out.push(w);
+  }
+  return out;
+}
+
+function walk(root: string, rel: string, out: string[]): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of entries) {
+    if (e.name.startsWith(".") || e.name === "node_modules" || e.name === "dist") continue;
+    const next = `${rel}/${e.name}`;
+    if (e.isDirectory()) walk(root, next, out);
+    else if (/\.(?:ts|tsx)$/.test(e.name) && !e.name.endsWith(".d.ts")) out.push(next);
+  }
+}
+
+const EXPORT_LINE = /^export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|interface|type|enum)\s+([A-Za-z_$][\w$]*)/;
+const ROUTE_LINE = /\b(?:app|api|router|routes)\s*\.\s*(get|post|put|patch|delete|all)\s*\(\s*(["'`])(\/[^"'`]*)\2/;
+
+function readSafe(file: string): string | null {
+  try {
+    if (fs.statSync(file).size > MAX_FILE_BYTES) return null;
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function buildIndex(root: string): Index {
+  const files: SourceFile[] = [];
+  const routes: ApiRoute[] = [];
+  for (const dir of SOURCE_ROOTS) {
+    const found: string[] = [];
+    walk(root, dir, found);
+    for (const rel of found) {
+      const text = readSafe(path.join(root, rel));
+      if (text === null) continue;
+      const lines = text.split("\n");
+      const exports: SourceFile["exports"] = [];
+      lines.forEach((l, i) => {
+        const m = EXPORT_LINE.exec(l);
+        if (m) exports.push({ name: m[1], line: i + 1 });
+        const r = ROUTE_LINE.exec(l);
+        if (r && rel.startsWith("apps/server/")) routes.push({ method: r[1].toUpperCase(), path: r[3], file: rel, line: i + 1 });
+      });
+      files.push({ path: rel, lines: lines.length, exports, pathTokens: new Set(wordsOf(rel.replace(/^(?:apps|packages)\/[^/]+\/src\//, ""))), text });
+    }
+  }
+  const tests: TestFile[] = [];
+  for (const dir of TEST_ROOTS) {
+    const found: string[] = [];
+    walk(root, dir, found);
+    for (const rel of found) {
+      const text = readSafe(path.join(root, rel));
+      if (text === null) continue;
+      const imports = new Set<string>();
+      for (const m of text.matchAll(/from\s+["']([^"']+)["']/g)) imports.add(path.basename(m[1]).replace(/\.(?:js|ts|tsx)$/, ""));
+      tests.push({ path: rel, imports, tokens: new Set(wordsOf(path.basename(rel))) });
+    }
+  }
+  const adrs: Adr[] = [];
+  try {
+    for (const name of fs.readdirSync(path.join(root, "docs", "adr")).sort()) {
+      if (!name.endsWith(".md")) continue;
+      const text = readSafe(path.join(root, "docs", "adr", name));
+      if (text === null || /^- Status:.*superseded/im.test(text)) continue;
+      const title = (/^#\s+(.+)$/m.exec(text)?.[1] ?? name).trim();
+      adrs.push({ path: `docs/adr/${name}`, title, tokens: new Set(wordsOf(`${title} ${text.slice(0, 2_500)}`)), text: text.slice(0, 6_000) });
+    }
+  } catch {
+    // No ADR folder in this checkout.
+  }
+  return { files, tests, adrs, routes };
+}
+
+const cache = new Map<string, Index>();
+
+/** The index of one checkout, cached by commit (the same `origin/main` serves every run of a batch). */
+function indexOf(root: string, sha?: string): Index {
+  const key = sha ? `${root}@${sha}` : null;
+  const hit = key ? cache.get(key) : undefined;
+  if (hit) return hit;
+  const built = buildIndex(root);
+  if (key) {
+    if (cache.size >= 4) cache.delete(cache.keys().next().value as string);
+    cache.set(key, built);
+  }
+  return built;
+}
+
+interface RouteParts {
+  path: string;
+  segments: string[];
+  keys: string[];
+}
+
+/** `/thread/3f9a1c2e?brief=2026-12-09` as its path (ids dropped), literal segments and query keys. */
+export function routeParts(route: string | null): RouteParts {
+  const raw = (route ?? "/").replace(/^https?:\/\/[^/]+/, "");
+  const [pathname, query = ""] = raw.split("?", 2);
+  const segments = pathname
+    .split("/")
+    .filter(Boolean)
+    .filter((s) => !/^(?:\d+|[0-9a-f]{7,}|[0-9a-f-]{20,}|:[A-Za-z_]+)$/i.test(s));
+  const keys = query
+    .split("&")
+    .map((kv) => kv.split("=")[0])
+    .filter((k) => /^[A-Za-z][\w-]*$/.test(k));
+  return { path: pathname || "/", segments, keys };
+}
+
+function routeMatches(registered: string, actual: string): boolean {
+  const a = registered.split("/").filter(Boolean);
+  const b = actual.split("/").filter(Boolean);
+  if (a.length !== b.length) return false;
+  return a.every((seg, i) => seg.startsWith(":") || seg === b[i]);
+}
+
+/** What the finding says, without the boilerplate lines the sources add. */
+function findingText(f: PromptFinding): string {
+  const own = f.observations.map((o) => o.replace(/^[^:]*\([^)]*\):\s*/, "")).map((o) => o.split("\n").filter((l) => !/^(?:Route|Width|Luka):/.test(l)).join(" ").replace(/^On screen:\s*/m, ""));
+  return [f.title, f.invariantHint ?? "", ...own].join(" ");
+}
+
+interface Scored {
+  file: SourceFile;
+  score: number;
+  why: string[];
+  symbols: { name: string; line: number }[];
+}
+
+function score(index: Index, f: PromptFinding): { files: Scored[]; routes: ApiRoute[] } {
+  const parts = routeParts(f.route);
+  const words = [...new Set(wordsOf(findingText(f)))];
+  const apiRoutes = parts.path.startsWith("/api/") ? index.routes.filter((r) => routeMatches(r.path, parts.path)) : [];
+  const out: Scored[] = [];
+  for (const file of index.files) {
+    if (protectedReason(file.path)) continue;
+    let s = 0;
+    const why: string[] = [];
+    const symbols = new Map<string, number>();
+    if (apiRoutes.some((r) => r.file === file.path)) {
+      s += 12;
+      why.push("registers the route");
+    }
+    for (const key of parts.keys) {
+      if (new RegExp(`["'\`]${key}["'\`]`).test(file.text)) {
+        s += 4;
+        why.push(`reads ?${key}`);
+      }
+    }
+    for (const seg of parts.segments) {
+      if (seg !== "api" && file.pathTokens.has(seg.toLowerCase())) s += 3;
+    }
+    for (const w of words) {
+      if (file.pathTokens.has(w)) s += 3;
+      for (const ex of file.exports) {
+        if (wordsOf(ex.name).includes(w)) {
+          s += 2;
+          symbols.set(ex.name, ex.line);
+        }
+      }
+      if (w.length >= 5 && file.text.toLowerCase().includes(w)) s += 1;
+    }
+    if (s >= 3) out.push({ file, score: s, why, symbols: [...symbols].map(([name, line]) => ({ name, line })) });
+  }
+  out.sort((a, b) => b.score - a.score || a.file.path.localeCompare(b.file.path));
+  return { files: out.slice(0, MAX_FILES), routes: apiRoutes };
+}
+
+function rangeOf(file: SourceFile, line: number): string {
+  const next = file.exports.find((e) => e.line > line)?.line ?? file.lines + 1;
+  return `${line}-${Math.min(next - 1, line + RANGE - 1, file.lines)}`;
+}
+
+function pickTest(index: Index, scored: Scored[]): TestFile | null {
+  for (const s of scored) {
+    const base = path.basename(s.file.path).replace(/\.(?:ts|tsx)$/, "");
+    const direct = index.tests.find((t) => t.imports.has(base));
+    if (direct) return direct;
+    const named = index.tests.find((t) => wordsOf(base).some((w) => t.tokens.has(w)));
+    if (named) return named;
+  }
+  return null;
+}
+
+function pickAdrs(index: Index, f: PromptFinding, scored: Scored[]): Adr[] {
+  const words = [...new Set(wordsOf(findingText(f)).filter((w) => w.length >= 4))];
+  const names = scored.map((s) => path.basename(s.file.path).replace(/\.(?:ts|tsx)$/, ""));
+  const ranked = index.adrs
+    .map((adr) => {
+      let s = words.filter((w) => adr.tokens.has(w)).length;
+      for (const n of names) if (adr.text.includes(n)) s += 3;
+      return { adr, s };
+    })
+    .filter((x) => x.s >= 3)
+    .sort((a, b) => b.s - a.s || b.adr.path.localeCompare(a.adr.path));
+  return ranked.slice(0, 2).map((x) => x.adr);
+}
+
+export interface FixerPack {
+  /** Markdown for the prompt's "Where to look" section. */
+  text: string;
+  info: Pick<AutoRunPackInfo, "files" | "test" | "decisions">;
+}
+
+/** Where a test for this area would go when no neighbouring test imports the file. */
+function testFolderFor(file: string): string {
+  if (file.startsWith("apps/web/")) return "apps/web/test/ (pure logic only: it has no DOM)";
+  if (file.startsWith("packages/core/")) return "packages/core/test/";
+  return "apps/server/test/";
+}
+
+/**
+ * The pack for one finding, from the checkout at `root`. Never throws: a checkout with no
+ * sources (a test double, a bare clone) gets a pack that says nothing matched.
+ */
+export function buildFixerPack(o: { root: string; finding: PromptFinding; sha?: string; maxChars: number }): FixerPack {
+  let index: Index;
+  try {
+    index = indexOf(o.root, o.sha);
+  } catch {
+    index = { files: [], tests: [], adrs: [], routes: [] };
+  }
+  const { files, routes } = score(index, o.finding);
+  const test = pickTest(index, files);
+  const adrs = pickAdrs(index, o.finding, files);
+  const head = `Built by the runner from \`origin/main\`${o.sha ? ` (${o.sha.slice(0, 7)})` : ""}. It is a starting guess, not a limit: read what you need, but range-read (\`sed -n 40,150p\`, \`grep -n\`), never a whole file.`;
+
+  const build = (nFiles: number, nSymbols: number, withAdrs: boolean): string => {
+    const lines = [head, ""];
+    if (routes.length) {
+      lines.push(`Handler for \`${routeParts(o.finding.route).path}\`: ${routes.slice(0, 2).map((r) => `\`${r.file}:${r.line}\` (${r.method} ${r.path})`).join(", ")}.`, "");
+    }
+    if (files.length === 0) {
+      lines.push(`No file matched this finding's route or words. Start from \`${o.finding.route && o.finding.route.startsWith("/api/") ? "apps/server/src/server.ts" : "apps/web/src/App.tsx"}\` with \`grep -n\` on a word from the finding.`, "");
+    } else {
+      lines.push("Files, best first:");
+      for (const s of files.slice(0, nFiles)) {
+        const syms = (s.symbols.length ? s.symbols : s.file.exports.slice(0, 1)).slice(0, nSymbols);
+        const where = syms.map((x) => `\`${x.name}\` (read ${rangeOf(s.file, x.line)})`).join(", ");
+        lines.push(`- \`${s.file.path}\` (${s.file.lines} lines)${where ? `: ${where}` : ""}${s.why.length ? `; ${s.why.join(", ")}` : ""}`);
+      }
+      lines.push("");
+    }
+    lines.push(
+      test
+        ? `Neighbouring test: \`${test.path}\`. Put your red test in it or next to it.`
+        : `No test imports these files. Put your red test in ${testFolderFor(files[0]?.file.path ?? "apps/web/src")}.`
+    );
+    if (withAdrs && adrs.length) {
+      lines.push("", "Decisions that apply (read the table of decisions, not the whole ADR):");
+      for (const a of adrs) lines.push(`- \`${a.path}\`: ${clipWords(a.title.replace(/^\d+\.\s*/, ""), 110)}`);
+    }
+    return lines.join("\n");
+  };
+
+  // Shrink until it fits what the finding block and the PR context left of the task budget.
+  const attempts: [number, number, boolean][] = [
+    [MAX_FILES, MAX_SYMBOLS, true],
+    [MAX_FILES, 1, true],
+    [3, 1, true],
+    [3, 1, false],
+    [1, 1, false]
+  ];
+  let text = build(...attempts[0]);
+  for (const a of attempts) {
+    text = build(...a);
+    if (text.length <= o.maxChars) break;
+  }
+  if (text.length > o.maxChars) text = text.slice(0, Math.max(0, text.lastIndexOf("\n", o.maxChars)));
+  return {
+    text,
+    info: { files: files.map((s) => s.file.path), ...(test ? { test: test.path } : {}), decisions: adrs.map((a) => a.path) }
+  };
+}

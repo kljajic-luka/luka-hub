@@ -24,6 +24,7 @@ import {
   type PullRequestSnapshot
 } from "./guardrails.js";
 import { AutoRunLedger, attemptSpent, emptyUsage, localDay, withTurn, type AutoRunBreach, type AutoRunPhase, type AutoRunProof, type AutoRunRecord, type AutoRunTurnNow } from "./ledger.js";
+import { TASK_CHAR_BUDGET, buildFixerPack, estimateTokens } from "./pack.js";
 import { STAGE_BUDGETS, breachOf, canRepair, describeBreach, triageBreach, turnCeilings, type BudgetBreach } from "./budget.js";
 import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
 import type { BreachFacts } from "./budget.js";
@@ -37,6 +38,7 @@ import {
   fillAutoRunPrompt,
   formatPrContext,
   readClaim,
+  promptSizes,
   readPromptTemplate,
   renderBoard,
   repairSummary,
@@ -755,7 +757,8 @@ export class AutoRunner {
         if (control.stopRequested || deps.aborted) return (result = stopped("before the agent started"));
         if (!deps.ok) return (result = this.finish(id, { status: "failed", reasons: [deps.reason ?? "Could not install the dependencies."] }));
         this.writeBoard(id);
-        let prompt = fillAutoRunPrompt(readPromptTemplate(this.opts.repoDir), {
+        const template = readPromptTemplate(this.opts.repoDir);
+        const vars = {
           account: `A${slot}`,
           finding: this.promptFinding(rec),
           context,
@@ -764,7 +767,18 @@ export class AutoRunner {
           boardFile: p.boardFile,
           resultFile: p.resultFile,
           proofFile: p.proofFile
+        };
+        // The fixer pack gets what the finding block, the PR context and the run's paths leave of the task budget.
+        const bare = promptSizes(fillAutoRunPrompt(template, { ...vars, pack: "" }));
+        const pack = buildFixerPack({
+          root: p.worktree,
+          finding: vars.finding,
+          sha: (await this.git(["rev-parse", "origin/main"])).stdout.trim() || undefined,
+          maxChars: Math.max(1_200, TASK_CHAR_BUDGET - bare.taskChars)
         });
+        let prompt = fillAutoRunPrompt(template, { ...vars, pack: pack.text });
+        const sizes = promptSizes(prompt);
+        this.ledger.update(id, { pack: { taskTokens: estimateTokens(sizes.taskChars), staticTokens: estimateTokens(sizes.staticChars), ...pack.info } });
         if (control.steer) {
           prompt += `\n\n## Luka added before you started\n\n${control.steer}\n`;
           control.steer = null;

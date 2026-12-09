@@ -63,6 +63,17 @@ export interface PromptVars {
   resultFile: string;
   /** Where the agent writes its proof spec (ADR 0032). */
   proofFile: string;
+  /** The fixer pack (`pack.ts`): where to look, a neighbouring test, decisions that apply. */
+  pack: string;
+}
+
+/** The in-progress PR list is part of the task budget, so it has its own cap (about 600 tokens). */
+export const CONTEXT_MAX_CHARS = 2_400;
+
+function clipLines(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.lastIndexOf("\n", max);
+  return `${text.slice(0, cut > 0 ? cut : max)}\n- (more PRs not listed)`;
 }
 
 export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
@@ -70,7 +81,8 @@ export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
     ACCOUNT: vars.account,
     FINDING_LABEL: vars.finding.label,
     FINDING: formatFinding(vars.finding),
-    CONTEXT: vars.context.trim() || "- (none)",
+    PACK: vars.pack.trim() || "- (nothing matched)",
+    CONTEXT: clipLines(vars.context.trim() || "- (none)", CONTEXT_MAX_CHARS),
     RUN_DIR: vars.runDir,
     CLAIM_FILE: vars.claimFile,
     BOARD_FILE: vars.boardFile,
@@ -78,6 +90,18 @@ export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
     PROOF_FILE: vars.proofFile
   };
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (whole, key: string) => values[key] ?? whole);
+}
+
+const TASK_MARKER = "\n## This run\n";
+
+/**
+ * How the prompt splits: the instructions every run gets (the same bytes first, so the model's
+ * prompt cache can reuse them) and the task part (this run's paths, finding, pack and the PR
+ * context). Sizes are characters; `pack.ts` turns them into tokens at 4 characters per token.
+ */
+export function promptSizes(prompt: string): { staticChars: number; taskChars: number } {
+  const at = prompt.indexOf(TASK_MARKER);
+  return at < 0 ? { staticChars: prompt.length, taskChars: 0 } : { staticChars: at, taskChars: prompt.length - at };
 }
 
 export function readPromptTemplate(repoDir: string): string {
