@@ -21,7 +21,12 @@ import type { AgentTurn } from "./agentTurn.js";
 import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { AUTO_RUN_LANES, clipWords, laneForSlot } from "./prompt.js";
+import type { ReviewerReply } from "./review.js";
 import { AutoRunner, RunnerError, phaseWords, type BatchStart, type Shell, type TurnSink } from "./runner.js";
+
+/** Below this share of Claude's 5-hour window the review does not run (and nothing merges). */
+const REVIEW_MIN_CLAUDE_LEFT = 0.3;
+const REVIEW_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * The auto-run supervisor's server side (ADR 0027). Owns the `AutoRunner` inside the hub,
@@ -44,8 +49,10 @@ export interface AutoRunServiceOptions {
   resolveGitIdentity: () => Promise<GitIdentity>;
   /** Antigravity for the plain-language narrator (Hydrogen low), only while Luka watches. */
   narratorAdapter?: () => AgentAdapter | undefined;
-  /** Optional Claude adapter used for read-only pre-merge diff sanity checks. */
+  /** The Claude adapter for the fail-closed pre-merge review (ADR 0032); without it nothing merges on its own. */
   claudeReviewAdapter?: () => AgentAdapter | undefined;
+  /** How long one review may take (default 10 minutes). */
+  reviewTimeoutMs?: number;
   accounts?: AccountsService;
   push?: PushSender;
   /** The hub's Tailscale URL, for push links (HUB_PUBLIC_URL). */
@@ -130,6 +137,7 @@ export const AUTO_RUN_PHASE_LABEL: Record<NonNullable<AutoRunRecord["phase"]>, s
   checking: "Running the checks",
   publishing: "Publishing",
   "waiting-ci": "Waiting for CI",
+  reviewing: "Claude is reviewing the whole diff",
   merging: "Merging"
 };
 
@@ -219,7 +227,7 @@ export class AutoRunService {
       owner: "hub",
       now: opts.now,
       log: (line) => opts.log?.(`[auto-run] ${line}`),
-      preMergeReview: (reviewInput) => this.runPreMergeReview(reviewInput),
+      reviewer: (req) => this.reviewWithClaude(req),
       ...(opts.shell ? { shell: opts.shell } : {}),
       ...(opts.agentTurn ? { agentTurn: opts.agentTurn } : {}),
       ...(opts.ciPollMs ? { ciPollMs: opts.ciPollMs } : {}),
@@ -250,52 +258,45 @@ export class AutoRunService {
     this.ledgerUnsubscribe = this.runner.ledger.subscribe(() => this.changed());
   }
 
-  private async runPreMergeReview(input: { id: string; slot: number; worktree: string; title: string }): Promise<{ ok: boolean; reason?: string }> {
+  /**
+   * The review's transport (ADR 0032): Claude Sonnet, read-only, in the run's worktree. It
+   * only carries the prompt and the answer; the runner builds the manifest and judges the
+   * verdict (`review.ts`). Every way it cannot run says why, and none of them approves.
+   */
+  private async reviewWithClaude(req: { id: string; worktree: string; prompt: string }): Promise<ReviewerReply> {
     const claude = this.opts.claudeReviewAdapter?.();
-    if (!claude || claude.stub) return { ok: true };
+    if (!claude || claude.stub) return { unavailable: "no Claude adapter in this hub" };
     const capacity = this.opts.accounts?.claudeFiveHourLeft();
-    if (capacity && capacity.left < 0.3) return { ok: true };
+    if (capacity && capacity.left < REVIEW_MIN_CLAUDE_LEFT) {
+      return { unavailable: `Claude's 5-hour quota is at ${Math.round(capacity.left * 100)}% (needs ${REVIEW_MIN_CLAUDE_LEFT * 100}%)` };
+    }
+    if (!(await claude.available().catch(() => false))) return { unavailable: "Claude is not available" };
+    const started = Date.now();
+    const signal = AbortSignal.timeout(this.opts.reviewTimeoutMs ?? REVIEW_TIMEOUT_MS);
     try {
-      if (!(await claude.available().catch(() => false))) return { ok: true };
-      const { stdout } = await execFileAsync("git", ["diff", "origin/main...HEAD"], {
-        cwd: input.worktree,
-        timeout: 15_000,
-        maxBuffer: 2 * 1024 * 1024
-      });
-      const snippet = stdout.trim().slice(0, 12_000);
-      if (!snippet) return { ok: true };
       const res = await claude.send({
-        prompt: [
-          `Review this auto-run PR diff ("${input.title}") for critical correctness, security, or data-loss bugs ONLY.`,
-          'Return ONLY JSON: { "approve": true } OR { "approve": false, "reason": "one clear sentence describing the bug" }.',
-          "Be strict against false positives: minor style issues MUST be approved.",
-          "",
-          snippet
-        ].join("\n"),
-        cwd: input.worktree,
+        prompt: req.prompt,
+        cwd: req.worktree,
         executionMode: "ask",
         workspaceName: "Luka Hub",
         sideQuestion: true,
         model: "sonnet",
         effort: "medium",
-        signal: AbortSignal.timeout(45_000)
+        signal
       });
       this.opts.db.recordAgentUsage({
         agent: "claude",
         kind: "autorun_premerge_review",
         model: "sonnet",
-        response: res
+        response: res,
+        durationMs: Date.now() - started
       });
-      if (res.error) return { ok: true };
-      const match = res.text.match(/\{[\s\S]*\}/);
-      if (!match) return { ok: true };
-      const parsed = JSON.parse(match[0]) as { approve?: unknown; reason?: unknown };
-      if (parsed.approve === false && typeof parsed.reason === "string" && parsed.reason.trim()) {
-        return { ok: false, reason: parsed.reason.trim().slice(0, 260) };
-      }
-      return { ok: true };
-    } catch {
-      return { ok: true };
+      if (signal.aborted) return { timedOut: true };
+      if (res.error) return { error: res.error };
+      return { text: res.text };
+    } catch (err) {
+      if (signal.aborted) return { timedOut: true };
+      return { error: err instanceof Error ? err.message : String(err) };
     }
   }
 

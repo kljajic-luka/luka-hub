@@ -19,7 +19,7 @@ import { AutoRunLedger } from "../src/autoRun/ledger.js";
 import { fillAutoRunPrompt, formatPrContext, laneForSlot } from "../src/autoRun/prompt.js";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { AutoRunner, RunnerError, type Shell } from "../src/autoRun/runner.js";
-import { fakeShell, fakeTurn, pr, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { fakeReviewer, fakeShell, fakeTurn, pr, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const tmpDirs: string[] = [];
 function tmp(): string {
@@ -94,18 +94,37 @@ describe("diff guardrails", () => {
 });
 
 describe("merge gate", () => {
+  const authorized = { kind: "auto-run" as const, proof: { head: "abc" }, review: { head: "abc" } };
+
   it("merges only a labelled, mergeable PR with a green verify check", () => {
-    expect(checkMergeReady(pr()).ok).toBe(true);
-    expect(checkMergeReady(pr({ labels: [] })).reasons).toContain("The PR has no auto-run label.");
-    expect(checkMergeReady(pr({ mergeable: "CONFLICTING" })).ok).toBe(false);
-    expect(checkMergeReady(pr({ files: [{ path: "AGENTS.md", additions: 1, deletions: 0 }] })).ok).toBe(false);
+    expect(checkMergeReady(pr(), authorized).ok).toBe(true);
+    expect(checkMergeReady(pr({ labels: [] }), authorized).reasons).toContain("The PR has no auto-run label.");
+    expect(checkMergeReady(pr({ mergeable: "CONFLICTING" }), authorized).ok).toBe(false);
+    expect(checkMergeReady(pr({ files: [{ path: "AGENTS.md", additions: 1, deletions: 0 }] }), authorized).ok).toBe(false);
+  });
+
+  it("needs a proof receipt and a review approval for the PR's exact head (ADR 0032)", () => {
+    expect(checkMergeReady(pr(), { ...authorized, proof: null })).toMatchObject({ ok: false, reasons: ["No valid proof receipt."], reviewPending: false });
+    // A stale receipt: the head changed after the proof ran.
+    expect(checkMergeReady(pr({ headRefOid: "def" }), authorized).reasons).toEqual([
+      "The proof receipt is for abc, but the PR head is def.",
+      "The review approved abc, but the PR head is def."
+    ]);
+    expect(checkMergeReady(pr({ headRefOid: "def" }), { ...authorized, proof: { head: "def" } })).toMatchObject({ ok: false, reviewPending: true });
+    // The review runs only when everything else holds.
+    expect(checkMergeReady(pr(), { ...authorized, review: null })).toMatchObject({ ok: false, reasons: ["No review approval."], reviewPending: true });
+    expect(checkMergeReady(pr({ mergeable: "CONFLICTING" }), { ...authorized, review: null }).reviewPending).toBe(false);
+    // Luka's own Revert needs neither.
+    expect(checkMergeReady(pr(), { kind: "revert" }).ok).toBe(true);
+    // Size policy on GitHub's side too.
+    expect(checkMergeReady(pr({ files: [{ path: "apps/web/src/a.ts", additions: 301, deletions: 0 }] }), authorized).reasons).toContain("Changes 301 production lines (limit 300).");
   });
 
   it("reads the verify check state", () => {
     expect(requiredCheckState(pr({ statusCheckRollup: [] }))).toBe("missing");
     expect(requiredCheckState(pr({ statusCheckRollup: [{ name: "verify", status: "IN_PROGRESS", conclusion: null }] }))).toBe("pending");
     expect(requiredCheckState(pr({ statusCheckRollup: [{ name: "verify", status: "COMPLETED", conclusion: "FAILURE" }] }))).toBe("failed");
-    expect(checkMergeReady(pr({ statusCheckRollup: [{ name: "verify", status: "COMPLETED", conclusion: "FAILURE" }] })).reasons).toContain(
+    expect(checkMergeReady(pr({ statusCheckRollup: [{ name: "verify", status: "COMPLETED", conclusion: "FAILURE" }] }), { kind: "revert" }).reasons).toContain(
       "The verify check is failed."
     );
   });
@@ -141,9 +160,11 @@ describe("prompt", () => {
       runDir: "/r",
       claimFile: "/r/claim.txt",
       boardFile: "/r/board.md",
-      resultFile: "/r/result.json"
+      resultFile: "/r/result.json",
+      proofFile: "/r/proof.json"
     });
     expect(out).not.toMatch(/\{\{[A-Z_]+\}\}/);
+    expect(out).toContain("/r/proof.json");
     expect(out).toContain("**Your lane: Coming back.**");
     expect(out).toContain("open #34: docs: lessons kit");
     expect(out).toContain("/r/result.json");
@@ -185,6 +206,7 @@ function runnerFixture(shell: Shell, agentTurn: AgentTurn, extra: { dryRun?: boo
     ciPollMs: 5,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
     owner: "hub",
+    reviewer: fakeReviewer().reviewer,
     ...extra
   });
 }

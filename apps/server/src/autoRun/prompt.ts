@@ -47,6 +47,8 @@ export interface PromptVars {
   claimFile: string;
   boardFile: string;
   resultFile: string;
+  /** Where the agent writes its proof spec (ADR 0032). */
+  proofFile: string;
 }
 
 export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
@@ -58,7 +60,8 @@ export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
     RUN_DIR: vars.runDir,
     CLAIM_FILE: vars.claimFile,
     BOARD_FILE: vars.boardFile,
-    RESULT_FILE: vars.resultFile
+    RESULT_FILE: vars.resultFile,
+    PROOF_FILE: vars.proofFile
   };
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (whole, key: string) => values[key] ?? whole);
 }
@@ -170,6 +173,8 @@ export function repairSummary(r: RepairRequest): string {
     return files.length ? `Resolving conflicts with main in ${names.join(", ")}${files.length > 2 ? ` and ${files.length - 2} more` : ""}` : "Resolving conflicts with main";
   }
   if (r.kind === "checks") return clipWords(`Fixing a red check: ${r.reasons[0] ?? "the local checks failed"}`, 120);
+  if (r.kind === "proof") return clipWords(`Fixing the proof: ${r.reasons[0] ?? "the proof did not hold"}`, 120);
+  if (r.kind === "review") return clipWords(`Answering the review: ${r.reasons[0]?.replace(/^The pre-merge review blocked it: /, "") ?? "the review blocked it"}`, 120);
   return clipWords(`Fixing the guardrails: ${r.reasons[0] ?? "the diff is outside the limits"}`, 120);
 }
 
@@ -194,6 +199,22 @@ export function buildRepairPrompt(r: RepairRequest, vars: { resultFile: string; 
       "A required check failed in your worktree.",
       r.details?.trim() ? `The end of its output:\n\n\`\`\`\n${r.details.trim()}\n\`\`\`` : "",
       "Fix the cause (not the test's expectation, unless the expectation is wrong), and commit the fix."
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  } else if (r.kind === "proof") {
+    task = [
+      "The runner checked your proof (the red commit and proof.json) and it does not hold.",
+      r.details?.trim() ? r.details.trim() : "",
+      "The proof files are frozen since your red commit: never edit, rename or delete them, and never change proof.json to fit. Fix the production code so the frozen proof passes, and commit."
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  } else if (r.kind === "review") {
+    task = [
+      "An independent reviewer read the whole diff and blocked the merge. Its findings:",
+      r.details?.trim() ? r.details.trim() : "",
+      "Fix each finding in the code (or, if a finding is wrong, make the code's intent unmistakable), keep the proof files untouched, and commit."
     ]
       .filter(Boolean)
       .join("\n\n");

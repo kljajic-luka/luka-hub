@@ -64,6 +64,10 @@ describe("auto-run pill", () => {
     expect(s).toMatchObject({ label: "A1 waiting for CI", breathing: false });
   });
 
+  it("says a run is in review while Claude reads its diff (ADR 0032)", () => {
+    expect(pillSummary(state([run({ phase: "reviewing" })]))).toMatchObject({ label: "A1 in review", breathing: false });
+  });
+
   it("puts what needs Luka ahead of running work", () => {
     const s = pillSummary(state([run(), run({ id: "a2", slot: 2, status: "ready", needsYou: true })]))!;
     expect(s).toMatchObject({ tone: "attention", label: "A2 needs you", short: "A2", breathing: false });
@@ -152,7 +156,8 @@ describe("auto-run helpers", () => {
 
   it("orders phases from getting ready to merging", () => {
     expect(phaseIndex("preparing")).toBe(0);
-    expect(phaseIndex("merging")).toBe(5);
+    expect(phaseIndex("reviewing")).toBe(5);
+    expect(phaseIndex("merging")).toBe(6);
     expect(phaseIndex(undefined)).toBe(-1);
   });
 

@@ -20,9 +20,12 @@ import {
   parseRunResult,
   requiredCheckState,
   type AutoRunResult,
+  type MergeAuthorization,
   type PullRequestSnapshot
 } from "./guardrails.js";
-import { AutoRunLedger, localDay, type AutoRunPhase, type AutoRunRecord } from "./ledger.js";
+import { AutoRunLedger, localDay, type AutoRunPhase, type AutoRunProof, type AutoRunRecord } from "./ledger.js";
+import { parseProofSpec, proofSection, verifyProof, type ProofEnv, type ProofReceipt, type ProofVerdict } from "./proof.js";
+import { formatFindings, runReview, type Reviewer, type ReviewOutcome } from "./review.js";
 import {
   buildRepairPrompt,
   buildSteerFallbackContext,
@@ -183,8 +186,13 @@ export interface AutoRunnerOptions {
   ciTimeoutMs?: number;
   ciPollMs?: number;
   sleep?: (ms: number) => Promise<void>;
-  /** Optional read-only diff review before squash-merging an auto-run PR. */
-  preMergeReview?: (input: { id: string; slot: number; worktree: string; title: string }) => Promise<{ ok: boolean; reason?: string }>;
+  /**
+   * The pre-merge reviewer's transport (Claude, in the hub). The runner builds the chunks and
+   * the manifest and judges the verdict (`review.ts`). Without one, nothing merges on its own.
+   */
+  reviewer?: Reviewer;
+  /** Vitest's limit for one proof run on one tree. */
+  proofTimeoutMs?: number;
 }
 
 const CHECK_SCRIPTS = ["typecheck", "lint", "test", "build"] as const;
@@ -213,6 +221,12 @@ type PublishOutcome = { record: AutoRunRecord } | { repair: RepairRequest; hasPr
 
 function conflictRequest(files: string[]): RepairRequest {
   return { kind: "conflict", reasons: ["Conflicts with what merged into main meanwhile."], details: files.join("\n") };
+}
+
+/** A proof the agent can still fix: it edited a frozen file, or the change does not make the proof pass. */
+function proofRepair(v: ProofVerdict): RepairRequest | null {
+  if (v.status !== "frozen-edited" && v.status !== "head-failed") return null;
+  return { kind: "proof", reasons: [v.reason], ...(v.details ? { details: v.details } : {}) };
 }
 
 function readText(file: string): string | null {
@@ -316,6 +330,8 @@ interface RunPaths {
   /** The board (ADR 0028): the other runs and this run's diff budget, kept fresh. */
   boardFile: string;
   resultFile: string;
+  /** The agent's proof spec (ADR 0032), next to the result file. */
+  proofFile: string;
   promptFile: string;
   logFile: string;
   worktree: string;
@@ -352,6 +368,8 @@ export class AutoRunner {
    * runs would otherwise collide on `.git/config.lock` and fail (seen with three accounts).
    */
   private repoLock: Promise<unknown> = Promise.resolve();
+  /** One proof at a time across all runs (ADR 0032): three runs can arrive together. */
+  private proofLock: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly opts: AutoRunnerOptions) {
     this.sh = opts.shell ?? realShell;
@@ -444,6 +462,7 @@ export class AutoRunner {
       claimFile: path.join(runDir, "claim.txt"),
       boardFile: path.join(runDir, "board.md"),
       resultFile: path.join(runDir, "result.json"),
+      proofFile: path.join(runDir, "proof.json"),
       promptFile: path.join(runDir, "prompt.md"),
       logFile: path.join(runDir, "agy.log"),
       worktree: rec.worktree ?? path.join(this.autoRunDir, "worktrees", rec.id)
@@ -641,7 +660,8 @@ export class AutoRunner {
           runDir: p.runDir,
           claimFile: p.claimFile,
           boardFile: p.boardFile,
-          resultFile: p.resultFile
+          resultFile: p.resultFile,
+          proofFile: p.proofFile
         });
         if (control.steer) {
           prompt += `\n\n## Luka added before you started\n\n${control.steer}\n`;
@@ -696,8 +716,11 @@ export class AutoRunner {
 
         // Rebase on the latest main first, so the one check pass runs on what will merge.
         this.setPhase(id, "checking");
-        const verdict = await this.verify(id, p.worktree, p.runDir, control.step());
+        const verdict = await this.verify(id, p, control.step());
         control.abort = null;
+        if (verdict === "satisfied") {
+          return (result = this.finish(id, { status: "held", reasons: [satisfiedReason(this.ledger.get(id)?.proof)] }));
+        }
         if (verdict === "aborted") {
           if (control.steer !== null) {
             turn = this.steerTurn(this.ledger.get(id) ?? rec, p, control.steer);
@@ -740,14 +763,21 @@ export class AutoRunner {
    * Rebases on the latest main, then the guardrails and the four checks. Returns what the
    * agent has to repair, "aborted" for a Stop or Steer, or "ok".
    */
-  private async verify(id: string, worktree: string, runDir: string, signal: AbortSignal): Promise<"ok" | "aborted" | RepairRequest> {
+  private async verify(id: string, p: RunPaths, signal: AbortSignal): Promise<"ok" | "aborted" | "satisfied" | RepairRequest> {
+    const worktree = p.worktree;
     const sync = await this.syncWithMain(worktree);
     if (sync.conflict) return conflictRequest(sync.conflict);
     const guard = await this.diffGuardrails(worktree);
     if (!guard.ok) return { kind: "guardrails", reasons: guard.reasons };
-    const checks = await this.localChecks(worktree, runDir, signal);
+    const checks = await this.localChecks(worktree, p.runDir, signal);
     if (checks.aborted) return "aborted";
     if (!checks.ok) return { kind: "checks", reasons: checks.reasons, ...(checks.tail ? { details: checks.tail } : {}) };
+    // The proof pair (ADR 0032). No proof is not a repair: the PR then waits for Luka.
+    const proof = await this.prove(id, p, signal);
+    if (proof.status === "aborted" || signal.aborted) return "aborted";
+    const fix = proofRepair(proof);
+    if (fix) return fix;
+    if (proof.status === "already-satisfied") return "satisfied";
     const rec = this.ledger.get(id);
     if (rec && (!rec.repairs || rec.repairs.length === 0)) {
       this.opts.hooks?.onVerifiedFirstPass?.(rec);
@@ -758,6 +788,138 @@ export class AutoRunner {
 
   private async head(worktree: string): Promise<string> {
     return (await this.git(["rev-parse", "HEAD"], worktree)).stdout.trim();
+  }
+
+  // ---- Proof and review (ADR 0032) ----
+
+  /** Runs `fn` when no other proof runs: three runs can reach the verifier together. */
+  private withProofLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.proofLock.then(fn);
+    this.proofLock = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * The proof verdict for the run's committed head against the main it will merge into,
+   * recorded on the ledger. A receipt for the same base and head is reused. When main
+   * already passes a proof that failed on an earlier main, the run is already satisfied.
+   */
+  private async prove(id: string, p: RunPaths, signal?: AbortSignal): Promise<ProofVerdict> {
+    const worktree = p.worktree;
+    const base =
+      (await this.git(["merge-base", "origin/main", "HEAD"], worktree)).stdout.trim() || (await this.git(["rev-parse", "origin/main"], worktree)).stdout.trim();
+    const head = await this.head(worktree);
+    const before = this.ledger.get(id)?.proof;
+    if (before?.status === "proved" && before.receipt && before.receipt.head === head && before.receipt.base === base) {
+      return { status: "proved", receipt: before.receipt };
+    }
+    let verdict: ProofVerdict;
+    const raw = readText(p.proofFile);
+    if (raw === null) {
+      verdict = { status: "none", reason: "The run wrote no proof.json." };
+    } else {
+      let json: unknown;
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        json = undefined;
+      }
+      const parsed = json === undefined ? { error: "proof.json is not valid JSON." } : parseProofSpec(json);
+      if ("untestable" in parsed && parsed.untestable) {
+        verdict = { status: "untestable", reason: `The run says no test can express this: ${parsed.untestable}` };
+      } else if (!("spec" in parsed) || !parsed.spec) {
+        verdict = { status: "bad-proof", reason: parsed.error ?? "proof.json is not valid." };
+      } else {
+        const spec = parsed.spec;
+        const commits = (await this.git(["rev-list", "--reverse", `${base}..${head}`], worktree)).stdout
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (commits.length < 2) {
+          verdict = { status: "bad-proof", reason: "The proof needs a red commit with only the tests first, then the fix in later commits." };
+        } else {
+          const outDir = path.join(p.runDir, "proof");
+          const env: ProofEnv = {
+            repoDir: this.opts.repoDir,
+            treesDir: path.join(this.autoRunDir, "proof-trees", id),
+            outDir,
+            git: (args, cwd) => this.git(args, cwd ?? this.opts.repoDir),
+            run: (cmd, args, cwd) =>
+              this.sh(cmd, args, { cwd, logFile: path.join(p.runDir, "proof.log"), timeoutMs: this.opts.proofTimeoutMs ?? 10 * 60_000, ...(signal ? { signal } : {}) }),
+            prepareDeps: (tree) => this.prepareDeps(tree, p.runDir, signal),
+            now: this.now
+          };
+          this.log(`${id}: waiting for the proof lock.`);
+          verdict = await this.withProofLock(() => verifyProof(env, { spec, base, head, redCommit: commits[0] }));
+        }
+      }
+    }
+    if (verdict.status === "passes-on-base" && before?.status === "proved" && before.receipt && before.receipt.base !== base) {
+      verdict = {
+        status: "already-satisfied",
+        reason: `Main (${base.slice(0, 7)}) already passes the proof that failed on ${before.receipt.base.slice(0, 7)}.`
+      };
+    }
+    const record: AutoRunProof = {
+      status: verdict.status,
+      at: this.now().toISOString(),
+      base,
+      head,
+      ...("reason" in verdict ? { reason: verdict.reason } : { receipt: verdict.receipt })
+    };
+    this.patch(id, { proof: record });
+    this.log(`${id}: proof ${verdict.status}${"reason" in verdict ? `: ${verdict.reason}` : ""}`);
+    return verdict;
+  }
+
+  /** What the merge gate needs from this run: its receipt and its review approval. */
+  private mergeAuth(id: string): MergeAuthorization {
+    const rec = this.ledger.get(id);
+    return {
+      kind: "auto-run",
+      proof: rec?.proof?.status === "proved" ? rec.proof.receipt : null,
+      review: rec?.review?.status === "approved" ? rec.review.approval : null
+    };
+  }
+
+  /** The fail-closed review of one head (`review.ts`), recorded on the ledger. */
+  private async review(id: string, worktree: string, head: string, result: AutoRunResult): Promise<ReviewOutcome> {
+    const receipt: ProofReceipt | undefined = this.ledger.get(id)?.proof?.receipt;
+    let outcome: ReviewOutcome;
+    if (!receipt || receipt.head !== head) {
+      outcome = { status: "not-run", reason: "there is no proof receipt for this head" };
+    } else {
+      const diff = await this.git(["diff", "--no-color", "--no-ext-diff", `${receipt.base}...${head}`], worktree);
+      const redTests: { path: string; content: string }[] = [];
+      for (const f of receipt.files) redTests.push({ path: f, content: (await this.git(["show", `${receipt.redCommit}:${f}`], worktree)).stdout });
+      outcome =
+        diff.code !== 0
+          ? { status: "not-run", reason: "the runner could not read the diff" }
+          : await runReview({ id, worktree, title: result.title, body: result.body, base: receipt.base, head, diff: diff.stdout, receipt, redTests }, this.opts.reviewer, this.now);
+    }
+    this.patch(id, {
+      review: {
+        status: outcome.status,
+        head,
+        at: this.now().toISOString(),
+        ...(outcome.status === "not-run" ? { reason: outcome.reason } : {}),
+        ...(outcome.status === "blocked" ? { findings: outcome.findings } : {}),
+        ...(outcome.status === "approved" ? { approval: outcome.approval } : {})
+      }
+    });
+    this.log(`${id}: review ${outcome.status}${outcome.status === "not-run" ? `: ${outcome.reason}` : ""}`);
+    return outcome;
+  }
+
+  /** Main already passes the proof: close the PR (if any), no merge, no credit. */
+  private async alreadySatisfied(id: string, worktree: string, known: AutoRunRecord | undefined): Promise<PublishOutcome> {
+    const why = satisfiedReason(this.ledger.get(id)?.proof);
+    if (known?.prUrl) {
+      await this.gh(["pr", "close", known.prUrl, "--delete-branch", "--comment", `Auto-run closed this PR. ${why}`]);
+      if (known.branch) await this.cleanup(worktree, known.branch);
+      return { record: this.finish(id, { status: "held", worktree: undefined, reasons: [why] }) };
+    }
+    return { record: this.finish(id, { status: "held", reasons: [why] }) };
   }
 
   /**
@@ -1095,9 +1257,15 @@ export class AutoRunner {
         if (checks.aborted || control.stopRequested) return stoppedHere();
         if (!checks.ok) return { repair: { kind: "checks", reasons: ["After rebasing on main:", ...checks.reasons], ...(checks.tail ? { details: checks.tail } : {}) }, hasPr };
         this.checkedHead.set(id, await this.head(worktree));
-        this.setPhase(id, "publishing");
       }
-      if (control.stopRequested) return stoppedHere();
+      // The proof pair again on every new base (a receipt for the same base and head is reused).
+      const proof = await this.prove(id, p.paths, control.step(false));
+      control.abort = null;
+      if (proof.status === "aborted" || control.stopRequested) return stoppedHere();
+      const proofFix = proofRepair(proof);
+      if (proofFix) return { repair: proofFix, hasPr };
+      if (proof.status === "already-satisfied") return this.alreadySatisfied(id, worktree, known);
+      this.setPhase(id, "publishing");
 
       let branch = known?.branch;
       if (!branch) {
@@ -1126,24 +1294,46 @@ export class AutoRunner {
         const footer = [
           "",
           "---",
-          `Autonomous improvement run (ADR 0026): A${p.slot}, lane "${p.laneName}", ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT}). The runner checked the diff guardrails and ran typecheck, lint, test and build on the rebased branch before pushing.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
+          `Autonomous improvement run (ADR 0026): A${p.slot}, lane "${p.laneName}", ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT}). The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
         ].join("\n");
         const bodyFile = path.join(p.paths.runDir, "pr-body.md");
-        fs.writeFileSync(bodyFile, `${result.body}${footer}\n`, { mode: 0o600 });
+        fs.writeFileSync(bodyFile, `${result.body}\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none", reason: "The runner has no proof verdict." })}${footer}\n`, { mode: 0o600 });
         const create = await this.gh(["pr", "create", "--base", "main", "--head", branch, "--title", result.title, "--body-file", bodyFile, "--label", AUTO_RUN_LABEL]);
         if (create.code !== 0) return finish({ status: "held", reasons: [`gh pr create failed: ${create.stderr.trim()}`] });
         prUrl = create.stdout.trim().split("\n").pop() ?? "";
         this.patch(id, { prUrl });
+      } else {
+        // The branch was pushed again (a repair or main moved): the proof ran on the new head.
+        await this.comment(prUrl, `Pushed ${pushedHead.slice(0, 7)}.\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none" })}`);
       }
 
       if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
       if (p.noMerge) return leftForLuka("Merging is off for this run (--no-merge).");
+      const proofNow = this.ledger.get(id)?.proof;
+      if (proofNow?.status !== "proved" || proofNow.receipt?.head !== pushedHead) {
+        return leftForLuka(`No valid proof, so it does not merge on its own: ${proofNow?.reason ?? "the runner has no receipt for this head."}`);
+      }
 
       this.setPhase(id, "waiting-ci");
       const pr = await this.waitForCi(prUrl, control, pushedHead);
       if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
       if (!pr) return leftForLuka("Could not read the PR from GitHub.");
-      const gate = checkMergeReady(pr);
+      let gate = checkMergeReady(pr, this.mergeAuth(id));
+      if (!gate.ok && gate.reviewPending) {
+        // Everything else holds: now the fail-closed review of this exact head (ADR 0032).
+        this.setPhase(id, "reviewing");
+        const review = await this.review(id, worktree, pr.headRefOid, result);
+        if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
+        if (review.status === "blocked") {
+          return { repair: { kind: "review", reasons: [`The pre-merge review blocked it: ${review.findings[0].consequence}`], details: formatFindings(review.findings) }, hasPr: true };
+        }
+        if (review.status === "not-run") {
+          const why = `Review did not run: ${review.reason}.`;
+          await this.comment(prUrl, `Auto-run left this PR for Luka:\n\n- ${why}`);
+          return leftForLuka(why);
+        }
+        gate = checkMergeReady(pr, this.mergeAuth(id));
+      }
       if (!gate.ok) {
         // Main moved under the PR and now conflicts: the next round rebases and repairs.
         if (pr.mergeable === "CONFLICTING" && attempt < MAX_PUBLISH_ATTEMPTS) {
@@ -1154,20 +1344,6 @@ export class AutoRunner {
         return finish({ status: "ready", reasons: gate.reasons });
       }
       if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
-
-      if (this.opts.preMergeReview) {
-        const review = await this.opts.preMergeReview({ id, slot: p.slot, worktree, title: result.title }).catch(() => ({ ok: true as const }));
-        if (!review.ok) {
-          return {
-            repair: {
-              kind: "checks",
-              reasons: [review.reason || "Pre-merge review flagged an issue."],
-              details: review.reason
-            },
-            hasPr
-          };
-        }
-      }
 
       // From here Stop waits: the merge call is never interrupted.
       this.setPhase(id, "merging");
@@ -1354,7 +1530,8 @@ export class AutoRunner {
         this.patch(id, { revert: { status: "running", at: startedAt.toISOString(), prUrl } });
         const pr = await this.waitForCi(prUrl);
         if (!pr) return fail(["Could not read the revert PR from GitHub."], prUrl);
-        const gate = checkMergeReady(pr);
+        // Luka pressed Revert: his decision, so no proof or review (ADR 0032).
+        const gate = checkMergeReady(pr, { kind: "revert" });
         if (!gate.ok) return fail(gate.reasons, prUrl);
         const merge = await this.gh(["pr", "merge", prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
         if (merge.code !== 0) return fail([`gh pr merge failed: ${merge.stderr.trim()}`], prUrl);
@@ -1451,8 +1628,29 @@ export class AutoRunner {
       recovered.push(this.ledger.get(rec.id) as AutoRunRecord);
     }
     recovered.push(...(await this.settleReadyRuns()));
+    await this.sweepProofTrees();
     await this.sweepWorktrees();
     return recovered;
+  }
+
+  /** Removes proof checkouts (ADR 0032) a crash left behind; live runs keep theirs. */
+  async sweepProofTrees(): Promise<string[]> {
+    const dir = path.join(this.autoRunDir, "proof-trees");
+    let ids: string[] = [];
+    try {
+      ids = fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+    const removed: string[] = [];
+    for (const id of ids) {
+      if (this.controls.has(id)) continue;
+      for (const side of ["base", "head"]) await this.git(["worktree", "remove", "--force", path.join(dir, id, side)]);
+      fs.rmSync(path.join(dir, id), { recursive: true, force: true });
+      removed.push(id);
+    }
+    if (removed.length) await this.git(["worktree", "prune"]);
+    return removed;
   }
 
   /**
@@ -1521,6 +1719,10 @@ export class AutoRunner {
   }
 }
 
+export function satisfiedReason(proof: AutoRunProof | undefined): string {
+  return `Already satisfied: ${proof?.reason ?? "main passes the proof now."} Nothing was merged and the run gets no credit.`;
+}
+
 export function phaseWords(phase: AutoRunPhase): string {
   switch (phase) {
     case "preparing":
@@ -1533,6 +1735,8 @@ export function phaseWords(phase: AutoRunPhase): string {
       return "publishing";
     case "waiting-ci":
       return "waiting for CI";
+    case "reviewing":
+      return "in the pre-merge review";
     case "merging":
       return "merging";
   }

@@ -10,7 +10,7 @@ import type { Shell } from "../src/autoRun/runner.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
-import { fakeShell, fakeTurn, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -40,7 +40,10 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
     publicUrl: "https://hub.example.ts.net",
     push: { send: async (m: PushMessage) => void pushes.push(m) } as never,
     ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
-    resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" })
+    resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" }),
+    // A stand-in for Claude: approves the whole manifest it was given.
+    claudeReviewAdapter: () =>
+      ({ stub: false, available: async () => true, send: async (req: { prompt: string }) => ({ agent: "claude", text: approveJson(manifestPaths(req.prompt)) }) }) as never
   });
   const app = new Hono();
   registerAutoRunRoutes(app, service, { heartbeatMs: 1000 });
@@ -195,6 +198,7 @@ describe("auto-run service and routes", () => {
       const [runDir] = input.addDirs;
       fs.writeFileSync(path.join(runDir, "claim.txt"), `${topic}\nToday, when I review on a phone, I pan. After this change, I can read.\n`);
       fs.writeFileSync(path.join(runDir, "result.json"), JSON.stringify({ type: "fix", slug: "phone-targets", title: "Phone targets", body: "b", notice: "n" }));
+      fs.writeFileSync(path.join(runDir, "proof.json"), JSON.stringify(goodProof));
       return {};
     });
     const { service, db, call } = setup(m.shell, agent.turn);

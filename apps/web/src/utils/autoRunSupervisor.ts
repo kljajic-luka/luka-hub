@@ -37,12 +37,12 @@ export function pillSummary(state: AutoRunState | null): PillSummary | null {
     return { ...base, tone: "attention", label, short: needsYou.length === 1 ? `A${needsYou[0].slot}` : String(needsYou.length), breathing: false };
   }
   if (running.length > 0) {
-    const building = running.filter((r) => r.phase !== "waiting-ci" && r.phase !== "merging" && r.phase !== "publishing");
+    const building = running.filter((r) => r.phase !== "waiting-ci" && r.phase !== "reviewing" && r.phase !== "merging" && r.phase !== "publishing");
     const label =
       building.length > 0
         ? `${plural(running.length, "agent", "agents")} building`
         : running.length === 1
-          ? `A${running[0].slot} ${running[0].phase === "merging" ? "merging" : "waiting for CI"}`
+          ? `A${running[0].slot} ${running[0].phase === "merging" ? "merging" : running[0].phase === "reviewing" ? "in review" : "waiting for CI"}`
           : `${running.length} waiting for CI`;
     return { ...base, tone: "building", label, short: String(running.length), breathing: building.length > 0 };
   }
@@ -56,6 +56,7 @@ export const PHASES: { id: AutoRunPhase; label: string }[] = [
   { id: "checking", label: "Checks" },
   { id: "publishing", label: "Publishing" },
   { id: "waiting-ci", label: "CI" },
+  { id: "reviewing", label: "Review" },
   { id: "merging", label: "Merging" }
 ];
 

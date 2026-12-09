@@ -1,6 +1,8 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import type { ProofReceipt, ProofStatus } from "./proof.js";
+import type { ReviewApproval, ReviewFinding } from "./review.js";
 
 /**
  * `.hub/auto-run/ledger.json`: every autonomous run, the daily cap and per-account pauses
@@ -24,7 +26,7 @@ export type AutoRunStatus =
   | "stopped";
 
 /** Where a `running` run is (ADR 0027). Final statuses clear it. */
-export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "merging";
+export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "reviewing" | "merging";
 
 export const FINAL_STATUSES: readonly AutoRunStatus[] = ["merged", "ready", "held", "failed", "stopped"];
 
@@ -41,7 +43,7 @@ export interface AutoRunClaim {
  */
 export interface AutoRunRepair {
   at: string;
-  kind: "conflict" | "checks" | "guardrails";
+  kind: "conflict" | "checks" | "guardrails" | "proof" | "review";
   /** One plain line for the card ("Resolving conflicts with main in App.tsx"). */
   summary: string;
   /** Set when the repair turn ended. */
@@ -55,6 +57,27 @@ export interface AutoRunDiff {
   /** Production code only (ADR 0032 size policy); absent on runs from before it. */
   productionLines?: number;
   productionFiles?: number;
+}
+
+/** The proof verdict for the run's latest base and head (ADR 0032). */
+export interface AutoRunProof {
+  status: ProofStatus;
+  at: string;
+  base?: string;
+  head?: string;
+  reason?: string;
+  /** Only when proved: the receipt, also saved as `runs/<id>/proof/proof-receipt.json`. */
+  receipt?: ProofReceipt;
+}
+
+/** The pre-merge review for one head (ADR 0032): only an approval for the PR's head counts. */
+export interface AutoRunReview {
+  status: "approved" | "blocked" | "not-run";
+  head: string;
+  at: string;
+  reason?: string;
+  findings?: ReviewFinding[];
+  approval?: ReviewApproval;
 }
 
 export interface AutoRunRevert {
@@ -104,6 +127,8 @@ export interface AutoRunRecord {
   /** Live size of the change against the guardrail budget (ADR 0028). */
   diff?: AutoRunDiff;
   revert?: AutoRunRevert;
+  proof?: AutoRunProof;
+  review?: AutoRunReview;
   /** When Luka last looked at this finished run (clears "needs you"). */
   seenAt?: string;
 }

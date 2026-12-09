@@ -194,8 +194,17 @@ export function requiredCheckState(pr: Pick<PullRequestSnapshot, "statusCheckRol
   return runs.every(ok) ? "passed" : "failed";
 }
 
+/**
+ * What authorizes a merge besides GitHub's side (ADR 0032). An auto-run needs a valid proof
+ * receipt and a review approval, both for the PR's exact head. A revert is Luka's own
+ * decision (he pressed Revert), so it needs neither.
+ */
+export type MergeAuthorization =
+  | { kind: "revert" }
+  | { kind: "auto-run"; proof: { head: string } | null | undefined; review: { head: string } | null | undefined };
+
 /** Final gate before `gh pr merge --squash`. Re-checks the diff on GitHub's side. */
-export function checkMergeReady(pr: PullRequestSnapshot): GuardrailResult {
+export function checkMergeReady(pr: PullRequestSnapshot, auth: MergeAuthorization): GuardrailResult & { reviewPending?: boolean } {
   const reasons: string[] = [];
   if (pr.state !== "OPEN") reasons.push(`The PR is ${pr.state.toLowerCase()}.`);
   if (pr.isDraft) reasons.push("The PR is a draft.");
@@ -206,7 +215,15 @@ export function checkMergeReady(pr: PullRequestSnapshot): GuardrailResult {
   if (check !== "passed") reasons.push(`The ${REQUIRED_CHECK} check is ${check}.`);
   const diff = checkDiffGuardrails(pr.files, pr.files.length > 0 ? 1 : 0);
   reasons.push(...diff.reasons);
-  return { ok: reasons.length === 0, reasons };
+  if (auth.kind === "revert") return { ok: reasons.length === 0, reasons };
+  const short = (s: string) => s.slice(0, 7);
+  if (!auth.proof) reasons.push("No valid proof receipt.");
+  else if (auth.proof.head !== pr.headRefOid) reasons.push(`The proof receipt is for ${short(auth.proof.head)}, but the PR head is ${short(pr.headRefOid)}.`);
+  // The review is the last, paid step: it runs only when everything else already holds.
+  const reviewReasons: string[] = [];
+  if (!auth.review) reviewReasons.push("No review approval.");
+  else if (auth.review.head !== pr.headRefOid) reviewReasons.push(`The review approved ${short(auth.review.head)}, but the PR head is ${short(pr.headRefOid)}.`);
+  return { ok: reasons.length === 0 && reviewReasons.length === 0, reasons: [...reasons, ...reviewReasons], reviewPending: reasons.length === 0 && reviewReasons.length > 0 };
 }
 
 /** What the agent writes to its result file when it is done. */

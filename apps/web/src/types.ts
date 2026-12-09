@@ -213,7 +213,7 @@ export interface ThreadRecord {
 // ---- Auto-run supervisor (ADR 0027) ----
 
 export type AutoRunStatus = "running" | "merged" | "ready" | "held" | "failed" | "stopped";
-export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "merging";
+export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "reviewing" | "merging";
 
 export interface AutoRunView {
   id: string;

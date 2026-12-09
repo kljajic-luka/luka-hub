@@ -6,7 +6,8 @@ import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { SIZE_LIMITS } from "../src/autoRun/guardrails.js";
 import { buildRepairPrompt, clipWords, parseClaim, renderBoard, repairSummary } from "../src/autoRun/prompt.js";
 import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type Shell } from "../src/autoRun/runner.js";
-import { fakeShell, fakeTurn, goodResult, writes } from "./helpers/autoRunFakes.js";
+import type { Reviewer } from "../src/autoRun/review.js";
+import { approveJson, defaultVitest, fakeReviewer, fakeShell, fakeTurn, goodProof, goodResult, manifestPaths, pr, vitestReport, writes } from "./helpers/autoRunFakes.js";
 
 /** ADR 0028: merge train, repair turns, the board, isolated dependencies. */
 
@@ -20,7 +21,11 @@ afterEach(() => {
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function fixture(shell: Shell, agentTurn: AgentTurn, extra: { dryRun?: boolean; slots?: number[]; onBatchDone?: (id: string, n: number) => void } = {}) {
+function fixture(
+  shell: Shell,
+  agentTurn: AgentTurn,
+  extra: { dryRun?: boolean; slots?: number[]; onBatchDone?: (id: string, n: number) => void; reviewer?: Reviewer | null; ciTimeoutMs?: number } = {}
+) {
   const repoDir = tmp();
   fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
   fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
@@ -38,6 +43,8 @@ function fixture(shell: Shell, agentTurn: AgentTurn, extra: { dryRun?: boolean; 
     ciPollMs: 5,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
     owner: "hub",
+    ...(extra.reviewer === null ? {} : { reviewer: extra.reviewer ?? fakeReviewer().reviewer }),
+    ...(extra.ciTimeoutMs ? { ciTimeoutMs: extra.ciTimeoutMs } : {}),
     ...(extra.dryRun ? { dryRun: true } : {}),
     ...(extra.onBatchDone ? { hooks: { onBatchDone: (id, runs) => extra.onBatchDone?.(id, runs.length) } } : {})
   });
@@ -284,3 +291,190 @@ describe("words", () => {
     expect(text).toContain("- A1, held: Resume from the brief (Conflicts with what merged meanwhile; rebase aborted)");
   });
 });
+
+describe("merge gate: proof and review (ADR 0032)", () => {
+  const merges = (m: ReturnType<typeof fakeShell>) => m.calls.filter((c) => c.cmd === "gh" && c.args[1] === "merge");
+  const prBody = (runner: AutoRunner, id: string) => fs.readFileSync(path.join(runner.autoRunDir, "runs", id, "pr-body.md"), "utf8");
+
+  it("red then green merges, with the receipt on the ledger and a Proof section in the PR", async () => {
+    const m = fakeShell({ numstat });
+    const review = fakeReviewer();
+    const runner = fixture(m.shell, fakeTurn(writes()).turn, { reviewer: review.reviewer });
+    const rec = await runner.runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(rec.proof).toMatchObject({ status: "proved", receipt: { kind: "vitest", base: "base", head: "abc", redCommit: "red1" } });
+    expect(rec.review).toMatchObject({ status: "approved", head: "abc", approval: { head: "abc", coveredFiles: ["apps/web/src/App.tsx"] } });
+    expect(merges(m)[0].args).toEqual(expect.arrayContaining(["--match-head-commit", "abc"]));
+    expect(prBody(runner, rec.id)).toMatch(/## Proof\n\nOpening the brief resumes the last thread in one tap\.\n\n- Failed before: `brief > resumes in one tap` \(AssertionError: expected 2 to be 1/);
+    expect(fs.existsSync(path.join(runner.autoRunDir, "runs", rec.id, "proof", "proof-receipt.json"))).toBe(true);
+    // The proof ran on two clean checkouts, never in the run's worktree.
+    const trees = m.calls.filter((c) => c.cmd === "npx").map((c) => path.basename(c.cwd));
+    expect(trees).toEqual(["base", "head"]);
+    expect(review.prompts).toHaveLength(1);
+  });
+
+  it("a proof that already passes on the base is not eligible: the PR waits for Luka", async () => {
+    const m = fakeShell({ numstat, vitest: () => defaultVitest("head") });
+    const runner = fixture(m.shell, fakeTurn(writes()).turn);
+    const rec = await runner.runOne(1, "");
+    expect(rec.status).toBe("ready");
+    expect(rec.proof?.status).toBe("passes-on-base");
+    expect(rec.reasons?.[0]).toMatch(/^No valid proof, so it does not merge on its own: The proof already passes on main/);
+    expect(merges(m)).toHaveLength(0);
+    expect(prBody(runner, rec.id)).toMatch(/## Proof\n\nNone, so this PR waits for Luka: The proof already passes on main/);
+  });
+
+  it("an INVALID red (the test file does not load on the base) never merges", async () => {
+    const m = fakeShell({ numstat, vitest: (tree) => (tree === "base" ? vitestReport([], { [goodProof.files[0]]: "Cannot find module '../src/briefResume.js'" }) : defaultVitest("head")) });
+    const rec = await fixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
+    expect(rec.status).toBe("ready");
+    expect(rec.proof).toMatchObject({ status: "invalid", reason: expect.stringContaining("did not load: Cannot find module") });
+    expect(merges(m)).toHaveLength(0);
+  });
+
+  it("no proof.json, or a problem no test can express, opens the PR for Luka without merging", async () => {
+    for (const [proof, status, reason] of [
+      [null, "none", /wrote no proof\.json/],
+      [{ untestable: "Only a screenshot shows the clipped header." }, "untestable", /no test can express this/]
+    ] as const) {
+      const m = fakeShell({ numstat });
+      const rec = await fixture(m.shell, fakeTurn(writes(goodResult, proof)).turn).runOne(1, "");
+      expect(rec.status).toBe("ready");
+      expect(rec.proof?.status).toBe(status);
+      expect(rec.reasons?.[0]).toMatch(reason);
+      expect(m.calls.some((c) => c.cmd === "gh" && c.args[1] === "create")).toBe(true);
+      expect(merges(m)).toHaveLength(0);
+    }
+  });
+
+  it("an edited proof file goes back as a repair, and is held when it stays edited", async () => {
+    const m = fakeShell({ numstat, headBlob: () => "edited" });
+    const agent = fakeTurn(writes());
+    const rec = await fixture(m.shell, agent.turn).runOne(1, "");
+    expect(rec.status).toBe("held");
+    expect(rec.repairs?.map((r) => r.kind)).toEqual(["proof", "proof"]);
+    expect(agent.inputs[1].prompt).toMatch(/proof files are frozen since your red commit/);
+    expect(agent.inputs[1].prompt).toContain("git checkout red1 -- apps/web/test/briefResume.test.ts");
+    expect(rec.reasons?.[0]).toMatch(/A proof file changed after the red commit/);
+    expect(m.pushed()).toBe(false);
+  });
+
+  it("a review that errors, times out, answers bad JSON, misses a file or is inconclusive leaves the PR ready", async () => {
+    const cases: [Parameters<typeof fakeReviewer>[0], RegExp][] = [
+      [() => ({ error: "claude exited 1" }), /reviewer failed: claude exited 1/],
+      [() => ({ timedOut: true }), /timed out/],
+      [() => ({ text: "Looks fine to me." }), /invalid verdict/],
+      [() => ({ text: approveJson([]) }), /missing coverage: apps\/web\/src\/App\.tsx/],
+      [(p) => ({ text: approveJson(manifestPaths(p)).replace('"approve"', '"inconclusive"') }), /inconclusive/]
+    ];
+    for (const [reply, why] of cases) {
+      const m = fakeShell({ numstat });
+      const rec = await fixture(m.shell, fakeTurn(writes()).turn, { reviewer: fakeReviewer(reply).reviewer }).runOne(1, "");
+      expect(rec.status).toBe("ready");
+      expect(rec.reasons?.[0]).toMatch(/^Review did not run: /);
+      expect(rec.reasons?.[0]).toMatch(why);
+      expect(merges(m)).toHaveLength(0);
+      expect(m.calls.some((c) => c.cmd === "gh" && c.args[1] === "comment" && c.args.join(" ").includes("Review did not run"))).toBe(true);
+    }
+  });
+
+  it("no reviewer at all (the CLI fallback) never merges", async () => {
+    const m = fakeShell({ numstat });
+    const rec = await fixture(m.shell, fakeTurn(writes()).turn, { reviewer: null }).runOne(1, "");
+    expect(rec).toMatchObject({ status: "ready", reasons: ["Review did not run: no reviewer is configured here."] });
+    expect(merges(m)).toHaveLength(0);
+  });
+
+  it("a blocking review goes back to the run with its findings, then merges on approval", async () => {
+    const finding = { path: "apps/web/src/App.tsx", hunk: "@@ -1 +1 @@", consequence: "A second tap opens two threads.", evidence: "No guard." };
+    const review = fakeReviewer((p, n) => ({
+      text: n === 1 ? JSON.stringify({ verdict: "block", coveredFiles: manifestPaths(p), findings: [finding], missing: [], counterexampleChecked: "Double tap." }) : approveJson(manifestPaths(p))
+    }));
+    const agent = fakeTurn(writes());
+    const rec = await fixture(m0().shell, agent.turn, { reviewer: review.reviewer }).runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(rec.repairs?.map((r) => r.kind)).toEqual(["review"]);
+    expect(agent.inputs[1].prompt).toContain("Consequence: A second tap opens two threads.");
+    expect(review.prompts).toHaveLength(2);
+  });
+
+  it("main already passes the proof after a rebase: closed as already satisfied, not merged, no credit", async () => {
+    // First pass: main is in HEAD at `base`. Then GitHub says the branch is behind; the
+    // rebase moves it onto `base2`, where the proof passes: another change fixed it.
+    let moved = false;
+    let mergeCalls = 0;
+    const m = fakeShell({
+      numstat,
+      vitest: (tree) => (moved ? defaultVitest("head") : defaultVitest(tree)),
+      on: (cmd, args) => {
+        if (cmd === "git" && args[0] === "merge-base" && args[1] === "--is-ancestor") return { code: mergeCalls > 0 && !moved ? 1 : 0 };
+        if (cmd === "git" && args.includes("rebase") && !args.includes("--abort")) {
+          moved = true;
+          return { code: 0 };
+        }
+        if (cmd === "git" && args[0] === "merge-base" && args[1] === "origin/main") return { code: 0, stdout: moved ? "base2\n" : "base\n" };
+        if (cmd === "gh" && args[1] === "merge" && ++mergeCalls === 1) return { code: 1, stderr: "the head branch is not up to date with the base branch" };
+        return undefined;
+      }
+    });
+    const rec = await fixture(m.shell, fakeTurn(writes()).turn).runOne(1, "");
+    expect(rec.status).toBe("held");
+    expect(rec.proof?.status).toBe("already-satisfied");
+    expect(rec.reasons?.[0]).toMatch(/^Already satisfied: Main \(base2\) already passes the proof that failed on base\. Nothing was merged and the run gets no credit\./);
+    expect(mergeCalls).toBe(1);
+    expect(m.calls.some((c) => c.cmd === "gh" && c.args[1] === "close" && c.args.includes("--delete-branch"))).toBe(true);
+  });
+
+  it("an oversized change is held after its repair turns, never pushed", async () => {
+    const m = fakeShell({ numstat: "250\t90\tapps/web/src/App.tsx\n40\t0\tapps/web/test/briefResume.test.ts\n" });
+    const agent = fakeTurn(writes());
+    const rec = await fixture(m.shell, agent.turn).runOne(1, "");
+    expect(rec.status).toBe("held");
+    expect(rec.reasons?.[0]).toBe("Changes 340 production lines (limit 300).");
+    expect(agent.inputs[1].prompt).toContain("at most 300 changed production lines in 6 production files");
+    expect(m.pushed()).toBe(false);
+    expect(m.calls.some((c) => c.cmd === "npx")).toBe(false);
+  });
+
+  it("two runs reaching the verifier together prove one after the other", async () => {
+    let active = 0;
+    let most = 0;
+    const order: string[] = [];
+    const m = fakeShell({
+      numstat,
+      hold: async (cmd, _args, opts) => {
+        if (cmd !== "npx") return;
+        order.push(`${path.basename(path.dirname(opts.cwd))}/${path.basename(opts.cwd)}`);
+        active += 1;
+        most = Math.max(most, active);
+        await new Promise((r) => setTimeout(r, 30));
+        active -= 1;
+      }
+    });
+    const runner = fixture(m.shell, fakeTurn(writes()).turn, { slots: [1, 2] });
+    const [a, b] = await Promise.all([runner.runOne(1, ""), runner.runOne(2, "")]);
+    // (The fake has one PR for both runs, so only the first can merge; the proofs are what matter here.)
+    expect([a.proof?.status, b.proof?.status]).toEqual(["proved", "proved"]);
+    expect(most).toBe(1);
+    // Each proof runs its base and head back to back: never interleaved with the other run.
+    expect(order).toHaveLength(4);
+    expect(order[0].split("/")[0]).toBe(order[1].split("/")[0]);
+    expect(order[2].split("/")[0]).toBe(order[3].split("/")[0]);
+    expect(order[0].split("/")[0]).not.toBe(order[2].split("/")[0]);
+  });
+
+  it("a stale receipt does not authorize a merge: the PR's head is not the proved one", async () => {
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => (cmd === "gh" && args[1] === "view" && !args.includes("--jq") ? { code: 0, stdout: JSON.stringify(pr({ headRefOid: "zzz9999" })) } : undefined)
+    });
+    const rec = await fixture(m.shell, fakeTurn(writes()).turn, { ciTimeoutMs: 40 }).runOne(1, "");
+    expect(rec.status).toBe("ready");
+    expect(rec.reasons).toContain("The proof receipt is for abc, but the PR head is zzz9999.");
+    expect(merges(m)).toHaveLength(0);
+  });
+});
+
+function m0() {
+  return fakeShell({ numstat });
+}
