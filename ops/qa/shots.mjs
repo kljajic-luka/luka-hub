@@ -163,10 +163,7 @@ async function bootHub(scratch, o) {
   const repo = seedProjectRepo(path.join(scratch, "projects", "rhythm"));
   const dbPath = path.join(stateDir, "hub.sqlite");
   await seedDatabase(ROOT, dbPath, repo);
-  if (o.autoRuns) {
-    seedAccounts(stateDir);
-    seedAutoRunLedger(stateDir, { receiptShotsDir: o.receiptShots });
-  }
+  if (o.autoRuns) seedAccounts(stateDir);
   fs.mkdirSync(path.join(scratch, "brain"), { recursive: true });
   const port = await freePort();
   const inert = "/usr/bin/false";
@@ -201,6 +198,9 @@ async function bootHub(scratch, o) {
     const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").slice(-1200) : "";
     throw new Error(`${err.message}\n${tail}`);
   }
+  // After the hub is up: its crash recovery marks any "running" run whose owner is not a real
+  // auto-run process as stopped, which would hide the working cards the sample is for.
+  if (o.autoRuns) seedAutoRunLedger(stateDir, { receiptShotsDir: o.receiptShots });
   return { child, base, logFile };
 }
 
