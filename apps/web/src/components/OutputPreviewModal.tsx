@@ -1,8 +1,14 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { Download, Monitor, Smartphone, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, Copy, Download, Monitor, Smartphone, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { fetchOutputText, getOutputContentUrl } from "../api.ts";
 import type { RunOutputRecord } from "../types.ts";
+import { copyToClipboard } from "../utils/format.ts";
+import {
+  MAX_PREFETCH_OUTPUT_BYTES,
+  copyOutputToClipboard,
+  isTextCopyableOutput
+} from "../utils/outputCopy.ts";
 import { Markdown } from "./Markdown.tsx";
 
 interface OutputPreviewModalProps {
@@ -17,31 +23,105 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
   const [error, setError] = useState<string | null>(null);
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [deleting, setDeleting] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopyStatus("idle");
+
     if (!output) {
       setTextContent(null);
+      setLoading(false);
       setError(null);
       return;
     }
+
+    let cancelled = false;
     setViewport("desktop");
+
     if (output.kind === "report") {
       setLoading(true);
       setError(null);
       void fetchOutputText(output.id)
-        .then(setTextContent)
-        .catch((err) => setError(err instanceof Error ? err.message : "Failed to load report"))
-        .finally(() => setLoading(false));
+        .then((txt) => {
+          if (!cancelled) setTextContent(txt);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : "Failed to load report");
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    } else if (isTextCopyableOutput(output) && output.sizeBytes <= MAX_PREFETCH_OUTPUT_BYTES) {
+      setTextContent(null);
+      setLoading(false);
+      setError(null);
+      void fetchOutputText(output.id)
+        .then((txt) => {
+          if (!cancelled) setTextContent(txt);
+        })
+        .catch(() => {
+          // Quietly ignore prefetch failure; explicit Copy retries on demand.
+        });
     } else {
       setTextContent(null);
+      setLoading(false);
       setError(null);
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [output]);
 
   if (!output) return null;
 
   const contentUrl = getOutputContentUrl(output.id);
   const isMarkdown = output.filename.toLowerCase().endsWith(".md");
+  const copyable = isTextCopyableOutput(output);
+
+  async function handleCopy() {
+    if (!output || !copyable || copyStatus === "copying") return;
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopyStatus("copying");
+    const result = await copyOutputToClipboard({
+      outputId: output.id,
+      cachedText: textContent,
+      fetchText: fetchOutputText,
+      copyText: copyToClipboard
+    });
+    if (result.ok) {
+      if (result.text !== undefined) {
+        setTextContent(result.text);
+      }
+      setCopyStatus("copied");
+      copyTimerRef.current = setTimeout(() => {
+        setCopyStatus("idle");
+        copyTimerRef.current = null;
+      }, 2000);
+    } else {
+      setCopyStatus("error");
+      copyTimerRef.current = setTimeout(() => {
+        setCopyStatus("idle");
+        copyTimerRef.current = null;
+      }, 2500);
+    }
+  }
 
   async function handleDelete() {
     if (!output || !onDelete || deleting) return;
@@ -95,6 +175,42 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                     <Smartphone className="h-3.5 w-3.5" />
                   </button>
                 </div>
+              )}
+
+              {copyable && (
+                <button
+                  type="button"
+                  disabled={copyStatus === "copying"}
+                  onClick={() => void handleCopy()}
+                  className="btn btn-ghost btn-sm"
+                  aria-label={
+                    copyStatus === "copied"
+                      ? `Copied ${output.filename}`
+                      : copyStatus === "error"
+                        ? `Copy failed for ${output.filename}`
+                        : `Copy ${output.filename}`
+                  }
+                  title={
+                    copyStatus === "copied"
+                      ? "Copied to clipboard"
+                      : copyStatus === "error"
+                        ? "Copy failed"
+                        : "Copy file contents"
+                  }
+                >
+                  {copyStatus === "copied" ? (
+                    <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {copyStatus === "copied"
+                      ? "Copied"
+                      : copyStatus === "error"
+                        ? "Copy failed"
+                        : "Copy"}
+                  </span>
+                </button>
               )}
 
               <a

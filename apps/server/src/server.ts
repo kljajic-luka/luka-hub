@@ -15,6 +15,7 @@ import {
   inferContextWindow,
   LayeredContextStore,
   Orchestrator,
+  resolveSafePath,
   routePrompt,
   sanitizeContextUsage,
   type AdrInput,
@@ -140,7 +141,7 @@ import {
   isWav,
   type Transcriber
 } from "./transcribe.js";
-import { WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
+import { isPathWithinRoot, WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
@@ -3877,6 +3878,68 @@ export function createAppServer(deps: AppServerDeps) {
       worktreeBranch: hasActiveWorktree ? thread?.worktreeBranch ?? null : null,
       ...diff,
       ...(branchDiff ? { branchDiff } : {})
+    });
+  });
+
+  app.get("/api/git/file", async (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const threadId = c.req.query("threadId") || undefined;
+    const rawPath = c.req.query("filePath")?.trim() ?? "";
+    if (!rawPath || rawPath.includes("\0")) {
+      throw new HttpError(400, "filePath is required.");
+    }
+    if (
+      path.isAbsolute(rawPath) ||
+      rawPath.startsWith("\\") ||
+      rawPath.split(/[/\\]+/).some((seg) => seg === ".." || seg === ".git" || seg === ".hub")
+    ) {
+      throw new HttpError(400, "Invalid workspace filePath.");
+    }
+    if (!/\.(md|markdown)$/i.test(rawPath)) {
+      throw new HttpError(400, "Only Markdown (.md / .markdown) files can be read here.");
+    }
+
+    const { workspace, thread, targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
+    let absPath: string;
+    try {
+      absPath = resolveSafePath(targetDir, rawPath);
+    } catch {
+      throw new HttpError(400, "filePath escapes workspace root.");
+    }
+
+    let lstat;
+    try {
+      lstat = await fs.lstat(absPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") {
+        throw new HttpError(404, `File not found: ${rawPath}`);
+      }
+      throw err;
+    }
+
+    const [realTargetDir, realFile] = await Promise.all([
+      fs.realpath(targetDir),
+      fs.realpath(absPath).catch(() => absPath)
+    ]);
+    if (!isPathWithinRoot(realFile, realTargetDir)) {
+      throw new HttpError(400, "filePath symlink escapes workspace root.");
+    }
+    if (!lstat.isFile()) {
+      throw new HttpError(400, "Requested path is not a regular file.");
+    }
+    const MAX_GIT_MARKDOWN_BYTES = 2 * 1024 * 1024;
+    if (lstat.size > MAX_GIT_MARKDOWN_BYTES) {
+      throw new HttpError(413, "Markdown file exceeds 2 MB preview limit.");
+    }
+
+    const content = await fs.readFile(realFile, "utf8");
+    return c.json({
+      workspaceId: workspace.id,
+      threadId: thread?.id ?? null,
+      path: rawPath,
+      content,
+      sizeBytes: lstat.size
     });
   });
 

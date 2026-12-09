@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   GitBranch,
   GitCommit,
   GitMerge,
@@ -18,6 +19,7 @@ import {
   commitGitChanges,
   discardGitChanges,
   fetchGitDiff,
+  fetchGitFile,
   fetchGitStatus,
   mergeWorktreeToMain,
   renameWorktreeBranch
@@ -29,7 +31,9 @@ import {
   suggestCommitMessage,
   writeDiffWrapPref
 } from "../utils/diffReview.ts";
+import { copyToClipboard } from "../utils/format.ts";
 import { haptic } from "../utils/haptics.ts";
+import { copyOutputToClipboard, resolveDiffCopyMarkdownPath } from "../utils/outputCopy.ts";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DiffDrawerProps {
@@ -66,8 +70,11 @@ export function DiffDrawer({
   const [editingBranch, setEditingBranch] = useState(false);
   const [branchDraft, setBranchDraft] = useState("");
   const [hunkCursor, setHunkCursor] = useState(0);
+  const [markdownContent, setMarkdownContent] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
   const loadSeqRef = useRef(0);
   const diffScrollRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [wrapLines, setWrapLines] = useState(() =>
     readDiffWrapPref(
       typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -223,6 +230,79 @@ export function DiffDrawer({
   const branchDiff = status?.clean ? diffResult?.branchDiff : undefined;
   const showingBranchDiff = Boolean(branchDiff);
   const files = showingBranchDiff ? (branchDiff?.files ?? []) : (status?.files ?? []);
+  const copyMarkdownPath = useMemo(
+    () => resolveDiffCopyMarkdownPath(selectedFile, files),
+    [selectedFile, files]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopyStatus("idle");
+    setMarkdownContent(null);
+
+    if (!open || !copyMarkdownPath) return;
+    let cancelled = false;
+    void fetchGitFile({
+      workspaceId,
+      threadId: threadId ?? undefined,
+      filePath: copyMarkdownPath
+    })
+      .then((res) => {
+        if (!cancelled) setMarkdownContent(res.content);
+      })
+      .catch(() => {
+        // Ignore prefetch error; clicking Copy fetches on demand.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, copyMarkdownPath, workspaceId, threadId]);
+
+  async function handleCopyMarkdown() {
+    if (!copyMarkdownPath || copyStatus === "copying") return;
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopyStatus("copying");
+    const res = await copyOutputToClipboard({
+      outputId: copyMarkdownPath,
+      cachedText: markdownContent,
+      fetchText: async (filePath) => {
+        const file = await fetchGitFile({
+          workspaceId,
+          threadId: threadId ?? undefined,
+          filePath
+        });
+        return file.content;
+      },
+      copyText: copyToClipboard
+    });
+    if (res.ok) {
+      if (res.text !== undefined) setMarkdownContent(res.text);
+      setCopyStatus("copied");
+      haptic("selection");
+      copyTimerRef.current = setTimeout(() => {
+        setCopyStatus("idle");
+        copyTimerRef.current = null;
+      }, 2000);
+    } else {
+      setCopyStatus("error");
+      copyTimerRef.current = setTimeout(() => {
+        setCopyStatus("idle");
+        copyTimerRef.current = null;
+      }, 2500);
+    }
+  }
   const diffText = showingBranchDiff ? (branchDiff?.diff ?? "") : (diffResult?.diff ?? "");
   const diffLines = useMemo(() => diffText.split("\n"), [diffText]);
   const hunkIndices = useMemo(() => {
@@ -354,6 +434,41 @@ export function DiffDrawer({
             </div>
 
             <div className="flex shrink-0 items-center gap-0.5">
+              {copyMarkdownPath && (
+                <button
+                  type="button"
+                  disabled={copyStatus === "copying"}
+                  onClick={() => void handleCopyMarkdown()}
+                  aria-label={
+                    copyStatus === "copied"
+                      ? `Copied ${copyMarkdownPath}`
+                      : copyStatus === "error"
+                        ? `Copy failed for ${copyMarkdownPath}`
+                        : `Copy ${copyMarkdownPath}`
+                  }
+                  title={
+                    copyStatus === "copied"
+                      ? "Copied Markdown to clipboard"
+                      : copyStatus === "error"
+                        ? "Copy failed"
+                        : `Copy ${copyMarkdownPath}`
+                  }
+                  className="btn btn-ghost btn-sm mr-0.5"
+                >
+                  {copyStatus === "copied" ? (
+                    <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {copyStatus === "copied"
+                      ? "Copied"
+                      : copyStatus === "error"
+                        ? "Copy failed"
+                        : "Copy"}
+                  </span>
+                </button>
+              )}
               {hunkIndices.length > 1 && (
                 <div className="flex items-center gap-0.5 pr-1">
                   <button

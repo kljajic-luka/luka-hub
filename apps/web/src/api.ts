@@ -639,6 +639,19 @@ export async function fetchGitDiff(opts: {
   return apiJson<GitDiffResult>(`/api/git/diff?${params.toString()}`);
 }
 
+export async function fetchGitFile(opts: {
+  workspaceId?: string;
+  threadId?: string;
+  filePath: string;
+}): Promise<{ path: string; content: string; sizeBytes: number }> {
+  const params = new URLSearchParams({ filePath: opts.filePath });
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  return apiJson<{ path: string; content: string; sizeBytes: number }>(
+    `/api/git/file?${params.toString()}`
+  );
+}
+
 export async function ensureWorktree(payload: {
   workspaceId?: string;
   threadId: string;
