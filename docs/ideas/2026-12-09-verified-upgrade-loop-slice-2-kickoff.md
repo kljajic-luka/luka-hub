@@ -3,7 +3,7 @@
 - Date: 2026-12-09
 - Author: Claude Code (end of slice 1)
 - Decisions: [ADR 0032](../adr/0032-verified-upgrade-loop-decisions.md). Plan: [execution plan](2026-12-09-verified-upgrade-loop-execution-plan.md).
-- Use: paste everything below the line into a new Claude Code session in `~/Desktop/luka-ai-hub`, personal profile (`CLAUDE_CONFIG_DIR=~/.claude-personal`). Luka should have merged slice 1 (branch `feat/auto-run-merge-gate`) first.
+- Use: paste everything below the line into a new Claude Code session in `~/Desktop/luka-ai-hub`, personal profile (`CLAUDE_CONFIG_DIR=~/.claude-personal`). Luka should have merged slice 1 (PR #54, branch `feat/auto-run-merge-gate`) first.
 
 ---
 
@@ -13,7 +13,7 @@ You are building slice 2 of the verified upgrade loop in the Luka AI Hub (`~/Des
 
 Run these first and read the output.
 
-1. `git fetch origin && git log origin/main --oneline | head -8` must show the squash commit of slice 1 (branch `feat/auto-run-merge-gate`, title starting "feat(auto-run)" or naming the merge gate). Confirm with `git show origin/main:apps/server/src/autoRun/proof.ts | grep -c "export async function verifyProof"` (must print 1) and `gh pr list --state merged --head feat/auto-run-merge-gate` (gives the PR number). If slice 1 is not on `main`, stop and tell Luka to merge it; do not stack on its branch.
+1. `git fetch origin && git log origin/main --oneline | head -8` must show the squash commit of slice 1 (PR #54, "Auto-runs merge only with a frozen proof and a complete review (ADR 0032, slice 1) (#54)"). Confirm with `git show origin/main:apps/server/src/autoRun/proof.ts | grep -c "export async function verifyProof"` (must print 1) and `gh pr view 54 --json state` (must say MERGED). If slice 1 is not on `main`, stop and tell Luka to merge it; do not stack on its branch.
 2. Start from the latest main on a new branch `feat/auto-run-finding-queue` (`git switch -c feat/auto-run-finding-queue origin/main`, or a worktree). Never work on `main`. The live hub runs from the main checkout's `apps/server/dist` on port 3001: do not build in the main checkout; a separate worktree is safest.
 3. `cat ~/Desktop/luka-ai-hub/.hub/auto-run/STOP` must exist: auto-runs are paused. Do not remove it.
 4. `npm ci` (or a clone of the existing `node_modules`), then `npm run typecheck` must pass before you change anything.
@@ -26,7 +26,7 @@ Run these first and read the output.
 ## Where we are
 
 - Slice 0 (decisions and plan): PR #53, merged as `caffbe2`. ADR 0032, the execution plan, the slice 1 kickoff.
-- Slice 1 (the merge gate): branch `feat/auto-run-merge-gate`, merged by Luka (find its PR number in preflight step 1). It built:
+- Slice 1 (the merge gate): PR #54, branch `feat/auto-run-merge-gate` (its squash commit is the one preflight step 1 finds). It built:
   - Size policy in `guardrails.ts` (`classifyPath`, `measureDiff`, `SIZE_LIMITS`): 300 production lines, 6 production files, 600 lines in total, 40 files.
   - The proof protocol: the run's first commit holds only tests (a red one and a control); the agent writes `runs/<id>/proof.json`. `proof.ts` (`parseProofSpec`, `verifyProof`) runs the frozen proof files on clean checkouts of the base and the head with Vitest's JSON reporter, one proof at a time (`runner.ts` `withProofLock`), and writes a receipt. `runner.ts` `prove` records the verdict on the ledger record (`proof`).
   - The fail-closed review: `review.ts` (`splitDiff`, `parseReviewVerdict`, `runReview`) with Claude as a transport only (`service.ts` `reviewWithClaude`). `checkMergeReady(pr, auth)` needs a receipt and a review approval for the PR's exact head.

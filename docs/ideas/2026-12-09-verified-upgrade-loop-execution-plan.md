@@ -130,7 +130,7 @@ Measure train saturation and real CI minutes. Area leases only if workers are id
 | Slice | Status | Branch | PR | Notes |
 |---|---|---|---|---|
 | 0 | Done 2026-12-09: ADR 0032, this plan, slice 1 kickoff | `fix/redesign-auto-runs-write-deep` | #53 (merged as `caffbe2`) | Stacked on the audit and ADR 0031 commits |
-| 1 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-merge-gate` | not yet open | Proof verifier, fail-closed review, size policy; real two-tree run on #51 proved; kill switch still on |
+| 1 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-merge-gate` | #54 | Proof verifier, fail-closed review, size policy; real two-tree run on #51 proved; kill switch still on |
 | 2 | Not started | | | |
 | 3 | Not started | | | |
 | 4 | Not started | | | |
