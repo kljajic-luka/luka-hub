@@ -19,6 +19,7 @@ for (let i = 0; i < args.length; i += 1) {
   else if (args[i] === "--checkpoint" && ["fresh", "return"].includes(args[i + 1])) checkpoint = args[++i];
   else if (args[i] === "--help") {
     console.log("npm run eval:handoff -- [--db <sqlite-export>] [--live [--checkpoint fresh|return]]");
+    console.log("Set HANDOFF_EVAL_AGY_HOME to use an existing personal Antigravity account folder.");
     process.exit(0);
   } else throw new Error(`Unknown or incomplete option ${args[i]}`);
 }
@@ -204,7 +205,8 @@ try {
   if (live) {
     const { ClaudeCodeAdapter, AntigravityAdapter } = await import("@luka-ai-hub/core");
     const claude = new ClaudeCodeAdapter({ claudeConfigDir: path.join(os.homedir(), ".claude-personal") });
-    const antigravity = new AntigravityAdapter();
+    const agyHome = process.env.HANDOFF_EVAL_AGY_HOME;
+    const antigravity = new AntigravityAdapter({ resolveAccountHome: () => agyHome });
     assert.ok(await claude.available(), "Personal Claude CLI unavailable");
     assert.ok(await antigravity.available(), "Antigravity CLI unavailable");
     base = git("rev-parse", "HEAD");
@@ -217,7 +219,7 @@ try {
     await turn("claude", seededPrompt, initial.text, {
       sessionId: initial.conversationId, contextTokens: initial.contextUsage?.usedTokens ?? 40_001
     });
-    const recall = "Reply with the exact receipt key already established in the thread. Do not change files.";
+    const recall = "Reply with only the exact receipt key already established in the thread. Do not change files.";
     for (const adapter of checkpoint === "fresh" ? [antigravity] : [antigravity, claude]) {
       const liveSeam = await prepare(adapter.id, { preview: false });
       const result = await adapter.send({
@@ -227,7 +229,7 @@ try {
         resumeFallbackContext: liveSeam.freshFallbackMarkdown,
         addDirs: [liveSeam.dir]
       });
-      assert.ok(!result.error && result.text.includes(receipt), result.error || `${adapter.id} failed receipt continuity`);
+      assert.ok(!result.error && result.text.trim() === receipt, result.error || `${adapter.id} failed receipt continuity`);
       console.log(`LIVE ${adapter.id} · ${liveSeam.payload.syncMode} · receipt exact · cacheReadTokens ${result.contextUsage?.cacheReadTokens ?? "unreported"}`);
       await turn(adapter.id, recall, result.text, {
         sessionId: result.conversationId, contextTokens: result.contextUsage?.usedTokens ?? 40_001
