@@ -22,7 +22,7 @@ button (N runs) -> evidence from real use, detectors, optional read-only scout
 
 Three Google accounts in parallel. Red test first, then frozen. Pilot size 300 production lines, 6 production files, 600 lines with tests. Claude Code builds it, one slice per session. Fail-closed review. Kill switch stays on until Luka turns it off after slice 1 merges.
 
-## What the code is today (checked 2026-12-09, `main` at `8c9166c`; rows marked "slice 1" describe `feat/auto-run-merge-gate`)
+## What the code is today (checked 2026-12-09; slice 1 merged as `97fdb7d`; rows marked "slice 2" describe `feat/auto-run-finding-queue`)
 
 | Area | Today | Where |
 |---|---|---|
@@ -30,13 +30,13 @@ Three Google accounts in parallel. Red test first, then frozen. Pilot size 300 p
 | Review | Slice 1: the whole diff in per-file chunks with a runner-built manifest, strict JSON, coverage checked by the runner. Only a complete approval of the PR's head counts; everything else leaves the PR `ready`. Sonnet medium, 10-minute timeout, one call, prompt capped at 240,000 characters. | `autoRun/review.ts` (`runReview`), `service.ts` (`reviewWithClaude`) |
 | Size | Slice 1: 300 production lines, 6 production files, 600 lines in total, 40 files, additions plus deletions, renames count both paths, `diffStat` adds untracked files. Paths are production, test or docs. | `autoRun/guardrails.ts` (`classifyPath`, `measureDiff`, `SIZE_LIMITS`), `runner.ts` (`diffStat`) |
 | Protected paths | Includes `ops/qa/`, `ops/prompts/`, `autoRun/`, `auth.ts`, adapters, `package*.json`, `.github/`, `docs/adr/`. Auto-runs cannot touch them; interactive sessions can. | `guardrails.ts` |
-| Topics | Three fixed lanes by account slot. A claim is a free-text file, two lines, per run. | `autoRun/prompt.ts` (`AUTO_RUN_LANES`), `runner.ts` |
+| Topics | Slice 2: no lanes. Each run claims one finding from a SQLite queue (`findings`, `finding_observations`), fed by Luka's "This got in my way" flag and the QA kit's sweep of `origin/main` before each batch. Atomic claim with a 3-hour lease and a fencing token checked before push and merge; tombstones; an empty queue starts nothing. The claim file stays: the agent restates its finding as a topic and an acceptance test. | `autoRun/findings.ts` (`FindingStore`, `shotsFindings`, `frictionFinding`, `findingOutcomeFor`), `runner.ts` (`startBatch`, `sweepMain`, `holdsFinding`), `web/src/components/FrictionButton.tsx` |
 | Accounts | Slots 1-3, one agy home each (`accountHome`). A quota or 429 pushback pauses that slot for 24 h. | `runner.ts`, `ledger.ts`, `guardrails.ts` (`classifyPushback`) |
 | Model | `gemini-4-hydrogen`, effort `high`. | `guardrails.ts` |
 | Volume | Daily cap: default 3, maximum 15, Luka's app setting is 10. Every real run counts, whatever its status. | `ledger.ts` |
 | Repairs | 2 repair turns in the same agy conversation, 3 publish attempts, then held. | `runner.ts` (`MAX_REPAIRS`, `MAX_PUBLISH_ATTEMPTS`) |
 | Usage | Auto-run turns are logged with duration only. No token counts anywhere except `agy.log`. Slice 1: the review records Claude's token counts (when the adapter returns them) and its duration. | `service.ts` (`recordAgentUsage`, `reviewWithClaude`) |
-| QA kit | `ops/qa/shots.mjs` boots a hub with `AGY_BIN` and `CLAUDE_BIN` set to `/usr/bin/false`, so agent turns cannot run in it. `--script` drives a page. | `ops/qa/` |
+| QA kit | `ops/qa/shots.mjs` boots a hub with `AGY_BIN` and `CLAUDE_BIN` set to `/usr/bin/false`, so agent turns cannot run in it. `--script` drives a page. Slice 2: the runner runs it on a clean checkout of `origin/main` before a batch (only `/`, 3 widths, 2 themes, sample data) and queues its issues. Console and HTTP errors in `shots.json` carry no route. | `ops/qa/`, `runner.ts` (`sweepMain`) |
 | Tests | Vitest includes `packages/*/test/**` and `apps/*/test/**`. `apps/web/test` holds pure-logic tests only (no DOM setup). The auto-run flow is tested with `fakeShell` and `fakeTurn`. | `vitest.config.ts`, `apps/server/test/helpers/autoRunFakes.ts`, `autoRunFlow.test.ts` |
 | Revert | `POST /api/auto-runs/:id/revert` opens a revert PR. There is no verdict or day-14 record. | `autoRun/routes.ts`, `service.ts` |
 | Baseline | 8 runs on 2026-12-08: 6 merged, 1 held (891 lines), 1 duplicate. First code edit after 45-82% of steps. | `docs/ideas/2026-12-08-auto-run-loop-audit.md` |
@@ -110,6 +110,30 @@ Done when:
 
 Replace the three lanes with a queue of real, de-duplicated findings. Findings and observations in SQLite, canonical key with a unique index, atomic claim across the three accounts, tombstones, one source feeding it, the board shows claims. Ask Luka first: which source comes first (recommended: a one-tap "this got in my way" plus the QA kit's structured findings), and whether to add a read-only scout. Check ledger rows B10 and B12 before building.
 
+**Luka's answers (2026-12-09):** both sources (the one-tap flag and the QA kit); no scout yet (add one after the queue has run for a week); the QA kit sweeps `main` before each batch.
+
+**What changed from the plan (slice 2, 2026-12-09):**
+
+- The store is `FindingStore` in `autoRun/findings.ts` on the hub's SQLite file (`HubDatabase.findings`); the CLI fallback opens the same file, so a claim is atomic across processes too (`BEGIN IMMEDIATE`).
+- The sweep runs `shots.mjs --no-fail` on a detached checkout of `origin/main` with cloned dependencies and a fresh build, and is skipped when `main` has not moved since the last sweep. A failed sweep never blocks the batch. It runs inside `startBatch`, so Start waits for it (15 s on a scratch main).
+- Luka's notes are keyed by their words with state class `any`, not by width: the screenshots showed the same note from 390 and 1440 as two findings.
+- "The inverse of a declined finding" is deterministic: a new finding on the same journey and action as a declined one, or one that says it `reverses` it, goes to `needs-luka`. There is no semantic inverse check. The prompt lists declined findings on the same route and tells the agent to stop with "Needs Luka:".
+- The five route-to-Luka categories exist as a field (`lukaCategory`), but neither source sets it yet. Today they reach Luka through the agent: a "Needs Luka:" no-change ends `held`, and a held run sends its finding to `needs-luka`.
+- How a run's end settles its finding (`findingOutcomeFor`): merged resolves; a merged revert marks `reverted`; already satisfied resolves; an open or closed PR and a held run go to `needs-luka`; failed or stopped before pushing go back to the queue, and to `needs-luka` after 3 such runs. Later changes (Luka merges or closes the PR, reverts it) still settle it while no other run has claimed it.
+- Lease 3 hours, renewed on every ledger update of a live run (agent turns stop at 2 hours, the CI wait at 40 minutes). The fencing token is checked before the push and before the merge. A steer on a finished run takes its finding back with a new token if no other run has it.
+- The finding routes (`/api/findings*`) work with auto-runs off. `AUTO_RUN_LANES` and `laneForSlot` are gone; `lane` is optional on old ledger records.
+- The research report was not imported again: it is not in `~/Downloads` and Spotlight did not find it.
+
+**Found for later slices:**
+
+- On today's `main` the sweep finds nothing (slice 1 saw no issues either), so until browser proofs and more routes exist the queue fills mostly from Luka's flag. Verified with two planted defects on a scratch `main`: the sweep found exactly those two.
+- `shots.json` gives console and HTTP errors without a route, and the sweep only opens `/`. Adding routes (or scripts per journey) to the sweep needs a route per error in `shots.mjs` first (slice 4).
+- Overflow and contrast findings are queued as `browser` and never claimed until slice 4 adds a proof kind for them.
+- A friction note is only as good as its words: a vague note will end `held` (could not reproduce) or `ready` (untestable). Slice 3's fixer pack should start from the finding's route and observations.
+- Start is synchronous while the sweep runs; with many routes it should move to the background or a schedule.
+- B10 (file scopes) is still open: the board shows the other runs' findings and files, nothing more.
+- For slice 5: a finding records `lastRunId` and its tombstone (`resolved`, `reverted`), which a day-14 verdict can join.
+
 ### Slice 3: fixer pack, budgets, measurement (R3, R5)
 
 Route-to-symbol pack from the base SHA, no more 50 KB `STATE.md` read for routine fixes, per-stage budgets with time and tool limits, token and quota capture per account (three pools, 20% headroom per limiting window, pause per account). Settle Hydrogen high or medium with Luka using the numbers.
@@ -131,8 +155,8 @@ Measure train saturation and real CI minutes. Area leases only if workers are id
 | Slice | Status | Branch | PR | Notes |
 |---|---|---|---|---|
 | 0 | Done 2026-12-09: ADR 0032, this plan, slice 1 kickoff | `fix/redesign-auto-runs-write-deep` | #53 (merged as `caffbe2`) | Stacked on the audit and ADR 0031 commits |
-| 1 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-merge-gate` | #54 | Proof verifier, fail-closed review, size policy; real two-tree run on #51 proved; kill switch still on |
-| 2 | Not started | | | |
+| 1 | Done 2026-12-09 | `feat/auto-run-merge-gate` | #54 (merged as `97fdb7d`) | Proof verifier, fail-closed review, size policy; real two-tree run on #51 proved; kill switch still on |
+| 2 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-finding-queue` | not opened yet | Finding queue in SQLite, "This got in my way" flag, QA sweep of main; real sweep on a scratch main found its two planted defects; kill switch still on |
 | 3 | Not started | | | |
 | 4 | Not started | | | |
 | 5 | Not started | | | |
