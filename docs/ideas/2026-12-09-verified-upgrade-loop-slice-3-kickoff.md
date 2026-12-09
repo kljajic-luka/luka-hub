@@ -3,7 +3,7 @@
 - Date: 2026-12-09
 - Author: Claude Code (end of slice 2)
 - Decisions: [ADR 0032](../adr/0032-verified-upgrade-loop-decisions.md). Plan: [execution plan](2026-12-09-verified-upgrade-loop-execution-plan.md).
-- Use: paste everything below the line into a new Claude Code session in `~/Desktop/luka-ai-hub`, personal profile (`CLAUDE_CONFIG_DIR=~/.claude-personal`). Luka should have merged slice 2 (branch `feat/auto-run-finding-queue`) first.
+- Use: paste everything below the line into a new Claude Code session in `~/Desktop/luka-ai-hub`, personal profile (`CLAUDE_CONFIG_DIR=~/.claude-personal`). Luka should have merged slice 2 (PR #55, branch `feat/auto-run-finding-queue`) first.
 
 ---
 
@@ -13,7 +13,7 @@ You are building slice 3 of the verified upgrade loop in the Luka AI Hub (`~/Des
 
 Run these first and read the output.
 
-1. `git fetch origin && git log origin/main --oneline | head -8` must show the squash commit of slice 2 (its title names "slice 2" and the finding queue; it comes after `97fdb7d`, slice 1's squash commit, PR #54). Confirm with `git show origin/main:apps/server/src/autoRun/findings.ts | grep -c "export class FindingStore"` (must print 1) and `gh pr list --state merged --head feat/auto-run-finding-queue --json number,title,mergeCommit` (must list one merged PR; note its number for the docs). If slice 2 is not on `main`, stop and tell Luka to merge it; do not stack on its branch.
+1. `git fetch origin && git log origin/main --oneline | head -8` must show the squash commit of slice 2 (PR #55, its title ends "(ADR 0032, slice 2) (#55)"; it comes after `97fdb7d`, slice 1's squash commit, PR #54). Confirm with `git show origin/main:apps/server/src/autoRun/findings.ts | grep -c "export class FindingStore"` (must print 1) and `gh pr list --state merged --head feat/auto-run-finding-queue --json number,title,mergeCommit` (must list #55; note its merge commit for the docs). If slice 2 is not on `main`, stop and tell Luka to merge it; do not stack on its branch.
 2. Start from the latest main on a new branch `feat/auto-run-fixer-budgets` (`git switch -c feat/auto-run-fixer-budgets origin/main`, or a worktree; run `git branch --unset-upstream` so a push never targets `main`). Never work on `main`. The live hub runs from the main checkout's `apps/server/dist` on port 3001: do not build in the main checkout; a separate worktree is safest.
 3. `cat ~/Desktop/luka-ai-hub/.hub/auto-run/STOP`: if it exists, auto-runs are paused; never remove it. If Luka removed it, auto-runs may be on: still never start a batch or a real agy turn yourself.
 4. `npm ci` (or an APFS clone of an existing `node_modules`: `cp -c -R`), then `npm run typecheck` must pass before you change anything.
@@ -27,7 +27,7 @@ Run these first and read the output.
 
 - Slice 0 (decisions and plan): PR #53, merged as `caffbe2`. ADR 0032, the execution plan, the slice 1 kickoff.
 - Slice 1 (the merge gate): PR #54, merged as `97fdb7d`. Size policy (`guardrails.ts` `classifyPath`, `measureDiff`, `SIZE_LIMITS`: 300 production lines, 6 production files, 600 in total, 40 files); the red-first proof protocol (`proof.ts` `parseProofSpec`, `verifyProof`, one proof at a time via `runner.ts` `withProofLock`); the fail-closed Claude review (`review.ts` `runReview`, `service.ts` `reviewWithClaude`); `checkMergeReady` needs a receipt and a review approval for the PR's exact head. `ops/proof-replay.mjs` reruns the verifier on two real trees.
-- Slice 2 (the finding queue): branch `feat/auto-run-finding-queue`, the squash commit preflight step 1 finds. It built:
+- Slice 2 (the finding queue): PR #55, branch `feat/auto-run-finding-queue`, the squash commit preflight step 1 finds. It built:
   - `autoRun/findings.ts`: `FindingStore` on the hub's SQLite file (`HubDatabase.findings`; tables `findings` and `finding_observations` in `db.ts` via `FINDINGS_SCHEMA`), canonical key (journey, normalized action, state class, invariant family) with a unique index, ranking `impact x frequency x confidence / effort` (`findingScore`), the atomic claim (`claim`, one `BEGIN IMMEDIATE` transaction, shared with the CLI fallback), a 3-hour lease and a fencing token (`renew`, `holds`, `reclaim`), tombstones (`resolved`, `declined`, `reverted`), `needs-luka` for a finding next to a declined one or in one of Luka's categories, and `findingOutcomeFor` (merged resolves, a merged revert tombstones, a PR or a held run goes to Luka, a broken run is released, 3 tries).
   - Two sources (Luka's answer): the **This got in my way** flag in the header (`web/src/components/FrictionButton.tsx`, `POST /api/findings/friction`, `frictionFinding`), and the QA kit's sweep of a clean checkout of `origin/main` before each batch (`runner.ts` `sweepMain`, `shotsFindings`; skipped when main has not moved, recorded in `.hub/auto-run/sweep.json`; overflow and contrast become `browser` findings that are not claimed until slice 4). No scout yet (Luka: after a week of the queue).
   - The runner claims one finding per slot in `startBatch` (`createRun`); an empty queue starts nothing; there are no lanes any more (`AUTO_RUN_LANES` and `laneForSlot` are gone). The prompt's `{{FINDING}}` block (`formatFinding`, `runner.ts` `promptFinding`) gives the title, route, the newest observations as evidence, an invariant hint and declined neighbours; the ledger record has `finding: { id, fence, title, route }`; the board, the thread title, the PR body (`## Finding`) and the receipt comment name it. The fencing token is checked before the push and before the merge.
@@ -92,7 +92,7 @@ Done when:
 ## End of session (all of it, in this order)
 
 1. Four checks pass: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`.
-2. Update `docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md`: the slice 3 status row (branch, PR once Luka opens it), the slice 2 row's PR number and merge commit, a short "What changed from the plan" and "Found for later slices" under slice 3, the measurement table, and fix any text the build made untrue (for example the "What the code is today" table, the Usage and Model rows).
+2. Update `docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md`: the slice 3 status row (branch, PR once Luka opens it), the slice 2 row's status and merge commit, a short "What changed from the plan" and "Found for later slices" under slice 3, the measurement table, and fix any text the build made untrue (for example the "What the code is today" table, the Usage and Model rows).
 3. Update the ledger rows the slice built, dropped or moved, in the same PR.
 4. Update `STATE.md` (Done, In flight, Next, Open questions). Add a line to `docs/LESSONS.md` if Luka corrected you.
 5. Write the PR body to the run's outputs folder (if your hub context names one; otherwise to the session's scratch folder, and say where). Push and `gh` may be denied: then give Luka the exact commands to copy (push, create the PR, watch checks), never retry them.

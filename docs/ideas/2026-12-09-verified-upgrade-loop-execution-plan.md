@@ -156,7 +156,7 @@ Measure train saturation and real CI minutes. Area leases only if workers are id
 |---|---|---|---|---|
 | 0 | Done 2026-12-09: ADR 0032, this plan, slice 1 kickoff | `fix/redesign-auto-runs-write-deep` | #53 (merged as `caffbe2`) | Stacked on the audit and ADR 0031 commits |
 | 1 | Done 2026-12-09 | `feat/auto-run-merge-gate` | #54 (merged as `97fdb7d`) | Proof verifier, fail-closed review, size policy; real two-tree run on #51 proved; kill switch still on |
-| 2 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-finding-queue` | not opened yet | Finding queue in SQLite, "This got in my way" flag, QA sweep of main; real sweep on a scratch main found its two planted defects; kill switch still on |
+| 2 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-finding-queue` | #55 | Finding queue in SQLite, "This got in my way" flag, QA sweep of main; real sweep on a scratch main found its two planted defects; kill switch still on |
 | 3 | Not started | | | |
 | 4 | Not started | | | |
 | 5 | Not started | | | |
