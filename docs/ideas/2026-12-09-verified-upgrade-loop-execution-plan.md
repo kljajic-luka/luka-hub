@@ -22,7 +22,7 @@ button (N runs) -> evidence from real use, detectors, optional read-only scout
 
 Three Google accounts in parallel. Red test first, then frozen. Pilot size 300 production lines, 6 production files, 600 lines with tests. Claude Code builds it, one slice per session. Fail-closed review. Kill switch stays on until Luka turns it off after slice 1 merges.
 
-## What the code is today (checked 2026-12-09; slice 1 merged as `97fdb7d`; rows marked "slice 2" describe `feat/auto-run-finding-queue`)
+## What the code is today (checked 2026-12-09; slices 1 and 2 merged as `97fdb7d` and `646ed9c`; rows marked "slice 3" describe `feat/auto-run-fixer-budgets`)
 
 | Area | Today | Where |
 |---|---|---|
@@ -32,10 +32,13 @@ Three Google accounts in parallel. Red test first, then frozen. Pilot size 300 p
 | Protected paths | Includes `ops/qa/`, `ops/prompts/`, `autoRun/`, `auth.ts`, adapters, `package*.json`, `.github/`, `docs/adr/`. Auto-runs cannot touch them; interactive sessions can. | `guardrails.ts` |
 | Topics | Slice 2: no lanes. Each run claims one finding from a SQLite queue (`findings`, `finding_observations`), fed by Luka's "This got in my way" flag and the QA kit's sweep of `origin/main` before each batch. Atomic claim with a 3-hour lease and a fencing token checked before push and merge; tombstones; an empty queue starts nothing. The claim file stays: the agent restates its finding as a topic and an acceptance test. | `autoRun/findings.ts` (`FindingStore`, `shotsFindings`, `frictionFinding`, `findingOutcomeFor`), `runner.ts` (`startBatch`, `sweepMain`, `holdsFinding`), `web/src/components/FrictionButton.tsx` |
 | Accounts | Slots 1-3, one agy home each (`accountHome`). A quota or 429 pushback pauses that slot for 24 h. | `runner.ts`, `ledger.ts`, `guardrails.ts` (`classifyPushback`) |
-| Model | `gemini-4-hydrogen`, effort `high`. | `guardrails.ts` |
+| Model | `gemini-4-hydrogen`, effort `high` (Luka, 2026-12-09: keep high, measure first; ADR 0033). Slice 3: every ledger record keeps its model and effort next to its per-turn tokens, so a batch at medium can be compared with one at high. | `guardrails.ts`, `ledger.ts` |
 | Volume | Daily cap: default 3, maximum 15, Luka's app setting is 10. Every real run counts, whatever its status. | `ledger.ts` |
-| Repairs | 2 repair turns in the same agy conversation, 3 publish attempts, then held. | `runner.ts` (`MAX_REPAIRS`, `MAX_PUBLISH_ATTEMPTS`) |
-| Usage | Auto-run turns are logged with duration only. No token counts anywhere except `agy.log`. Slice 1: the review records Claude's token counts (when the adapter returns them) and its duration. | `service.ts` (`recordAgentUsage`, `reviewWithClaude`) |
+| Repairs | 2 repair turns in the same agy conversation, 3 publish attempts, then held. Slice 3: a repair runs inside what is left of the attempt envelope (1.2M input, 170k output) and needs 100k and 15k left, or the run is held. | `runner.ts` (`MAX_REPAIRS`, `MAX_PUBLISH_ATTEMPTS`), `budget.ts` (`turnCeilings`, `canRepair`) |
+| Usage | Slice 3: each agent turn's tokens (uncached input, output, thinking, cache reads), tool calls and time are on the ledger record, per turn and in total, and `usage_events` carries `input_tokens` and `output_tokens`. A turn is the sum of its steps' usage, because agy's final counter is cumulative for the conversation. The review records Claude's token counts (when the adapter returns them) and its duration. | `usage.ts` (`UsageMeter`), `agentTurn.ts`, `ledger.ts` (`withTurn`), `service.ts` (`recordAgentUsage`, `reviewWithClaude`) |
+| Budgets | Slice 3: one table of stage ceilings (agent, repair, wrap-up, checks, proof, review) at the measured start, the report's targets beside them for display, an attempt envelope, a triage of what a stop becomes (released, held, wrap-up), a cost autopsy, and a demotion of the finding. The board and the supervisor card show use against both. | `budget.ts`, `runner.ts` (`overBudget`, `demoteFinding`), `prompt.ts` (`renderBudget`), `web/src/components/AutoRunSupervisor.tsx` (`BudgetMeter`) |
+| Quota | Slice 3: before a slot claims, `agy usage --json` is read with that slot's HOME; under 20% in the limiting window (5 hour or weekly) skips the slot, the others still start; unreadable starts anyway with a log line. The reading before and after each run is on the record. The pushback pause is unchanged. | `quota.ts`, `runner.ts` (`readQuota`, `quotaGate`) |
+| Fixer context | Slice 3: the runner builds a pack from the fresh worktree (files and exported symbols for the route and words, line ranges, the API handler, one neighbouring test, one or two ADRs), about 300 tokens on this repo, capped with the finding block and the PR list at 16,000 characters. The prompt puts the shared instructions first (about 3,100 tokens) and no longer asks to read `STATE.md` (57 KB, about 14,000 tokens). | `pack.ts` (`buildFixerPack`), `prompt.ts` (`promptSizes`), `ops/prompts/autonomous-improvement.md` |
 | QA kit | `ops/qa/shots.mjs` boots a hub with `AGY_BIN` and `CLAUDE_BIN` set to `/usr/bin/false`, so agent turns cannot run in it. `--script` drives a page. Slice 2: the runner runs it on a clean checkout of `origin/main` before a batch (only `/`, 3 widths, 2 themes, sample data) and queues its issues. Console and HTTP errors in `shots.json` carry no route. | `ops/qa/`, `runner.ts` (`sweepMain`) |
 | Tests | Vitest includes `packages/*/test/**` and `apps/*/test/**`. `apps/web/test` holds pure-logic tests only (no DOM setup). The auto-run flow is tested with `fakeShell` and `fakeTurn`. | `vitest.config.ts`, `apps/server/test/helpers/autoRunFakes.ts`, `autoRunFlow.test.ts` |
 | Revert | `POST /api/auto-runs/:id/revert` opens a revert PR. There is no verdict or day-14 record. | `autoRun/routes.ts`, `service.ts` |
@@ -53,7 +56,7 @@ Three Google accounts in parallel. Red test first, then frozen. Pilot size 300 p
 
 **Fixer context (R3).** A fresh fixer gets a pack, not the repo: the red trace, the route and symbols involved, one neighbouring test, one or two decisions. Start with at most 4k task tokens plus 1k static preamble. Range reads, not whole-file reads. Stop pointing the agent at the 50 KB `STATE.md`.
 
-**Budgets (R5).** Per-attempt envelope 160k uncached input and 24k output, including repairs; stage ceilings in the plan below. Quota is read per account with `agy usage --json`; with three accounts in parallel, headroom and pauses are per account.
+**Budgets (R5).** The report: a per-attempt envelope of 160k uncached input and 24k output, including repairs, and stage ceilings. Built in slice 3 with a different start: the runs of 2026-12-08 used 2 to 7 times that, so the ceilings start at the measured runs and the report's numbers are targets shown beside them (ADR 0033). Quota is read per account with `agy usage --json`; with three accounts in parallel, headroom and pauses are per account.
 
 **Outcomes (R11, R12).** The unit of value is one finding that is still wanted 14 days after merge and that Luka noticed. One-tap verdict: kept and noticed, kept and no difference noticed, undo or dislike, not encountered. Unknown is zero confirmed credit and is reported separately. Report quota per kept outcome per provider and active owner minutes per outcome.
 
@@ -100,7 +103,7 @@ Done when:
 **Found for later slices:**
 
 - Vitest truncates arrays in assertion messages (`expected [ '--headless=new', …(10) ] to deeply equal ArrayContaining{…}`), so `failureText` can only use what the message shows. The prompt could ask for `expect(x, "message")` so the reason is explicit (slice 2 or 3).
-- The QA kit's sample auto-runs (in `ops/qa/`, protected) have no running run with a diff, so the new meter and the Review phase cannot be screenshotted yet (slice 4).
+- The QA kit's sample auto-runs (in `ops/qa/`, protected) have no running run with a diff, so the new meter and the Review phase cannot be screenshotted yet (slice 4). Slice 3 found why: the kit seeded the ledger before the hub started and crash recovery stopped every sample run; it now seeds after.
 - A steer that changes the topic keeps the old frozen proof; the run then ends `ready`. The steer prompt says nothing about the proof.
 - The proof lock is per process: the hub and the CLI fallback could prove at the same time (rare; the CLI only runs when the hub is down).
 - R6 leftovers: binary or generated files and moved source are not flagged by size; tests deleted outside the red commit are not flagged.
@@ -138,6 +141,43 @@ Replace the three lanes with a queue of real, de-duplicated findings. Findings a
 
 Route-to-symbol pack from the base SHA, no more 50 KB `STATE.md` read for routine fixes, per-stage budgets with time and tool limits, token and quota capture per account (three pools, 20% headroom per limiting window, pause per account). Settle Hydrogen high or medium with Luka using the numbers.
 
+**Decided with Luka (ADR 0033):** Hydrogen stays high and is measured first; the ceilings start at the measured runs with the report's numbers as targets; a stop is triaged by what the run proved; every stop gets a cost autopsy and sinks its finding.
+
+**What changed from the plan (slice 3, 2026-12-09):**
+
+- agy's final `result.usage` is cumulative for the conversation, so a turn is the sum of its steps' usage (on the seven runs with usage, the steps added up to the final counters every time). The same step stream lets the runner stop a turn the moment it crosses a token or tool-call ceiling, rather than only after the turn.
+- The report's budgets were not used as ceilings: the runs of 2026-12-08 used 2 to 7 times its 160k and 24k envelope (table below), so Luka chose a measured start with the report's numbers shown as targets. Agent turn 900k input, 130k output, 200 tool calls, 45 minutes; repair 450k, 65k, 120, 20 minutes inside a 1.2M and 170k attempt; wrap-up 60k, 10k, 30.
+- Luka added a triage after a stop instead of "hold on any breach": no valid red test goes back to the queue ranked lower, a red test with no passing fix is held for him, a passing fix gets one short turn to write its result file and then the whole gate. Not in the report; the gate is not weakened.
+- Hydrogen high or medium is not settled by the numbers: the old runs used one effort level. What is built is the comparison (model and effort on every record, `ops/auto-run-usage.mjs`); the choice waits for a batch with packs.
+- The pack uses line patterns for exports and registered routes, not the TypeScript compiler (the hub runs from `dist`). It has no "red trace" (a fresh fixer has none before its red test) and no "one additional-read request" step.
+- The static part of the prompt is about 3,100 tokens against the report's 1k: it was about 2,800, and the budget section added to it more than the `STATE.md` instruction removed. The pack and finding block are about 300 and 500 to 1,500 tokens, well under the 4k task budget. Sizes are estimated at 4 characters per token.
+- The QA kit's sample runs were stopped by crash recovery because they were seeded before the hub started; `ops/qa/shots.mjs` now seeds them after, so the working card (with the new budget meter) can be screenshotted.
+- The research report was imported (it was in `~/Downloads`): `docs/research/2026-12-08-verified-upgrade-loop/`, one ledger row per R01-R14.
+
+**Found for later slices:**
+
+- The ceilings are a runaway guard. After the first real batch with packs, run `node ops/auto-run-usage.mjs` and tighten them toward the targets; the numbers are all in `budget.ts`.
+- The Claude review's own tokens are not budgeted or counted against any quota (it has a 10 minute timeout only); R5 asks for the review in the budget.
+- The quota gate asks `agy usage` for the whole Gemini group, so it cannot tell the interactive share from the auto-run share (R5 wants a reserve for interactive use). The before and after readings on each record are account-wide: other use shows up in them.
+- A fresh fixer still reads many files: the first real batch will show whether the pack cuts the 99 to 157 tool steps. If not, the next lever is the static preamble.
+- Overflow and contrast findings are still never claimed (slice 4), and a finding whose route has no matching source gets a pack that says nothing matched.
+- Stopping a turn at a step boundary leaves the agy process to be killed by the runner; a stuck tool call inside the last step is bounded only by the time ceiling.
+
+**Measurement, the runs of 2026-12-08** (`node ops/auto-run-usage.mjs`, read-only on the live `.hub`; these ran before token capture, so the numbers come from each run's `agy.log`; "uncached input" is agy's `input_tokens`, output includes thinking, cache reads are shown and never charged to a budget):
+
+| Run | Outcome | Turns | Tool steps | Time | Uncached input | Output (thinking) | Cache read | Input vs 160k | Output vs 24k |
+|---|---|---|---|---|---|---|---|---|---|
+| a1-20261208-1f8180 | held (changes 891 lines, limit 800) | - | - | - | no usage event in its log | | | | |
+| a3-20261208-507b5c | merged | 1 | 143 | 17 min | 444k | 88k (29k) | 18.6M | 2.8x | 3.7x |
+| a2-20261208-ace944 | merged | 1 | 137 | 18 min | 694k | 73k (30k) | 19.7M | 4.3x | 3x |
+| a1-20261208-e1300f | merged | 3 (0 repairs, 2 steers) | 155 | 43 min | 1.1M | 90k (40k) | 25.7M | 6.6x | 3.8x |
+| a1-20261208-34214f | stopped (PR closed on GitHub) | 1 | 131 | 12 min | 392k | 98k (43k) | 15.4M | 2.5x | 4.1x |
+| a2-20261208-e062cf | merged (on GitHub after the run left it) | 1 | 150 | 11 min | 376k | 80k (35k) | 15.6M | 2.3x | 3.3x |
+| a3-20261208-948296 | merged | 1 | 99 | 8 min | 338k | 61k (23k) | 10.2M | 2.1x | 2.5x |
+| a1-20261208-c054d9 | merged | 1 | 157 | 15 min | 385k | 74k (32k) | 18.5M | 2.4x | 3.1x |
+
+Seven runs with a usage event: uncached input 338k to 1.1M (median 392k), output 61k to 98k (median 80k), 99 to 157 tool steps (median 143). Every run was above the report's 160k and 24k attempt envelope (2.1x to 6.6x on input, 2.5x to 4.1x on output), and the worst single turn (694k input, 98k output, 157 tool steps) set the ceilings. What this cannot say: whether medium would have cost less or failed more (no medium run exists), or how much of the cost the pack and the missing `STATE.md` read will save (these runs predate both).
+
 ### Slice 4: browser proofs and receipts in the train (R7, R9)
 
 A `qa-script` proof kind: a frozen QA-kit script run on both trees, two clean base failures and two clean head passes for a browser proof. Require the existing screenshot audit for web-affecting changes. Add a sanitized stream-replay fixture for agent-dependent flows if the seam exists (the QA hub cannot run agent turns today; the test fakes can).
@@ -156,8 +196,8 @@ Measure train saturation and real CI minutes. Area leases only if workers are id
 |---|---|---|---|---|
 | 0 | Done 2026-12-09: ADR 0032, this plan, slice 1 kickoff | `fix/redesign-auto-runs-write-deep` | #53 (merged as `caffbe2`) | Stacked on the audit and ADR 0031 commits |
 | 1 | Done 2026-12-09 | `feat/auto-run-merge-gate` | #54 (merged as `97fdb7d`) | Proof verifier, fail-closed review, size policy; real two-tree run on #51 proved; kill switch still on |
-| 2 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-finding-queue` | #55 | Finding queue in SQLite, "This got in my way" flag, QA sweep of main; real sweep on a scratch main found its two planted defects; kill switch still on |
-| 3 | Not started | | | |
+| 2 | Done 2026-12-09 | `feat/auto-run-finding-queue` | #55 (merged as `646ed9c`) | Finding queue in SQLite, "This got in my way" flag, QA sweep of main; real sweep on a scratch main found its two planted defects; kill switch still on |
+| 3 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-fixer-budgets` | (PR number after Luka opens it) | Token capture per turn, stage budgets with triage, per-account quota gate, fixer pack, measurement script, ADR 0033; no real agy run, kill switch still on |
 | 4 | Not started | | | |
 | 5 | Not started | | | |
 | 6 | Not started | | | |
