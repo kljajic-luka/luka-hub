@@ -6,6 +6,7 @@ import { FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
 import { LESSON_GOVERNANCE_SCHEMA, LessonGovernanceStore } from "./autoRun/lessonGovernance.js";
 import { OUTCOMES_SCHEMA, OutcomeStore } from "./autoRun/outcomes.js";
 import { classifyUsageSignal, sanitizeContextUsage, type UsageSignal } from "@luka-ai-hub/core";
+import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo";
@@ -616,6 +617,7 @@ function mapRunOutput(row: RunOutputRow): RunOutputRecord {
 export class HubDatabase {
   private readonly db: DatabaseSync;
   private txDepth = 0;
+  private handoffStore?: HandoffStore;
   private findingStore: FindingStore | null = null;
   private outcomeStore: OutcomeStore | null = null;
   private lessonGovernanceStore: LessonGovernanceStore | null = null;
@@ -679,6 +681,11 @@ export class HubDatabase {
   get lessonGovernance(): LessonGovernanceStore {
     this.lessonGovernanceStore ??= new LessonGovernanceStore(this.db, (fn) => this.withWriteTx(fn), this.outcomes);
     return this.lessonGovernanceStore;
+  }
+
+  get handoffs(): HandoffStore {
+    this.handoffStore ??= new HandoffStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.handoffStore;
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -857,6 +864,7 @@ export class HubDatabase {
     `);
 
     // The finding queue & outcome ledger for auto-runs (ADR 0032, slices 2, 5 & 6).
+    this.db.exec(HANDOFF_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(OUTCOMES_SCHEMA);
     this.db.exec(LESSON_GOVERNANCE_SCHEMA);
@@ -889,6 +897,8 @@ export class HubDatabase {
     this.ensureColumn("threads", "auto_run_id", "TEXT");
     this.ensureColumn("threads", "thread_kind", "TEXT NOT NULL DEFAULT 'execution'");
     this.ensureColumn("threads", "participants_json", "TEXT");
+    this.ensureColumn("threads", "current_turn_seq", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("threads", "ledger_version", "INTEGER NOT NULL DEFAULT 0");
 
     // Covering composite indexes for hot queries (after ensureColumn ensures columns exist on legacy DBs).
     this.db.exec(`
