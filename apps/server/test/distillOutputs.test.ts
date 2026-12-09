@@ -449,6 +449,13 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
       outputs: unknown[];
     };
     expect(afterDel.outputs).toHaveLength(2);
+
+    // The reply keeps its own copy of the cards: a deleted one must not come back with it.
+    const threadAfter = (await (await req(`/api/threads/${thread.id}`)).json()) as {
+      messages: Array<{ metadata: { outputs?: Array<{ filename: string }> } | null }>;
+    };
+    const cards = threadAfter.messages.flatMap((m) => m.metadata?.outputs ?? []);
+    expect(cards.map((o) => o.filename).sort()).toEqual(["simulator-home.png", "verify-report.md"]);
   });
 
   it("extracts hub-questions across chat, stream, and Grok replies, sorts recommended first, and saves answers", async () => {
