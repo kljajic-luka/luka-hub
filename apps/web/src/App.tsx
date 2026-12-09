@@ -2380,7 +2380,7 @@ export function App() {
 
   function reviewDiffWithClaude() {
     if (!activeThread || activeThread.autoRunId) return;
-    setSelectedAgentForThread(activeThread.id, "claude");
+    void handleSelectAgent("claude");
     setHandoffDrafts((drafts) => ({ ...drafts, [`${activeThread.id}:claude`]: { intent: "critique" } }));
     setPromptForKey(activeThread.id, (current) => current.trim() ? current :
       "Review the cumulative diff against the thread goal. Report findings with file and line references.");
@@ -2936,6 +2936,11 @@ export function App() {
   const openDiff = useCallback((filePath: string | null = null) => {
     setDiffInitialFile(filePath);
     setDiffDrawerOpen(true);
+  }, []);
+  const applyDiffStatus = useCallback((next: GitStatusResult) => {
+    if (next.workspaceId === activeWorkspaceIdRef.current && (next.threadId ?? null) === activeThreadIdRef.current) {
+      setGitStatus(next);
+    }
   }, []);
   const openInspector = useCallback((tab?: InspectorTab) => {
     if (tab) setInspectorTab(tab);
@@ -4332,14 +4337,7 @@ export function App() {
             threadTitle={activeThread?.title}
             initialFilePath={diffInitialFile}
             onReviewWithClaude={activeThread && !activeThread.autoRunId && !busy ? reviewDiffWithClaude : undefined}
-            onStatusChange={(next) => {
-              if (
-                next.workspaceId === activeWorkspaceIdRef.current &&
-                (next.threadId ?? null) === activeThreadIdRef.current
-              ) {
-                setGitStatus(next);
-              }
-            }}
+            onStatusChange={applyDiffStatus}
             onAfterMutate={async () => {
               await refreshAll();
             }}
