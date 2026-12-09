@@ -507,10 +507,14 @@ export class AutoRunner {
     }
   }
 
-  /** The run still holds its finding's latest fencing token (and renews the lease). */
+  /**
+   * The run still holds its finding's latest fencing token (and renews the lease). A run
+   * from before the queue never had a claim, so nothing can be claimed over it.
+   */
   private holdsFinding(id: string): boolean {
     const rec = this.ledger.get(id);
-    if (!rec?.finding) return false;
+    if (!rec) return false;
+    if (!rec.finding) return true;
     return this.opts.findings.renew(rec.finding, id, this.now());
   }
 
