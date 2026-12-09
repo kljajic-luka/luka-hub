@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AutoRunAccountView, AutoRunState, AutoRunView } from "../src/types.ts";
 import {
+  VERDICT_OPTIONS,
   actionReducer,
   budgetUse,
+  cohortDisplay,
   compactTokens,
+  createAttentionTimer,
   diffBudget,
   elapsed,
   repairLine,
@@ -316,5 +319,105 @@ describe("the quota under an account card", () => {
     const low = quotaLine(account({ at: "x", headroomPercent: 13, limiting: "5h", resetsAt: null, belowMinimum: true }), at)!;
     expect(low).toEqual({ text: "Waiting for quota: 13% left in the 5-hour window, a run needs 20%.", tone: "warn" });
     expect(quotaLine(account(null), at)).toBeNull();
+  });
+});
+
+describe("day-14 outcomes, attention timer and cohort display (ADR 0032, slice 5)", () => {
+  it("exposes the four verdict labels and includes outcome details on receipts", () => {
+    expect(VERDICT_OPTIONS.map((v) => v.label)).toEqual([
+      "Kept & noticed",
+      "Kept, no difference noticed",
+      "Undo / dislike",
+      "Haven't seen yet"
+    ]);
+    const done = run({
+      status: "merged",
+      outcome: {
+        findingId: 4,
+        stage: "kept_noticed",
+        exposures: 3,
+        activeOwnerMs: 60_000,
+        verdict: "kept_noticed",
+        verdictLabel: "kept & noticed",
+        verdictAt: "2026-12-16T08:00:00Z",
+        verdictVia: "brief",
+        partialReversal: false,
+        mature: true,
+        ageDays: 15,
+        qgPoints: 2.5,
+        qgStatus: "measured",
+        qcPoints: 1.2,
+        qcStatus: "measured",
+        claudeUsage: { input: 18_000, output: 1_500, cacheRead: 0, durationMs: 5000 }
+      }
+    });
+    const lines = receiptLines(done);
+    expect(lines).toContain("Claude review used 18k input and 1.5k output tokens.");
+    expect(lines).toContain("Claude weekly pool: 1.2 points.");
+    expect(lines).toContain("Seen 3 times on this surface (day 14 reached).");
+    expect(lines).toContain("Verdict (brief): kept & noticed.");
+  });
+
+  it("accumulates visible active owner attention while ignoring hidden tabs and long idle gaps", () => {
+    let clock = 10_000;
+    let isVis = true;
+    const timer = createAttentionTimer({ now: () => clock, idleMs: 60_000, visible: () => isVis });
+    timer.start();
+    clock += 20_000;
+    timer.touch();
+    // Hidden gap of 5 minutes is paused on visibilitychange and ignored.
+    isVis = false;
+    timer.pause();
+    clock += 300_000;
+    isVis = true;
+    timer.touch();
+    // Idle gap of 5 minutes caps at idleMs (60_000).
+    clock += 300_000;
+    expect(timer.take()).toBe(80_000);
+    expect(timer.take()).toBe(0);
+  });
+
+  it("formats cohort K14 summary and marks reset/unmeasured pools unknown", () => {
+    const view = cohortDisplay({
+      summary: {
+        at: "2026-12-16T08:00:00Z",
+        maturityDays: 14,
+        k14: {
+          confirmed: 2,
+          matureLabeled: 3,
+          unknownMature: 1,
+          lowerBound: 2,
+          upperBound: 3,
+          pendingCensored: 2,
+          earlyNoticed: 1,
+          revertedOrDisliked: 1,
+          keptNoDifference: 0,
+          notSeenMature: 1,
+          smoothedPrecision: 0.6,
+          smoothedNumerator: 3,
+          smoothedDenominator: 5
+        },
+        slots: { requested: 6, started: 5, emptyQueue: 1, skipped: 0 },
+        yield: { k14PerRequestedSlot: 0.3333, k14PerDay: 0.1429, cohortDays: 14 },
+        costs: {
+          activeOwnerMinutes: 12,
+          activeMinutesPerK14: 6,
+          qgKnownPoints: 10,
+          qgStatus: "measured",
+          qgPerK14: 5,
+          qg5hPoints: 8,
+          qcKnownPoints: 2,
+          qcStatus: "partial",
+          qcPerK14: null,
+          qc5hPoints: 1,
+          googleTokens: { input: 500_000, output: 80_000, thinking: 20_000, cacheRead: 1_000_000 },
+          claudeTokens: { input: 30_000, output: 3_000, cacheRead: 10_000 }
+        }
+      },
+      awaitingVerdict: []
+    })!;
+    expect(view.headline).toBe("2 kept & noticed (K14) · 2 pending day-14 · 60% smoothed");
+    expect(view.details[0]).toContain("Mature bounds 2..3 (1 unknown at maturity, 1 reverted/disliked)");
+    expect(view.details[1]).toContain("Owner time A: 12 min (6/K14) · Google QG: 10 pts (5/K14) · Claude QC: 2 pts + reset/unknown.");
   });
 });

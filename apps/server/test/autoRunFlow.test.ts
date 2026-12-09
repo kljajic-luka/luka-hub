@@ -8,6 +8,7 @@ import { buildRepairPrompt, clipWords, parseClaim, renderBoard, repairSummary } 
 import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type Shell } from "../src/autoRun/runner.js";
 import type { Reviewer } from "../src/autoRun/review.js";
 import type { FindingStore } from "../src/autoRun/findings.js";
+import { HubDatabase } from "../src/db.js";
 import { approveJson, defaultQaShots, defaultVitest, fakeReviewer, fakeShell, fakeTurn, findingInput, goodProof, goodQaProof, goodResult, manifestPaths, pr, seedFindings, vitestReport, writes } from "./helpers/autoRunFakes.js";
 
 /** ADR 0028: merge train, repair turns, the board, isolated dependencies. */
@@ -797,5 +798,51 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     const after = await done;
     expect(after.finding?.fence).toBe(2);
     expect(findings.get(1)?.status).toBe("queued"); // a dry run gives it back
+  });
+
+  it("records slot requests and lifecycle outcome events through AutoRunner (ADR 0032, slice 5)", async () => {
+    const dir = tmp();
+    const db = new HubDatabase(path.join(dir, "hub.sqlite"));
+    try {
+      const m = fakeShell({ numstat });
+      seedFindings(1, db.findings);
+      const repoDir = tmp();
+      fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
+      fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
+      const stateDir = path.join(repoDir, ".hub");
+      for (const n of [1, 2]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "2": "a2@example.com" } }));
+
+      const runner = new AutoRunner({
+        repoDir,
+        stateDir,
+        agyBin: "agy",
+        gitIdentity: { name: "Luka", email: "luka@example.com" },
+        shell: m.shell,
+        agentTurn: fakeTurn(writes()).turn,
+        ciPollMs: 5,
+        sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+        owner: "hub",
+        findings: db.findings,
+        outcomes: db.outcomes,
+        qaSweep: false,
+        reviewer: fakeReviewer().reviewer
+      });
+
+      const batch = await runner.startBatch([1, 2], 3);
+      expect(batch.runs).toHaveLength(1);
+      await batch.done;
+      const run = runner.ledger.get(batch.runs[0].id)!;
+      expect(run.status).toBe("merged");
+      const out = db.outcomes.get(run.id)!;
+      expect(out).toMatchObject({ status: "merged", stage: "merged", mergeCommit: "feedc0de" });
+      expect(db.outcomes.events(run.id).map((e) => e.stage)).toEqual(
+        expect.arrayContaining(["selected", "reproduced", "fixed", "proved", "reviewed", "merged"])
+      );
+      // Slot 1 started, slot 2 hit empty queue -> both counted in requested slots.
+      expect(db.outcomes.cohortSummary().slots).toMatchObject({ requested: 2, started: 1, emptyQueue: 1 });
+    } finally {
+      db.close();
+    }
   });
 });
