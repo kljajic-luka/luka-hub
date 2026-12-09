@@ -20,6 +20,7 @@ import type { PushMessage, PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
 import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { STAGE_BUDGETS } from "./budget.js";
+import { MIN_QUOTA_HEADROOM, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
 import { clipWords } from "./prompt.js";
@@ -109,6 +110,12 @@ export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | 
   shots?: AutoRunShot[];
 }
 
+function quotaView(r: QuotaReading | undefined): AutoRunAccountView["quota"] {
+  if (!r) return null;
+  const resetsAt = r.windows.find((w) => w.window === r.limiting)?.resetsAt ?? null;
+  return { at: r.at, headroomPercent: Math.round(r.headroom * 100), limiting: r.limiting, resetsAt, belowMinimum: r.headroom < MIN_QUOTA_HEADROOM };
+}
+
 export interface AutoRunAccountView {
   slot: number;
   label: string;
@@ -119,6 +126,8 @@ export interface AutoRunAccountView {
   pausedUntil: string | null;
   pauseReason: "quota" | "luka" | null;
   liveRunId: string | null;
+  /** The newest quota reading for the auto-run model (slice 3): what is left in the limiting window. */
+  quota: { at: string; headroomPercent: number; limiting: "5h" | "week" | null; resetsAt: string | null; belowMinimum: boolean } | null;
 }
 
 export interface AutoRunState {
@@ -411,7 +420,8 @@ export class AutoRunService {
         finding: f ? { id: f.id, label: findingLabel(f.id), title: f.title } : null,
         pausedUntil: ledger.pausedUntil(a.slot)?.toISOString() ?? null,
         pauseReason: ledger.pauseReason(a.slot),
-        liveRunId: liveRun?.id ?? null
+        liveRunId: liveRun?.id ?? null,
+        quota: quotaView(this.runner.lastQuota(a.slot))
       };
     });
     const { cap, source } = this.cap();

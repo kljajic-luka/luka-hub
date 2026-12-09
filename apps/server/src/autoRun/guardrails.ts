@@ -10,6 +10,8 @@ import { BRANCH_TYPES, type BranchType } from "../branchName.js";
 export const AUTO_RUN_LABEL = "auto-run";
 export const AUTO_RUN_MODEL = "gemini-4-hydrogen";
 export const AUTO_RUN_EFFORT = "high" as const;
+/** The model's name as `agy usage` lists it in a quota group, for the per-account headroom check (slice 3). */
+export const AUTO_RUN_MODEL_LABEL = "Gemini 4 Hydrogen";
 /**
  * Size policy (ADR 0032 decision 4, the pilot). Additions plus deletions. Production code
  * has its own, smaller budget; tests, fixtures and docs count toward the total. A renamed

@@ -9,6 +9,7 @@ import {
   AUTO_RUN_EFFORT,
   AUTO_RUN_LABEL,
   AUTO_RUN_MODEL,
+  AUTO_RUN_MODEL_LABEL,
   REQUIRED_CHECK,
   SIZE_LIMITS,
   autoRunBranchName,
@@ -25,6 +26,7 @@ import {
 } from "./guardrails.js";
 import { AutoRunLedger, attemptSpent, emptyUsage, localDay, withTurn, type AutoRunBreach, type AutoRunPhase, type AutoRunProof, type AutoRunRecord, type AutoRunTurnNow } from "./ledger.js";
 import { TASK_CHAR_BUDGET, buildFixerPack, estimateTokens } from "./pack.js";
+import { quotaRoom, readingFromUsage, type QuotaReading } from "./quota.js";
 import { STAGE_BUDGETS, breachOf, canRepair, describeBreach, triageBreach, turnCeilings, type BudgetBreach } from "./budget.js";
 import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
 import type { BreachFacts } from "./budget.js";
@@ -392,6 +394,8 @@ export class AutoRunner {
   private readonly publishOrder: string[] = [];
   /** The HEAD each run last passed the local checks on, so publishing skips a repeat. */
   private readonly checkedHead = new Map<string, string>();
+  /** The newest `agy usage` reading per slot, for the supervisor and the ledger. */
+  private readonly quotaSeen = new Map<number, QuotaReading>();
   /** Runs started while others still work join their batch: one summary per batch. */
   private readonly batches = new Map<string, { pending: number; ids: string[] }>();
   private boardTimer: NodeJS.Timeout | null = null;
@@ -576,6 +580,43 @@ export class AutoRunner {
     return res.code === 0 && new RegExp(`\\b${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT}\\b`).test(res.stdout);
   }
 
+  /**
+   * The account's quota for the auto-run model, from `agy usage --json` run with that slot's
+   * own HOME (read-only: it spends no quota). Null when agy gave nothing usable.
+   */
+  async readQuota(slot: number, signal?: AbortSignal): Promise<QuotaReading | null> {
+    const env = buildAntigravityChildEnv(process.env, { home: this.accountHome(slot) });
+    const res = await this.sh(this.opts.agyBin, ["usage", "--json"], { cwd: this.opts.repoDir, env, timeoutMs: 30_000, ...(signal ? { signal } : {}) });
+    if (res.code !== 0) return null;
+    try {
+      const reading = readingFromUsage(JSON.parse(res.stdout), AUTO_RUN_MODEL_LABEL, this.now());
+      if (reading) this.quotaSeen.set(slot, reading);
+      return reading;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The newest quota reading of a slot, for the supervisor (undefined before the first batch). */
+  lastQuota(slot: number): QuotaReading | undefined {
+    return this.quotaSeen.get(slot);
+  }
+
+  /**
+   * Before a slot claims a finding: skip it when its limiting window has too little left.
+   * Per account, so a slot with room still starts while another waits. When agy cannot be
+   * read the slot starts anyway (the pushback pause is the backstop), and the log says so.
+   */
+  private async quotaGate(slot: number): Promise<{ reading: QuotaReading | null; skip?: string }> {
+    const reading = await this.readQuota(slot);
+    if (!reading) {
+      this.log(`A${slot}: could not read its quota (agy usage gave nothing usable); starting without the headroom check.`);
+      return { reading };
+    }
+    const room = quotaRoom(reading);
+    return room.ok ? { reading } : { reading, skip: `${room.reason}, so it did not start.` };
+  }
+
   async prContext(): Promise<string> {
     const list = async (state: string, limit: number): Promise<PrSummary[]> => {
       const res = await this.gh(["pr", "list", "--state", state, "--limit", String(limit), "--json", "number,title,headRefName"]);
@@ -603,6 +644,7 @@ export class AutoRunner {
     const accounts = this.accounts();
     const skipped: string[] = [];
     const eligible: number[] = [];
+    const readings = new Map<number, QuotaReading>();
     for (const slot of slots) {
       if (!accounts.find((a) => a.slot === slot)?.signedIn) {
         skipped.push(`A${slot} is not signed in.`);
@@ -617,6 +659,12 @@ export class AutoRunner {
         skipped.push(`A${slot} is already working.`);
         continue;
       }
+      const gate = await this.quotaGate(slot);
+      if (gate.skip) {
+        skipped.push(`A${slot}: ${gate.skip}`);
+        continue;
+      }
+      if (gate.reading) readings.set(slot, gate.reading);
       eligible.push(slot);
     }
     const room = dryRun ? eligible.length : this.ledger.remainingToday(cap);
@@ -636,7 +684,7 @@ export class AutoRunner {
     // One finding per slot, claimed atomically (ADR 0032, slice 2). No finding, no run.
     const created: { rec: AutoRunRecord; control: RunControl }[] = [];
     for (const slot of picked) {
-      const run = this.createRun(slot, batchId, { dryRun, noMerge });
+      const run = this.createRun(slot, batchId, { dryRun, noMerge, quota: readings.get(slot) });
       if (run) created.push(run);
       else skipped.push(`A${slot}: no finding is queued, so it did not start.`);
     }
@@ -680,9 +728,12 @@ export class AutoRunner {
 
   /** One run for one slot, start to finish (tests, and the CLI's single-account path). */
   async runOne(slot: number, context: string, o: StartBatchOptions = {}): Promise<AutoRunRecord> {
+    const gate = await this.quotaGate(slot);
+    if (gate.skip) throw new RunnerError(409, `A${slot}: ${gate.skip}`);
     const run = this.createRun(slot, `b-${crypto.randomBytes(3).toString("hex")}`, {
       dryRun: o.dryRun ?? this.opts.dryRun ?? false,
-      noMerge: o.noMerge ?? this.opts.noMerge ?? false
+      noMerge: o.noMerge ?? this.opts.noMerge ?? false,
+      quota: gate.reading ?? undefined
     });
     if (!run) throw new RunnerError(409, "No finding is queued, so no run started.");
     const { rec, control } = run;
@@ -691,7 +742,7 @@ export class AutoRunner {
   }
 
   /** Claims a finding for the slot and records the run; null when nothing is queued. */
-  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean }): { rec: AutoRunRecord; control: RunControl } | null {
+  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading }): { rec: AutoRunRecord; control: RunControl } | null {
     const startedAt = this.now();
     const id = `a${slot}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
     const claimed = this.opts.findings.claim(id, slot, startedAt);
@@ -707,7 +758,8 @@ export class AutoRunner {
       batchId,
       owner: { pid: process.pid, kind: this.opts.owner ?? "cli" },
       ...(o.dryRun ? { dryRun: true } : {}),
-      ...(o.noMerge ? { noMerge: true } : {})
+      ...(o.noMerge ? { noMerge: true } : {}),
+      ...(o.quota ? { quota: { before: o.quota } } : {})
     });
     const p = this.paths(rec0);
     fs.mkdirSync(p.runDir, { recursive: true, mode: 0o700 });
@@ -881,8 +933,21 @@ export class AutoRunner {
     } finally {
       this.controls.delete(id);
       this.checkedHead.delete(id);
-      const final = result ?? this.ledger.get(id);
+      await this.recordQuotaAfter(id, slot);
+      const final = this.ledger.get(id) ?? result;
       if (final) this.opts.hooks?.onFinish?.(final);
+    }
+  }
+
+  /** What the account's windows read when the run ended, next to the reading from its start. */
+  private async recordQuotaAfter(id: string, slot: number): Promise<void> {
+    const cur = this.ledger.get(id);
+    if (!cur?.quota?.before) return;
+    try {
+      const after = await this.readQuota(slot, AbortSignal.timeout(20_000));
+      if (after) this.patch(id, { quota: { ...cur.quota, after } });
+    } catch {
+      // A missing "after" reading never changes a run's outcome.
     }
   }
 

@@ -35,7 +35,9 @@ export function readingFromUsage(json: unknown, modelLabel: string, now: Date): 
   let headroom = 1;
   let limiting: QuotaReading["limiting"] = null;
   for (const w of group.windows) {
-    const left = 1 - w.usedFraction;
+    // Rounded: agy reports what is used, and 1 - (1 - 0.2) is 0.19999999999999996, which would
+    // turn away an account with exactly the 20% a run needs.
+    const left = Math.round((1 - w.usedFraction) * 10_000) / 10_000;
     if (limiting === null || left < headroom) {
       headroom = left;
       limiting = w.window;

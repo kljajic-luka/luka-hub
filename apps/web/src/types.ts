@@ -289,6 +289,8 @@ export interface AutoRunAccountView {
   pausedUntil: string | null;
   pauseReason: "quota" | "luka" | null;
   liveRunId: string | null;
+  /** The newest quota reading for the auto-run model: what is left in the limiting window. */
+  quota: { at: string; headroomPercent: number; limiting: "5h" | "week" | null; resetsAt: string | null; belowMinimum: boolean } | null;
 }
 
 export type FindingStatus = "queued" | "claimed" | "building" | "resolved" | "declined" | "reverted" | "needs-luka";
