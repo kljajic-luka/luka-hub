@@ -1,14 +1,24 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Flag, GraduationCap, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { approveReviewItem, distillThread, dropReviewItem, graduateReviewItem, runThreadRetro } from "../api.ts";
-import type { ReviewItemRecord } from "../types.ts";
-import { isRetroItem, RetroDeck } from "./RetroDeck.tsx";
+import { Check, Flag, GraduationCap, RefreshCw, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  approveReviewItem,
+  distillThread,
+  dropReviewItem,
+  evaluateReviewItem,
+  fetchLessonVersions,
+  graduateReviewItem,
+  rollbackLessonVersion,
+  runThreadRetro
+} from "../api.ts";
+import type { LessonEvaluation, LessonProvenance, LessonVersionRecord, ReviewItemRecord } from "../types.ts";
+import { isRetroItem, LessonGovernancePreview, RetroDeck } from "./RetroDeck.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DistillReviewSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  workspaceId?: string;
   workspaceName: string;
   threadId: string | null;
   items: ReviewItemRecord[];
@@ -57,6 +67,7 @@ function toDraftEdits(item: ReviewItemRecord): DraftEdits {
 export function DistillReviewSheet({
   open,
   onOpenChange,
+  workspaceId,
   workspaceName,
   threadId,
   items,
@@ -73,14 +84,30 @@ export function DistillReviewSheet({
   const [retroRunning, setRetroRunning] = useState(false);
   const [retroNote, setRetroNote] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, DraftEdits>>({});
+  const [evals, setEvals] = useState<Record<string, LessonEvaluation>>({});
+  const [evaluatingId, setEvaluatingId] = useState<string | null>(null);
+  const [versions, setVersions] = useState<LessonVersionRecord[]>([]);
+  const [maxRules, setMaxRules] = useState(3);
+  const [rollingBackId, setRollingBackId] = useState<string | null>(null);
   const [distilling, setDistilling] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const loadVersions = useCallback(async () => {
+    try {
+      const res = await fetchLessonVersions(workspaceId);
+      setVersions(res.versions);
+      setMaxRules(res.maxRules);
+    } catch {
+      // Older servers or unseeded tests omit lesson versions silently.
+    }
+  }, [workspaceId]);
+
   useEffect(() => {
     setRetroNote(null);
     setError(null);
-  }, [threadId, workspaceName, open]);
+    if (open) void loadVersions();
+  }, [threadId, workspaceId, workspaceName, open, loadVersions]);
 
   useEffect(() => {
     setDrafts((prev) => {
@@ -151,12 +178,54 @@ export function DistillReviewSheet({
         title: edits.trigger,
         payload: { mistake: edits.trigger, rule: edits.rule, form: edits.form }
       });
-      await onRefresh();
+      await Promise.all([onRefresh(), loadVersions()]);
       onToast(edits.form === "agents-rule" ? "Added to AGENTS.md in the worktree" : "Added to the lessons file");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Approval failed");
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function handleEvaluate(
+    item: ReviewItemRecord,
+    edits?: { trigger: string; rule: string; form: "lesson" | "agents-rule" }
+  ): Promise<LessonEvaluation | null> {
+    setEvaluatingId(item.id);
+    setError(null);
+    try {
+      const d = drafts[item.id] ?? toDraftEdits(item);
+      const trigger = edits ? edits.trigger : d.mistake.trim() || item.title;
+      const rule = edits ? edits.rule : d.rule.trim();
+      const form = edits?.form ?? (item.payload.form === "agents-rule" ? "agents-rule" : "lesson");
+      const res = await evaluateReviewItem({
+        id: item.id,
+        title: trigger,
+        payload: { mistake: trigger, rule, form }
+      });
+      setEvals((prev) => ({ ...prev, [item.id]: res.evaluation }));
+      return res.evaluation;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Evaluation failed");
+      return null;
+    } finally {
+      setEvaluatingId(null);
+    }
+  }
+
+  async function handleRollback(v: LessonVersionRecord) {
+    setRollingBackId(v.id);
+    setError(null);
+    try {
+      const res = await rollbackLessonVersion(v.id, v.rollbackRecommendedReason ?? undefined);
+      setVersions(res.versions);
+      await onRefresh();
+      const restored = res.restored.map((r) => r.versionLabel).join(", ");
+      onToast(restored ? `Rolled back ${v.versionLabel} and restored ${restored}` : `Rolled back ${v.versionLabel}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Rollback failed");
+    } finally {
+      setRollingBackId(null);
     }
   }
 
@@ -191,7 +260,7 @@ export function DistillReviewSheet({
         };
       }
       await approveReviewItem({ id: item.id, title, payload });
-      await onRefresh();
+      await Promise.all([onRefresh(), loadVersions()]);
       onToast(`Approved ${item.kind}: ${title}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Approval failed");
@@ -307,6 +376,7 @@ export function DistillReviewSheet({
               isRepo={isRepo}
               onAccept={(item, edits) => void handleAcceptRetro(item, edits)}
               onDrop={(item) => void handleDrop(item)}
+              onEvaluate={(item, edits) => handleEvaluate(item, edits)}
               onJumpToMessage={onJumpToMessage}
             />
             {loading && items.length === 0 ? (
@@ -446,11 +516,78 @@ export function DistillReviewSheet({
                         <p className="font-mono text-[11px] text-[var(--text-subtle)]">
                           - {d.date || "today"}: {d.mistake.trim() || "…"} → {d.rule.trim() || "…"}
                         </p>
+                        <LessonGovernancePreview
+                          provenance={item.payload.provenance as LessonProvenance | undefined}
+                          evaluation={evals[item.id] ?? (item.payload.evaluation as LessonEvaluation | undefined)}
+                          evaluating={evaluatingId === item.id}
+                          onEvaluate={() => void handleEvaluate(item)}
+                        />
                       </div>
                     )}
                   </article>
                 );
               })
+            )}
+
+            {versions.length > 0 && (
+              <section aria-label="Versioned lesson history" className="space-y-2 pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                    Active lesson versions · {versions.filter((v) => v.status === "active").length} of {maxRules}
+                  </span>
+                </div>
+                <ul className="space-y-2">
+                  {versions.slice(0, 6).map((v) => (
+                    <li key={v.id} className="rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 hairline">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-[var(--bg-active)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                            {v.versionLabel}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              v.status === "active"
+                                ? "bg-[var(--diff-add-bg)] text-[var(--text-primary)]"
+                                : "bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {v.status === "active" && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-ok)]" aria-hidden />
+                            )}
+                            {v.status === "active" ? "Active" : v.status === "rolled_back" ? "Rolled back" : "Superseded"}
+                          </span>
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            {v.scope} · {v.hits} hits · {v.contradictions} contradictions
+                          </span>
+                        </div>
+                        {v.status === "active" && (
+                          <button
+                            type="button"
+                            disabled={rollingBackId === v.id}
+                            onClick={() => void handleRollback(v)}
+                            className="btn btn-ghost btn-sm min-h-[44px] text-[var(--status-warn)] sm:min-h-0"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                            {rollingBackId === v.id ? "Rolling back…" : "Rollback"}
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1 break-words text-[12.5px] font-medium text-[var(--text-primary)]">{v.rule}</p>
+                      <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-muted)]">{v.trigger}</p>
+                      {v.rollbackRecommendedReason && v.status === "active" && (
+                        <p className="mt-1 break-words text-[11.5px] font-medium text-[var(--status-warn)]">
+                          Rollback recommended: {v.rollbackRecommendedReason}
+                        </p>
+                      )}
+                      {v.rollbackReason && v.status === "rolled_back" && (
+                        <p className="mt-1 break-words text-[11.5px] text-[var(--text-muted)]">
+                          {v.rollbackReason}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
           </div>
         </Dialog.Content>
