@@ -8,7 +8,7 @@ import { buildRepairPrompt, clipWords, parseClaim, renderBoard, repairSummary } 
 import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type Shell } from "../src/autoRun/runner.js";
 import type { Reviewer } from "../src/autoRun/review.js";
 import type { FindingStore } from "../src/autoRun/findings.js";
-import { approveJson, defaultVitest, fakeReviewer, fakeShell, fakeTurn, findingInput, goodProof, goodResult, manifestPaths, pr, seedFindings, vitestReport, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, defaultQaShots, defaultVitest, fakeReviewer, fakeShell, fakeTurn, findingInput, goodProof, goodQaProof, goodResult, manifestPaths, pr, seedFindings, vitestReport, writes } from "./helpers/autoRunFakes.js";
 
 /** ADR 0028: merge train, repair turns, the board, isolated dependencies. */
 
@@ -488,6 +488,109 @@ describe("merge gate: proof and review (ADR 0032)", () => {
   });
 });
 
+describe("browser proofs and screenshot audit (ADR 0032, slice 4)", () => {
+  const merges = (m: ReturnType<typeof fakeShell>) => m.calls.filter((c) => c.cmd === "gh" && c.args[1] === "merge");
+  const qaNumstat = `10\t2\tapps/web/src/components/AutoRunSupervisor.tsx\n20\t0\t${goodQaProof.script}\n`;
+  const qaRed = [goodQaProof.script];
+
+  it("a qa-script proof runs twice on base and head, passes audit, sends audit+filenames to review, and merges", async () => {
+    const m = fakeShell({ numstat: qaNumstat, redFiles: qaRed });
+    const review = fakeReviewer();
+    const runner = fixture(m.shell, fakeTurn(writes(goodResult, goodQaProof)).turn, { reviewer: review.reviewer });
+    const rec = await runner.runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(rec.proof).toMatchObject({ status: "proved", receipt: { kind: "qa-script", runs: 2, audit: { ok: true } } });
+    expect(review.prompts[0]).toContain("Kind: qa-script (routes: /?autoRuns=1)");
+    expect(review.prompts[0]).toContain("Screenshot audit on head (/?autoRuns=1): clean");
+    expect(review.prompts[0]).toContain("autoruns-1-390-dark.png");
+    const shotCalls = m.calls.filter((c) => c.cmd === "node" && c.args[0] === "ops/qa/shots.mjs").map((c) => path.basename(c.cwd));
+    expect(shotCalls).toEqual(["base", "base", "head", "head"]);
+    expect(fs.existsSync(path.join(runner.autoRunDir, "runs", rec.id, "shots", "autoruns-1-390-dark.png"))).toBe(true);
+  });
+
+  it("qa-script negative gates: passes-on-base, INVALID, frozen-edited, flaky, audit-failed, and untestable", async () => {
+    // passes on base -> ready, not merged
+    const passBase = fakeShell({
+      numstat: qaNumstat,
+      redFiles: qaRed,
+      shots: (_tree, o) => defaultQaShots("head", o.script, o.routes)
+    });
+    const rPass = await fixture(passBase.shell, fakeTurn(writes(goodResult, goodQaProof)).turn).runOne(1, "");
+    expect(rPass.status).toBe("ready");
+    expect(rPass.proof?.status).toBe("passes-on-base");
+    expect(merges(passBase)).toHaveLength(0);
+
+    // INVALID (missing selector error instead of AssertionError) -> ready
+    const invalid = fakeShell({
+      numstat: qaNumstat,
+      redFiles: qaRed,
+      shots: (tree, o) =>
+        tree === "base"
+          ? { scriptResult: { status: "failed", controlsPassed: goodQaProof.controls, controlFailures: [], failures: [{ kind: "error", name: "Error", message: "Timed out waiting for .nope" }] } }
+          : defaultQaShots("head", o.script, o.routes)
+    });
+    const rInvalid = await fixture(invalid.shell, fakeTurn(writes(goodResult, goodQaProof)).turn).runOne(1, "");
+    expect(rInvalid.status).toBe("ready");
+    expect(rInvalid.proof?.status).toBe("invalid");
+    expect(merges(invalid)).toHaveLength(0);
+
+    // frozen script edited -> repair turns then held
+    const edited = fakeShell({ numstat: qaNumstat, redFiles: qaRed, headBlob: () => "changed" });
+    const rEdited = await fixture(edited.shell, fakeTurn(writes(goodResult, goodQaProof)).turn).runOne(1, "");
+    expect(rEdited.status).toBe("held");
+    expect(rEdited.repairs?.map((r) => r.kind)).toEqual(["proof", "proof"]);
+
+    // flaky on head (fails run 1, passes run 2) -> repair turns then held
+    const flaky = fakeShell({
+      numstat: qaNumstat,
+      redFiles: qaRed,
+      shots: (tree, o) => (tree === "head" && o.run % 2 === 1 ? defaultQaShots("base", o.script, o.routes) : defaultQaShots(tree, o.script, o.routes))
+    });
+    const rFlaky = await fixture(flaky.shell, fakeTurn(writes(goodResult, goodQaProof)).turn).runOne(1, "");
+    expect(rFlaky.status).toBe("held");
+    expect(rFlaky.reasons?.[0]).toMatch(/Flaky proof/);
+
+    // head audit failing -> holds PR ready with the reason
+    const badAudit = fakeShell({
+      numstat,
+      shots: (tree) => ({ ...defaultQaShots(tree), consoleErrors: [{ route: "/", message: "ReferenceError: foo is not defined" }] })
+    });
+    const rAudit = await fixture(badAudit.shell, fakeTurn(writes()).turn).runOne(1, "");
+    expect(rAudit.status).toBe("ready");
+    expect(rAudit.proof?.status).toBe("audit-failed");
+    expect(rAudit.reasons?.[0]).toMatch(/The screenshot audit failed on head.*ReferenceError: foo is not defined/);
+    expect(merges(badAudit)).toHaveLength(0);
+
+    // untestable still leaves the PR ready for Luka
+    const untest = fakeShell({ numstat });
+    const rUntest = await fixture(untest.shell, fakeTurn(writes(goodResult, { untestable: "Native Mac window." })).turn).runOne(1, "");
+    expect(rUntest.status).toBe("ready");
+    expect(rUntest.proof?.status).toBe("untestable");
+    expect(merges(untest)).toHaveLength(0);
+  });
+
+  it("claims a browser finding from the queue and proves it with qa-script", async () => {
+    const findings = seedFindings(0);
+    findings.observe(
+      findingInput(1, {
+        source: "qa-kit",
+        proofKind: "browser",
+        invariant: "no-horizontal-overflow",
+        journey: "/",
+        route: "/?autoRuns=1",
+        stateClass: "phone",
+        title: "Page scrolls sideways on /?autoRuns=1 at phone width"
+      }),
+      new Date()
+    );
+    const m = fakeShell({ numstat: qaNumstat, redFiles: qaRed });
+    const rec = await fixture(m.shell, fakeTurn(writes(goodResult, goodQaProof)).turn, { findings }).runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(rec.proof?.receipt?.kind).toBe("qa-script");
+    expect(findings.get(1)?.status).toBe("resolved");
+  });
+});
+
 function m0() {
   return fakeShell({ numstat });
 }
@@ -640,21 +743,24 @@ describe("finding queue (ADR 0032, slice 2)", () => {
       }
     });
     const findings = seedFindings(0);
-    const agent = fakeTurn(writes());
-    const runner = fixture(m.shell, agent.turn, { slots: [1, 2], findings, qaSweep: true, dryRun: true });
+    const agent = fakeTurn((input) => writes(goodResult, input.prompt.includes("F2:") ? goodQaProof : goodProof)(input));
+    const runner = fixture(m.shell, agent.turn, { slots: [1, 2], findings, qaSweep: true, dryRun: true, ...( {} ) });
     const batch = await runner.startBatch([1, 2], 3);
-    // Two findings: the 404 can be proved by a test; the contrast issue waits for slice 4.
-    expect(batch.runs).toHaveLength(1);
-    expect(batch.runs[0].finding?.title).toBe("404 from /api/threads/:id/messages on /");
-    expect(batch.skipped).toEqual(["A2: no finding is queued, so it did not start."]);
+    // Both the 404 (vitest) and the contrast issue (browser/qa-script) are claimed now.
+    expect(batch.runs).toHaveLength(2);
+    expect(batch.runs.map((r) => r.finding?.title)).toEqual([
+      "Text below WCAG AA contrast on / (dark)",
+      "404 from /api/threads/:id/messages on /"
+    ]);
+    expect(batch.skipped).toEqual([]);
     expect(runner.lastSweep()).toMatchObject({ status: "done", sha: "main111", issues: 2, created: 2 });
-    expect(findings.counts()).toMatchObject({ waitingForBrowser: 1 });
+    expect(findings.counts()).toMatchObject({ waitingForBrowser: 0 });
     // The sweep ran in its own detached checkout of origin/main, which is gone again.
     const sweepTree = path.join(runner.autoRunDir, "sweep", "tree");
     expect(worktreeAdds(m).some((c) => c.args.includes("--detach") && c.args.includes(sweepTree) && c.args.includes("origin/main"))).toBe(true);
     expect(m.calls.some((c) => c.cmd === "git" && c.args[0] === "worktree" && c.args[1] === "remove" && c.args.includes(sweepTree))).toBe(true);
     await batch.done;
-    const sweeps = () => m.calls.filter((c) => c.cmd === "node" && c.args[0] === "ops/qa/shots.mjs").length;
+    const sweeps = () => m.calls.filter((c) => c.cmd === "node" && c.args[0] === "ops/qa/shots.mjs" && c.cwd === sweepTree).length;
     expect(sweeps()).toBe(1);
     await (await runner.startBatch([1], 3)).done;
     expect(sweeps()).toBe(1);

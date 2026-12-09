@@ -82,6 +82,23 @@ describe("runReview", () => {
     expect(prompt).toContain("it('resumes in one tap'");
     expect(prompt).toMatch(/1\. First name one plausible user-visible counterexample/);
     expect(prompt).toMatch(/judge whether the red test captures the claimed problem/);
+
+    const qaOut = await runReview(
+      input({
+        receipt: {
+          ...receipt,
+          kind: "qa-script",
+          routes: ["/?autoRuns=1"],
+          runs: 2,
+          audit: { ok: true, routes: ["/?autoRuns=1"], consoleErrors: 0, httpErrors: 0, overflowIssues: 0, contrastIssues: 0, screenshots: ["autoruns-1-390-dark.png"] }
+        }
+      }),
+      r.reviewer
+    );
+    expect(qaOut.status).toBe("approved");
+    expect(r.prompts[1]).toContain("Kind: qa-script (routes: /?autoRuns=1) — ran 2 times on base and 2 times on head");
+    expect(r.prompts[1]).toContain("Screenshot audit on head (/?autoRuns=1): clean");
+    expect(r.prompts[1]).toContain("Screenshot files: autoruns-1-390-dark.png.");
   });
 
   it("a block with findings goes back to the run", async () => {

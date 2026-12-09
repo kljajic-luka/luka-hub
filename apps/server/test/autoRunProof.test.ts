@@ -2,8 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadError, outcome, parseProofSpec, proofSection, redReason, verifyProof, type ProofEnv, type VitestReport } from "../src/autoRun/proof.js";
-import { defaultVitest, goodProof, vitestReport } from "./helpers/autoRunFakes.js";
+import { loadError, outcome, parseProofSpec, proofSection, redReason, verifyProof, type ProofEnv, type QaShotsReport, type VitestReport } from "../src/autoRun/proof.js";
+import { defaultQaShots, defaultVitest, goodProof, goodQaProof, vitestReport } from "./helpers/autoRunFakes.js";
 
 /** The proof protocol and verifier (ADR 0032): red on the base for the stated reason, frozen, green on head. */
 
@@ -40,6 +40,14 @@ describe("proof.json", () => {
     expect(bad({ ...goodProof, invariant: "two\nlines" })).toMatch(/one sentence/);
     expect(bad({ untestable: "why", files: [] })).toMatch(/unknown property files/);
     expect(bad([goodProof])).toMatch(/not a JSON object/);
+
+    expect(parseProofSpec(goodQaProof).spec).toEqual(goodQaProof);
+    expect(bad({ ...goodQaProof, script: "apps/web/src/App.tsx" })).toMatch(/not a repo-relative \.mjs\/\.js file/);
+    expect(bad({ ...goodQaProof, script: "apps/web/test/foo.ts" })).toMatch(/not a repo-relative \.mjs\/\.js file/);
+    expect(bad({ ...goodQaProof, routes: [] })).toMatch(/1 to 6 routes/);
+    expect(bad({ ...goodQaProof, routes: ["home"] })).toMatch(/must start with \//);
+    expect(bad({ ...goodQaProof, controls: [] })).toMatch(/1 to 12 control labels/);
+    expect(bad({ ...goodQaProof, extra: 1 })).toMatch(/unknown property extra/);
   });
 });
 
@@ -79,10 +87,12 @@ function env(o: {
   redChanges?: string;
   blob?: (rev: string, file: string) => string | null;
   vitest?: (tree: "base" | "head") => VitestReport | null;
+  shots?: (tree: "base" | "head", run: number) => QaShotsReport | null;
   log?: string[];
 }) {
   const root = tmp();
   const calls: string[] = [];
+  let shotsRun = 0;
   const e: ProofEnv = {
     repoDir: root,
     treesDir: path.join(root, "trees", "a1"),
@@ -100,8 +110,19 @@ function env(o: {
       if (args[0] === "cat-file") return ok("test('x', () => {});\n");
       return ok();
     },
-    run: async (_cmd, args, cwd) => {
+    run: async (cmd, args, cwd) => {
       const tree = path.basename(cwd) as "base" | "head";
+      if (cmd === "node" && args[0] === "ops/qa/shots.mjs") {
+        shotsRun += 1;
+        calls.push(`shots ${tree}`);
+        const out = args[args.indexOf("--out") + 1];
+        const report = o.shots ? o.shots(tree, shotsRun) : defaultQaShots(tree, goodQaProof.script, goodQaProof.routes);
+        if (report) {
+          fs.mkdirSync(out, { recursive: true });
+          fs.writeFileSync(path.join(out, "shots.json"), JSON.stringify(report));
+        }
+        return { code: report ? 0 : 1, stdout: "", stderr: report ? "" : "boot error" };
+      }
       calls.push(`vitest ${tree}`);
       const out = args.find((a) => a.startsWith("--outputFile="))!.slice("--outputFile=".length);
       const report = (o.vitest ?? defaultVitest)(tree);
@@ -200,5 +221,118 @@ describe("verifyProof", () => {
   it("head that does not make the proof pass is sent back", async () => {
     const { env: e } = env({ vitest: () => defaultVitest("base") });
     expect(await verifyProof(e, pair)).toMatchObject({ status: "head-failed", reason: expect.stringContaining('"brief > resumes in one tap" failed') });
+  });
+});
+
+const qaPair = { spec: goodQaProof, base: "base000", head: "head000", redCommit: "red0000" };
+const qaRed = `A\t${goodQaProof.script}\n`;
+
+describe("verifyProof: qa-script and screenshot audit (slice 4)", () => {
+  it("runs twice on base and twice on head, checks the audit, and writes a qa-script receipt", async () => {
+    const { env: e, calls } = env({ redChanges: qaRed });
+    const v = await verifyProof(e, qaPair);
+    expect(v.status).toBe("proved");
+    if (v.status !== "proved") return;
+    expect(v.receipt).toMatchObject({ kind: "qa-script", runs: 2, routes: ["/?autoRuns=1"], files: [goodQaProof.script] });
+    expect(v.receipt.audit).toMatchObject({ ok: true, consoleErrors: 0, httpErrors: 0, overflowIssues: 0, contrastIssues: 0 });
+    expect(calls.filter((c) => c.startsWith("shots"))).toEqual(["shots base", "shots base", "shots head", "shots head"]);
+    expect(proofSection({ status: "proved", receipt: v.receipt })).toContain("2 runs each");
+    expect(proofSection({ status: "proved", receipt: v.receipt })).toContain("Screenshot audit on head (/?autoRuns=1): clean");
+  });
+
+  it("negative controls for qa-script: passes-on-base, INVALID, frozen-edited, flaky, and audit-failed", async () => {
+    // 1. Passes on base (both runs pass) -> passes-on-base
+    expect(await verifyProof(env({ redChanges: qaRed, shots: () => defaultQaShots("head", goodQaProof.script, goodQaProof.routes) }).env, qaPair)).toMatchObject({
+      status: "passes-on-base"
+    });
+
+    // 2. Base failure that is a boot error (no shots.json), load error, missing selector (error, not assertion), or failed control -> INVALID
+    expect(await verifyProof(env({ redChanges: qaRed, shots: () => null }).env, qaPair)).toMatchObject({ status: "invalid", reason: /boot error|wrote no shots\.json/ });
+    expect(
+      await verifyProof(
+        env({
+          redChanges: qaRed,
+          shots: () => ({ scriptResult: { status: "load-error", loadError: "SyntaxError: Unexpected token" } })
+        }).env,
+        qaPair
+      )
+    ).toMatchObject({ status: "invalid", reason: /SyntaxError/ });
+    expect(
+      await verifyProof(
+        env({
+          redChanges: qaRed,
+          shots: () => ({
+            scriptResult: {
+              status: "failed",
+              controlsPassed: goodQaProof.controls,
+              controlFailures: [],
+              failures: [{ kind: "error", name: "Error", message: "Timed out waiting for .missing-selector" }]
+            }
+          })
+        }).env,
+        qaPair
+      )
+    ).toMatchObject({ status: "invalid", reason: /not an assertion/ });
+    expect(
+      await verifyProof(
+        env({
+          redChanges: qaRed,
+          shots: () => ({
+            scriptResult: {
+              status: "control-failed",
+              controlsPassed: [],
+              controlFailures: [{ control: goodQaProof.controls[0], kind: "assertion", message: "control broke" }],
+              failures: []
+            }
+          })
+        }).env,
+        qaPair
+      )
+    ).toMatchObject({ status: "invalid", reason: /does not pass on the base/ });
+
+    // 3. Edited script at head -> frozen-edited
+    expect(
+      await verifyProof(env({ redChanges: qaRed, blob: (rev, f) => (rev === "head000" ? `edited-${f}` : `blob-${f}`) }).env, qaPair)
+    ).toMatchObject({ status: "frozen-edited" });
+
+    // 4. Flaky on head (fails run 1, passes only on retry run 2) -> head-failed
+    expect(
+      await verifyProof(
+        env({
+          redChanges: qaRed,
+          shots: (tree, run) => (tree === "head" && run === 3 ? defaultQaShots("base", goodQaProof.script, goodQaProof.routes) : defaultQaShots(tree, goodQaProof.script, goodQaProof.routes))
+        }).env,
+        qaPair
+      )
+    ).toMatchObject({ status: "head-failed", reason: /Flaky proof on head/ });
+
+    // 5. Head audit shows a console error -> audit-failed
+    expect(
+      await verifyProof(
+        env({
+          redChanges: qaRed,
+          shots: (tree) => ({ ...defaultQaShots(tree, goodQaProof.script, goodQaProof.routes), ...(tree === "head" ? { consoleErrors: [{ route: "/?autoRuns=1", message: "TypeError: boom" }] } : {}) })
+        }).env,
+        qaPair
+      )
+    ).toMatchObject({ status: "audit-failed", reason: /console error: TypeError: boom/ });
+  });
+
+  it("requires a clean head screenshot audit when a vitest change touches apps/web/src", async () => {
+    const { env: okEnv, calls } = env({
+      shots: () => defaultQaShots("head", undefined, ["/"])
+    });
+    const ok = await verifyProof(okEnv, { ...pair, webAffected: true, auditRoutes: ["/"] });
+    expect(ok.status).toBe("proved");
+    if (ok.status === "proved") expect(ok.receipt.audit?.ok).toBe(true);
+    expect(calls).toContain("shots head");
+
+    const bad = await verifyProof(
+      env({
+        shots: () => ({ ...defaultQaShots("head"), overflowIssues: [{ route: "/", width: 320, delta: 24 }] })
+      }).env,
+      { ...pair, webAffected: true, auditRoutes: ["/"] }
+    );
+    expect(bad).toMatchObject({ status: "audit-failed", reason: /overflow on \/ at 320px/ });
   });
 });
