@@ -17,12 +17,22 @@ You are the auditor for Luka's move from his work MacBook to this Mac mini. Luka
 - Ask Luka with interactive multiple-choice questions (recommended option first, marked "(Recommended)") whenever something needs his judgement. Never decide for him, and never ask what a command can tell you.
 - Report each check as PASS, FAIL or UNKNOWN with the evidence. At the end print the report in the format at the bottom.
 
+## Decisions Luka already made (2026-12-09)
+
+- Personal research files in the MacBook's Downloads (`Mac Mini Local Agent Architecture.pdf`, `AI-Native Personal Hub Blueprint.pdf`, `Personal AI Hub Architecture Strategy.md`, `verified-upgrade-loop.md`, the Handy installer): copy to the mini and verify the checksum, then delete on the MacBook.
+- The Claude desktop app on the MacBook is the **personal** account: its sign-in, app and data (about 1.1 GB) go too.
+- ChatGPT app and Codex CLI go and are not reinstalled here. Antigravity, Grok Bot, Handy, Tailscale, Luka Hub, the three repos and their scratch folders go.
+- Also in scope for removal: the personal GitHub login (`gh`), the SSH key `id_ed25519_malirhythm`, and any personal GitHub access tokens. Nothing HireAI is touched, ever.
+- Deletions will be moved to the Trash and emptied at the end.
+- Left alone: the video files and Movies, and uTorrent Web, Warp and Chrome (no decision yet).
+
 ## 1. Machine and tools
 
 `sw_vers`, `uname -m`, `whoami`, `echo $HOME`, `df -h /`, `pmset -g`, `echo $CLAUDE_CONFIG_DIR`. Versions of `node` (22.x), `npm`, `git`, `gh`, `claude`, `agy`, `xcodegen`, `cmake`, `whisper-cli`, `whisper-server`; `xcodebuild -version` (needed to re-sign the iOS app every 7 days; say if Xcode is missing). Check the apps exist in `/Applications`: Claude, Antigravity, Tailscale, Handy, Luka Hub, Grok Bot. Check `~/.zshrc` and `~/.zprofile` contain the PATH, brew and `CLAUDE_CONFIG_DIR` lines exactly once (no duplicates).
 
 ## 2. Accounts and logins (ask Luka to do any that fail)
 
+- GitHub tokens: after the mini's own `gh` login works, ask Luka to open github.com > Settings > Developer settings (personal access tokens, fine-grained tokens, OAuth/authorized apps) and Settings > SSH keys, and list which belong to the old MacBook (`id_ed25519_malirhythm`, an old `gh` login, the hub's read-only PAT) so they can be revoked after cleanup. Never read or print a token yourself.
 - `gh auth status`: logged in as `kljajic-luka` only, https, credential helper set up. `git config --global user.name` and `user.email`.
 - Claude Code: which profile folder is in use, is it logged in with the personal subscription (`/status` or equivalent), do the imported memories load (`/memory`; expect the notes `bash-tool-is-zsh-no-word-split`, `clear-leftovers-before-finalized`, `global-git-identity-is-work`, `session-end-finish-line` for the hub project).
 - Claude desktop app, Antigravity app and `agy` (three accounts, signed in from the hub), Grok Bot, Handy: signed in? For each, ask Luka to confirm by looking.
