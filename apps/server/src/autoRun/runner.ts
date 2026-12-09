@@ -1392,6 +1392,8 @@ export class AutoRunner {
     const turnStartedAt = this.now();
     const nowBase: Omit<AutoRunTurnNow, "tokens" | "toolCalls"> = { stage, ...(steer ? { steer: true } : {}), startedAt: turnStartedAt.toISOString(), ceilings: { ...ceilings, timeMs: timeoutMs } };
     this.patch(id, { usage: { ...(rec.usage ?? emptyUsage()), now: { ...nowBase, tokens: { ...NO_TOKENS }, toolCalls: 0 } } });
+    // The agent's first read of the board already shows this turn's ceilings.
+    this.writeBoard(id);
     let lastLive = 0;
     const res = await this.agentTurn({
       home: this.accountHome(rec.slot),
@@ -1583,7 +1585,8 @@ export class AutoRunner {
       .filter((r) => r.id !== id && !r.dryRun && (r.status === "running" || days.has(localDay(new Date(r.startedAt)))))
       .reverse()
       .map(board);
-    const text = renderBoard({ self: board(self), others, ...(self.diff ? { diff: self.diff } : {}), limits: SIZE_LIMITS, at: now });
+    const budget = { ...(self.usage?.now ? { now: self.usage.now } : {}), spent: attemptSpent(self.usage) };
+    const text = renderBoard({ self: board(self), others, ...(self.diff ? { diff: self.diff } : {}), budget, limits: SIZE_LIMITS, at: now });
     const file = this.paths(self).boardFile;
     const body = (t: string | null) => t?.slice(t.indexOf("\n") + 1) ?? null;
     if (body(readText(file)) === body(text)) return;

@@ -7,6 +7,8 @@ import { ATTEMPT_BUDGET, STAGE_BUDGETS, breachOf, canRepair, describeBreach, tri
 import type { FindingStore } from "../src/autoRun/findings.js";
 import { AutoRunner, type Shell } from "../src/autoRun/runner.js";
 import type { Reviewer } from "../src/autoRun/review.js";
+import { renderBoard, renderBudget } from "../src/autoRun/prompt.js";
+import { SIZE_LIMITS } from "../src/autoRun/guardrails.js";
 import { defaultVitest, fakeReviewer, fakeShell, fakeTurn, goodProof, seedFindings, vitestReport, writes } from "./helpers/autoRunFakes.js";
 
 /** ADR 0032 slice 3: per-stage budgets, and what an over-budget run becomes (Luka: triage by what it proved). */
@@ -252,5 +254,51 @@ describe("triage", () => {
     expect([f("none"), f("bad-proof"), f("invalid"), f("passes-on-base")]).toEqual(["released", "released", "released", "released"]);
     expect([f("head-failed"), f("frozen-edited"), f("untestable")]).toEqual(["held", "held", "held"]);
     expect([f("proved", "failed"), f("proved", "ok"), f("proved", "ok", true)]).toEqual(["held", "wrap-up", "continue"]);
+  });
+});
+
+describe("the budget on the board the agent reads", () => {
+  const at = new Date("2026-12-09T10:12:00Z");
+  const now = (tokens: { input: number; output: number }, toolCalls: number) => ({
+    stage: "agent" as const,
+    startedAt: "2026-12-09T10:00:00.000Z",
+    tokens: { ...tokens, thinking: 0, cacheRead: 0 },
+    toolCalls,
+    ceilings: { inputTokens: 900_000, outputTokens: 130_000, toolCalls: 200, timeMs: 45 * 60_000 }
+  });
+
+  it("shows this turn against its ceilings and the target for a fix", () => {
+    const text = renderBudget({ now: now({ input: 212_000, output: 31_000 }, 74), spent: { input: 0, output: 0, thinking: 0, cacheRead: 0 } }, at).join("\n");
+    expect(text).toContain("This agent turn: 212k of 900k input tokens, 31k of 130k output tokens, 74 of 200 tool calls, 12 of 45 minutes. Past a ceiling the runner stops the turn.");
+    expect(text).toContain("A fix like yours usually needs about 90k input, 14k output and 35 tool calls.");
+    expect(text).toContain("You are past that: stop exploring, commit what works, run the four checks and write the result file.");
+  });
+
+  it("says nothing pushy while the turn is within the target, and counts the attempt so far", () => {
+    const text = renderBudget({ now: now({ input: 40_000, output: 6_000 }, 20), spent: { input: 300_000, output: 40_000, thinking: 0, cacheRead: 0 } }, at).join("\n");
+    expect(text).not.toMatch(/You are past that/);
+    expect(text).toContain("This attempt so far, finished turns only (repairs included): 300k of 1.2M input tokens, 40k of 170k output tokens.");
+    expect(renderBudget({ spent: { input: 0, output: 0, thinking: 0, cacheRead: 0 } }, at).join("\n")).toContain("No agent turn is running.");
+  });
+
+  it("is a section of the board", () => {
+    const board = renderBoard({ self: { id: "a1", slot: 1, status: "running" }, others: [], budget: { now: now({ input: 1_000, output: 100 }, 1), spent: { input: 0, output: 0, thinking: 0, cacheRead: 0 } }, limits: SIZE_LIMITS, at });
+    expect(board.indexOf("## Your diff so far")).toBeLessThan(board.indexOf("## Your budget"));
+    expect(board.indexOf("## Your budget")).toBeLessThan(board.indexOf("## The other runs right now"));
+  });
+
+  it("the runner writes it: a repair turn reads a board that shows what the first turn spent", async () => {
+    let lintRuns = 0;
+    const m = fakeShell({ numstat, on: (cmd, args) => (cmd === "npm" && args[1] === "lint" && ++lintRuns === 1 ? { code: 1, stdout: "src/a.ts:3:1 error\n" } : undefined) });
+    const boards: string[] = [];
+    const agent = fakeTurn((input, n) => {
+      boards.push(fs.readFileSync(path.join(input.addDirs[0], "board.md"), "utf8"));
+      return { ...writes()(input), ...spend(n === 1 ? 300_000 : 10_000, n === 1 ? 40_000 : 1_000) };
+    });
+    const { runner } = fixture(m.shell, agent.turn);
+    await runner.runOne(1, "");
+    expect(boards[0]).toContain("## Your budget");
+    expect(boards[0]).toMatch(/This agent turn: 0 of 900k input tokens/);
+    expect(boards[1]).toContain("This attempt so far, finished turns only (repairs included): 300k of 1.2M input tokens, 40k of 170k output tokens.");
   });
 });

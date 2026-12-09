@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
-import type { AutoRunClaim, AutoRunDiff, AutoRunRecord, AutoRunRepair } from "./ledger.js";
+import { ATTEMPT_BUDGET, REPORT_TARGETS } from "./budget.js";
+import type { AutoRunClaim, AutoRunDiff, AutoRunRecord, AutoRunRepair, AutoRunTurnNow } from "./ledger.js";
+import { compactCount, type TokenCounts } from "./usage.js";
 
 /**
  * What the agent is told about its finding (ADR 0032, slice 2): runs no longer pick a topic
@@ -313,10 +315,47 @@ export interface BoardRun {
  * sees the others' topics, promises and the files they are editing right now, today's
  * held work it must not redo, and its own diff budget.
  */
+/** What the run's own turns have used, for the board's budget section (slice 3). */
+export interface BoardBudget {
+  /** The turn running now, with its ceilings. */
+  now?: AutoRunTurnNow;
+  /** Every finished turn of the attempt, added up. */
+  spent: TokenCounts;
+}
+
+const STAGE_NAMES = { agent: "agent turn", repair: "repair turn", "wrap-up": "wrap-up turn" } as const;
+
+/** The budget section: this turn against its ceilings, the report's target for a fix, the attempt so far. */
+export function renderBudget(b: BoardBudget, at: Date): string[] {
+  const lines = ["## Your budget", ""];
+  const t = REPORT_TARGETS.fix;
+  if (b.now) {
+    const c = b.now.ceilings;
+    const mins = Math.max(0, Math.round((at.getTime() - new Date(b.now.startedAt).getTime()) / 60_000));
+    const of = (used: string, cap: string | undefined) => (cap === undefined ? used : `${used} of ${cap}`);
+    lines.push(
+      `This ${STAGE_NAMES[b.now.stage]}: ${of(compactCount(b.now.tokens.input), c.inputTokens === undefined ? undefined : compactCount(c.inputTokens))} input tokens, ${of(compactCount(b.now.tokens.output), c.outputTokens === undefined ? undefined : compactCount(c.outputTokens))} output tokens, ${of(String(b.now.toolCalls), c.toolCalls === undefined ? undefined : String(c.toolCalls))} tool calls, ${mins} of ${Math.round(c.timeMs / 60_000)} minutes. Past a ceiling the runner stops the turn.`
+    );
+    if (b.now.stage !== "wrap-up") {
+      lines.push(`A fix like yours usually needs about ${compactCount(t.inputTokens)} input, ${compactCount(t.outputTokens)} output and ${t.toolCalls} tool calls.`);
+      if (b.now.tokens.input > t.inputTokens || b.now.tokens.output > t.outputTokens || b.now.toolCalls > t.toolCalls) {
+        lines.push("You are past that: stop exploring, commit what works, run the four checks and write the result file.");
+      }
+    }
+  } else {
+    lines.push("No agent turn is running.");
+  }
+  if (b.spent.input + b.spent.output > 0) {
+    lines.push("", `This attempt so far, finished turns only (repairs included): ${compactCount(b.spent.input)} of ${compactCount(ATTEMPT_BUDGET.inputTokens)} input tokens, ${compactCount(b.spent.output)} of ${compactCount(ATTEMPT_BUDGET.outputTokens)} output tokens.`);
+  }
+  return lines;
+}
+
 export function renderBoard(o: {
   self: BoardRun;
   others: BoardRun[];
   diff?: AutoRunDiff;
+  budget?: BoardBudget;
   limits: SizeLimits;
   at: Date;
 }): string {
@@ -336,6 +375,7 @@ export function renderBoard(o: {
   } else {
     lines.push(`Nothing yet. Limits: ${l.productionLines} production lines in ${l.productionFiles} production files, ${l.lines} lines in total with tests and docs, ${l.files} files.`);
   }
+  if (o.budget) lines.push("", ...renderBudget(o.budget, o.at));
   const live = o.others.filter((r) => r.status === "running");
   lines.push("", "## The other runs right now", "");
   if (live.length === 0) lines.push("- None.");
