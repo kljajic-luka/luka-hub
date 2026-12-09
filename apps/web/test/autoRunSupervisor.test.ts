@@ -8,12 +8,15 @@ import {
   shotCaption,
   shotUrl,
   phaseIndex,
+  frictionReply,
   pillSummary,
+  queueLine,
   receiptLines,
   runTopic,
   seenIds,
   statusWords,
   steerCopy,
+  sweepLine,
   timeline
 } from "../src/utils/autoRunSupervisor.ts";
 
@@ -21,8 +24,6 @@ function run(overrides: Partial<AutoRunView> = {}): AutoRunView {
   return {
     id: "a1-x",
     slot: 1,
-    lane: "day-one",
-    laneName: "Day one",
     startedAt: "2026-12-08T09:00:00.000Z",
     status: "running",
     phase: "building",
@@ -134,11 +135,25 @@ describe("auto-run timeline and receipts", () => {
     expect(statusWords(run({ status: "ready" }))).toEqual({ label: "PR ready", tone: "warn" });
   });
 
-  it("names the topic from the claim, then the title, then the lane", () => {
-    expect(runTopic(run({ claim: { topic: "Claimed" }, title: "Title" }))).toBe("Claimed");
-    expect(runTopic(run({ title: "Title" }))).toBe("Title");
-    expect(runTopic(run())).toBe("Choosing a topic");
-    expect(runTopic(run({ status: "held" }))).toBe("Day one");
+  it("names the topic from the claim, then the title, then the finding", () => {
+    const finding = { id: 4, fence: 1, title: "Resume takes a scroll" };
+    expect(runTopic(run({ claim: { topic: "Claimed" }, title: "Title", finding }))).toBe("Claimed");
+    expect(runTopic(run({ title: "Title", finding }))).toBe("Title");
+    expect(runTopic(run({ finding }))).toBe("Resume takes a scroll");
+    expect(runTopic(run())).toBe("Reading its finding");
+    expect(runTopic(run({ status: "held", lane: "day-one" }))).toBe("Auto-run");
+  });
+
+  it("sums up the finding queue and the QA kit's last sweep", () => {
+    const findings = { queued: 4, waitingForBrowser: 3, needsLuka: 1, claimed: 2, resolved: 5, next: [], needsYou: [] };
+    expect(queueLine(state([], { findings }))).toBe("1 ready to claim · 2 being fixed · 1 needs you · 3 wait for browser proofs");
+    expect(queueLine(state([], { findings: { ...findings, queued: 0, waitingForBrowser: 0, needsLuka: 0, claimed: 0 } }))).toBe("Nothing to claim");
+    expect(queueLine(state([]))).toBe("");
+    const now = new Date("2026-12-08T10:00:00.000Z");
+    expect(sweepLine(state([], { sweep: { status: "done", at: "2026-12-08T09:48:00.000Z", issues: 2, created: 1 } }), now)).toBe("The QA kit checked main 12 min ago: 2 issues, 1 new.");
+    expect(sweepLine(state([], { sweep: { status: "running", at: "2026-12-08T09:59:00.000Z" } }), now)).toBe("The QA kit is checking main…");
+    expect(sweepLine(state([], { sweep: { status: "failed", at: "2026-12-08T07:00:00.000Z", reason: "no Chrome" } }), now)).toBe("The QA kit could not check main 3 h ago: no Chrome");
+    expect(sweepLine(state([]), now)).toBeNull();
   });
 
   it("marks only runs that wait on Luka as seen", () => {
@@ -221,5 +236,14 @@ describe("merge train and budget (ADR 0028)", () => {
     expect(shotCaption({ file: "home-390-dark.png", width: 390, theme: "dark" })).toBe("390 px, dark");
     expect(shotCaption({ file: "sheet open.png" })).toBe("sheet open");
     expect(shotUrl("a1-x", "home 390.png")).toBe("/api/auto-runs/a1-x/shots/home%20390.png");
+  });
+});
+
+describe("this got in my way", () => {
+  it("says where the note went", () => {
+    expect(frictionReply({ label: "F3", status: "queued", frequency: 1 }, true)).toBe("Added as F3. The next auto-run batch can take it.");
+    expect(frictionReply({ label: "F3", status: "queued", frequency: 2 }, false)).toBe("Already in the queue as F3; now seen 2 times, so it moves up.");
+    expect(frictionReply({ label: "F3", status: "declined", frequency: 4 }, false)).toMatch(/already declined.*stays closed/);
+    expect(frictionReply({ label: "F9", status: "needs-luka", frequency: 1 }, true)).toMatch(/decision you declined/);
   });
 });

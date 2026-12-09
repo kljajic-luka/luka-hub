@@ -218,8 +218,10 @@ export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" 
 export interface AutoRunView {
   id: string;
   slot: number;
-  lane: string;
-  laneName: string;
+  /** Runs from before the finding queue (ADR 0032, slice 2) had a fixed lane. */
+  lane?: string;
+  /** The finding the run claimed from the queue. */
+  finding?: { id: number; fence: number; title: string; route?: string };
   startedAt: string;
   finishedAt?: string;
   status: AutoRunStatus;
@@ -282,10 +284,50 @@ export interface AutoRunAccountView {
   label: string;
   email: string | null;
   signedIn: boolean;
-  lane: { id: string; name: string; focus: string };
+  /** The finding the account's live run claimed. */
+  finding: { id: number; label: string; title: string } | null;
   pausedUntil: string | null;
   pauseReason: "quota" | "luka" | null;
   liveRunId: string | null;
+}
+
+export type FindingStatus = "queued" | "claimed" | "building" | "resolved" | "declined" | "reverted" | "needs-luka";
+
+/** One finding in the auto-run queue (ADR 0032, slice 2). */
+export interface AutoRunFindingView {
+  id: number;
+  label: string;
+  title: string;
+  route: string | null;
+  source: "luka" | "qa-kit";
+  status: FindingStatus;
+  /** `browser` findings wait for browser proofs (slice 4). */
+  proofKind: "vitest" | "browser";
+  score: number;
+  frequency: number;
+  outcome: string | null;
+  claimSlot: number | null;
+  updatedAt: string;
+}
+
+export interface AutoRunFindingsView {
+  queued: number;
+  waitingForBrowser: number;
+  needsLuka: number;
+  claimed: number;
+  resolved: number;
+  next: AutoRunFindingView[];
+  needsYou: AutoRunFindingView[];
+}
+
+/** The QA kit's last sweep of main before a batch. */
+export interface AutoRunSweep {
+  status: "running" | "done" | "failed";
+  at: string;
+  sha?: string;
+  issues?: number;
+  created?: number;
+  reason?: string;
 }
 
 export interface AutoRunState {
@@ -299,6 +341,9 @@ export interface AutoRunState {
   limits?: AutoRunLimits;
   accounts: AutoRunAccountView[];
   runs: AutoRunView[];
+  /** The finding queue (ADR 0032, slice 2); older servers don't send it. */
+  findings?: AutoRunFindingsView;
+  sweep?: AutoRunSweep | null;
 }
 
 /** The one-tap hub update (ADR 0028): what merged on main since this build. */

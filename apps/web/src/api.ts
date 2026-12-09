@@ -39,6 +39,7 @@ import type {
   WorkspaceRolePaths,
   WorkspaceWithMeta,
   AutoRunAccountView,
+  AutoRunFindingView,
   AutoRunState,
   HubUpdateState
 } from "./types.ts";
@@ -1234,6 +1235,27 @@ export async function setAutoRunKillSwitch(on: boolean) {
 
 export async function setAutoRunCap(cap: number) {
   return apiJson<WithState<{ cap: number }>>("/api/auto-runs/cap", { method: "PUT", body: JSON.stringify({ cap }) });
+}
+
+/** "This got in my way" (ADR 0032, slice 2): one finding for the auto-run queue. */
+export async function reportFriction(payload: { note: string; route: string; view?: string; width?: number; theme?: string }) {
+  return apiJson<{ finding: AutoRunFindingView; created: boolean }>("/api/findings/friction", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function declineFinding(id: number, reason = "") {
+  return apiJson<WithState<{ finding: AutoRunFindingView }>>(`/api/findings/${id}/decline`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason })
+  });
+}
+
+export async function requeueFinding(id: number) {
+  return apiJson<WithState<{ finding: AutoRunFindingView }>>(`/api/findings/${id}/requeue`, { method: "POST" });
 }
 
 export async function markAutoRunsSeen(ids: string[]): Promise<void> {

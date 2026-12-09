@@ -372,7 +372,7 @@ export function CompanyHub({
                     <li key={run.id} className="flex items-center justify-between gap-3 px-4 py-3">
                       <div className="min-w-0">
                         <div className="truncate text-[14px] font-medium text-[var(--text-primary)]">
-                          A{run.slot} · {run.title || run.laneName}
+                          A{run.slot} · {run.title || run.finding?.title || run.claim?.topic || run.id}
                         </div>
                         <div className="truncate text-[12px] text-[var(--text-muted)]">
                           {run.now?.text || run.notice || run.status}

@@ -87,6 +87,7 @@ import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
+import { FrictionButton } from "./components/FrictionButton.tsx";
 import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunSupervisor.tsx";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 
@@ -3566,6 +3567,12 @@ export function App() {
 
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
               {!booting && <AutoRunPill state={autoRunState} onOpen={() => setAutoRunSheetOpen(true)} />}
+              {!booting && (
+                <FrictionButton
+                  route={viewMode === "thread" ? "/thread" : "/"}
+                  view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
+                />
+              )}
               {!booting && showAccountControls && (
                 <UsageHeaderPill
                   state={accountsState}
