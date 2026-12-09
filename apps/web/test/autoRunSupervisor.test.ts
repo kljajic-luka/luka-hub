@@ -311,7 +311,8 @@ describe("the quota under an account card", () => {
   it("says what is left, and warns that a run is waiting when it is under the minimum", () => {
     const ok = quotaLine(account({ at: "x", headroomPercent: 41, limiting: "week", resetsAt: "2026-12-13T10:00:00", belowMinimum: false }), at)!;
     expect(ok.tone).toBe("ok");
-    expect(ok.text).toMatch(/^41% of the weekly Gemini window left, resets Dec 13/);
+    const resetDate = new Date("2026-12-13T10:00:00").toLocaleDateString([], { month: "short", day: "numeric" });
+    expect(ok.text).toContain(`41% of the weekly Gemini window left, resets ${resetDate}`);
     const low = quotaLine(account({ at: "x", headroomPercent: 13, limiting: "5h", resetsAt: null, belowMinimum: true }), at)!;
     expect(low).toEqual({ text: "Waiting for quota: 13% left in the 5-hour window, a run needs 20%.", tone: "warn" });
     expect(quotaLine(account(null), at)).toBeNull();
