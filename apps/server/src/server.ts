@@ -128,7 +128,7 @@ import { MAX_TIDY_CHARS, buildVoiceTidyPrompt, cleanTidyOutput } from "./voiceTi
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { createToolEvidenceCollector, isHandoffAgent } from "./handoff/capture.js";
 import { estimateHandoffTokens, HANDOFF_TOKEN_LIMIT } from "./handoff/render.js";
-import { captureHandoffLedger, prepareHandoff } from "./handoff/service.js";
+import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff } from "./handoff/service.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
   RolePathError,
@@ -760,6 +760,7 @@ export function createAppServer(deps: AppServerDeps) {
     thread: ThreadRecord | null;
     adapter: AgentAdapter;
     cwd?: string;
+    repoRoot?: string;
     messages: MessageRecord[];
     conversationId?: string;
     intent?: HandoffIntentMode;
@@ -772,9 +773,12 @@ export function createAppServer(deps: AppServerDeps) {
       return undefined;
     }
     const prepared = await prepareHandoff({
-      db, hubDir, thread: opts.thread, cwd: opts.cwd, messages: opts.messages,
+      db, hubDir, thread: opts.thread, cwd: opts.cwd, repoRoot: opts.repoRoot, messages: opts.messages,
       toAgent: opts.adapter.id, intent: opts.intent, override: opts.override,
       suppliedSession: opts.conversationId, onUsageCredits: claudeOnUsageCredits()
+    }).catch((error: unknown) => {
+      if (error instanceof HandoffOverrideBudgetError) throw new HttpError(400, error.message);
+      throw error;
     });
     await fs.mkdir(prepared.dir, { recursive: true, mode: 0o700 });
     if (prepared.payload?.syncMode === "fresh_ledger") {
@@ -823,6 +827,7 @@ export function createAppServer(deps: AppServerDeps) {
     cwd?: string;
     baseHead?: string | null;
     toolEvidence?: AgentEvent[];
+    handoffErrorTrace?: string;
     sessionCompacted?: boolean;
     contextUsage?: ContextWindowUsage;
     activity?: AgentActivityItem[];
@@ -985,9 +990,10 @@ export function createAppServer(deps: AppServerDeps) {
         const priorCursor = db.handoffs.cursor(currentThread.id, opts.agentId);
         await captureHandoffLedger({
           db, hubDir, thread: currentThread, cwd: opts.cwd,
+          repoRoot: opts.workspace.kind === "repo" ? opts.workspace.path : undefined,
           turn: {
             agent: opts.agentId, events: opts.toolEvidence ?? [],
-            baseHead: opts.baseHead, error: opts.errorMsg, cancelled: opts.cancelled,
+            baseHead: opts.baseHead, error: opts.errorMsg ?? opts.handoffErrorTrace, cancelled: opts.cancelled,
             sessionId: opts.sessionConversationId,
             compacted: opts.sessionCompacted || Boolean(priorCursor?.cliSessionId === opts.sessionConversationId && priorCursor?.sessionCompacted),
             contextTokens: safeContextUsage?.usedTokens,
@@ -1430,6 +1436,7 @@ export function createAppServer(deps: AppServerDeps) {
       const chatRunId = randomUUID();
       const handoff = await prepareChatHandoff({
         thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
+        repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
         conversationId: body.conversationId, intent: handoffIntent, override: handoffOverride
       });
       const savedConversationId = handoff ? handoff.conversationId : !adapter.stub
@@ -1715,6 +1722,7 @@ export function createAppServer(deps: AppServerDeps) {
       const streamRunId = randomUUID();
       const handoff = await prepareChatHandoff({
         thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
+        repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
         conversationId: body.conversationId, intent: handoffIntent, override: handoffOverride
       });
       const savedConversationId = handoff ? handoff.conversationId : !adapter.stub
@@ -1810,6 +1818,7 @@ export function createAppServer(deps: AppServerDeps) {
         let pendingText: string | undefined;
         let pending = false;
         let errorMsg: string | undefined;
+        let handoffErrorTrace: string | undefined;
         let resultPath: string | undefined;
         let grokRequestId: string | undefined;
         let sessionConversationId: string | undefined;
@@ -1955,7 +1964,10 @@ export function createAppServer(deps: AppServerDeps) {
               if (ev.text) pendingText = ev.text;
             }
             fullText = finalTurnText(progressText, doneText) || pendingText || "";
-            if (ev.type === "error" && signal.aborted) continue;
+            if (ev.type === "error" && signal.aborted) {
+              handoffErrorTrace = ev.error;
+              continue;
+            }
             if (ev.type === "error" && ev.error) {
               errorMsg = ev.error;
             }
@@ -2134,6 +2146,7 @@ export function createAppServer(deps: AppServerDeps) {
           contextUsage: latestContextUsage,
           cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
           sessionCompacted,
+          handoffErrorTrace,
           activity,
           todos: latestTodos,
           ...(runSummary && !signal.aborted ? { runSummary } : {}),
@@ -3872,6 +3885,7 @@ export function createAppServer(deps: AppServerDeps) {
     const { workspace } = resolveWorkspaceContext(thread.workspaceId);
     const prepared = await prepareHandoff({
       db, hubDir, thread, cwd: thread.worktreePath ?? workspace.path,
+      repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
       toAgent: to, messages: db.listMessages(thread.id), intent,
       onUsageCredits: claudeOnUsageCredits(), preview: true
     });

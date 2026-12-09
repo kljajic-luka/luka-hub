@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentEvent } from "@luka-ai-hub/core";
 import type { MessageRecord } from "../db.js";
@@ -22,8 +22,13 @@ export function getThreadHandoffDir(hubDir: string, threadId: string): string {
 export async function writeHandoffFile(file: string, contents: string): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(temp, contents, { mode: 0o600 });
-  await rename(temp, file);
+  try {
+    await writeFile(temp, contents, { mode: 0o600 });
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 function hash(value: string): string {
@@ -55,6 +60,13 @@ export async function readHandoffHead(cwd: string | undefined): Promise<string |
   return cwd ? (await git(cwd, ["rev-parse", "--verify", "HEAD"]))?.trim() || null : null;
 }
 
+/** Include prior commits in legacy worktrees on their first review. */
+export async function readWorktreeMergeBase(cwd?: string, repoRoot?: string): Promise<string | null> {
+  if (!cwd || !repoRoot || path.resolve(cwd) === path.resolve(repoRoot)) return null;
+  const rootHead = await readHandoffHead(repoRoot);
+  return rootHead ? (await git(cwd, ["merge-base", "HEAD", rootHead]))?.trim() || null : null;
+}
+
 export async function gitCursorIsAncestor(cwd: string | undefined, snapshot: GitHandoffTruth, cursor: AgentSessionCursor): Promise<boolean> {
   return Boolean(cwd && snapshot.head && cursor.lastSeenHeadSha &&
     /^([a-f0-9]{40}|[a-f0-9]{64})$/.test(cursor.lastSeenHeadSha) &&
@@ -76,12 +88,13 @@ export async function captureGitHandoff(cwd: string | undefined, requestedBase?:
   const base = requestedBase && /^([a-f0-9]{40}|[a-f0-9]{64})$/.test(requestedBase) &&
     await git(cwd, ["cat-file", "-e", `${requestedBase}^{commit}`]) !== null ? requestedBase : head;
   const diffArgs = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"];
-  const [stat, status, trackedPatch, untracked, commits, dirty] = await Promise.all([
+  const [stat, status, trackedPatch, untracked, commits, committedPaths, dirty] = await Promise.all([
     git(cwd, [...diffArgs, "--numstat", "-z", base, "--"]),
     git(cwd, [...diffArgs, "--name-status", "-z", base, "--"]),
     git(cwd, [...diffArgs, "--binary", base, "--"]),
     git(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--"]),
     base === head ? Promise.resolve("") : git(cwd, ["log", "--format=%h %s", `${base}..${head}`]),
+    base === head ? Promise.resolve("") : git(cwd, ["log", "--format=", "--name-only", "-z", "--no-renames", `${base}..${head}`]),
     git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames"])
   ]);
   const statuses = status?.split("\0") ?? [];
@@ -117,9 +130,15 @@ export async function captureGitHandoff(cwd: string | undefined, requestedBase?:
       files.set(file, { path: file, status: "modified", additions: 0, deletions: 0, hunks: [] });
     }
   }
+  // Preserve paths from intervening commits even if a later commit reverted their net diff.
+  for (const file of committedPaths?.split("\0") ?? []) {
+    if (file && !files.has(file)) {
+      files.set(file, { path: file, status: "modified", additions: 0, deletions: 0, hunks: [] });
+    }
+  }
   const untrackedFiles = (untracked ?? "").split("\0").filter(Boolean);
   const extraPatches: string[] = [];
-  let complete = stat !== null && status !== null && untracked !== null && trackedPatch !== null && commits !== null && dirty !== null;
+  let complete = stat !== null && status !== null && untracked !== null && trackedPatch !== null && commits !== null && committedPaths !== null && dirty !== null;
   // Keep concurrent git processes bounded even when a turn generates many files.
   for (let i = 0; i < untrackedFiles.length; i += 12) {
     const batch = await Promise.all(untrackedFiles.slice(i, i + 12).map(async (file) => {
@@ -259,7 +278,7 @@ export async function captureTurnEvidence(input: {
     const text = [input.error || "Turn aborted", ...failingOutputs].join("\n\n");
     const pointer = await offloadOutput(dir, seq, "turn_error", text);
     pointers.push(pointer);
-    lastError = { text, pointer };
+    lastError = { text: Buffer.byteLength(text) <= 2048 ? text : text.slice(0, 180), pointer };
   }
   const receipts = [...verification.values()].sort((a, b) => Number(b.failed) - Number(a.failed) || b.turnSeq - a.turnSeq);
   const recentPointers = input.prior?.pointers.filter((pointer) => /[/](artifacts|turns)[/]/.test(pointer.path)).slice(0, 12) ?? [];

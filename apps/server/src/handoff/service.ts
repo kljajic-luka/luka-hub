@@ -2,7 +2,7 @@ import path from "node:path";
 import type { AgentEvent, HandoffIntentMode } from "@luka-ai-hub/core";
 import type { HubDatabase, MessageRecord, ThreadRecord } from "../db.js";
 import {
-  captureGitHandoff, captureTurnEvidence, getThreadHandoffDir, gitCursorIsAncestor,
+  captureGitHandoff, captureTurnEvidence, getThreadHandoffDir, gitCursorIsAncestor, readWorktreeMergeBase,
   makeLivingHandoffLedger, readHandoffHead, writeHandoffFile, writeHandoffPointer
 } from "./capture.js";
 import { budgetSections, CRITIQUE_HEADER, estimateHandoffTokens, HANDOFF_TOKEN_LIMIT, INVALIDATED_FILES_HEADER,
@@ -11,11 +11,14 @@ import { budgetSections, CRITIQUE_HEADER, estimateHandoffTokens, HANDOFF_TOKEN_L
 import { chooseHandoffSyncMode, CLAUDE_CREDITS_TTL_SEC, CLAUDE_SUBSCRIPTION_TTL_SEC, suggestHandoffIntent } from "./router.js";
 import type { AgentSessionCursor, HandoffAgent, HandoffSeamPayload, LivingHandoffLedger } from "./types.js";
 
+export class HandoffOverrideBudgetError extends Error {}
+
 interface HandoffThreadInput {
   db: HubDatabase;
   hubDir: string;
   thread: ThreadRecord;
   cwd?: string;
+  repoRoot?: string;
 }
 
 function cumulativePath(dir: string): string {
@@ -54,7 +57,7 @@ export async function prepareHandoff(input: HandoffThreadInput & {
   }
 
   const cursor = db.handoffs.cursor(thread.id, toAgent);
-  const cumulative = await captureGitHandoff(cwd, prior?.git.base);
+  const cumulative = await captureGitHandoff(cwd, prior?.git.base ?? await readWorktreeMergeBase(cwd, input.repoRoot));
   const canCheckAncestry = toAgent === "claude" && intent !== "critique" && cursor?.cliSessionId === saved;
   const ancestor = canCheckAncestry && cursor ? await gitCursorIsAncestor(cwd, cumulative.truth, cursor) : false;
   const deltaGit = ancestor && cursor?.lastSeenHeadSha && cursor.lastSeenHeadSha !== cumulative.truth.base
@@ -99,16 +102,24 @@ export async function prepareHandoff(input: HandoffThreadInput & {
   const completeSections = warm
     ? [[INVALIDATED_FILES_HEADER, ...invalidations], ...ledgerSections(deltaLedger, intent)]
     : ledgerSections(ledger, intent);
+  if (!prior && thread.compactedSummary?.trim() && intent !== "critique") {
+    completeSections.splice(1, 0, ["## Previous compacted handoff", thread.compactedSummary.trim()]);
+  }
   const generated = warm
     ? renderDeltaPatch({ invalidatedFiles: invalidated, ledger: deltaLedger }, intent, evidencePath)
-    : renderLivingHandoffLedger(ledger, intent, evidencePath);
+    : budgetSections(completeSections, evidencePath);
   const edited = override?.trim();
   // Keep routing-owned instructions even when the user replaces the rest of the brief.
-  const editableBriefMarkdown = edited === undefined ? generated : budgetSections([
-    ...(warm && (!edited.startsWith(INVALIDATED_FILES_HEADER) || !invalidations.every((line) => edited.includes(line)))
-      ? [[INVALIDATED_FILES_HEADER, ...invalidations]] : []),
-    ...(intent === "critique" && !edited.startsWith(CRITIQUE_HEADER) ? [[CRITIQUE_HEADER, edited]] : [["", edited]])
-  ], evidencePath).trim();
+  const editedHasInvalidations = edited?.startsWith(INVALIDATED_FILES_HEADER) &&
+    invalidations.every((line) => edited.split("\n").includes(line));
+  const editableBriefMarkdown = edited === undefined ? generated : [
+    ...(warm && !editedHasInvalidations ? [INVALIDATED_FILES_HEADER, ...invalidations, ""] : []),
+    ...(intent === "critique" && !edited.startsWith(CRITIQUE_HEADER) ? [CRITIQUE_HEADER, ""] : []),
+    edited
+  ].join("\n");
+  if (estimateHandoffTokens(editableBriefMarkdown) > HANDOFF_TOKEN_LIMIT) {
+    throw new HandoffOverrideBudgetError("The handoff brief and required instructions exceed 1500 estimated tokens");
+  }
   const payload: HandoffSeamPayload = {
     ...decision, cacheState: warm ? "warm_candidate" : "fresh",
     budget: { estimatedTokens: estimateHandoffTokens(editableBriefMarkdown), maxTokens: HANDOFF_TOKEN_LIMIT },
@@ -147,7 +158,8 @@ export async function captureHandoffLedger(input: HandoffThreadInput & {
   const messages = db.listMessages(thread.id);
   const { dir, prior, turnSeq, ledgerVersion } = handoffInputs(input, messages);
   const seq = turn ? turnSeq + 1 : turnSeq;
-  const cumulative = await captureGitHandoff(cwd, prior?.git.base ?? turn?.baseHead);
+  const initialBase = prior?.git.base ?? await readWorktreeMergeBase(cwd, input.repoRoot) ?? turn?.baseHead;
+  const cumulative = await captureGitHandoff(cwd, initialBase);
   const patch = await writeHandoffPointer(dir, "patches/thread_cumulative.diff", cumulative.patch, "cumulative Git patch");
   const evidence = turn ? await captureTurnEvidence({
     dir, seq, events: turn.events, prior, error: turn.error, cancelled: turn.cancelled
@@ -165,7 +177,7 @@ export async function captureHandoffLedger(input: HandoffThreadInput & {
     const turnPatch = turn.baseHead && turn.baseHead !== cumulative.truth.base
       ? await captureGitHandoff(cwd, turn.baseHead) : cumulative;
     if (turnPatch.complete || turnPatch.patch) {
-      ledger.pointers.push(await writeHandoffPointer(dir, `patches/turn_${number}.diff`, turnPatch.patch, "turn Git patch"));
+      ledger.pointers.push(await writeHandoffPointer(dir, `patches/turn_${number}.diff`, turnPatch.patch, "Git patch from start-of-turn HEAD"));
     }
     const digest = ledger.recentTurns[0];
     ledger.pointers.push(await writeHandoffPointer(dir, `turns/${number}_${turn.agent}.md`,

@@ -87,7 +87,8 @@ export async function compactThreadSession(opts: {
   const previousUsedTokens = agentEntry?.usedTokens ?? null;
   const summary = await captureHandoffLedger({
     db: opts.db, hubDir: opts.hubDir, thread: opts.thread,
-    cwd: opts.thread.worktreePath ?? opts.workspace.path
+    cwd: opts.thread.worktreePath ?? opts.workspace.path,
+    repoRoot: opts.workspace.kind === "repo" ? opts.workspace.path : undefined
   });
   const method = "deterministic";
   const compactedBy = "hub";

@@ -26,7 +26,10 @@ export function budgetSections(sections: string[][], overflowPath?: string): str
   let result = "";
   for (const [heading, ...entries] of sections) {
     let addedHeading = false;
-    for (const entry of entries) {
+    for (const rawEntry of entries) {
+      const entry = heading === "## Goal" && estimateHandoffTokens(rawEntry) > 250
+        ? `${rawEntry.slice(0, 500)}…`
+        : rawEntry;
       const block = addedHeading ? `\n${entry}` : `${result ? "\n\n" : ""}${heading}\n${entry}`;
       if (estimateHandoffTokens(result + block + notice) > HANDOFF_TOKEN_LIMIT) continue;
       result += block;
