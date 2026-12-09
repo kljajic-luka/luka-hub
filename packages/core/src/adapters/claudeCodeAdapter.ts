@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -16,6 +17,7 @@ import type {
 } from "../types.js";
 import {
   clipToolOutput,
+  toolOutputText,
   collectStreamEvents,
   defaultCheckBinary,
   refusedStream,
@@ -566,11 +568,16 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
         });
       } else if (block.type === "tool_use" && typeof block.name === "string") {
         const toolDetail = formatClaudeToolDetail(block.input);
+        const input = block.input as Record<string, unknown> | undefined;
+        const toolPath = input?.file_path ?? input?.path;
+        const toolCommand = input?.command;
         events.push({
           type: "tool",
           agent: agentId,
           text: block.name,
           ...(toolDetail ? { toolDetail } : {}),
+          ...(typeof toolPath === "string" ? { toolPath } : {}),
+          ...(typeof toolCommand === "string" ? { toolCommand } : {}),
           ...(typeof block.id === "string" ? { toolId: block.id } : {}),
           toolStatus: "running",
           conversationId: sessionId,
@@ -613,6 +620,13 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
     for (const block of blocks) {
       if (block.type === "tool_result") {
         const toolOutput = clipToolOutput(block.content);
+        const toolResult = data.tool_use_result as Record<string, unknown> | undefined;
+        const rawToolOutput = toolOutputText(block.content) ||
+          [toolResult?.stdout, toolResult?.stderr].filter((value) => typeof value === "string").join("\n");
+        const reportedExit = toolResult?.exitCode ?? toolResult?.exit_code;
+        const exitMatch = /^Exit code (\d+)\b/i.exec(rawToolOutput);
+        const toolExitCode = Number.isInteger(reportedExit) ? Number(reportedExit)
+          : exitMatch ? Number(exitMatch[1]) : block.is_error === false ? 0 : undefined;
         events.push({
           type: "tool",
           agent: agentId,
@@ -620,6 +634,8 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
           ...(typeof block.tool_use_id === "string" ? { toolId: block.tool_use_id } : {}),
           toolStatus: block.is_error ? "error" : "done",
           ...(toolOutput ? { toolOutput } : {}),
+          ...(rawToolOutput ? { rawToolOutput } : {}),
+          ...(toolExitCode !== undefined ? { toolExitCode } : {}),
           conversationId: sessionId,
           raw: data
         });
@@ -718,6 +734,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly defaultCwd?: string;
   private readonly editPermissionMode: "bypassPermissions" | "acceptEdits";
   private readonly spawnFn: SpawnLike;
+  private dynamicPromptSupport?: Promise<boolean>;
   private readonly checkBinary: BinaryChecker;
   private readonly baseEnv: NodeJS.ProcessEnv;
   private readonly requireIsolatedConfig: boolean;
@@ -767,7 +784,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return this.checkBinary(this.bin);
   }
 
-  buildArgs(req: AgentRequest): string[] {
+  buildArgs(req: AgentRequest, excludeDynamicSections = false): string[] {
     const prompt = formatPromptWithContext(req.prompt, req.context);
     const execMode = req.executionMode ?? "ask";
     const permissionMode = execMode === "edit" ? this.editPermissionMode : "plan";
@@ -783,6 +800,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       "--disallowedTools",
       ...CLAUDE_DISALLOWED_TOOLS
     ];
+    if (excludeDynamicSections) args.push("--exclude-dynamic-system-prompt-sections");
     const { model, effort } = this.resolveSelection(req);
     if (model) args.push("--model", model);
     if (effort) args.push("--effort", effort);
@@ -812,12 +830,21 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }),
       { gitIdentity: req.gitIdentity }
     );
-    const run = (r: AgentRequest) => {
+    const run = async function* (this: ClaudeCodeAdapter, r: AgentRequest) {
+      // Custom spawns are used by tests and may have no host CLI.
+      if (this.spawnFn === defaultSpawn) {
+        this.dynamicPromptSupport ??= new Promise((resolve) => {
+          execFile(this.bin, ["--help"], { env, timeout: 3_000 }, (error, stdout) => {
+            resolve(!error && /(?:^|\s)--exclude-dynamic-system-prompt-sections\b/m.test(stdout));
+          });
+        });
+      }
+      const excludeDynamicSections = await this.dynamicPromptSupport;
       const dedupeEvents = createClaudeStreamDeduper(this.id);
-      return streamChildProcessNdjson({
+      yield* streamChildProcessNdjson({
         agentId: this.id,
         command: this.bin,
-        args: this.buildArgs(r),
+        args: this.buildArgs(r, excludeDynamicSections),
         cwd: r.cwd ?? this.defaultCwd,
         env,
         signal: r.signal,
@@ -846,12 +873,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       req,
       isRefusal: isClaudeResumeRefusal,
       fallbackNote: CLAUDE_RESUME_FALLBACK_NOTE,
-      run
+      run: run.bind(this)
     });
   }
 
   async send(req: AgentRequest): Promise<AgentResponse> {
-    return collectStreamEvents(this.id, this.stream(req));
+    return collectStreamEvents(this.id, this.stream(req), req.onToolEvent);
   }
 
   async handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse> {

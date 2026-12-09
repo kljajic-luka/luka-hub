@@ -15,6 +15,7 @@ import type {
 import {
   appendBoundedTail,
   clipToolOutput,
+  toolOutputText,
   collectStreamEvents,
   defaultCheckBinary,
   defaultSpawn,
@@ -335,7 +336,7 @@ function extractAgyRawUsage(data: Record<string, unknown>): {
  * A non-SUCCESS status becomes an error; denied actions are appended as a note so a
  * blocked edit is never silently reported as done.
  */
-export function interpretAgyResult(result: Record<string, unknown>): {
+export function interpretAgyResult(result: Record<string, unknown>, activeStepsSucceeded = false): {
   text: string;
   error?: string;
   conversationId?: string;
@@ -353,7 +354,9 @@ export function interpretAgyResult(result: Record<string, unknown>): {
     ? `\n\n_Antigravity was not allowed to: ${[...new Set(denied)].join(", ")} (blocked in this mode)._`
     : "";
   const text = `${response.trimEnd()}${note}`.trim();
-  if (status !== "SUCCESS") {
+  const historicalDagError = /^(ERROR|FAILED|FAILURE)$/i.test(status) &&
+    activeStepsSucceeded && Boolean(response.trim()) && !result.error;
+  if (status !== "SUCCESS" && !historicalDagError) {
     const detail = typeof result.error === "string" && result.error.trim() ? `: ${result.error.trim()}` : "";
     return { text, error: `Antigravity finished with status ${status}${detail}`, conversationId };
   }
@@ -364,7 +367,9 @@ export function interpretAgyResult(result: Record<string, unknown>): {
  * Defensively parses NDJSON lines from `agy --output-format stream-json`.
  * Unknown JSON shapes or non-JSON lines fall back to raw text events.
  */
-export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"): AgentEvent[] {
+export function parseAntigravityNdjsonLine(
+  line: string, agentId = "antigravity", activeSteps?: Map<unknown, string>
+): AgentEvent[] {
   const trimmed = line.trim();
   if (!trimmed) return [];
 
@@ -388,10 +393,21 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
     const stepConversation =
       typeof step.conversation_id === "string" ? step.conversation_id : conversationId;
     const contextUsage = extractAgyContextUsage(step.usage);
+    if (activeSteps && step.step_index !== undefined && typeof step.state === "string") {
+      activeSteps.set(step.step_index, step.state);
+    }
 
     if (step.step_type === "tool" && typeof step.tool_name === "string") {
       const toolId = step.step_index !== undefined ? String(step.step_index) : undefined;
       const toolDetail = formatAgyToolDetail(step.tool_info);
+      const info = step.tool_info as Record<string, unknown> | undefined;
+      const params = (info?.parameters ?? info) as Record<string, unknown> | undefined;
+      const toolPath = params?.Path ?? params?.TargetFile ?? params?.SearchPath ?? params?.DirectoryPath;
+      const toolCommand = params?.CommandLine;
+      const toolInput = {
+        ...(typeof toolPath === "string" ? { toolPath } : {}),
+        ...(typeof toolCommand === "string" ? { toolCommand } : {})
+      };
       if (step.state === "ACTIVE") {
         return [
           {
@@ -399,6 +415,7 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
             agent: agentId,
             text: step.tool_name,
             ...(toolDetail ? { toolDetail } : {}),
+            ...toolInput,
             ...(toolId ? { toolId } : {}),
             toolStatus: "running",
             conversationId: stepConversation,
@@ -416,17 +433,25 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
           typeof step.duration_seconds === "number" && Number.isFinite(step.duration_seconds)
             ? Math.max(0, Math.round(step.duration_seconds * 1000))
             : undefined;
-        const toolOutput = clipToolOutput(toolInfo?.output ?? toolInfo?.error);
+        const output = toolInfo?.output ?? toolInfo?.error;
+        const toolOutput = clipToolOutput(output);
+        const rawToolOutput = toolOutputText(output) || (output == null ? "" : JSON.stringify(output));
+        const outputRecord = output as Record<string, unknown> | undefined;
+        const toolExitCode = toolInfo?.exit_code ?? toolInfo?.exitCode ??
+          outputRecord?.exit_code ?? outputRecord?.exitCode ?? step.exit_code;
         return [
           {
             type: "tool",
             agent: agentId,
             text: step.tool_name,
             ...(toolDetail ? { toolDetail } : {}),
+            ...toolInput,
             ...(toolId ? { toolId } : {}),
             toolStatus: step.state === "DONE" ? "done" : "error",
             ...(toolDurationMs !== undefined ? { toolDurationMs } : {}),
             ...(toolOutput ? { toolOutput } : {}),
+            ...(rawToolOutput ? { rawToolOutput } : {}),
+            ...(Number.isInteger(toolExitCode) ? { toolExitCode: Number(toolExitCode) } : {}),
             conversationId: stepConversation,
             ...(contextUsage ? { contextUsage } : {}),
             raw: data
@@ -495,7 +520,9 @@ export function parseAntigravityNdjsonLine(line: string, agentId = "antigravity"
   }
   if (data.event === "result" && data.result && typeof data.result === "object") {
     const result = data.result as Record<string, unknown>;
-    const interpreted = interpretAgyResult(result);
+    const states = [...(activeSteps?.values() ?? [])];
+    const interpreted = interpretAgyResult(result, states.includes("DONE") &&
+      states.every((state) => state === "DONE"));
     const rawUsage = extractAgyRawUsage(result);
     // Do NOT emit result.usage as contextUsage: agy's `result.usage` is a cumulative
     // lifetime total across every step and prior turn in the conversation (causing 2M/1M+ counts).
@@ -773,8 +800,9 @@ export class AntigravityAdapter implements AgentAdapter {
     }
     const support = await this.getCliSupport();
     const env = this.buildEnv(req, account.home);
-    const run = (r: AgentRequest) =>
-      streamChildProcessNdjson({
+    const run = (r: AgentRequest) => {
+      const activeSteps = new Map<unknown, string>();
+      return streamChildProcessNdjson({
         agentId: this.id,
         command: this.bin,
         args: this.buildArgs(r, "stream-json", support),
@@ -782,8 +810,9 @@ export class AntigravityAdapter implements AgentAdapter {
         env,
         signal: r.signal,
         spawnFn: this.spawnFn,
-        parseLine: (line) => parseAntigravityNdjsonLine(line, this.id)
+        parseLine: (line) => parseAntigravityNdjsonLine(line, this.id, activeSteps)
       });
+    };
 
     yield* streamWithFreshResumeRetry({
       agentId: this.id,
@@ -804,6 +833,9 @@ export class AntigravityAdapter implements AgentAdapter {
       return collectStreamEvents(this.id, refusedStream(this.id, account.error));
     }
     const support = await this.getCliSupport();
+    if (req.onToolEvent && support.streamJson) {
+      return collectStreamEvents(this.id, this.stream(req), req.onToolEvent);
+    }
     const env = this.buildEnv(req, account.home);
     const first = await this.sendOnce(req, env, support);
     if (this.canRetryFresh(req) && isAgyResumeRefusal(first.error)) {

@@ -98,6 +98,8 @@ export interface AgentRequest {
    * autonomous run's own run folder (ADR 0026). Ignored by CLIs that don't list the flag.
    */
   addDirs?: string[];
+  /** Server-side tool evidence for non-streaming sends. */
+  onToolEvent?: (event: AgentEvent) => void;
 }
 
 /** Reasoning effort levels shared by `claude --effort` and `agy --effort`. */
@@ -201,6 +203,8 @@ export type AgentEventType =
   | "done"
   | "error";
 
+export type HandoffIntentMode = "continue" | "critique" | "unstick";
+
 export interface AgentEvent {
   type: AgentEventType;
   agent: string;
@@ -210,6 +214,10 @@ export interface AgentEvent {
   toolStatus?: "running" | "done" | "error";
   toolDurationMs?: number;
   toolOutput?: string;
+  toolPath?: string;
+  toolCommand?: string;
+  toolExitCode?: number;
+  rawToolOutput?: string;
   todos?: PlanTodoItem[];
   model?: string;
   contextWindow?: number;

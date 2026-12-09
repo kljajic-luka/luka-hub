@@ -1244,3 +1244,34 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
     expect(killed).toBe(true);
   });
 });
+
+describe("handoff tool evidence", () => {
+  it("preserves Claude command and exit output alongside clipped display fields", () => {
+    const output = "Exit code 7\n" + "full result line\n".repeat(600);
+    const [start] = parseClaudeNdjsonLine(JSON.stringify({
+      type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", id: "tool1", input: { command: "npm test" } }] }
+    }));
+    const [finish] = parseClaudeNdjsonLine(JSON.stringify({
+      type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tool1", is_error: true, content: output }] }
+    }));
+    expect(start).toMatchObject({ toolCommand: "npm test", toolId: "tool1" });
+    expect(finish).toMatchObject({ rawToolOutput: output, toolExitCode: 7, toolId: "tool1" });
+    expect(finish?.toolOutput?.length).toBeLessThan(output.length);
+  });
+
+  it("preserves Antigravity evidence and only suppresses a historical status with successful active steps", () => {
+    const output = "verification output\n".repeat(500);
+    const active = new Map();
+    const [tool] = parseAntigravityNdjsonLine(JSON.stringify({
+      event: "step_update", step_update: { step_index: 7, step_type: "tool", state: "DONE", tool_name: "run_command",
+        tool_info: { parameters: { CommandLine: "npm test" }, output, exit_code: 0 } }
+    }), "antigravity", active);
+    expect(tool).toMatchObject({ toolCommand: "npm test", rawToolOutput: output, toolExitCode: 0 });
+    expect(tool?.toolOutput?.length).toBeLessThan(output.length);
+    const result = JSON.stringify({ event: "result", result: { response: "Done", status: "ERROR" } });
+    expect(parseAntigravityNdjsonLine(result, "antigravity", active)[0]?.type).toBe("done");
+    active.set(8, "ERROR");
+    expect(parseAntigravityNdjsonLine(result, "antigravity", active)[0]?.type).toBe("error");
+    expect(parseAntigravityNdjsonLine(result)[0]?.type).toBe("error");
+  });
+});

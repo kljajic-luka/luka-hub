@@ -105,7 +105,7 @@ export function formatPromptWithContext(prompt: string, context?: string): strin
  * Extracts a concise preview from a tool's output payload (string or Claude content blocks),
  * keeping the tail lines when long so recent command results stay readable.
  */
-export function clipToolOutput(raw: unknown, max = 500): string | undefined {
+export function toolOutputText(raw: unknown): string {
   let text = "";
   if (typeof raw === "string") {
     text = raw;
@@ -125,7 +125,11 @@ export function clipToolOutput(raw: unknown, max = 500): string | undefined {
     if (typeof obj.message === "string") text = obj.message;
     else if (typeof obj.output === "string") text = obj.output;
   }
-  const trimmed = text.trim();
+  return text;
+}
+
+export function clipToolOutput(raw: unknown, max = 500): string | undefined {
+  const trimmed = toolOutputText(raw).trim();
   if (!trimmed) return undefined;
   const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
   const tail = lines.length > 8 ? `…\n${lines.slice(-8).join("\n")}` : lines.join("\n");
@@ -220,7 +224,8 @@ export async function* refusedStream(agentId: string, reason: string): AsyncIter
 
 export async function collectStreamEvents(
   agentId: string,
-  events: AsyncIterable<AgentEvent>
+  events: AsyncIterable<AgentEvent>,
+  onToolEvent?: AgentRequest["onToolEvent"]
 ): Promise<AgentResponse> {
   let progressText = "";
   let doneText: string | undefined;
@@ -240,6 +245,7 @@ export async function collectStreamEvents(
   let persona: GrokPersonaMeta | undefined;
 
   for await (const ev of events) {
+    if (ev.type === "tool") onToolEvent?.(ev);
     if (ev.conversationId) conversationId = ev.conversationId;
     if (ev.resultPath) resultPath = ev.resultPath;
     if (ev.usage) usage = ev.usage;
