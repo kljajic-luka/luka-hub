@@ -228,7 +228,11 @@ describe("sources", () => {
 
   it("turns Luka's one tap into a finding with the route and what was on screen", () => {
     const f = frictionFinding({ note: "Had to scroll to find Resume", route: "/?autoRuns=1", view: "Auto-runs", width: 390, theme: "dark" });
-    expect(f).toMatchObject({ source: "luka", journey: "/", stateClass: "phone", invariant: "friction", proofKind: "vitest", title: "Had to scroll to find Resume" });
+    expect(f).toMatchObject({ source: "luka", journey: "/", stateClass: "any", invariant: "friction", proofKind: "vitest", title: "Had to scroll to find Resume" });
+    expect((f as FindingInput).evidence).toContain("Width: 390px, dark");
+    // The same words from the Mac are the same finding.
+    const mac = frictionFinding({ note: "had to scroll to find resume.", route: "/", width: 1440 }) as FindingInput;
+    expect([mac.journey, mac.action, mac.stateClass, mac.invariant]).toEqual([(f as FindingInput).journey, (f as FindingInput).action, "any", "friction"]);
     expect((f as FindingInput).evidence).toContain("On screen: Auto-runs");
     expect(frictionFinding({ note: " ", route: "/" })).toEqual({ error: expect.any(String) });
   });
@@ -236,7 +240,10 @@ describe("sources", () => {
   it("reads the QA kit's shots.json: one finding per key, browser-only issues marked", () => {
     const found = shotsFindings({
       consoleErrors: ["TypeError: Cannot read properties of undefined (reading 'map')\n    at App.tsx:12", "TypeError: Cannot read properties of undefined (reading 'map')\n    at App.tsx:40"],
-      httpErrors: [{ url: "http://127.0.0.1:4123/api/threads/abc12345", status: 404, type: "fetch" }],
+      httpErrors: [
+        { url: "http://127.0.0.1:4123/api/threads/abc12345", status: 404, type: "fetch" },
+        { url: "http://127.0.0.1:4123/api/threads/abc12345", status: 404, type: "fetch" }
+      ],
       overflowIssues: [{ route: "/", width: 320, theme: "dark", scrollWidth: 344 }],
       contrastIssues: [
         { route: "/", width: 1440, theme: "light", text: "Idle", ratio: 3.9 },
@@ -251,6 +258,7 @@ describe("sources", () => {
     ]);
     expect(found[0].evidence.split("\n").filter((l) => l.startsWith("TypeError"))).toHaveLength(2);
     expect(found[1].action).toBe("request /api/threads/:id");
+    expect(found[1].evidence).toBe("404 fetch http://127.0.0.1:4123/api/threads/abc12345");
     expect(found[3].evidence).toContain('"Paused" ratio 4.1');
   });
 

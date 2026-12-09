@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
-import { registerAutoRunRoutes } from "../src/autoRun/routes.js";
+import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
 import { AutoRunService, type AutoRunState } from "../src/autoRun/service.js";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import type { Shell } from "../src/autoRun/runner.js";
@@ -49,6 +49,7 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
   });
   const app = new Hono();
   registerAutoRunRoutes(app, service, { heartbeatMs: 1000 });
+  registerFindingRoutes(app, db, service);
   cleanups.push(() => {
     db.close();
     fs.rmSync(repoDir, { recursive: true, force: true });
@@ -63,6 +64,30 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
 const numstat = "12\t3\tapps/web/src/App.tsx\n";
 
 describe("auto-run service and routes", () => {
+  it("takes Luka's one tap as a finding, de-duplicates it, and lets him decline or queue it again (ADR 0032, slice 2)", async () => {
+    const { call, service } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn);
+    const tap = { note: "Had to scroll to find Resume", route: "/thread", view: "Luka Hub / Login form", width: 390, theme: "dark" };
+    const first = await call("POST", "/api/findings/friction", tap);
+    expect(first.status).toBe(201);
+    const f = first.body.finding as { id: number; label: string; status: string; source: string };
+    expect(f).toMatchObject({ label: `F${f.id}`, status: "queued", source: "luka" });
+    const again = await call("POST", "/api/findings/friction", { ...tap, note: "had to scroll to find resume!" });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ created: false, finding: { id: f.id, frequency: 2 } });
+    expect((await call("POST", "/api/findings/friction", { note: " ", route: "/" })).status).toBe(400);
+    const detail = await call("GET", `/api/findings/F${f.id}`);
+    expect((detail.body.observations as { evidence: string }[])[1].evidence).toContain("On screen: Luka Hub / Login form");
+    const declined = await call("POST", `/api/findings/${f.id}/decline`, { reason: "Fine as it is" });
+    expect(declined.body.finding).toMatchObject({ status: "declined", outcome: "Declined by Luka: Fine as it is" });
+    expect(declined.body.state?.findings.queued).toBe(3);
+    // Tapping it again keeps the tombstone.
+    expect((await call("POST", "/api/findings/friction", tap)).body.finding).toMatchObject({ status: "declined", frequency: 3 });
+    const back = await call("POST", `/api/findings/${f.id}/requeue`);
+    expect(back.body.finding).toMatchObject({ status: "queued" });
+    expect(service.state().findings.queued).toBe(4);
+    expect((await call("POST", "/api/findings/999/decline")).status).toBe(404);
+  });
+
   it("answers enabled: false when the supervisor is off", async () => {
     const app = new Hono();
     registerAutoRunRoutes(app, undefined);

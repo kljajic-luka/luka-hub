@@ -138,7 +138,7 @@ export function normalizeText(text: string, max = 80): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, max)
-    .trim();
+    .replace(/^[\s.:_/-]+|[\s.:_/-]+$/g, "");
 }
 
 /** A URL or route as a journey: path only, ids replaced, no query or host. */
@@ -186,14 +186,15 @@ export function frictionFinding(input: FrictionInput): FindingInput | { error: s
   if (note.length > 600) return { error: "Keep it under 600 characters." };
   const journey = normalizePath(input.route || "/");
   const view = input.view?.replace(/\s+/g, " ").trim().slice(0, 120);
-  const state = viewportClass(input.width);
   const action = normalizeText(note);
   if (!action) return { error: "Say in a few words what got in your way." };
   return {
     source: "luka",
     journey,
     action,
-    stateClass: state,
+    // Luka's words name the problem, whatever device he was on: the same note from the
+    // phone and the Mac is one finding (the width stays in the evidence).
+    stateClass: "any",
     invariant: "friction",
     title: clipWords(note, 120),
     route: (input.route || "/").slice(0, 300),
@@ -227,7 +228,8 @@ export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInpu
   const add = (input: FindingInput, evidence: string) => {
     const k = [input.journey, input.action, input.stateClass, input.invariant].join("\u0000");
     const g = groups.get(k) ?? { input, evidence: [] };
-    if (g.evidence.length < 12) g.evidence.push(evidence);
+    // The kit reports one issue per screenshot: the same line six times says nothing new.
+    if (g.evidence.length < 12 && !g.evidence.includes(evidence)) g.evidence.push(evidence);
     groups.set(k, g);
   };
   const journey = normalizePath(route);
@@ -493,7 +495,7 @@ export class FindingStore {
     const limit = Math.min(Math.max(o.limit ?? 100, 1), 500);
     const where = o.statuses?.length ? `WHERE status IN (${o.statuses.map(() => "?").join(", ")})` : "";
     const rows = this.db
-      .prepare(`SELECT * FROM findings ${where} ORDER BY score DESC, created_at ASC LIMIT ?`)
+      .prepare(`SELECT * FROM findings ${where} ORDER BY score DESC, created_at ASC, id ASC LIMIT ?`)
       .all(...(o.statuses ?? []), limit) as unknown as FindingRow[];
     return rows.map(toFinding);
   }
@@ -609,7 +611,7 @@ export class FindingStore {
     const at = now.toISOString();
     const until = new Date(now.getTime() + leaseMs).toISOString();
     return this.tx(() => {
-      const row = this.db.prepare(`SELECT * FROM findings WHERE ${CLAIMABLE} ORDER BY score DESC, created_at ASC LIMIT 1`).get(at) as FindingRow | undefined;
+      const row = this.db.prepare(`SELECT * FROM findings WHERE ${CLAIMABLE} ORDER BY score DESC, created_at ASC, id ASC LIMIT 1`).get(at) as FindingRow | undefined;
       if (!row) return null;
       const res = this.db
         .prepare(

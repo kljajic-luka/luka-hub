@@ -229,7 +229,7 @@ export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDataba
     if (!f) return c.json({ error: "Unknown finding." }, 404);
     if (f.status !== "declined") return c.json({ error: "A run is working on it; stop the run first." }, 409);
     service?.findingsChanged();
-    return c.json({ finding: findingView(f) });
+    return c.json({ finding: findingView(f), ...(service ? { state: service.state() } : {}) });
   });
 
   app.post("/api/findings/:id/requeue", (c) => {
@@ -238,6 +238,6 @@ export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDataba
     if (!f) return c.json({ error: "Unknown finding." }, 404);
     if (f.status !== "queued") return c.json({ error: "A run is working on it; stop the run first." }, 409);
     service?.findingsChanged();
-    return c.json({ finding: findingView(f) });
+    return c.json({ finding: findingView(f), ...(service ? { state: service.state() } : {}) });
   });
 }
