@@ -109,6 +109,26 @@ describe("the fixer pack", () => {
     expect(estimateTokens(1)).toBe(1);
   });
 
+  it("points a browser finding at its route component and nearest QA script", () => {
+    const root = tree({
+      ...sources,
+      "apps/web/src/components/AutoRunSupervisor.tsx": `export function AutoRunSheet() {\n${lines(20)}\n  return null;\n}\n`,
+      "apps/web/test/qa/auto-runs-overflow.mjs": `export default async function ({ page }) { await page.goto("/?autoRuns=1"); }\n`
+    });
+    const pack = buildFixerPack({
+      root,
+      finding: finding({
+        route: "/?autoRuns=1",
+        proofKind: "browser",
+        title: "Page scrolls sideways on /?autoRuns=1 at phone width",
+        observations: ["2026-12-09 10:00 (qa-kit): 320px dark: overflow"]
+      }),
+      maxChars: TASK_CHAR_BUDGET
+    });
+    expect(pack.info.files[0]).toBe("apps/web/src/components/AutoRunSupervisor.tsx");
+    expect(pack.text).toContain("nearest script: `apps/web/test/qa/auto-runs-overflow.mjs`");
+  });
+
   it("on this repo's own sources, names real files and stays well under the task budget", () => {
     const pack = buildFixerPack({
       root: repoRoot,

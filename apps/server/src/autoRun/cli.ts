@@ -115,7 +115,9 @@ async function main() {
     const today = runner.ledger.startedToday();
     const q = db.findings.counts();
     console.log(`Today: ${today.filter((r) => !r.dryRun).length} of ${appCap ?? cap} run(s).`);
-    console.log(`Findings: ${q.queued - q.waitingForBrowser} ready to claim, ${q.waitingForBrowser} waiting for browser proofs, ${q["needs-luka"]} waiting for Luka.`);
+    console.log(
+      `Findings: ${q.queued - q.waitingForBrowser} ready to claim${q.waitingForBrowser ? `, ${q.waitingForBrowser} waiting for browser proofs` : ""}, ${q["needs-luka"]} waiting for Luka.`
+    );
     for (const r of today) printRun(r);
     return;
   }

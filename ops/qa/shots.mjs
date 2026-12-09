@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* global console, fetch, setTimeout, document, window, getComputedStyle, NodeFilter */
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -33,9 +34,10 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --wait SELECTOR      wait for this element before each screenshot
   --click SELECTOR     click it before each screenshot, repeatable, in order
   --click-text TEXT    click the first button or link containing TEXT, repeatable
-  --script FILE        an ES module: export default async ({ page, width, theme, route }) => {}
+  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control }) => {}
                        page has goto, click, clickText, type, press, waitFor, evaluate, sleep
   --auto-runs          seed the auto-run supervisor with sample runs
+  --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
   --receipt-shots DIR  use these PNGs as a merged run's visual receipt (with --auto-runs)
   --serve              keep the throwaway hub running and print its URL (Ctrl-C ends it)
   --no-build           don't rebuild, even when sources are newer than the build
@@ -69,6 +71,7 @@ function parseArgs(argv) {
     else if (a === "--click-text") o.clicks.push({ text: next() });
     else if (a === "--script") o.script = path.resolve(next());
     else if (a === "--auto-runs") o.autoRuns = true;
+    else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--receipt-shots") o.receiptShots = path.resolve(next());
     else if (a === "--serve") o.serve = true;
     else if (a === "--no-build") o.build = false;
@@ -181,7 +184,8 @@ async function bootHub(scratch, o) {
     BRAIN_DIR: path.join(scratch, "brain"),
     PROJECTS_ROOT: path.join(scratch, "projects"),
     CLAUDE_BIN: inert,
-    AGY_BIN: inert,
+    AGY_BIN: o.agyReplay ? path.join(ROOT, "ops", "qa", "agy-replay.mjs") : inert,
+    ...(o.agyReplay ? { AGY_REPLAY_FILE: o.agyReplay, AGY_REPLAY_STATE: path.join(scratch, "agy-replay-state.json") } : {}),
     CLAUDE_CONFIG_DIR: path.join(scratch, ".claude"),
     WHISPER_SERVER_BIN: inert,
     HUB_RETRO: "off",
@@ -394,69 +398,150 @@ async function main() {
     const profile = path.join(scratch, "chrome");
     const { wsUrl } = await launchChrome(chromeBin, profile, { onSpawn: (child) => (chrome = child) });
     browser = await connect(wsUrl);
-    const page = await browser.page();
-    const script = o.script ? (await import(pathToFileURL(o.script).href)).default : null;
+    let script = null;
+    let scriptLoadError = null;
+    if (o.script) {
+      try {
+        const mod = await import(pathToFileURL(o.script).href);
+        if (typeof mod?.default !== "function") scriptLoadError = `${path.relative(ROOT, o.script)} has no default export function.`;
+        else script = mod.default;
+      } catch (err) {
+        scriptLoadError = err instanceof Error ? err.message : String(err);
+      }
+    }
     const shots = [];
+    const consoleErrors = [];
+    const httpErrors = [];
     const overflowIssues = [];
     const contrastIssues = [];
-    for (const route of o.routes) {
-      for (const width of o.widths) {
-        for (const theme of o.themes) {
-          const mobile = width < 700;
-          await page.setViewport({ width, height: width >= 1024 ? 900 : width <= 340 ? 640 : 844, mobile, scale: mobile ? 2 : 1 });
-          await page.setMedia({ theme, reducedMotion: o.reducedMotion });
-          await page.evaluate(`(() => { try { sessionStorage.clear(); for (const k of Object.keys(localStorage)) if (k !== "luka_hub_theme") localStorage.removeItem(k); } catch {} })()`);
-          await page.goto(`${hub.base}${route}`);
-          await page.waitFor("#root > *", 15_000);
-          await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
-          for (const c of o.clicks) {
-            if (c.selector) await page.click(c.selector);
-            else await page.clickText(c.text);
-          }
-          if (script) await script({ page, width, theme, route, base: hub.base });
-          if (o.wait) await page.waitFor(o.wait);
-          await page.sleep(o.reducedMotion ? 150 : 450);
-          const file = `${slug(route)}-${width}-${theme}${o.reducedMotion ? "-reduced" : ""}.png`;
-          await page.screenshot(path.join(o.out, file));
-          const audit = await page.evaluate(`(${auditPageDOM.toString()})()`);
-          if (audit?.overflow) {
-            overflowIssues.push({ file, route, width, theme, ...audit.overflow });
-          }
-          if (Array.isArray(audit?.contrastIssues) && audit.contrastIssues.length > 0) {
-            for (const issue of audit.contrastIssues) {
-              contrastIssues.push({ file, route, width, theme, ...issue });
+    const controlsPassed = new Set();
+    const controlFailures = [];
+    const scriptFailures = [];
+    class ControlFailure extends Error {}
+    const isAssertion = (err) => Boolean(err && (err.name === "AssertionError" || err.code === "ERR_ASSERTION"));
+
+    if (!scriptLoadError) {
+      for (const route of o.routes) {
+        for (const width of o.widths) {
+          for (const theme of o.themes) {
+            const mobile = width < 700;
+            const file = `${slug(route)}-${width}-${theme}${o.reducedMotion ? "-reduced" : ""}.png`;
+            // A fresh tab per view closes EventSource/SW connections cleanly so multi-route sweeps never stall.
+            const page = await browser.page();
+            try {
+              await page.setViewport({ width, height: width >= 1024 ? 900 : width <= 340 ? 640 : 844, mobile, scale: mobile ? 2 : 1 });
+              await page.setMedia({ theme, reducedMotion: o.reducedMotion });
+              await page.goto(`${hub.base}${route === "/thread" ? "/" : route}`);
+              await page.waitFor("#root > *", 15_000);
+              await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
+              if (route === "/thread" && o.clicks.length === 0) {
+                await page.clickText("Rhythm");
+                await page.waitFor('textarea[aria-label="Message"]', 10_000);
+              } else if (route.includes("autoRuns=1")) {
+                await page.waitFor('[role="dialog"]', 10_000);
+              }
+              for (const c of o.clicks) {
+                if (c.selector) await page.click(c.selector);
+                else await page.clickText(c.text);
+              }
+              if (script) {
+                const control = async (label, fn) => {
+                  try {
+                    await fn();
+                    controlsPassed.add(label);
+                  } catch (err) {
+                    controlFailures.push({
+                      file,
+                      route,
+                      width,
+                      theme,
+                      control: label,
+                      kind: isAssertion(err) ? "assertion" : "error",
+                      name: err instanceof Error ? err.name : "Error",
+                      message: err instanceof Error ? err.message : String(err)
+                    });
+                    throw new ControlFailure(err instanceof Error ? err.message : String(err));
+                  }
+                };
+                try {
+                  await script({ page, width, theme, route, base: hub.base, assert, control });
+                } catch (err) {
+                  if (!(err instanceof ControlFailure)) {
+                    scriptFailures.push({
+                      file,
+                      route,
+                      width,
+                      theme,
+                      kind: isAssertion(err) ? "assertion" : "error",
+                      name: err instanceof Error ? err.name : "Error",
+                      message: err instanceof Error ? err.message : String(err)
+                    });
+                  }
+                }
+              }
+              if (o.wait) await page.waitFor(o.wait);
+              await page.sleep(o.reducedMotion ? 150 : 450);
+              await page.screenshot(path.join(o.out, file));
+              const audit = await page.evaluate(`(${auditPageDOM.toString()})()`);
+              if (audit?.overflow) {
+                overflowIssues.push({ file, route, width, theme, ...audit.overflow });
+              }
+              if (Array.isArray(audit?.contrastIssues) && audit.contrastIssues.length > 0) {
+                for (const issue of audit.contrastIssues) {
+                  contrastIssues.push({ file, route, width, theme, ...issue });
+                }
+              }
+              shots.push({ file, route, width, theme, reducedMotion: o.reducedMotion });
+              console.log(`  ${String(width).padStart(4)} ${theme.padEnd(5)} ${file}`);
+            } finally {
+              for (const message of page.errors) consoleErrors.push({ file, route, width, theme, message });
+              for (const h of page.httpErrors) httpErrors.push({ file, route, width, theme, ...h });
+              await page.evaluate('try { sessionStorage.clear(); for (const k of Object.keys(localStorage)) if (k !== "luka_hub_theme") localStorage.removeItem(k); } catch {}').catch(() => undefined);
+              await page.close();
             }
           }
-          shots.push({ file, route, width, theme, reducedMotion: o.reducedMotion });
-          console.log(`  ${String(width).padStart(4)} ${theme.padEnd(5)} ${file}`);
         }
       }
     }
+    const scriptResult = o.script
+      ? {
+          script: path.relative(ROOT, o.script),
+          status: scriptLoadError ? "load-error" : controlFailures.length > 0 ? "control-failed" : scriptFailures.length > 0 ? "failed" : "passed",
+          ...(scriptLoadError ? { loadError: scriptLoadError } : {}),
+          controlsPassed: [...controlsPassed],
+          controlFailures: controlFailures.slice(0, 20),
+          failures: scriptFailures.slice(0, 20)
+        }
+      : undefined;
     const manifest = {
       at: new Date().toISOString(),
       shots,
-      consoleErrors: page.errors.slice(0, 20),
-      httpErrors: page.httpErrors.slice(0, 20),
+      consoleErrors: consoleErrors.slice(0, 20),
+      httpErrors: httpErrors.slice(0, 20),
       overflowIssues: overflowIssues.slice(0, 20),
-      contrastIssues: contrastIssues.slice(0, 30)
+      contrastIssues: contrastIssues.slice(0, 30),
+      ...(scriptResult ? { scriptResult } : {})
     };
     fs.writeFileSync(path.join(o.out, "shots.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    const errs = page.errors.length;
-    const httpErrs = page.httpErrors.length;
+    const errs = consoleErrors.length;
+    const httpErrs = httpErrors.length;
     const ovErrs = overflowIssues.length;
     const conErrs = contrastIssues.length;
+    const scrFail = Boolean(scriptResult && scriptResult.status !== "passed");
     console.log(
       `QA kit: ${shots.length} screenshot${shots.length === 1 ? "" : "s"} in ${o.out}; ` +
         `${errs ? `${errs} console error(s)` : "no console errors"}, ` +
         `${httpErrs ? `${httpErrs} HTTP error(s)` : "no HTTP errors"}, ` +
         `${ovErrs ? `${ovErrs} overflow issue(s)` : "no overflow"}, ` +
-        `${conErrs ? `${conErrs} contrast issue(s)` : "no contrast issues"}`
+        `${conErrs ? `${conErrs} contrast issue(s)` : "no contrast issues"}` +
+        (scriptResult ? `, script ${scriptResult.status}` : "")
     );
-    if (o.failOnIssues && (errs > 0 || httpErrs > 0 || ovErrs > 0 || conErrs > 0)) {
-      if (errs > 0) console.error(`  first console error: ${page.errors[0].slice(0, 200)}`);
-      if (httpErrs > 0) console.error(`  first HTTP error: ${JSON.stringify(page.httpErrors[0])}`);
+    if (o.failOnIssues && (errs > 0 || httpErrs > 0 || ovErrs > 0 || conErrs > 0 || scrFail)) {
+      if (errs > 0) console.error(`  first console error (${consoleErrors[0].route}): ${consoleErrors[0].message.slice(0, 200)}`);
+      if (httpErrs > 0) console.error(`  first HTTP error (${httpErrors[0].route}): ${JSON.stringify(httpErrors[0])}`);
       if (ovErrs > 0) console.error(`  first overflow: ${JSON.stringify(overflowIssues[0])}`);
       if (conErrs > 0) console.error(`  first contrast: ${JSON.stringify(contrastIssues[0])}`);
+      if (scrFail) console.error(`  script ${scriptResult.status}: ${scriptResult.loadError ?? scriptResult.controlFailures[0]?.message ?? scriptResult.failures[0]?.message ?? "failed"}`);
       process.exitCode = 1;
     }
   } catch (err) {

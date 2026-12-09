@@ -4,7 +4,7 @@ import type { PullRequestSnapshot } from "../../src/autoRun/guardrails.js";
 import type { AgentTurn, AgentTurnInput, AgentTurnResult } from "../../src/autoRun/agentTurn.js";
 import type { FindingInput, FindingStore } from "../../src/autoRun/findings.js";
 import { HubDatabase } from "../../src/db.js";
-import type { VitestReport } from "../../src/autoRun/proof.js";
+import type { QaShotsReport, VitestReport } from "../../src/autoRun/proof.js";
 import type { Reviewer, ReviewerReply } from "../../src/autoRun/review.js";
 import type { Shell, ShellOptions } from "../../src/autoRun/runner.js";
 
@@ -38,12 +38,17 @@ export function fakeShell(
     on?: (cmd: string, args: string[], opts: ShellOptions) => { code: number; stdout?: string; stderr?: string } | undefined;
     /** What Vitest reports for the proof on each tree (default: red on the base, green on head). */
     vitest?: (tree: "base" | "head", files: string[]) => VitestReport | null;
+    /** What `ops/qa/shots.mjs` reports on each tree (with or without `--script`). */
+    shots?: (tree: "base" | "head", o: { run: number; script?: string; routes: string[]; out: string }) => QaShotsReport | null;
+    /** Files reported in the red commit (`git diff-tree`). Defaults to `goodProof.files`. */
+    redFiles?: string[];
     /** A proof file's blob at head (default: unchanged since the red commit). */
     headBlob?: (file: string) => string;
   } = { numstat: "" }
 ) {
   const calls: { cmd: string; args: string[]; cwd: string }[] = [];
   let merged = false;
+  let shotsRun = 0;
   const snapshot = () => ({
     ...pr({ state: merged ? "MERGED" : "OPEN" }),
     statusCheckRollup:
@@ -58,6 +63,26 @@ export function fakeShell(
     if (custom) return { stdout: "", stderr: "", ...custom };
     const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
     if (cmd === "agy" && args[0] === "models") return ok("gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n");
+    if (cmd === "node" && args[0] === "ops/qa/shots.mjs") {
+      shotsRun += 1;
+      const out = args[args.indexOf("--out") + 1];
+      const scriptIdx = args.indexOf("--script");
+      const script = scriptIdx >= 0 ? args[scriptIdx + 1] : undefined;
+      const routes: string[] = [];
+      args.forEach((a, i) => {
+        if (a === "--route" && args[i + 1]) routes.push(args[i + 1]);
+      });
+      const tree = path.basename(opts.cwd) === "base" ? "base" : "head";
+      const report = o.shots ? o.shots(tree, { run: shotsRun, script, routes, out }) : defaultQaShots(tree, script, routes);
+      if (out && report) {
+        fs.mkdirSync(out, { recursive: true });
+        fs.writeFileSync(path.join(out, "shots.json"), JSON.stringify(report));
+        for (const s of report.shots ?? []) {
+          if (s.file) fs.writeFileSync(path.join(out, s.file), "png");
+        }
+      }
+      return { code: report ? 0 : 1, stdout: "", stderr: "" };
+    }
     if (cmd === "npx" && args.includes("vitest")) {
       const out = args.find((a) => a.startsWith("--outputFile="))?.slice("--outputFile=".length);
       const files = args.slice(args.indexOf("run") + 1).filter((a) => !a.startsWith("-"));
@@ -69,7 +94,7 @@ export function fakeShell(
     if (cmd === "git") {
       // The proof verifier (ADR 0032): the red commit, frozen blobs, the review's diff.
       if (args[0] === "rev-list" && args.includes("--reverse")) return ok("red1\nabc\n");
-      if (args[0] === "diff-tree") return ok(goodProof.files.map((f) => `A\t${f}`).join("\n") + "\n");
+      if (args[0] === "diff-tree") return ok((o.redFiles ?? goodProof.files).map((f) => `A\t${f}`).join("\n") + "\n");
       if (args[0] === "rev-parse" && args.includes("--verify")) {
         const [rev, file] = args[args.length - 1].split(":");
         return ok(`${rev === "abc" && o.headBlob ? o.headBlob(file) : `blob-${file}`}\n`);
@@ -152,6 +177,46 @@ export function defaultVitest(tree: "base" | "head"): VitestReport {
       : { file: failingTest.file, name: failingTest.name, status: "passed" },
     { file: controlTest.file, name: controlTest.name, status: "passed" }
   ]);
+}
+
+/** A `qa-script` proof spec (ADR 0032, slice 4). */
+export const goodQaProof = {
+  kind: "qa-script" as const,
+  invariant: "The header fits within 320 px without horizontal overflow.",
+  script: "apps/web/test/qa/headerFit.mjs",
+  routes: ["/?autoRuns=1"],
+  failureText: "scrollWidth 344 exceeds 320",
+  controls: ["Auto-runs sheet opens"]
+};
+
+export function defaultQaShots(tree: "base" | "head", script?: string, routes: string[] = ["/"]): QaShotsReport {
+  const r = routes[0] ?? "/";
+  const slug = r === "/" ? "home" : r.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "").toLowerCase();
+  const shots = [
+    { file: `${slug}-1440-light.png`, route: r, width: 1440, theme: "light" },
+    { file: `${slug}-390-dark.png`, route: r, width: 390, theme: "dark" }
+  ];
+  return {
+    shots,
+    consoleErrors: [],
+    httpErrors: [],
+    overflowIssues: [],
+    contrastIssues: [],
+    ...(script
+      ? {
+          scriptResult: {
+            script: goodQaProof.script,
+            status: tree === "base" ? "failed" : "passed",
+            controlsPassed: goodQaProof.controls,
+            controlFailures: [],
+            failures:
+              tree === "base"
+                ? [{ file: `${slug}-320-dark.png`, route: r, width: 320, theme: "dark", kind: "assertion", name: "AssertionError", message: "scrollWidth 344 exceeds 320" }]
+                : []
+          }
+        }
+      : {})
+  };
 }
 
 /** A `git diff` with one chunk per file of the numstat. */

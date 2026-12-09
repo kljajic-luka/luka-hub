@@ -32,10 +32,19 @@ export const estimateTokens = (chars: number): number => Math.ceil(chars / CHARS
 
 const SOURCE_ROOTS = ["apps/web/src", "apps/server/src", "packages/core/src"] as const;
 const TEST_ROOTS = ["apps/web/test", "apps/server/test", "packages/core/test"] as const;
+const QA_ROOT = "apps/web/test/qa";
 const MAX_FILE_BYTES = 400_000;
 const MAX_FILES = 5;
 const MAX_SYMBOLS = 3;
 const RANGE = 110;
+
+/** Maps known hub UI journeys to the main components that render them. */
+const ROUTE_COMPONENTS: readonly { match: (route: string, keys: readonly string[]) => boolean; paths: readonly string[] }[] = [
+  { match: (r, keys) => keys.includes("autoRuns") || r.includes("autoRuns="), paths: ["apps/web/src/components/AutoRunSupervisor.tsx", "apps/web/src/utils/autoRunSupervisor.ts"] },
+  { match: (r, keys) => keys.includes("brief") || r.startsWith("/brief"), paths: ["apps/web/src/components/MorningBriefCard.tsx"] },
+  { match: (r) => r === "/thread" || r.startsWith("/thread/"), paths: ["apps/web/src/components/MessageList.tsx", "apps/web/src/App.tsx"] },
+  { match: (r) => r === "/", paths: ["apps/web/src/components/CompanyHub.tsx", "apps/web/src/App.tsx"] }
+];
 
 interface SourceFile {
   path: string;
@@ -68,6 +77,7 @@ interface ApiRoute {
 interface Index {
   files: SourceFile[];
   tests: TestFile[];
+  qaScripts: { path: string; tokens: Set<string>; text: string }[];
   adrs: Adr[];
   routes: ApiRoute[];
 }
@@ -86,7 +96,7 @@ export function wordsOf(text: string): string[] {
   return out;
 }
 
-function walk(root: string, rel: string, out: string[]): void {
+function walk(root: string, rel: string, out: string[], extRe = /\.(?:ts|tsx)$/): void {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
@@ -96,8 +106,8 @@ function walk(root: string, rel: string, out: string[]): void {
   for (const e of entries) {
     if (e.name.startsWith(".") || e.name === "node_modules" || e.name === "dist") continue;
     const next = `${rel}/${e.name}`;
-    if (e.isDirectory()) walk(root, next, out);
-    else if (/\.(?:ts|tsx)$/.test(e.name) && !e.name.endsWith(".d.ts")) out.push(next);
+    if (e.isDirectory()) walk(root, next, out, extRe);
+    else if (extRe.test(e.name) && !e.name.endsWith(".d.ts")) out.push(next);
   }
 }
 
@@ -145,6 +155,14 @@ function buildIndex(root: string): Index {
       tests.push({ path: rel, imports, tokens: new Set(wordsOf(path.basename(rel))) });
     }
   }
+  const qaScripts: Index["qaScripts"] = [];
+  const foundQa: string[] = [];
+  walk(root, QA_ROOT, foundQa, /\.(?:mjs|js)$/);
+  for (const rel of foundQa.sort()) {
+    const text = readSafe(path.join(root, rel));
+    if (text === null) continue;
+    qaScripts.push({ path: rel, tokens: new Set(wordsOf(`${path.basename(rel)} ${text.slice(0, 1_000)}`)), text });
+  }
   const adrs: Adr[] = [];
   try {
     for (const name of fs.readdirSync(path.join(root, "docs", "adr")).sort()) {
@@ -157,7 +175,7 @@ function buildIndex(root: string): Index {
   } catch {
     // No ADR folder in this checkout.
   }
-  return { files, tests, adrs, routes };
+  return { files, tests, qaScripts, adrs, routes };
 }
 
 const cache = new Map<string, Index>();
@@ -220,6 +238,11 @@ function score(index: Index, f: PromptFinding): { files: Scored[]; routes: ApiRo
   const parts = routeParts(f.route);
   const words = [...new Set(wordsOf(findingText(f)))];
   const apiRoutes = parts.path.startsWith("/api/") ? index.routes.filter((r) => routeMatches(r.path, parts.path)) : [];
+  const routeFiles = new Set<string>();
+  const rawRoute = f.route ?? "/";
+  for (const hint of ROUTE_COMPONENTS) {
+    if (hint.match(rawRoute, parts.keys)) for (const p of hint.paths) routeFiles.add(p);
+  }
   const out: Scored[] = [];
   for (const file of index.files) {
     if (protectedReason(file.path)) continue;
@@ -229,6 +252,10 @@ function score(index: Index, f: PromptFinding): { files: Scored[]; routes: ApiRo
     if (apiRoutes.some((r) => r.file === file.path)) {
       s += 12;
       why.push("registers the route");
+    }
+    if (routeFiles.has(file.path)) {
+      s += f.proofKind === "browser" ? 10 : 4;
+      why.push(`renders ${rawRoute}`);
     }
     for (const key of parts.keys) {
       if (new RegExp(`["'\`]${key}["'\`]`).test(file.text)) {
@@ -298,6 +325,19 @@ function testFolderFor(file: string): string {
   return "apps/server/test/";
 }
 
+function pickQaScript(index: Index, f: PromptFinding): string | null {
+  if (index.qaScripts.length === 0) return null;
+  const words = new Set([...wordsOf(findingText(f)), ...routeParts(f.route).segments, ...routeParts(f.route).keys.map((k) => k.toLowerCase())]);
+  const rawRoute = f.route ?? "/";
+  let best: { path: string; score: number } | null = null;
+  for (const q of index.qaScripts) {
+    let s = q.text.includes(rawRoute) ? 4 : 0;
+    for (const w of words) if (q.tokens.has(w)) s += 2;
+    if (!best || s > best.score || (s === best.score && q.path < best.path)) best = { path: q.path, score: s };
+  }
+  return best?.path ?? null;
+}
+
 /**
  * The pack for one finding, from the checkout at `root`. Never throws: a checkout with no
  * sources (a test double, a bare clone) gets a pack that says nothing matched.
@@ -307,10 +347,11 @@ export function buildFixerPack(o: { root: string; finding: PromptFinding; sha?: 
   try {
     index = indexOf(o.root, o.sha);
   } catch {
-    index = { files: [], tests: [], adrs: [], routes: [] };
+    index = { files: [], tests: [], qaScripts: [], adrs: [], routes: [] };
   }
   const { files, routes } = score(index, o.finding);
   const test = pickTest(index, files);
+  const qaScript = o.finding.proofKind === "browser" ? pickQaScript(index, o.finding) : null;
   const adrs = pickAdrs(index, o.finding, files);
   const head = `Built by the runner from \`origin/main\`${o.sha ? ` (${o.sha.slice(0, 7)})` : ""}. It is a starting guess, not a limit: read what you need, but range-read (\`sed -n 40,150p\`, \`grep -n\`), never a whole file.`;
 
@@ -330,11 +371,19 @@ export function buildFixerPack(o: { root: string; finding: PromptFinding; sha?: 
       }
       lines.push("");
     }
-    lines.push(
-      test
-        ? `Neighbouring test: \`${test.path}\`. Put your red test in it or next to it.`
-        : `No test imports these files. Put your red test in ${testFolderFor(files[0]?.file.path ?? "apps/web/src")}.`
-    );
+    if (o.finding.proofKind === "browser") {
+      lines.push(
+        qaScript
+          ? `Browser proof: write a \`qa-script\` proof under \`apps/web/test/qa/\` (nearest script: \`${qaScript}\`). Range-read \`ops/qa/shots.mjs\` (\`sed -n 26,50p ops/qa/shots.mjs\`) or run \`node ops/qa/shots.mjs --help\`; never edit \`ops/qa/\`.`
+          : `Browser proof: write a \`qa-script\` proof at \`apps/web/test/qa/<slug>.mjs\` (no QA script exists there yet; never edit \`ops/qa/\`). Range-read \`ops/qa/shots.mjs\` (\`sed -n 26,50p ops/qa/shots.mjs\`) or run \`node ops/qa/shots.mjs --help\`.`
+      );
+    } else {
+      lines.push(
+        test
+          ? `Neighbouring test: \`${test.path}\`. Put your red test in it or next to it.`
+          : `No test imports these files. Put your red test in ${testFolderFor(files[0]?.file.path ?? "apps/web/src")}.`
+      );
+    }
     if (withAdrs && adrs.length) {
       lines.push("", "Decisions that apply (read the table of decisions, not the whole ADR):");
       for (const a of adrs) lines.push(`- \`${a.path}\`: ${clipWords(a.title.replace(/^\d+\.\s*/, ""), 110)}`);

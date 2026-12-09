@@ -94,7 +94,7 @@ describe("diff guardrails", () => {
 });
 
 describe("merge gate", () => {
-  const authorized = { kind: "auto-run" as const, proof: { head: "abc" }, review: { head: "abc" } };
+  const authorized = { kind: "auto-run" as const, proof: { head: "abc", audit: { ok: true } }, review: { head: "abc" } };
 
   it("merges only a labelled, mergeable PR with a green verify check", () => {
     expect(checkMergeReady(pr(), authorized).ok).toBe(true);
@@ -110,7 +110,10 @@ describe("merge gate", () => {
       "The proof receipt is for abc, but the PR head is def.",
       "The review approved abc, but the PR head is def."
     ]);
-    expect(checkMergeReady(pr({ headRefOid: "def" }), { ...authorized, proof: { head: "def" } })).toMatchObject({ ok: false, reviewPending: true });
+    expect(checkMergeReady(pr({ headRefOid: "def" }), { ...authorized, proof: { head: "def", audit: { ok: true } } })).toMatchObject({ ok: false, reviewPending: true });
+    // Web-affecting PRs also require a clean screenshot audit on head.
+    expect(checkMergeReady(pr(), { ...authorized, proof: { head: "abc" } }).reasons).toContain("No screenshot audit on head for this web change.");
+    expect(checkMergeReady(pr(), { ...authorized, proof: { head: "abc", audit: { ok: false } } }).reasons).toContain("The screenshot audit failed on head.");
     // The review runs only when everything else holds.
     expect(checkMergeReady(pr(), { ...authorized, review: null })).toMatchObject({ ok: false, reasons: ["No review approval."], reviewPending: true });
     expect(checkMergeReady(pr({ mergeable: "CONFLICTING" }), { ...authorized, review: null }).reviewPending).toBe(false);

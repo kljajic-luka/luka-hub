@@ -169,11 +169,11 @@ describe("finding store", () => {
     expect(s.claim("a1-run", 1, later(1))).toBeNull();
   });
 
-  it("keeps browser findings ranked but unclaimed until slice 4", () => {
+  it("claims browser findings now that slice 4 has qa-script proofs", () => {
     const s = store();
-    s.observe(input({ invariant: "contrast-aa", proofKind: "browser" }), t0);
-    expect(s.claim("a1-run", 1, later(1))).toBeNull();
-    expect(s.counts()).toMatchObject({ queued: 1, waitingForBrowser: 1 });
+    const f = s.observe(input({ invariant: "contrast-aa", proofKind: "browser" }), t0).finding;
+    expect(s.claim("a1-run", 1, later(1))?.id).toBe(f.id);
+    expect(s.counts()).toMatchObject({ queued: 0, claimed: 1, waitingForBrowser: 0 });
   });
 
   it("a released finding goes back to the queue until it has had three runs", () => {
@@ -260,6 +260,15 @@ describe("sources", () => {
     expect(found[1].action).toBe("request /api/threads/:id");
     expect(found[1].evidence).toBe("404 fetch http://127.0.0.1:4123/api/threads/abc12345");
     expect(found[3].evidence).toContain('"Paused" ratio 4.1');
+
+    const routed = shotsFindings({
+      consoleErrors: [{ route: "/?autoRuns=1", width: 390, theme: "dark", message: "ReferenceError: x is not defined" }],
+      httpErrors: [{ route: "/thread", width: 320, theme: "light", url: "http://127.0.0.1:4123/api/threads/abc12345", status: 500, type: "fetch" }]
+    });
+    expect(routed.map((f) => [f.journey, f.route, f.invariant])).toEqual([
+      ["/", "/?autoRuns=1", "console-error"],
+      ["/thread", "/thread", "http-5xx"]
+    ]);
   });
 
   it("scores impact x frequency x confidence / effort", () => {

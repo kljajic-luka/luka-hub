@@ -19,7 +19,7 @@ export type FindingStatus = (typeof FINDING_STATUSES)[number];
 /** Statuses a finding never leaves on its own: a new sighting only adds an observation. */
 export const TOMBSTONES: readonly FindingStatus[] = ["resolved", "declined", "reverted"];
 
-/** `vitest` can be proved today; `browser` waits for slice 4's browser proofs. */
+/** `vitest` and `browser` (`qa-script`) findings are both claimable since slice 4. */
 export type ProofKind = "vitest" | "browser";
 export type FindingSource = "luka" | "qa-kit";
 /** Changes an agent never decides alone: these go to Luka instead of the queue. */
@@ -215,8 +215,8 @@ export function frictionFinding(input: FrictionInput): FindingInput | { error: s
 
 /** The parts of `ops/qa/shots.mjs`'s `shots.json` the queue reads. */
 export interface ShotsManifest {
-  consoleErrors?: unknown[];
-  httpErrors?: { url?: string; status?: number; type?: string }[];
+  consoleErrors?: (string | { message?: string; text?: string; route?: string; width?: number; theme?: string })[];
+  httpErrors?: { url?: string; status?: number; type?: string; route?: string; width?: number; theme?: string }[];
   overflowIssues?: { route?: string; width?: number; theme?: string; [k: string]: unknown }[];
   contrastIssues?: { route?: string; width?: number; theme?: string; text?: string; ratio?: number; [k: string]: unknown }[];
 }
@@ -224,7 +224,7 @@ export interface ShotsManifest {
 /**
  * The QA kit's structured issues as findings, one per key with every matching issue of
  * this sweep in one observation. Overflow and contrast only show in a rendered page, so
- * they are `browser` findings: kept and ranked, but not claimed until slice 4.
+ * they are `browser` findings (proved with `qa-script` since slice 4).
  */
 export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInput[] {
   const groups = new Map<string, { input: FindingInput; evidence: string[] }>();
@@ -235,20 +235,22 @@ export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInpu
     if (g.evidence.length < 12 && !g.evidence.includes(evidence)) g.evidence.push(evidence);
     groups.set(k, g);
   };
-  const journey = normalizePath(route);
   for (const raw of manifest.consoleErrors ?? []) {
-    const msg = String(raw ?? "").trim();
+    const obj = typeof raw === "object" && raw !== null ? raw : null;
+    const msg = (obj ? String(obj.message ?? obj.text ?? "") : String(raw ?? "")).trim();
     if (!msg) continue;
+    const r = obj && typeof obj.route === "string" ? obj.route : route;
+    const where = obj && obj.width ? `${obj.width}px ${obj.theme ?? ""}: `.trim() + " " : "";
     const firstLine = msg.split("\n")[0] ?? msg;
     add(
       {
         source: "qa-kit",
-        journey,
+        journey: normalizePath(r),
         action: `load: ${normalizeText(firstLine, 70)}`,
         stateClass: "any",
         invariant: "console-error",
-        title: clipWords(`Console error on ${route}: ${firstLine}`, 120),
-        route,
+        title: clipWords(`Console error on ${r}: ${firstLine}`, 120),
+        route: r,
         evidence: "",
         proofKind: "vitest",
         impact: 3,
@@ -256,22 +258,24 @@ export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInpu
         effort: 2,
         invariantHint: "Loading the page logs no console error."
       },
-      clipWords(msg, 400)
+      clipWords(`${where}${msg}`, 400)
     );
   }
   for (const h of manifest.httpErrors ?? []) {
     if (!h?.url) continue;
+    const r = typeof h.route === "string" ? h.route : route;
     const status = Number(h.status) || 0;
     const target = normalizePath(h.url);
+    const where = h.width ? `${h.width}px ${h.theme ?? ""}: `.trim() + " " : "";
     add(
       {
         source: "qa-kit",
-        journey,
+        journey: normalizePath(r),
         action: `request ${target}`,
         stateClass: "any",
         invariant: status >= 500 ? "http-5xx" : "http-4xx",
-        title: clipWords(`${status || "Failed"} from ${target} on ${route}`, 120),
-        route,
+        title: clipWords(`${status || "Failed"} from ${target} on ${r}`, 120),
+        route: r,
         evidence: "",
         proofKind: "vitest",
         impact: status >= 500 ? 4 : 3,
@@ -279,7 +283,7 @@ export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInpu
         effort: 2,
         invariantHint: `The request to ${target} that the page makes answers without an error.`
       },
-      `${status} ${h.type ?? ""} ${h.url}`.replace(/\s+/g, " ").trim()
+      `${where}${status} ${h.type ?? ""} ${h.url}`.replace(/\s+/g, " ").trim()
     );
   }
   for (const o of manifest.overflowIssues ?? []) {
@@ -479,7 +483,7 @@ export const FINDINGS_SCHEMA = `
     ON finding_observations(finding_id, observed_at);
 `;
 
-const CLAIMABLE = `proof_kind = 'vitest' AND (status = 'queued' OR (status IN ('claimed', 'building') AND lease_until <= ?))`;
+const CLAIMABLE = `proof_kind IN ('vitest', 'browser') AND (status = 'queued' OR (status IN ('claimed', 'building') AND lease_until <= ?))`;
 
 /**
  * The queue on the hub's SQLite file. The hub and the CLI fallback open the same file, so
@@ -511,8 +515,7 @@ export class FindingStore {
     for (const r of this.db.prepare(`SELECT status, COUNT(*) AS n FROM findings GROUP BY status`).all() as { status: FindingStatus; n: number }[]) {
       out[r.status] = Number(r.n);
     }
-    const browser = this.db.prepare(`SELECT COUNT(*) AS n FROM findings WHERE status = 'queued' AND proof_kind = 'browser'`).get() as { n: number };
-    return { ...out, waitingForBrowser: Number(browser.n) };
+    return { ...out, waitingForBrowser: 0 };
   }
 
   observations(findingId: number, limit = 5): FindingObservation[] {
@@ -611,7 +614,7 @@ export class FindingStore {
   /**
    * The atomic claim: the best eligible finding (queued, or claimed with an expired lease)
    * moves to `claimed` for this run with a new fencing token, in one write transaction.
-   * Browser findings wait for slice 4. Returns null when nothing is eligible.
+   * Both `vitest` and `browser` findings are eligible. Returns null when nothing is queued.
    */
   claim(runId: string, slot: number, now: Date, leaseMs = FINDING_LEASE_MS): (Finding & { claim: FindingClaim }) | null {
     const at = now.toISOString();

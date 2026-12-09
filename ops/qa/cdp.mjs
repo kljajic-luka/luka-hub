@@ -199,7 +199,7 @@ export async function connect(wsUrl) {
     };
     const click = async (selector) => {
       await waitFor(selector);
-      await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: "center" }); el.click(); return true; })()`);
+      await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: "center" }); el.focus?.(); el.click(); return true; })()`);
       await sleep(350);
     };
     /** Clicks the first visible button or link whose visible text contains `text` (waits up to 10s). */
