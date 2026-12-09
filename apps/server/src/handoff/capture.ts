@@ -51,6 +51,10 @@ function git(cwd: string, args: string[], diffExit = false): Promise<string | nu
   });
 }
 
+export async function readHandoffHead(cwd: string | undefined): Promise<string | null> {
+  return cwd ? (await git(cwd, ["rev-parse", "--verify", "HEAD"]))?.trim() || null : null;
+}
+
 export async function gitCursorIsAncestor(cwd: string | undefined, snapshot: GitHandoffTruth, cursor: AgentSessionCursor): Promise<boolean> {
   return Boolean(cwd && snapshot.head && cursor.lastSeenHeadSha &&
     /^([a-f0-9]{40}|[a-f0-9]{64})$/.test(cursor.lastSeenHeadSha) &&
@@ -64,20 +68,21 @@ export async function captureGitHandoff(cwd: string | undefined, requestedBase?:
   const empty = { truth: EMPTY_GIT, patch: "", complete: false };
   if (!cwd) return empty;
   const [headOutput, branchOutput] = await Promise.all([
-    git(cwd, ["rev-parse", "--verify", "HEAD"]),
+    readHandoffHead(cwd),
     git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])
   ]);
   if (!headOutput) return empty;
-  const head = headOutput.trim();
+  const head = headOutput;
   const base = requestedBase && /^([a-f0-9]{40}|[a-f0-9]{64})$/.test(requestedBase) &&
     await git(cwd, ["cat-file", "-e", `${requestedBase}^{commit}`]) !== null ? requestedBase : head;
   const diffArgs = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"];
-  const [stat, status, trackedPatch, untracked, commits] = await Promise.all([
+  const [stat, status, trackedPatch, untracked, commits, dirty] = await Promise.all([
     git(cwd, [...diffArgs, "--numstat", "-z", base, "--"]),
     git(cwd, [...diffArgs, "--name-status", "-z", base, "--"]),
     git(cwd, [...diffArgs, "--binary", base, "--"]),
     git(cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--"]),
-    base === head ? Promise.resolve("") : git(cwd, ["log", "--format=%h %s", `${base}..${head}`])
+    base === head ? Promise.resolve("") : git(cwd, ["log", "--format=%h %s", `${base}..${head}`]),
+    git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames"])
   ]);
   const statuses = status?.split("\0") ?? [];
   const fileStatuses = new Map<string, GitHandoffFile["status"]>();
@@ -104,9 +109,17 @@ export async function captureGitHandoff(cwd: string | undefined, requestedBase?:
   [...files.values()].forEach((file, index) => {
     file.hunks = extractHunks(blocks[index] ?? "");
   });
+  // A staged change can be cancelled by an unstaged edit and disappear from the
+  // net diff. It still invalidates the receiving session's view of the worktree.
+  for (const entry of dirty?.split("\0") ?? []) {
+    const file = entry.slice(3);
+    if (file && !files.has(file)) {
+      files.set(file, { path: file, status: "modified", additions: 0, deletions: 0, hunks: [] });
+    }
+  }
   const untrackedFiles = (untracked ?? "").split("\0").filter(Boolean);
   const extraPatches: string[] = [];
-  let complete = stat !== null && status !== null && untracked !== null && trackedPatch !== null && commits !== null;
+  let complete = stat !== null && status !== null && untracked !== null && trackedPatch !== null && commits !== null && dirty !== null;
   // Keep concurrent git processes bounded even when a turn generates many files.
   for (let i = 0; i < untrackedFiles.length; i += 12) {
     const batch = await Promise.all(untrackedFiles.slice(i, i + 12).map(async (file) => {
@@ -246,7 +259,7 @@ export async function captureTurnEvidence(input: {
     const text = [input.error || "Turn aborted", ...failingOutputs].join("\n\n");
     const pointer = await offloadOutput(dir, seq, "turn_error", text);
     pointers.push(pointer);
-    lastError = { text: input.error || "Turn aborted", pointer };
+    lastError = { text, pointer };
   }
   const receipts = [...verification.values()].sort((a, b) => Number(b.failed) - Number(a.failed) || b.turnSeq - a.turnSeq);
   const recentPointers = input.prior?.pointers.filter((pointer) => /[/](artifacts|turns)[/]/.test(pointer.path)).slice(0, 12) ?? [];

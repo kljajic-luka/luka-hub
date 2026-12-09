@@ -63,6 +63,7 @@ export interface ClaudeCodeConfig {
 export interface ClaudeRateLimitSnapshot {
   observedAt: string;
   status?: string;
+  usingOverage?: boolean;
   windows: QuotaWindow[];
 }
 
@@ -105,6 +106,7 @@ export function parseClaudeRateLimitEvent(
   return {
     observedAt: writtenAt && !Number.isNaN(Date.parse(writtenAt)) ? writtenAt : now.toISOString(),
     status: typeof info?.status === "string" ? info.status : undefined,
+    ...(typeof info?.isUsingOverage === "boolean" ? { usingOverage: info.isUsingOverage } : {}),
     windows
   };
 }
@@ -626,7 +628,7 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
         const reportedExit = toolResult?.exitCode ?? toolResult?.exit_code;
         const exitMatch = /^Exit code (\d+)\b/i.exec(rawToolOutput);
         const toolExitCode = Number.isInteger(reportedExit) ? Number(reportedExit)
-          : exitMatch ? Number(exitMatch[1]) : block.is_error === false ? 0 : undefined;
+          : exitMatch ? Number(exitMatch[1]) : !block.is_error ? 0 : undefined;
         events.push({
           type: "tool",
           agent: agentId,
@@ -682,7 +684,10 @@ export function parseClaudeNdjsonLine(line: string, agentId = "claude"): AgentEv
 
   if (data.type === "system") {
     const model = typeof data.model === "string" ? data.model : undefined;
-    return [{ type: "start", agent: agentId, conversationId: sessionId, ...(model ? { model } : {}), raw: data }];
+    return [{
+      type: "start", agent: agentId, conversationId: sessionId, ...(model ? { model } : {}),
+      ...(data.subtype === "compact_boundary" ? { sessionCompacted: true } : {}), raw: data
+    }];
   }
 
   return [{ type: "delta", agent: agentId, text: "", conversationId: sessionId, raw: data }];

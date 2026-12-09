@@ -183,6 +183,7 @@ export interface AgentResponse {
   error?: string;
   usage?: UsageSignal;
   contextUsage?: ContextWindowUsage;
+  sessionCompacted?: boolean;
   activity?: AgentActivityItem[];
   changedFiles?: FileChangeSummary[];
   worktreePath?: string;
@@ -227,6 +228,7 @@ export interface AgentEvent {
   raw?: unknown;
   usage?: UsageSignal;
   contextUsage?: ContextWindowUsage;
+  sessionCompacted?: boolean;
   changedFiles?: FileChangeSummary[];
   worktreePath?: string;
   worktreeBranch?: string;

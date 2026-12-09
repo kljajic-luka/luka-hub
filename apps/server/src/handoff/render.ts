@@ -19,7 +19,7 @@ export function pointerLine(pointer: HandoffPointer): string {
   return `${pointer.path} (${pointer.lines} lines — ${pointer.summary})`;
 }
 
-function budgetSections(sections: string[][], overflowPath?: string): string {
+export function budgetSections(sections: string[][], overflowPath?: string): string {
   const complete = sections.filter((section) => section.length > 1).flatMap((section) => [...section, ""]).join("\n").trim();
   if (estimateHandoffTokens(complete) <= HANDOFF_TOKEN_LIMIT) return complete;
   const notice = overflowPath ? `\n\nRead the complete handoff evidence at ${overflowPath}.` : "\n\nAdditional entries omitted.";
@@ -47,7 +47,7 @@ function verificationLines(ledger: LivingHandoffLedger, intent: HandoffIntentMod
   });
 }
 
-function ledgerSections(ledger: LivingHandoffLedger, intent: HandoffIntentMode): string[][] {
+export function ledgerSections(ledger: LivingHandoffLedger, intent: HandoffIntentMode): string[][] {
   const decisions = ["## Pinned user decisions and constraints", ...ledger.pinnedDecisions.map((decision) => `- ${decision}`)];
   const verification = ["## Verification truth", ...verificationLines(ledger, intent)];
   const goal = ["## Goal", ledger.goal];
@@ -64,7 +64,7 @@ function ledgerSections(ledger: LivingHandoffLedger, intent: HandoffIntentMode):
     goal,
     decisions,
     ["## Last turn failure", ...(lastError && intent === "unstick"
-      ? [lastError.pointer ? pointerLine(lastError.pointer) : lastError.text]
+      ? [...(lastError.pointer ? [pointerLine(lastError.pointer)] : []), lastError.text]
       : lastError ? [lastError.text.slice(0, 200)] : [])],
     verification,
     ["## Workspace and Git truth",

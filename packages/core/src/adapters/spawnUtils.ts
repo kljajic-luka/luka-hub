@@ -236,6 +236,7 @@ export async function collectStreamEvents(
   let error: string | undefined;
   let usage: UsageSignal | undefined;
   let contextUsage: ContextWindowUsage | undefined;
+  let sessionCompacted = false;
   let model: string | undefined;
   let contextWindow: number | undefined;
   let changedFiles: FileChangeSummary[] | undefined;
@@ -246,6 +247,7 @@ export async function collectStreamEvents(
 
   for await (const ev of events) {
     if (ev.type === "tool") onToolEvent?.(ev);
+    sessionCompacted ||= Boolean(ev.sessionCompacted);
     if (ev.conversationId) conversationId = ev.conversationId;
     if (ev.resultPath) resultPath = ev.resultPath;
     if (ev.usage) usage = ev.usage;
@@ -296,6 +298,7 @@ export async function collectStreamEvents(
     text,
     conversationId,
     pending: pending || undefined,
+    ...(sessionCompacted ? { sessionCompacted } : {}),
     resultPath,
     error,
     usage:
