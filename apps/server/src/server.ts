@@ -1425,14 +1425,6 @@ export function createAppServer(deps: AppServerDeps) {
 
       const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
 
-      if (target.activeThread) {
-        db.addMessage({
-          threadId: target.activeThread.id,
-          role: "user",
-          content: body.prompt
-        });
-      }
-
       const chatRunId = randomUUID();
       const handoff = await prepareChatHandoff({
         thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
@@ -1476,6 +1468,14 @@ export function createAppServer(deps: AppServerDeps) {
         includeContext: body.includeContext,
         runId: chatRunId
       });
+      if (target.activeThread) {
+        db.addMessage({
+          threadId: target.activeThread.id,
+          role: "user",
+          content: body.prompt
+        });
+      }
+
       const startedAt = Date.now();
       const rawResponse = await adapter.send({
         prompt: body.prompt,
@@ -1601,10 +1601,9 @@ export function createAppServer(deps: AppServerDeps) {
     }
   });
 
-  function saveQuestionReply(
+  function validateQuestionReply(
     threadId: string,
-    reply: { messageId?: string; answers?: Record<string, string | string[]> },
-    prompt: string
+    reply: { messageId?: string; answers?: Record<string, string | string[]> }
   ) {
     const message = typeof reply.messageId === "string" ? db.getMessage(reply.messageId) : null;
     const questions = message?.metadata?.questions as InteractiveQuestion[] | undefined;
@@ -1628,7 +1627,7 @@ export function createAppServer(deps: AppServerDeps) {
         })) {
       throw new HttpError(400, "Provide an answer for each question");
     }
-    return db.addQuestionReply(message.id, threadId, answers, prompt);
+    return { messageId: message.id, questions, answers };
   }
 
   app.post("/api/chat/stream", async (c) => {
@@ -1669,6 +1668,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     let run: RunSnapshot | undefined;
     try {
+      const reply = thread && body.questionReply ? validateQuestionReply(thread.id, body.questionReply) : undefined;
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
@@ -1717,6 +1717,10 @@ export function createAppServer(deps: AppServerDeps) {
       });
 
       const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
+      if (reply) {
+        const card = priorMessages.find((message) => message.id === reply.messageId);
+        if (card) card.metadata = { ...card.metadata, questionAnswers: reply.answers };
+      }
 
       const promptText = body.prompt;
       const streamRunId = randomUUID();
@@ -1764,22 +1768,18 @@ export function createAppServer(deps: AppServerDeps) {
       });
 
       const userMessage = target.activeThread
-        ? body.questionReply
-          ? saveQuestionReply(target.activeThread.id, body.questionReply, promptText)
+        ? reply
+          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText)
           : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
         : null;
-      if (target.activeThread && body.questionReply?.messageId && body.questionReply.answers) {
-        const qMsg = db.getMessage(body.questionReply.messageId);
-        const msgQuestions = qMsg?.metadata?.questions as InteractiveQuestion[] | undefined;
-        if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
-          await syncResolvedQuestionsToState({
-            workspace,
-            store,
-            thread: target.activeThread,
-            questions: msgQuestions,
-            answers: body.questionReply.answers
-          });
-        }
+      if (target.activeThread && reply) {
+        await syncResolvedQuestionsToState({
+          workspace,
+          store,
+          thread: target.activeThread,
+          questions: reply.questions,
+          answers: reply.answers
+        });
       }
 
       run = runs.start(

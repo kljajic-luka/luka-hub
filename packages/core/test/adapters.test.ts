@@ -1246,6 +1246,27 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
 });
 
 describe("handoff tool evidence", () => {
+  it("adds the dynamic-section flag only when the installed CLI advertises it", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "hub-claude-help-"));
+    tempDirs.push(dir);
+    for (const supported of [true, false]) {
+      const bin = path.join(dir, supported ? "new-claude" : "old-claude");
+      const help = supported ? "--exclude-dynamic-system-prompt-sections" : "Usage: claude -p";
+      await fs.writeFile(bin, [
+        "#!/bin/sh",
+        `if [ "$1" = "--help" ]; then echo '${help}'; exit 0; fi`,
+        "result=absent",
+        'for arg in "$@"; do',
+        '  if [ "$arg" = "--exclude-dynamic-system-prompt-sections" ]; then result=present; fi',
+        "done",
+        'echo "$result"'
+      ].join("\n"), { mode: 0o700 });
+      const adapter = new ClaudeCodeAdapter({ bin, requireIsolatedConfig: false });
+      const response = await adapter.send({ prompt: "probe", cwd: dir });
+      expect(response.text.trim()).toBe(supported ? "present" : "absent");
+    }
+  });
+
   it("preserves Claude command and exit output alongside clipped display fields", () => {
     const output = "Exit code 7\n" + "full result line\n".repeat(600);
     const [start] = parseClaudeNdjsonLine(JSON.stringify({

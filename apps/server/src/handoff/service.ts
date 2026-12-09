@@ -83,24 +83,27 @@ export async function prepareHandoff(input: HandoffThreadInput & {
     ...ledger, git: deltaGit.truth, recentTurns: ledger.recentTurns.slice(0, interveningTurns),
     verification: ledger.verification.filter((receipt) => receipt.failed || receipt.turnSeq > (cursor?.lastSeenTurnSeq ?? 0))
   };
+  const manifestPath = path.join(dir, "manifest.json");
+  const evidencePath = path.join(dir, "turns", `handoff_${String(turnSeq + 1).padStart(4, "0")}.md`);
+  const invalidations = invalidatedFiles.length ? invalidatedFiles.map((file) => `- ${JSON.stringify(file)}`) : ["None"];
+  const invalidationSection = [INVALIDATED_FILES_HEADER, ...invalidations];
   const deltaPatchTokens = estimateHandoffTokens([
-    INVALIDATED_FILES_HEADER, ...invalidatedFiles.map((file) => JSON.stringify(file)),
-    ...ledgerSections(deltaLedger, intent).flat()
+    ...invalidationSection, ...ledgerSections(deltaLedger, intent).flat()
   ].join("\n"));
+  const fitsInvalidationList = estimateHandoffTokens([
+    ...invalidationSection, "", `Read the complete handoff evidence at ${evidencePath}.`
+  ].join("\n")) <= HANDOFF_TOKEN_LIMIT;
   const decision = chooseHandoffSyncMode({
     toAgent, intentMode: intent,
     cursor: cursor?.cliSessionId === saved ? cursor : undefined,
     gitBranchChangedOrReset: !ancestor || !deltaGit.complete,
-    nowMs: Date.now(), onUsageCredits: input.onUsageCredits, interveningTurns, deltaPatchTokens
+    nowMs: Date.now(), onUsageCredits: input.onUsageCredits, interveningTurns,
+    deltaPatchTokens: fitsInvalidationList ? deltaPatchTokens : Number.POSITIVE_INFINITY
   });
-  const manifestPath = path.join(dir, "manifest.json");
-  const evidencePath = path.join(dir, "turns", `handoff_${String(turnSeq + 1).padStart(4, "0")}.md`);
   const warm = decision.syncMode === "resume_delta";
   const invalidated = warm ? invalidatedFiles : [];
-  const invalidations = invalidated.length
-    ? invalidated.map((file) => `- ${JSON.stringify(file)}`) : ["None"];
   const completeSections = warm
-    ? [[INVALIDATED_FILES_HEADER, ...invalidations], ...ledgerSections(deltaLedger, intent)]
+    ? [invalidationSection, ...ledgerSections(deltaLedger, intent)]
     : ledgerSections(ledger, intent);
   if (!prior && thread.compactedSummary?.trim() && intent !== "critique") {
     completeSections.splice(1, 0, ["## Previous compacted handoff", thread.compactedSummary.trim()]);

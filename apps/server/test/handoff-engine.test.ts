@@ -68,6 +68,10 @@ it("captures committed and dirty changes, including unusual paths, and detects a
     { path: "new\tname.txt", status: "added", additions: 1, deletions: 0 }
   ]);
   expect(result.patch).toContain("+untracked");
+  git("revert", "--no-edit", later);
+  const reverted = await captureGitHandoff(dir, base);
+  expect(reverted.truth.files).toContainEqual({ path: "code.ts", status: "modified", additions: 0, deletions: 0, hunks: [] });
+  expect(reverted.patch).not.toContain("+  return 2;");
   expect(await gitCursorIsAncestor(dir, result.truth, { ...cursor, lastSeenHeadSha: base })).toBe(true);
   git("reset", "--hard", base);
   const reset = await captureGitHandoff(dir);

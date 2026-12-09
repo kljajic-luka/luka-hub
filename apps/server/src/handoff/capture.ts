@@ -161,7 +161,7 @@ export async function captureGitHandoff(cwd: string | undefined, requestedBase?:
   const patch = [trackedPatch ?? "", ...extraPatches].join("");
   return {
     truth: {
-      branch: branchOutput?.trim() || null, base, head, treeHash: complete ? hash(`${head}\0${patch}`) : null,
+      branch: branchOutput?.trim() || null, base, head, treeHash: complete ? hash(`${head}\0${dirty}\0${patch}`) : null,
       commits: commits?.trimEnd().split("\n").filter(Boolean) ?? [],
       files: [...files.values()]
     },
