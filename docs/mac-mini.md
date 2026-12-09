@@ -2,6 +2,8 @@
 
 Phase 1 runs the hub around the clock on the Mac mini M6 with plain script collectors and a 07:15 morning brief. There is no LLM yet. The MacBook keeps its interactive hub with the watch loop off.
 
+Moving in from the work MacBook (repos, hub database, Claude memory, accounts)? Start with [the migration runbook](ideas/2026-12-09-mac-mini-migration.md): it clones from GitHub, restores one encrypted carry file (`npm run carry`) and then continues here.
+
 Every step below is something Luka runs himself on the Mac mini. The scripts only print and check settings; they never run `sudo`.
 
 ```bash
