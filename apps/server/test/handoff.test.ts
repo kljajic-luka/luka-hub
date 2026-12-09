@@ -153,3 +153,18 @@ it("falls back when the Claude cursor is cold and clears it on reset", async () 
   expect(f.db.handoffs.cursor(f.thread.id, "claude")).toBeUndefined();
   expect((await f.preview("claude")).decisionReason).toBe("no_cursor_session");
 });
+
+
+it("seeds a deterministic Git ledger for a legacy Antigravity account-resume fallback", async () => {
+  const f = await fixture();
+  f.db.addMessage({ threadId: f.thread.id, role: "user", content: "Preserve the existing session" });
+  f.db.addMessage({ threadId: f.thread.id, role: "assistant", agent: "antigravity", content: "First change ready" });
+  f.db.updateThread(f.thread.id, { agentSessions: { antigravity: "legacy-agy" } });
+  await writeFile(path.join(f.repo, "index.ts"), "export const version = 3;\n");
+  expect(f.db.handoffs.ledger(f.thread.id)).toBeUndefined();
+  expect((await f.chat("antigravity", "Continue on the selected account")).status).toBe(200);
+  const request = f.requests.at(-1)?.[1];
+  expect(request?.conversationId).toBe("legacy-agy");
+  expect(request?.resumeFallbackContext).toContain("Preserve the existing session");
+  expect(request?.resumeFallbackContext).toContain('"index.ts" modified');
+});

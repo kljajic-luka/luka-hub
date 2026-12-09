@@ -1,8 +1,6 @@
 import { execFile } from "node:child_process";
 import type { HubDatabase, MessageRecord, ThreadRecord, WorkspaceRecord } from "./db.js";
 import { captureHandoffLedger } from "./handoff/service.js";
-import { makeLivingHandoffLedger } from "./handoff/capture.js";
-import { renderLivingHandoffLedger } from "./handoff/render.js";
 
 export interface CompactSessionResult {
   thread: ThreadRecord;
@@ -18,13 +16,20 @@ function clipText(raw: string, max: number): string {
 }
 
 /** Deterministic fallback for a refused cross-account or stale CLI resume. */
-export function buildResumeHandoffBrief(db: HubDatabase, thread: ThreadRecord, messages: MessageRecord[]): string {
-  return db.handoffs.ledger(thread.id)?.markdown || thread.compactedSummary?.trim() ||
-    renderLivingHandoffLedger(makeLivingHandoffLedger({
-      title: thread.title,
-      messages,
-      git: { branch: null, head: null, base: null, treeHash: null, commits: [], files: [] }
-    }), "continue");
+export async function buildResumeHandoffBrief(opts: {
+  db: HubDatabase;
+  hubDir: string;
+  thread: ThreadRecord;
+  workspace: WorkspaceRecord;
+  cwd?: string;
+}): Promise<string> {
+  const prior = opts.db.handoffs.ledger(opts.thread.id);
+  if (prior) return prior.markdown;
+  return captureHandoffLedger({
+    db: opts.db, hubDir: opts.hubDir, thread: opts.thread,
+    cwd: opts.cwd ?? opts.thread.worktreePath ?? opts.workspace.path,
+    repoRoot: opts.workspace.kind === "repo" ? opts.workspace.path : undefined
+  });
 }
 
 /**

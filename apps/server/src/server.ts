@@ -724,7 +724,9 @@ export function createAppServer(deps: AppServerDeps) {
     if (opts.adapter.stub || !opts.savedConversationId || !opts.thread) {
       return undefined;
     }
-    const brief = opts.handoffMarkdown ?? buildResumeHandoffBrief(db, opts.thread, db.listMessages(opts.thread.id));
+    const brief = opts.handoffMarkdown ?? await buildResumeHandoffBrief({
+      db, hubDir, thread: opts.thread, workspace: opts.workspace, cwd: opts.cwd
+    });
     const fresh = await buildTurnContext({
       store: opts.store,
       workspace: opts.workspace,
