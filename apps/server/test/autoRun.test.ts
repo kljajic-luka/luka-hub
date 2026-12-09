@@ -169,9 +169,11 @@ describe("prompt", () => {
       claimFile: "/r/claim.txt",
       boardFile: "/r/board.md",
       resultFile: "/r/result.json",
-      proofFile: "/r/proof.json"
+      proofFile: "/r/proof.json",
+      pack: "- `apps/web/src/components/AutoRunSupervisor.tsx`: `Card` (read 40-120)"
     });
     expect(out).not.toMatch(/\{\{[A-Z_]+\}\}/);
+    expect(out).toContain("## Where to look\n\n- `apps/web/src/components/AutoRunSupervisor.tsx`");
     expect(out).toContain("/r/proof.json");
     expect(out).toContain("## Your finding: F7");
     expect(out).toContain("**F7: Resume takes a scroll on the phone**");

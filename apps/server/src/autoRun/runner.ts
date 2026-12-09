@@ -9,6 +9,7 @@ import {
   AUTO_RUN_EFFORT,
   AUTO_RUN_LABEL,
   AUTO_RUN_MODEL,
+  AUTO_RUN_MODEL_LABEL,
   REQUIRED_CHECK,
   SIZE_LIMITS,
   autoRunBranchName,
@@ -23,16 +24,23 @@ import {
   type MergeAuthorization,
   type PullRequestSnapshot
 } from "./guardrails.js";
-import { AutoRunLedger, localDay, type AutoRunPhase, type AutoRunProof, type AutoRunRecord } from "./ledger.js";
+import { AutoRunLedger, attemptSpent, emptyUsage, localDay, withTurn, type AutoRunBreach, type AutoRunPhase, type AutoRunProof, type AutoRunRecord, type AutoRunTurnNow } from "./ledger.js";
+import { TASK_CHAR_BUDGET, buildFixerPack, estimateTokens } from "./pack.js";
+import { quotaRoom, readingFromUsage, type QuotaReading } from "./quota.js";
+import { STAGE_BUDGETS, breachOf, canRepair, describeBreach, triageBreach, turnCeilings, type BudgetBreach } from "./budget.js";
+import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
+import type { BreachFacts } from "./budget.js";
 import { parseProofSpec, proofSection, verifyProof, type ProofEnv, type ProofReceipt, type ProofVerdict } from "./proof.js";
 import { formatFindings, runReview, type Reviewer, type ReviewOutcome } from "./review.js";
 import {
   buildRepairPrompt,
   buildSteerFallbackContext,
   buildSteerPrompt,
+  buildWrapUpPrompt,
   fillAutoRunPrompt,
   formatPrContext,
   readClaim,
+  promptSizes,
   readPromptTemplate,
   renderBoard,
   repairSummary,
@@ -237,6 +245,8 @@ interface TurnSpec {
   steer?: string;
   /** The repair's one-line summary, when this turn is a repair (ADR 0028). */
   repair?: string;
+  /** The short turn after a budget stop that only writes the result file (ADR 0032 slice 3). */
+  wrapUp?: boolean;
   fallback?: string;
 }
 
@@ -384,6 +394,8 @@ export class AutoRunner {
   private readonly publishOrder: string[] = [];
   /** The HEAD each run last passed the local checks on, so publishing skips a repeat. */
   private readonly checkedHead = new Map<string, string>();
+  /** The newest `agy usage` reading per slot, for the supervisor and the ledger. */
+  private readonly quotaSeen = new Map<number, QuotaReading>();
   /** Runs started while others still work join their batch: one summary per batch. */
   private readonly batches = new Map<string, { pending: number; ids: string[] }>();
   private boardTimer: NodeJS.Timeout | null = null;
@@ -568,6 +580,43 @@ export class AutoRunner {
     return res.code === 0 && new RegExp(`\\b${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT}\\b`).test(res.stdout);
   }
 
+  /**
+   * The account's quota for the auto-run model, from `agy usage --json` run with that slot's
+   * own HOME (read-only: it spends no quota). Null when agy gave nothing usable.
+   */
+  async readQuota(slot: number, signal?: AbortSignal): Promise<QuotaReading | null> {
+    const env = buildAntigravityChildEnv(process.env, { home: this.accountHome(slot) });
+    const res = await this.sh(this.opts.agyBin, ["usage", "--json"], { cwd: this.opts.repoDir, env, timeoutMs: 30_000, ...(signal ? { signal } : {}) });
+    if (res.code !== 0) return null;
+    try {
+      const reading = readingFromUsage(JSON.parse(res.stdout), AUTO_RUN_MODEL_LABEL, this.now());
+      if (reading) this.quotaSeen.set(slot, reading);
+      return reading;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The newest quota reading of a slot, for the supervisor (undefined before the first batch). */
+  lastQuota(slot: number): QuotaReading | undefined {
+    return this.quotaSeen.get(slot);
+  }
+
+  /**
+   * Before a slot claims a finding: skip it when its limiting window has too little left.
+   * Per account, so a slot with room still starts while another waits. When agy cannot be
+   * read the slot starts anyway (the pushback pause is the backstop), and the log says so.
+   */
+  private async quotaGate(slot: number): Promise<{ reading: QuotaReading | null; skip?: string }> {
+    const reading = await this.readQuota(slot);
+    if (!reading) {
+      this.log(`A${slot}: could not read its quota (agy usage gave nothing usable); starting without the headroom check.`);
+      return { reading };
+    }
+    const room = quotaRoom(reading);
+    return room.ok ? { reading } : { reading, skip: `${room.reason}, so it did not start.` };
+  }
+
   async prContext(): Promise<string> {
     const list = async (state: string, limit: number): Promise<PrSummary[]> => {
       const res = await this.gh(["pr", "list", "--state", state, "--limit", String(limit), "--json", "number,title,headRefName"]);
@@ -595,6 +644,7 @@ export class AutoRunner {
     const accounts = this.accounts();
     const skipped: string[] = [];
     const eligible: number[] = [];
+    const readings = new Map<number, QuotaReading>();
     for (const slot of slots) {
       if (!accounts.find((a) => a.slot === slot)?.signedIn) {
         skipped.push(`A${slot} is not signed in.`);
@@ -609,6 +659,12 @@ export class AutoRunner {
         skipped.push(`A${slot} is already working.`);
         continue;
       }
+      const gate = await this.quotaGate(slot);
+      if (gate.skip) {
+        skipped.push(`A${slot}: ${gate.skip}`);
+        continue;
+      }
+      if (gate.reading) readings.set(slot, gate.reading);
       eligible.push(slot);
     }
     const room = dryRun ? eligible.length : this.ledger.remainingToday(cap);
@@ -628,7 +684,7 @@ export class AutoRunner {
     // One finding per slot, claimed atomically (ADR 0032, slice 2). No finding, no run.
     const created: { rec: AutoRunRecord; control: RunControl }[] = [];
     for (const slot of picked) {
-      const run = this.createRun(slot, batchId, { dryRun, noMerge });
+      const run = this.createRun(slot, batchId, { dryRun, noMerge, quota: readings.get(slot) });
       if (run) created.push(run);
       else skipped.push(`A${slot}: no finding is queued, so it did not start.`);
     }
@@ -672,9 +728,12 @@ export class AutoRunner {
 
   /** One run for one slot, start to finish (tests, and the CLI's single-account path). */
   async runOne(slot: number, context: string, o: StartBatchOptions = {}): Promise<AutoRunRecord> {
+    const gate = await this.quotaGate(slot);
+    if (gate.skip) throw new RunnerError(409, `A${slot}: ${gate.skip}`);
     const run = this.createRun(slot, `b-${crypto.randomBytes(3).toString("hex")}`, {
       dryRun: o.dryRun ?? this.opts.dryRun ?? false,
-      noMerge: o.noMerge ?? this.opts.noMerge ?? false
+      noMerge: o.noMerge ?? this.opts.noMerge ?? false,
+      quota: gate.reading ?? undefined
     });
     if (!run) throw new RunnerError(409, "No finding is queued, so no run started.");
     const { rec, control } = run;
@@ -683,7 +742,7 @@ export class AutoRunner {
   }
 
   /** Claims a finding for the slot and records the run; null when nothing is queued. */
-  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean }): { rec: AutoRunRecord; control: RunControl } | null {
+  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading }): { rec: AutoRunRecord; control: RunControl } | null {
     const startedAt = this.now();
     const id = `a${slot}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
     const claimed = this.opts.findings.claim(id, slot, startedAt);
@@ -693,11 +752,14 @@ export class AutoRunner {
       id,
       slot,
       finding: { id: claimed.id, fence: claimed.claim.fence, title: claimed.title, ...(claimed.route ? { route: claimed.route } : {}) },
+      model: AUTO_RUN_MODEL,
+      effort: AUTO_RUN_EFFORT,
       phase: "preparing",
       batchId,
       owner: { pid: process.pid, kind: this.opts.owner ?? "cli" },
       ...(o.dryRun ? { dryRun: true } : {}),
-      ...(o.noMerge ? { noMerge: true } : {})
+      ...(o.noMerge ? { noMerge: true } : {}),
+      ...(o.quota ? { quota: { before: o.quota } } : {})
     });
     const p = this.paths(rec0);
     fs.mkdirSync(p.runDir, { recursive: true, mode: 0o700 });
@@ -747,7 +809,8 @@ export class AutoRunner {
         if (control.stopRequested || deps.aborted) return (result = stopped("before the agent started"));
         if (!deps.ok) return (result = this.finish(id, { status: "failed", reasons: [deps.reason ?? "Could not install the dependencies."] }));
         this.writeBoard(id);
-        let prompt = fillAutoRunPrompt(readPromptTemplate(this.opts.repoDir), {
+        const template = readPromptTemplate(this.opts.repoDir);
+        const vars = {
           account: `A${slot}`,
           finding: this.promptFinding(rec),
           context,
@@ -756,7 +819,18 @@ export class AutoRunner {
           boardFile: p.boardFile,
           resultFile: p.resultFile,
           proofFile: p.proofFile
+        };
+        // The fixer pack gets what the finding block, the PR context and the run's paths leave of the task budget.
+        const bare = promptSizes(fillAutoRunPrompt(template, { ...vars, pack: "" }));
+        const pack = buildFixerPack({
+          root: p.worktree,
+          finding: vars.finding,
+          sha: (await this.git(["rev-parse", "origin/main"])).stdout.trim() || undefined,
+          maxChars: Math.max(1_200, TASK_CHAR_BUDGET - bare.taskChars)
         });
+        let prompt = fillAutoRunPrompt(template, { ...vars, pack: pack.text });
+        const sizes = promptSizes(prompt);
+        this.ledger.update(id, { pack: { taskTokens: estimateTokens(sizes.taskChars), staticTokens: estimateTokens(sizes.staticChars), ...pack.info } });
         if (control.steer) {
           prompt += `\n\n## Luka added before you started\n\n${control.steer}\n`;
           control.steer = null;
@@ -777,6 +851,17 @@ export class AutoRunner {
           continue;
         }
         if (control.stopRequested) return (result = stopped("while the agent was working"));
+
+        // A turn that crossed a ceiling: the runner decides what the run became (ADR 0032 slice 3).
+        const stop = this.ledger.get(id)?.usage?.turns.at(-1)?.breach;
+        if (stop) {
+          const next = await this.overBudget(id, p, control, stop, agent.autopsy);
+          if (next !== "continue") {
+            if ("record" in next) return (result = next.record);
+            turn = next.turn;
+            continue;
+          }
+        }
 
         let raw: unknown;
         try {
@@ -848,8 +933,113 @@ export class AutoRunner {
     } finally {
       this.controls.delete(id);
       this.checkedHead.delete(id);
-      const final = result ?? this.ledger.get(id);
+      await this.recordQuotaAfter(id, slot);
+      const final = this.ledger.get(id) ?? result;
       if (final) this.opts.hooks?.onFinish?.(final);
+    }
+  }
+
+  /** What the account's windows read when the run ended, next to the reading from its start. */
+  private async recordQuotaAfter(id: string, slot: number): Promise<void> {
+    const cur = this.ledger.get(id);
+    if (!cur?.quota?.before) return;
+    try {
+      const after = await this.readQuota(slot, AbortSignal.timeout(20_000));
+      if (after) this.patch(id, { quota: { ...cur.quota, after } });
+    } catch {
+      // A missing "after" reading never changes a run's outcome.
+    }
+  }
+
+  // ---- Budget stops (ADR 0032, slice 3) ----
+
+  /**
+   * A turn was stopped at a ceiling. With a result file already written, the normal gate
+   * decides. Without one, the runner looks at what the run proved, using checks that cost
+   * no model tokens (`triageBreach`): not reproduced goes back to the queue, reproduced but
+   * unfinished is held for Luka with its red test, and a fix that already passes gets one
+   * short turn to write its result file. The gate is never weakened.
+   */
+  private async overBudget(
+    id: string,
+    p: RunPaths,
+    control: RunControl,
+    b: BudgetBreach,
+    autopsy?: string
+  ): Promise<{ record: AutoRunRecord } | { turn: TurnSpec } | "continue"> {
+    const rec = this.ledger.get(id) as AutoRunRecord;
+    const label = rec.finding ? findingLabel(rec.finding.id) : "The finding";
+    const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+    const note = (triage: AutoRunBreach["triage"], why: string): AutoRunBreach => ({ ...b, triage, why, ...(autopsy ? { autopsy } : {}) });
+    this.log(`A${rec.slot} ${id}: ${describeBreach(b)}`);
+    const settled = (kind: "released" | "held", why: string) => {
+      this.patch(id, { breach: note(kind, why) });
+      this.demoteFinding(id);
+      const tail = kind === "released" ? `${label} goes back to the queue, ranked lower.` : `${label} waits for Luka.`;
+      return { reasons: [`${describeBreach(b)} ${sentence(why)}; ${tail}`, ...(autopsy ? [`Where it went: ${autopsy}`] : [])] };
+    };
+    if (readText(p.resultFile) !== null) {
+      this.patch(id, { breach: note("continued", "the agent had already written its result, so the normal gate decides") });
+      return "continue";
+    }
+    if (b.stage === "wrap-up") {
+      return { record: this.finish(id, { status: "held", ...settled("held", "the wrap-up turn did not write the result file either") }) };
+    }
+    this.setPhase(id, "checking");
+    const signal = control.step();
+    const proof = await this.prove(id, p, signal);
+    const gone = () => this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner judged the budget stop; nothing was pushed.`] });
+    if (proof.status === "aborted" || signal.aborted) {
+      control.abort = null;
+      return { record: gone() };
+    }
+    if (proof.status === "already-satisfied") {
+      control.abort = null;
+      return { record: this.finish(id, { status: "held", reasons: [satisfiedReason(this.ledger.get(id)?.proof)] }) };
+    }
+    let gate: BreachFacts["gate"] = "unchecked";
+    if (proof.status === "proved") {
+      const guard = await this.diffGuardrails(p.worktree);
+      gate = guard.ok ? "ok" : "failed";
+      if (guard.ok) {
+        const checks = await this.localChecks(p.worktree, p.runDir, signal);
+        if (checks.aborted) {
+          control.abort = null;
+          return { record: gone() };
+        }
+        gate = checks.ok ? "ok" : "failed";
+      }
+    }
+    control.abort = null;
+    const triage = triageBreach({ proof: proof.status, gate, hasResult: false });
+    if (triage.kind === "wrap-up" || triage.kind === "continue") {
+      this.patch(id, { breach: note("wrap-up", triage.why) });
+      return {
+        turn: {
+          prompt: buildWrapUpPrompt({ resultFile: p.resultFile, stoppedFor: describeBreach(b) }),
+          wrapUp: true,
+          ...(rec.conversationId ? { conversationId: rec.conversationId } : {}),
+          fallback: buildSteerFallbackContext(readText(p.promptFile) ?? "")
+        }
+      };
+    }
+    const out = settled(triage.kind, triage.why);
+    if (triage.kind === "released") {
+      // Nothing worth keeping: no frozen red test. The run folder and its logs stay.
+      await this.cleanup(p.worktree, `auto/${id}`);
+      this.patch(id, { worktree: undefined });
+    }
+    return { record: this.finish(id, { status: "held", ...out }) };
+  }
+
+  /** A stop sinks the finding in the ranking (effort + 1); 3 stops send it to Luka (the attempts rule). */
+  private demoteFinding(id: string): void {
+    const rec = this.ledger.get(id);
+    if (!rec?.finding) return;
+    try {
+      this.opts.findings.demote(rec.finding, id, this.now());
+    } catch (err) {
+      this.log(`A${rec.slot} ${id}: could not rank ${findingLabel(rec.finding.id)} lower: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -1039,7 +1229,7 @@ export class AutoRunner {
             outDir,
             git: (args, cwd) => this.git(args, cwd ?? this.opts.repoDir),
             run: (cmd, args, cwd) =>
-              this.sh(cmd, args, { cwd, logFile: path.join(p.runDir, "proof.log"), timeoutMs: this.opts.proofTimeoutMs ?? 10 * 60_000, ...(signal ? { signal } : {}) }),
+              this.sh(cmd, args, { cwd, logFile: path.join(p.runDir, "proof.log"), timeoutMs: this.opts.proofTimeoutMs ?? STAGE_BUDGETS.proof.timeMs, ...(signal ? { signal } : {}) }),
             prepareDeps: (tree) => this.prepareDeps(tree, p.runDir, signal),
             sweep: (dirs) => killStrays(dirs),
             now: this.now
@@ -1124,8 +1314,14 @@ export class AutoRunner {
   private repairOrHold(id: string, p: RunPaths, request: RepairRequest, hasPr: boolean): { record: AutoRunRecord } | { turn: TurnSpec } {
     const rec = this.ledger.get(id) as AutoRunRecord;
     const used = rec.repairs?.length ?? 0;
-    if (used >= MAX_REPAIRS || !rec.conversationId) {
-      const after = used > 0 ? [`(Still failing after ${used} repair turn${used === 1 ? "" : "s"}.)`] : [];
+    const spent = attemptSpent(rec.usage);
+    if (used >= MAX_REPAIRS || !rec.conversationId || !canRepair(spent)) {
+      const noBudget = used < MAX_REPAIRS && Boolean(rec.conversationId) && !canRepair(spent);
+      const after = noBudget
+        ? [`(The attempt already used ${compactCount(spent.input)} input and ${compactCount(spent.output)} output tokens, so no budget is left for a repair.)`]
+        : used > 0
+          ? [`(Still failing after ${used} repair turn${used === 1 ? "" : "s"}.)`]
+          : [];
       const reasons = request.kind === "conflict" && used === 0 && !hasPr ? ["Conflicts with what merged meanwhile; rebase aborted."] : request.reasons;
       return { record: this.finish(id, { status: hasPr ? "ready" : "held", reasons: [...reasons, ...after] }) };
     }
@@ -1188,6 +1384,17 @@ export class AutoRunner {
       });
     };
     const fallbackTail = turn.steer ? `## Luka's steer\n\n${turn.steer}` : turn.repair ? `## The runner's repair request\n\n${turn.prompt}` : "";
+    // The stage's ceilings (budget.ts): a repair gets what is left of the attempt, a steer starts a new one.
+    const stage: "agent" | "repair" | "wrap-up" = turn.wrapUp ? "wrap-up" : turn.repair ? "repair" : "agent";
+    const steer = Boolean(turn.steer);
+    const ceilings = turnCeilings(stage, steer ? NO_TOKENS : attemptSpent(rec.usage));
+    const timeoutMs = Math.min(this.opts.agentTimeoutMs ?? ceilings.timeMs, ceilings.timeMs);
+    const turnStartedAt = this.now();
+    const nowBase: Omit<AutoRunTurnNow, "tokens" | "toolCalls"> = { stage, ...(steer ? { steer: true } : {}), startedAt: turnStartedAt.toISOString(), ceilings: { ...ceilings, timeMs: timeoutMs } };
+    this.patch(id, { usage: { ...(rec.usage ?? emptyUsage()), now: { ...nowBase, tokens: { ...NO_TOKENS }, toolCalls: 0 } } });
+    // The agent's first read of the board already shows this turn's ceilings.
+    this.writeBoard(id);
+    let lastLive = 0;
     const res = await this.agentTurn({
       home: this.accountHome(rec.slot),
       cwd: p.worktree,
@@ -1201,8 +1408,16 @@ export class AutoRunner {
       model: AUTO_RUN_MODEL,
       effort: AUTO_RUN_EFFORT,
       ...(this.opts.agyMode ? { mode: this.opts.agyMode } : {}),
-      timeoutMs: this.opts.agentTimeoutMs ?? 2 * 3_600_000,
+      timeoutMs,
+      ceilings: { inputTokens: ceilings.inputTokens, outputTokens: ceilings.outputTokens, toolCalls: ceilings.toolCalls },
       signal,
+      onUsage: (u) => {
+        // The card and the board follow the turn, a few seconds apart: the ledger is one JSON file.
+        if (Date.now() - lastLive < 5_000) return;
+        lastLive = Date.now();
+        const cur = this.ledger.get(id);
+        if (cur?.usage) this.patch(id, { usage: { ...cur.usage, now: { ...nowBase, tokens: u.tokens, toolCalls: u.toolCalls } } });
+      },
       onEvent: (ev) => {
         sink?.event(ev);
         if (ev.conversationId && ev.conversationId !== this.ledger.get(id)?.conversationId) this.patch(id, { conversationId: ev.conversationId });
@@ -1227,6 +1442,25 @@ export class AutoRunner {
     if (turn.repair && open && !open.endedAt) {
       this.patch(id, { repairs: [...(after.repairs ?? []).slice(0, -1), { ...open, endedAt: this.now().toISOString() }] });
     }
+    // Record the turn's own cost, and a breach if it crossed a ceiling (the time ceiling is a timeout).
+    const ended = this.now();
+    const breach = control.stopRequested || control.steer !== null ? null : breachOf(res, stage, timeoutMs, ended);
+    const reported: TokenCounts | undefined = res.reported ? { input: res.reported.input, output: res.reported.output, thinking: res.reported.thinking, cacheRead: res.reported.cacheRead } : undefined;
+    const prior = this.ledger.get(id)?.usage;
+    this.patch(id, {
+      usage: withTurn(prior, {
+        stage,
+        ...(steer ? { steer: true } : {}),
+        startedAt: turnStartedAt.toISOString(),
+        endedAt: ended.toISOString(),
+        durationMs: res.durationMs ?? ended.getTime() - turnStartedAt.getTime(),
+        ...(res.conversationId ? { conversationId: res.conversationId } : {}),
+        tokens: res.usage ?? { ...NO_TOKENS },
+        toolCalls: res.toolCalls ?? 0,
+        ...(reported ? { reported } : {}),
+        ...(breach ? { breach } : {})
+      })
+    });
     const interrupted = control.steer !== null ? "steer" : control.stopRequested ? "stop" : res.timedOut ? "timeout" : null;
     await sink?.end(res, this.ledger.get(id) ?? rec, interrupted);
     return res;
@@ -1351,7 +1585,8 @@ export class AutoRunner {
       .filter((r) => r.id !== id && !r.dryRun && (r.status === "running" || days.has(localDay(new Date(r.startedAt)))))
       .reverse()
       .map(board);
-    const text = renderBoard({ self: board(self), others, ...(self.diff ? { diff: self.diff } : {}), limits: SIZE_LIMITS, at: now });
+    const budget = { ...(self.usage?.now ? { now: self.usage.now } : {}), spent: attemptSpent(self.usage) };
+    const text = renderBoard({ self: board(self), others, ...(self.diff ? { diff: self.diff } : {}), budget, limits: SIZE_LIMITS, at: now });
     const file = this.paths(self).boardFile;
     const body = (t: string | null) => t?.slice(t.indexOf("\n") + 1) ?? null;
     if (body(readText(file)) === body(text)) return;
@@ -1411,7 +1646,7 @@ export class AutoRunner {
     if (!deps.ok) return { ok: false, reasons: [deps.reason ?? "Could not install the dependencies."] };
     const opt = (timeoutMs: number): ShellOptions => ({ cwd: worktree, logFile, timeoutMs, ...(signal ? { signal } : {}) });
     for (const script of CHECK_SCRIPTS) {
-      const res = await this.sh("npm", ["run", script], opt(20 * 60_000));
+      const res = await this.sh("npm", ["run", script], opt(STAGE_BUDGETS.checks.timeMs));
       if (res.aborted || signal?.aborted) return { ok: false, reasons: [], aborted: true };
       if (res.code !== 0) return { ok: false, reasons: [`npm run ${script} failed (see checks.log).`], tail: outputTail(`${res.stdout}\n${res.stderr}`) };
     }

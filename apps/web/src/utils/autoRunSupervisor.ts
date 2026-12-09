@@ -1,4 +1,4 @@
-import type { AutoRunFindingView, AutoRunLimits, AutoRunPhase, AutoRunState, AutoRunStatus, AutoRunView } from "../types.ts";
+import type { AutoRunAccountView, AutoRunFindingView, AutoRunLimits, AutoRunPhase, AutoRunState, AutoRunStatus, AutoRunView } from "../types.ts";
 
 /**
  * Pure helpers for the auto-run supervisor (ADR 0027): what the header pill says, how
@@ -175,6 +175,10 @@ export function receiptLines(run: AutoRunView): string[] {
   if (run.status !== "merged") for (const why of run.reasons ?? []) lines.push(why);
   if (run.claim?.promise) lines.push(run.claim.promise);
   if (run.diff && run.diff.lines > 0) lines.push(`Changed ${plural(run.diff.lines, "line", "lines")} in ${plural(run.diff.files, "file", "files")}.`);
+  const spend = spendLine(run);
+  if (spend) lines.push(spend);
+  const quota = quotaSpentLine(run);
+  if (quota) lines.push(quota);
   if (run.repairs?.length) {
     lines.push(`The runner sent it back ${run.repairs.length === 1 ? "once" : plural(run.repairs.length, "time", "times")}: ${run.repairs.map((r) => r.summary).join("; ")}.`);
   }
@@ -272,6 +276,98 @@ export function diffBudget(run: AutoRunView, limits: AutoRunLimits = DEFAULT_LIM
   }
   const used = Math.max(...ratios);
   return { label, ratio: Math.min(1, used), tone: used > 1 ? "over" : used >= 0.8 ? "warn" : "ok" };
+}
+
+/** Mirrors `REPORT_TARGETS.fix` and `ATTEMPT_BUDGET` in apps/server/src/autoRun/budget.ts. */
+export const FIX_TARGET = { input: 90_000, output: 14_000, toolCalls: 35 } as const;
+export const ATTEMPT_CEILING = { input: 1_200_000, output: 170_000 } as const;
+
+/** 212,345 as "212k", 1,150,000 as "1.2M". */
+export function compactTokens(n: number): string {
+  if (n >= 1_000_000) return `${Math.round(n / 100_000) / 10}M`;
+  if (n >= 10_000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1000) return `${Math.round(n / 100) / 10}k`;
+  return String(Math.round(n));
+}
+
+export interface BudgetUse {
+  /** "212k of 900k input · 31k of 130k output · 74 of 200 tool calls" */
+  label: string;
+  /** The fullest of the turn's ceilings, 0 to 1. */
+  ratio: number;
+  tone: "ok" | "warn" | "over";
+  /** Where the report's target for a fix sits on the bar, 0 to 1. */
+  targetAt: number;
+  /** The turn is past the report's target for a fix (a note, not a stop). */
+  pastTarget: boolean;
+  stage: "agent" | "repair" | "wrap-up";
+}
+
+/**
+ * The running turn against its ceilings (ADR 0032, slice 3). The ceiling is what stops the
+ * turn; the target is the report's number for a fix, shown as a tick so Luka sees both.
+ */
+export function budgetUse(run: AutoRunView): BudgetUse | null {
+  const now = run.usage?.now;
+  if (!now || run.status !== "running") return null;
+  const c = now.ceilings;
+  const parts: { used: number; cap?: number; word: string }[] = [
+    { used: now.tokens.input, cap: c.inputTokens, word: "input" },
+    { used: now.tokens.output, cap: c.outputTokens, word: "output" }
+  ];
+  const label = [
+    ...parts.map((p) => (p.cap ? `${compactTokens(p.used)} of ${compactTokens(p.cap)} ${p.word}` : `${compactTokens(p.used)} ${p.word}`)),
+    c.toolCalls ? `${now.toolCalls} of ${c.toolCalls} tool calls` : `${plural(now.toolCalls, "tool call", "tool calls")}`
+  ].join(" · ");
+  const ratios = [
+    c.inputTokens ? now.tokens.input / c.inputTokens : 0,
+    c.outputTokens ? now.tokens.output / c.outputTokens : 0,
+    c.toolCalls ? now.toolCalls / c.toolCalls : 0
+  ];
+  const used = Math.max(...ratios);
+  const target = c.inputTokens ? FIX_TARGET.input / c.inputTokens : 0.1;
+  return {
+    label,
+    ratio: Math.min(1, used),
+    tone: used >= 1 ? "over" : used >= 0.8 ? "warn" : "ok",
+    targetAt: Math.min(1, target),
+    pastTarget: now.tokens.input > FIX_TARGET.input || now.tokens.output > FIX_TARGET.output || now.toolCalls > FIX_TARGET.toolCalls,
+    stage: now.stage
+  };
+}
+
+/** What a finished run's agent turns used, for its receipt. Null when the run has no usage (runs from before slice 3). */
+export function spendLine(run: AutoRunView): string | null {
+  const u = run.usage;
+  if (!u || u.turns.length === 0) return null;
+  const turns = u.turns.length === 1 ? "one turn" : `${u.turns.length} turns`;
+  return `Used ${compactTokens(u.total.input)} input and ${compactTokens(u.total.output)} output tokens over ${turns} and ${plural(u.toolCalls, "tool call", "tool calls")}. The report's target for a fix is about ${compactTokens(FIX_TARGET.input)} and ${compactTokens(FIX_TARGET.output)}; the ceiling is ${compactTokens(ATTEMPT_CEILING.input)} and ${compactTokens(ATTEMPT_CEILING.output)} for the whole attempt.`;
+}
+
+/** The account's quota windows before and after a run: "Weekly window 6 points, 5-hour window 10 points (account-wide)". */
+export function quotaSpentLine(run: AutoRunView): string | null {
+  const before = run.quota?.before;
+  const after = run.quota?.after;
+  if (!before || !after) return null;
+  const words = { "5h": "5-hour window", week: "Weekly window" } as const;
+  const spent = after.windows
+    .map((w) => {
+      const b = before.windows.find((x) => x.window === w.window);
+      if (!b || w.usedFraction < b.usedFraction) return null;
+      return `${words[w.window]} ${Math.round((w.usedFraction - b.usedFraction) * 1000) / 10} points`;
+    })
+    .filter((x): x is string => x !== null);
+  return spent.length ? `${spent.join(", ")} of the account's quota (it also counts anything else the account did meanwhile).` : null;
+}
+
+/** An account's quota under its card: what is left in the window that limits it, and when it resets. */
+export function quotaLine(account: AutoRunAccountView, now: Date): { text: string; tone: "ok" | "warn" } | null {
+  const q = account.quota;
+  if (!q) return null;
+  const window = q.limiting === "5h" ? "5-hour" : q.limiting === "week" ? "weekly" : "";
+  const resets = q.resetsAt ? `, resets ${pausedUntilText(q.resetsAt, now).replace(/^until /, "")}` : "";
+  if (q.belowMinimum) return { text: `Waiting for quota: ${q.headroomPercent}% left in the ${window} window, a run needs 20%${resets}.`, tone: "warn" };
+  return { text: `${q.headroomPercent}% of the ${window} Gemini window left${resets}.`, tone: "ok" };
 }
 
 /** "Repair 1 of 2: Resolving conflicts with main in App.tsx" while a repair runs. */

@@ -114,6 +114,9 @@ export interface FindingClaim {
 
 export type ObserveResult = { finding: Finding; created: boolean };
 
+/** Budget stops can raise a finding's effort past the 1-5 a source starts with. */
+export const MAX_FINDING_EFFORT = 9;
+
 /** `F12`: how Luka, the PR and the board name a finding. */
 export function findingLabel(id: number): string {
   return `F${id}`;
@@ -332,6 +335,8 @@ export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInpu
 export interface FindingRunView {
   id: string;
   status: string;
+  /** A run stopped at a budget ceiling before it reproduced the finding goes back to the queue. */
+  breach?: { triage?: string };
   prUrl?: string;
   dryRun?: boolean;
   reasons?: string[];
@@ -356,6 +361,7 @@ export function findingOutcomeFor(run: FindingRunView): FindingOutcome | null {
   if (run.status === "running") return null;
   if (run.status === "merged") return { kind: "resolved", why: `Merged by ${run.id}${run.prUrl ? ` (${run.prUrl})` : ""}.` };
   if (run.dryRun) return { kind: "release", why: `Dry run ${run.id}.` };
+  if (run.breach?.triage === "released") return { kind: "release", why: `${run.id} went over its budget before it reproduced the finding${why ? `: ${why}` : ""}` };
   if (run.status === "held" && run.proof?.status === "already-satisfied") return { kind: "resolved", why: `Main already passes the proof of ${run.id}.` };
   if (run.prUrl) return { kind: "needs-luka", why: `${run.status === "ready" ? "PR open" : "PR closed without merging"}: ${why || run.prUrl}` };
   if (run.status === "held") return { kind: "needs-luka", why: `${run.id} was held: ${why || "no reason given"}` };
@@ -694,6 +700,22 @@ export class FindingStore {
            WHERE id = ?`
         )
         .run(status, clipWords(why, 300), runId, at, closed, f.id);
+      return this.get(f.id);
+    });
+  }
+
+  /**
+   * A run stopped at a budget ceiling: the finding costs more than a run may spend, so its
+   * effort goes up by one and it sinks in the ranking (impact x frequency x confidence /
+   * effort). Only the run that holds the finding's latest token may do it.
+   */
+  demote(claim: FindingClaim, runId: string, now: Date): Finding | null {
+    return this.tx(() => {
+      const f = this.get(claim.id);
+      if (!f || f.claimRunId !== runId || f.fence !== claim.fence) return null;
+      const effort = Math.min(MAX_FINDING_EFFORT, f.effort + 1);
+      const score = findingScore({ impact: f.impact, frequency: f.frequency, confidence: f.confidence, effort });
+      this.db.prepare(`UPDATE findings SET effort = ?, score = ?, updated_at = ? WHERE id = ?`).run(effort, score, now.toISOString(), f.id);
       return this.get(f.id);
     });
   }

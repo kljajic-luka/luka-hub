@@ -9,6 +9,7 @@ import {
   type SpawnLike
 } from "@luka-ai-hub/core";
 import { killStrays } from "./strays.js";
+import { UsageMeter, type ReportedUsage, type TokenCounts } from "./usage.js";
 
 /**
  * One agy turn of an autonomous run (ADR 0027). It goes through the hub's own
@@ -38,11 +39,32 @@ export interface AgentTurnInput {
   effort: EffortLevel;
   mode?: string;
   timeoutMs: number;
+  /**
+   * Live token and tool-call ceilings for this turn (`budget.ts`, ADR 0032 slice 3). The turn
+   * is stopped at the step that crosses one; `overBudget` says which. The time ceiling is
+   * `timeoutMs`. Unset means no limit of that kind.
+   */
+  ceilings?: TurnCeilings;
   /** Aborting kills the agent's process group. */
   signal: AbortSignal;
   onEvent?: (ev: AgentEvent) => void;
   /** agy's process group id, once spawned (null when it exits). */
   onProcess?: (pgid: number | null) => void;
+  /** The turn's running totals, after every event that changed them. */
+  onUsage?: (now: { tokens: TokenCounts; toolCalls: number }) => void;
+}
+
+export interface TurnCeilings {
+  inputTokens?: number;
+  outputTokens?: number;
+  toolCalls?: number;
+}
+
+/** The limit a turn crossed and what it had used then (the crossing step is included). */
+export interface TurnOverrun {
+  limit: "input" | "output" | "tools";
+  ceiling: number;
+  used: number;
 }
 
 export interface AgentTurnResult {
@@ -52,6 +74,17 @@ export interface AgentTurnResult {
   aborted: boolean;
   timedOut: boolean;
   finalText: string;
+  /** This turn's own tokens: the sum of its steps (`usage.ts`). Absent only on test fakes. */
+  usage?: TokenCounts;
+  /** Tool calls the turn started. */
+  toolCalls?: number;
+  /** agy's own final counters: cumulative for the conversation, kept to cross-check `usage`. */
+  reported?: ReportedUsage;
+  /** The turn was stopped because it crossed a token or tool-call ceiling. */
+  overBudget?: TurnOverrun;
+  /** Where the turn's budget went, in one sentence (`UsageMeter.autopsy`). */
+  autopsy?: string;
+  durationMs?: number;
 }
 
 export type AgentTurn = (input: AgentTurnInput) => Promise<AgentTurnResult>;
@@ -192,6 +225,17 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
     const errors: string[] = [];
     let conversationId: string | undefined;
     let finalText = "";
+    const meter = new UsageMeter();
+    const startedAt = Date.now();
+    let overBudget: TurnOverrun | undefined;
+    const crossed = (): TurnOverrun | undefined => {
+      const c = input.ceilings;
+      if (!c) return undefined;
+      if (c.inputTokens !== undefined && meter.tokens.input > c.inputTokens) return { limit: "input", ceiling: c.inputTokens, used: meter.tokens.input };
+      if (c.outputTokens !== undefined && meter.tokens.output > c.outputTokens) return { limit: "output", ceiling: c.outputTokens, used: meter.tokens.output };
+      if (c.toolCalls !== undefined && meter.toolCalls > c.toolCalls) return { limit: "tools", ceiling: c.toolCalls, used: meter.toolCalls };
+      return undefined;
+    };
     try {
       for await (const ev of adapter.stream({
         prompt: input.prompt,
@@ -206,12 +250,21 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
         ...(input.resumeFallbackContext !== undefined ? { resumeFallbackContext: input.resumeFallbackContext } : {})
       })) {
         if (ev.conversationId) conversationId = ev.conversationId;
-        if (ev.type === "error" && ev.error && !(aborted || timedOut)) errors.push(ev.error);
+        if (ev.type === "error" && ev.error && !(aborted || timedOut || overBudget)) errors.push(ev.error);
         if (ev.type === "done" && ev.text) finalText = ev.text;
+        const before = meter.tokens.input + meter.tokens.output + meter.toolCalls;
+        meter.observe(ev);
+        if (input.onUsage && meter.tokens.input + meter.tokens.output + meter.toolCalls !== before) {
+          input.onUsage({ tokens: { ...meter.tokens }, toolCalls: meter.toolCalls });
+        }
         input.onEvent?.(ev);
+        if (!overBudget && !aborted && !timedOut) {
+          overBudget = crossed();
+          if (overBudget) stopChild();
+        }
       }
     } catch (err) {
-      if (!aborted && !timedOut) errors.push(err instanceof Error ? err.message : String(err));
+      if (!aborted && !timedOut && !overBudget) errors.push(err instanceof Error ? err.message : String(err));
     } finally {
       clearTimeout(timer);
       input.signal.removeEventListener("abort", onAbort);
@@ -227,7 +280,19 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
     if (strays.length) log.write(`[runner] stopped ${strays.length} process(es) the turn left running: ${strays.join(", ")}\n`);
     input.onProcess?.(null);
     await new Promise<void>((resolve) => log.end(resolve));
-    return { conversationId, errors, aborted, timedOut, finalText };
+    return {
+      conversationId,
+      errors,
+      aborted,
+      timedOut,
+      finalText,
+      usage: meter.turnTokens(Boolean(input.conversationId)),
+      toolCalls: meter.toolCalls,
+      ...(meter.reported ? { reported: meter.reported } : {}),
+      ...(overBudget ? { overBudget } : {}),
+      autopsy: meter.autopsy(),
+      durationMs: Date.now() - startedAt
+    };
   };
 }
 

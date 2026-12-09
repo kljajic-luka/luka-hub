@@ -45,6 +45,6 @@ Google's pages, read first-hand on 2026-12-09:
 
 ## Open
 
-- Hydrogen high or medium (slice 3).
+- Hydrogen high or medium (slice 3 measured the old runs, which cannot compare the two; see ADR 0033).
 - Finding source, scout, and the A/B comparison (slices 2 and 5).
 - Whether Google's forum replies reflect enforcement. Recheck the terms and FAQ on 2026-12-14 and again when a slice touches accounts.

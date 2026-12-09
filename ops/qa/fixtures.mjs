@@ -151,7 +151,15 @@ export function seedAutoRunLedger(stateDir, { receiptShotsDir } = {}) {
       prUrl: "https://github.com/kljajic-luka/luka-hub/pull/42",
       mergeCommit: "7494ccb54fc3a5b18b93a437c809f785faf95d9a",
       repairs: [{ at: iso(80), kind: "conflict", summary: "Resolving conflicts with main in App.tsx", endedAt: iso(77) }],
-      diff: { lines: 547, files: 4 }
+      diff: { lines: 547, files: 4 },
+      usage: {
+        turns: [
+          { stage: "agent", startedAt: iso(95), endedAt: iso(82), durationMs: 13 * 60_000, tokens: { input: 338_000, output: 61_000, thinking: 23_000, cacheRead: 10_200_000 }, toolCalls: 99 },
+          { stage: "repair", startedAt: iso(80), endedAt: iso(77), durationMs: 3 * 60_000, tokens: { input: 60_000, output: 6_000, thinking: 2_000, cacheRead: 1_100_000 }, toolCalls: 14 }
+        ],
+        total: { input: 398_000, output: 67_000, thinking: 25_000, cacheRead: 11_300_000 },
+        toolCalls: 113
+      }
     },
     {
       id: `a1-${today}-qa0001`,
@@ -167,7 +175,19 @@ export function seedAutoRunLedger(stateDir, { receiptShotsDir } = {}) {
       },
       filesTouched: ["apps/server/src/projects.ts", "apps/web/src/components/StartProjectCard.tsx", "apps/server/test/projects.test.ts"],
       diff: { lines: 668, files: 3 },
-      repairs: [{ at: iso(2), kind: "checks", summary: "Fixing a red check: npm run lint failed" }]
+      repairs: [{ at: iso(2), kind: "checks", summary: "Fixing a red check: npm run lint failed" }],
+      usage: {
+        turns: [{ stage: "agent", startedAt: iso(14), endedAt: iso(3), durationMs: 11 * 60_000, tokens: { input: 380_000, output: 62_000, thinking: 24_000, cacheRead: 9_800_000 }, toolCalls: 120 }],
+        total: { input: 380_000, output: 62_000, thinking: 24_000, cacheRead: 9_800_000 },
+        toolCalls: 120,
+        now: {
+          stage: "repair",
+          startedAt: iso(2),
+          tokens: { input: 212_000, output: 31_000, thinking: 9_000, cacheRead: 4_000_000 },
+          toolCalls: 74,
+          ceilings: { inputTokens: 820_000, outputTokens: 108_000, toolCalls: 120, timeMs: 20 * 60_000 }
+        }
+      }
     },
     {
       id: `a2-${today}-qa0002`,

@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
-import type { AutoRunClaim, AutoRunDiff, AutoRunRecord, AutoRunRepair } from "./ledger.js";
+import { ATTEMPT_BUDGET, REPORT_TARGETS } from "./budget.js";
+import type { AutoRunClaim, AutoRunDiff, AutoRunRecord, AutoRunRepair, AutoRunTurnNow } from "./ledger.js";
+import { compactCount, type TokenCounts } from "./usage.js";
 
 /**
  * What the agent is told about its finding (ADR 0032, slice 2): runs no longer pick a topic
@@ -63,6 +65,17 @@ export interface PromptVars {
   resultFile: string;
   /** Where the agent writes its proof spec (ADR 0032). */
   proofFile: string;
+  /** The fixer pack (`pack.ts`): where to look, a neighbouring test, decisions that apply. */
+  pack: string;
+}
+
+/** The in-progress PR list is part of the task budget, so it has its own cap (about 600 tokens). */
+export const CONTEXT_MAX_CHARS = 2_400;
+
+function clipLines(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.lastIndexOf("\n", max);
+  return `${text.slice(0, cut > 0 ? cut : max)}\n- (more PRs not listed)`;
 }
 
 export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
@@ -70,7 +83,8 @@ export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
     ACCOUNT: vars.account,
     FINDING_LABEL: vars.finding.label,
     FINDING: formatFinding(vars.finding),
-    CONTEXT: vars.context.trim() || "- (none)",
+    PACK: vars.pack.trim() || "- (nothing matched)",
+    CONTEXT: clipLines(vars.context.trim() || "- (none)", CONTEXT_MAX_CHARS),
     RUN_DIR: vars.runDir,
     CLAIM_FILE: vars.claimFile,
     BOARD_FILE: vars.boardFile,
@@ -78,6 +92,18 @@ export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
     PROOF_FILE: vars.proofFile
   };
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (whole, key: string) => values[key] ?? whole);
+}
+
+const TASK_MARKER = "\n## This run\n";
+
+/**
+ * How the prompt splits: the instructions every run gets (the same bytes first, so the model's
+ * prompt cache can reuse them) and the task part (this run's paths, finding, pack and the PR
+ * context). Sizes are characters; `pack.ts` turns them into tokens at 4 characters per token.
+ */
+export function promptSizes(prompt: string): { staticChars: number; taskChars: number } {
+  const at = prompt.indexOf(TASK_MARKER);
+  return at < 0 ? { staticChars: prompt.length, taskChars: 0 } : { staticChars: at, taskChars: prompt.length - at };
 }
 
 export function readPromptTemplate(repoDir: string): string {
@@ -167,6 +193,21 @@ export function buildSteerFallbackContext(originalPrompt: string): string {
     "The original brief follows.",
     "",
     originalPrompt
+  ].join("\n");
+}
+
+/**
+ * The short turn after a budget stop (ADR 0032 slice 3): the runner already checked that the
+ * proof, the checks and the size limits hold on what is committed, so the agent only has to
+ * write the result file. It resumes the same conversation.
+ */
+export function buildWrapUpPrompt(vars: { resultFile: string; stoppedFor: string }): string {
+  return [
+    `The runner stopped you at your budget: ${vars.stoppedFor}`,
+    "",
+    "It then checked your committed work itself: the red test fails on main and passes with your change, and the four checks and the size limits hold. The only thing left is the result file.",
+    "",
+    `Write \`${vars.resultFile}\` now, with the JSON from your instructions (type, slug, title, body, notice), describing exactly what is committed. Do not change code, do not run long commands, do not take screenshots. Then stop.`
   ].join("\n");
 }
 
@@ -274,10 +315,47 @@ export interface BoardRun {
  * sees the others' topics, promises and the files they are editing right now, today's
  * held work it must not redo, and its own diff budget.
  */
+/** What the run's own turns have used, for the board's budget section (slice 3). */
+export interface BoardBudget {
+  /** The turn running now, with its ceilings. */
+  now?: AutoRunTurnNow;
+  /** Every finished turn of the attempt, added up. */
+  spent: TokenCounts;
+}
+
+const STAGE_NAMES = { agent: "agent turn", repair: "repair turn", "wrap-up": "wrap-up turn" } as const;
+
+/** The budget section: this turn against its ceilings, the report's target for a fix, the attempt so far. */
+export function renderBudget(b: BoardBudget, at: Date): string[] {
+  const lines = ["## Your budget", ""];
+  const t = REPORT_TARGETS.fix;
+  if (b.now) {
+    const c = b.now.ceilings;
+    const mins = Math.max(0, Math.round((at.getTime() - new Date(b.now.startedAt).getTime()) / 60_000));
+    const of = (used: string, cap: string | undefined) => (cap === undefined ? used : `${used} of ${cap}`);
+    lines.push(
+      `This ${STAGE_NAMES[b.now.stage]}: ${of(compactCount(b.now.tokens.input), c.inputTokens === undefined ? undefined : compactCount(c.inputTokens))} input tokens, ${of(compactCount(b.now.tokens.output), c.outputTokens === undefined ? undefined : compactCount(c.outputTokens))} output tokens, ${of(String(b.now.toolCalls), c.toolCalls === undefined ? undefined : String(c.toolCalls))} tool calls, ${mins} of ${Math.round(c.timeMs / 60_000)} minutes. Past a ceiling the runner stops the turn.`
+    );
+    if (b.now.stage !== "wrap-up") {
+      lines.push(`A fix like yours usually needs about ${compactCount(t.inputTokens)} input, ${compactCount(t.outputTokens)} output and ${t.toolCalls} tool calls.`);
+      if (b.now.tokens.input > t.inputTokens || b.now.tokens.output > t.outputTokens || b.now.toolCalls > t.toolCalls) {
+        lines.push("You are past that: stop exploring, commit what works, run the four checks and write the result file.");
+      }
+    }
+  } else {
+    lines.push("No agent turn is running.");
+  }
+  if (b.spent.input + b.spent.output > 0) {
+    lines.push("", `This attempt so far, finished turns only (repairs included): ${compactCount(b.spent.input)} of ${compactCount(ATTEMPT_BUDGET.inputTokens)} input tokens, ${compactCount(b.spent.output)} of ${compactCount(ATTEMPT_BUDGET.outputTokens)} output tokens.`);
+  }
+  return lines;
+}
+
 export function renderBoard(o: {
   self: BoardRun;
   others: BoardRun[];
   diff?: AutoRunDiff;
+  budget?: BoardBudget;
   limits: SizeLimits;
   at: Date;
 }): string {
@@ -297,6 +375,7 @@ export function renderBoard(o: {
   } else {
     lines.push(`Nothing yet. Limits: ${l.productionLines} production lines in ${l.productionFiles} production files, ${l.lines} lines in total with tests and docs, ${l.files} files.`);
   }
+  if (o.budget) lines.push("", ...renderBudget(o.budget, o.at));
   const live = o.others.filter((r) => r.status === "running");
   lines.push("", "## The other runs right now", "");
   if (live.length === 0) lines.push("- None.");

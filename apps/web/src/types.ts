@@ -262,6 +262,40 @@ export interface AutoRunView {
   queuePosition?: number;
   /** Screenshots the run left as its visual receipt. */
   shots?: { file: string; width?: number; theme?: "light" | "dark" }[];
+  /** What the agent turns used (ADR 0032, slice 3). `now` is the turn running. */
+  usage?: AutoRunUsageView;
+  /** The stage budget the run ran into, and what the runner made of it. */
+  breach?: { stage: string; limit: "time" | "input" | "output" | "tools"; ceiling: number; used: number; triage: "released" | "held" | "wrap-up" | "continued"; why: string; autopsy?: string };
+  /** The account's quota windows when the run started and ended (account-wide: other use shows up too). */
+  quota?: { before?: AutoRunQuotaReading; after?: AutoRunQuotaReading };
+}
+
+export interface AutoRunTokenCounts {
+  input: number;
+  output: number;
+  thinking: number;
+  cacheRead: number;
+}
+
+export interface AutoRunUsageView {
+  turns: { stage: "agent" | "repair" | "wrap-up"; tokens: AutoRunTokenCounts; toolCalls: number; durationMs: number }[];
+  total: AutoRunTokenCounts;
+  toolCalls: number;
+  now?: {
+    stage: "agent" | "repair" | "wrap-up";
+    startedAt: string;
+    tokens: AutoRunTokenCounts;
+    toolCalls: number;
+    ceilings: { inputTokens?: number; outputTokens?: number; toolCalls?: number; timeMs: number };
+  };
+}
+
+export interface AutoRunQuotaReading {
+  at: string;
+  group: string;
+  windows: { window: "5h" | "week"; usedFraction: number; resetsAt: string | null }[];
+  headroom: number;
+  limiting: "5h" | "week" | null;
 }
 
 export interface AutoRunDiffSize {
@@ -289,6 +323,8 @@ export interface AutoRunAccountView {
   pausedUntil: string | null;
   pauseReason: "quota" | "luka" | null;
   liveRunId: string | null;
+  /** The newest quota reading for the auto-run model: what is left in the limiting window. */
+  quota: { at: string; headroomPercent: number; limiting: "5h" | "week" | null; resetsAt: string | null; belowMinimum: boolean } | null;
 }
 
 export type FindingStatus = "queued" | "claimed" | "building" | "resolved" | "declined" | "reverted" | "needs-luka";
