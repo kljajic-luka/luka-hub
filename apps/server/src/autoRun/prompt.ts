@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { AutoRunClaim, AutoRunRecord, AutoRunRepair } from "./ledger.js";
+import { SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
+import type { AutoRunClaim, AutoRunDiff, AutoRunRecord, AutoRunRepair } from "./ledger.js";
 
 /**
  * The three parallel runs each get a lane (ADR 0026), taken from the product direction,
@@ -46,6 +47,8 @@ export interface PromptVars {
   claimFile: string;
   boardFile: string;
   resultFile: string;
+  /** Where the agent writes its proof spec (ADR 0032). */
+  proofFile: string;
 }
 
 export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
@@ -57,7 +60,8 @@ export function fillAutoRunPrompt(template: string, vars: PromptVars): string {
     RUN_DIR: vars.runDir,
     CLAIM_FILE: vars.claimFile,
     BOARD_FILE: vars.boardFile,
-    RESULT_FILE: vars.resultFile
+    RESULT_FILE: vars.resultFile,
+    PROOF_FILE: vars.proofFile
   };
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (whole, key: string) => values[key] ?? whole);
 }
@@ -169,6 +173,8 @@ export function repairSummary(r: RepairRequest): string {
     return files.length ? `Resolving conflicts with main in ${names.join(", ")}${files.length > 2 ? ` and ${files.length - 2} more` : ""}` : "Resolving conflicts with main";
   }
   if (r.kind === "checks") return clipWords(`Fixing a red check: ${r.reasons[0] ?? "the local checks failed"}`, 120);
+  if (r.kind === "proof") return clipWords(`Fixing the proof: ${r.reasons[0] ?? "the proof did not hold"}`, 120);
+  if (r.kind === "review") return clipWords(`Answering the review: ${r.reasons[0]?.replace(/^The pre-merge review blocked it: /, "") ?? "the review blocked it"}`, 120);
   return clipWords(`Fixing the guardrails: ${r.reasons[0] ?? "the diff is outside the limits"}`, 120);
 }
 
@@ -196,10 +202,26 @@ export function buildRepairPrompt(r: RepairRequest, vars: { resultFile: string; 
     ]
       .filter(Boolean)
       .join("\n\n");
+  } else if (r.kind === "proof") {
+    task = [
+      "The runner checked your proof (the red commit and proof.json) and it does not hold.",
+      r.details?.trim() ? r.details.trim() : "",
+      "The proof files are frozen since your red commit: never edit, rename or delete them, and never change proof.json to fit. Fix the production code so the frozen proof passes, and commit."
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  } else if (r.kind === "review") {
+    task = [
+      "An independent reviewer read the whole diff and blocked the merge. Its findings:",
+      r.details?.trim() ? r.details.trim() : "",
+      "Fix each finding in the code (or, if a finding is wrong, make the code's intent unmistakable), keep the proof files untouched, and commit."
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   } else {
     task = [
-      "Your diff is outside the limits the runner enforces.",
-      "Bring it back inside: revert any change to a protected path, and if it is too big, keep the core of the improvement and drop the least essential part. Commit the result. The board file shows the live size of your diff."
+      `Your diff is outside the limits the runner enforces: at most ${SIZE_LIMITS.productionLines} changed production lines in ${SIZE_LIMITS.productionFiles} production files, and ${SIZE_LIMITS.lines} changed lines in total with tests and docs (${SIZE_LIMITS.files} files at most). Additions plus deletions; a rename counts both paths.`,
+      "Bring it back inside: revert any change to a protected path, and if it is too big, keep the one outcome you claimed and drop what is not essential to it. Never delete or weaken a test to get under the limit, and never touch the proof files. Do not split the work into a second change: if the core does not fit, say so in the result file and Luka decides. Commit the result. The board file shows the live size of your diff."
     ].join("\n\n");
   }
   return [
@@ -240,19 +262,25 @@ export interface BoardRun {
 export function renderBoard(o: {
   self: BoardRun;
   others: BoardRun[];
-  diff?: { lines: number; files: number };
-  limits: { lines: number; files: number };
+  diff?: AutoRunDiff;
+  limits: SizeLimits;
   at: Date;
 }): string {
   const hhmm = `${String(o.at.getHours()).padStart(2, "0")}:${String(o.at.getMinutes()).padStart(2, "0")}`;
   const lines: string[] = [`# Board for A${o.self.slot} (the runner rewrites this file; last update ${hhmm})`, ""];
+  const l = o.limits;
   lines.push("## Your diff so far", "");
-  lines.push(
-    o.diff
-      ? `${o.diff.lines} of ${o.limits.lines} changed lines, ${o.diff.files} of ${o.limits.files} files (against main, committed or not).`
-      : `Nothing yet. Limits: ${o.limits.lines} changed lines, ${o.limits.files} files.`
-  );
-  if (o.diff && o.diff.lines > o.limits.lines * 0.8) lines.push("", "You are close to the limit: finish the core and stop adding.");
+  if (o.diff) {
+    const prodLines = o.diff.productionLines ?? o.diff.lines;
+    const prodFiles = o.diff.productionFiles ?? o.diff.files;
+    lines.push(
+      `${prodLines} of ${l.productionLines} production lines in ${prodFiles} of ${l.productionFiles} production files; ${o.diff.lines} of ${l.lines} lines and ${o.diff.files} of ${l.files} files in total with tests and docs (against main, committed or not).`
+    );
+    const fuller = Math.max(prodLines / l.productionLines, prodFiles / l.productionFiles, o.diff.lines / l.lines, o.diff.files / l.files);
+    if (fuller > 0.8) lines.push("", "You are close to the limit: finish the core and stop adding. Never delete tests to make room.");
+  } else {
+    lines.push(`Nothing yet. Limits: ${l.productionLines} production lines in ${l.productionFiles} production files, ${l.lines} lines in total with tests and docs, ${l.files} files.`);
+  }
   const live = o.others.filter((r) => r.status === "running");
   lines.push("", "## The other runs right now", "");
   if (live.length === 0) lines.push("- None.");
