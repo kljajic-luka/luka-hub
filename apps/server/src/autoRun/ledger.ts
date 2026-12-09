@@ -1,8 +1,11 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import type { BudgetBreach, StageCeilings } from "./budget.js";
 import type { ProofReceipt, ProofStatus } from "./proof.js";
+import type { QuotaReading } from "./quota.js";
 import type { ReviewApproval, ReviewFinding } from "./review.js";
+import { NO_TOKENS, addTokens, type TokenCounts } from "./usage.js";
 
 /**
  * `.hub/auto-run/ledger.json`: every autonomous run, the daily cap and per-account pauses
@@ -80,6 +83,63 @@ export interface AutoRunReview {
   approval?: ReviewApproval;
 }
 
+/** One agent turn's own cost (ADR 0032 slice 3). Tokens are the turn's, never agy's cumulative counters. */
+export interface AutoRunTurnUsage {
+  stage: "agent" | "repair" | "wrap-up";
+  /** Luka's Steer: the turn starts a new attempt budget. */
+  steer?: boolean;
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  conversationId?: string;
+  tokens: TokenCounts;
+  toolCalls: number;
+  /** agy's cumulative counters when the turn ended, kept to cross-check the sum of steps. */
+  reported?: TokenCounts;
+  /** The ceiling the turn ran into, if it did. */
+  breach?: BudgetBreach;
+}
+
+/** The turn running now, refreshed a few seconds apart, for the board and the card. */
+export interface AutoRunTurnNow {
+  stage: "agent" | "repair" | "wrap-up";
+  steer?: boolean;
+  startedAt: string;
+  tokens: TokenCounts;
+  toolCalls: number;
+  ceilings: StageCeilings;
+}
+
+export interface AutoRunUsage {
+  /** Finished agent turns, oldest first. */
+  turns: AutoRunTurnUsage[];
+  /** All turns added up. */
+  total: TokenCounts;
+  toolCalls: number;
+  now?: AutoRunTurnNow;
+}
+
+/** A stage went over a ceiling, and what the runner made of the run (`budget.ts`, `triageBreach`). */
+export interface AutoRunBreach extends BudgetBreach {
+  triage: "released" | "held" | "wrap-up" | "continued";
+  /** The runner's one-line reason for the triage. */
+  why: string;
+  /** Where the stage's budget went (`UsageMeter.autopsy`). */
+  autopsy?: string;
+}
+
+/** The fixer pack the agent started from (ADR 0032 slice 3, report R3), sized with 4 characters per token. */
+export interface AutoRunPackInfo {
+  /** The task part of the prompt: the finding block and the pack. */
+  taskTokens: number;
+  /** Everything else in the prompt (the instructions), which is the same for every run. */
+  staticTokens: number;
+  /** Source files the pack points at, best first. */
+  files: string[];
+  test?: string;
+  decisions: string[];
+}
+
 export interface AutoRunRevert {
   status: "running" | "merged" | "ready" | "failed";
   at: string;
@@ -140,6 +200,17 @@ export interface AutoRunRecord {
   revert?: AutoRunRevert;
   proof?: AutoRunProof;
   review?: AutoRunReview;
+  /** The model and effort the run's agent turns used, so a later high/medium comparison can group by them. */
+  model?: string;
+  effort?: string;
+  /** Tokens and tool calls per agent turn, and the turn running now (ADR 0032 slice 3). */
+  usage?: AutoRunUsage;
+  /** Set when a stage went over a ceiling. */
+  breach?: AutoRunBreach;
+  /** The account's Gemini quota when the run started and when it ended (account-wide readings). */
+  quota?: { before?: QuotaReading; after?: QuotaReading };
+  /** What the agent was handed besides the finding. */
+  pack?: AutoRunPackInfo;
   /** When Luka last looked at this finished run (clears "needs you"). */
   seenAt?: string;
 }
@@ -150,6 +221,30 @@ interface LedgerFile {
   /** Why each account is paused: Google pushed back, or Luka paused it. */
   pauseReasons?: Record<string, "quota" | "luka">;
   settings?: { cap?: number };
+}
+
+export function emptyUsage(): AutoRunUsage {
+  return { turns: [], total: { ...NO_TOKENS }, toolCalls: 0 };
+}
+
+/** The run's usage with one more finished turn added (and no turn running). */
+export function withTurn(usage: AutoRunUsage | undefined, turn: AutoRunTurnUsage): AutoRunUsage {
+  const turns = [...(usage?.turns ?? []), turn];
+  return {
+    turns,
+    total: turns.reduce((sum, t) => addTokens(sum, t.tokens), { ...NO_TOKENS }),
+    toolCalls: turns.reduce((n, t) => n + t.toolCalls, 0)
+  };
+}
+
+/** What the current attempt has spent: the turns since Luka's last steer, repairs included. */
+export function attemptSpent(usage: AutoRunUsage | undefined): TokenCounts {
+  const turns = usage?.turns ?? [];
+  let from = 0;
+  turns.forEach((t, i) => {
+    if (t.steer) from = i;
+  });
+  return turns.slice(from).reduce((sum, t) => addTokens(sum, t.tokens), { ...NO_TOKENS });
 }
 
 export const DEFAULT_DAILY_CAP = 3;

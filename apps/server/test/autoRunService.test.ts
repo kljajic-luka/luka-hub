@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
@@ -58,7 +59,7 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
     const res = await app.request(url, { method, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> & { state?: AutoRunState } };
   };
-  return { service, db, runs, pushes, app, call };
+  return { service, db, runs, pushes, app, call, dbPath: path.join(repoDir, "hub.db") };
 }
 
 const numstat = "12\t3\tapps/web/src/App.tsx\n";
@@ -119,6 +120,33 @@ describe("auto-run service and routes", () => {
     await until(() => pushes.length === 1);
     expect(pushes[0].title).toMatch(/Auto-runs done: 1 merged/);
     expect(pushes[0].clickUrl).toBe("https://hub.example.ts.net/?autoRuns=1");
+  });
+
+  it("records each agent turn's own tokens on the run and in usage_events (ADR 0032, slice 3)", async () => {
+    const m = fakeShell({ numstat });
+    const agent = fakeTurn((input) => ({
+      ...writes()(input),
+      usage: { input: 321_000, output: 54_000, thinking: 9_000, cacheRead: 4_000_000 },
+      toolCalls: 120,
+      durationMs: 612_000
+    }));
+    const { service, call, dbPath } = setup(m.shell, agent.turn);
+    await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    await until(() => service.state().runs[0]?.status === "merged");
+    const run = service.state().runs[0];
+    expect(run).toMatchObject({ model: "gemini-4-hydrogen", effort: "high" });
+    expect(run.usage?.total).toEqual({ input: 321_000, output: 54_000, thinking: 9_000, cacheRead: 4_000_000 });
+    expect(run.usage?.turns).toHaveLength(1);
+    expect(run.usage?.turns[0]).toMatchObject({ stage: "agent", toolCalls: 120, durationMs: 612_000 });
+    expect(run.usage?.now).toBeUndefined();
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const rows = db.prepare(`SELECT input_tokens, output_tokens, duration_ms FROM usage_events WHERE detail LIKE 'kind=autorun %'`).all() as { input_tokens: number; output_tokens: number }[];
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ input_tokens: 321_000, output_tokens: 54_000 });
+    } finally {
+      db.close();
+    }
   });
 
   it("Stop from the app kills the agent, records stopped, and offers Steer and Discard", async () => {

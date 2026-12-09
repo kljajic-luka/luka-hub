@@ -170,6 +170,21 @@ export function buildSteerFallbackContext(originalPrompt: string): string {
   ].join("\n");
 }
 
+/**
+ * The short turn after a budget stop (ADR 0032 slice 3): the runner already checked that the
+ * proof, the checks and the size limits hold on what is committed, so the agent only has to
+ * write the result file. It resumes the same conversation.
+ */
+export function buildWrapUpPrompt(vars: { resultFile: string; stoppedFor: string }): string {
+  return [
+    `The runner stopped you at your budget: ${vars.stoppedFor}`,
+    "",
+    "It then checked your committed work itself: the red test fails on main and passes with your change, and the four checks and the size limits hold. The only thing left is the result file.",
+    "",
+    `Write \`${vars.resultFile}\` now, with the JSON from your instructions (type, slug, title, body, notice), describing exactly what is committed. Do not change code, do not run long commands, do not take screenshots. Then stop.`
+  ].join("\n");
+}
+
 /** What a repair turn has to fix, in the runner's words (ADR 0028). */
 export interface RepairRequest {
   kind: AutoRunRepair["kind"];

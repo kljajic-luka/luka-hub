@@ -1323,6 +1323,9 @@ export class HubDatabase {
       contextUsage?: { model?: string } | null;
     } | null;
     durationMs?: number;
+    /** Tokens counted by the caller (auto-run turns), which win over any in `response.usage`. */
+    inputTokens?: number;
+    outputTokens?: number;
   }): void {
     const res = opts.response;
     const signal =
@@ -1346,8 +1349,8 @@ export class HubDatabase {
       cooldownUntil: signal.cooldownUntil ?? null,
       hint: signal.hint ?? null,
       suggestedHandoffTo: signal.suggestedHandoffTo ?? null,
-      inputTokens: signal.inputTokens ?? null,
-      outputTokens: signal.outputTokens ?? null,
+      inputTokens: opts.inputTokens ?? signal.inputTokens ?? null,
+      outputTokens: opts.outputTokens ?? signal.outputTokens ?? null,
       outputChars: res?.text?.length ?? 0,
       durationMs: opts.durationMs ?? 0,
       detail: detailParts.join(" · ")

@@ -19,6 +19,7 @@ import { upsertRunActivity, type RunManager } from "../runs.js";
 import type { PushMessage, PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
 import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
+import { STAGE_BUDGETS } from "./budget.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
 import { clipWords } from "./prompt.js";
@@ -27,7 +28,7 @@ import { AutoRunner, RunnerError, phaseWords, type BatchStart, type QaSweep, typ
 
 /** Below this share of Claude's 5-hour window the review does not run (and nothing merges). */
 const REVIEW_MIN_CLAUDE_LEFT = 0.3;
-const REVIEW_TIMEOUT_MS = 10 * 60_000;
+const REVIEW_TIMEOUT_MS = STAGE_BUDGETS.review.timeMs;
 
 /**
  * The auto-run supervisor's server side (ADR 0027). Owns the `AutoRunner` inside the hub,
@@ -894,6 +895,8 @@ export class AutoRunService {
           kind: "autorun",
           model: AUTO_RUN_MODEL,
           durationMs: Date.now() - startedAt,
+          // This turn's own tokens (usage.ts): never agy's cumulative counters.
+          ...(result.usage ? { inputTokens: result.usage.input, outputTokens: result.usage.output } : {}),
           response: { text: content, error }
         });
         if (error) {

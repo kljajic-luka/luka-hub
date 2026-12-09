@@ -23,13 +23,17 @@ import {
   type MergeAuthorization,
   type PullRequestSnapshot
 } from "./guardrails.js";
-import { AutoRunLedger, localDay, type AutoRunPhase, type AutoRunProof, type AutoRunRecord } from "./ledger.js";
+import { AutoRunLedger, attemptSpent, emptyUsage, localDay, withTurn, type AutoRunBreach, type AutoRunPhase, type AutoRunProof, type AutoRunRecord, type AutoRunTurnNow } from "./ledger.js";
+import { STAGE_BUDGETS, breachOf, canRepair, describeBreach, triageBreach, turnCeilings, type BudgetBreach } from "./budget.js";
+import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
+import type { BreachFacts } from "./budget.js";
 import { parseProofSpec, proofSection, verifyProof, type ProofEnv, type ProofReceipt, type ProofVerdict } from "./proof.js";
 import { formatFindings, runReview, type Reviewer, type ReviewOutcome } from "./review.js";
 import {
   buildRepairPrompt,
   buildSteerFallbackContext,
   buildSteerPrompt,
+  buildWrapUpPrompt,
   fillAutoRunPrompt,
   formatPrContext,
   readClaim,
@@ -237,6 +241,8 @@ interface TurnSpec {
   steer?: string;
   /** The repair's one-line summary, when this turn is a repair (ADR 0028). */
   repair?: string;
+  /** The short turn after a budget stop that only writes the result file (ADR 0032 slice 3). */
+  wrapUp?: boolean;
   fallback?: string;
 }
 
@@ -693,6 +699,8 @@ export class AutoRunner {
       id,
       slot,
       finding: { id: claimed.id, fence: claimed.claim.fence, title: claimed.title, ...(claimed.route ? { route: claimed.route } : {}) },
+      model: AUTO_RUN_MODEL,
+      effort: AUTO_RUN_EFFORT,
       phase: "preparing",
       batchId,
       owner: { pid: process.pid, kind: this.opts.owner ?? "cli" },
@@ -778,6 +786,17 @@ export class AutoRunner {
         }
         if (control.stopRequested) return (result = stopped("while the agent was working"));
 
+        // A turn that crossed a ceiling: the runner decides what the run became (ADR 0032 slice 3).
+        const stop = this.ledger.get(id)?.usage?.turns.at(-1)?.breach;
+        if (stop) {
+          const next = await this.overBudget(id, p, control, stop, agent.autopsy);
+          if (next !== "continue") {
+            if ("record" in next) return (result = next.record);
+            turn = next.turn;
+            continue;
+          }
+        }
+
         let raw: unknown;
         try {
           raw = JSON.parse(fs.readFileSync(p.resultFile, "utf8"));
@@ -850,6 +869,98 @@ export class AutoRunner {
       this.checkedHead.delete(id);
       const final = result ?? this.ledger.get(id);
       if (final) this.opts.hooks?.onFinish?.(final);
+    }
+  }
+
+  // ---- Budget stops (ADR 0032, slice 3) ----
+
+  /**
+   * A turn was stopped at a ceiling. With a result file already written, the normal gate
+   * decides. Without one, the runner looks at what the run proved, using checks that cost
+   * no model tokens (`triageBreach`): not reproduced goes back to the queue, reproduced but
+   * unfinished is held for Luka with its red test, and a fix that already passes gets one
+   * short turn to write its result file. The gate is never weakened.
+   */
+  private async overBudget(
+    id: string,
+    p: RunPaths,
+    control: RunControl,
+    b: BudgetBreach,
+    autopsy?: string
+  ): Promise<{ record: AutoRunRecord } | { turn: TurnSpec } | "continue"> {
+    const rec = this.ledger.get(id) as AutoRunRecord;
+    const label = rec.finding ? findingLabel(rec.finding.id) : "The finding";
+    const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+    const note = (triage: AutoRunBreach["triage"], why: string): AutoRunBreach => ({ ...b, triage, why, ...(autopsy ? { autopsy } : {}) });
+    this.log(`A${rec.slot} ${id}: ${describeBreach(b)}`);
+    const settled = (kind: "released" | "held", why: string) => {
+      this.patch(id, { breach: note(kind, why) });
+      this.demoteFinding(id);
+      const tail = kind === "released" ? `${label} goes back to the queue, ranked lower.` : `${label} waits for Luka.`;
+      return { reasons: [`${describeBreach(b)} ${sentence(why)}; ${tail}`, ...(autopsy ? [`Where it went: ${autopsy}`] : [])] };
+    };
+    if (readText(p.resultFile) !== null) {
+      this.patch(id, { breach: note("continued", "the agent had already written its result, so the normal gate decides") });
+      return "continue";
+    }
+    if (b.stage === "wrap-up") {
+      return { record: this.finish(id, { status: "held", ...settled("held", "the wrap-up turn did not write the result file either") }) };
+    }
+    this.setPhase(id, "checking");
+    const signal = control.step();
+    const proof = await this.prove(id, p, signal);
+    const gone = () => this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the runner judged the budget stop; nothing was pushed.`] });
+    if (proof.status === "aborted" || signal.aborted) {
+      control.abort = null;
+      return { record: gone() };
+    }
+    if (proof.status === "already-satisfied") {
+      control.abort = null;
+      return { record: this.finish(id, { status: "held", reasons: [satisfiedReason(this.ledger.get(id)?.proof)] }) };
+    }
+    let gate: BreachFacts["gate"] = "unchecked";
+    if (proof.status === "proved") {
+      const guard = await this.diffGuardrails(p.worktree);
+      gate = guard.ok ? "ok" : "failed";
+      if (guard.ok) {
+        const checks = await this.localChecks(p.worktree, p.runDir, signal);
+        if (checks.aborted) {
+          control.abort = null;
+          return { record: gone() };
+        }
+        gate = checks.ok ? "ok" : "failed";
+      }
+    }
+    control.abort = null;
+    const triage = triageBreach({ proof: proof.status, gate, hasResult: false });
+    if (triage.kind === "wrap-up" || triage.kind === "continue") {
+      this.patch(id, { breach: note("wrap-up", triage.why) });
+      return {
+        turn: {
+          prompt: buildWrapUpPrompt({ resultFile: p.resultFile, stoppedFor: describeBreach(b) }),
+          wrapUp: true,
+          ...(rec.conversationId ? { conversationId: rec.conversationId } : {}),
+          fallback: buildSteerFallbackContext(readText(p.promptFile) ?? "")
+        }
+      };
+    }
+    const out = settled(triage.kind, triage.why);
+    if (triage.kind === "released") {
+      // Nothing worth keeping: no frozen red test. The run folder and its logs stay.
+      await this.cleanup(p.worktree, `auto/${id}`);
+      this.patch(id, { worktree: undefined });
+    }
+    return { record: this.finish(id, { status: "held", ...out }) };
+  }
+
+  /** A stop sinks the finding in the ranking (effort + 1); 3 stops send it to Luka (the attempts rule). */
+  private demoteFinding(id: string): void {
+    const rec = this.ledger.get(id);
+    if (!rec?.finding) return;
+    try {
+      this.opts.findings.demote(rec.finding, id, this.now());
+    } catch (err) {
+      this.log(`A${rec.slot} ${id}: could not rank ${findingLabel(rec.finding.id)} lower: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -1039,7 +1150,7 @@ export class AutoRunner {
             outDir,
             git: (args, cwd) => this.git(args, cwd ?? this.opts.repoDir),
             run: (cmd, args, cwd) =>
-              this.sh(cmd, args, { cwd, logFile: path.join(p.runDir, "proof.log"), timeoutMs: this.opts.proofTimeoutMs ?? 10 * 60_000, ...(signal ? { signal } : {}) }),
+              this.sh(cmd, args, { cwd, logFile: path.join(p.runDir, "proof.log"), timeoutMs: this.opts.proofTimeoutMs ?? STAGE_BUDGETS.proof.timeMs, ...(signal ? { signal } : {}) }),
             prepareDeps: (tree) => this.prepareDeps(tree, p.runDir, signal),
             sweep: (dirs) => killStrays(dirs),
             now: this.now
@@ -1124,8 +1235,14 @@ export class AutoRunner {
   private repairOrHold(id: string, p: RunPaths, request: RepairRequest, hasPr: boolean): { record: AutoRunRecord } | { turn: TurnSpec } {
     const rec = this.ledger.get(id) as AutoRunRecord;
     const used = rec.repairs?.length ?? 0;
-    if (used >= MAX_REPAIRS || !rec.conversationId) {
-      const after = used > 0 ? [`(Still failing after ${used} repair turn${used === 1 ? "" : "s"}.)`] : [];
+    const spent = attemptSpent(rec.usage);
+    if (used >= MAX_REPAIRS || !rec.conversationId || !canRepair(spent)) {
+      const noBudget = used < MAX_REPAIRS && Boolean(rec.conversationId) && !canRepair(spent);
+      const after = noBudget
+        ? [`(The attempt already used ${compactCount(spent.input)} input and ${compactCount(spent.output)} output tokens, so no budget is left for a repair.)`]
+        : used > 0
+          ? [`(Still failing after ${used} repair turn${used === 1 ? "" : "s"}.)`]
+          : [];
       const reasons = request.kind === "conflict" && used === 0 && !hasPr ? ["Conflicts with what merged meanwhile; rebase aborted."] : request.reasons;
       return { record: this.finish(id, { status: hasPr ? "ready" : "held", reasons: [...reasons, ...after] }) };
     }
@@ -1188,6 +1305,15 @@ export class AutoRunner {
       });
     };
     const fallbackTail = turn.steer ? `## Luka's steer\n\n${turn.steer}` : turn.repair ? `## The runner's repair request\n\n${turn.prompt}` : "";
+    // The stage's ceilings (budget.ts): a repair gets what is left of the attempt, a steer starts a new one.
+    const stage: "agent" | "repair" | "wrap-up" = turn.wrapUp ? "wrap-up" : turn.repair ? "repair" : "agent";
+    const steer = Boolean(turn.steer);
+    const ceilings = turnCeilings(stage, steer ? NO_TOKENS : attemptSpent(rec.usage));
+    const timeoutMs = Math.min(this.opts.agentTimeoutMs ?? ceilings.timeMs, ceilings.timeMs);
+    const turnStartedAt = this.now();
+    const nowBase: Omit<AutoRunTurnNow, "tokens" | "toolCalls"> = { stage, ...(steer ? { steer: true } : {}), startedAt: turnStartedAt.toISOString(), ceilings: { ...ceilings, timeMs: timeoutMs } };
+    this.patch(id, { usage: { ...(rec.usage ?? emptyUsage()), now: { ...nowBase, tokens: { ...NO_TOKENS }, toolCalls: 0 } } });
+    let lastLive = 0;
     const res = await this.agentTurn({
       home: this.accountHome(rec.slot),
       cwd: p.worktree,
@@ -1201,8 +1327,16 @@ export class AutoRunner {
       model: AUTO_RUN_MODEL,
       effort: AUTO_RUN_EFFORT,
       ...(this.opts.agyMode ? { mode: this.opts.agyMode } : {}),
-      timeoutMs: this.opts.agentTimeoutMs ?? 2 * 3_600_000,
+      timeoutMs,
+      ceilings: { inputTokens: ceilings.inputTokens, outputTokens: ceilings.outputTokens, toolCalls: ceilings.toolCalls },
       signal,
+      onUsage: (u) => {
+        // The card and the board follow the turn, a few seconds apart: the ledger is one JSON file.
+        if (Date.now() - lastLive < 5_000) return;
+        lastLive = Date.now();
+        const cur = this.ledger.get(id);
+        if (cur?.usage) this.patch(id, { usage: { ...cur.usage, now: { ...nowBase, tokens: u.tokens, toolCalls: u.toolCalls } } });
+      },
       onEvent: (ev) => {
         sink?.event(ev);
         if (ev.conversationId && ev.conversationId !== this.ledger.get(id)?.conversationId) this.patch(id, { conversationId: ev.conversationId });
@@ -1227,6 +1361,25 @@ export class AutoRunner {
     if (turn.repair && open && !open.endedAt) {
       this.patch(id, { repairs: [...(after.repairs ?? []).slice(0, -1), { ...open, endedAt: this.now().toISOString() }] });
     }
+    // Record the turn's own cost, and a breach if it crossed a ceiling (the time ceiling is a timeout).
+    const ended = this.now();
+    const breach = control.stopRequested || control.steer !== null ? null : breachOf(res, stage, timeoutMs, ended);
+    const reported: TokenCounts | undefined = res.reported ? { input: res.reported.input, output: res.reported.output, thinking: res.reported.thinking, cacheRead: res.reported.cacheRead } : undefined;
+    const prior = this.ledger.get(id)?.usage;
+    this.patch(id, {
+      usage: withTurn(prior, {
+        stage,
+        ...(steer ? { steer: true } : {}),
+        startedAt: turnStartedAt.toISOString(),
+        endedAt: ended.toISOString(),
+        durationMs: res.durationMs ?? ended.getTime() - turnStartedAt.getTime(),
+        ...(res.conversationId ? { conversationId: res.conversationId } : {}),
+        tokens: res.usage ?? { ...NO_TOKENS },
+        toolCalls: res.toolCalls ?? 0,
+        ...(reported ? { reported } : {}),
+        ...(breach ? { breach } : {})
+      })
+    });
     const interrupted = control.steer !== null ? "steer" : control.stopRequested ? "stop" : res.timedOut ? "timeout" : null;
     await sink?.end(res, this.ledger.get(id) ?? rec, interrupted);
     return res;
@@ -1411,7 +1564,7 @@ export class AutoRunner {
     if (!deps.ok) return { ok: false, reasons: [deps.reason ?? "Could not install the dependencies."] };
     const opt = (timeoutMs: number): ShellOptions => ({ cwd: worktree, logFile, timeoutMs, ...(signal ? { signal } : {}) });
     for (const script of CHECK_SCRIPTS) {
-      const res = await this.sh("npm", ["run", script], opt(20 * 60_000));
+      const res = await this.sh("npm", ["run", script], opt(STAGE_BUDGETS.checks.timeMs));
       if (res.aborted || signal?.aborted) return { ok: false, reasons: [], aborted: true };
       if (res.code !== 0) return { ok: false, reasons: [`npm run ${script} failed (see checks.log).`], tail: outputTail(`${res.stdout}\n${res.stderr}`) };
     }
