@@ -1,8 +1,9 @@
 # State
 
-Updated: 2026-12-08T22:30:00.000Z
+Updated: 2026-12-09T06:45:00.000Z
 
 ## Done
+- **Verified upgrade loop: decisions, plan and slice 1 kickoff (2026-12-09, Claude Code, `fix/redesign-auto-runs-write-deep`):** the second research report was checked against the code and against Google's own pages, then Luka answered 5 interactive questions. [ADR 0032](docs/adr/0032-verified-upgrade-loop-decisions.md): all three Google accounts stay in parallel (the terms say nothing about one person owning several; the "Not Supported" wording is in forum replies; the penalty is Antigravity access only), red test first then frozen, pilot size 300 production lines / 6 production files / 600 with tests, Claude Code builds it, one slice per session. [Execution plan](docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md) (six slices, protocol, kickoff template) and [slice 1 kickoff](docs/ideas/2026-12-09-verified-upgrade-loop-slice-1-kickoff.md). Mac mini ledger row M19 and the Google-terms fact now say the terms were read first-hand. Documents only; no code changed; auto-runs still paused.
 - **Auto-run audit, research prompt and first redesign decisions (2026-12-08, Claude Code, `fix/redesign-auto-runs-write-deep`):** [audit](docs/ideas/2026-12-08-auto-run-loop-audit.md), [research prompt](docs/ideas/2026-12-08-auto-run-loop-research-prompt.md), [ADR 0031](docs/adr/0031-auto-run-redesign-first-decisions.md). Auto-runs paused with the kill switch (nothing was running). No code changed.
 - **Research library (ADR 0030, `feat/research-library`, 2026-12-08, Claude Code):** the three deep research reports now live in `docs/research/`, each with a claim ledger checked against the code (90 recommendations: 26 built, 19 partial, 15 open, 10 parked, 20 rejected). `npm test` fails when a referenced line disappears; `npm run research -- brief "question"` writes the prompt for the next research with names and paths removed; `-- add` imports a new report; `AGENTS.md` rule 10 sends agents to the ledgers first.
 - **"Keychain Not Found … 'Chrome'" during auto-runs fixed (`fix/auto-run-chrome-keychain`, 2026-12-08, Claude Code):** agy turns have no `Library/Keychains` (ADR 0013), and Chrome tried to store its Safe Storage key there (`SecItemAdd` → `-25307` in the system log of a live run's QA-kit Chrome). `launchChrome` now passes `--use-mock-keychain` and `--password-store=basic` and kills a Chrome that fails to start. Ad-hoc agent scripts had also left 4 headless Chromes running for 4 hours, because agy gives each command its own process group: the runner now stops orphans working in the run's folders after every turn and in crash recovery (`autoRun/strays.ts`), and the prompt forbids starting Chrome directly. Those 4 were stopped with the new sweep. Verified with a keychain-less `HOME`: `shots.mjs` exit 0, 6 screenshots, no audit issues, no Chrome left, no `SecItemAdd` or `-25307`.
@@ -149,7 +150,7 @@ Updated: 2026-12-08T22:30:00.000Z
 - Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
 
 ## Next
-- **Auto-runs are paused (ADR 0031): don't start batches**; older auto-run items below wait. Luka runs the research prompt, the report goes into `docs/research/` (`npm run research -- add` plus its ledger), then an interactive session designs the new loop and the fail-then-pass merge gate. The Antigravity terms fact is due for a recheck by 2026-12-14.
+- **Auto-runs are paused (ADR 0031, 0032): don't start batches**; older auto-run items below wait. Luka pushes `fix/redesign-auto-runs-write-deep`, opens the PR and merges it (it holds ADR 0032 and the plan); then pastes the slice 1 kickoff into a new Claude Code session. One slice per session; each ends with the next kickoff to copy. Luka has the original research report file: slice 1 imports it with `npm run research -- add`. The Antigravity terms fact is due for a recheck by 2026-12-14.
 - Before the next deep research: `npm run research -- brief "<question>"`, read it, paste it. When the report arrives, add it and have an agent fill its ledger.
 - ADR 0028 is live: merged auto-run work now goes live with **Update now** on Home. Watch the next batches: how many conflicts the repair turns fix, and whether the board stops repeated topics.
 - Ideas the discarded A1 run had (a Home `Next` preview per project) can come back once auto-runs resume.
@@ -170,8 +171,9 @@ Updated: 2026-12-08T22:30:00.000Z
 - Pixel buddy, optional pack redraws (ADR 0016): S3 paws/keyboard as layers, S5 lens layer, S8 mirrored hand and cleaner spirals, `fx_clean` swaps
 
 ## Open questions
-- Auto-runs: should a run have a line limit at all, and what number? (research prompt question 8)
-- From the ledgers (B09): the auto-run pre-merge review passes a run it could not review and reads only the first 12,000 characters of the diff. Fix it?
+- Auto-runs, answered 2026-12-09 (ADR 0032): pilot limit 300 production lines, 6 production files, 600 with tests. Built in slice 1.
+- From the ledgers (B09), answered 2026-12-09: the pre-merge review becomes fail-closed with the whole diff. Built in slice 1.
+- Auto-runs: Hydrogen high or medium? Settled in slice 3 with token numbers. First finding source and a read-only scout: asked at the start of slice 2. The 50-slot A/B comparison: asked in slice 5 (recommendation: skip).
 - From the ledgers (S04): nothing backs up `.hub/hub.sqlite` (git does not hold it). Add a local snapshot?
 - From the ledgers (M14): the Markdown renderer loads remote images from agent messages. Block them?
 - Keychain: a browser or tool that an agy turn starts without `launchChrome` (an ad-hoc script despite the prompt, or a hub chat turn in another repo) can still raise the dialog. Give each account folder its own empty keychain? Untested, and it would amend ADR 0013.
