@@ -163,6 +163,7 @@ async function main() {
     gitIdentity: identity,
     owner: "cli",
     findings: db.findings,
+    outcomes: db.outcomes,
     agyMode: process.env.AGY_EDIT_MODE || undefined,
     dryRun,
     noMerge,

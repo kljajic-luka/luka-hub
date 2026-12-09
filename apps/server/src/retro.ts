@@ -12,6 +12,8 @@ import type {
   WorkspaceRecord
 } from "./db.js";
 import { listWorkspaceLessons } from "./distill.js";
+import { findingLabel } from "./autoRun/findings.js";
+import { isReversedOutcome, type FindingOutcomeRecord } from "./autoRun/outcomes.js";
 import { extractRunChecks } from "./narrator.js";
 import { formatAgentsRuleLine, formatLessonLine, todayIsoDate, type LessonLine } from "./workspaceMap.js";
 
@@ -638,4 +640,214 @@ export function startRetroScheduler(opts: {
   const timer = setInterval(() => void tick(), intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);
+}
+
+// ---- Auto-run outcome retro link (ADR 0032 slice 5, report R11) ----
+
+export interface AutoRunRetroCandidate {
+  key: string;
+  findingId: number;
+  runId: string;
+  trigger: string;
+  rule: string;
+  why: string;
+  kind: "revert" | "repeat_hold" | "journey_hold";
+  receiptSummary: string;
+}
+
+function holdRuleFor(outcomes: readonly FindingOutcomeRecord[], journey: string): string {
+  const breach = outcomes.find((o) => o.breachStage);
+  if (breach?.breachStage) {
+    return `Narrow the fixer pack or split ${journey} work before retrying (hit ${breach.breachStage} ${breach.breachLimit ?? "budget"} ceiling).`;
+  }
+  if (outcomes.some((o) => /size|lines|files/i.test(o.holdReason ?? ""))) {
+    return `Keep ${journey} fixes scoped to one invariant under 300 production lines before committing.`;
+  }
+  return `Add a deterministic reproduction fixture or clarify the ${journey} invariant before re-queueing.`;
+}
+
+/**
+ * Inspects a finding's joined run history (plus cross-finding holds on the same journey)
+ * and builds a candidate retro item for Luka when a change was reverted/disliked or hit
+ * repeated holds/failures/breaches. Never edits rules or prompts automatically.
+ */
+export function detectAutoRunRetroCandidate(opts: {
+  findingId: number;
+  journey: string;
+  title: string;
+  findingOutcomes: readonly FindingOutcomeRecord[];
+  allOutcomes?: readonly FindingOutcomeRecord[];
+  runId?: string;
+}): AutoRunRetroCandidate | null {
+  const label = findingLabel(opts.findingId);
+  const outcomes = opts.findingOutcomes;
+  const target = (opts.runId ? outcomes.find((o) => o.runId === opts.runId) : outcomes[0]) ?? outcomes[0];
+  if (!target) return null;
+
+  const reversed = outcomes.find((o) => isReversedOutcome(o));
+  if (reversed) {
+    const what =
+      reversed.revertStatus === "merged"
+        ? `reverted (${reversed.revertCommit?.slice(0, 7) ?? reversed.revertPrUrl ?? "revert PR"})`
+        : reversed.partialReversal
+          ? "marked as a partial reversal"
+          : "marked undo / dislike";
+    const reason = reversed.reversalReason || reversed.verdictReason;
+    return {
+      key: `finding:${opts.findingId}:revert:${reversed.runId}`,
+      findingId: opts.findingId,
+      runId: reversed.runId,
+      kind: "revert",
+      trigger: clip(`When fixing ${label} on ${opts.journey}`, 95),
+      rule: clip(
+        reason
+          ? `Verify against the user scenario and add a regression check before auto-merging (${reason})`
+          : `Add a frozen regression check covering why ${label} was reverted before auto-merging`,
+        195
+      ),
+      why: clip(
+        `Merged run ${reversed.runId} (${reversed.mergeCommit?.slice(0, 7) ?? reversed.prUrl ?? "PR"}) for ${label} ("${opts.title}") was ${what}${reason ? `: ${reason}` : "."}`,
+        280
+      ),
+      receiptSummary: `${label} ${what} (${reversed.runId})`
+    };
+  }
+
+  const failedOrHeld = outcomes.filter((o) => o.status === "held" || o.status === "failed" || Boolean(o.breachStage));
+  if (failedOrHeld.length >= 2) {
+    const reasons = [...new Set(failedOrHeld.map((o) => o.breachWhy || o.holdReason || o.status).filter(Boolean))].slice(0, 2);
+    return {
+      key: `finding:${opts.findingId}:repeat-hold:${failedOrHeld.length}`,
+      findingId: opts.findingId,
+      runId: target.runId,
+      kind: "repeat_hold",
+      trigger: clip(`When ${label} on ${opts.journey} hits repeated holds or failures`, 95),
+      rule: clip(holdRuleFor(failedOrHeld, opts.journey), 195),
+      why: clip(
+        `${failedOrHeld.length} auto-run attempts for ${label} held or failed${reasons.length ? `: ${reasons.join("; ")}` : "."}`,
+        280
+      ),
+      receiptSummary: `${failedOrHeld.length}x held/failed on ${label}`
+    };
+  }
+
+  const journeyHolds = (opts.allOutcomes ?? []).filter(
+    (o) => o.journey === opts.journey && (o.status === "held" || o.status === "failed" || Boolean(o.breachStage))
+  );
+  const distinctHeldFindings = new Set(journeyHolds.map((o) => o.findingId));
+  if (distinctHeldFindings.size >= 2 && (target.status === "held" || target.status === "failed" || Boolean(target.breachStage))) {
+    return {
+      key: `journey:${opts.journey}:repeat-hold:${distinctHeldFindings.size}`,
+      findingId: opts.findingId,
+      runId: target.runId,
+      kind: "journey_hold",
+      trigger: clip(`When auto-runs repeatedly hold on ${opts.journey}`, 95),
+      rule: clip(holdRuleFor(journeyHolds, opts.journey), 195),
+      why: clip(
+        `${distinctHeldFindings.size} distinct findings on ${opts.journey} held or failed across ${journeyHolds.length} runs.`,
+        280
+      ),
+      receiptSummary: `${distinctHeldFindings.size} findings held on ${opts.journey}`
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Surfaces an auto-run outcome candidate into the existing review queue (`review_items`)
+ * for Luka to Accept, Edit, or Drop. Idempotent by `autoRunKey`; never modifies repo files.
+ */
+export function queueAutoRunOutcomeRetro(opts: {
+  db: HubDatabase;
+  workspaceId: string;
+  candidate: AutoRunRetroCandidate;
+  now?: Date;
+}): ReviewItemRecord | null {
+  const existing = opts.db.listReviewItems({ workspaceId: opts.workspaceId, status: "all" });
+  const duplicate = existing.some((item) => {
+    if (item.payload?.autoRunKey === opts.candidate.key) return true;
+    // Do not spam another pending hold card while an earlier repeat-hold item for this finding is still pending.
+    return (
+      item.status === "pending" &&
+      opts.candidate.kind === "repeat_hold" &&
+      item.payload?.findingId === opts.candidate.findingId &&
+      item.payload?.retroKind === "repeat_hold"
+    );
+  });
+  if (duplicate) return null;
+
+  const today = todayIsoDate(opts.now);
+  const thread = opts.db.getThreadByAutoRunId(opts.candidate.runId);
+  const messages = thread ? opts.db.listMessages(thread.id) : [];
+  const receiptMsg = [...messages].reverse().find((m) => (m.metadata as { autoRun?: { kind?: string } } | null)?.autoRun?.kind === "receipt") ?? messages.at(-1);
+  const lesson: LessonLine = { date: today, mistake: opts.candidate.trigger, rule: opts.candidate.rule };
+
+  const item = opts.db.addReviewItem({
+    workspaceId: opts.workspaceId,
+    threadId: thread?.id ?? null,
+    kind: "lesson",
+    origin: "distill",
+    title: opts.candidate.trigger,
+    payload: {
+      source: "retro",
+      autoRunOutcome: true,
+      autoRunKey: opts.candidate.key,
+      retroKind: opts.candidate.kind,
+      findingId: opts.candidate.findingId,
+      findingLabel: findingLabel(opts.candidate.findingId),
+      runId: opts.candidate.runId,
+      ...lesson,
+      why: opts.candidate.why,
+      form: "lesson",
+      receipts: [
+        {
+          id: "o1",
+          kind: opts.candidate.kind === "revert" ? "run_error" : "repeat_failure",
+          messageId: receiptMsg?.id ?? "",
+          summary: opts.candidate.receiptSummary
+        }
+      ],
+      line: formatLessonLine(lesson)
+    },
+    proposedBy: "retro · auto-run outcomes"
+  });
+
+  opts.db.outcomes.setRetroCandidate(opts.candidate.runId, item.id);
+  opts.db.recordLearningSignal({
+    workspaceId: opts.workspaceId,
+    kind: "friction",
+    signature: `autorun:${opts.candidate.key}`.slice(0, 120)
+  });
+  return item;
+}
+
+/** Evaluates a finding's joined outcomes and surfaces a retro candidate if warranted. */
+export function syncAutoRunOutcomeToRetro(opts: {
+  db: HubDatabase;
+  workspaceId: string;
+  findingId: number;
+  runId?: string;
+  now?: Date;
+}): ReviewItemRecord | null {
+  const finding = opts.db.findings.get(opts.findingId);
+  if (!finding) return null;
+  const findingOutcomes = opts.db.outcomes.forFinding(opts.findingId);
+  if (findingOutcomes.length === 0) return null;
+  const allOutcomes = opts.db.outcomes.list(200);
+  const candidate = detectAutoRunRetroCandidate({
+    findingId: finding.id,
+    journey: finding.journey,
+    title: finding.title,
+    findingOutcomes,
+    allOutcomes,
+    runId: opts.runId
+  });
+  if (!candidate) return null;
+  return queueAutoRunOutcomeRetro({
+    db: opts.db,
+    workspaceId: opts.workspaceId,
+    candidate,
+    now: opts.now
+  });
 }

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { ProofReceipt } from "./proof.js";
+import type { QuotaReading } from "./quota.js";
 
 /**
  * The fail-closed pre-merge review (ADR 0032, report R7). The runner splits the whole diff
@@ -33,6 +34,13 @@ export interface ReviewVerdict {
   counterexampleChecked: string;
 }
 
+export interface ReviewerUsage {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  durationMs?: number;
+}
+
 /** What the transport (Claude, or a fake in tests) answered. */
 export interface ReviewerReply {
   text?: string;
@@ -40,6 +48,8 @@ export interface ReviewerReply {
   timedOut?: boolean;
   /** Why it could not run at all: no adapter, quota too low, not signed in. */
   unavailable?: string;
+  usage?: ReviewerUsage;
+  claudeQuota?: { before?: QuotaReading; after?: QuotaReading };
 }
 
 export type Reviewer = (req: { id: string; worktree: string; prompt: string }) => Promise<ReviewerReply>;
@@ -56,9 +66,9 @@ export interface ReviewApproval {
 }
 
 export type ReviewOutcome =
-  | { status: "approved"; approval: ReviewApproval }
-  | { status: "blocked"; findings: ReviewFinding[]; counterexampleChecked: string }
-  | { status: "not-run"; reason: string };
+  | { status: "approved"; approval: ReviewApproval; usage?: ReviewerUsage; claudeQuota?: { before?: QuotaReading; after?: QuotaReading } }
+  | { status: "blocked"; findings: ReviewFinding[]; counterexampleChecked: string; usage?: ReviewerUsage; claudeQuota?: { before?: QuotaReading; after?: QuotaReading } }
+  | { status: "not-run"; reason: string; usage?: ReviewerUsage; claudeQuota?: { before?: QuotaReading; after?: QuotaReading } };
 
 /** The whole prompt, diff included, must fit this (about 60k tokens): over it, no approval. */
 export const REVIEW_MAX_CHARS = 240_000;
@@ -201,25 +211,29 @@ export async function runReview(input: ReviewInput, reviewer: Reviewer | undefin
   } catch (err) {
     return notRun(`the reviewer failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
   }
-  if (reply.unavailable) return notRun(reply.unavailable);
-  if (reply.timedOut) return notRun("the reviewer timed out");
-  if (reply.error) return notRun(`the reviewer failed: ${reply.error.slice(0, 240)}`);
+  const meta = {
+    ...(reply.usage ? { usage: reply.usage } : {}),
+    ...(reply.claudeQuota ? { claudeQuota: reply.claudeQuota } : {})
+  };
+  if (reply.unavailable) return { ...notRun(reply.unavailable), ...meta };
+  if (reply.timedOut) return { ...notRun("the reviewer timed out"), ...meta };
+  if (reply.error) return { ...notRun(`the reviewer failed: ${reply.error.slice(0, 240)}`), ...meta };
   const parsed = parseReviewVerdict(reply.text ?? "");
-  if (!parsed.verdict) return notRun(`invalid verdict: ${parsed.error}`);
+  if (!parsed.verdict) return { ...notRun(`invalid verdict: ${parsed.error}`), ...meta };
   const v = parsed.verdict;
   const unknown = v.coveredFiles.filter((f) => !delivered.has(f));
-  if (unknown.length) return notRun(`the reviewer named files that are not in the diff: ${unknown.slice(0, 3).join(", ")}`);
+  if (unknown.length) return { ...notRun(`the reviewer named files that are not in the diff: ${unknown.slice(0, 3).join(", ")}`), ...meta };
   const covered = new Set(v.coveredFiles);
   // Covered = delivered by the runner and reviewed by the model; the model's word alone is not enough.
   const uncovered = chunks.filter((c) => !(delivered.has(c.path) && covered.has(c.path))).map((c) => c.path);
   if (v.verdict === "block") {
-    if (v.findings.length === 0) return notRun("the reviewer blocked without a finding");
-    return { status: "blocked", findings: v.findings, counterexampleChecked: v.counterexampleChecked };
+    if (v.findings.length === 0) return { ...notRun("the reviewer blocked without a finding"), ...meta };
+    return { status: "blocked", findings: v.findings, counterexampleChecked: v.counterexampleChecked, ...meta };
   }
-  if (v.verdict === "inconclusive") return notRun(`inconclusive${v.missing.length ? ` (could not review ${v.missing.slice(0, 3).join(", ")})` : ""}`);
-  if (uncovered.length || v.missing.length) return notRun(`missing coverage: ${[...new Set([...uncovered, ...v.missing])].slice(0, 5).join(", ")}`);
-  if (v.findings.length) return notRun("the reviewer approved but listed findings");
-  if (!v.counterexampleChecked.trim()) return notRun("the reviewer named no counterexample");
+  if (v.verdict === "inconclusive") return { ...notRun(`inconclusive${v.missing.length ? ` (could not review ${v.missing.slice(0, 3).join(", ")})` : ""}`), ...meta };
+  if (uncovered.length || v.missing.length) return { ...notRun(`missing coverage: ${[...new Set([...uncovered, ...v.missing])].slice(0, 5).join(", ")}`), ...meta };
+  if (v.findings.length) return { ...notRun("the reviewer approved but listed findings"), ...meta };
+  if (!v.counterexampleChecked.trim()) return { ...notRun("the reviewer named no counterexample"), ...meta };
   return {
     status: "approved",
     approval: {
@@ -229,7 +243,8 @@ export async function runReview(input: ReviewInput, reviewer: Reviewer | undefin
       coveredFiles: chunks.map((c) => c.path),
       counterexampleChecked: v.counterexampleChecked.slice(0, 600),
       at: now().toISOString()
-    }
+    },
+    ...meta
   };
 }
 

@@ -635,8 +635,21 @@ export async function approveReviewItem(opts: {
           source
         });
       } else {
-        const worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
-        if (mergedPayload.form === "agents-rule") {
+        let worktreePath: string | null = null;
+        try {
+          worktreePath = await resolveLessonWorktree(opts.db, opts.workspace, existing);
+        } catch (err) {
+          if (mergedPayload.autoRunOutcome !== true) throw err;
+        }
+        if (!worktreePath) {
+          // Auto-run outcome retro candidates can outlive their run worktree (e.g. merged
+          // and later reverted). Record Luka's approval without writing into main directly.
+          written = {
+            pendingCommit: true,
+            target: mergedPayload.form === "agents-rule" ? "AGENTS.md" : roles.lessons,
+            line: mergedPayload.line
+          };
+        } else if (mergedPayload.form === "agents-rule") {
           // Lesson ladder (ADR 0025): a rule every agent reads at session start.
           const appended = await appendAgentsRule({ root: worktreePath, lesson });
           written = { ...appended, worktreePath };

@@ -1,4 +1,5 @@
 import type { QuotaWindow } from "@luka-ai-hub/core";
+import type { AutoRunCohortSummary, VerdictCandidate } from "../autoRun/outcomes.js";
 import type { CiRunStatus, PrStatus } from "./github.js";
 import type { QuotaStatus } from "./quota.js";
 import type { DriftItem } from "./stateDrift.js";
@@ -46,19 +47,41 @@ export interface AutoRunDigestRun {
   reverted?: boolean;
 }
 
+export interface AutoRunDigestCohort {
+  confirmedK14: number;
+  pendingCensored: number;
+  unknownMature: number;
+  revertedOrDisliked: number;
+  activeOwnerMinutes: number;
+  qgKnownPoints: number;
+  qgStatus: string;
+  qcKnownPoints: number;
+  qcStatus: string;
+}
+
 export interface AutoRunDigest {
   runs: AutoRunDigestRun[];
   paused: { slot: number; until: string; reason: "quota" | "luka" }[];
+  /** Mature (>= day 14) merged findings awaiting Luka's one-tap verdict (ADR 0032 slice 5). */
+  verdictDue?: VerdictCandidate[];
+  /** Cohort K14 yield and cost summary when outcome data exists. */
+  cohort?: AutoRunDigestCohort;
 }
 
-/** The ledger's last 24 hours as plain data for the brief (no I/O in the brief itself). */
+export interface AutoRunDigestOutcomes {
+  verdictCandidates(now: Date, opts?: { onlyMature?: boolean; limit?: number }): VerdictCandidate[];
+  cohortSummary(now: Date): AutoRunCohortSummary;
+}
+
+/** The ledger's last 24 hours plus mature day-14 verdict prompts as plain data for the brief. */
 export function autoRunDigest(
   ledger: {
     runs(): { slot: number; status: AutoRunDigestRun["status"]; title?: string; reasons?: string[]; prUrl?: string; startedAt: string; dryRun?: boolean; revert?: { status: string } }[];
     pausedUntil(slot: number): Date | null;
     pauseReason(slot: number): "quota" | "luka" | null;
   },
-  now: Date
+  now: Date,
+  outcomes?: AutoRunDigestOutcomes
 ): AutoRunDigest {
   const since = now.getTime() - DAY_MS;
   const runs = ledger
@@ -77,7 +100,32 @@ export function autoRunDigest(
     const until = ledger.pausedUntil(slot);
     return until ? [{ slot, until: until.toISOString(), reason: ledger.pauseReason(slot) ?? "quota" }] : [];
   });
-  return { runs, paused };
+  if (!outcomes) return { runs, paused };
+  const verdictDue = outcomes.verdictCandidates(now, { onlyMature: true, limit: 10 });
+  const summary = outcomes.cohortSummary(now);
+  const hasOutcomes =
+    summary.k14.confirmed + summary.k14.pendingCensored + summary.k14.unknownMature + summary.k14.revertedOrDisliked > 0 ||
+    summary.slots.requested > 0;
+  return {
+    runs,
+    paused,
+    ...(verdictDue.length ? { verdictDue } : {}),
+    ...(hasOutcomes
+      ? {
+          cohort: {
+            confirmedK14: summary.k14.confirmed,
+            pendingCensored: summary.k14.pendingCensored,
+            unknownMature: summary.k14.unknownMature,
+            revertedOrDisliked: summary.k14.revertedOrDisliked,
+            activeOwnerMinutes: summary.costs.activeOwnerMinutes,
+            qgKnownPoints: summary.costs.qgKnownPoints,
+            qgStatus: summary.costs.qgStatus,
+            qcKnownPoints: summary.costs.qcKnownPoints,
+            qcStatus: summary.costs.qcStatus
+          }
+        }
+      : {})
+  };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -107,12 +155,26 @@ function autoRunLines(digest: AutoRunDigest): { lines: string[]; level: Observat
     levels.push("warn");
     lines.push(`! A${p.slot} paused until ${p.until.slice(0, 16).replace("T", " ")}${p.reason === "quota" ? " (Google pushed back)" : " (by you)"}`);
   }
+  const verdictDue = digest.verdictDue ?? [];
+  for (const v of verdictDue) {
+    levels.push("warn");
+    const pr = v.prUrl?.match(/\/pull\/(\d+)/)?.[1];
+    const seen = v.exposures > 0 ? `, seen ${v.exposures}x` : ", not seen yet";
+    lines.push(`! Day-14 verdict for ${v.label}: ${plain(v.title)} (merged ${v.ageDays} d ago${seen}${pr ? `, PR #${pr}` : ""}).`);
+  }
+  if (digest.cohort) {
+    const c = digest.cohort;
+    lines.push(
+      `· Cohort K14: ${c.confirmedK14} kept & noticed, ${c.pendingCensored} pending day-14, ${c.unknownMature} unrated at maturity, ${c.revertedOrDisliked} reverted/disliked.`
+    );
+  }
   if (lines.length === 0) return { lines: ["No auto-runs in the last 24 hours."], level: "info", summary: null };
   const count = (s: AutoRunDigestRun["status"]) => digest.runs.filter((r) => r.status === s).length;
   const parts = [
     count("merged") ? `${count("merged")} merged` : "",
     count("ready") ? `${count("ready")} waiting for you` : "",
-    count("failed") ? `${count("failed")} failed` : ""
+    count("failed") ? `${count("failed")} failed` : "",
+    verdictDue.length ? `${verdictDue.length} day-14 check${verdictDue.length === 1 ? "" : "s"}` : ""
   ].filter(Boolean);
   return { lines, level: worstLevel(levels), summary: parts.length ? `Auto-runs: ${parts.join(", ")}` : null };
 }

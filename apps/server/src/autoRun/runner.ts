@@ -49,7 +49,8 @@ import {
   type PromptFinding,
   type RepairRequest
 } from "./prompt.js";
-import { findingLabel, findingOutcomeFor, shotsFindings, type FindingStore, type ShotsManifest } from "./findings.js";
+import { findingLabel, findingOutcomeFor, shotsFindings, type Finding, type FindingStore, type ShotsManifest } from "./findings.js";
+import type { OutcomeStore } from "./outcomes.js";
 
 /**
  * Runs autonomous improvement runs (ADR 0026): one agy run per Google account, all in
@@ -209,6 +210,8 @@ export interface AutoRunnerOptions {
    * queued, nothing starts. The hub and the CLI share it through the hub's SQLite file.
    */
   findings: FindingStore;
+  /** End-to-end auto-run outcomes & cohort yield metrics (ADR 0032, slice 5). */
+  outcomes?: OutcomeStore;
   /** Run the QA kit on main before a batch and queue what it finds (default true). */
   qaSweep?: boolean;
   /** The QA sweep's time limit (default 10 minutes). */
@@ -488,10 +491,35 @@ export class AutoRunner {
     const rec = this.ledger.update(id, patch);
     if (rec) {
       this.findingAfterPatch(rec, patch);
+      this.outcomeAfterPatch(rec, patch);
       this.opts.hooks?.onChange?.(rec);
       this.scheduleBoards();
     }
     return rec;
+  }
+
+  /** Keeps SQLite outcome records in sync with meaningful ledger updates (slice 5). */
+  private outcomeAfterPatch(rec: AutoRunRecord, patch: Partial<AutoRunRecord>): void {
+    if (!this.opts.outcomes || !rec.finding) return;
+    const meaningful =
+      "status" in patch ||
+      "proof" in patch ||
+      "review" in patch ||
+      "breach" in patch ||
+      "quota" in patch ||
+      "claudeQuota" in patch ||
+      "diff" in patch ||
+      "revert" in patch ||
+      "title" in patch ||
+      "prUrl" in patch ||
+      "mergeCommit" in patch ||
+      Boolean(patch.usage && !patch.usage.now);
+    if (!meaningful) return;
+    try {
+      this.opts.outcomes.syncRun(rec, undefined, this.now());
+    } catch (err) {
+      this.log(`A${rec.slot} ${rec.id}: could not record outcome: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**
@@ -686,8 +714,13 @@ export class AutoRunner {
     const created: { rec: AutoRunRecord; control: RunControl }[] = [];
     for (const slot of picked) {
       const run = this.createRun(slot, batchId, { dryRun, noMerge, quota: readings.get(slot) });
-      if (run) created.push(run);
-      else skipped.push(`A${slot}: no finding is queued, so it did not start.`);
+      if (run) {
+        created.push(run);
+        if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "started", runId: run.rec.id, at: this.now() });
+      } else {
+        skipped.push(`A${slot}: no finding is queued, so it did not start.`);
+        if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "empty_queue", reason: "no finding is queued", at: this.now() });
+      }
     }
     for (const why of skipped) this.log(why);
     if (created.length === 0) return { batchId, runs: [], skipped, done: Promise.resolve([]) };
@@ -767,6 +800,7 @@ export class AutoRunner {
     const withPaths = this.ledger.update(id, { worktree: p.worktree, log: p.logFile }) ?? rec0;
     const extra = this.opts.hooks?.onCreate?.(withPaths) ?? {};
     const rec = this.patch(id, { ...extra }) ?? withPaths;
+    this.opts.outcomes?.syncRun(rec, claimed as Finding, startedAt);
     const control = new RunControl();
     this.controls.set(id, control);
     return { rec, control };
@@ -1307,13 +1341,15 @@ export class AutoRunner {
           : await runReview({ id, worktree, title: result.title, body: result.body, base: receipt.base, head, diff: diff.stdout, receipt, redTests }, this.opts.reviewer, this.now);
     }
     this.patch(id, {
+      ...(outcome.claudeQuota ? { claudeQuota: outcome.claudeQuota } : {}),
       review: {
         status: outcome.status,
         head,
         at: this.now().toISOString(),
         ...(outcome.status === "not-run" ? { reason: outcome.reason } : {}),
         ...(outcome.status === "blocked" ? { findings: outcome.findings } : {}),
-        ...(outcome.status === "approved" ? { approval: outcome.approval } : {})
+        ...(outcome.status === "approved" ? { approval: outcome.approval } : {}),
+        ...(outcome.usage ? { usage: outcome.usage } : {})
       }
     });
     this.log(`${id}: review ${outcome.status}${outcome.status === "not-run" ? `: ${outcome.reason}` : ""}`);
