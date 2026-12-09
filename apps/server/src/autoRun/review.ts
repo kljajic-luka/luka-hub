@@ -1,0 +1,232 @@
+import crypto from "node:crypto";
+import type { ProofReceipt } from "./proof.js";
+
+/**
+ * The fail-closed pre-merge review (ADR 0032, report R7). The runner splits the whole diff
+ * into per-file chunks and builds the manifest; a file counts as covered only when the
+ * runner delivered its chunk and the reviewer lists it, never because the model echoed a
+ * path. The verdict is strict JSON. Anything but a clean approval of the whole diff
+ * (an error, a timeout, bad JSON, missing coverage, inconclusive, no reviewer) does not
+ * approve: the PR stays open for Luka. A block goes back to the run as a repair turn.
+ */
+
+export interface ReviewChunk {
+  path: string;
+  /** sha256 of the chunk text, as delivered. */
+  hash: string;
+  lines: number;
+  text: string;
+}
+
+export interface ReviewFinding {
+  path: string;
+  hunk: string;
+  consequence: string;
+  evidence: string;
+}
+
+export interface ReviewVerdict {
+  verdict: "approve" | "block" | "inconclusive";
+  coveredFiles: string[];
+  findings: ReviewFinding[];
+  missing: string[];
+  counterexampleChecked: string;
+}
+
+/** What the transport (Claude, or a fake in tests) answered. */
+export interface ReviewerReply {
+  text?: string;
+  error?: string;
+  timedOut?: boolean;
+  /** Why it could not run at all: no adapter, quota too low, not signed in. */
+  unavailable?: string;
+}
+
+export type Reviewer = (req: { id: string; worktree: string; prompt: string }) => Promise<ReviewerReply>;
+
+/** Bound to the exact base, head and diff it approved. */
+export interface ReviewApproval {
+  base: string;
+  head: string;
+  /** sha256 over the delivered chunk hashes, in order. */
+  manifestHash: string;
+  coveredFiles: string[];
+  counterexampleChecked: string;
+  at: string;
+}
+
+export type ReviewOutcome =
+  | { status: "approved"; approval: ReviewApproval }
+  | { status: "blocked"; findings: ReviewFinding[]; counterexampleChecked: string }
+  | { status: "not-run"; reason: string };
+
+/** The whole prompt, diff included, must fit this (about 60k tokens): over it, no approval. */
+export const REVIEW_MAX_CHARS = 240_000;
+
+const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+
+/** `git diff` output → one chunk per file, in order. Text before the first file is dropped. */
+export function splitDiff(diff: string): ReviewChunk[] {
+  const chunks: ReviewChunk[] = [];
+  const starts = [...diff.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)];
+  starts.forEach((m, i) => {
+    const end = i + 1 < starts.length ? starts[i + 1].index : diff.length;
+    const text = diff.slice(m.index, end).replace(/\n+$/, "\n");
+    chunks.push({ path: m[2], hash: sha256(text), lines: text.split("\n").length - 1, text });
+  });
+  return chunks;
+}
+
+export function manifestHash(chunks: readonly Pick<ReviewChunk, "hash">[]): string {
+  return sha256(chunks.map((c) => c.hash).join("\n"));
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
+
+function exactKeys(o: Record<string, unknown>, keys: readonly string[]): string | null {
+  const extra = Object.keys(o).filter((k) => !keys.includes(k));
+  if (extra.length) return `unknown property ${extra.join(", ")}`;
+  const missing = keys.filter((k) => !(k in o));
+  if (missing.length) return `missing ${missing.join(", ")}`;
+  return null;
+}
+
+/** Strict: the whole answer is one JSON object of exactly this shape, nothing around it. */
+export function parseReviewVerdict(text: string): { verdict?: ReviewVerdict; error?: string } {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return { error: "the answer is not a bare JSON object" };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(trimmed);
+  } catch {
+    return { error: "the answer is not valid JSON" };
+  }
+  if (!isObject(raw)) return { error: "the answer is not a JSON object" };
+  const bad = exactKeys(raw, ["verdict", "coveredFiles", "findings", "missing", "counterexampleChecked"]);
+  if (bad) return { error: bad };
+  if (raw.verdict !== "approve" && raw.verdict !== "block" && raw.verdict !== "inconclusive") return { error: "verdict is not approve, block or inconclusive" };
+  if (!isStrings(raw.coveredFiles)) return { error: "coveredFiles is not a list of paths" };
+  if (!isStrings(raw.missing)) return { error: "missing is not a list of paths" };
+  if (typeof raw.counterexampleChecked !== "string") return { error: "counterexampleChecked is not a string" };
+  if (!Array.isArray(raw.findings)) return { error: "findings is not a list" };
+  const findings: ReviewFinding[] = [];
+  for (const f of raw.findings) {
+    if (!isObject(f)) return { error: "a finding is not an object" };
+    const wrong = exactKeys(f, ["path", "hunk", "consequence", "evidence"]);
+    if (wrong) return { error: `a finding has ${wrong}` };
+    if (![f.path, f.hunk, f.consequence, f.evidence].every((v) => typeof v === "string" && v.trim())) return { error: "a finding has an empty field" };
+    findings.push({ path: f.path as string, hunk: f.hunk as string, consequence: f.consequence as string, evidence: f.evidence as string });
+  }
+  return { verdict: { verdict: raw.verdict, coveredFiles: raw.coveredFiles, findings, missing: raw.missing, counterexampleChecked: raw.counterexampleChecked } };
+}
+
+export interface ReviewInput {
+  id: string;
+  worktree: string;
+  title: string;
+  /** The PR body the agent wrote (its claim of the problem). */
+  body: string;
+  base: string;
+  head: string;
+  diff: string;
+  receipt: ProofReceipt;
+  /** The red test files as the red commit holds them. */
+  redTests: { path: string; content: string }[];
+}
+
+export function buildReviewPrompt(input: Omit<ReviewInput, "diff" | "id" | "worktree">, chunks: readonly ReviewChunk[]): string {
+  const r = input.receipt;
+  const fence = (s: string) => {
+    const ticks = "`".repeat(Math.max(3, ...[...s.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+    return [ticks, s.replace(/\n$/, ""), ticks].join("\n");
+  };
+  return [
+    "You are the independent pre-merge reviewer for an autonomous change to Luka Hub, written by another model (Gemini). It merges into main only if you approve. You can read the repository in your working directory; do not edit anything.",
+    "",
+    `Change: "${input.title}" (base ${input.base.slice(0, 12)}, head ${input.head.slice(0, 12)}).`,
+    "",
+    "## What the agent claims (its PR body)",
+    "",
+    fence(input.body.slice(0, 6000)),
+    "",
+    "## The proof the runner verified",
+    "",
+    `Invariant: ${r.invariant}`,
+    `Failed on the base with: ${r.baseResult.map((t) => `"${t.name}": ${(t.message ?? "").split("\n")[0]}`).join("; ")}`,
+    `Passes on head: ${r.headResult.map((t) => `"${t.name}"`).join(", ")}. Controls passed on both: ${r.controls.head.map((t) => `"${t.name}"`).join(", ")}.`,
+    "The same agent wrote the red test, so judge whether it really captures the claimed user problem or only something easier.",
+    "",
+    "## The red test (frozen since the red commit)",
+    "",
+    ...input.redTests.flatMap((t) => [`### ${t.path}`, "", fence(t.content.slice(0, 20_000)), ""]),
+    "## The diff, one chunk per file",
+    "",
+    `Manifest (${chunks.length} file${chunks.length === 1 ? "" : "s"}): ${chunks.map((c) => c.path).join(", ")}`,
+    "",
+    ...chunks.flatMap((c) => [`### ${c.path}`, "", fence(c.text), ""]),
+    "## How to review",
+    "",
+    "1. First name one plausible user-visible counterexample: a concrete thing a user does where this change would behave wrongly or break something that worked. Check it against the code.",
+    "2. Then judge whether the red test captures the claimed problem.",
+    "3. Then read every chunk for correctness, security and data-loss bugs. Style is not a reason to block.",
+    "",
+    "Answer with exactly one JSON object and nothing else (no code fence, no prose):",
+    '{"verdict":"approve|block|inconclusive","coveredFiles":["every path you reviewed"],"findings":[{"path":"","hunk":"","consequence":"","evidence":""}],"missing":["paths you could not review"],"counterexampleChecked":"the counterexample and what the code does"}',
+    "",
+    "approve: no findings, every manifest path in coveredFiles, missing empty. block: at least one finding with the user-visible consequence and the evidence in the code. inconclusive: you cannot tell."
+  ].join("\n");
+}
+
+/** Runs one review and judges it. Every path that is not a clean approval does not approve. */
+export async function runReview(input: ReviewInput, reviewer: Reviewer | undefined, now: () => Date = () => new Date()): Promise<ReviewOutcome> {
+  const notRun = (reason: string): ReviewOutcome => ({ status: "not-run", reason });
+  if (!reviewer) return notRun("no reviewer is configured here");
+  const chunks = splitDiff(input.diff);
+  if (chunks.length === 0) return notRun("the diff is empty");
+  const prompt = buildReviewPrompt(input, chunks);
+  if (prompt.length > REVIEW_MAX_CHARS) return notRun(`the diff and its context do not fit one review (${prompt.length} characters, limit ${REVIEW_MAX_CHARS})`);
+  // Everything in the prompt was delivered; the runner keeps the hashes, not the model.
+  const delivered = new Map(chunks.map((c) => [c.path, c.hash]));
+  let reply: ReviewerReply;
+  try {
+    reply = await reviewer({ id: input.id, worktree: input.worktree, prompt });
+  } catch (err) {
+    return notRun(`the reviewer failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
+  }
+  if (reply.unavailable) return notRun(reply.unavailable);
+  if (reply.timedOut) return notRun("the reviewer timed out");
+  if (reply.error) return notRun(`the reviewer failed: ${reply.error.slice(0, 240)}`);
+  const parsed = parseReviewVerdict(reply.text ?? "");
+  if (!parsed.verdict) return notRun(`invalid verdict: ${parsed.error}`);
+  const v = parsed.verdict;
+  const unknown = v.coveredFiles.filter((f) => !delivered.has(f));
+  if (unknown.length) return notRun(`the reviewer named files that are not in the diff: ${unknown.slice(0, 3).join(", ")}`);
+  const covered = new Set(v.coveredFiles);
+  // Covered = delivered by the runner and reviewed by the model; the model's word alone is not enough.
+  const uncovered = chunks.filter((c) => !(delivered.has(c.path) && covered.has(c.path))).map((c) => c.path);
+  if (v.verdict === "block") {
+    if (v.findings.length === 0) return notRun("the reviewer blocked without a finding");
+    return { status: "blocked", findings: v.findings, counterexampleChecked: v.counterexampleChecked };
+  }
+  if (v.verdict === "inconclusive") return notRun(`inconclusive${v.missing.length ? ` (could not review ${v.missing.slice(0, 3).join(", ")})` : ""}`);
+  if (uncovered.length || v.missing.length) return notRun(`missing coverage: ${[...new Set([...uncovered, ...v.missing])].slice(0, 5).join(", ")}`);
+  if (v.findings.length) return notRun("the reviewer approved but listed findings");
+  if (!v.counterexampleChecked.trim()) return notRun("the reviewer named no counterexample");
+  return {
+    status: "approved",
+    approval: {
+      base: input.base,
+      head: input.head,
+      manifestHash: manifestHash(chunks),
+      coveredFiles: chunks.map((c) => c.path),
+      counterexampleChecked: v.counterexampleChecked.slice(0, 600),
+      at: now().toISOString()
+    }
+  };
+}
+
+/** The findings as the repair turn shows them to the agent. */
+export function formatFindings(findings: readonly ReviewFinding[]): string {
+  return findings.map((f, i) => `${i + 1}. ${f.path} (${f.hunk})\n   Consequence: ${f.consequence}\n   Evidence: ${f.evidence}`).join("\n");
+}
