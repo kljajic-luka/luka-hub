@@ -94,6 +94,7 @@ Done when:
 - The review runs after CI, only when everything else holds (`reviewPending`), in a new `reviewing` phase. One Claude call per head; over 240,000 characters it does not run.
 - Reverts (Luka pressed Revert) need neither proof nor review. The CLI fallback has no reviewer, so its runs never merge on their own.
 - Added `ops/proof-replay.mjs` to run the verifier on two real trees.
+- Running a proof on the base runs main's code, bugs included: #51's parent left its fake Chrome running after every replay. The verifier now stops orphans working in its checkouts (`killStrays`) before removing them; a rerun left none.
 - The research report was not imported: no path was given in the session.
 
 **Found for later slices:**

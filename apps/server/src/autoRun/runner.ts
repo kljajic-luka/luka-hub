@@ -847,6 +847,7 @@ export class AutoRunner {
             run: (cmd, args, cwd) =>
               this.sh(cmd, args, { cwd, logFile: path.join(p.runDir, "proof.log"), timeoutMs: this.opts.proofTimeoutMs ?? 10 * 60_000, ...(signal ? { signal } : {}) }),
             prepareDeps: (tree) => this.prepareDeps(tree, p.runDir, signal),
+            sweep: (dirs) => killStrays(dirs),
             now: this.now
           };
           this.log(`${id}: waiting for the proof lock.`);

@@ -109,6 +109,7 @@ function env(o: {
       return { code: 1, stdout: "", stderr: "boom" };
     },
     prepareDeps: async () => ({ ok: true }),
+    sweep: async (dirs) => void calls.push(`sweep ${dirs.map((d) => path.basename(d)).join(",")}`),
     now: () => new Date("2026-12-09T10:00:00Z")
   };
   return { env: e, calls };
@@ -132,6 +133,8 @@ describe("verifyProof", () => {
     expect(calls.filter((c) => c.startsWith("vitest"))).toEqual(["vitest base", "vitest head"]);
     expect(calls).toContain(`git worktree add --detach --quiet ${path.join(e.treesDir, "base")} base000`);
     expect(calls).toContain(`git worktree remove --force ${path.join(e.treesDir, "head")}`);
+    // Orphans in the checkouts are stopped before they are removed.
+    expect(calls.indexOf("sweep base,head")).toBeLessThan(calls.indexOf(`git worktree remove --force ${path.join(e.treesDir, "base")}`));
     expect(fs.existsSync(path.join(e.treesDir, "base"))).toBe(false);
     expect(proofSection({ status: "proved", receipt: v.receipt })).toMatch(/Failed before: `brief > resumes in one tap` \(AssertionError: expected 2 to be 1/);
   });
@@ -145,6 +148,7 @@ describe("verifyProof", () => {
     const { env: e, calls } = env({ vitest: (tree) => (tree === "base" ? vitestReport([], { [file]: "Cannot find module '../src/briefResume.js'" }) : defaultVitest("head")) });
     expect(await verifyProof(e, pair)).toMatchObject({ status: "invalid", reason: expect.stringContaining("did not load: Cannot find module") });
     expect(calls).not.toContain("vitest head");
+    expect(calls).toContain("sweep base,head");
   });
 
   it("negative control: an edited proof file is caught before anything runs", async () => {

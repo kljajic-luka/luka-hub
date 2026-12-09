@@ -250,6 +250,11 @@ export interface ProofEnv {
   run: (cmd: string, args: string[], cwd: string) => Promise<ShellResult>;
   /** The runner's dependency preparation (APFS clone or npm ci, then packages/core). */
   prepareDeps: (worktree: string) => Promise<{ ok: boolean; reason?: string; aborted?: boolean }>;
+  /**
+   * Stops orphaned processes still working in the checkouts. The base runs main's code, so
+   * a bug the change fixes can leave a process behind there (seen with #51's fake Chrome).
+   */
+  sweep?: (dirs: string[]) => Promise<unknown>;
   now?: () => Date;
 }
 
@@ -432,6 +437,7 @@ export async function verifyProof(env: ProofEnv, o: { spec: ProofSpec; base: str
     fs.writeFileSync(path.join(env.outDir, "proof-receipt.json"), `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o600 });
     return { status: "proved", receipt };
   } finally {
+    await env.sweep?.([baseDir, headDir]);
     await removeTree(env, baseDir);
     await removeTree(env, headDir);
   }

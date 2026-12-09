@@ -27,6 +27,7 @@ if (!fs.existsSync(path.join(dist, "proof.js"))) {
 const { verifyProof, parseProofSpec } = await import(path.join(dist, "proof.js"));
 const { AutoRunner, realShell } = await import(path.join(dist, "runner.js"));
 const { checkDiffGuardrails, measureDiff, parseNumstat } = await import(path.join(dist, "guardrails.js"));
+const { killStrays } = await import(path.join(dist, "strays.js"));
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -73,7 +74,8 @@ const env = {
   outDir: path.join(out, "proof"),
   git: (a, cwd) => realShell("git", a, { cwd: cwd ?? repoDir }),
   run: (cmd, a, cwd) => realShell(cmd, a, { cwd, logFile: path.join(logs, "proof.log"), timeoutMs: 10 * 60_000 }),
-  prepareDeps: (tree) => runner.prepareDeps(tree, logs)
+  prepareDeps: (tree) => runner.prepareDeps(tree, logs),
+  sweep: (dirs) => killStrays(dirs)
 };
 const started = Date.now();
 const verdict = await verifyProof(env, { spec, base, head, redCommit: red });
