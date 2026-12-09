@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
+import { OUTCOMES_SCHEMA, OutcomeStore } from "./autoRun/outcomes.js";
 import { classifyUsageSignal, sanitizeContextUsage, type UsageSignal } from "@luka-ai-hub/core";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
@@ -615,6 +616,7 @@ export class HubDatabase {
   private readonly db: DatabaseSync;
   private txDepth = 0;
   private findingStore: FindingStore | null = null;
+  private outcomeStore: OutcomeStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -663,6 +665,12 @@ export class HubDatabase {
   get findings(): FindingStore {
     this.findingStore ??= new FindingStore(this.db, (fn) => this.withWriteTx(fn));
     return this.findingStore;
+  }
+
+  /** End-to-end auto-run outcomes & yield metrics (ADR 0032, slice 5). */
+  get outcomes(): OutcomeStore {
+    this.outcomeStore ??= new OutcomeStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.outcomeStore;
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -840,8 +848,9 @@ export class HubDatabase {
         ON learning_signals(workspace_id, kind, created_at);
     `);
 
-    // The finding queue for auto-runs (ADR 0032, slice 2).
+    // The finding queue & outcome ledger for auto-runs (ADR 0032, slices 2 & 5).
     this.db.exec(FINDINGS_SCHEMA);
+    this.db.exec(OUTCOMES_SCHEMA);
 
     this.ensureColumn("workspaces", "role_paths_json", "TEXT");
     this.ensureColumn("threads", "worktree_path", "TEXT");
@@ -1040,6 +1049,16 @@ export class HubDatabase {
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
+    return row ? mapThread(row) : null;
+  }
+
+  getThreadByAutoRunId(autoRunId: string): ThreadRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
+         FROM threads WHERE auto_run_id = ? LIMIT 1`
+      )
+      .get(autoRunId) as unknown as ThreadRow | undefined;
     return row ? mapThread(row) : null;
   }
 

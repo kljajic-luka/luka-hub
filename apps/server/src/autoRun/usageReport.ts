@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { REPORT_TARGETS } from "./budget.js";
 import type { AutoRunRecord } from "./ledger.js";
+import type { AutoRunCohortSummary } from "./outcomes.js";
 import { NO_TOKENS, addTokens, compactCount, tokensOf, type TokenCounts } from "./usage.js";
 
 /**
@@ -129,4 +130,29 @@ export function usageSummary(rows: readonly RunUsageRow[]): string {
     line("Output", withUsage.map((l) => l.tokens.output)),
     line("Tool steps", withUsage.map((l) => l.toolSteps))
   ].join("\n");
+}
+
+/** Formats K14 yield, active owner minutes and provider pool quota denominators (ADR 0032 slice 5). */
+export function cohortReport(s: AutoRunCohortSummary): string {
+  const { k14, slots, yield: y, costs, bySource } = s;
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  const ratio = (v: number | null, unit: string) => (v === null ? "unknown" : `${v} ${unit}`);
+  const poolLine = (name: string, pts: number, status: string, perK14: number | null) =>
+    `${name}: ${status === "unknown" ? "unknown" : `${pts} pts (${status})`}, ${ratio(perK14, "pts / K14")}`;
+  const lines = [
+    `K14 kept & noticed: ${k14.confirmed} confirmed (${k14.lowerBound}..${k14.upperBound} mature bounds), ${k14.pendingCensored} pending day-14 (${k14.earlyNoticed} noticed early), ${k14.unknownMature} unknown at maturity (${k14.notSeenMature} haven't seen), ${k14.revertedOrDisliked} reverted/disliked, ${k14.keptNoDifference} no difference.`,
+    `Smoothed precision: ${pct(k14.smoothedPrecision)} (${k14.smoothedNumerator}/${k14.smoothedDenominator}; excludes censored and unseen).`,
+    `Slots: ${slots.requested} requested (${slots.started} started, ${slots.emptyQueue} empty), ${y.k14PerRequestedSlot === null ? "unknown" : `${y.k14PerRequestedSlot} K14/slot`}, ${y.k14PerDay === null ? "unknown" : `${y.k14PerDay} K14/day`}.`,
+    `Active owner time (A): ${costs.activeOwnerMinutes} min (${ratio(costs.activeMinutesPerK14, "min / K14")}).`,
+    poolLine("Google weekly (QG)", costs.qgKnownPoints, costs.qgStatus, costs.qgPerK14) + (costs.qg5hPoints ? ` [5h logged separately: ${costs.qg5hPoints} pts]` : ""),
+    poolLine("Claude weekly (QC)", costs.qcKnownPoints, costs.qcStatus, costs.qcPerK14) + (costs.qc5hPoints ? ` [5h logged separately: ${costs.qc5hPoints} pts]` : ""),
+    `Provider tokens: Google ${compactCount(costs.googleTokens.input)} in / ${compactCount(costs.googleTokens.output)} out (${compactCount(costs.googleTokens.cacheRead)} cache); Claude ${compactCount(costs.claudeTokens.input)} in / ${compactCount(costs.claudeTokens.output)} out.`
+  ];
+  for (const src of bySource) {
+    if (src.observed === 0 && src.attempts === 0) continue;
+    lines.push(
+      `Source ${src.source}: observed ${src.observed} (declined ${src.declined}, correctness ${src.sourceCorrectness === null ? "n/a" : pct(src.sourceCorrectness)}), attempts ${src.attempts} (${src.merged} merged, ${src.held} held, ${src.failed} failed, ${src.reverted} reverted), K14 ${src.confirmedK14} (smoothed ${pct(src.smoothedPrecision)}).`
+    );
+  }
+  return lines.join("\n");
 }

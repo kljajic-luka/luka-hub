@@ -2,7 +2,9 @@ import fs from "node:fs/promises";
 import type { Context, Env, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { HubDatabase } from "../db.js";
+import { syncAutoRunOutcomeToRetro } from "../retro.js";
 import { FINDING_STATUSES, frictionFinding, type FindingStatus } from "./findings.js";
+import { OUTCOME_VERDICTS, type OutcomeVerdict } from "./outcomes.js";
 import { RunnerError } from "./runner.js";
 import { findingView, type AutoRunService, type AutoRunState } from "./service.js";
 
@@ -40,6 +42,11 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
   app.get("/api/auto-runs", (c) => {
     if (!service) return c.json({ enabled: false });
     return c.json(service.state());
+  });
+
+  app.get("/api/auto-runs/outcomes", (c) => {
+    if (!service) return c.json({ enabled: false });
+    return c.json(service.outcomesView());
   });
 
   app.get("/api/auto-runs/stream", (c) => {
@@ -85,7 +92,8 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     if (!service) return c.json(off, 404);
     const b = await body(c);
     const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === "string").slice(0, 100) : [];
-    service.markSeen(ids);
+    const activeMs = typeof b.activeMs === "number" ? b.activeMs : undefined;
+    service.markSeen(ids, activeMs);
     return c.json({ ok: true });
   });
 
@@ -135,8 +143,9 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     const message = typeof b.message === "string" ? b.message.trim() : "";
     if (!message) return c.json({ error: "message is required" }, 400);
     if (message.length > MAX_STEER) return c.json({ error: `Keep the steer under ${MAX_STEER} characters.` }, 413);
+    const activeMs = typeof b.activeMs === "number" ? b.activeMs : undefined;
     try {
-      return c.json({ ...(await service.steer(c.req.param("id"), message)), state: service.state() }, 202);
+      return c.json({ ...(await service.steer(c.req.param("id"), message, activeMs)), state: service.state() }, 202);
     } catch (err) {
       return fail(c, err);
     }
@@ -144,12 +153,24 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
 
   app.post("/api/auto-runs/:id/discard", async (c) => {
     if (!service) return c.json(off, 404);
+    const b = await body(c);
+    const activeMs = typeof b.activeMs === "number" ? b.activeMs : undefined;
     try {
-      await service.discard(c.req.param("id"));
+      await service.discard(c.req.param("id"), activeMs);
       return c.json({ ok: true, state: service.state() });
     } catch (err) {
       return fail(c, err);
     }
+  });
+
+  app.post("/api/auto-runs/:id/attention", async (c) => {
+    if (!service) return c.json(off, 404);
+    const b = await body(c);
+    const activeMs = typeof b.activeMs === "number" && Number.isFinite(b.activeMs) ? b.activeMs : 0;
+    if (activeMs <= 0) return c.json({ error: "activeMs must be positive" }, 400);
+    const outcome = service.recordAttention(c.req.param("id"), activeMs);
+    if (!outcome) return c.json({ error: "Unknown run outcome." }, 404);
+    return c.json({ outcome, state: service.state() });
   });
 
   // A run's visual receipt (ADR 0028): PNGs from its own shots folder, nothing else.
@@ -172,10 +193,12 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     }
   });
 
-  app.post("/api/auto-runs/:id/revert", (c) => {
+  app.post("/api/auto-runs/:id/revert", async (c) => {
     if (!service) return c.json(off, 404);
+    const b = await body(c);
+    const activeMs = typeof b.activeMs === "number" ? b.activeMs : undefined;
     try {
-      return c.json({ ...service.revert(c.req.param("id")), state: service.state() }, 202);
+      return c.json({ ...service.revert(c.req.param("id"), activeMs), state: service.state() }, 202);
     } catch (err) {
       return fail(c, err);
     }
@@ -203,7 +226,55 @@ export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDataba
     const n = id(c);
     const f = n ? db.findings.get(n) : null;
     if (!f) return c.json({ error: "Unknown finding." }, 404);
-    return c.json({ finding: findingView(f), observations: db.findings.observations(f.id, 20) });
+    const outcomes = db.outcomes.forFinding(f.id);
+    const events = outcomes.flatMap((o) => db.outcomes.events(o.runId));
+    return c.json({ finding: findingView(f), observations: db.findings.observations(f.id, 20), outcomes, events });
+  });
+
+  app.post("/api/findings/exposure", async (c) => {
+    const b = await body(c);
+    const route = typeof b.route === "string" && b.route.trim() ? b.route.slice(0, 300) : "/";
+    const surface = typeof b.surface === "string" ? b.surface.slice(0, 40) : undefined;
+    const updated = db.outcomes.recordExposure({ route, surface }, now());
+    return c.json({ ok: true, updated });
+  });
+
+  app.post("/api/findings/:id/verdict", async (c) => {
+    const n = id(c);
+    const f = n ? db.findings.get(n) : null;
+    if (!f) return c.json({ error: "Unknown finding." }, 404);
+    const b = await body(c);
+    const verdict = b.verdict as OutcomeVerdict;
+    if (!(OUTCOME_VERDICTS as readonly string[]).includes(verdict)) {
+      return c.json({ error: "verdict must be kept_noticed, kept_unnoticed, undo_dislike, or not_seen" }, 400);
+    }
+    const via = b.via === "brief" || b.via === "override" ? b.via : "receipt";
+    const runId = typeof b.runId === "string" && b.runId.trim() ? b.runId.trim() : undefined;
+    const reason = typeof b.reason === "string" ? b.reason.slice(0, 300) : undefined;
+    const activeMs = typeof b.activeMs === "number" ? b.activeMs : undefined;
+    const current = now();
+    const outcome = db.outcomes.recordVerdict({
+      findingId: f.id,
+      runId,
+      verdict,
+      reason,
+      via,
+      partialReversal: b.partialReversal === true,
+      activeMs,
+      now: current
+    });
+    if (!outcome) return c.json({ error: "No run outcome recorded for this finding yet." }, 404);
+    if (verdict === "undo_dislike" || b.partialReversal === true) {
+      if (service) {
+        service.syncOutcomeRetro(f.id, outcome.runId);
+      } else {
+        const wsId = db.listWorkspaces().find((w) => w.kind === "repo")?.id ?? db.listWorkspaces()[0]?.id;
+        if (wsId) syncAutoRunOutcomeToRetro({ db, workspaceId: wsId, findingId: f.id, runId: outcome.runId, now: current });
+      }
+    }
+    service?.findingsChanged();
+    const freshFinding = db.findings.get(f.id) ?? f;
+    return c.json({ outcome, finding: findingView(freshFinding), ...(service ? { state: service.state() } : {}) });
   });
 
   // "This got in my way": one tap from anywhere in the hub.

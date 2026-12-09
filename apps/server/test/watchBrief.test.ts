@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { autoRunDigest, buildMorningBrief, briefOutboxMarkdown, formatDuration, localDate, mdEscape, type WatchSnapshot } from "../src/watch/brief.js";
 import { AutoRunLedger } from "../src/autoRun/ledger.js";
+import { HubDatabase } from "../src/db.js";
 import type { PrStatus } from "../src/watch/github.js";
 import { NtfyPushSender, morningBriefPush, type PushMessage, type PushSender } from "../src/watch/push.js";
 import { registerWatchRoutes } from "../src/watch/routes.js";
@@ -114,6 +115,43 @@ describe("morning brief auto-runs (ADR 0027)", () => {
     expect(buildMorningBrief(snapshot()).sections.some((s) => s.id === "autoruns")).toBe(false);
     const quiet = buildMorningBrief(snapshot({ autoRuns: { runs: [], paused: [] } }));
     expect(quiet.sections.find((s) => s.id === "autoruns")?.lines).toEqual(["No auto-runs in the last 24 hours."]);
+  });
+
+  it("prompts for day-14 verdicts only once merged findings mature, and surfaces cohort K14", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "brief-outcomes-"));
+    const db = new HubDatabase(path.join(dir, "hub.sqlite"));
+    try {
+      const ledger = new AutoRunLedger(path.join(dir, "ledger.json"), () => new Date("2026-12-16T07:15:00.000Z"));
+      const oldF = db.findings.observe(
+        { source: "luka", journey: "/", action: "old fix", stateClass: "any", invariant: "friction", title: "Fix home pill clipping", route: "/", evidence: "x", proofKind: "vitest", impact: 4, confidence: 5, effort: 2 },
+        new Date("2026-12-01T10:00:00.000Z")
+      ).finding;
+      const freshF = db.findings.observe(
+        { source: "luka", journey: "/thread", action: "new fix", stateClass: "any", invariant: "friction", title: "Fresh fix not mature", route: "/thread", evidence: "y", proofKind: "vitest", impact: 3, confidence: 5, effort: 2 },
+        new Date("2026-12-14T10:00:00.000Z")
+      ).finding;
+      db.outcomes.syncRun(
+        { id: "a1-old", slot: 1, finding: { id: oldF.id, fence: 1, title: oldF.title, route: "/" }, startedAt: "2026-12-01T10:00:00.000Z", finishedAt: "2026-12-01T10:15:00.000Z", status: "merged", prUrl: "https://github.com/x/y/pull/88", mergeCommit: "abc" },
+        oldF,
+        new Date("2026-12-01T10:15:00.000Z")
+      );
+      db.outcomes.syncRun(
+        { id: "a2-fresh", slot: 2, finding: { id: freshF.id, fence: 1, title: freshF.title, route: "/thread" }, startedAt: "2026-12-14T10:00:00.000Z", finishedAt: "2026-12-14T10:15:00.000Z", status: "merged", prUrl: "https://github.com/x/y/pull/89", mergeCommit: "def" },
+        freshF,
+        new Date("2026-12-14T10:15:00.000Z")
+      );
+      db.outcomes.recordExposure({ route: "/", surface: "home" }, new Date("2026-12-05T10:00:00.000Z"));
+      const digest = autoRunDigest(ledger, new Date("2026-12-16T07:15:00.000Z"), db.outcomes);
+      expect(digest.verdictDue?.map((v) => v.runId)).toEqual(["a1-old"]);
+      expect(digest.verdictDue?.[0]).toMatchObject({ ageDays: 14, exposures: 1, mature: true });
+      const brief = buildMorningBrief(snapshot({ autoRuns: digest }), "2026-12-16");
+      const lines = brief.sections.find((s) => s.id === "autoruns")!.lines.join("\n");
+      expect(lines).toContain("Day-14 verdict for F1: Fix home pill clipping (merged 14 d ago, seen 1x, PR #88).");
+      expect(lines).toContain("Cohort K14: 0 kept & noticed, 1 pending day-14, 1 unrated at maturity, 0 reverted/disliked.");
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

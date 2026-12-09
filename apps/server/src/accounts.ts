@@ -338,6 +338,11 @@ export class AccountsService {
     this.writeJson(this.claudeUsagePath, snapshot);
   }
 
+  /** Latest Claude quota reading (statusLine or last hub run), or null when unavailable. */
+  claudeQuotaSnapshot(): ClaudeRateLimitSnapshot | null {
+    return this.effectiveClaudeReading();
+  }
+
   /**
    * The share of Claude's 5-hour window still left, from the last reading (ADR 0025 retro
    * budget). Null when there is no reading yet. A reading whose window has already reset

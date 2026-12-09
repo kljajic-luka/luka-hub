@@ -39,6 +39,8 @@ import {
   PHASES,
   actionReducer,
   budgetUse,
+  cohortDisplay,
+  createAttentionTimer,
   diffBudget,
   elapsed,
   pausedUntilText,
@@ -60,6 +62,7 @@ import {
   type PillTone
 } from "../utils/autoRunSupervisor.ts";
 import { SheetGrabber } from "./SheetGrabber.tsx";
+import { VerdictButtons } from "./VerdictButtons.tsx";
 
 /**
  * The auto-run supervisor (ADR 0027): a header pill on every screen, and a sheet to
@@ -225,7 +228,17 @@ function PhaseTrack({ run }: { run: AutoRunView }) {
   );
 }
 
-function SteerBox({ run, actions, onDone }: { run: AutoRunView; actions: Actions; onDone: () => void }) {
+function SteerBox({
+  run,
+  actions,
+  onDone,
+  takeActiveMs
+}: {
+  run: AutoRunView;
+  actions: Actions;
+  onDone: () => void;
+  takeActiveMs?: () => number;
+}) {
   const [text, setText] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const copy = steerCopy(run);
@@ -235,7 +248,7 @@ function SteerBox({ run, actions, onDone }: { run: AutoRunView; actions: Actions
     const message = text.trim();
     if (!message) return;
     actions.run(k, async () => {
-      const res = await steerAutoRun(run.id, message);
+      const res = await steerAutoRun(run.id, message, takeActiveMs?.());
       setText("");
       onDone();
       return res;
@@ -455,7 +468,8 @@ function AgentCard({
   state,
   actions,
   onOpenThread,
-  now
+  now,
+  takeActiveMs
 }: {
   account: AutoRunAccountView;
   run: AutoRunView | undefined;
@@ -463,6 +477,7 @@ function AgentCard({
   actions: Actions;
   onOpenThread: (threadId: string) => void;
   now: Date;
+  takeActiveMs?: () => number;
 }) {
   const [steering, setSteering] = useState(false);
   const live = run?.status === "running";
@@ -511,7 +526,7 @@ function AgentCard({
           {run.external && (
             <p className="mt-2 text-[12px] text-[var(--text-muted)]">Started from the terminal, so you can watch it here but not stop or steer it.</p>
           )}
-          {steering && <SteerBox run={run} actions={actions} onDone={() => setSteering(false)} />}
+          {steering && <SteerBox run={run} actions={actions} onDone={() => setSteering(false)} takeActiveMs={takeActiveMs} />}
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
             {run.threadId && (
               <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => onOpenThread(run.threadId!)}>
@@ -589,7 +604,19 @@ function AgentCard({
   );
 }
 
-function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions: Actions; onOpenThread: (threadId: string) => void }) {
+function TimelineRow({
+  run,
+  actions,
+  onOpenThread,
+  onState,
+  takeActiveMs
+}: {
+  run: AutoRunView;
+  actions: Actions;
+  onOpenThread: (threadId: string) => void;
+  onState: (state: AutoRunState) => void;
+  takeActiveMs?: () => number;
+}) {
   const [open, setOpen] = useState(false);
   const [steering, setSteering] = useState(false);
   const [confirm, setConfirm] = useState<"revert" | "discard" | null>(null);
@@ -630,10 +657,25 @@ function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions
               ))}
               {run.mergeCommit && <p className="mt-1.5 break-all font-mono text-[11.5px] text-[var(--text-muted)]">{run.mergeCommit}</p>}
               <ShotStrip run={run} />
+              {run.status === "merged" && run.finding && run.revert?.status !== "merged" && (
+                <VerdictButtons
+                  findingId={run.finding.id}
+                  runId={run.id}
+                  currentVerdict={run.outcome?.verdict ?? null}
+                  via="receipt"
+                  exposures={run.outcome?.exposures}
+                  ageDays={run.outcome?.ageDays}
+                  mature={run.outcome?.mature}
+                  takeActiveMs={takeActiveMs}
+                  onSaved={(_verdict, _label, next) => {
+                    if (next) onState(next);
+                  }}
+                />
+              )}
             </div>
           )}
 
-          {steering && <SteerBox run={run} actions={actions} onDone={() => setSteering(false)} />}
+          {steering && <SteerBox run={run} actions={actions} onDone={() => setSteering(false)} takeActiveMs={takeActiveMs} />}
 
           <div className="-ml-2.5 mt-1.5 flex flex-wrap items-center gap-1">
             <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="btn btn-sm btn-ghost hit-44 auto-tap">
@@ -672,7 +714,7 @@ function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions
                 onClick={() => {
                   if (confirm !== "revert") return setConfirm("revert");
                   setConfirm(null);
-                  actions.run(revertKey, () => revertAutoRun(run.id));
+                  actions.run(revertKey, () => revertAutoRun(run.id, takeActiveMs?.()));
                 }}
               >
                 <Undo2 className="h-3.5 w-3.5" aria-hidden />
@@ -688,7 +730,7 @@ function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions
                 onClick={() => {
                   if (confirm !== "discard") return setConfirm("discard");
                   setConfirm(null);
-                  actions.run(discardKey, () => discardAutoRun(run.id));
+                  actions.run(discardKey, () => discardAutoRun(run.id, takeActiveMs?.()));
                 }}
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -700,6 +742,62 @@ function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions
         </div>
       </div>
     </li>
+  );
+}
+
+/** Cohort K14 yield, cost denominators, and merged findings awaiting day-14 verdicts (R12). */
+function OutcomeCohortSection({
+  state,
+  onState,
+  takeActiveMs
+}: {
+  state: AutoRunState;
+  onState: (state: AutoRunState) => void;
+  takeActiveMs: () => number;
+}) {
+  const display = cohortDisplay(state.outcomes);
+  const shownIds = new Set(state.runs.map((r) => r.id));
+  const waiting = (state.outcomes?.awaitingVerdict ?? []).filter((v) => v.mature || !shownIds.has(v.runId));
+  if (!display && waiting.length === 0) return null;
+
+  return (
+    <section aria-label="Outcomes and day-14 yield" className="mt-6 px-1">
+      <h3 className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">Outcomes & day-14 yield</h3>
+      {display && (
+        <div className="mt-1.5 rounded-[12px] bg-[var(--bg-surface)] px-3 py-2.5 shadow-[0_0_0_1px_var(--border-hairline)]">
+          <p className="text-[13px] font-medium text-[var(--text-primary)]">{display.headline}</p>
+          {display.details.map((line, i) => (
+            <p key={i} className="mt-0.5 text-[12px] leading-snug text-[var(--text-muted)]">
+              {line}
+            </p>
+          ))}
+        </div>
+      )}
+      {waiting.length > 0 && (
+        <ul className="mt-2 space-y-2" aria-label="Merged changes awaiting your verdict">
+          {waiting.map((item) => (
+            <li key={item.runId} className="rounded-[12px] bg-[var(--bg-surface)] px-3 py-2.5 shadow-[0_0_0_1px_var(--border-hairline)]">
+              <div className="text-[13px] font-medium leading-snug text-[var(--text-primary)]">
+                <span className="tabular-nums text-[var(--text-muted)]">{item.label}</span> {item.title}
+              </div>
+              <VerdictButtons
+                findingId={item.findingId}
+                runId={item.runId}
+                currentVerdict={item.verdict}
+                via="receipt"
+                exposures={item.exposures}
+                ageDays={item.ageDays}
+                mature={item.mature}
+                takeActiveMs={takeActiveMs}
+                onSaved={(_verdict, _label, next) => {
+                  if (next) onState(next);
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -785,6 +883,30 @@ export function AutoRunSheet({
   const actions = useActions(onState);
   const [now, setNow] = useState(() => new Date());
   const [confirmKill, setConfirmKill] = useState(false);
+  const attentionRef = useRef<ReturnType<typeof createAttentionTimer> | null>(null);
+  if (!attentionRef.current) attentionRef.current = createAttentionTimer();
+  const takeActiveMs = () => attentionRef.current?.take() ?? 0;
+
+  useEffect(() => {
+    const timer = attentionRef.current;
+    if (!timer || !open) return;
+    timer.start();
+    const touch = () => timer.touch();
+    const onVis = () => {
+      if (document.visibilityState === "visible") timer.touch();
+      else timer.pause();
+    };
+    document.addEventListener("pointerdown", touch, { passive: true });
+    document.addEventListener("keydown", touch);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      timer.pause();
+      document.removeEventListener("pointerdown", touch);
+      document.removeEventListener("keydown", touch);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [open]);
+
   // Focus goes back where it was (usually the pill) when the sheet closes.
   const returnFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -867,6 +989,7 @@ export function AutoRunSheet({
                       actions={actions}
                       onOpenThread={onOpenThread}
                       now={now}
+                      takeActiveMs={takeActiveMs}
                     />
                   ))}
                 </div>
@@ -921,6 +1044,8 @@ export function AutoRunSheet({
 
                 <FindingQueue state={state} actions={actions} now={now} />
 
+                <OutcomeCohortSection state={state} onState={onState} takeActiveMs={takeActiveMs} />
+
                 <div className="mt-6">
                   {groups.length === 0 ? (
                     <p className="px-1 text-[13px] text-[var(--text-muted)]">Nothing finished today or yesterday.</p>
@@ -930,7 +1055,14 @@ export function AutoRunSheet({
                         <h3 className="px-1 text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">{g.label}</h3>
                         <ul className="mt-1 divide-y divide-[var(--border-hairline)] px-1">
                           {g.runs.map((run) => (
-                            <TimelineRow key={run.id} run={run} actions={actions} onOpenThread={onOpenThread} />
+                            <TimelineRow
+                              key={run.id}
+                              run={run}
+                              actions={actions}
+                              onOpenThread={onOpenThread}
+                              onState={onState}
+                              takeActiveMs={takeActiveMs}
+                            />
                           ))}
                         </ul>
                       </section>

@@ -22,7 +22,7 @@ button (N runs) -> evidence from real use, detectors, optional read-only scout
 
 Three Google accounts in parallel. Red test first, then frozen. Pilot size 300 production lines, 6 production files, 600 lines with tests. Claude Code builds it, one slice per session. Fail-closed review. Kill switch stays on until Luka turns it off after slice 1 merges.
 
-## What the code is today (checked 2026-12-09; slices 1 to 3 merged as `97fdb7d`, `646ed9c`, and `bd9c108`; slice 4 on `feat/auto-run-browser-proofs`)
+## What the code is today (checked 2026-12-09; slices 1 to 4 merged as `97fdb7d`, `646ed9c`, `bd9c108`, and `1b8ea42`; slice 5 on `feat/auto-run-outcomes`)
 
 | Area | Today | Where |
 |---|---|---|
@@ -35,13 +35,13 @@ Three Google accounts in parallel. Red test first, then frozen. Pilot size 300 p
 | Model | `gemini-4-hydrogen`, effort `high` (Luka, 2026-12-09: keep high, measure first; ADR 0033). Slice 3: every ledger record keeps its model and effort next to its per-turn tokens, so a batch at medium can be compared with one at high. | `guardrails.ts`, `ledger.ts` |
 | Volume | Daily cap: default 3, maximum 15, Luka's app setting is 10. Every real run counts, whatever its status. | `ledger.ts` |
 | Repairs | 2 repair turns in the same agy conversation, 3 publish attempts, then held. Slice 3: a repair runs inside what is left of the attempt envelope (1.2M input, 170k output) and needs 100k and 15k left, or the run is held. | `runner.ts` (`MAX_REPAIRS`, `MAX_PUBLISH_ATTEMPTS`), `budget.ts` (`turnCeilings`, `canRepair`) |
-| Usage | Slice 3: each agent turn's tokens (uncached input, output, thinking, cache reads), tool calls and time are on the ledger record, per turn and in total, and `usage_events` carries `input_tokens` and `output_tokens`. A turn is the sum of its steps' usage, because agy's final counter is cumulative for the conversation. The review records Claude's token counts (when the adapter returns them) and its duration. | `usage.ts` (`UsageMeter`), `agentTurn.ts`, `ledger.ts` (`withTurn`), `service.ts` (`recordAgentUsage`, `reviewWithClaude`) |
+| Usage | Slice 3 + 5: each agent turn's tokens (uncached input, output, thinking, cache reads), tool calls and time are on the ledger record, per turn and in total, and `usage_events` carries `input_tokens` and `output_tokens`. A turn is the sum of its steps' usage, because agy's final counter is cumulative for the conversation. Slice 5 captures Claude review token counts (`ReviewerUsage` -> `AutoRunReview.usage`), pre/post Claude quota snapshots (`claudeQuota`), and reset-aware weekly pool deltas (`quotaDelta` -> `QG` and `QC`) in `OutcomeStore`. | `usage.ts` (`UsageMeter`), `agentTurn.ts`, `ledger.ts` (`withTurn`), `review.ts` (`ReviewerUsage`), `quota.ts` (`quotaDelta`), `outcomes.ts` (`OutcomeStore`), `service.ts` |
 | Budgets | Slice 3: one table of stage ceilings (agent, repair, wrap-up, checks, proof, review) at the measured start, the report's targets beside them for display, an attempt envelope, a triage of what a stop becomes (released, held, wrap-up), a cost autopsy, and a demotion of the finding. The board and the supervisor card show use against both. | `budget.ts`, `runner.ts` (`overBudget`, `demoteFinding`), `prompt.ts` (`renderBudget`), `web/src/components/AutoRunSupervisor.tsx` (`BudgetMeter`) |
 | Quota | Slice 3: before a slot claims, `agy usage --json` is read with that slot's HOME; under 20% in the limiting window (5 hour or weekly) skips the slot, the others still start; unreadable starts anyway with a log line. The reading before and after each run is on the record. The pushback pause is unchanged. | `quota.ts`, `runner.ts` (`readQuota`, `quotaGate`) |
 | Fixer context | Slice 3 + 4: the runner builds a pack from the fresh worktree (files, route components, exported symbols with line ranges, API handler, neighbouring test or nearest `apps/web/test/qa/*.mjs` script for `browser` findings, one or two ADRs), capped with the finding block and PR list at 16,000 characters. The prompt puts shared instructions first and no longer asks for `STATE.md`. | `pack.ts` (`buildFixerPack`), `prompt.ts` (`promptSizes`), `ops/prompts/autonomous-improvement.md` |
 | QA kit | `ops/qa/shots.mjs` boots a hub with `AGY_BIN` and `CLAUDE_BIN` set to `/usr/bin/false` by default (or `ops/qa/agy-replay.mjs` via `--agy-replay` for stream-replay fixtures), opens a fresh tab per view, records `route`/`width`/`theme` on console and HTTP errors, and reports `scriptResult` (`assertion` vs `error` vs `control-failed` vs `load-error`). Slice 4: the sweep opens `/`, `/thread`, and `/?autoRuns=1` (`--auto-runs`) in ~26.7 s on a detached checkout of `origin/main` and claims `browser` findings. | `ops/qa/`, `runner.ts` (`sweepMain`) |
 | Tests | Vitest includes `packages/*/test/**` and `apps/*/test/**`. `apps/web/test` holds pure-logic tests only (no DOM setup). The auto-run flow is tested with `fakeShell` and `fakeTurn`. | `vitest.config.ts`, `apps/server/test/helpers/autoRunFakes.ts`, `autoRunFlow.test.ts` |
-| Revert | `POST /api/auto-runs/:id/revert` opens a revert PR. There is no verdict or day-14 record. | `autoRun/routes.ts`, `service.ts` |
+| Revert & outcomes | `POST /api/auto-runs/:id/revert` opens a revert PR. Slice 5 (`OutcomeStore`) joins run lifecycle events, merge SHAs, reverts, breaches, route exposures, active owner minutes (`A`), and one-tap day-14 verdicts on receipt cards and in the Morning Brief, feeding reversals and repeated holds to `retro.ts` (`review_items`). | `autoRun/routes.ts`, `service.ts`, `outcomes.ts`, `retro.ts`, `watch/brief.ts` |
 | Baseline | 8 runs on 2026-12-08: 6 merged, 1 held (891 lines), 1 duplicate. First code edit after 45-82% of steps. | `docs/ideas/2026-12-08-auto-run-loop-audit.md` |
 
 ## What the report requires, kept short
@@ -202,6 +202,21 @@ A `qa-script` proof kind: a frozen QA-kit script run on both trees, two clean ba
 
 Join merge, revert and verdict records per finding, a one-tap day-14 verdict, exposure counts, active owner minutes, cost per kept outcome. Ask Luka whether to run the 50-slot A/B comparison (recommendation: no; the old loop needs a safety-adjusted rebuild to be arm A, and 25 slots per arm only detect gross differences).
 
+**Luka's answers (2026-12-09, recorded in ADR 0034):**
+1. Skip the 50-slot A/B comparison (R13 `rejected`); measure cohort `K14` yield and pool costs locally without an A/B toggle.
+2. Put the day-14 verdict on both the receipt card in Auto-runs and the Morning Brief (`POST /api/findings/:id/verdict`).
+
+**What changed from the plan (slice 5, 2026-12-09):**
+- `OutcomeStore` (`apps/server/src/autoRun/outcomes.ts`) stores durable per-run outcome rows (`finding_outcomes`), idempotent lifecycle events (`finding_outcome_events`), and slot attempts (`auto_run_slot_requests` including `empty_queue`) in SQLite alongside `FindingStore`.
+- Quota resets are checked on both `usedFraction` drops and `resetsAt` shifts (> 60s) via `quotaDelta` (`quota.ts`) so wrapped or reset intervals are reported as `reset` / `unknown` instead of negative or guessed deltas; Claude weekly pool quota snapshots (`accounts.claudeQuotaSnapshot`) feed `QC` on the ledger (`claudeQuota`) and `OutcomeStore`.
+- Approving a retro item emitted from auto-run outcomes (`approveReviewItem` in `distill.ts` with `autoRunOutcome: true`) succeeds in SQLite with `{ pendingCommit: true }` when no live worktree exists for the merged/reverted run, preventing a 409 dead end.
+- All slice 5 routes, outcome join, retro link, cohort calculations, supervisor/Morning Brief verdict buttons, exposure tracking, attention timer, CLI `cohortReport`, and UI screenshots (24 shots across 1440/390/320 px, light/dark) were verified; auto-runs stayed paused (no live `agy` turn).
+
+**Found for later slices:**
+- **For slice 6 (R10, train saturation & CI minutes):** `AutoRunner` already tracks `queuePosition` (`publishOrder`), `waitForCi`, `checkMergeReady`, and `verifyProof` (`verifyProof` took ~42.8 s for a browser proof in slice 4), and `OutcomeStore` records `finding_outcome_events` stage transitions plus `auto_run_slot_requests`. Adding service minutes (`T`) and CI minutes only needs timestamps/durations around `waitForCi`, `verifyProof`, and merge completion plus an area-overlap check while PRs wait.
+- **For slice 6 (R14, versioned lessons & frozen regression cases):** `syncAutoRunOutcomeToRetro` creates `review_items` (`autoRunOutcome: true`) that Luka can approve into SQLite or graduate via `graduateReviewItem` (`distill.ts`) to `AGENTS.md` / `[Check]`, and `OutcomeStore` holds historical merged/reverted/breached finding rows + `ProofReceipt` refs to supply frozen regression cases.
+- **Account isolation / push block:** In sandboxed `agy-accounts/N` environments without GitHub credentials (`hub-push-blocked://` remote), hand off branch push + `gh pr create` commands plus the PR body file to Luka rather than retrying push/PR commands.
+
 ### Slice 6: throughput and lessons (R10, R14)
 
 Measure train saturation and real CI minutes. Area leases only if workers are idle waiting. One versioned lesson candidate tested against frozen old cases and approved by Luka.
@@ -214,8 +229,8 @@ Measure train saturation and real CI minutes. Area leases only if workers are id
 | 1 | Done 2026-12-09 | `feat/auto-run-merge-gate` | #54 (merged as `97fdb7d`) | Proof verifier, fail-closed review, size policy; real two-tree run on #51 proved; kill switch still on |
 | 2 | Done 2026-12-09 | `feat/auto-run-finding-queue` | #55 (merged as `646ed9c`) | Finding queue in SQLite, "This got in my way" flag, QA sweep of main; real sweep on a scratch main found its two planted defects; kill switch still on |
 | 3 | Done 2026-12-09 | `feat/auto-run-fixer-budgets` | #56 (merged as `bd9c108`) | Token capture per turn, stage budgets with triage, per-account quota gate, fixer pack, measurement script, ADR 0033; no real agy run, kill switch still on |
-| 4 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-browser-proofs` | (PR number after Luka opens it) | `qa-script` proofs (2 base + 2 head runs), head screenshot audit gate, 3-route sweep (`/`, `/thread`, `/?autoRuns=1`), per-route QA errors, `browser` findings claimed, `agy` stream replay; real planted pair + 5 negative controls verified; no real agy run |
-| 5 | Not started | | | |
+| 4 | Done 2026-12-09 | `feat/auto-run-browser-proofs` | `#57` (`1b8ea42`) | `qa-script` proofs (2 base + 2 head runs), head screenshot audit gate, 3-route sweep (`/`, `/thread`, `/?autoRuns=1`), per-route QA errors, `browser` findings claimed, `agy` stream replay |
+| 5 | Built 2026-12-09, ready for Luka's review and merge | `feat/auto-run-outcomes` | (PR number after Luka opens it) | Outcome join (`OutcomeStore`), `K14` + exposure + `A` + `QG`/`QC` (`reset`/`unknown`-safe), receipt + Morning Brief one-tap verdicts, retro candidate feed, CLI `cohortReport`, R13 skipped (ADR 0034); unit/route/brief/UI tests + QA shots verified; no live `agy` turn |
 | 6 | Not started | | | |
 
 ## Session protocol (every slice session follows it)

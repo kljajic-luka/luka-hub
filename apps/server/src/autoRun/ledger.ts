@@ -4,7 +4,7 @@ import path from "node:path";
 import type { BudgetBreach, StageCeilings } from "./budget.js";
 import type { ProofReceipt, ProofStatus } from "./proof.js";
 import type { QuotaReading } from "./quota.js";
-import type { ReviewApproval, ReviewFinding } from "./review.js";
+import type { ReviewApproval, ReviewFinding, ReviewerUsage } from "./review.js";
 import { NO_TOKENS, addTokens, type TokenCounts } from "./usage.js";
 
 /**
@@ -81,6 +81,7 @@ export interface AutoRunReview {
   reason?: string;
   findings?: ReviewFinding[];
   approval?: ReviewApproval;
+  usage?: ReviewerUsage;
 }
 
 /** One agent turn's own cost (ADR 0032 slice 3). Tokens are the turn's, never agy's cumulative counters. */
@@ -209,6 +210,8 @@ export interface AutoRunRecord {
   breach?: AutoRunBreach;
   /** The account's Gemini quota when the run started and when it ended (account-wide readings). */
   quota?: { before?: QuotaReading; after?: QuotaReading };
+  /** Claude's quota windows around the pre-merge review (account-wide readings). */
+  claudeQuota?: { before?: QuotaReading; after?: QuotaReading };
   /** What the agent was handed besides the finding. */
   pack?: AutoRunPackInfo;
   /** When Luka last looked at this finished run (clears "needs you"). */

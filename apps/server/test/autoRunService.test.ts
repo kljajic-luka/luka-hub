@@ -11,7 +11,7 @@ import type { Shell } from "../src/autoRun/runner.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
-import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -287,5 +287,62 @@ describe("auto-run service and routes", () => {
     expect(text).toMatch(/^event: state\ndata: \{"enabled":true/);
     ctrl.abort();
     await reader.cancel();
+  });
+
+  it("joins merge, revert, exposures, attention and day-14 verdict onto one finding and feeds retro without editing rules", async () => {
+    let reverting = false;
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => {
+        if (!reverting || cmd !== "gh") return undefined;
+        if (args[1] === "create") return { code: 0, stdout: "https://github.com/kljajic-luka/luka-hub/pull/9\n" };
+        if (args[1] === "view" && args.includes("--jq")) return { code: 0, stdout: "MERGED\trevc0de\n" };
+        if (args[1] === "view") return { code: 0, stdout: JSON.stringify(pr({ number: 9, labels: [{ name: "auto-run" }] })) };
+        return undefined;
+      }
+    });
+    const { service, db, call } = setup(m.shell, fakeTurn(writes()).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    const runId = (start.body.runs as { id: string }[])[0].id;
+    await until(() => service.state().runs[0]?.status === "merged");
+    const mergedRun = service.state().runs[0];
+    const findingId = mergedRun.finding!.id;
+
+    // Record exposure + active attention + receipt verdict.
+    expect((await call("POST", "/api/findings/exposure", { route: "/thread", surface: "thread" })).status).toBe(200);
+    expect((await call("POST", `/api/auto-runs/${runId}/attention`, { activeMs: 45_000 })).status).toBe(200);
+    const rated = await call("POST", `/api/findings/${findingId}/verdict`, {
+      runId,
+      verdict: "kept_noticed",
+      via: "receipt",
+      activeMs: 15_000
+    });
+    expect(rated.status).toBe(200);
+    expect(rated.body.outcome).toMatchObject({ verdict: "kept_noticed", verdictVia: "receipt", activeOwnerMs: 60_000 });
+
+    // Join revert onto the same finding and verify retro candidate is queued without modifying repo files.
+    reverting = true;
+    const rev = await call("POST", `/api/auto-runs/${runId}/revert`, { activeMs: 30_000 });
+    expect(rev.status).toBe(202);
+    await until(() => service.state().runs[0]?.revert?.status === "merged");
+
+    const detail = await call("GET", `/api/findings/${findingId}`);
+    expect(detail.status).toBe(200);
+    expect((detail.body.outcomes as { stage: string; activeOwnerMs: number; revertStatus: string }[])[0]).toMatchObject({
+      stage: "reverted",
+      activeOwnerMs: 90_000,
+      revertStatus: "merged"
+    });
+    expect((detail.body.events as { stage: string }[]).map((e) => e.stage)).toEqual(
+      expect.arrayContaining(["selected", "proved", "reviewed", "merged", "reverted"])
+    );
+    const reviewItems = db.listReviewItems({ workspaceId: "hub", status: "pending" });
+    expect(reviewItems.some((item) => item.kind === "lesson" && item.payload.source === "retro" && item.payload.findingId === findingId)).toBe(true);
+    const cohort = await call("GET", "/api/auto-runs/outcomes");
+    expect(cohort.status).toBe(200);
+    expect((cohort.body as { summary: { k14: { revertedOrDisliked: number }; costs: { activeOwnerMinutes: number } } }).summary).toMatchObject({
+      k14: { revertedOrDisliked: 1 },
+      costs: { activeOwnerMinutes: 1.5 }
+    });
   });
 });

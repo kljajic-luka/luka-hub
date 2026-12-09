@@ -1,7 +1,8 @@
 import { Check, ChevronDown, ChevronUp, Pencil, Sunrise, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMorningBrief, setMorningBriefVerdict } from "../api.ts";
-import type { MorningBriefRecord } from "../types.ts";
+import type { MorningBriefRecord, OutcomeVerdict } from "../types.ts";
+import { createAttentionTimer } from "../utils/autoRunSupervisor.ts";
 import {
   levelDotClass,
   lineLevel,
@@ -10,6 +11,7 @@ import {
   verdictLabel,
   writeDismissedBrief
 } from "../utils/morningBrief.ts";
+import { VerdictButtons } from "./VerdictButtons.tsx";
 
 /**
  * The 07:15 morning brief card (ADR 0024 decision 9). Shown above the thread while
@@ -51,6 +53,24 @@ export function MorningBriefCard({
   const rejectButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<"edit" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [verdictOverrides, setVerdictOverrides] = useState<Record<string, OutcomeVerdict>>({});
+  const attentionRef = useRef<ReturnType<typeof createAttentionTimer> | null>(null);
+  if (!attentionRef.current) attentionRef.current = createAttentionTimer();
+  const takeActiveMs = () => attentionRef.current?.take() ?? 0;
+
+  useEffect(() => {
+    const timer = attentionRef.current;
+    if (!timer || !brief) return;
+    timer.start();
+    const touch = () => timer.touch();
+    document.addEventListener("pointerdown", touch, { passive: true });
+    document.addEventListener("keydown", touch);
+    return () => {
+      timer.pause();
+      document.removeEventListener("pointerdown", touch);
+      document.removeEventListener("keydown", touch);
+    };
+  }, [brief]);
 
   const load = useCallback(async () => {
     if (savingRef.current) return;
@@ -114,6 +134,7 @@ export function MorningBriefCard({
   if (!brief || !shouldShowBrief(brief, { openedDate, dismissedDate: dismissed })) return null;
 
   const sections = brief.data?.sections ?? [];
+  const verdictDue = brief.data?.snapshot?.autoRuns?.verdictDue ?? [];
   // The last edit is kept after a later Approve or Reject, but only shown while the verdict is Edited.
   const editedText = brief.status === "edited" ? brief.editedMarkdown : null;
   const verdict = verdictLabel(brief);
@@ -276,6 +297,35 @@ export function MorningBriefCard({
             </button>
           </div>
         </form>
+      )}
+
+      {mode === "idle" && verdictDue.length > 0 && (
+        <div className="mt-2.5 space-y-2 border-t border-[var(--border-hairline)] pt-2" aria-label="Day-14 auto-run verdicts">
+          <div className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+            Day-14 auto-run check ({verdictDue.length})
+          </div>
+          {verdictDue.map((item) => (
+            <div key={item.runId} className="rounded-lg bg-[var(--bg-card)] px-2.5 py-2">
+              <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                <span className="tabular-nums text-[var(--text-muted)]">{item.label}</span> {item.title}
+              </div>
+              <VerdictButtons
+                findingId={item.findingId}
+                runId={item.runId}
+                currentVerdict={verdictOverrides[item.runId] ?? item.verdict}
+                via="brief"
+                exposures={item.exposures}
+                ageDays={item.ageDays}
+                mature={item.mature}
+                takeActiveMs={takeActiveMs}
+                onSaved={(v, label) => {
+                  setVerdictOverrides((prev) => ({ ...prev, [item.runId]: v }));
+                  onVerdictSaved(`${item.label}: ${label}`);
+                }}
+              />
+            </div>
+          ))}
+        </div>
       )}
 
       {mode === "idle" && (

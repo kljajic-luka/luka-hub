@@ -13,6 +13,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 const repoDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,7 +22,8 @@ if (!fs.existsSync(path.join(dist, "usageReport.js"))) {
   console.error("Build first: npm run build");
   process.exit(2);
 }
-const { collectRunUsage, usageSummary, usageTable } = await import(path.join(dist, "usageReport.js"));
+const { collectRunUsage, cohortReport, usageSummary, usageTable } = await import(path.join(dist, "usageReport.js"));
+const { OutcomeStore } = await import(path.join(dist, "outcomes.js"));
 
 const args = process.argv.slice(2);
 if (args.includes("--help")) {
@@ -42,3 +44,19 @@ const rows = collectRunUsage(path.join(autoRunDir, "runs"), runs).filter((r) => 
 console.log(usageTable(rows));
 console.log("");
 console.log(usageSummary(rows));
+
+const dbPath = path.join(stateDir, "hub.sqlite");
+if (fs.existsSync(dbPath)) {
+  try {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const store = new OutcomeStore(db, (fn) => fn());
+      console.log("");
+      console.log(cohortReport(store.cohortSummary()));
+    } finally {
+      db.close();
+    }
+  } catch {
+    // Older hub.sqlite without outcome tables: keep printing token usage cleanly.
+  }
+}
