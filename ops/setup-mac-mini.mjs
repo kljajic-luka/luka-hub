@@ -120,7 +120,6 @@ function machineModel() {
 }
 
 function printSetupSteps() {
-  const user = os.userInfo().username;
   const steps = [
     ["Power: never sleep, restart after a power cut, wake on network", "sudo pmset -a sleep 0 autorestart 1 womp 1"],
     ["SSH (Remote Login)", "sudo systemsetup -setremotelogin on"],
