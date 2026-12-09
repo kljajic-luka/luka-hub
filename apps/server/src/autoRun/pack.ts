@@ -338,11 +338,24 @@ function pickQaScript(index: Index, f: PromptFinding): string | null {
   return best?.path ?? null;
 }
 
+export interface PackActiveLesson {
+  versionLabel: string;
+  trigger: string;
+  rule: string;
+  scope: string;
+}
+
 /**
  * The pack for one finding, from the checkout at `root`. Never throws: a checkout with no
  * sources (a test double, a bare clone) gets a pack that says nothing matched.
  */
-export function buildFixerPack(o: { root: string; finding: PromptFinding; sha?: string; maxChars: number }): FixerPack {
+export function buildFixerPack(o: {
+  root: string;
+  finding: PromptFinding;
+  sha?: string;
+  maxChars: number;
+  activeLessons?: readonly PackActiveLesson[];
+}): FixerPack {
   let index: Index;
   try {
     index = indexOf(o.root, o.sha);
@@ -353,6 +366,10 @@ export function buildFixerPack(o: { root: string; finding: PromptFinding; sha?: 
   const test = pickTest(index, files);
   const qaScript = o.finding.proofKind === "browser" ? pickQaScript(index, o.finding) : null;
   const adrs = pickAdrs(index, o.finding, files);
+  const findingJourney = routeParts(o.finding.route).path;
+  const lessons = (o.activeLessons ?? [])
+    .filter((l) => l.scope === "global" || l.scope === findingJourney)
+    .slice(0, 3);
   const head = `Built by the runner from \`origin/main\`${o.sha ? ` (${o.sha.slice(0, 7)})` : ""}. It is a starting guess, not a limit: read what you need, but range-read (\`sed -n 40,150p\`, \`grep -n\`), never a whole file.`;
 
   const build = (nFiles: number, nSymbols: number, withAdrs: boolean): string => {
@@ -387,6 +404,10 @@ export function buildFixerPack(o: { root: string; finding: PromptFinding; sha?: 
     if (withAdrs && adrs.length) {
       lines.push("", "Decisions that apply (read the table of decisions, not the whole ADR):");
       for (const a of adrs) lines.push(`- \`${a.path}\`: ${clipWords(a.title.replace(/^\d+\.\s*/, ""), 110)}`);
+    }
+    if (withAdrs && lessons.length) {
+      lines.push("", "Owner-approved active lessons (capped at 3):");
+      for (const l of lessons) lines.push(`- [${l.versionLabel}] ${clipWords(l.trigger, 80)}: ${clipWords(l.rule, 180)}`);
     }
     return lines.join("\n");
   };

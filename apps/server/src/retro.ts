@@ -13,6 +13,7 @@ import type {
 } from "./db.js";
 import { listWorkspaceLessons } from "./distill.js";
 import { findingLabel } from "./autoRun/findings.js";
+import { buildLessonProvenance, redactCasesForGeneration, type BlindedEvalCase } from "./autoRun/lessonGovernance.js";
 import { isReversedOutcome, type FindingOutcomeRecord } from "./autoRun/outcomes.js";
 import { extractRunChecks } from "./narrator.js";
 import { formatAgentsRuleLine, formatLessonLine, todayIsoDate, type LessonLine } from "./workspaceMap.js";
@@ -201,12 +202,17 @@ export function buildWriterPrompt(opts: {
   signals: FrictionSignal[];
   triageReason?: string;
   existingLessons: Array<{ mistake: string; rule: string }>;
+  blindedCases?: BlindedEvalCase[];
   today: string;
 }): string {
   const existing =
     opts.existingLessons.length > 0
       ? opts.existingLessons.slice(0, 30).map((l) => `- ${l.mistake} → ${l.rule}`).join("\n")
       : "(none)";
+  const blinded =
+    opts.blindedCases && opts.blindedCases.length > 0
+      ? opts.blindedCases.slice(0, 6).map((c) => `- [${c.journey}] ${c.title} (${c.symptom})`).join("\n")
+      : "";
   const forms = opts.isRepo
     ? '"lesson" (a line in the repo\'s LESSONS.md, for situational know-how) or "agents-rule" (a standing rule in AGENTS.md that every agent reads at session start; use it only for rules that apply to almost every session)'
     : '"lesson"';
@@ -225,6 +231,7 @@ export function buildWriterPrompt(opts: {
     "",
     "Existing lessons (do not repeat):",
     existing,
+    ...(blinded ? ["", "Historical friction patterns (blinded context; do not rely on unstated verdicts):", blinded] : []),
     "",
     "Friction signals:",
     signalsText(opts.signals, opts.messages),
@@ -483,6 +490,8 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
     const today = todayIsoDate(opts.now);
     const isRepo = workspace.kind === "repo";
     const existingLessons = await listWorkspaceLessons(opts.store, workspace).catch(() => []);
+    // Candidate generation receives only blinded structural context (no verdicts or control expectations).
+    const blindedCases = redactCasesForGeneration(db.lessonGovernance.collectFrozenCases(workspace.id)).slice(-6);
     const window = messages.slice(-30);
     const res = await withTimeout(opts.timeoutMs ?? 180_000, (signal) =>
       writer.send({
@@ -493,6 +502,7 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
           signals,
           triageReason: triage.reason,
           existingLessons,
+          blindedCases,
           today
         }),
         cwd: workspace.path,
@@ -539,6 +549,22 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
 
     const items = drafts.map((d) => {
       const lesson: LessonLine = { date: today, mistake: d.trigger, rule: d.rule };
+      const provenance = buildLessonProvenance({
+        source: "retro",
+        retroKey: `retro:${retro.id}:${d.trigger.slice(0, 40)}`,
+        scope: "global",
+        trigger: d.trigger,
+        rule: d.rule,
+        form: d.form
+      });
+      const evaluation = db.lessonGovernance.evaluateCandidate({
+        workspaceId: workspace.id,
+        trigger: d.trigger,
+        rule: d.rule,
+        form: d.form,
+        provenance,
+        now: opts.now
+      });
       return db.addReviewItem({
         workspaceId: workspace.id,
         threadId: thread.id,
@@ -552,6 +578,10 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
           why: d.why,
           form: d.form,
           receipts: d.receipts,
+          provenance,
+          evaluation,
+          scope: provenance.scope,
+          lessonKey: provenance.lessonKey,
           line: d.form === "agents-rule" ? formatAgentsRuleLine(lesson) : formatLessonLine(lesson)
         },
         proposedBy: `retro · ${RETRO_WRITER_MODEL.label}`
@@ -648,6 +678,8 @@ export interface AutoRunRetroCandidate {
   key: string;
   findingId: number;
   runId: string;
+  journey: string;
+  regressionFixtureRef: string;
   trigger: string;
   rule: string;
   why: string;
@@ -697,12 +729,14 @@ export function detectAutoRunRetroCandidate(opts: {
       key: `finding:${opts.findingId}:revert:${reversed.runId}`,
       findingId: opts.findingId,
       runId: reversed.runId,
+      journey: opts.journey,
+      regressionFixtureRef: `outcome:${reversed.runId}`,
       kind: "revert",
       trigger: clip(`When fixing ${label} on ${opts.journey}`, 95),
       rule: clip(
         reason
-          ? `Verify against the user scenario and add a regression check before auto-merging (${reason})`
-          : `Add a frozen regression check covering why ${label} was reverted before auto-merging`,
+          ? `Verify ${opts.journey} against the user scenario and add a regression check before auto-merging (${reason})`
+          : `Add a frozen regression check on ${opts.journey} covering why ${label} was reverted before auto-merging`,
         195
       ),
       why: clip(
@@ -720,6 +754,8 @@ export function detectAutoRunRetroCandidate(opts: {
       key: `finding:${opts.findingId}:repeat-hold:${failedOrHeld.length}`,
       findingId: opts.findingId,
       runId: target.runId,
+      journey: opts.journey,
+      regressionFixtureRef: `outcome:${target.runId}`,
       kind: "repeat_hold",
       trigger: clip(`When ${label} on ${opts.journey} hits repeated holds or failures`, 95),
       rule: clip(holdRuleFor(failedOrHeld, opts.journey), 195),
@@ -740,6 +776,8 @@ export function detectAutoRunRetroCandidate(opts: {
       key: `journey:${opts.journey}:repeat-hold:${distinctHeldFindings.size}`,
       findingId: opts.findingId,
       runId: target.runId,
+      journey: opts.journey,
+      regressionFixtureRef: `outcome:${target.runId}`,
       kind: "journey_hold",
       trigger: clip(`When auto-runs repeatedly hold on ${opts.journey}`, 95),
       rule: clip(holdRuleFor(journeyHolds, opts.journey), 195),
@@ -782,6 +820,26 @@ export function queueAutoRunOutcomeRetro(opts: {
   const messages = thread ? opts.db.listMessages(thread.id) : [];
   const receiptMsg = [...messages].reverse().find((m) => (m.metadata as { autoRun?: { kind?: string } } | null)?.autoRun?.kind === "receipt") ?? messages.at(-1);
   const lesson: LessonLine = { date: today, mistake: opts.candidate.trigger, rule: opts.candidate.rule };
+  const provenance = buildLessonProvenance({
+    source: "auto-run-outcomes",
+    findingId: opts.candidate.findingId,
+    runId: opts.candidate.runId,
+    retroKey: opts.candidate.key,
+    regressionFixtureRef: opts.candidate.regressionFixtureRef,
+    scope: opts.candidate.journey,
+    trigger: opts.candidate.trigger,
+    rule: opts.candidate.rule,
+    form: "lesson",
+    createdAt: (opts.now ?? new Date()).toISOString()
+  });
+  const evaluation = opts.db.lessonGovernance.evaluateCandidate({
+    workspaceId: opts.workspaceId,
+    trigger: opts.candidate.trigger,
+    rule: opts.candidate.rule,
+    form: "lesson",
+    provenance,
+    now: opts.now
+  });
 
   const item = opts.db.addReviewItem({
     workspaceId: opts.workspaceId,
@@ -797,6 +855,11 @@ export function queueAutoRunOutcomeRetro(opts: {
       findingId: opts.candidate.findingId,
       findingLabel: findingLabel(opts.candidate.findingId),
       runId: opts.candidate.runId,
+      regressionFixtureRef: opts.candidate.regressionFixtureRef,
+      scope: provenance.scope,
+      lessonKey: provenance.lessonKey,
+      provenance,
+      evaluation,
       ...lesson,
       why: opts.candidate.why,
       form: "lesson",
@@ -834,6 +897,22 @@ export function syncAutoRunOutcomeToRetro(opts: {
   if (!finding) return null;
   const findingOutcomes = opts.db.outcomes.forFinding(opts.findingId);
   if (findingOutcomes.length === 0) return null;
+  const latestTarget = (opts.runId ? findingOutcomes.find((o) => o.runId === opts.runId) : findingOutcomes[0]) ?? findingOutcomes[0];
+  if (latestTarget) {
+    const reversed = isReversedOutcome(latestTarget);
+    const held = latestTarget.status === "held" || latestTarget.status === "failed" || Boolean(latestTarget.breachStage);
+    if (reversed || held || latestTarget.verdict === "kept_noticed") {
+      opts.db.lessonGovernance.recordOutcomeFeedback({
+        workspaceId: opts.workspaceId,
+        runId: latestTarget.runId,
+        journey: finding.journey,
+        reversed,
+        held,
+        reason: latestTarget.reversalReason || latestTarget.verdictReason || latestTarget.holdReason || undefined,
+        now: opts.now
+      });
+    }
+  }
   const allOutcomes = opts.db.outcomes.list(200);
   const candidate = detectAutoRunRetroCandidate({
     findingId: finding.id,

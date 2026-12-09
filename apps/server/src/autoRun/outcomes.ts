@@ -3,6 +3,9 @@ import { clipWords } from "./prompt.js";
 import { findingLabel, normalizePath, type Finding, type FindingSource, type ProofKind } from "./findings.js";
 import type { AutoRunRecord } from "./ledger.js";
 import { quotaDelta, type QuotaDeltaStatus } from "./quota.js";
+import { summarizeThroughput, type AutoRunThroughputSummary } from "./throughput.js";
+
+export type { AutoRunThroughputSummary };
 
 /**
  * End-to-end auto-run outcomes & measurement (ADR 0032 slice 5, reports R11 & R12).
@@ -92,6 +95,18 @@ export interface FindingOutcomeRecord {
   claudeCacheReadTokens: number;
   claudeDurationMs: number;
   activeOwnerMs: number;
+  fixMs: number;
+  proofMs: number;
+  proofRuns: number;
+  trainWaitMs: number;
+  trainServiceMs: number;
+  ciWaitMs: number;
+  ciExecutions: number;
+  mainCiExecutions: number;
+  ciWallMs: number;
+  ciBilledMinutes: number;
+  publishAttempts: number;
+  maxQueueDepth: number;
   qgPoints: number | null;
   qg5hPoints: number | null;
   qgStatus: QuotaDeltaStatus;
@@ -198,6 +213,7 @@ export interface AutoRunCohortSummary {
     claudeTokens: { input: number; output: number; cacheRead: number };
   };
   bySource: SourceCohortSummary[];
+  throughput: AutoRunThroughputSummary;
 }
 
 export const OUTCOMES_SCHEMA = `
@@ -243,6 +259,18 @@ export const OUTCOMES_SCHEMA = `
     claude_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
     claude_duration_ms INTEGER NOT NULL DEFAULT 0,
     active_owner_ms INTEGER NOT NULL DEFAULT 0,
+    fix_ms INTEGER NOT NULL DEFAULT 0,
+    proof_ms INTEGER NOT NULL DEFAULT 0,
+    proof_runs INTEGER NOT NULL DEFAULT 0,
+    train_wait_ms INTEGER NOT NULL DEFAULT 0,
+    train_service_ms INTEGER NOT NULL DEFAULT 0,
+    ci_wait_ms INTEGER NOT NULL DEFAULT 0,
+    ci_executions INTEGER NOT NULL DEFAULT 0,
+    main_ci_executions INTEGER NOT NULL DEFAULT 0,
+    ci_wall_ms INTEGER NOT NULL DEFAULT 0,
+    ci_billed_minutes INTEGER NOT NULL DEFAULT 0,
+    publish_attempts INTEGER NOT NULL DEFAULT 0,
+    max_queue_depth INTEGER NOT NULL DEFAULT 0,
     qg_points REAL,
     qg_5h_points REAL,
     qg_status TEXT NOT NULL DEFAULT 'unknown' CHECK(qg_status IN ('measured', 'reset', 'unknown')),
@@ -338,6 +366,18 @@ interface OutcomeRow {
   claude_cache_read_tokens: number;
   claude_duration_ms: number;
   active_owner_ms: number;
+  fix_ms?: number;
+  proof_ms?: number;
+  proof_runs?: number;
+  train_wait_ms?: number;
+  train_service_ms?: number;
+  ci_wait_ms?: number;
+  ci_executions?: number;
+  main_ci_executions?: number;
+  ci_wall_ms?: number;
+  ci_billed_minutes?: number;
+  publish_attempts?: number;
+  max_queue_depth?: number;
   qg_points: number | null;
   qg_5h_points: number | null;
   qg_status: string;
@@ -400,6 +440,18 @@ function toOutcome(r: OutcomeRow): FindingOutcomeRecord {
     claudeCacheReadTokens: Number(r.claude_cache_read_tokens) || 0,
     claudeDurationMs: Number(r.claude_duration_ms) || 0,
     activeOwnerMs: Number(r.active_owner_ms) || 0,
+    fixMs: Number(r.fix_ms) || 0,
+    proofMs: Number(r.proof_ms) || 0,
+    proofRuns: Number(r.proof_runs) || 0,
+    trainWaitMs: Number(r.train_wait_ms) || 0,
+    trainServiceMs: Number(r.train_service_ms) || 0,
+    ciWaitMs: Number(r.ci_wait_ms) || 0,
+    ciExecutions: Number(r.ci_executions) || 0,
+    mainCiExecutions: Number(r.main_ci_executions) || 0,
+    ciWallMs: Number(r.ci_wall_ms) || 0,
+    ciBilledMinutes: Number(r.ci_billed_minutes) || 0,
+    publishAttempts: Number(r.publish_attempts) || 0,
+    maxQueueDepth: Number(r.max_queue_depth) || 0,
     qgPoints: r.qg_points === null ? null : Number(r.qg_points),
     qg5hPoints: r.qg_5h_points === null ? null : Number(r.qg_5h_points),
     qgStatus: r.qg_status as QuotaDeltaStatus,
@@ -616,9 +668,11 @@ export class OutcomeStore {
                files_changed, lines_changed, production_lines,
                input_tokens, output_tokens, thinking_tokens, cache_read_tokens, tool_calls,
                claude_reviewed, claude_input_tokens, claude_output_tokens, claude_cache_read_tokens, claude_duration_ms,
+               fix_ms, proof_ms, proof_runs, train_wait_ms, train_service_ms, ci_wait_ms,
+               ci_executions, main_ci_executions, ci_wall_ms, ci_billed_minutes, publish_attempts, max_queue_depth,
                qg_points, qg_5h_points, qg_status, qc_points, qc_5h_points, qc_status,
                started_at, finished_at, merged_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .run(
             rec.id,
@@ -659,6 +713,18 @@ export class OutcomeStore {
             rec.review?.usage?.output ?? 0,
             rec.review?.usage?.cacheRead ?? 0,
             rec.review?.usage?.durationMs ?? 0,
+            rec.timing?.fixMs ?? 0,
+            rec.timing?.proofMs ?? 0,
+            rec.timing?.proofRuns ?? 0,
+            rec.timing?.trainWaitMs ?? 0,
+            rec.timing?.trainServiceMs ?? 0,
+            rec.timing?.ciWaitMs ?? 0,
+            rec.timing?.ciExecutions ?? 0,
+            rec.timing?.mainCiExecutions ?? 0,
+            rec.timing?.ciWallMs ?? 0,
+            rec.timing?.ciBilledMinutes ?? 0,
+            rec.timing?.publishAttempts ?? 0,
+            rec.timing?.maxQueueDepth ?? 0,
             qg.weeklyPoints,
             qg.fiveHourPoints,
             qg.status,
@@ -686,6 +752,11 @@ export class OutcomeStore {
                claude_reviewed = ?, claude_input_tokens = MAX(claude_input_tokens, ?),
                claude_output_tokens = MAX(claude_output_tokens, ?), claude_cache_read_tokens = MAX(claude_cache_read_tokens, ?),
                claude_duration_ms = MAX(claude_duration_ms, ?),
+               fix_ms = MAX(fix_ms, ?), proof_ms = MAX(proof_ms, ?), proof_runs = MAX(proof_runs, ?),
+               train_wait_ms = MAX(train_wait_ms, ?), train_service_ms = MAX(train_service_ms, ?), ci_wait_ms = MAX(ci_wait_ms, ?),
+               ci_executions = MAX(ci_executions, ?), main_ci_executions = MAX(main_ci_executions, ?),
+               ci_wall_ms = MAX(ci_wall_ms, ?), ci_billed_minutes = MAX(ci_billed_minutes, ?),
+               publish_attempts = MAX(publish_attempts, ?), max_queue_depth = MAX(max_queue_depth, ?),
                qg_points = ?, qg_5h_points = ?, qg_status = ?,
                qc_points = ?, qc_5h_points = ?, qc_status = ?,
                finished_at = COALESCE(?, finished_at), merged_at = COALESCE(?, merged_at), updated_at = ?
@@ -722,6 +793,18 @@ export class OutcomeStore {
             rec.review?.usage?.output ?? 0,
             rec.review?.usage?.cacheRead ?? 0,
             rec.review?.usage?.durationMs ?? 0,
+            rec.timing?.fixMs ?? 0,
+            rec.timing?.proofMs ?? 0,
+            rec.timing?.proofRuns ?? 0,
+            rec.timing?.trainWaitMs ?? 0,
+            rec.timing?.trainServiceMs ?? 0,
+            rec.timing?.ciWaitMs ?? 0,
+            rec.timing?.ciExecutions ?? 0,
+            rec.timing?.mainCiExecutions ?? 0,
+            rec.timing?.ciWallMs ?? 0,
+            rec.timing?.ciBilledMinutes ?? 0,
+            rec.timing?.publishAttempts ?? 0,
+            rec.timing?.maxQueueDepth ?? 0,
             qg.weeklyPoints,
             qg.fiveHourPoints,
             qg.status,
@@ -1154,7 +1237,8 @@ export class OutcomeStore {
         googleTokens,
         claudeTokens
       },
-      bySource
+      bySource,
+      throughput: summarizeThroughput(outcomes, cohortDays)
     };
   }
 }
