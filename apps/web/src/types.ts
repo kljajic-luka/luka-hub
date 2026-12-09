@@ -53,6 +53,94 @@ export type ReviewItemKind = "decision" | "idea" | "lesson";
 export type ReviewItemOrigin = "distill" | "after_turn";
 export type ReviewItemStatus = "pending" | "approved" | "dropped";
 
+export type LessonForm = "lesson" | "agents-rule";
+export type LessonVersionStatus = "active" | "superseded" | "rolled_back";
+
+export interface LessonProvenance {
+  source: "retro" | "distill" | "auto-run-outcomes";
+  findingIds: number[];
+  runIds: string[];
+  retroKey?: string;
+  regressionFixtureRef?: string;
+  scope: string;
+  lessonKey: string;
+  trigger: string;
+  rule: string;
+  form: LessonForm;
+  createdAt: string;
+}
+
+export interface LessonEvalCaseResult {
+  caseId: string;
+  kind: "regression" | "control";
+  title: string;
+  passed: boolean;
+  reason: string;
+}
+
+export interface ActiveRuleSummary {
+  versionId: string;
+  version: number;
+  versionLabel: string;
+  lessonKey: string;
+  trigger: string;
+  rule: string;
+  form: LessonForm;
+  scope: string;
+  tokens: number;
+}
+
+export interface LessonEvaluation {
+  passed: boolean;
+  evaluatedAt: string;
+  summary: string;
+  blockerReason?: string;
+  deltaCheck: { ok: boolean; reason?: string };
+  budgetCheck: {
+    ok: boolean;
+    activeRules: number;
+    maxRules: number;
+    activeTokens: number;
+    maxTokens: number;
+    reason?: string;
+  };
+  regressionTotal: number;
+  regressionPassed: number;
+  controlTotal: number;
+  controlPassed: number;
+  beforeRules: ActiveRuleSummary[];
+  afterRules: ActiveRuleSummary[];
+  beforeDiff: string[];
+  afterDiff: string[];
+  cases: LessonEvalCaseResult[];
+}
+
+export interface LessonVersionRecord {
+  id: string;
+  workspaceId: string;
+  version: number;
+  versionLabel: string;
+  lessonKey: string;
+  reviewItemId: string | null;
+  status: LessonVersionStatus;
+  trigger: string;
+  rule: string;
+  form: LessonForm;
+  scope: string;
+  provenance: LessonProvenance;
+  evaluation: LessonEvaluation;
+  previousVersionId: string | null;
+  priorActiveIds: string[];
+  activatedAt: string;
+  supersededAt: string | null;
+  rolledBackAt: string | null;
+  rollbackReason: string | null;
+  rollbackRecommendedReason: string | null;
+  hits: number;
+  misses: number;
+  contradictions: number;
+}
+
 export interface ReviewItemRecord {
   id: string;
   workspaceId: string;
@@ -268,6 +356,160 @@ export interface AutoRunView {
   breach?: { stage: string; limit: "time" | "input" | "output" | "tools"; ceiling: number; used: number; triage: "released" | "held" | "wrap-up" | "continued"; why: string; autopsy?: string };
   /** The account's quota windows when the run started and ended (account-wide: other use shows up too). */
   quota?: { before?: AutoRunQuotaReading; after?: AutoRunQuotaReading };
+  /** Joined outcome, exposures, active owner time and quota deltas (ADR 0032 slice 5). */
+  outcome?: AutoRunOutcomeView;
+}
+
+export type OutcomeVerdict = "kept_noticed" | "kept_unnoticed" | "undo_dislike" | "not_seen";
+export type QuotaDeltaStatus = "measured" | "reset" | "unknown";
+
+export interface AutoRunOutcomeView {
+  findingId: number;
+  stage: string;
+  exposures: number;
+  activeOwnerMs: number;
+  verdict: OutcomeVerdict | null;
+  verdictLabel: string | null;
+  verdictAt: string | null;
+  verdictVia: "receipt" | "brief" | "override" | null;
+  partialReversal: boolean;
+  mature: boolean;
+  ageDays: number;
+  qgPoints: number | null;
+  qgStatus: QuotaDeltaStatus;
+  qcPoints: number | null;
+  qcStatus: QuotaDeltaStatus;
+  claudeUsage?: { input: number; output: number; cacheRead: number; durationMs: number };
+  timing?: {
+    fixMs: number;
+    proofMs: number;
+    proofRuns: number;
+    trainWaitMs: number;
+    trainServiceMs: number;
+    ciWaitMs: number;
+    ciExecutions: number;
+    mainCiExecutions: number;
+    ciWallMs: number;
+    ciBilledMinutes: number;
+  };
+}
+
+export interface AutoRunTimingDistribution {
+  count: number;
+  totalMinutes: number;
+  avgMinutes: number;
+  p50Minutes: number;
+  p90Minutes: number;
+}
+
+export interface AutoRunThroughputSummary {
+  candidatesProduced: number;
+  mergedCount: number;
+  fixMinutes: AutoRunTimingDistribution;
+  trainServiceMinutes: AutoRunTimingDistribution & { occupiedPerMergeMinutes: number | null };
+  queueWaitMinutes: {
+    count: number;
+    waitedRuns: number;
+    totalMinutes: number;
+    p50Minutes: number;
+    p90Minutes: number;
+    maxWaitMinutes: number;
+    maxQueueDepth: number;
+  };
+  proofMinutes: {
+    count: number;
+    totalMinutes: number;
+    p50Minutes: number;
+    p90Minutes: number;
+  };
+  ci: {
+    prExecutions: number;
+    mainExecutions: number;
+    wallMinutes: number;
+    prBilledMinutes: number;
+    estimatedMainBilledMinutes: number;
+    totalBilledMinutes: number;
+    p50PrRunMinutes: number;
+    p90PrRunMinutes: number;
+    monthlyProjectedMinutes: number | null;
+  };
+  saturation: {
+    workersObserved: number;
+    fMinutes: number | null;
+    tMinutes: number | null;
+    maxMergesPerHour: number | null;
+    bottleneck: "no-train-wait" | "train-bound" | "worker-wait" | "insufficient-data";
+    recommendAreaLeases: boolean;
+    note: string;
+  };
+}
+
+export interface AutoRunVerdictCandidate {
+  findingId: number;
+  label: string;
+  runId: string;
+  title: string;
+  route: string | null;
+  prUrl: string | null;
+  mergeCommit: string | null;
+  mergedAt: string;
+  ageDays: number;
+  mature: boolean;
+  exposures: number;
+  verdict: OutcomeVerdict | null;
+  verdictLabel: string | null;
+  verdictAt: string | null;
+}
+
+export interface AutoRunCohortSummary {
+  at: string;
+  maturityDays: number;
+  k14: {
+    confirmed: number;
+    matureLabeled: number;
+    unknownMature: number;
+    lowerBound: number;
+    upperBound: number;
+    pendingCensored: number;
+    earlyNoticed: number;
+    revertedOrDisliked: number;
+    keptNoDifference: number;
+    notSeenMature: number;
+    smoothedPrecision: number;
+    smoothedNumerator: number;
+    smoothedDenominator: number;
+  };
+  slots: {
+    requested: number;
+    started: number;
+    emptyQueue: number;
+    skipped: number;
+  };
+  yield: {
+    k14PerRequestedSlot: number | null;
+    k14PerDay: number | null;
+    cohortDays: number;
+  };
+  costs: {
+    activeOwnerMinutes: number;
+    activeMinutesPerK14: number | null;
+    qgKnownPoints: number;
+    qgStatus: "measured" | "partial" | "unknown";
+    qgPerK14: number | null;
+    qg5hPoints: number;
+    qcKnownPoints: number;
+    qcStatus: "measured" | "partial" | "unknown";
+    qcPerK14: number | null;
+    qc5hPoints: number;
+    googleTokens: { input: number; output: number; thinking: number; cacheRead: number };
+    claudeTokens: { input: number; output: number; cacheRead: number };
+  };
+  throughput?: AutoRunThroughputSummary;
+}
+
+export interface AutoRunCohortView {
+  summary: AutoRunCohortSummary;
+  awaitingVerdict: AutoRunVerdictCandidate[];
 }
 
 export interface AutoRunTokenCounts {
@@ -380,6 +622,8 @@ export interface AutoRunState {
   /** The finding queue (ADR 0032, slice 2); older servers don't send it. */
   findings?: AutoRunFindingsView;
   sweep?: AutoRunSweep | null;
+  /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
+  outcomes?: AutoRunCohortView;
 }
 
 /** The one-tap hub update (ADR 0028): what merged on main since this build. */
@@ -1024,7 +1268,20 @@ export interface MorningBriefRecord {
   headline: string;
   level: BriefLevel;
   markdown: string;
-  data: { sections?: MorningBriefSection[] } | null;
+  data: {
+    sections?: MorningBriefSection[];
+    snapshot?: {
+      autoRuns?: {
+        verdictDue?: AutoRunVerdictCandidate[];
+        cohort?: {
+          confirmedK14: number;
+          pendingCensored: number;
+          unknownMature: number;
+          revertedOrDisliked: number;
+        };
+      };
+    };
+  } | null;
   status: BriefStatus;
   editedMarkdown: string | null;
   reason: string | null;

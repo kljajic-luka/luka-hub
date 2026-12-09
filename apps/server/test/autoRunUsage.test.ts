@@ -6,7 +6,7 @@ import type { AgentEvent } from "@luka-ai-hub/core";
 import { createAgyTurn, type AgentTurnInput } from "../src/autoRun/agentTurn.js";
 import { attemptSpent, emptyUsage, withTurn, type AutoRunRecord, type AutoRunTurnUsage } from "../src/autoRun/ledger.js";
 import { NO_TOKENS, UsageMeter, compactCount, tokensOf } from "../src/autoRun/usage.js";
-import { collectRunUsage, readLogUsage, usageSummary, usageTable } from "../src/autoRun/usageReport.js";
+import { collectRunUsage, cohortReport, readLogUsage, usageSummary, usageTable } from "../src/autoRun/usageReport.js";
 
 /**
  * Token capture (ADR 0032 slice 3). The fixtures are the stream-json shape recorded from the
@@ -233,5 +233,65 @@ describe("measuring past runs from their logs (read-only)", () => {
     expect(usageSummary(rows)).toMatch(/1 runs with a usage event \(2 without\)/);
     // Read-only: nothing was written next to the logs.
     expect(fs.readdirSync(runsDir, { recursive: true }).sort()).toEqual(before);
+  });
+
+  it("formats cohort K14 and quota denominators with unknown reset intervals", () => {
+    const text = cohortReport({
+      at: "2026-12-16T08:00:00Z",
+      maturityDays: 14,
+      k14: {
+        confirmed: 1,
+        matureLabeled: 2,
+        unknownMature: 1,
+        lowerBound: 1,
+        upperBound: 2,
+        pendingCensored: 1,
+        earlyNoticed: 0,
+        revertedOrDisliked: 1,
+        keptNoDifference: 0,
+        notSeenMature: 1,
+        smoothedPrecision: 0.5,
+        smoothedNumerator: 2,
+        smoothedDenominator: 4
+      },
+      slots: { requested: 4, started: 3, emptyQueue: 1, skipped: 0 },
+      yield: { k14PerRequestedSlot: 0.25, k14PerDay: 0.0714, cohortDays: 14 },
+      costs: {
+        activeOwnerMinutes: 6,
+        activeMinutesPerK14: 6,
+        qgKnownPoints: 4,
+        qgStatus: "partial",
+        qgPerK14: null,
+        qg5hPoints: 3,
+        qcKnownPoints: 0,
+        qcStatus: "unknown",
+        qcPerK14: null,
+        qc5hPoints: 0,
+        googleTokens: { input: 300_000, output: 45_000, thinking: 12_000, cacheRead: 2_000_000 },
+        claudeTokens: { input: 24_000, output: 2_500, cacheRead: 0 }
+      },
+      bySource: [
+        {
+          source: "luka",
+          observed: 3,
+          declined: 1,
+          sourceCorrectness: 0.6667,
+          attempts: 2,
+          merged: 1,
+          held: 1,
+          failed: 0,
+          reverted: 0,
+          confirmedK14: 1,
+          unknownMature: 0,
+          smoothedPrecision: 0.6667,
+          medianInputTokens: 150_000,
+          medianOutputTokens: 20_000
+        }
+      ]
+    });
+    expect(text).toContain("K14 kept & noticed: 1 confirmed (1..2 mature bounds)");
+    expect(text).toContain("Google weekly (QG): 4 pts (partial), unknown [5h logged separately: 3 pts]");
+    expect(text).toContain("Claude weekly (QC): unknown, unknown");
+    expect(text).toContain("Source luka: observed 3 (declined 1, correctness 67%)");
   });
 });

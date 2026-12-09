@@ -4,7 +4,7 @@ import path from "node:path";
 import type { BudgetBreach, StageCeilings } from "./budget.js";
 import type { ProofReceipt, ProofStatus } from "./proof.js";
 import type { QuotaReading } from "./quota.js";
-import type { ReviewApproval, ReviewFinding } from "./review.js";
+import type { ReviewApproval, ReviewFinding, ReviewerUsage } from "./review.js";
 import { NO_TOKENS, addTokens, type TokenCounts } from "./usage.js";
 
 /**
@@ -81,6 +81,7 @@ export interface AutoRunReview {
   reason?: string;
   findings?: ReviewFinding[];
   approval?: ReviewApproval;
+  usage?: ReviewerUsage;
 }
 
 /** One agent turn's own cost (ADR 0032 slice 3). Tokens are the turn's, never agy's cumulative counters. */
@@ -156,6 +157,65 @@ export interface AutoRunFinding {
   route?: string;
 }
 
+/** One completed GitHub CI check execution observed on a PR head (ADR 0032 slice 6, R10). */
+export interface AutoRunCiExecution {
+  head: string;
+  name: string;
+  conclusion?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  wallMs: number;
+  /** Whole Linux runner minutes billed by GitHub (rounded up per job execution). */
+  billedMinutes: number;
+  source: "check_run" | "wait_fallback";
+}
+
+/** Per-run fix, proof, merge-train, and CI timing metrics (ADR 0032 slice 6, R10). */
+export interface AutoRunTiming {
+  /** Wall ms spent outside the merge train producing/repairing a candidate (F). */
+  fixMs: number;
+  /** Cumulative ms spent running verifyProof across base/head pairs. */
+  proofMs: number;
+  /** Number of verifyProof runs executed. */
+  proofRuns: number;
+  /** Wall ms spent waiting behind earlier runs in the publish queue before acquiring the train. */
+  trainWaitMs: number;
+  /** Occupied merge-train service ms from acquiring the publish lock through publish/CI/review/merge (T, includes retries). */
+  trainServiceMs: number;
+  /** Wall ms spent waiting inside waitForCi. */
+  ciWaitMs: number;
+  /** Total PR CI check executions recorded across pushes and rebases. */
+  ciExecutions: number;
+  /** Main-branch post-merge CI check executions triggered when merged (0 or 1). */
+  mainCiExecutions: number;
+  /** Summed wall ms of PR CI check executions. */
+  ciWallMs: number;
+  /** Billed whole GitHub Actions minutes across PR check executions. */
+  ciBilledMinutes: number;
+  /** Number of times this run entered the publish train lock. */
+  publishAttempts: number;
+  /** Highest queue position seen when entering publish (1 = immediate, 2+ = waited behind earlier run). */
+  maxQueueDepth?: number;
+  /** Individual PR check executions recorded per pushed head. */
+  ciChecks?: AutoRunCiExecution[];
+}
+
+export function emptyTiming(): AutoRunTiming {
+  return {
+    fixMs: 0,
+    proofMs: 0,
+    proofRuns: 0,
+    trainWaitMs: 0,
+    trainServiceMs: 0,
+    ciWaitMs: 0,
+    ciExecutions: 0,
+    mainCiExecutions: 0,
+    ciWallMs: 0,
+    ciBilledMinutes: 0,
+    publishAttempts: 0
+  };
+}
+
 export interface AutoRunRecord {
   id: string;
   slot: number;
@@ -209,8 +269,12 @@ export interface AutoRunRecord {
   breach?: AutoRunBreach;
   /** The account's Gemini quota when the run started and when it ended (account-wide readings). */
   quota?: { before?: QuotaReading; after?: QuotaReading };
+  /** Claude's quota windows around the pre-merge review (account-wide readings). */
+  claudeQuota?: { before?: QuotaReading; after?: QuotaReading };
   /** What the agent was handed besides the finding. */
   pack?: AutoRunPackInfo;
+  /** Fix, proof, merge-train wait/service, and CI job timing (ADR 0032 slice 6, R10). */
+  timing?: AutoRunTiming;
   /** When Luka last looked at this finished run (clears "needs you"). */
   seenAt?: string;
 }

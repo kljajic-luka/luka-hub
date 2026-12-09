@@ -18,6 +18,7 @@ import { WatchService, parseBriefTime } from "./watch/service.js";
 import { WatchStore } from "./watch/store.js";
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { autoRunDigest } from "./watch/brief.js";
+import type { OutcomeStore } from "./autoRun/outcomes.js";
 import { RESTART_EXIT_CODE } from "./selfUpdate.js";
 
 async function main() {
@@ -110,7 +111,7 @@ async function main() {
 
   // ADR 0024 Phase 1: the watch loop and the 07:15 brief run only on the Mac mini.
   const watchStore = config.morningBrief ? new WatchStore(config.watchDbPath) : undefined;
-  const lateDb: { pendingReviewItems?: () => number } = {};
+  const lateDb: { pendingReviewItems?: () => number; outcomes?: OutcomeStore } = {};
   // One ntfy sender for the brief and the auto-run pushes (ADR 0024, ADR 0027).
   const push =
     config.ntfyUrl && config.ntfyTopic
@@ -130,7 +131,7 @@ async function main() {
         agyQuota: () => accounts.cachedAgyQuota(),
         pendingReviewItems: () => lateDb.pendingReviewItems?.() ?? 0,
         push,
-        autoRuns: () => autoRunDigest(new AutoRunLedger(autoRunLedgerFile), new Date()),
+        autoRuns: () => autoRunDigest(new AutoRunLedger(autoRunLedgerFile), new Date(), lateDb.outcomes),
         publicUrl: config.publicUrl,
         briefTime: parseBriefTime(config.morningBriefTime),
         intervalMs: config.watchIntervalMinutes * 60_000,
@@ -191,6 +192,7 @@ async function main() {
       : {})
   });
   lateDb.pendingReviewItems = () => db.countPendingReviewItems();
+  lateDb.outcomes = db.outcomes;
 
   server.listen(config.port, config.host, () => {
     console.log(

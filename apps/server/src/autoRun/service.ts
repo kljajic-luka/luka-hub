@@ -20,11 +20,22 @@ import type { PushMessage, PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
 import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { STAGE_BUDGETS } from "./budget.js";
-import { MIN_QUOTA_HEADROOM, type QuotaReading } from "./quota.js";
+import { MIN_QUOTA_HEADROOM, readingFromClaudeSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
+import {
+  VERDICT_LABELS,
+  ageDaysSince,
+  isMatureMerge,
+  type AutoRunCohortSummary,
+  type FindingOutcomeRecord,
+  type OutcomeStage,
+  type OutcomeVerdict,
+  type VerdictCandidate
+} from "./outcomes.js";
+import { syncAutoRunOutcomeToRetro } from "../retro.js";
 import { clipWords } from "./prompt.js";
-import type { ReviewerReply } from "./review.js";
+import type { ReviewerReply, ReviewerUsage } from "./review.js";
 import { AutoRunner, RunnerError, phaseWords, type BatchStart, type QaSweep, type Shell, type TurnSink } from "./runner.js";
 
 /** Below this share of Claude's 5-hour window the review does not run (and nothing merges). */
@@ -108,6 +119,44 @@ export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | 
   repairing?: string;
   /** Screenshots in the run folder, served by `/api/auto-runs/:id/shots/:file`. */
   shots?: AutoRunShot[];
+  /** Joined outcome, exposures, active owner time and quota deltas (ADR 0032 slice 5). */
+  outcome?: AutoRunOutcomeView;
+}
+
+export interface AutoRunOutcomeView {
+  findingId: number;
+  stage: OutcomeStage;
+  exposures: number;
+  activeOwnerMs: number;
+  verdict: OutcomeVerdict | null;
+  verdictLabel: string | null;
+  verdictAt: string | null;
+  verdictVia: "receipt" | "brief" | "override" | null;
+  partialReversal: boolean;
+  mature: boolean;
+  ageDays: number;
+  qgPoints: number | null;
+  qgStatus: QuotaDeltaStatus;
+  qcPoints: number | null;
+  qcStatus: QuotaDeltaStatus;
+  claudeUsage?: { input: number; output: number; cacheRead: number; durationMs: number };
+  timing?: {
+    fixMs: number;
+    proofMs: number;
+    proofRuns: number;
+    trainWaitMs: number;
+    trainServiceMs: number;
+    ciWaitMs: number;
+    ciExecutions: number;
+    mainCiExecutions: number;
+    ciWallMs: number;
+    ciBilledMinutes: number;
+  };
+}
+
+export interface AutoRunCohortView {
+  summary: AutoRunCohortSummary;
+  awaitingVerdict: VerdictCandidate[];
 }
 
 function quotaView(r: QuotaReading | undefined): AutoRunAccountView["quota"] {
@@ -146,6 +195,8 @@ export interface AutoRunState {
   findings: AutoRunFindingsView;
   /** The QA kit's last sweep of main, or the one running now. */
   sweep: QaSweep | null;
+  /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
+  outcomes?: AutoRunCohortView;
 }
 
 /** A finding as the supervisor lists it. */
@@ -289,6 +340,11 @@ export class AutoRunService {
       gitIdentity: { name: "", email: "" },
       owner: "hub",
       findings: opts.db.findings,
+      outcomes: opts.db.outcomes,
+      activeLessons: () => {
+        const ws = opts.ensureWorkspace();
+        return ws ? opts.db.lessonGovernance.listActive(ws.id) : [];
+      },
       ...(opts.qaSweep === false ? { qaSweep: false } : {}),
       now: opts.now,
       log: (line) => opts.log?.(`[auto-run] ${line}`),
@@ -338,6 +394,7 @@ export class AutoRunService {
     }
     if (!(await claude.available().catch(() => false))) return { unavailable: "Claude is not available" };
     const started = Date.now();
+    const before = readingFromClaudeSnapshot(this.opts.accounts?.claudeQuotaSnapshot()) ?? undefined;
     const signal = AbortSignal.timeout(this.opts.reviewTimeoutMs ?? REVIEW_TIMEOUT_MS);
     try {
       const res = await claude.send({
@@ -350,16 +407,29 @@ export class AutoRunService {
         effort: "medium",
         signal
       });
+      const durationMs = Date.now() - started;
       this.opts.db.recordAgentUsage({
         agent: "claude",
         kind: "autorun_premerge_review",
         model: "sonnet",
         response: res,
-        durationMs: Date.now() - started
+        durationMs
       });
-      if (signal.aborted) return { timedOut: true };
-      if (res.error) return { error: res.error };
-      return { text: res.text };
+      const rawAfter = readingFromClaudeSnapshot(this.opts.accounts?.claudeQuotaSnapshot());
+      const after =
+        rawAfter && (!before || rawAfter.at !== before.at || Date.parse(rawAfter.at) >= started)
+          ? rawAfter
+          : undefined;
+      const usage: ReviewerUsage = {
+        input: res.usage?.inputTokens ?? 0,
+        output: res.usage?.outputTokens ?? res.contextUsage?.outputTokens ?? 0,
+        ...(res.contextUsage?.cacheReadTokens ? { cacheRead: res.contextUsage.cacheReadTokens } : {}),
+        durationMs
+      };
+      const claudeQuota = before || after ? { ...(before ? { before } : {}), ...(after ? { after } : {}) } : undefined;
+      if (signal.aborted) return { timedOut: true, usage, ...(claudeQuota ? { claudeQuota } : {}) };
+      if (res.error) return { error: res.error, usage, ...(claudeQuota ? { claudeQuota } : {}) };
+      return { text: res.text, usage, ...(claudeQuota ? { claudeQuota } : {}) };
     } catch (err) {
       if (signal.aborted) return { timedOut: true };
       return { error: err instanceof Error ? err.message : String(err) };
@@ -373,6 +443,7 @@ export class AutoRunService {
     const recovered = await this.runner.recoverOrphans();
     for (const rec of recovered) {
       if (rec.threadId && this.opts.db.getThread(rec.threadId)) this.addReceipt(rec);
+      if (!rec.dryRun) this.syncOutcomeRetro(rec.finding?.id, rec.id);
     }
     if (recovered.length) this.opts.log?.(`[auto-run] recovered ${recovered.length} orphaned run(s) after a restart.`);
     this.changed(true);
@@ -434,9 +505,64 @@ export class AutoRunService {
       usedToday: ledger.startedToday().filter((r) => !r.dryRun).length,
       limits: { ...SIZE_LIMITS },
       accounts,
-      runs: shown.map((r) => this.view(r, today, yesterday)),
+      runs: shown.map((r) => this.view(r, today, yesterday, now)),
       findings: this.findingsView(),
-      sweep: this.runner.lastSweep()
+      sweep: this.runner.lastSweep(),
+      outcomes: this.outcomesView(now)
+    };
+  }
+
+  outcomesView(now: Date = this.now()): AutoRunCohortView {
+    return {
+      summary: this.opts.db.outcomes.cohortSummary(now),
+      awaitingVerdict: this.opts.db.outcomes.verdictCandidates(now, { onlyMature: false, limit: 20 })
+    };
+  }
+
+  private outcomeView(o: FindingOutcomeRecord | null, now: Date): AutoRunOutcomeView | undefined {
+    if (!o) return undefined;
+    return {
+      findingId: o.findingId,
+      stage: o.stage,
+      exposures: o.exposures,
+      activeOwnerMs: o.activeOwnerMs,
+      verdict: o.verdict,
+      verdictLabel: o.verdict ? VERDICT_LABELS[o.verdict] : null,
+      verdictAt: o.verdictAt,
+      verdictVia: o.verdictVia,
+      partialReversal: o.partialReversal,
+      mature: isMatureMerge(o.mergedAt, now),
+      ageDays: ageDaysSince(o.mergedAt, now),
+      qgPoints: o.qgPoints,
+      qgStatus: o.qgStatus,
+      qcPoints: o.qcPoints,
+      qcStatus: o.qcStatus,
+      ...(o.claudeReviewed
+        ? {
+            claudeUsage: {
+              input: o.claudeInputTokens,
+              output: o.claudeOutputTokens,
+              cacheRead: o.claudeCacheReadTokens,
+              durationMs: o.claudeDurationMs
+            }
+          }
+        : {}),
+      ...(o.fixMs > 0 || o.trainServiceMs > 0 || o.ciExecutions > 0 || o.proofRuns > 0
+        ? {
+            timing: {
+              fixMs: o.fixMs,
+              proofMs: o.proofMs,
+              proofRuns: o.proofRuns,
+              trainWaitMs: o.trainWaitMs,
+              trainServiceMs: o.trainServiceMs,
+              ciWaitMs: o.ciWaitMs,
+              ciExecutions: o.ciExecutions,
+              mainCiExecutions: o.mainCiExecutions,
+              ciWallMs: o.ciWallMs,
+              ciBilledMinutes: o.ciBilledMinutes
+            }
+          }
+        : {})
     };
   }
 
@@ -459,7 +585,7 @@ export class AutoRunService {
     this.changed(true);
   }
 
-  private view(r: AutoRunRecord, today: string, yesterday: string): AutoRunView {
+  private view(r: AutoRunRecord, today: string, yesterday: string, now: Date): AutoRunView {
     const { owner: _owner, agentPid: _pid, log: _log, worktree, ...rest } = r;
     void _owner;
     void _pid;
@@ -469,6 +595,7 @@ export class AutoRunService {
     const turn = this.turns.get(r.id);
     const hasWorktree = Boolean(worktree && fs.existsSync(worktree));
     const running = r.status === "running";
+    const outcome = this.outcomeView(this.opts.db.outcomes.get(r.id), now);
     return {
       ...rest,
       day: day === today ? "today" : day === yesterday ? "yesterday" : "earlier",
@@ -480,6 +607,7 @@ export class AutoRunService {
       ...(this.runner.queuePosition(r.id) ? { queuePosition: this.runner.queuePosition(r.id) } : {}),
       ...(running && r.repairs?.length && !r.repairs[r.repairs.length - 1].endedAt ? { repairing: r.repairs[r.repairs.length - 1].summary } : {}),
       ...this.shotsOf(r.id),
+      ...(outcome ? { outcome } : {}),
       canStop: live && r.phase !== "merging",
       canSteer:
         (live && (r.phase === "preparing" || r.phase === "building" || r.phase === "checking")) ||
@@ -603,7 +731,7 @@ export class AutoRunService {
     return ids;
   }
 
-  async steer(id: string, message: string): Promise<{ mode: "live" | "resumed" }> {
+  async steer(id: string, message: string, activeMs?: number): Promise<{ mode: "live" | "resumed" }> {
     const rec = this.runner.ledger.get(id);
     if (rec && !this.runner.isLive(id)) {
       this.runner.setGitIdentity(
@@ -612,27 +740,31 @@ export class AutoRunService {
         })
       );
     }
+    if (activeMs) this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
     const { mode, done } = this.runner.steer(id, message);
     void done?.catch(() => undefined);
     this.changed(true);
     return { mode };
   }
 
-  async discard(id: string): Promise<AutoRunRecord> {
+  async discard(id: string, activeMs?: number): Promise<AutoRunRecord> {
+    if (activeMs) this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
     const rec = await this.runner.discard(id);
     this.changed(true);
     return rec;
   }
 
-  revert(id: string): { status: "running" } {
+  revert(id: string, activeMs?: number): { status: "running" } {
     const rec = this.runner.ledger.get(id);
     if (!rec) throw new RunnerError(404, "Unknown run.");
     if (rec.status !== "merged" || !rec.mergeCommit) throw new RunnerError(409, "Only a merged run can be reverted.");
     if (rec.revert && rec.revert.status !== "failed") throw new RunnerError(409, "This run was already reverted, or the revert is running.");
+    if (activeMs) this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
     void (async () => {
       const identity = await this.opts.resolveGitIdentity().catch(() => null);
       if (identity) this.runner.setGitIdentity(identity);
       const done = await this.runner.revert(id);
+      if (done.revert?.status === "merged") this.syncOutcomeRetro(done.finding?.id, done.id);
       if (done.revert?.status !== "merged") void this.pushNeedsYou(done, `Revert needs you: ${done.revert?.reasons?.[0] ?? "it did not merge"}`);
       if (done.threadId && this.opts.db.getThread(done.threadId)) {
         this.opts.db.addMessage({
@@ -689,9 +821,36 @@ export class AutoRunService {
     return { cap };
   }
 
-  markSeen(ids: string[]): void {
+  markSeen(ids: string[], activeMs?: number): void {
     this.runner.ledger.markSeen(ids);
+    if (activeMs && ids.length > 0) {
+      const each = Math.round(activeMs / ids.length);
+      for (const id of ids) this.opts.db.outcomes.recordAttention(id, each, this.now());
+    }
     this.changed(true);
+  }
+
+  recordAttention(id: string, activeMs: number): FindingOutcomeRecord | null {
+    const out = this.opts.db.outcomes.recordAttention(id, activeMs, this.now());
+    if (out) this.changed(true);
+    return out;
+  }
+
+  syncOutcomeRetro(findingId: number | undefined, runId?: string): void {
+    if (!findingId) return;
+    try {
+      const ws = this.opts.ensureWorkspace();
+      if (!ws) return;
+      syncAutoRunOutcomeToRetro({
+        db: this.opts.db,
+        workspaceId: ws.id,
+        findingId,
+        runId,
+        now: this.now()
+      });
+    } catch (err) {
+      this.opts.log?.(`[auto-run] retro sync skipped for F${findingId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   // ---- Threads (ADR 0027 decision 2) ----
@@ -993,6 +1152,7 @@ export class AutoRunService {
           : `A${rec.slot} needs you: ${rec.title ?? rec.finding?.title ?? rec.id}. ${rec.reasons?.[0] ?? ""}`
       );
     }
+    if (!rec.dryRun) this.syncOutcomeRetro(rec.finding?.id, rec.id);
     this.changed(true);
   }
 

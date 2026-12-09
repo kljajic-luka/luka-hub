@@ -63,10 +63,12 @@ import {
   buildInteractiveQuestionsHint,
   buildTurnAugmentation,
   distillThread,
+  evaluateReviewItemCandidate,
   extractHubQuestions,
   graduateReviewItem,
   type InteractiveQuestion
 } from "./distill.js";
+import { MAX_ACTIVE_LESSONS, MAX_ACTIVE_LESSON_TOKENS } from "./autoRun/lessonGovernance.js";
 import {
   MAX_INTENTION_CHARS,
   applyKickoffPlanToState,
@@ -3142,6 +3144,98 @@ export function createAppServer(deps: AppServerDeps) {
       target: body.target === "verify-check" ? "verify-check" : "agents-rule"
     });
     return c.json(result);
+  });
+
+  app.post("/api/review-items/:id/evaluate", async (c) => {
+    const itemId = c.req.param("id");
+    const body = await readJsonBody<{
+      title?: string;
+      payload?: Record<string, unknown>;
+    }>(c).catch(() => ({}));
+    return c.json(evaluateReviewItemCandidate({ db, itemId, edits: body }));
+  });
+
+  app.get("/api/lessons/versions", (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const { workspace } = resolveWorkspaceContext(workspaceId);
+    return c.json({
+      workspaceId: workspace.id,
+      maxRules: MAX_ACTIVE_LESSONS,
+      maxTokens: MAX_ACTIVE_LESSON_TOKENS,
+      active: db.lessonGovernance.listActive(workspace.id),
+      versions: db.lessonGovernance.listVersions(workspace.id),
+      evalCases: db.lessonGovernance.collectFrozenCases(workspace.id)
+    });
+  });
+
+  app.post("/api/lessons/eval-cases", async (c) => {
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      caseId?: string;
+      kind?: "regression" | "control";
+      journey?: string;
+      findingId?: number;
+      runId?: string;
+      title?: string;
+      symptom?: string;
+      proofReceiptRef?: string;
+      expectedSignals?: string[];
+      mustPreserveTokens?: string[];
+      protectedJourneys?: string[];
+    }>(c);
+    if (body.kind !== "regression" && body.kind !== "control") {
+      throw new HttpError(400, "kind must be 'regression' or 'control'");
+    }
+    if (!body.title?.trim() || !body.symptom?.trim()) {
+      throw new HttpError(400, "title and symptom are required");
+    }
+    const { workspace } = resolveWorkspaceContext(body.workspaceId);
+    const evalCase = db.lessonGovernance.addEvalCase({
+      workspaceId: workspace.id,
+      caseId: body.caseId,
+      kind: body.kind,
+      journey: body.journey?.trim() || "global",
+      findingId: typeof body.findingId === "number" ? body.findingId : undefined,
+      runId: body.runId,
+      title: body.title.trim(),
+      symptom: body.symptom.trim(),
+      proofReceiptRef: body.proofReceiptRef ?? null,
+      expectedSignals: Array.isArray(body.expectedSignals) ? body.expectedSignals : [],
+      mustPreserveTokens: Array.isArray(body.mustPreserveTokens) ? body.mustPreserveTokens : [],
+      protectedJourneys: Array.isArray(body.protectedJourneys) ? body.protectedJourneys : []
+    });
+    return c.json({ evalCase }, 201);
+  });
+
+  app.post("/api/lessons/versions/:id/rollback", async (c) => {
+    const versionId = c.req.param("id");
+    const existing = db.lessonGovernance.getVersion(versionId);
+    if (!existing) {
+      throw new HttpError(404, `Unknown lesson version: ${versionId}`);
+    }
+    const body = await readJsonBody<{ reason?: string }>(c).catch(() => ({ reason: undefined }));
+    const { workspace } = resolveWorkspaceContext(existing.workspaceId);
+    const { roles } = resolveWorkspaceRoles(workspace);
+    const reviewItem = existing.reviewItemId ? db.getReviewItem(existing.reviewItemId) : null;
+    const thread = reviewItem?.threadId ? db.getThread(reviewItem.threadId) : null;
+    const worktreePath =
+      thread?.worktreePath && fsSync.existsSync(thread.worktreePath) ? thread.worktreePath : null;
+    try {
+      const result = await db.lessonGovernance.rollbackVersion({
+        workspaceId: workspace.id,
+        versionId,
+        reason: body.reason,
+        worktreePath,
+        lessonsRelPath: roles.lessons
+      });
+      return c.json({
+        workspaceId: workspace.id,
+        ...result,
+        versions: db.lessonGovernance.listVersions(workspace.id)
+      });
+    } catch (err) {
+      throw new HttpError(409, err instanceof Error ? err.message : String(err));
+    }
   });
 
   app.get("/api/learning/metrics", (c) => {

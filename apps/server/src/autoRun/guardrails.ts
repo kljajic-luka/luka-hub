@@ -181,7 +181,16 @@ export interface PullRequestSnapshot {
   mergeable: string;
   labels: { name: string }[];
   files: ChangedFile[];
-  statusCheckRollup: { name?: string; context?: string; status?: string; conclusion?: string | null; state?: string }[];
+  statusCheckRollup: {
+    name?: string;
+    context?: string;
+    status?: string;
+    conclusion?: string | null;
+    state?: string;
+    startedAt?: string | null;
+    completedAt?: string | null;
+    detailsUrl?: string;
+  }[];
 }
 
 export type CheckState = "passed" | "pending" | "failed" | "missing";

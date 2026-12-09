@@ -25,6 +25,34 @@ describe("phone touch targets and responsive layout", () => {
         mistake: "When formatting pickup times",
         rule: "Pad minutes with padStart(2, '0')",
         form: "lesson",
+        provenance: {
+          source: "auto-run-outcomes",
+          findingIds: [4],
+          runIds: ["a1-20261208-abc"],
+          regressionFixtureRef: "outcome:a1-20261208-abc",
+          scope: "/thread",
+          lessonKey: "/thread:pickup",
+          trigger: "When formatting pickup times",
+          rule: "Pad minutes with padStart(2, '0')",
+          form: "lesson",
+          createdAt: "2026-12-08T10:00:00.000Z"
+        },
+        evaluation: {
+          passed: true,
+          evaluatedAt: "2026-12-08T10:00:00.000Z",
+          summary: "Passed 1 regression case, 2 controls (1/3 active, ~32/500 tokens).",
+          deltaCheck: { ok: true },
+          budgetCheck: { ok: true, activeRules: 1, maxRules: 3, activeTokens: 32, maxTokens: 500 },
+          regressionTotal: 1,
+          regressionPassed: 1,
+          controlTotal: 2,
+          controlPassed: 2,
+          beforeRules: [],
+          afterRules: [],
+          beforeDiff: [],
+          afterDiff: ["+ [v1] When formatting pickup times -> Pad minutes with padStart(2, '0')"],
+          cases: []
+        },
         receipts: [{ id: "r1", kind: "check_failed", summary: "Time format failed", messageId: "m-1" }]
       },
       createdAt: "2026-12-08T10:00:00.000Z"
@@ -37,6 +65,7 @@ describe("phone touch targets and responsive layout", () => {
         isRepo: true,
         onAccept: () => undefined,
         onDrop: () => undefined,
+        onEvaluate: async () => null,
         onJumpToMessage: () => undefined
       })
     );
@@ -44,6 +73,8 @@ describe("phone touch targets and responsive layout", () => {
     expect(html).toContain("min-h-[44px]");
     expect(html).toContain("hit-44");
     expect(html).toContain("flex-wrap");
+    expect(html).toContain("Frozen eval pass");
+    expect(html).toContain("+ [v1] When formatting pickup times");
   });
 
   it("gives RunSummaryCard, LiveFileChips, MessageList, ContextRing, and mobile sidebar 44px touch targets", () => {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import type { FindingStore } from "../src/autoRun/findings.js";
-import { MIN_QUOTA_HEADROOM, quotaRoom, quotaSpent, readingFromUsage } from "../src/autoRun/quota.js";
+import { MIN_QUOTA_HEADROOM, quotaDelta, quotaRoom, quotaSpent, readingFromClaudeSnapshot, readingFromUsage } from "../src/autoRun/quota.js";
 import { AutoRunner, RunnerError, type Shell } from "../src/autoRun/runner.js";
 import { fakeReviewer, fakeShell, fakeTurn, seedFindings, writes } from "./helpers/autoRunFakes.js";
 
@@ -56,6 +56,54 @@ describe("reading and judging a quota", () => {
     const after = readingFromUsage(JSON.parse(usage(0.74, 0.9)), "Gemini 4 Hydrogen", now)!;
     expect(quotaSpent(before, after)).toEqual([{ window: "week", points: 6 }]);
     expect(quotaSpent(undefined, after)).toEqual([]);
+  });
+
+  it("treats reset epoch shifts as reset/unknown even when usedFraction rises, and handles Claude snapshots", () => {
+    const before = readingFromUsage(JSON.parse(usage(0.9, 0.5)), "Gemini 4 Hydrogen", now)!;
+    const afterShift = readingFromUsage(
+      {
+        command: {
+          data: {
+            groups: [
+              {
+                name: "Gemini Models",
+                description: "Gemini 4 Hydrogen",
+                buckets: [
+                  { window: "weekly", remaining_fraction: 0.85, reset_time: "2026-12-20T10:00:00Z" },
+                  { window: "5h", remaining_fraction: 0.4, reset_time: "2026-12-09T19:00:00Z" }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "Gemini 4 Hydrogen",
+      new Date("2026-12-09T11:00:00Z")
+    )!;
+    const d = quotaDelta(before, afterShift);
+    expect(d.status).toBe("reset");
+    expect(d.weeklyPoints).toBeNull();
+    expect(d.fiveHourPoints).toBeNull();
+    expect(quotaSpent(before, afterShift)).toEqual([]);
+
+    const cBefore = readingFromClaudeSnapshot({
+      observedAt: "2026-12-09T10:00:00Z",
+      windows: [
+        { window: "5h", usedFraction: 0.2, resetsAt: "2026-12-09T14:00:00Z" },
+        { window: "week", usedFraction: 0.3, resetsAt: "2026-12-13T10:00:00Z" }
+      ]
+    })!;
+    const cAfter = readingFromClaudeSnapshot({
+      observedAt: "2026-12-09T10:05:00Z",
+      windows: [
+        { window: "5h", usedFraction: 0.24, resetsAt: "2026-12-09T14:00:00Z" },
+        { window: "week", usedFraction: 0.315, resetsAt: "2026-12-13T10:00:00Z" }
+      ]
+    })!;
+    const cd = quotaDelta(cBefore, cAfter);
+    expect(cd.status).toBe("measured");
+    expect(cd.weeklyPoints).toBe(1.5);
+    expect(cd.fiveHourPoints).toBe(4);
   });
 });
 
