@@ -374,7 +374,7 @@ export async function verifyProof(env: ProofEnv, o: { spec: ProofSpec; base: str
       const err = loadError(onBase.report, f);
       if (err) return { status: "invalid", reason: `On the base (${short(base)}): ${err}` };
     }
-    const baseResult = spec.failing.map((t) => outcome(onBase.report!, t));
+    const baseResult = spec.failing.map((t) => outcome(onBase.report!, { file: t.file, name: t.name }));
     const baseControls = spec.controls.map((t) => outcome(onBase.report!, t));
     const passing = baseResult.filter((r) => r.status === "passed");
     if (passing.length) {
@@ -403,7 +403,7 @@ export async function verifyProof(env: ProofEnv, o: { spec: ProofSpec; base: str
       const err = loadError(onHead.report, f);
       if (err) return { status: "head-failed", reason: `On head (${short(head)}): ${err}` };
     }
-    const headResult = spec.failing.map((t) => outcome(onHead.report!, t));
+    const headResult = spec.failing.map((t) => outcome(onHead.report!, { file: t.file, name: t.name }));
     const headControls = spec.controls.map((t) => outcome(onHead.report!, t));
     const notGreen = [...headResult, ...headControls].filter((r) => r.status !== "passed");
     if (notGreen.length) {
