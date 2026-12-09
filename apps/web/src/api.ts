@@ -33,6 +33,9 @@ import type {
   RunSnapshot,
   RunSnapshotWithState,
   StreamEvent,
+  HandoffIntentMode,
+  HandoffOptions,
+  HandoffSeamPayload,
   TelemetryPayload,
   ThreadMessage,
   ThreadMode,
@@ -254,12 +257,19 @@ export async function compactThreadSession(
   thread: ThreadRecord;
   summary: string;
   message: ThreadMessage;
-  method: "model" | "fallback";
+  method: "deterministic";
 }> {
   return apiJson(`/api/threads/${encodeURIComponent(id)}/compact`, {
     method: "POST",
     body: JSON.stringify(agent ? { agent } : {})
   });
+}
+
+export function fetchHandoffPreview(
+  id: string, to: "claude" | "antigravity", intent: HandoffIntentMode, signal?: AbortSignal
+): Promise<HandoffSeamPayload> {
+  const query = new URLSearchParams({ to, intent });
+  return apiJson(`/api/threads/${encodeURIComponent(id)}/handoff-preview?${query}`, { signal });
 }
 
 export async function fetchContext(workspaceId: string): Promise<ContextPayload> {
@@ -1002,7 +1012,7 @@ export async function* streamChat(
     workspaceId?: string;
     mode?: ThreadMode;
     questionReply?: { messageId: string; answers: Record<string, string | string[]> };
-  },
+  } & HandoffOptions,
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {
   const res = await fetch("/api/chat/stream", {

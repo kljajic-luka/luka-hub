@@ -10,6 +10,7 @@ import {
   GitMerge,
   Pencil,
   RefreshCw,
+  ScanSearch,
   Trash2,
   WrapText,
   X
@@ -44,6 +45,7 @@ interface DiffDrawerProps {
   threadId?: string | null;
   threadTitle?: string | null;
   initialFilePath?: string | null;
+  onReviewWithClaude?: () => void;
   onStatusChange?: (status: GitStatusResult) => void;
   onAfterMutate: () => Promise<void>;
 }
@@ -56,6 +58,7 @@ export function DiffDrawer({
   threadId,
   threadTitle,
   initialFilePath,
+  onReviewWithClaude,
   onStatusChange,
   onAfterMutate
 }: DiffDrawerProps) {
@@ -540,6 +543,15 @@ export function DiffDrawer({
                 {branchDiff.aheadCommits} {branchDiff.aheadCommits === 1 ? "commit" : "commits"} ahead of{" "}
                 <span className="font-mono">{branchDiff.baseBranch}</span> — committed and ready to merge.
               </span>
+            </div>
+          )}
+
+          {onReviewWithClaude && (files.length > 0 || branchDiff) && (
+            <div className="mx-3.5 mb-2 shrink-0 sm:mx-5">
+              <button type="button" onClick={onReviewWithClaude} className="btn btn-outline btn-sm min-h-11 sm:min-h-8">
+                <ScanSearch aria-hidden className="h-3.5 w-3.5" />
+                Review diff with Claude
+              </button>
             </div>
           )}
 

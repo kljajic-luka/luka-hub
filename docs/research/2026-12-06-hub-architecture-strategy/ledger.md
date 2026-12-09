@@ -30,7 +30,7 @@
 | S19 | Upgrade to Claude Max and run background calls on its API credits | parked | ADR 0014: the claim is unverified. Reopen when: Anthropic's own pricing page confirms the credits. |
 | S20 | Drive Antigravity through its agent protocol server instead of command flags | open | The adapter still probes the command's flags. |
 | S21 | Give Grok read-only GitHub access to the brain and turn its training off | open | The webhook bridge exists; the connector and the privacy setting are set inside Grok. |
-| S22 | A short handoff brief and one-click review of a diff by a different model family | partial | `apps/server/src/server.ts#switch-capacity`, `apps/server/src/autoRun/review.ts#export async function runReview` (auto-runs only, fail-closed since ADR 0032). Missing: the one-click review in a normal thread. |
+| S22 | A short handoff brief and one-click review of a diff by a different model family | built | `apps/web/src/components/DiffDrawer.tsx#Review diff with Claude`, `apps/server/src/handoff/render.ts#Independent audit`, `apps/server/src/autoRun/review.ts#export async function runReview` (auto-runs). |
 | S23 | Remove the keyword router | rejected | ADR 0029 kept a deterministic router and added quota failover. |
 | S24 | Add a Codex adapter | rejected | ADR 0014: not a fourth engine. |
 | S25 | Read each project's own state, decision and lesson files without changing their format | built | Role paths in the hub rather than a manifest in the repo (ADR 0014): `apps/server/src/workspaceMap.ts#WORKSPACE_ROLES` |

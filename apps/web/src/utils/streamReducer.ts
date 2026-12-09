@@ -175,6 +175,16 @@ export function applyStreamEventToMessage(
   msg: ThreadMessage,
   ev: StreamEvent
 ): StreamReduceResult {
+  if (ev.type === "handoff.seam.prepared") {
+    const { syncMode, decisionReason, intent } = ev.data;
+    if (
+      (syncMode !== "fresh_ledger" && syncMode !== "resume_delta") ||
+      typeof decisionReason !== "string" ||
+      (intent !== "continue" && intent !== "critique" && intent !== "unstick")
+    ) return { msg };
+    return { msg: { ...msg, metadata: { ...msg.metadata, handoff: { syncMode, decisionReason, intent } } } };
+  }
+
   if (ev.type === "route") {
     const routedAgent = typeof ev.data.agentId === "string" ? ev.data.agentId : msg.agent;
     const reason = typeof ev.data.reason === "string" ? ev.data.reason : undefined;

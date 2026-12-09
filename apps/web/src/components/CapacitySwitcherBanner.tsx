@@ -58,7 +58,7 @@ export function CapacitySwitcherBanner({
             title={o.detail}
             className={`btn btn-sm !h-6 !px-2.5 !text-[11.5px] ${o.recommended ? "" : "btn-ghost"}`}
           >
-            {busyId === o.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <CapacityOptionIcon kind={o.kind} />}
+            {busyId === o.id && o.kind !== "cross_agent" ? <Loader2 className="h-3 w-3 animate-spin" /> : <CapacityOptionIcon kind={o.kind} />}
             {o.label}
             {o.kind !== "cross_agent" && o.remaining !== null && (
               <span className="text-[var(--text-muted)]">· {pct(o.remaining)}%</span>
