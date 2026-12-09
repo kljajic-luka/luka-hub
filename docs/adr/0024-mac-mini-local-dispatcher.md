@@ -68,5 +68,9 @@ Every phase ends with a stop check. Stopping is a valid result.
 - Stage C (fully auto) criteria: a new ADR when Stage B has run for a while.
 - Tier 2 Haiku fallback: keep or drop?
 - ~~Does the whole hub move to the Mac mini?~~ Settled for Phase 1 (P3): the MacBook keeps an interactive hub with the watch loop off.
-- ~~FileVault on the Mac mini?~~ Settled (P2): off, with automatic login and a UPS.
+- ~~FileVault on the Mac mini?~~ Settled (P2): off, with automatic login and a UPS. **Amended 2026-12-09: on.** See "Amendment" below.
 - ~~Should STATE drift read the local checkout or GitHub?~~ Settled (P5): GitHub's default branch.
+
+## Amendment 2026-12-09: FileVault stays on
+
+Luka set the Mac mini up with FileVault **on** and decided to keep it, reversing P2. The hub is still a LaunchAgent in a logged-in session (Claude Code's login lives in the Keychain). Automatic login is not possible with FileVault on, so after a restart or power cut the Mac waits at the login window until Luka unlocks it once; the hub starts after that. An unattended reboot is therefore not a goal, and Phase 1's "unattended reboot test" becomes "restart, unlock, confirm the hub is back". Verified on the Mac mini during the migration audit (reboot, manual unlock, hub back). `npm run setup:mac-mini` now checks for FileVault on instead of off and no longer expects automatic login. The rest of P2's reasoning (the Keychain, the LaunchAgent) is unchanged.

@@ -13,9 +13,9 @@
 // Decisions it checks against (ADR 0024, Phase 1 answers of 2026-12-08):
 //   - pmset sleep 0, autorestart 1, womp 1
 //   - Remote Login (SSH) on, Tailscale connected
-//   - FileVault OFF + automatic login + a UPS, so the hub comes back unattended
-//     after a power cut (Claude Code's login lives in the Keychain, so the hub must
-//     run as a LaunchAgent in a logged-in session)
+//   - FileVault ON (amended 2026-12-09, ADR 0024 P2): after a restart or power cut Luka
+//     unlocks the Mac once at the login window and the hub (a LaunchAgent in that
+//     logged-in session; Claude Code's login lives in the Keychain) comes back then
 //   - the hub under launchd, bound to 127.0.0.1, with HUB_MORNING_BRIEF=true
 
 import { spawnSync } from "node:child_process";
@@ -125,8 +125,7 @@ function printSetupSteps() {
     ["Power: never sleep, restart after a power cut, wake on network", "sudo pmset -a sleep 0 autorestart 1 womp 1"],
     ["SSH (Remote Login)", "sudo systemsetup -setremotelogin on"],
     ["Tailscale: install from the Mac App Store, sign in, turn on MagicDNS, then", "npm run setup:phone"],
-    ["FileVault off (decision: off + auto-login + UPS)", "sudo fdesetup disable    # then wait for decryption to finish: fdesetup status"],
-    [`Automatic login as ${user}`, `System Settings > Users & Groups > Automatically log in as: ${user}`],
+    ["FileVault on (decision 2026-12-09): after a restart or power cut, unlock the Mac once at the login window", "fdesetup status    # must say On; automatic login is then not available"],
     ["UPS: plug it in over USB, then shut down cleanly at 20% battery", "sudo pmset -u haltlevel 20"],
     ["Hub under launchd (127.0.0.1, KeepAlive)", "npm run build && npm run setup:launchd -- --install"],
     ["", `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/${LABEL}.plist`],
@@ -170,21 +169,17 @@ async function checkAll() {
   // 2. UPS (pmset lists it as a power source when it is connected over USB)
   const ps = run("/usr/bin/pmset", ["-g", "ps"]).stdout;
   if (/UPS/i.test(ps)) ok("A UPS is connected.");
-  else warn("No UPS detected.", "With FileVault off the UPS is what rides out short power cuts; plug it in over USB.");
+  else warn("No UPS detected.", "A UPS rides out short power cuts so the Mac does not stop at the FileVault unlock screen; plug it in over USB.");
 
   // 3. SSH
   if (await portOpen(22)) ok("SSH (Remote Login) is on.");
   else fail("SSH (Remote Login) is off.", "sudo systemsetup -setremotelogin on");
 
-  // 4. FileVault + automatic login
+  // 4. FileVault (decision 2026-12-09: on; a restart needs a manual unlock, so no automatic login)
   const fv = run("/usr/bin/fdesetup", ["status"]).stdout.trim();
-  if (/FileVault is Off/i.test(fv)) ok("FileVault is off (decision: off + auto-login + UPS).");
-  else if (/Decryption in progress/i.test(fv)) warn("FileVault decryption is still running.", "Wait until `fdesetup status` says Off.");
-  else fail(`FileVault: ${fv || "unknown"}. The decision is off, so the hub returns unattended after a reboot.`, "sudo fdesetup disable");
-  const autoLogin = run("/usr/bin/defaults", ["read", "/Library/Preferences/com.apple.loginwindow", "autoLoginUser"]);
-  const me = os.userInfo().username;
-  if (autoLogin.code === 0 && autoLogin.stdout.trim() === me) ok(`Automatic login as ${me}.`);
-  else fail("Automatic login is off.", `System Settings > Users & Groups > Automatically log in as: ${me}`);
+  if (/FileVault is On/i.test(fv)) ok("FileVault is on (decision 2026-12-09): after a restart, unlock the Mac once and the hub comes back.");
+  else if (/Encryption in progress/i.test(fv)) warn("FileVault encryption is still running.", "Wait until `fdesetup status` says On.");
+  else warn(`FileVault: ${fv || "unknown"}. The decision (2026-12-09) is on.`, "System Settings > Privacy & Security > FileVault > Turn On");
 
   // 5. Tailscale
   const ts = findTailscale();

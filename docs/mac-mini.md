@@ -16,7 +16,7 @@ npm run setup:mac-mini -- --check # check only, exit 1 on any failure (also over
 | Topic | Decision |
 |---|---|
 | Power | `sudo pmset -a sleep 0 autorestart 1 womp 1` |
-| FileVault | **Off, with automatic login and a UPS.** Claude Code keeps its login in the Keychain, so the hub runs as a LaunchAgent in a logged-in session. FileVault off means a power cut ends with the hub back up and nobody touching the machine. The tradeoff is an unencrypted disk. |
+| FileVault | **On** (amended 2026-12-09; it was off with automatic login). Luka chose an encrypted disk. The cost: after a restart or power cut the Mac waits at the login window until Luka unlocks it once, then the hub (a LaunchAgent in that session, since Claude Code's login lives in the Keychain) starts. Automatic login is not available with FileVault on. A UPS still helps by avoiding the restarts. |
 | Where it runs | `HUB_MORNING_BRIEF=true` in `.env` on the Mac mini only. |
 | Phone push | A self-hosted **ntfy** server on the Mac mini, built from source and run under launchd, reached over Tailscale. |
 | Brief actions | Approve / Edit / Reject **only record a verdict** (SQLite, for Phase 3 scoring). Nothing is written to any repo. |
@@ -98,7 +98,7 @@ Useful endpoints (behind normal hub auth): `GET /api/morning-brief`, `POST /api/
 
 ## 5. Reboot test
 
-Pull the power (or `sudo shutdown -r now`), wait three minutes, then from the MacBook:
+Restart (`sudo shutdown -r now`), unlock the Mac once at the FileVault login window, wait three minutes, then from another machine:
 
 ```bash
 ssh <mac-mini> 'cd ~/projects/luka-ai-hub && npm run setup:mac-mini -- --check'
