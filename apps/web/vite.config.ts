@@ -9,7 +9,7 @@ export default defineConfig({
       output: {
         // Keep Markdown pipeline separated without breaking react-dom/client graph.
         manualChunks: {
-          markdown: ["react-markdown", "remark-gfm"]
+          markdown: ["react-markdown", "remark-gfm", "marked", "remend"]
         }
       }
     }

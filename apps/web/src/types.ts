@@ -742,6 +742,8 @@ export interface MessageMetadata {
   usage?: UsageSignal;
   contextUsage?: ContextWindowUsage;
   activity?: AgentActivityItem[];
+  lastEventAt?: number;
+  activityDurationMs?: number;
   error?: string;
   cancelled?: boolean;
   bridge?: string;

@@ -45,6 +45,7 @@ interface MessageListProps {
   personas: GrokPersonaInfo[];
   busy: boolean;
   streamingMessageId: string | null;
+  preserveAnchorDuringToggle: (panel: HTMLElement | null, toggle: () => void) => void;
   activeRunId?: string | null;
   threadId?: string | null;
   workspaceId?: string;
@@ -88,6 +89,8 @@ interface MessageListProps {
 interface MessageRowProps {
   msg: ThreadMessage;
   isStreamingThis: boolean;
+  isSettled: boolean;
+  preserveAnchorDuringToggle: MessageListProps["preserveAnchorDuringToggle"];
   isLastAssistant: boolean;
   recentlyFinished: boolean;
   animateRise: boolean;
@@ -139,6 +142,8 @@ interface MessageRowProps {
 const MessageRow = memo(function MessageRow({
   msg,
   isStreamingThis,
+  isSettled,
+  preserveAnchorDuringToggle,
   isLastAssistant,
   recentlyFinished,
   animateRise,
@@ -200,10 +205,11 @@ const MessageRow = memo(function MessageRow({
   );
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   const riseClass = animateRise ? " anim-rise" : "";
+  const rowClass = `thread-message${isSettled ? " thread-message-settled" : ""}${riseClass}`;
 
   if (isUser) {
     return (
-      <div data-message-id={msg.id} className={`flex justify-end${riseClass}`}>
+      <div data-message-id={msg.id} className={`flex justify-end ${rowClass}`}>
         <div className="group relative max-w-[85%] sm:max-w-[75%]">
           <div className="rounded-[20px] rounded-br-md bg-[var(--user-bubble)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--text-primary)]">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>
@@ -286,7 +292,7 @@ const MessageRow = memo(function MessageRow({
   const isIconOnlyBrand = !meta.personaHandle && (visual.id === "antigravity" || visual.id === "claude");
 
   return (
-    <article data-message-id={msg.id} className={`group${riseClass}`}>
+    <article data-message-id={msg.id} className={`group ${rowClass}`}>
       {/* Speaker line */}
       <div className="mb-2 flex min-w-0 items-center gap-2">
         <span
@@ -329,22 +335,29 @@ const MessageRow = memo(function MessageRow({
       {(isStreamingThis ||
         activity.length > 0 ||
         Boolean(meta.todos?.length) ||
-        Boolean(meta.error) ||
+        Boolean(meta.error || meta.interrupted || meta.lastEventAt) ||
         recentlyFinished) && (
         <ThinkingActivityPanel
           activity={activity}
           streaming={isStreamingThis}
-          hasError={Boolean(meta.error)}
-          recentlyFinished={recentlyFinished}
+          hasError={Boolean(meta.error || meta.interrupted)}
+          hasProse={Boolean(displayText.trim())}
+          startedAt={msg.createdAt}
+          lastEventAt={meta.lastEventAt}
+          activityDurationMs={meta.activityDurationMs}
+          preserveAnchorDuringToggle={preserveAnchorDuringToggle}
           todos={meta.todos}
           gitFiles={isStreamingThis ? gitFiles : changedFiles}
           onOpenFileDiff={onOpenFileDiff}
+          onOpenWorkspaceFile={onOpenWorkspaceFile}
         />
       )}
 
       {/* Body (suppress raw "Error: ..." when shown inside RunErrorCard) */}
       {displayText && !((meta.error || meta.interrupted) && /^Error:\s/i.test(displayText.trim())) ? (
         <Markdown
+          turnId={msg.clientKey ?? msg.id}
+          isStreaming={isStreamingThis}
           workspacePath={workspacePath}
           worktreePath={worktreePath}
           onOpenWorkspaceFile={onOpenWorkspaceFile}
@@ -354,9 +367,9 @@ const MessageRow = memo(function MessageRow({
       ) : null}
 
       {isStreamingThis && preparingQuestions && (
-        <div className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--text-muted)] hairline">
-          <HelpCircle className="h-3.5 w-3.5 animate-pulse text-[var(--accent)]" />
-          <span>Preparing interactive choices…</span>
+        <div data-questions-preparing className="mt-3 inline-flex h-12 items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-muted)] hairline">
+          <HelpCircle className="h-3.5 w-3.5" aria-hidden />
+          <span>Preparing structured choices…</span>
         </div>
       )}
 
@@ -673,6 +686,7 @@ export function MessageList({
   personas,
   busy,
   streamingMessageId,
+  preserveAnchorDuringToggle,
   threadId,
   workspaceName,
   workspacePath,
@@ -788,7 +802,7 @@ export function MessageList({
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
-      {messages.map((msg) => {
+      {messages.map((msg, idx) => {
         const isStreamingThis = streamingMessageId === msg.id;
         const grokReqId = msg.metadata?.grokRequestId;
         const pendingGrokRecord = grokReqId ? pendingById.get(grokReqId) : undefined;
@@ -798,6 +812,8 @@ export function MessageList({
             key={rowKey}
             msg={msg}
             isStreamingThis={isStreamingThis}
+            isSettled={idx < messages.length - 1 && !isStreamingThis}
+            preserveAnchorDuringToggle={preserveAnchorDuringToggle}
             isLastAssistant={msg.id === lastAssistantId}
             recentlyFinished={celebratingMessageId === msg.id}
             animateRise={Boolean(
