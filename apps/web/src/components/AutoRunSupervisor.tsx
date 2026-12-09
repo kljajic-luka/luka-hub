@@ -38,12 +38,14 @@ import type { AutoRunAccountView, AutoRunLimits, AutoRunState, AutoRunView } fro
 import {
   PHASES,
   actionReducer,
+  budgetUse,
   diffBudget,
   elapsed,
   pausedUntilText,
   phaseIndex,
   pillSummary,
   prNumber,
+  quotaLine,
   queueLine,
   reasonLine,
   receiptLines,
@@ -324,6 +326,38 @@ function DiffMeter({ run, limits }: { run: AutoRunView; limits?: AutoRunLimits }
   );
 }
 
+/**
+ * What the running turn has used against its ceilings (ADR 0032, slice 3). The bar fills toward
+ * the ceiling, which is what stops the turn; the tick is the report's target for a fix.
+ */
+function BudgetMeter({ run }: { run: AutoRunView }) {
+  const use = budgetUse(run);
+  if (!use) return null;
+  const bar = use.tone === "over" ? "bg-[var(--status-err)]" : use.tone === "warn" ? "bg-[var(--status-warn)]" : "bg-[var(--accent)]";
+  const name = use.stage === "agent" ? "Turn budget" : use.stage === "repair" ? "Repair budget" : "Wrap-up budget";
+  return (
+    <div className="mt-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11.5px] tabular-nums text-[var(--text-muted)]">
+        <span>{use.tone === "ok" ? name : use.tone === "warn" ? `${name}: nearing the ceiling` : `${name}: at the ceiling`}</span>
+        <span className={use.tone === "ok" ? "" : "font-medium text-[var(--text-secondary)]"}>{use.label}</span>
+      </div>
+      <div
+        role="meter"
+        aria-label={name}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(use.ratio * 100)}
+        aria-valuetext={use.label}
+        className="relative mt-1 h-1 overflow-hidden rounded-full bg-[var(--bg-card)]"
+      >
+        <div className={`h-full rounded-full ${bar} transition-[width] duration-500`} style={{ width: `${Math.max(2, use.ratio * 100)}%` }} />
+        <span aria-hidden className="absolute inset-y-0 w-px bg-[var(--text-muted)] opacity-60" style={{ left: `${use.targetAt * 100}%` }} />
+      </div>
+      {use.pastTarget && <p className="mt-1 text-[11.5px] text-[var(--text-muted)]">Past the usual size of a fix (the tick). The runner only stops it at the ceiling.</p>}
+    </div>
+  );
+}
+
 /** The run's screenshots (ADR 0028): a strip in the receipt, and a lightbox. */
 function ShotStrip({ run }: { run: AutoRunView }) {
   const shots = run.shots ?? [];
@@ -472,6 +506,7 @@ function AgentCard({
             </blockquote>
           )}
           <DiffMeter run={run} limits={state.limits} />
+          <BudgetMeter run={run} />
           <FilesTouched files={run.filesTouched ?? []} />
           {run.external && (
             <p className="mt-2 text-[12px] text-[var(--text-muted)]">Started from the terminal, so you can watch it here but not stop or steer it.</p>
@@ -516,6 +551,9 @@ function AgentCard({
                 ? `Paused ${pausedUntilText(account.pausedUntil, now)}${account.pauseReason === "quota" ? ", because Google pushed back." : "."}`
                 : idleLine(state)}
           </p>
+          {account.signedIn && quotaLine(account, now) && (
+            <p className={`mt-1 text-[12px] leading-snug ${quotaLine(account, now)!.tone === "warn" ? "font-medium text-[var(--status-warn)]" : "text-[var(--text-muted)]"}`}>{quotaLine(account, now)!.text}</p>
+          )}
           {account.signedIn && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               {account.pausedUntil ? (

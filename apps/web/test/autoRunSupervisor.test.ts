@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { AutoRunState, AutoRunView } from "../src/types.ts";
+import type { AutoRunAccountView, AutoRunState, AutoRunView } from "../src/types.ts";
 import {
   actionReducer,
+  budgetUse,
+  compactTokens,
   diffBudget,
   elapsed,
   repairLine,
@@ -10,6 +12,9 @@ import {
   phaseIndex,
   frictionReply,
   pillSummary,
+  quotaLine,
+  quotaSpentLine,
+  spendLine,
   queueLine,
   receiptLines,
   runTopic,
@@ -245,5 +250,70 @@ describe("this got in my way", () => {
     expect(frictionReply({ label: "F3", status: "queued", frequency: 2 }, false)).toBe("Already in the queue as F3; now seen 2 times, so it moves up.");
     expect(frictionReply({ label: "F3", status: "declined", frequency: 4 }, false)).toMatch(/already declined.*stays closed/);
     expect(frictionReply({ label: "F9", status: "needs-luka", frequency: 1 }, true)).toMatch(/decision you declined/);
+  });
+});
+
+describe("the token budget on the card (ADR 0032, slice 3)", () => {
+  const now = (tokens: { input: number; output: number }, toolCalls: number, stage: "agent" | "repair" | "wrap-up" = "agent") => ({
+    stage,
+    startedAt: "2026-12-08T09:00:00.000Z",
+    tokens: { ...tokens, thinking: 0, cacheRead: 0 },
+    toolCalls,
+    ceilings: { inputTokens: 900_000, outputTokens: 130_000, toolCalls: 200, timeMs: 45 * 60_000 }
+  });
+  const live = (n: ReturnType<typeof now>) => run({ usage: { turns: [], total: { input: 0, output: 0, thinking: 0, cacheRead: 0 }, toolCalls: 0, now: n } });
+
+  it("shows the running turn against its ceilings, with the report's target as a tick on the bar", () => {
+    const use = budgetUse(live(now({ input: 212_000, output: 31_000 }, 74)))!;
+    expect(use.label).toBe("212k of 900k input · 31k of 130k output · 74 of 200 tool calls");
+    expect(use.ratio).toBeCloseTo(0.37, 2);
+    expect(use.tone).toBe("ok");
+    expect(use.targetAt).toBeCloseTo(0.1);
+    expect(use.pastTarget).toBe(true);
+    expect(budgetUse(live(now({ input: 40_000, output: 5_000 }, 12)))!.pastTarget).toBe(false);
+  });
+
+  it("warns from 80% of any ceiling and turns over at the ceiling; the fullest one counts", () => {
+    expect(budgetUse(live(now({ input: 100_000, output: 105_000 }, 10)))).toMatchObject({ tone: "warn" });
+    expect(budgetUse(live(now({ input: 100_000, output: 10_000 }, 200)))).toMatchObject({ tone: "over", ratio: 1 });
+  });
+
+  it("shows nothing for a run that is not running, or has no usage yet", () => {
+    expect(budgetUse(run())).toBeNull();
+    expect(budgetUse({ ...live(now({ input: 1, output: 1 }, 1)), status: "merged" })).toBeNull();
+  });
+
+  it("reads 1.2M and 212k the way the board does", () => {
+    expect([compactTokens(1_150_000), compactTokens(212_345), compactTokens(4_200), compactTokens(380)]).toEqual(["1.2M", "212k", "4.2k", "380"]);
+  });
+
+  it("puts what the turns used, and the account's quota change, in the receipt", () => {
+    const done = run({
+      status: "merged",
+      usage: { turns: [{ stage: "agent", tokens: { input: 380_000, output: 70_000, thinking: 30_000, cacheRead: 9_000_000 }, toolCalls: 130, durationMs: 600_000 }], total: { input: 380_000, output: 70_000, thinking: 30_000, cacheRead: 9_000_000 }, toolCalls: 130 },
+      quota: {
+        before: { at: "x", group: "Gemini Models", headroom: 0.8, limiting: "week", windows: [{ window: "week", usedFraction: 0.2, resetsAt: null }, { window: "5h", usedFraction: 0.1, resetsAt: null }] },
+        after: { at: "y", group: "Gemini Models", headroom: 0.74, limiting: "week", windows: [{ window: "week", usedFraction: 0.26, resetsAt: null }, { window: "5h", usedFraction: 0.05, resetsAt: null }] }
+      }
+    });
+    expect(spendLine(done)).toBe("Used 380k input and 70k output tokens over one turn and 130 tool calls. The report's target for a fix is about 90k and 14k; the ceiling is 1.2M and 170k for the whole attempt.");
+    // The 5-hour window reset in between, so it has no honest difference.
+    expect(quotaSpentLine(done)).toBe("Weekly window 6 points of the account's quota (it also counts anything else the account did meanwhile).");
+    expect(receiptLines(done)).toEqual(expect.arrayContaining([spendLine(done)!, quotaSpentLine(done)!]));
+    expect(spendLine(run({ status: "merged" }))).toBeNull();
+  });
+});
+
+describe("the quota under an account card", () => {
+  const account = (quota: AutoRunAccountView["quota"]): AutoRunAccountView => ({ slot: 2, label: "A2", email: "a2@example.com", signedIn: true, finding: null, pausedUntil: null, pauseReason: null, liveRunId: null, quota });
+  const at = new Date("2026-12-09T10:00:00");
+
+  it("says what is left, and warns that a run is waiting when it is under the minimum", () => {
+    const ok = quotaLine(account({ at: "x", headroomPercent: 41, limiting: "week", resetsAt: "2026-12-13T10:00:00", belowMinimum: false }), at)!;
+    expect(ok.tone).toBe("ok");
+    expect(ok.text).toMatch(/^41% of the weekly Gemini window left, resets Dec 13/);
+    const low = quotaLine(account({ at: "x", headroomPercent: 13, limiting: "5h", resetsAt: null, belowMinimum: true }), at)!;
+    expect(low).toEqual({ text: "Waiting for quota: 13% left in the 5-hour window, a run needs 20%.", tone: "warn" });
+    expect(quotaLine(account(null), at)).toBeNull();
   });
 });
