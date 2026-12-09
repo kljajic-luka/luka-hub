@@ -152,9 +152,16 @@ export function buildReviewPrompt(input: Omit<ReviewInput, "diff" | "id" | "work
     "",
     "## The proof the runner verified",
     "",
+    `Kind: ${r.kind}${r.routes?.length ? ` (routes: ${r.routes.join(", ")})` : ""}${r.runs && r.runs > 1 ? ` — ran ${r.runs} times on base and ${r.runs} times on head` : ""}`,
     `Invariant: ${r.invariant}`,
     `Failed on the base with: ${r.baseResult.map((t) => `"${t.name}": ${(t.message ?? "").split("\n")[0]}`).join("; ")}`,
     `Passes on head: ${r.headResult.map((t) => `"${t.name}"`).join(", ")}. Controls passed on both: ${r.controls.head.map((t) => `"${t.name}"`).join(", ")}.`,
+    ...(r.audit
+      ? [
+          `Screenshot audit on head (${r.audit.routes.join(", ")}): ${r.audit.ok ? "clean" : "failed"} (${r.audit.consoleErrors} console error(s), ${r.audit.httpErrors} HTTP error(s), ${r.audit.overflowIssues} overflow issue(s), ${r.audit.contrastIssues} contrast issue(s)).`,
+          `Screenshot files: ${r.audit.screenshots.length ? r.audit.screenshots.join(", ") : "(none)"}.`
+        ]
+      : []),
     "The same agent wrote the red test, so judge whether it really captures the claimed user problem or only something easier.",
     "",
     "## The red test (frozen since the red commit)",

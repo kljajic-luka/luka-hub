@@ -228,6 +228,7 @@ export interface QaSweep {
 }
 
 const CHECK_SCRIPTS = ["typecheck", "lint", "test", "build"] as const;
+export const SWEEP_ROUTES = ["/", "/thread", "/?autoRuns=1"] as const;
 /** Repair turns per run (ADR 0028): conflicts, red checks or guardrail misses. */
 export const MAX_REPAIRS = 2;
 /** Publish attempts per run when main moves under the PR (rebase, force-push, CI again). */
@@ -1055,6 +1056,7 @@ export class AutoRunner {
       title: f.title,
       route: f.route,
       source: f.source,
+      proofKind: f.proofKind,
       frequency: f.frequency,
       observations: this.opts.findings.observations(f.id, 5).map((o) => `${o.observedAt.slice(0, 16).replace("T", " ")} (${o.source}): ${o.evidence}`),
       invariantHint: f.invariantHint,
@@ -1123,7 +1125,11 @@ export class AutoRunner {
       const deps = await this.prepareDeps(tree, dir);
       if (!deps.ok) return failed(deps.reason ?? "Could not install the dependencies.");
       const logFile = path.join(dir, "sweep.log");
-      const res = await this.sh("node", ["ops/qa/shots.mjs", "--out", out, "--no-fail"], { cwd: tree, logFile, timeoutMs: this.opts.qaSweepTimeoutMs ?? 10 * 60_000 });
+      const res = await this.sh(
+        "node",
+        ["ops/qa/shots.mjs", "--out", out, "--no-fail", "--auto-runs", ...SWEEP_ROUTES.flatMap((r) => ["--route", r])],
+        { cwd: tree, logFile, timeoutMs: this.opts.qaSweepTimeoutMs ?? 10 * 60_000 }
+      );
       let manifest: ShotsManifest | null = null;
       try {
         manifest = JSON.parse(fs.readFileSync(path.join(out, "shots.json"), "utf8")) as ShotsManifest;
@@ -1234,8 +1240,26 @@ export class AutoRunner {
             sweep: (dirs) => killStrays(dirs),
             now: this.now
           };
+          const findingRoute = this.ledger.get(id)?.finding?.route;
+          const auditRoutes = findingRoute && findingRoute.startsWith("/") ? [...new Set(["/", findingRoute])] : ["/"];
           this.log(`${id}: waiting for the proof lock.`);
-          verdict = await this.withProofLock(() => verifyProof(env, { spec, base, head, redCommit: commits[0] }));
+          verdict = await this.withProofLock(() => verifyProof(env, { spec, base, head, redCommit: commits[0], auditRoutes }));
+          if (verdict.status === "proved" && verdict.receipt.audit?.screenshots.length) {
+            const shotSrcDir = path.join(outDir, verdict.receipt.kind === "qa-script" ? "head-1" : "head-shots");
+            const shotDestDir = path.join(p.runDir, "shots");
+            try {
+              const existing = fs.existsSync(shotDestDir) ? fs.readdirSync(shotDestDir).filter((f) => f.endsWith(".png")) : [];
+              if (existing.length === 0 && fs.existsSync(shotSrcDir)) {
+                fs.mkdirSync(shotDestDir, { recursive: true, mode: 0o700 });
+                for (const f of verdict.receipt.audit.screenshots) {
+                  const srcFile = path.join(shotSrcDir, f);
+                  if (fs.existsSync(srcFile)) fs.copyFileSync(srcFile, path.join(shotDestDir, f));
+                }
+              }
+            } catch {
+              // Copying head audit PNGs to the receipt strip is best-effort.
+            }
+          }
         }
       }
     }

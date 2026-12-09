@@ -745,7 +745,7 @@ function FindingQueue({ state, actions, now }: { state: AutoRunState; actions: A
             <li key={f.id} className="flex items-center gap-2 py-2">
               <span className="min-w-0 flex-1 text-[13px] leading-snug text-[var(--text-secondary)]">
                 <span className="tabular-nums text-[var(--text-muted)]">{f.label}</span> {f.title}
-                {f.proofKind === "browser" && <span className="ml-1 text-[11.5px] text-[var(--text-muted)]">(browser proof, later)</span>}
+                {f.proofKind === "browser" && <span className="ml-1 text-[11.5px] text-[var(--text-muted)]">(browser proof)</span>}
               </span>
               <ActionButton actions={actions} k={`decline:${f.id}`} variant="ghost" label={`Decline ${f.label}`} onClick={() => actions.run(`decline:${f.id}`, () => declineFinding(f.id))}>
                 <X className="h-3.5 w-3.5" aria-hidden />
@@ -761,7 +761,7 @@ function FindingQueue({ state, actions, now }: { state: AutoRunState; actions: A
 
 /** What an idle account would do on Start: the next finding, or why nothing would start. */
 function idleLine(state: AutoRunState): string {
-  const next = state.findings?.next.find((f) => f.proofKind === "vitest");
+  const next = state.findings?.next[0];
   if (next) return `Start takes the top finding: ${next.label}, ${next.title}`;
   if (!state.findings) return "Start claims a finding from the queue.";
   return "The queue is empty, so Start does nothing. Tap the flag on any screen when something gets in your way.";

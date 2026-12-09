@@ -15,6 +15,8 @@ export interface PromptFinding {
   title: string;
   route: string | null;
   source: "luka" | "qa-kit";
+  /** How it can be proved (`browser` uses a frozen `qa-script` proof). */
+  proofKind?: "vitest" | "browser";
   /** How often it was seen. */
   frequency: number;
   /** Newest first, one per sighting (each may hold several lines). */

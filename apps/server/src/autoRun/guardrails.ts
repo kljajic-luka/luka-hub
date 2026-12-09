@@ -203,7 +203,7 @@ export function requiredCheckState(pr: Pick<PullRequestSnapshot, "statusCheckRol
  */
 export type MergeAuthorization =
   | { kind: "revert" }
-  | { kind: "auto-run"; proof: { head: string } | null | undefined; review: { head: string } | null | undefined };
+  | { kind: "auto-run"; proof: { head: string; audit?: { ok: boolean } } | null | undefined; review: { head: string } | null | undefined };
 
 /** Final gate before `gh pr merge --squash`. Re-checks the diff on GitHub's side. */
 export function checkMergeReady(pr: PullRequestSnapshot, auth: MergeAuthorization): GuardrailResult & { reviewPending?: boolean } {
@@ -221,6 +221,10 @@ export function checkMergeReady(pr: PullRequestSnapshot, auth: MergeAuthorizatio
   const short = (s: string) => s.slice(0, 7);
   if (!auth.proof) reasons.push("No valid proof receipt.");
   else if (auth.proof.head !== pr.headRefOid) reasons.push(`The proof receipt is for ${short(auth.proof.head)}, but the PR head is ${short(pr.headRefOid)}.`);
+  else if (pr.files.some((f) => f.path.startsWith("apps/web/src/"))) {
+    if (!auth.proof.audit) reasons.push("No screenshot audit on head for this web change.");
+    else if (!auth.proof.audit.ok) reasons.push("The screenshot audit failed on head.");
+  }
   // The review is the last, paid step: it runs only when everything else already holds.
   const reviewReasons: string[] = [];
   if (!auth.review) reviewReasons.push("No review approval.");
