@@ -1,0 +1,128 @@
+#!/usr/bin/env node
+/* global process, console, setTimeout */
+import fs from "node:fs";
+
+/**
+ * Sanitized `agy` CLI replay for the QA kit (ADR 0032 slice 4).
+ *
+ * Uses the existing `AGY_BIN` seam so the throwaway hub can drive `AntigravityAdapter`
+ * through `/api/chat/stream` without a real model or network call.
+ *
+ * - `--help` / `--version` / `models` answer what `AntigravityAdapter` probes.
+ * - Turn 1 replays `AGY_REPLAY_FILE` (NDJSON). If the fixture ends without a `result`
+ *   event, this exits 1 so the hub exercises mid-stream interruption + error recovery.
+ * - Turn 2+ emits a clean `SUCCESS` completion so a follow-up or retry finishes cleanly.
+ */
+
+const args = process.argv.slice(2);
+
+if (args.includes("--help") || args.includes("-h")) {
+  console.log(
+    [
+      "agy replay (QA fixture)",
+      "  -p, --prompt <text>         run one non-interactive prompt",
+      "  --model <id>                model id",
+      "  --effort <level>            thinking effort",
+      "  --mode <mode>               plan | accept-edits",
+      "  --dangerously-skip-permissions",
+      "  --output-format <fmt>       text | json | stream-json",
+      "  --conversation <id>         resume conversation",
+      "  --add-dir <dir>             extra workspace dir"
+    ].join("\n")
+  );
+  process.exit(0);
+}
+
+if (args.includes("--version")) {
+  console.log("1.5.25");
+  process.exit(0);
+}
+
+if (args[0] === "models") {
+  console.log("gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)");
+  process.exit(0);
+}
+
+if (args[0] === "usage") {
+  console.log(JSON.stringify({ groups: [] }));
+  process.exit(0);
+}
+
+if (!args.includes("-p") && !args.includes("--prompt")) {
+  process.exit(0);
+}
+
+// Narrator / background ask calls use `--output-format json`; only `stream-json` turns advance the replay.
+if (!args.includes("stream-json")) {
+  console.log(JSON.stringify({ conversation_id: "conv-narrator", status: "SUCCESS", response: "Checking the streak helper.", usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } }));
+  process.exit(0);
+}
+
+const stateFile = process.env.AGY_REPLAY_STATE;
+let count = 0;
+if (stateFile) {
+  try {
+    count = Number(JSON.parse(fs.readFileSync(stateFile, "utf8")).count ?? 0);
+  } catch {
+    count = 0;
+  }
+  count += 1;
+  fs.writeFileSync(stateFile, JSON.stringify({ count }));
+} else {
+  count = 1;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const replayFile = process.env.AGY_REPLAY_FILE;
+
+if (count === 1 && replayFile && fs.existsSync(replayFile)) {
+  const lines = fs.readFileSync(replayFile, "utf8").split("\n").filter((l) => l.trim());
+  let hasResult = false;
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed.event === "result") hasResult = true;
+    } catch {
+      // Ignore malformed lines; pass through as raw.
+    }
+    process.stdout.write(`${line}\n`);
+    await sleep(15);
+  }
+  if (!hasResult) {
+    process.stderr.write("Stream interrupted before final result.\n");
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+const convId = "conv-replay-1";
+const doneLines = [
+  JSON.stringify({ event: "init", conversation_id: convId, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } }),
+  JSON.stringify({ event: "step_update", step_update: { conversation_id: convId, step_index: 0, state: "DONE", step_type: "user_input" } }),
+  JSON.stringify({
+    event: "step_update",
+    step_update: {
+      conversation_id: convId,
+      step_index: 1,
+      state: "DONE",
+      step_type: "agent_response",
+      text_delta: "Recovered cleanly on the follow-up turn.",
+      usage: { input_tokens: 900, output_tokens: 24, thinking_tokens: 8, cache_read_tokens: 1200, total_tokens: 924 }
+    }
+  }),
+  JSON.stringify({
+    event: "result",
+    result: {
+      conversation_id: convId,
+      status: "SUCCESS",
+      response: "Recovered cleanly on the follow-up turn.",
+      duration_seconds: 0.4,
+      num_turns: 1,
+      usage: { input_tokens: 900, output_tokens: 24, thinking_tokens: 8, cache_read_tokens: 1200, total_tokens: 924 }
+    }
+  })
+];
+for (const line of doneLines) {
+  process.stdout.write(`${line}\n`);
+  await sleep(10);
+}

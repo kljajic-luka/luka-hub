@@ -48,6 +48,7 @@ if (!parsed.spec) {
   process.exit(2);
 }
 const spec = parsed.spec;
+const specFiles = spec.kind === "qa-script" ? [spec.script] : spec.files;
 // Mirrors a run: the checkouts live under a .hub folder, as they do in .hub/auto-run.
 const out = path.resolve(opt("out") ?? fs.mkdtempSync(path.join(os.tmpdir(), "proof-replay-")));
 fs.mkdirSync(out, { recursive: true });
@@ -58,7 +59,7 @@ if (!red) {
   const index = path.join(out, "red.index");
   const env = { GIT_INDEX_FILE: index };
   git(["read-tree", base], env);
-  for (const f of spec.files) git(["update-index", "--add", "--cacheinfo", `100644,${git(["rev-parse", `${head}:${f}`])},${f}`], env);
+  for (const f of specFiles) git(["update-index", "--add", "--cacheinfo", `100644,${git(["rev-parse", `${head}:${f}`])},${f}`], env);
   const tree = git(["write-tree"], env);
   red = git(["commit-tree", tree, "-p", base, "-m", "test: red commit for the proof replay"], { ...env, GIT_AUTHOR_NAME: "proof-replay", GIT_AUTHOR_EMAIL: "proof-replay@localhost", GIT_COMMITTER_NAME: "proof-replay", GIT_COMMITTER_EMAIL: "proof-replay@localhost" });
   fs.rmSync(index, { force: true });

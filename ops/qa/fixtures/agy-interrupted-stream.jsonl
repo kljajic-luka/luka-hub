@@ -1,0 +1,6 @@
+{"event":"init","conversation_id":"conv-replay-1","init":{"model":"gemini-4-hydrogen","permission_mode":"plan"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-replay-1","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-replay-1","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Checking the streak helper before answering. ","usage":{"input_tokens":1200,"output_tokens":45,"thinking_tokens":15,"cache_read_tokens":0,"total_tokens":1245}}}
+{"event":"step_update","step_update":{"conversation_id":"conv-replay-1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"src/streaks.ts"}}}}
+{"event":"step_update","step_update":{"conversation_id":"conv-replay-1","step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"src/streaks.ts"},"output":"6 lines"},"duration_seconds":0.2}}
+{"event":"step_update","step_update":{"conversation_id":"conv-replay-1","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"Found the edge case in","usage":{"input_tokens":1450,"output_tokens":70,"thinking_tokens":20,"cache_read_tokens":1200,"total_tokens":1520}}}
