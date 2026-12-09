@@ -1,6 +1,8 @@
 import { Check, Copy, FileText } from "lucide-react";
 import { memo, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { marked } from "marked";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import remend from "remend";
 import remarkGfm from "remark-gfm";
 import { copyToClipboard } from "../utils/format.ts";
 
@@ -99,6 +101,8 @@ function resolveWorkspaceFileLink(
 
 interface MarkdownProps {
   children: string;
+  turnId?: string;
+  isStreaming?: boolean;
   size?: "base" | "sm";
   className?: string;
   workspacePath?: string | null;
@@ -114,43 +118,33 @@ const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
   components: Components;
 }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={components}
+      urlTransform={(url, key) =>
+        key === "href" && url.startsWith("file://") ? url : defaultUrlTransform(url)
+      }
+    >
       {block}
     </ReactMarkdown>
   );
 });
 
-/** Splits long Markdown into fence-safe top-level blocks so streaming only re-parses the tail block. */
-function splitMarkdownBlocks(src: string): string[] {
-  if (src.length < 1500) return [src];
-  const lines = src.split("\n");
-  const blocks: string[] = [];
-  let buf: string[] = [];
-  let inFence = false;
-  let fenceChar = "";
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    const fenceMatch = /^(```+|~~~+)/.exec(trimmed);
-    if (fenceMatch) {
-      const marker = fenceMatch[1][0]!;
-      if (!inFence) {
-        inFence = true;
-        fenceChar = marker;
-      } else if (marker === fenceChar) {
-        inFence = false;
-        fenceChar = "";
-      }
-    }
-    if (!inFence && trimmed === "" && buf.length > 0) {
-      blocks.push(buf.join("\n"));
-      buf = [];
-      continue;
-    }
-    buf.push(line);
+export function splitMarkdownBlocks(source: string, isStreaming: boolean): string[] {
+  const tokens = marked.lexer(source, { gfm: true });
+  const blockTokens = tokens.filter((token) => token.type !== "space");
+  const blocks = blockTokens.map((token) => token.raw);
+  const tailIndex = blocks.length - 1;
+  if (isStreaming && tailIndex >= 0) {
+    blocks[tailIndex] = remend(blocks[tailIndex]!, { katex: false, linkMode: "text-only" });
   }
-  if (buf.length > 0) blocks.push(buf.join("\n"));
-  return blocks.length > 0 ? blocks : [src];
+  // Reference links can be defined after the block that uses them.
+  const definitions = tokens.filter((token) => token.type === "def").map((token) => token.raw);
+  return definitions.length === 0 ? blocks : blocks.map((block, index) =>
+    blockTokens[index]?.type !== "def" && blockTokens[index]?.type !== "code" && block.includes("]")
+      ? [block, ...definitions].join("\n\n")
+      : block
+  );
 }
 
 /**
@@ -159,6 +153,8 @@ function splitMarkdownBlocks(src: string): string[] {
  */
 export const Markdown = memo(function Markdown({
   children,
+  turnId,
+  isStreaming = false,
   size = "base",
   className,
   workspacePath,
@@ -192,6 +188,7 @@ export const Markdown = memo(function Markdown({
             </button>
           );
         }
+        if (resolved) return <span>{linkChildren}</span>;
         return <a href={href} {...props} target="_blank" rel="noopener noreferrer">{linkChildren}</a>;
       },
       table: ({ node: _node, ...props }) => (
@@ -203,12 +200,15 @@ export const Markdown = memo(function Markdown({
     [worktreePath, workspacePath, onOpenWorkspaceFile]
   );
 
-  const blocks = useMemo(() => splitMarkdownBlocks(children), [children]);
+  const blocks = useMemo(
+    () => turnId || isStreaming ? splitMarkdownBlocks(children, isStreaming) : [children],
+    [children, isStreaming, turnId]
+  );
 
   return (
     <div className={`md ${size === "sm" ? "md-sm" : ""} ${className ?? ""}`}>
       {blocks.map((block, idx) => (
-        <MemoMarkdownBlock key={idx} block={block} components={components} />
+        <MemoMarkdownBlock key={`${turnId ?? "markdown"}-b-${idx}`} block={block} components={components} />
       ))}
     </div>
   );
