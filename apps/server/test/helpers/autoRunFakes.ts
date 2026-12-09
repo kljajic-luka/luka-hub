@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { PullRequestSnapshot } from "../../src/autoRun/guardrails.js";
 import type { AgentTurn, AgentTurnInput, AgentTurnResult } from "../../src/autoRun/agentTurn.js";
+import type { FindingInput, FindingStore } from "../../src/autoRun/findings.js";
+import { HubDatabase } from "../../src/db.js";
 import type { VitestReport } from "../../src/autoRun/proof.js";
 import type { Reviewer, ReviewerReply } from "../../src/autoRun/review.js";
 import type { Shell, ShellOptions } from "../../src/autoRun/runner.js";
@@ -216,4 +218,30 @@ export async function until(check: () => boolean, ms = 3000) {
     if (Date.now() > end) throw new Error("timed out waiting");
     await new Promise((r) => setTimeout(r, 5));
   }
+}
+
+/** A finding the queue would hold: one per action, so `seedFindings` can add several. */
+export function findingInput(n: number, over: Partial<FindingInput> = {}): FindingInput {
+  return {
+    source: "luka",
+    journey: "/",
+    action: `resume from the brief ${n}`,
+    stateClass: "desktop",
+    invariant: "friction",
+    title: `Resume from the brief takes a scroll (${n})`,
+    route: "/",
+    evidence: `Luka: had to scroll to find Resume (${n})`,
+    proofKind: "vitest",
+    impact: 4,
+    confidence: 5,
+    effort: 3 + (n % 2),
+    ...over
+  };
+}
+
+/** A finding queue with `n` queued findings (ADR 0032, slice 2), on its own in-memory database. */
+export function seedFindings(n = 3, store?: FindingStore): FindingStore {
+  const findings = store ?? new HubDatabase(":memory:").findings;
+  for (let i = 1; i <= n; i += 1) findings.observe(findingInput(i), new Date());
+  return findings;
 }

@@ -16,10 +16,10 @@ import {
   requiredCheckState
 } from "../src/autoRun/guardrails.js";
 import { AutoRunLedger } from "../src/autoRun/ledger.js";
-import { fillAutoRunPrompt, formatPrContext, laneForSlot } from "../src/autoRun/prompt.js";
+import { fillAutoRunPrompt, formatPrContext } from "../src/autoRun/prompt.js";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { AutoRunner, RunnerError, type Shell } from "../src/autoRun/runner.js";
-import { fakeReviewer, fakeShell, fakeTurn, pr, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { fakeReviewer, fakeShell, fakeTurn, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const tmpDirs: string[] = [];
 function tmp(): string {
@@ -150,12 +150,20 @@ describe("run result and naming", () => {
 });
 
 describe("prompt", () => {
-  it("gives each account its own lane and fills every placeholder", () => {
-    expect([1, 2, 3].map((n) => laneForSlot(n).id)).toEqual(["day-one", "coming-back", "on-the-phone"]);
+  it("gives the run its finding and fills every placeholder", () => {
     const template = fs.readFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), "utf8");
     const out = fillAutoRunPrompt(template, {
       account: "A2",
-      lane: laneForSlot(2),
+      finding: {
+        label: "F7",
+        title: "Resume takes a scroll on the phone",
+        route: "/?autoRuns=1",
+        source: "luka",
+        frequency: 2,
+        observations: ["2026-12-09 10:00 (luka): Luka: had to scroll\nOn screen: Auto-runs", "with ``` fences"],
+        invariantHint: "Resume is visible without scrolling.",
+        declined: ["F3: Collapse the cards on the phone"]
+      },
       context: formatPrContext([{ number: 34, title: "docs: lessons\nkit", headRefName: "docs/x" }], []),
       runDir: "/r",
       claimFile: "/r/claim.txt",
@@ -165,7 +173,16 @@ describe("prompt", () => {
     });
     expect(out).not.toMatch(/\{\{[A-Z_]+\}\}/);
     expect(out).toContain("/r/proof.json");
-    expect(out).toContain("**Your lane: Coming back.**");
+    expect(out).toContain("## Your finding: F7");
+    expect(out).toContain("**F7: Resume takes a scroll on the phone**");
+    expect(out).toContain("Route: `/?autoRuns=1`");
+    expect(out).toContain("On screen: Auto-runs");
+    expect(out).toContain("- F3: Collapse the cards on the phone");
+    expect(out).toContain("Needs Luka:");
+    expect(out).toContain('expect(value, "');
+    // Observations can't close the evidence block early.
+    expect(out).toContain("with ''' fences");
+    expect(out).not.toMatch(/\blanes?\b/i);
     expect(out).toContain("open #34: docs: lessons kit");
     expect(out).toContain("/r/result.json");
   });
@@ -207,6 +224,8 @@ function runnerFixture(shell: Shell, agentTurn: AgentTurn, extra: { dryRun?: boo
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
     owner: "hub",
     reviewer: fakeReviewer().reviewer,
+    findings: seedFindings(),
+    qaSweep: false,
     ...extra
   });
 }

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { describeStep } from "../btw.js";
 import { loadConfig } from "../config.js";
+import { HubDatabase } from "../db.js";
 import { assertPersonalGitIdentity } from "../git.js";
 import { DEFAULT_DAILY_CAP, type AutoRunRecord } from "./ledger.js";
 import { AutoRunner } from "./runner.js";
@@ -104,11 +105,17 @@ async function main() {
   const dryRun = flags.has("--dry-run");
   const noMerge = flags.has("--no-merge");
 
+  // The finding queue lives in the hub's SQLite file; the CLI claims from the same one.
+  const db = new HubDatabase(config.dbPath);
+  process.on("exit", () => db.close());
+
   if (flags.has("--status")) {
-    const runner = new AutoRunner({ repoDir, stateDir, agyBin: config.agyBin, gitIdentity: { name: "", email: "" } });
+    const runner = new AutoRunner({ repoDir, stateDir, agyBin: config.agyBin, gitIdentity: { name: "", email: "" }, findings: db.findings });
     const appCap = runner.ledger.capSetting();
     const today = runner.ledger.startedToday();
+    const q = db.findings.counts();
     console.log(`Today: ${today.filter((r) => !r.dryRun).length} of ${appCap ?? cap} run(s).`);
+    console.log(`Findings: ${q.queued - q.waitingForBrowser} ready to claim, ${q.waitingForBrowser} waiting for browser proofs, ${q["needs-luka"]} waiting for Luka.`);
     for (const r of today) printRun(r);
     return;
   }
@@ -153,6 +160,7 @@ async function main() {
     agyBin: config.agyBin,
     gitIdentity: identity,
     owner: "cli",
+    findings: db.findings,
     agyMode: process.env.AGY_EDIT_MODE || undefined,
     dryRun,
     noMerge,

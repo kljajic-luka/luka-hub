@@ -10,7 +10,7 @@ import type { Shell } from "../src/autoRun/runner.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
-import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -25,6 +25,7 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
   for (const n of [1, 2]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
   fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "2": "a2@example.com" } }));
   const db = new HubDatabase(path.join(repoDir, "hub.db"));
+  seedFindings(3, db.findings);
   const runs = new RunManager();
   const pushes: PushMessage[] = [];
   const service = new AutoRunService({
@@ -37,6 +38,7 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
     agentTurn,
     ciPollMs: 5,
     changeThrottleMs: 0,
+    qaSweep: false,
     publicUrl: "https://hub.example.ts.net",
     push: { send: async (m: PushMessage) => void pushes.push(m) } as never,
     ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
@@ -78,7 +80,11 @@ describe("auto-run service and routes", () => {
     expect(db.getThread(threadId)?.autoRunId).toBe(id);
     await until(() => service.state().runs[0]?.status === "merged");
     const view = service.state().runs[0];
-    expect(view).toMatchObject({ id, live: false, canRevert: true, canStop: false, needsYou: false, laneName: "Day one" });
+    expect(view).toMatchObject({ id, live: false, canRevert: true, canStop: false, needsYou: false, finding: { id: 2, title: "Resume from the brief takes a scroll (2)" } });
+    // Merged resolved its finding; the supervisor's queue shows the other two (ADR 0032, slice 2).
+    expect(db.findings.get(2)).toMatchObject({ status: "resolved", lastRunId: id });
+    expect(service.state().findings).toMatchObject({ queued: 2, resolved: 1, claimed: 0, needsLuka: 0 });
+    expect(service.state().findings.next.map((f) => f.label)).toEqual(["F1", "F3"]);
     expect(db.getThread(threadId)?.title).toBe("A1 · Resume from the brief");
     const messages = db.listMessages(threadId);
     expect(messages.map((msg) => (msg.metadata as { autoRun?: { kind: string } })?.autoRun?.kind)).toEqual(["brief", "turn", "receipt"]);

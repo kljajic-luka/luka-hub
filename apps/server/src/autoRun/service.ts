@@ -20,9 +20,10 @@ import type { PushMessage, PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
 import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
-import { AUTO_RUN_LANES, clipWords, laneForSlot } from "./prompt.js";
+import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
+import { clipWords } from "./prompt.js";
 import type { ReviewerReply } from "./review.js";
-import { AutoRunner, RunnerError, phaseWords, type BatchStart, type Shell, type TurnSink } from "./runner.js";
+import { AutoRunner, RunnerError, phaseWords, type BatchStart, type QaSweep, type Shell, type TurnSink } from "./runner.js";
 
 /** Below this share of Claude's 5-hour window the review does not run (and nothing merges). */
 const REVIEW_MIN_CLAUDE_LEFT = 0.3;
@@ -67,6 +68,8 @@ export interface AutoRunServiceOptions {
   log?: (message: string) => void;
   /** Throttle for state snapshots (ms). */
   changeThrottleMs?: number;
+  /** Run the QA kit on main before each batch (ADR 0032, slice 2; default true). */
+  qaSweep?: boolean;
 }
 
 export interface AutoRunNow {
@@ -92,7 +95,6 @@ export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | 
   /** The hub run streaming the current agy turn, if any. */
   hubRunId?: string;
   now?: AutoRunNow;
-  laneName: string;
   canStop: boolean;
   canSteer: boolean;
   canDiscard: boolean;
@@ -111,7 +113,8 @@ export interface AutoRunAccountView {
   label: string;
   email: string | null;
   signedIn: boolean;
-  lane: { id: string; name: string; focus: string };
+  /** The finding the account's live run claimed (ADR 0032, slice 2). */
+  finding: { id: number; label: string; title: string } | null;
   pausedUntil: string | null;
   pauseReason: "quota" | "luka" | null;
   liveRunId: string | null;
@@ -129,6 +132,56 @@ export interface AutoRunState {
   accounts: AutoRunAccountView[];
   /** Today's and yesterday's runs (plus any still running), newest first. */
   runs: AutoRunView[];
+  /** The finding queue the runs claim from (ADR 0032, slice 2). */
+  findings: AutoRunFindingsView;
+  /** The QA kit's last sweep of main, or the one running now. */
+  sweep: QaSweep | null;
+}
+
+/** A finding as the supervisor lists it. */
+export interface AutoRunFindingView {
+  id: number;
+  label: string;
+  title: string;
+  route: string | null;
+  source: Finding["source"];
+  status: FindingStatus;
+  proofKind: Finding["proofKind"];
+  score: number;
+  frequency: number;
+  outcome: string | null;
+  claimSlot: number | null;
+  updatedAt: string;
+}
+
+export interface AutoRunFindingsView {
+  queued: number;
+  /** Queued, but only a browser proof can show them (slice 4). */
+  waitingForBrowser: number;
+  needsLuka: number;
+  /** Claimed or building now. */
+  claimed: number;
+  resolved: number;
+  /** The next ones the runs would claim, then what waits for Luka. */
+  next: AutoRunFindingView[];
+  needsYou: AutoRunFindingView[];
+}
+
+export function findingView(f: Finding): AutoRunFindingView {
+  return {
+    id: f.id,
+    label: findingLabel(f.id),
+    title: f.title,
+    route: f.route,
+    source: f.source,
+    status: f.status,
+    proofKind: f.proofKind,
+    score: f.score,
+    frequency: f.frequency,
+    outcome: f.outcome,
+    claimSlot: f.claimSlot,
+    updatedAt: f.updatedAt
+  };
 }
 
 export const AUTO_RUN_PHASE_LABEL: Record<NonNullable<AutoRunRecord["phase"]>, string> = {
@@ -225,6 +278,8 @@ export class AutoRunService {
       agyMode: opts.agyMode,
       gitIdentity: { name: "", email: "" },
       owner: "hub",
+      findings: opts.db.findings,
+      ...(opts.qaSweep === false ? { qaSweep: false } : {}),
       now: opts.now,
       log: (line) => opts.log?.(`[auto-run] ${line}`),
       reviewer: (req) => this.reviewWithClaude(req),
@@ -234,6 +289,7 @@ export class AutoRunService {
       ...(opts.agentTimeoutMs ? { agentTimeoutMs: opts.agentTimeoutMs } : {}),
       hooks: {
         onCreate: (rec) => this.createThread(rec),
+        onSweep: () => this.changed(true),
         onChange: (rec) => {
           this.retitle(rec);
           this.changed();
@@ -344,14 +400,14 @@ export class AutoRunService {
       })
       .reverse();
     const accounts = this.runner.accounts().map((a): AutoRunAccountView => {
-      const lane = laneForSlot(a.slot);
       const liveRun = shown.find((r) => r.slot === a.slot && r.status === "running");
+      const f = liveRun?.finding;
       return {
         slot: a.slot,
         label: `A${a.slot}`,
         email: a.email,
         signedIn: a.signedIn,
-        lane: { id: lane.id, name: lane.name, focus: lane.focus },
+        finding: f ? { id: f.id, label: findingLabel(f.id), title: f.title } : null,
         pausedUntil: ledger.pausedUntil(a.slot)?.toISOString() ?? null,
         pauseReason: ledger.pauseReason(a.slot),
         liveRunId: liveRun?.id ?? null
@@ -367,8 +423,29 @@ export class AutoRunService {
       usedToday: ledger.startedToday().filter((r) => !r.dryRun).length,
       limits: { ...SIZE_LIMITS },
       accounts,
-      runs: shown.map((r) => this.view(r, today, yesterday))
+      runs: shown.map((r) => this.view(r, today, yesterday)),
+      findings: this.findingsView(),
+      sweep: this.runner.lastSweep()
     };
+  }
+
+  findingsView(): AutoRunFindingsView {
+    const store = this.opts.db.findings;
+    const c = store.counts();
+    return {
+      queued: c.queued,
+      waitingForBrowser: c.waitingForBrowser,
+      needsLuka: c["needs-luka"],
+      claimed: c.claimed + c.building,
+      resolved: c.resolved,
+      next: store.list({ statuses: ["queued"], limit: 5 }).map(findingView),
+      needsYou: store.list({ statuses: ["needs-luka"], limit: 10 }).map(findingView)
+    };
+  }
+
+  /** Something outside the runner changed the queue (a tap, a decline): send fresh state. */
+  findingsChanged(): void {
+    this.changed(true);
   }
 
   private view(r: AutoRunRecord, today: string, yesterday: string): AutoRunView {
@@ -392,7 +469,6 @@ export class AutoRunService {
       ...(this.runner.queuePosition(r.id) ? { queuePosition: this.runner.queuePosition(r.id) } : {}),
       ...(running && r.repairs?.length && !r.repairs[r.repairs.length - 1].endedAt ? { repairing: r.repairs[r.repairs.length - 1].summary } : {}),
       ...this.shotsOf(r.id),
-      laneName: laneForSlot(r.slot).name,
       canStop: live && r.phase !== "merging",
       canSteer:
         (live && (r.phase === "preparing" || r.phase === "building" || r.phase === "checking")) ||
@@ -612,10 +688,9 @@ export class AutoRunService {
   private createThread(rec: AutoRunRecord): Partial<AutoRunRecord> {
     const ws = this.opts.ensureWorkspace();
     if (!ws) return {};
-    const lane = laneForSlot(rec.slot);
     const thread = this.opts.db.createThread({
       workspaceId: ws.id,
-      title: `A${rec.slot} · ${lane.name}${rec.dryRun ? " (dry run)" : ""}`,
+      title: firstTitle(rec),
       activeAgent: "antigravity",
       mode: "edit",
       worktreePath: rec.worktree ?? null,
@@ -630,8 +705,7 @@ export class AutoRunService {
     if (!rec.threadId || !rec.claim?.topic) return;
     try {
       const thread = this.opts.db.getThread(rec.threadId);
-      const lane = laneForSlot(rec.slot);
-      if (thread && thread.title.startsWith(`A${rec.slot} · ${lane.name}`)) {
+      if (thread && thread.title === firstTitle(rec)) {
         this.opts.db.updateThread(rec.threadId, { title: clipWords(`A${rec.slot} · ${rec.claim.topic}`, 120) });
       }
     } catch {
@@ -647,7 +721,7 @@ export class AutoRunService {
     const threadId = rec.threadId;
     const thread = threadId ? this.opts.db.getThread(threadId) : null;
     if (!thread || !threadId) return undefined;
-    const lane = laneForSlot(rec.slot);
+    const finding = rec.finding ? `${findingLabel(rec.finding.id)}: ${rec.finding.title}` : "no finding";
     this.retitle(rec);
     let userMessage: { id: string };
     try {
@@ -659,11 +733,11 @@ export class AutoRunService {
         : turn.repair
           ? `**Repair from the runner.** ${turn.repair}. The agent gets the exact reason and fixes it in this conversation; the guardrails, the checks and the merge gate run again afterwards.`
           : [
-            `Autonomous run on **A${rec.slot}**, lane **${lane.name}**, ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT})${rec.dryRun ? ", dry run" : ""}.`,
+            `Autonomous run on **A${rec.slot}**, ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT})${rec.dryRun ? ", dry run" : ""}.`,
             "",
-            lane.focus,
+            `Finding from the queue: **${finding}**${rec.finding?.route ? ` (route \`${rec.finding.route}\`)` : ""}.`,
             "",
-            "Find one meaningful gap in this lane, build it, verify it, commit it and leave a receipt. The runner checks the guardrails and merges on green CI (ADR 0026)."
+            "Reproduce it on main with a red test, fix it, verify it, commit it and leave a receipt. The runner checks the guardrails and the frozen proof, and merges only with a complete review (ADR 0032)."
           ].join("\n"),
       metadata: { autoRun: { id: rec.id, kind: turn.steer ? "steer" : turn.repair ? "repair" : "brief" } }
     });
@@ -702,7 +776,7 @@ export class AutoRunService {
         );
         emitRaw("route", {
           agentId: "antigravity",
-          reason: `Auto-run A${rec.slot} (${lane.name})`,
+          reason: `Auto-run A${rec.slot} (${finding})`,
           scores: {},
           explicitOverride: true,
           model: AUTO_RUN_MODEL,
@@ -715,7 +789,7 @@ export class AutoRunService {
     this.turns.set(rec.id, { hubRunId: hubRun.id });
     narrator = createRunNarrator({
       getRunId: () => hubRun.id,
-      userRequest: rec.claim?.topic ?? `${lane.name}: ${lane.focus}`,
+      userRequest: rec.claim?.topic ?? finding,
       workspaceName: "Luka Hub",
       cwd: rec.worktree ?? this.opts.repoDir,
       antigravityAdapter: this.opts.narratorAdapter?.(),
@@ -903,7 +977,7 @@ export class AutoRunService {
         rec,
         paused
           ? `A${rec.slot} paused: Google pushed back. ${rec.reasons?.[0] ?? ""}`
-          : `A${rec.slot} needs you: ${rec.title ?? laneForSlot(rec.slot).name}. ${rec.reasons?.[0] ?? ""}`
+          : `A${rec.slot} needs you: ${rec.title ?? rec.finding?.title ?? rec.id}. ${rec.reasons?.[0] ?? ""}`
       );
     }
     this.changed(true);
@@ -965,13 +1039,15 @@ export class AutoRunService {
 
   // ---- Helpers for routes ----
 
-  lanes() {
-    return AUTO_RUN_LANES;
-  }
-
   phaseWords(phase: NonNullable<AutoRunRecord["phase"]>): string {
     return phaseWords(phase);
   }
+}
+
+/** A run's thread title before the agent claims a topic: the slot and its finding. */
+function firstTitle(rec: AutoRunRecord): string {
+  const what = rec.finding ? `${findingLabel(rec.finding.id)} ${rec.finding.title}` : rec.id;
+  return clipWords(`A${rec.slot} · ${what}${rec.dryRun ? " (dry run)" : ""}`, 120);
 }
 
 function ordinal(n: number): string {

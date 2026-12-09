@@ -7,7 +7,8 @@ import { SIZE_LIMITS } from "../src/autoRun/guardrails.js";
 import { buildRepairPrompt, clipWords, parseClaim, renderBoard, repairSummary } from "../src/autoRun/prompt.js";
 import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type Shell } from "../src/autoRun/runner.js";
 import type { Reviewer } from "../src/autoRun/review.js";
-import { approveJson, defaultVitest, fakeReviewer, fakeShell, fakeTurn, goodProof, goodResult, manifestPaths, pr, vitestReport, writes } from "./helpers/autoRunFakes.js";
+import type { FindingStore } from "../src/autoRun/findings.js";
+import { approveJson, defaultVitest, fakeReviewer, fakeShell, fakeTurn, findingInput, goodProof, goodResult, manifestPaths, pr, seedFindings, vitestReport, writes } from "./helpers/autoRunFakes.js";
 
 /** ADR 0028: merge train, repair turns, the board, isolated dependencies. */
 
@@ -24,7 +25,16 @@ afterEach(() => {
 function fixture(
   shell: Shell,
   agentTurn: AgentTurn,
-  extra: { dryRun?: boolean; slots?: number[]; onBatchDone?: (id: string, n: number) => void; reviewer?: Reviewer | null; ciTimeoutMs?: number } = {}
+  extra: {
+    dryRun?: boolean;
+    slots?: number[];
+    onBatchDone?: (id: string, n: number) => void;
+    reviewer?: Reviewer | null;
+    ciTimeoutMs?: number;
+    /** The finding queue; three queued findings by default. */
+    findings?: FindingStore;
+    qaSweep?: boolean;
+  } = {}
 ) {
   const repoDir = tmp();
   fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
@@ -43,6 +53,8 @@ function fixture(
     ciPollMs: 5,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
     owner: "hub",
+    findings: extra.findings ?? seedFindings(),
+    qaSweep: extra.qaSweep ?? false,
     ...(extra.reviewer === null ? {} : { reviewer: extra.reviewer ?? fakeReviewer().reviewer }),
     ...(extra.ciTimeoutMs ? { ciTimeoutMs: extra.ciTimeoutMs } : {}),
     ...(extra.dryRun ? { dryRun: true } : {}),
@@ -274,10 +286,10 @@ describe("words", () => {
 
   it("renders the board with others' work and the budget", () => {
     const text = renderBoard({
-      self: { id: "a1", slot: 1, laneName: "Day one", status: "running" },
+      self: { id: "a1", slot: 1, finding: "F4 Resume takes a scroll", status: "running" },
       others: [
-        { id: "a2", slot: 2, laneName: "Coming back", status: "running", phase: "building", claim: { topic: "Pending proposals on Home", promise: "Today..." }, filesTouched: ["apps/web/src/App.tsx"] },
-        { id: "a1-old", slot: 1, laneName: "Day one", status: "held", title: goodResult.title, reasons: ["Conflicts with what merged meanwhile; rebase aborted."] }
+        { id: "a2", slot: 2, finding: "F2 Proposals hide on Home", status: "running", phase: "building", claim: { topic: "Pending proposals on Home", promise: "Today..." }, filesTouched: ["apps/web/src/App.tsx"] },
+        { id: "a1-old", slot: 1, status: "held", title: goodResult.title, reasons: ["Conflicts with what merged meanwhile; rebase aborted."] }
       ],
       diff: { lines: 420, files: 9, productionLines: 250, productionFiles: 3 },
       limits: SIZE_LIMITS,
@@ -286,7 +298,8 @@ describe("words", () => {
     expect(text).toContain("250 of 300 production lines in 3 of 6 production files; 420 of 600 lines and 9 of 40 files in total");
     expect(text).toContain("close to the limit");
     expect(text).toContain("Never delete tests");
-    expect(text).toContain("A2 (Coming back), building: Pending proposals on Home");
+    expect(text).toContain("Your finding: F4 Resume takes a scroll. Stay on it.");
+    expect(text).toContain("- A2, building: F2 Proposals hide on Home (topic: Pending proposals on Home)");
     expect(text).toContain("Editing: apps/web/src/App.tsx");
     expect(text).toContain("- A1, held: Resume from the brief (Conflicts with what merged meanwhile; rebase aborted)");
   });
@@ -478,3 +491,205 @@ describe("merge gate: proof and review (ADR 0032)", () => {
 function m0() {
   return fakeShell({ numstat });
 }
+
+describe("finding queue (ADR 0032, slice 2)", () => {
+  const prBody = (runner: AutoRunner, id: string) => fs.readFileSync(path.join(runner.autoRunDir, "runs", id, "pr-body.md"), "utf8");
+  const worktreeAdds = (m: ReturnType<typeof fakeShell>) => m.calls.filter((c) => c.cmd === "git" && c.args[0] === "worktree" && c.args[1] === "add");
+
+  it("an empty queue starts no run, and there is no lane to fall back to", async () => {
+    const m = fakeShell({ numstat });
+    const agent = fakeTurn(writes());
+    const runner = fixture(m.shell, agent.turn, { slots: [1, 2], findings: seedFindings(0) });
+    const batch = await runner.startBatch([1, 2], 3);
+    expect(batch.runs).toEqual([]);
+    expect(batch.skipped).toEqual(["A1: no finding is queued, so it did not start.", "A2: no finding is queued, so it did not start."]);
+    expect(runner.ledger.runs()).toEqual([]);
+    expect(worktreeAdds(m)).toHaveLength(0);
+    expect(agent.inputs).toHaveLength(0);
+    await expect(runner.runOne(1, "")).rejects.toThrow(/No finding is queued/);
+  });
+
+  it("three slots at once claim different findings; a slot with nothing left does not start", async () => {
+    const m = fakeShell({ numstat });
+    const findings = seedFindings(2);
+    const agent = fakeTurn(writes());
+    const runner = fixture(m.shell, agent.turn, { slots: [1, 2, 3], findings, dryRun: true });
+    const batch = await runner.startBatch([1, 2, 3], 3);
+    expect(batch.runs.map((r) => r.slot)).toEqual([1, 2]);
+    expect(batch.skipped).toEqual(["A3: no finding is queued, so it did not start."]);
+    const ids = batch.runs.map((r) => r.finding?.id);
+    expect(new Set(ids).size).toBe(2);
+    // Each prompt names its own finding.
+    await batch.done;
+    expect(agent.inputs.map((i) => i.prompt.match(/## Your finding: (F\d+)/)?.[1]).sort()).toEqual(ids.map((id) => `F${id}`).sort());
+    // A dry run gives its finding back to the queue.
+    expect(findings.counts()).toMatchObject({ queued: 2, claimed: 0, building: 0 });
+  });
+
+  it("carries the finding to the ledger, the board and the PR body; merged resolves it", async () => {
+    const m = fakeShell({ numstat });
+    const findings = seedFindings(1);
+    let board = "";
+    const runner = fixture(
+      m.shell,
+      fakeTurn((input) => {
+        board = fs.readFileSync(path.join(input.addDirs[0], "board.md"), "utf8");
+        expect(findings.get(1)?.status).toBe("building");
+        return writes()(input);
+      }).turn,
+      { findings }
+    );
+    const rec = await runner.runOne(1, "");
+    expect(rec.status).toBe("merged");
+    expect(rec.finding).toEqual({ id: 1, fence: 1, title: "Resume from the brief takes a scroll (1)", route: "/" });
+    expect(rec.lane).toBeUndefined();
+    expect(board).toContain("Your finding: F1 Resume from the brief takes a scroll (1). Stay on it.");
+    expect(prBody(runner, rec.id)).toContain("## Finding\n\nF1: Resume from the brief takes a scroll (1) (route `/`).");
+    expect(m.calls.find((c) => c.cmd === "gh" && c.args[1] === "comment" && c.args.some((a) => a.startsWith("**Receipt (A1, F1)")))).toBeDefined();
+    expect(findings.get(1)).toMatchObject({ status: "resolved", claimRunId: null, lastRunId: rec.id });
+    // The tombstone: seeing it again adds an observation and queues nothing.
+    expect(findings.observe(findingInput(1), new Date()).finding.status).toBe("resolved");
+    await expect(runner.runOne(1, "")).rejects.toThrow(/No finding is queued/);
+  });
+
+  it("a merged revert tombstones the finding as reverted", async () => {
+    let reverting = false;
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => {
+        if (!reverting || cmd !== "gh") return undefined;
+        if (args[1] === "create") return { code: 0, stdout: "https://github.com/kljajic-luka/luka-hub/pull/8\n" };
+        if (args[1] === "view" && args.includes("--jq")) return { code: 0, stdout: "MERGED\trevc0de\n" };
+        if (args[1] === "view") return { code: 0, stdout: JSON.stringify(pr({ number: 8, labels: [{ name: "auto-run" }] })) };
+        return undefined;
+      }
+    });
+    const findings = seedFindings(1);
+    const runner = fixture(m.shell, fakeTurn(writes()).turn, { findings });
+    const rec = await runner.runOne(1, "");
+    expect(findings.get(1)?.status).toBe("resolved");
+    reverting = true;
+    const after = await runner.revert(rec.id);
+    expect(after.revert?.status).toBe("merged");
+    expect(findings.get(1)).toMatchObject({ status: "reverted" });
+    expect(findings.get(1)?.outcome).toMatch(/Luka reverted/);
+  });
+
+  it("an expired lease reclaimed by another run: the old run's token is refused before it pushes", async () => {
+    const m = fakeShell({ numstat });
+    const findings = seedFindings(1);
+    const runner = fixture(
+      m.shell,
+      fakeTurn((input) => {
+        // Hours later another slot finds the lease expired and claims the finding again.
+        const other = findings.claim("a3-other", 3, new Date(Date.now() + 4 * 3_600_000));
+        expect(other?.claim.fence).toBe(2);
+        return writes()(input);
+      }).turn,
+      { findings }
+    );
+    const rec = await runner.runOne(1, "");
+    expect(rec.status).toBe("held");
+    expect(rec.reasons?.[0]).toBe("F1 was claimed again by a3-other after this run's lease expired. Nothing more was pushed.");
+    expect(m.pushed()).toBe(false);
+    // The newer claim is untouched by the old run's end.
+    expect(findings.get(1)).toMatchObject({ status: "claimed", claimRunId: "a3-other", fence: 2 });
+  });
+
+  it("the slice 1 gate still holds: no proof stays ready, and the finding waits for Luka", async () => {
+    const m = fakeShell({ numstat });
+    const findings = seedFindings(1);
+    const rec = await fixture(m.shell, fakeTurn(writes(goodResult, null)).turn, { findings }).runOne(1, "");
+    expect(rec.status).toBe("ready");
+    expect(m.calls.filter((c) => c.cmd === "gh" && c.args[1] === "merge")).toHaveLength(0);
+    expect(findings.get(1)).toMatchObject({ status: "needs-luka", lastRunId: rec.id });
+    expect(findings.get(1)?.outcome).toMatch(/^PR open: No valid proof/);
+  });
+
+  it("a run that breaks gives its finding back; a held one sends it to Luka", async () => {
+    const findings = seedFindings(1);
+    const broke = await fixture(fakeShell({ numstat }).shell, fakeTurn(() => ({ errors: ["agy crashed"] })).turn, { findings }).runOne(1, "");
+    expect(broke.status).toBe("failed");
+    expect(findings.get(1)).toMatchObject({ status: "queued", attempts: 1 });
+    const nothing = await fixture(fakeShell({ numstat }).shell, fakeTurn(writes({ ...goodResult, slug: "no-change" })).turn, { findings }).runOne(1, "");
+    expect(nothing.status).toBe("held");
+    expect(findings.get(1)).toMatchObject({ status: "needs-luka", attempts: 2 });
+    expect(findings.get(1)?.outcome).toMatch(/was held: The agent found nothing to change/);
+  });
+
+  it("sweeps main with the QA kit before a batch, queues what it finds, and skips the same main next time", async () => {
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => {
+        if (cmd === "node" && args[0] === "ops/qa/shots.mjs") {
+          const out = args[args.indexOf("--out") + 1];
+          fs.mkdirSync(out, { recursive: true });
+          fs.writeFileSync(
+            path.join(out, "shots.json"),
+            JSON.stringify({
+              consoleErrors: [],
+              httpErrors: [{ url: "http://127.0.0.1:4100/api/threads/abc12345/messages", status: 404, type: "fetch" }],
+              overflowIssues: [],
+              contrastIssues: [{ route: "/", width: 390, theme: "dark", text: "Idle", ratio: 3.1 }]
+            })
+          );
+          return { code: 0 };
+        }
+        if (cmd === "git" && args[0] === "rev-parse" && args[1] === "origin/main") return { code: 0, stdout: "main111\n" };
+        return undefined;
+      }
+    });
+    const findings = seedFindings(0);
+    const agent = fakeTurn(writes());
+    const runner = fixture(m.shell, agent.turn, { slots: [1, 2], findings, qaSweep: true, dryRun: true });
+    const batch = await runner.startBatch([1, 2], 3);
+    // Two findings: the 404 can be proved by a test; the contrast issue waits for slice 4.
+    expect(batch.runs).toHaveLength(1);
+    expect(batch.runs[0].finding?.title).toBe("404 from /api/threads/:id/messages on /");
+    expect(batch.skipped).toEqual(["A2: no finding is queued, so it did not start."]);
+    expect(runner.lastSweep()).toMatchObject({ status: "done", sha: "main111", issues: 2, created: 2 });
+    expect(findings.counts()).toMatchObject({ waitingForBrowser: 1 });
+    // The sweep ran in its own detached checkout of origin/main, which is gone again.
+    const sweepTree = path.join(runner.autoRunDir, "sweep", "tree");
+    expect(worktreeAdds(m).some((c) => c.args.includes("--detach") && c.args.includes(sweepTree) && c.args.includes("origin/main"))).toBe(true);
+    expect(m.calls.some((c) => c.cmd === "git" && c.args[0] === "worktree" && c.args[1] === "remove" && c.args.includes(sweepTree))).toBe(true);
+    await batch.done;
+    const sweeps = () => m.calls.filter((c) => c.cmd === "node" && c.args[0] === "ops/qa/shots.mjs").length;
+    expect(sweeps()).toBe(1);
+    await (await runner.startBatch([1], 3)).done;
+    expect(sweeps()).toBe(1);
+  });
+
+  it("a failed sweep never blocks the batch", async () => {
+    const m = fakeShell({ numstat, on: (cmd) => (cmd === "node" ? { code: 1, stderr: "no Chrome" } : undefined) });
+    const runner = fixture(m.shell, fakeTurn(writes()).turn, { qaSweep: true, dryRun: true });
+    const batch = await runner.startBatch([1], 3);
+    expect(batch.runs).toHaveLength(1);
+    expect(runner.lastSweep()).toMatchObject({ status: "failed", reason: expect.stringMatching(/no shots\.json \(exit 1\): no Chrome/) });
+    await batch.done;
+  });
+
+  it("a steer on a stopped run takes its finding back with a new token", async () => {
+    const findings = seedFindings(1);
+    const m = fakeShell({ numstat });
+    let n = 0;
+    const runner = fixture(
+      m.shell,
+      fakeTurn((input) => {
+        n += 1;
+        return n === 1 ? { errors: ["agy crashed"] } : writes()(input);
+      }).turn,
+      { findings, dryRun: true }
+    );
+    const first = await runner.runOne(1, "");
+    expect(first.status).toBe("failed");
+    expect(findings.get(1)?.status).toBe("queued");
+    // The failed run had no conversation; give it one so it can be resumed.
+    runner.ledger.update(first.id, { conversationId: "conv-1" });
+    const { done } = runner.steer(first.id, "Try the route handler instead.");
+    expect(findings.get(1)).toMatchObject({ status: "building", claimRunId: first.id, fence: 2 });
+    const after = await done;
+    expect(after.finding?.fence).toBe(2);
+    expect(findings.get(1)?.status).toBe("queued"); // a dry run gives it back
+  });
+});

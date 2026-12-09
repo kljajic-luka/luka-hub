@@ -623,6 +623,26 @@ export class FindingStore {
     });
   }
 
+  /**
+   * Luka steered a finished run back to work: it takes its finding back with a new token,
+   * if the finding is still open (queued or waiting for Luka) and no other run holds it.
+   */
+  reclaim(id: number, runId: string, slot: number, now: Date, leaseMs = FINDING_LEASE_MS): FindingClaim | null {
+    const at = now.toISOString();
+    const until = new Date(now.getTime() + leaseMs).toISOString();
+    return this.tx(() => {
+      const res = this.db
+        .prepare(
+          `UPDATE findings SET status = 'building', claim_run_id = ?, claim_slot = ?, fence = fence + 1, lease_until = ?, outcome = NULL, updated_at = ?
+           WHERE id = ? AND (status IN ('queued', 'needs-luka') OR (status IN ('claimed', 'building') AND (claim_run_id = ? OR lease_until <= ?)))`
+        )
+        .run(runId, slot, until, at, id, runId, at);
+      if (Number(res.changes) !== 1) return null;
+      const f = this.get(id) as Finding;
+      return { id: f.id, fence: f.fence };
+    });
+  }
+
   /** True while this run holds the finding's latest fencing token. */
   holds(claim: FindingClaim, runId: string): boolean {
     const f = this.get(claim.id);

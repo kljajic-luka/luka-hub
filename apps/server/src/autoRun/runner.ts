@@ -32,15 +32,16 @@ import {
   buildSteerPrompt,
   fillAutoRunPrompt,
   formatPrContext,
-  laneForSlot,
   readClaim,
   readPromptTemplate,
   renderBoard,
   repairSummary,
   type BoardRun,
   type PrSummary,
+  type PromptFinding,
   type RepairRequest
 } from "./prompt.js";
+import { findingLabel, findingOutcomeFor, shotsFindings, type FindingStore, type ShotsManifest } from "./findings.js";
 
 /**
  * Runs autonomous improvement runs (ADR 0026): one agy run per Google account, all in
@@ -158,6 +159,8 @@ export interface RunnerHooks {
   onFinish?: (run: AutoRunRecord) => void;
   /** Every run of a batch has finished. */
   onBatchDone?: (batchId: string, runs: AutoRunRecord[]) => void;
+  /** The QA sweep of main started or ended (ADR 0032, slice 2). */
+  onSweep?: (sweep: QaSweep) => void;
   /** Run verified cleanly on its first pass (zero repair turns). */
   onVerifiedFirstPass?: (run: AutoRunRecord) => void;
 }
@@ -193,6 +196,27 @@ export interface AutoRunnerOptions {
   reviewer?: Reviewer;
   /** Vitest's limit for one proof run on one tree. */
   proofTimeoutMs?: number;
+  /**
+   * The finding queue (ADR 0032, slice 2): every run claims one finding; with nothing
+   * queued, nothing starts. The hub and the CLI share it through the hub's SQLite file.
+   */
+  findings: FindingStore;
+  /** Run the QA kit on main before a batch and queue what it finds (default true). */
+  qaSweep?: boolean;
+  /** The QA sweep's time limit (default 10 minutes). */
+  qaSweepTimeoutMs?: number;
+}
+
+/** The last QA sweep of main, in `.hub/auto-run/sweep.json`. */
+export interface QaSweep {
+  status: "running" | "done" | "failed";
+  at: string;
+  /** origin/main when it ran; a batch on the same main skips the sweep. */
+  sha?: string;
+  /** Findings in this sweep, and how many were new. */
+  issues?: number;
+  created?: number;
+  reason?: string;
 }
 
 const CHECK_SCRIPTS = ["typecheck", "lint", "test", "build"] as const;
@@ -370,6 +394,11 @@ export class AutoRunner {
   private repoLock: Promise<unknown> = Promise.resolve();
   /** One proof at a time across all runs (ADR 0032): three runs can arrive together. */
   private proofLock: Promise<unknown> = Promise.resolve();
+  /** One QA sweep at a time (two batches can start together). */
+  private sweepLock: Promise<unknown> = Promise.resolve();
+  private sweeping: QaSweep | null = null;
+  /** When each live run last renewed its finding's lease. */
+  private readonly renewedAt = new Map<string, number>();
 
   constructor(private readonly opts: AutoRunnerOptions) {
     this.sh = opts.shell ?? realShell;
@@ -445,10 +474,54 @@ export class AutoRunner {
   private patch(id: string, patch: Partial<AutoRunRecord>): AutoRunRecord | undefined {
     const rec = this.ledger.update(id, patch);
     if (rec) {
+      this.findingAfterPatch(rec, patch);
       this.opts.hooks?.onChange?.(rec);
       this.scheduleBoards();
     }
     return rec;
+  }
+
+  /**
+   * Keeps the run's finding in step with the run: a live run renews its lease (at most once
+   * a minute), and a final status or a merged revert settles it (`findingOutcomeFor`).
+   */
+  private findingAfterPatch(rec: AutoRunRecord, patch: Partial<AutoRunRecord>): void {
+    const f = rec.finding;
+    if (!f) return;
+    const now = this.now();
+    try {
+      if (rec.status === "running") {
+        const last = this.renewedAt.get(rec.id) ?? 0;
+        if (now.getTime() - last >= 60_000 || patch.phase === "building") {
+          this.renewedAt.set(rec.id, now.getTime());
+          this.opts.findings.renew(f, rec.id, now, { building: patch.phase === "building" });
+        }
+        return;
+      }
+      if (!patch.status && patch.revert?.status !== "merged") return;
+      this.renewedAt.delete(rec.id);
+      const outcome = findingOutcomeFor(rec);
+      if (outcome) this.opts.findings.settle(f, rec.id, outcome, now);
+    } catch (err) {
+      this.log(`A${rec.slot} ${rec.id}: could not update ${findingLabel(f.id)}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /** The run still holds its finding's latest fencing token (and renews the lease). */
+  private holdsFinding(id: string): boolean {
+    const rec = this.ledger.get(id);
+    if (!rec?.finding) return false;
+    return this.opts.findings.renew(rec.finding, id, this.now());
+  }
+
+  /** Who holds the finding now, for the reason when this run lost it. */
+  private findingLost(id: string): string {
+    const rec = this.ledger.get(id);
+    const f = rec?.finding ? this.opts.findings.get(rec.finding.id) : null;
+    const label = rec?.finding ? findingLabel(rec.finding.id) : "Its finding";
+    if (!f) return `${label} is gone from the queue.`;
+    if (f.claimRunId && f.claimRunId !== id) return `${label} was claimed again by ${f.claimRunId} after this run's lease expired.`;
+    return `${label} is no longer claimed by this run (${f.status}).`;
   }
 
   private setPhase(id: string, phase: AutoRunPhase) {
@@ -537,13 +610,26 @@ export class AutoRunner {
     const room = dryRun ? eligible.length : this.ledger.remainingToday(cap);
     const picked = eligible.slice(0, room);
     for (const slot of eligible.slice(room)) skipped.push(`A${slot}: today's cap of ${cap} is used up.`);
-    for (const why of skipped) this.log(why);
     // A start while other runs still work joins their batch, so Luka gets one summary.
     const joined = [...this.batches.entries()].find(([, b]) => b.pending > 0)?.[0];
     const batchId = joined ?? `b-${crypto.randomBytes(3).toString("hex")}`;
-    if (picked.length === 0) return { batchId, runs: [], skipped, done: Promise.resolve([]) };
+    if (picked.length === 0) {
+      for (const why of skipped) this.log(why);
+      return { batchId, runs: [], skipped, done: Promise.resolve([]) };
+    }
 
-    const created = picked.map((slot) => this.createRun(slot, batchId, { dryRun, noMerge }));
+    // The QA kit looks at the latest main first, so what it finds can be claimed now.
+    await this.git(["fetch", "--quiet", "origin", "main"], this.opts.repoDir, { timeoutMs: 120_000 });
+    if (this.opts.qaSweep !== false) await this.sweepMain();
+    // One finding per slot, claimed atomically (ADR 0032, slice 2). No finding, no run.
+    const created: { rec: AutoRunRecord; control: RunControl }[] = [];
+    for (const slot of picked) {
+      const run = this.createRun(slot, batchId, { dryRun, noMerge });
+      if (run) created.push(run);
+      else skipped.push(`A${slot}: no finding is queued, so it did not start.`);
+    }
+    for (const why of skipped) this.log(why);
+    if (created.length === 0) return { batchId, runs: [], skipped, done: Promise.resolve([]) };
     const batch = this.batches.get(batchId) ?? { pending: 0, ids: [] };
     this.batches.set(batchId, batch);
     // Shared setup, once per batch, while each run starts preparing.
@@ -551,7 +637,6 @@ export class AutoRunner {
       if (!dryRun) {
         await this.gh(["label", "create", AUTO_RUN_LABEL, "--color", "6E56CF", "--description", "Autonomous improvement run (ADR 0026)", "--force"]);
       }
-      await this.git(["fetch", "--quiet", "origin", "main"], this.opts.repoDir, { timeoutMs: 120_000 });
       return dryRun ? "" : await this.prContext();
     })();
     const done = Promise.all(
@@ -583,22 +668,27 @@ export class AutoRunner {
 
   /** One run for one slot, start to finish (tests, and the CLI's single-account path). */
   async runOne(slot: number, context: string, o: StartBatchOptions = {}): Promise<AutoRunRecord> {
-    const { rec, control } = this.createRun(slot, `b-${crypto.randomBytes(3).toString("hex")}`, {
+    const run = this.createRun(slot, `b-${crypto.randomBytes(3).toString("hex")}`, {
       dryRun: o.dryRun ?? this.opts.dryRun ?? false,
       noMerge: o.noMerge ?? this.opts.noMerge ?? false
     });
+    if (!run) throw new RunnerError(409, "No finding is queued, so no run started.");
+    const { rec, control } = run;
     control.done = this.drive(rec, control, { context: Promise.resolve(context) });
     return control.done;
   }
 
-  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean }) {
+  /** Claims a finding for the slot and records the run; null when nothing is queued. */
+  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean }): { rec: AutoRunRecord; control: RunControl } | null {
     const startedAt = this.now();
     const id = `a${slot}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
-    const lane = laneForSlot(slot);
+    const claimed = this.opts.findings.claim(id, slot, startedAt);
+    if (!claimed) return null;
+    this.renewedAt.set(id, startedAt.getTime());
     const rec0 = this.ledger.start({
       id,
       slot,
-      lane: lane.id,
+      finding: { id: claimed.id, fence: claimed.claim.fence, title: claimed.title, ...(claimed.route ? { route: claimed.route } : {}) },
       phase: "preparing",
       batchId,
       owner: { pid: process.pid, kind: this.opts.owner ?? "cli" },
@@ -629,7 +719,7 @@ export class AutoRunner {
   ): Promise<AutoRunRecord> {
     const { id, slot } = rec;
     const p = this.paths(rec);
-    const lane = laneForSlot(slot);
+    const label = rec.finding ? `${findingLabel(rec.finding.id)} ${rec.finding.title}` : "no finding";
     const stopped = (where: string) =>
       this.finish(id, { status: "stopped", reasons: [`${control.stopReason} ${where}.`] });
     let result: AutoRunRecord | undefined;
@@ -655,7 +745,7 @@ export class AutoRunner {
         this.writeBoard(id);
         let prompt = fillAutoRunPrompt(readPromptTemplate(this.opts.repoDir), {
           account: `A${slot}`,
-          lane,
+          finding: this.promptFinding(rec),
           context,
           runDir: p.runDir,
           claimFile: p.claimFile,
@@ -668,7 +758,7 @@ export class AutoRunner {
           control.steer = null;
         }
         fs.writeFileSync(p.promptFile, prompt, { mode: 0o600 });
-        this.log(`A${slot} ${id}: started (${lane.name}, ${AUTO_RUN_MODEL} ${AUTO_RUN_EFFORT}, dependencies ${deps.how}).`);
+        this.log(`A${slot} ${id}: started (${label}, ${AUTO_RUN_MODEL} ${AUTO_RUN_EFFORT}, dependencies ${deps.how}).`);
         turn = { prompt };
       } else {
         turn = this.steerTurn(rec, p, start.steer);
@@ -741,7 +831,7 @@ export class AutoRunner {
         const out = await this.enqueuePublish(
           control,
           id,
-          () => this.publish({ id, slot, laneName: lane.name, paths: p, startedAt: new Date(rec.startedAt), result: res, control, noMerge: Boolean(latest.noMerge) }),
+          () => this.publish({ id, slot, paths: p, startedAt: new Date(rec.startedAt), result: res, control, noMerge: Boolean(latest.noMerge) }),
           (): PublishOutcome => ({ record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} before publishing; nothing was pushed.`] }) })
         );
         if ("record" in out) return (result = out.record);
@@ -756,6 +846,106 @@ export class AutoRunner {
       this.checkedHead.delete(id);
       const final = result ?? this.ledger.get(id);
       if (final) this.opts.hooks?.onFinish?.(final);
+    }
+  }
+
+  /** The run's finding for the prompt: title, route, what was observed, declined neighbours. */
+  private promptFinding(rec: AutoRunRecord): PromptFinding {
+    const ref = rec.finding;
+    const f = ref ? this.opts.findings.get(ref.id) : null;
+    if (!ref || !f) {
+      return { label: ref ? findingLabel(ref.id) : "F?", title: ref?.title ?? "(the finding is gone from the queue)", route: ref?.route ?? null, source: "luka", frequency: 1, observations: [], invariantHint: null, declined: [] };
+    }
+    return {
+      label: findingLabel(f.id),
+      title: f.title,
+      route: f.route,
+      source: f.source,
+      frequency: f.frequency,
+      observations: this.opts.findings.observations(f.id, 5).map((o) => `${o.observedAt.slice(0, 16).replace("T", " ")} (${o.source}): ${o.evidence}`),
+      invariantHint: f.invariantHint,
+      declined: this.opts.findings.declinedNear(f.journey).map((d) => `${findingLabel(d.id)}: ${d.title}${d.outcome ? ` (${d.outcome})` : ""}`)
+    };
+  }
+
+  // ---- The QA sweep of main (ADR 0032, slice 2) ----
+
+  get sweepFile(): string {
+    return path.join(this.autoRunDir, "sweep.json");
+  }
+
+  /** The sweep running now, or the last one. */
+  lastSweep(): QaSweep | null {
+    if (this.sweeping) return this.sweeping;
+    try {
+      return JSON.parse(fs.readFileSync(this.sweepFile, "utf8")) as QaSweep;
+    } catch {
+      return null;
+    }
+  }
+
+  private recordSweep(sweep: QaSweep): QaSweep {
+    this.sweeping = sweep.status === "running" ? sweep : null;
+    if (sweep.status !== "running") {
+      fs.mkdirSync(this.autoRunDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(this.sweepFile, `${JSON.stringify(sweep, null, 2)}\n`, { mode: 0o600 });
+    }
+    this.opts.hooks?.onSweep?.(sweep);
+    return sweep;
+  }
+
+  /**
+   * Runs the QA kit on a clean checkout of origin/main (its own worktree, dependencies
+   * cloned, a fresh build, sample data, no agent) and queues its structured issues as
+   * findings. Skipped when the last sweep already saw this main. A failed sweep never
+   * blocks the batch: the runs claim from what is queued.
+   */
+  async sweepMain(): Promise<QaSweep> {
+    const run = this.sweepLock.then(() => this.sweepOnce());
+    this.sweepLock = run.catch(() => undefined);
+    return run;
+  }
+
+  private async sweepOnce(): Promise<QaSweep> {
+    const sha = (await this.git(["rev-parse", "origin/main"])).stdout.trim();
+    const last = this.lastSweep();
+    if (sha && last?.status === "done" && last.sha === sha) return last;
+    const started = this.now().toISOString();
+    this.recordSweep({ status: "running", at: started, ...(sha ? { sha } : {}) });
+    const dir = path.join(this.autoRunDir, "sweep");
+    const tree = path.join(dir, "tree");
+    const out = path.join(dir, "shots");
+    const failed = (reason: string) => {
+      this.log(`QA sweep of main failed: ${reason}`);
+      return this.recordSweep({ status: "failed", at: started, ...(sha ? { sha } : {}), reason });
+    };
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.rmSync(out, { recursive: true, force: true });
+    await this.git(["worktree", "remove", "--force", tree]);
+    fs.rmSync(tree, { recursive: true, force: true });
+    const add = await this.git(["worktree", "add", "--quiet", "--detach", tree, "origin/main"]);
+    if (add.code !== 0) return failed(`git worktree add failed: ${add.stderr.trim()}`);
+    try {
+      const deps = await this.prepareDeps(tree, dir);
+      if (!deps.ok) return failed(deps.reason ?? "Could not install the dependencies.");
+      const logFile = path.join(dir, "sweep.log");
+      const res = await this.sh("node", ["ops/qa/shots.mjs", "--out", out, "--no-fail"], { cwd: tree, logFile, timeoutMs: this.opts.qaSweepTimeoutMs ?? 10 * 60_000 });
+      let manifest: ShotsManifest | null = null;
+      try {
+        manifest = JSON.parse(fs.readFileSync(path.join(out, "shots.json"), "utf8")) as ShotsManifest;
+      } catch {
+        manifest = null;
+      }
+      if (!manifest) return failed(res.timedOut ? "The QA kit timed out." : `The QA kit wrote no shots.json (exit ${res.code}): ${outputTail(res.stderr || res.stdout, 3, 300)}`);
+      const inputs = shotsFindings(manifest, "/");
+      let created = 0;
+      for (const input of inputs) if (this.opts.findings.observe(input, this.now()).created) created += 1;
+      this.log(`QA sweep of main ${sha.slice(0, 7)}: ${inputs.length} finding${inputs.length === 1 ? "" : "s"}, ${created} new.`);
+      return this.recordSweep({ status: "done", at: started, ...(sha ? { sha } : {}), issues: inputs.length, created });
+    } finally {
+      await killStrays([tree]);
+      await this.git(["worktree", "remove", "--force", tree]);
+      fs.rmSync(tree, { recursive: true, force: true });
     }
   }
 
@@ -1144,7 +1334,7 @@ export class AutoRunner {
     const board = (r: AutoRunRecord): BoardRun => ({
       id: r.id,
       slot: r.slot,
-      laneName: laneForSlot(r.slot).name,
+      ...(r.finding ? { finding: `${findingLabel(r.finding.id)} ${r.finding.title}` } : {}),
       status: r.status,
       ...(r.phase ? { phase: r.phase } : {}),
       ...(r.claim ? { claim: r.claim } : {}),
@@ -1227,7 +1417,6 @@ export class AutoRunner {
   private async publish(p: {
     id: string;
     slot: number;
-    laneName: string;
     paths: RunPaths;
     startedAt: Date;
     result: AutoRunResult;
@@ -1267,6 +1456,12 @@ export class AutoRunner {
       if (proofFix) return { repair: proofFix, hasPr };
       if (proof.status === "already-satisfied") return this.alreadySatisfied(id, worktree, known);
       this.setPhase(id, "publishing");
+      // The fencing token (ADR 0032, slice 2): a run whose lease expired and whose finding
+      // another run claimed since must not publish over that claim.
+      if (!this.holdsFinding(id)) {
+        const why = `${this.findingLost(id)} Nothing more was pushed.`;
+        return hasPr ? leftForLuka(why) : finish({ status: "held", reasons: [why] });
+      }
 
       let branch = known?.branch;
       if (!branch) {
@@ -1292,13 +1487,17 @@ export class AutoRunner {
         } catch {
           shots = 0;
         }
+        const f = known?.finding;
+        const findingSection = f
+          ? `\n\n## Finding\n\n${findingLabel(f.id)}: ${f.title}${f.route ? ` (route \`${f.route}\`)` : ""}. Claimed from the hub's finding queue (ADR 0032); merging resolves it, reverting tombstones it.`
+          : "";
         const footer = [
           "",
           "---",
-          `Autonomous improvement run (ADR 0026): A${p.slot}, lane "${p.laneName}", ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT}). The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
+          `Autonomous improvement run (ADR 0026): A${p.slot}${f ? `, ${findingLabel(f.id)}` : ""}, ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT}). The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
         ].join("\n");
         const bodyFile = path.join(p.paths.runDir, "pr-body.md");
-        fs.writeFileSync(bodyFile, `${result.body}\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none", reason: "The runner has no proof verdict." })}${footer}\n`, { mode: 0o600 });
+        fs.writeFileSync(bodyFile, `${result.body}${findingSection}\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none", reason: "The runner has no proof verdict." })}${footer}\n`, { mode: 0o600 });
         const create = await this.gh(["pr", "create", "--base", "main", "--head", branch, "--title", result.title, "--body-file", bodyFile, "--label", AUTO_RUN_LABEL]);
         if (create.code !== 0) return finish({ status: "held", reasons: [`gh pr create failed: ${create.stderr.trim()}`] });
         prUrl = create.stdout.trim().split("\n").pop() ?? "";
@@ -1346,6 +1545,8 @@ export class AutoRunner {
       }
       if (control.stopRequested) return leftForLuka(`${control.stopReason} before merging; the PR stays open for you.`);
 
+      if (!this.holdsFinding(id)) return leftForLuka(this.findingLost(id));
+
       // From here Stop waits: the merge call is never interrupted.
       this.setPhase(id, "merging");
       const merge = await this.gh(["pr", "merge", prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
@@ -1360,7 +1561,8 @@ export class AutoRunner {
       const view = await this.gh(["pr", "view", prUrl, "--json", "state,mergeCommit", "--jq", "[.state, .mergeCommit.oid] | @tsv"]);
       const [state, mergeCommit] = view.stdout.trim().split("\t");
       if (state !== "MERGED") return leftForLuka(`GitHub reports the PR as ${state || "unknown"} after the merge call.`);
-      await this.comment(prUrl, `**Receipt (A${p.slot}, ${p.laneName})**\n\n${result.notice}\n\nMerged into main as ${mergeCommit}. Revert with \`git revert ${mergeCommit}\` or GitHub's Revert button.`);
+      const done = this.ledger.get(id)?.finding;
+      await this.comment(prUrl, `**Receipt (A${p.slot}${done ? `, ${findingLabel(done.id)}` : ""})**\n\n${result.notice}\n\nMerged into main as ${mergeCommit}. Revert with \`git revert ${mergeCommit}\` or GitHub's Revert button.`);
       await this.cleanup(worktree, branch);
       return finish({ status: "merged", mergeCommit, worktree: undefined });
     }
@@ -1463,10 +1665,16 @@ export class AutoRunner {
     if (!rec.conversationId) throw new RunnerError(409, "This run never reached the agent, so there is no conversation to resume. Start a new run instead.");
     if (!rec.worktree || !fs.existsSync(rec.worktree)) throw new RunnerError(409, "Its worktree is gone. Start a new run instead.");
     if (this.killSwitchOn) throw new RunnerError(409, "The kill switch is on.");
+    let finding = rec.finding;
+    if (finding) {
+      const again = this.opts.findings.reclaim(finding.id, id, rec.slot, this.now());
+      if (!again) throw new RunnerError(409, `${findingLabel(finding.id)} is closed or another run has it now. Start a new run instead.`);
+      finding = { ...finding, fence: again.fence };
+    }
     const fresh = new RunControl();
     this.controls.set(id, fresh);
     const resumed =
-      this.patch(id, { status: "running", phase: "building", reasons: undefined, seenAt: undefined, owner: { pid: process.pid, kind: this.opts.owner ?? "cli" } }) ?? rec;
+      this.patch(id, { status: "running", phase: "building", reasons: undefined, seenAt: undefined, owner: { pid: process.pid, kind: this.opts.owner ?? "cli" }, ...(finding ? { finding } : {}) }) ?? rec;
     fresh.done = this.drive(resumed, fresh, { steer: text });
     return { mode: "resumed", done: fresh.done };
   }
