@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
 import { classifyUsageSignal, sanitizeContextUsage, type UsageSignal } from "@luka-ai-hub/core";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
@@ -613,6 +614,7 @@ function mapRunOutput(row: RunOutputRow): RunOutputRecord {
 export class HubDatabase {
   private readonly db: DatabaseSync;
   private txDepth = 0;
+  private findingStore: FindingStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -655,6 +657,12 @@ export class HubDatabase {
       }
       throw err;
     }
+  }
+
+  /** The auto-run finding queue (ADR 0032, slice 2) on this database. */
+  get findings(): FindingStore {
+    this.findingStore ??= new FindingStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.findingStore;
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -831,6 +839,9 @@ export class HubDatabase {
       CREATE INDEX IF NOT EXISTS idx_learning_signals_ws_kind
         ON learning_signals(workspace_id, kind, created_at);
     `);
+
+    // The finding queue for auto-runs (ADR 0032, slice 2).
+    this.db.exec(FINDINGS_SCHEMA);
 
     this.ensureColumn("workspaces", "role_paths_json", "TEXT");
     this.ensureColumn("threads", "worktree_path", "TEXT");

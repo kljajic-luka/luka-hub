@@ -1,0 +1,703 @@
+import type { DatabaseSync } from "node:sqlite";
+import { clipWords } from "./prompt.js";
+
+/**
+ * The finding queue (ADR 0032, slice 2): auto-runs stop choosing their own topic. Each run
+ * claims one real, de-duplicated finding, and the merge gate from slice 1 still decides
+ * whether its fix is proved.
+ *
+ * A finding is identified by its canonical key (journey, normalized action, state class,
+ * invariant family) with a unique index, so a second sighting adds an observation instead
+ * of a new finding. Resolved, declined and reverted findings stay as tombstones: a sighting
+ * that matches one never re-queues it. The three Google accounts run in parallel, so a
+ * claim is one `queued -> claimed` transition in a write transaction, with a lease and a
+ * fencing token the runner checks before it pushes or merges.
+ */
+
+export const FINDING_STATUSES = ["queued", "claimed", "building", "resolved", "declined", "reverted", "needs-luka"] as const;
+export type FindingStatus = (typeof FINDING_STATUSES)[number];
+/** Statuses a finding never leaves on its own: a new sighting only adds an observation. */
+export const TOMBSTONES: readonly FindingStatus[] = ["resolved", "declined", "reverted"];
+
+/** `vitest` can be proved today; `browser` waits for slice 4's browser proofs. */
+export type ProofKind = "vitest" | "browser";
+export type FindingSource = "luka" | "qa-kit";
+/** Changes an agent never decides alone: these go to Luka instead of the queue. */
+export type LukaCategory = "control" | "default" | "destructive" | "semantics" | "taste";
+
+const LUKA_CATEGORY_WORDS: Record<LukaCategory, string> = {
+  control: "adds a permanent control",
+  default: "changes a default",
+  destructive: "deletes or overwrites data",
+  semantics: "changes what a feature means",
+  taste: "is a matter of taste"
+};
+
+/** How long a claim holds without the runner renewing it. Renewed on every run update. */
+export const FINDING_LEASE_MS = 3 * 60 * 60_000;
+/** Runs that ended without a verdict (failed or stopped) before the finding goes to Luka. */
+export const MAX_FINDING_ATTEMPTS = 3;
+const MAX_OBSERVATIONS_KEPT = 50;
+const MAX_EVIDENCE = 1500;
+
+export interface FindingKey {
+  /** Where it happens: a route such as `/` or `/thread/:id`. */
+  journey: string;
+  /** What the user (or the QA kit) was doing, normalized. */
+  action: string;
+  /** The state it shows in: `any`, `phone`, `desktop`, `dark`... */
+  stateClass: string;
+  /** Which invariant breaks: `console-error`, `http-4xx`, `contrast-aa`, `friction`... */
+  invariant: string;
+}
+
+export interface FindingInput extends FindingKey {
+  source: FindingSource;
+  title: string;
+  route?: string;
+  evidence: string;
+  proofKind: ProofKind;
+  /** 1-5: how much it hurts when it happens. */
+  impact: number;
+  /** 1-5: how sure the source is that it is real. */
+  confidence: number;
+  /** 1-5: how much work the fix probably is. */
+  effort: number;
+  /** A hint for the test: the invariant in one sentence. */
+  invariantHint?: string;
+  /** The fix would need one of Luka's calls: route to Luka, not the queue. */
+  lukaCategory?: LukaCategory;
+  /** This finding asks for the opposite of another one (scout or Luka said so). */
+  reverses?: number;
+}
+
+export interface Finding extends FindingKey {
+  id: number;
+  title: string;
+  route: string | null;
+  source: FindingSource;
+  status: FindingStatus;
+  proofKind: ProofKind;
+  impact: number;
+  frequency: number;
+  confidence: number;
+  effort: number;
+  score: number;
+  invariantHint: string | null;
+  /** Why it waits for Luka, or how it ended (one line). */
+  outcome: string | null;
+  claimRunId: string | null;
+  claimSlot: number | null;
+  /** Grows by one on every claim; a run publishes only while it holds the latest one. */
+  fence: number;
+  leaseUntil: string | null;
+  attempts: number;
+  lastRunId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+}
+
+export interface FindingObservation {
+  findingId: number;
+  source: FindingSource;
+  route: string | null;
+  observedAt: string;
+  evidence: string;
+}
+
+/** What a run holds: the finding and its fencing token. */
+export interface FindingClaim {
+  id: number;
+  fence: number;
+}
+
+export type ObserveResult = { finding: Finding; created: boolean };
+
+/** `F12`: how Luka, the PR and the board name a finding. */
+export function findingLabel(id: number): string {
+  return `F${id}`;
+}
+
+/** Ranking (R8): impact x frequency x confidence / effort. Frequency counts up to 10 sightings. */
+export function findingScore(f: { impact: number; frequency: number; confidence: number; effort: number }): number {
+  const freq = Math.min(Math.max(f.frequency, 1), 10);
+  return Math.round(((f.impact * freq * f.confidence) / Math.max(f.effort, 1)) * 100) / 100;
+}
+
+/** Text for a key: lower case, no ids, numbers, quotes or punctuation, one space. */
+export function normalizeText(text: string, max = 80): string {
+  return text
+    .toLowerCase()
+    .replace(/https?:\/\/[^\s)]+/g, (u) => normalizePath(u))
+    .replace(/\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/g, ":id")
+    .replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,}\b/g, ":id")
+    .replace(/\d+(\.\d+)?/g, "n")
+    .replace(/["'`“”‘’]/g, "")
+    .replace(/[^a-z0-9:/_.\- ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max)
+    .trim();
+}
+
+/** A URL or route as a journey: path only, ids replaced, no query or host. */
+export function normalizePath(raw: string): string {
+  let p = raw.trim();
+  try {
+    p = new URL(p, "http://hub.local").pathname;
+  } catch {
+    p = p.split(/[?#]/)[0] ?? p;
+  }
+  const parts = p
+    .split("/")
+    .filter(Boolean)
+    // Numbers, hashes, UUIDs and run ids (`a1-20261209-1f8180`) are ids, not places.
+    .map((s) => (/^\d+$/.test(s) || (s.length >= 7 && /\d/.test(s) && /^[0-9a-z_-]+$/i.test(s)) ? ":id" : s.toLowerCase()));
+  return `/${parts.join("/")}`.slice(0, 120);
+}
+
+export function viewportClass(width: number | undefined): string {
+  if (!width) return "any";
+  return width < 700 ? "phone" : "desktop";
+}
+
+function clampScore(n: unknown, fallback: number): number {
+  const v = Math.round(Number(n));
+  return Number.isFinite(v) && v >= 1 && v <= 5 ? v : fallback;
+}
+
+// ---- Sources ----
+
+/** Luka's one tap: "this got in my way", where it happened. */
+export interface FrictionInput {
+  note: string;
+  /** `location.pathname + location.search` when he tapped. */
+  route: string;
+  /** What was on screen: "Home", "Thread: Login form", "Auto-runs". */
+  view?: string;
+  width?: number;
+  theme?: string;
+}
+
+export function frictionFinding(input: FrictionInput): FindingInput | { error: string } {
+  const note = input.note.replace(/\s+/g, " ").trim();
+  if (note.length < 3) return { error: "Say in a few words what got in your way." };
+  if (note.length > 600) return { error: "Keep it under 600 characters." };
+  const journey = normalizePath(input.route || "/");
+  const view = input.view?.replace(/\s+/g, " ").trim().slice(0, 120);
+  const state = viewportClass(input.width);
+  const action = normalizeText(note);
+  if (!action) return { error: "Say in a few words what got in your way." };
+  return {
+    source: "luka",
+    journey,
+    action,
+    stateClass: state,
+    invariant: "friction",
+    title: clipWords(note, 120),
+    route: (input.route || "/").slice(0, 300),
+    evidence: [`Luka: ${note}`, view ? `On screen: ${view}` : "", `Route: ${input.route || "/"}`, input.width ? `Width: ${input.width}px${input.theme ? `, ${input.theme}` : ""}` : ""]
+      .filter(Boolean)
+      .join("\n"),
+    // Luka hit it himself: high impact and confidence; effort unknown.
+    proofKind: "vitest",
+    impact: 4,
+    confidence: 5,
+    effort: 3,
+    invariantHint: `After the fix, Luka is no longer blocked: "${clipWords(note, 160)}"`
+  };
+}
+
+/** The parts of `ops/qa/shots.mjs`'s `shots.json` the queue reads. */
+export interface ShotsManifest {
+  consoleErrors?: unknown[];
+  httpErrors?: { url?: string; status?: number; type?: string }[];
+  overflowIssues?: { route?: string; width?: number; theme?: string; [k: string]: unknown }[];
+  contrastIssues?: { route?: string; width?: number; theme?: string; text?: string; ratio?: number; [k: string]: unknown }[];
+}
+
+/**
+ * The QA kit's structured issues as findings, one per key with every matching issue of
+ * this sweep in one observation. Overflow and contrast only show in a rendered page, so
+ * they are `browser` findings: kept and ranked, but not claimed until slice 4.
+ */
+export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInput[] {
+  const groups = new Map<string, { input: FindingInput; evidence: string[] }>();
+  const add = (input: FindingInput, evidence: string) => {
+    const k = [input.journey, input.action, input.stateClass, input.invariant].join("\u0000");
+    const g = groups.get(k) ?? { input, evidence: [] };
+    if (g.evidence.length < 12) g.evidence.push(evidence);
+    groups.set(k, g);
+  };
+  const journey = normalizePath(route);
+  for (const raw of manifest.consoleErrors ?? []) {
+    const msg = String(raw ?? "").trim();
+    if (!msg) continue;
+    const firstLine = msg.split("\n")[0] ?? msg;
+    add(
+      {
+        source: "qa-kit",
+        journey,
+        action: `load: ${normalizeText(firstLine, 70)}`,
+        stateClass: "any",
+        invariant: "console-error",
+        title: clipWords(`Console error on ${route}: ${firstLine}`, 120),
+        route,
+        evidence: "",
+        proofKind: "vitest",
+        impact: 3,
+        confidence: 4,
+        effort: 2,
+        invariantHint: "Loading the page logs no console error."
+      },
+      clipWords(msg, 400)
+    );
+  }
+  for (const h of manifest.httpErrors ?? []) {
+    if (!h?.url) continue;
+    const status = Number(h.status) || 0;
+    const target = normalizePath(h.url);
+    add(
+      {
+        source: "qa-kit",
+        journey,
+        action: `request ${target}`,
+        stateClass: "any",
+        invariant: status >= 500 ? "http-5xx" : "http-4xx",
+        title: clipWords(`${status || "Failed"} from ${target} on ${route}`, 120),
+        route,
+        evidence: "",
+        proofKind: "vitest",
+        impact: status >= 500 ? 4 : 3,
+        confidence: 5,
+        effort: 2,
+        invariantHint: `The request to ${target} that the page makes answers without an error.`
+      },
+      `${status} ${h.type ?? ""} ${h.url}`.replace(/\s+/g, " ").trim()
+    );
+  }
+  for (const o of manifest.overflowIssues ?? []) {
+    const r = typeof o.route === "string" ? o.route : route;
+    const { route: _r, width, theme, file: _f, ...rest } = o;
+    add(
+      {
+        source: "qa-kit",
+        journey: normalizePath(r),
+        action: "load",
+        stateClass: viewportClass(width),
+        invariant: "no-horizontal-overflow",
+        title: clipWords(`Page scrolls sideways on ${r} at ${viewportClass(width)} width`, 120),
+        route: r,
+        evidence: "",
+        proofKind: "browser",
+        impact: 3,
+        confidence: 4,
+        effort: 2,
+        invariantHint: "Nothing on the page is wider than the viewport."
+      },
+      `${width ?? "?"}px ${theme ?? ""}: ${JSON.stringify(rest).slice(0, 300)}`
+    );
+  }
+  for (const c of manifest.contrastIssues ?? []) {
+    const r = typeof c.route === "string" ? c.route : route;
+    const theme = typeof c.theme === "string" ? c.theme : "any";
+    add(
+      {
+        source: "qa-kit",
+        journey: normalizePath(r),
+        action: "load",
+        stateClass: theme,
+        invariant: "contrast-aa",
+        title: clipWords(`Text below WCAG AA contrast on ${r} (${theme})`, 120),
+        route: r,
+        evidence: "",
+        proofKind: "browser",
+        impact: 2,
+        confidence: 5,
+        effort: 1,
+        invariantHint: "Every text on the page meets WCAG AA contrast."
+      },
+      `${c.width ?? "?"}px: "${String(c.text ?? "").slice(0, 50)}" ratio ${c.ratio ?? "?"}`
+    );
+  }
+  return [...groups.values()].map((g) => ({ ...g.input, evidence: g.evidence.join("\n") }));
+}
+
+// ---- What a run's end means for its finding ----
+
+/** The run fields the queue reads (a subset of the ledger record). */
+export interface FindingRunView {
+  id: string;
+  status: string;
+  prUrl?: string;
+  dryRun?: boolean;
+  reasons?: string[];
+  proof?: { status: string };
+  revert?: { status: string };
+}
+
+export type FindingOutcome =
+  | { kind: "resolved"; why: string }
+  | { kind: "reverted"; why: string }
+  | { kind: "needs-luka"; why: string }
+  | { kind: "release"; why: string };
+
+/**
+ * Merged resolves it; a merged revert tombstones it as reverted; main already passing the
+ * proof resolves it; anything Luka has to look at (an open or closed PR, a held run) goes to
+ * him; a run that broke or was stopped before pushing gives the finding back to the queue.
+ */
+export function findingOutcomeFor(run: FindingRunView): FindingOutcome | null {
+  const why = run.reasons?.[0] ? clipWords(run.reasons[0], 240) : "";
+  if (run.revert?.status === "merged") return { kind: "reverted", why: `Luka reverted ${run.id}.` };
+  if (run.status === "running") return null;
+  if (run.status === "merged") return { kind: "resolved", why: `Merged by ${run.id}${run.prUrl ? ` (${run.prUrl})` : ""}.` };
+  if (run.dryRun) return { kind: "release", why: `Dry run ${run.id}.` };
+  if (run.status === "held" && run.proof?.status === "already-satisfied") return { kind: "resolved", why: `Main already passes the proof of ${run.id}.` };
+  if (run.prUrl) return { kind: "needs-luka", why: `${run.status === "ready" ? "PR open" : "PR closed without merging"}: ${why || run.prUrl}` };
+  if (run.status === "held") return { kind: "needs-luka", why: `${run.id} was held: ${why || "no reason given"}` };
+  return { kind: "release", why: `${run.id} ${run.status}${why ? `: ${why}` : ""}` };
+}
+
+// ---- The store ----
+
+interface FindingRow {
+  id: number;
+  journey: string;
+  action: string;
+  state_class: string;
+  invariant: string;
+  title: string;
+  route: string | null;
+  source: string;
+  status: string;
+  proof_kind: string;
+  impact: number;
+  frequency: number;
+  confidence: number;
+  effort: number;
+  score: number;
+  invariant_hint: string | null;
+  outcome: string | null;
+  claim_run_id: string | null;
+  claim_slot: number | null;
+  fence: number;
+  lease_until: string | null;
+  attempts: number;
+  last_run_id: string | null;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+}
+
+function toFinding(r: FindingRow): Finding {
+  return {
+    id: Number(r.id),
+    journey: r.journey,
+    action: r.action,
+    stateClass: r.state_class,
+    invariant: r.invariant,
+    title: r.title,
+    route: r.route,
+    source: r.source as FindingSource,
+    status: r.status as FindingStatus,
+    proofKind: r.proof_kind as ProofKind,
+    impact: Number(r.impact),
+    frequency: Number(r.frequency),
+    confidence: Number(r.confidence),
+    effort: Number(r.effort),
+    score: Number(r.score),
+    invariantHint: r.invariant_hint,
+    outcome: r.outcome,
+    claimRunId: r.claim_run_id,
+    claimSlot: r.claim_slot === null ? null : Number(r.claim_slot),
+    fence: Number(r.fence),
+    leaseUntil: r.lease_until,
+    attempts: Number(r.attempts),
+    lastRunId: r.last_run_id,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    closedAt: r.closed_at
+  };
+}
+
+/** Tables for `HubDatabase.migrate` (same style as the other tables). */
+export const FINDINGS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    journey TEXT NOT NULL,
+    action TEXT NOT NULL,
+    state_class TEXT NOT NULL,
+    invariant TEXT NOT NULL,
+    title TEXT NOT NULL,
+    route TEXT,
+    source TEXT NOT NULL CHECK(source IN ('luka', 'qa-kit')),
+    status TEXT NOT NULL CHECK(status IN ('queued', 'claimed', 'building', 'resolved', 'declined', 'reverted', 'needs-luka')),
+    proof_kind TEXT NOT NULL CHECK(proof_kind IN ('vitest', 'browser')),
+    impact INTEGER NOT NULL,
+    frequency INTEGER NOT NULL DEFAULT 1,
+    confidence INTEGER NOT NULL,
+    effort INTEGER NOT NULL,
+    score REAL NOT NULL,
+    invariant_hint TEXT,
+    outcome TEXT,
+    claim_run_id TEXT,
+    claim_slot INTEGER,
+    fence INTEGER NOT NULL DEFAULT 0,
+    lease_until TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_run_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+  );
+
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_findings_key
+    ON findings(journey, action, state_class, invariant);
+  CREATE INDEX IF NOT EXISTS idx_findings_status_score
+    ON findings(status, score);
+
+  CREATE TABLE IF NOT EXISTS finding_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    finding_id INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,
+    route TEXT,
+    observed_at TEXT NOT NULL,
+    evidence TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_finding_observations_finding
+    ON finding_observations(finding_id, observed_at);
+`;
+
+const CLAIMABLE = `proof_kind = 'vitest' AND (status = 'queued' OR (status IN ('claimed', 'building') AND lease_until <= ?))`;
+
+/**
+ * The queue on the hub's SQLite file. The hub and the CLI fallback open the same file, so
+ * a claim is atomic across processes too (`BEGIN IMMEDIATE`).
+ */
+export class FindingStore {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly tx: <T>(fn: () => T) => T
+  ) {}
+
+  get(id: number): Finding | null {
+    const row = this.db.prepare(`SELECT * FROM findings WHERE id = ?`).get(id) as FindingRow | undefined;
+    return row ? toFinding(row) : null;
+  }
+
+  /** Newest first within each status group; the queue in claim order. */
+  list(o: { statuses?: FindingStatus[]; limit?: number } = {}): Finding[] {
+    const limit = Math.min(Math.max(o.limit ?? 100, 1), 500);
+    const where = o.statuses?.length ? `WHERE status IN (${o.statuses.map(() => "?").join(", ")})` : "";
+    const rows = this.db
+      .prepare(`SELECT * FROM findings ${where} ORDER BY score DESC, created_at ASC LIMIT ?`)
+      .all(...(o.statuses ?? []), limit) as unknown as FindingRow[];
+    return rows.map(toFinding);
+  }
+
+  counts(): Record<FindingStatus, number> & { waitingForBrowser: number } {
+    const out = Object.fromEntries(FINDING_STATUSES.map((s) => [s, 0])) as Record<FindingStatus, number>;
+    for (const r of this.db.prepare(`SELECT status, COUNT(*) AS n FROM findings GROUP BY status`).all() as { status: FindingStatus; n: number }[]) {
+      out[r.status] = Number(r.n);
+    }
+    const browser = this.db.prepare(`SELECT COUNT(*) AS n FROM findings WHERE status = 'queued' AND proof_kind = 'browser'`).get() as { n: number };
+    return { ...out, waitingForBrowser: Number(browser.n) };
+  }
+
+  observations(findingId: number, limit = 5): FindingObservation[] {
+    const rows = this.db
+      .prepare(`SELECT finding_id, source, route, observed_at, evidence FROM finding_observations WHERE finding_id = ? ORDER BY id DESC LIMIT ?`)
+      .all(findingId, limit) as { finding_id: number; source: string; route: string | null; observed_at: string; evidence: string }[];
+    return rows.map((r) => ({ findingId: Number(r.finding_id), source: r.source as FindingSource, route: r.route, observedAt: r.observed_at, evidence: r.evidence }));
+  }
+
+  /** Declined findings on the same journey: the run must not undo Luka's decisions. */
+  declinedNear(journey: string, limit = 5): Finding[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM findings WHERE status = 'declined' AND journey = ? ORDER BY updated_at DESC LIMIT ?`)
+      .all(journey, limit) as unknown as FindingRow[];
+    return rows.map(toFinding);
+  }
+
+  /**
+   * One sighting. A known key adds an observation (and frequency) and never changes a
+   * tombstone's status. A new key is queued, unless it needs Luka: one of his categories,
+   * or it reverses (or sits on the same journey and action as) a finding he declined.
+   */
+  observe(input: FindingInput, now: Date): ObserveResult {
+    const at = now.toISOString();
+    const evidence = input.evidence.slice(0, MAX_EVIDENCE);
+    return this.tx(() => {
+      const existing = this.db
+        .prepare(`SELECT * FROM findings WHERE journey = ? AND action = ? AND state_class = ? AND invariant = ?`)
+        .get(input.journey, input.action, input.stateClass, input.invariant) as FindingRow | undefined;
+      if (existing) {
+        const frequency = Number(existing.frequency) + 1;
+        const score = findingScore({ impact: Number(existing.impact), frequency, confidence: Number(existing.confidence), effort: Number(existing.effort) });
+        this.db.prepare(`UPDATE findings SET frequency = ?, score = ?, updated_at = ? WHERE id = ?`).run(frequency, score, at, existing.id);
+        this.addObservation(Number(existing.id), input.source, input.route ?? null, at, evidence);
+        return { finding: this.get(Number(existing.id)) as Finding, created: false };
+      }
+      const impact = clampScore(input.impact, 3);
+      const confidence = clampScore(input.confidence, 3);
+      const effort = clampScore(input.effort, 3);
+      const score = findingScore({ impact, frequency: 1, confidence, effort });
+      let status: FindingStatus = "queued";
+      let outcome: string | null = null;
+      if (input.lukaCategory) {
+        status = "needs-luka";
+        outcome = `The fix ${LUKA_CATEGORY_WORDS[input.lukaCategory]}: Luka decides.`;
+      } else {
+        const reversed = input.reverses ? this.get(input.reverses) : null;
+        const sameAction = this.db
+          .prepare(`SELECT * FROM findings WHERE status = 'declined' AND journey = ? AND action = ? LIMIT 1`)
+          .get(input.journey, input.action) as FindingRow | undefined;
+        const near = reversed?.status === "declined" ? reversed : sameAction ? toFinding(sameAction) : null;
+        if (near) {
+          status = "needs-luka";
+          outcome = `Touches ${findingLabel(near.id)} ("${clipWords(near.title, 80)}"), which Luka declined: he decides.`;
+        }
+      }
+      const res = this.db
+        .prepare(
+          `INSERT INTO findings (journey, action, state_class, invariant, title, route, source, status, proof_kind, impact, frequency, confidence, effort, score, invariant_hint, outcome, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          input.journey,
+          input.action,
+          input.stateClass,
+          input.invariant,
+          clipWords(input.title, 160),
+          input.route ?? null,
+          input.source,
+          status,
+          input.proofKind,
+          impact,
+          confidence,
+          effort,
+          score,
+          input.invariantHint ?? null,
+          outcome,
+          at,
+          at
+        );
+      const id = Number(res.lastInsertRowid);
+      this.addObservation(id, input.source, input.route ?? null, at, evidence);
+      return { finding: this.get(id) as Finding, created: true };
+    });
+  }
+
+  private addObservation(findingId: number, source: FindingSource, route: string | null, at: string, evidence: string): void {
+    this.db.prepare(`INSERT INTO finding_observations (finding_id, source, route, observed_at, evidence) VALUES (?, ?, ?, ?, ?)`).run(findingId, source, route, at, evidence);
+    this.db
+      .prepare(
+        `DELETE FROM finding_observations WHERE finding_id = ? AND id NOT IN (SELECT id FROM finding_observations WHERE finding_id = ? ORDER BY id DESC LIMIT ?)`
+      )
+      .run(findingId, findingId, MAX_OBSERVATIONS_KEPT);
+  }
+
+  /**
+   * The atomic claim: the best eligible finding (queued, or claimed with an expired lease)
+   * moves to `claimed` for this run with a new fencing token, in one write transaction.
+   * Browser findings wait for slice 4. Returns null when nothing is eligible.
+   */
+  claim(runId: string, slot: number, now: Date, leaseMs = FINDING_LEASE_MS): (Finding & { claim: FindingClaim }) | null {
+    const at = now.toISOString();
+    const until = new Date(now.getTime() + leaseMs).toISOString();
+    return this.tx(() => {
+      const row = this.db.prepare(`SELECT * FROM findings WHERE ${CLAIMABLE} ORDER BY score DESC, created_at ASC LIMIT 1`).get(at) as FindingRow | undefined;
+      if (!row) return null;
+      const res = this.db
+        .prepare(
+          `UPDATE findings SET status = 'claimed', claim_run_id = ?, claim_slot = ?, fence = fence + 1, lease_until = ?, attempts = attempts + 1, updated_at = ?
+           WHERE id = ? AND ${CLAIMABLE}`
+        )
+        .run(runId, slot, until, at, row.id, at);
+      if (Number(res.changes) !== 1) return null;
+      const f = this.get(Number(row.id)) as Finding;
+      return { ...f, claim: { id: f.id, fence: f.fence } };
+    });
+  }
+
+  /** True while this run holds the finding's latest fencing token. */
+  holds(claim: FindingClaim, runId: string): boolean {
+    const f = this.get(claim.id);
+    return Boolean(f && f.claimRunId === runId && f.fence === claim.fence && (f.status === "claimed" || f.status === "building"));
+  }
+
+  /** Extends the lease (and moves `claimed` to `building` when asked). False when the token is stale. */
+  renew(claim: FindingClaim, runId: string, now: Date, o: { building?: boolean; leaseMs?: number } = {}): boolean {
+    const until = new Date(now.getTime() + (o.leaseMs ?? FINDING_LEASE_MS)).toISOString();
+    const res = this.tx(() =>
+      this.db
+        .prepare(
+          `UPDATE findings SET lease_until = ?, updated_at = ?${o.building ? `, status = 'building'` : ""}
+           WHERE id = ? AND claim_run_id = ? AND fence = ? AND status IN ('claimed', 'building')`
+        )
+        .run(until, now.toISOString(), claim.id, runId, claim.fence)
+    );
+    return Number(res.changes) === 1;
+  }
+
+  /**
+   * What the run's end means for its finding (`findingOutcomeFor`). Applies only while the
+   * run still holds the latest token, or (for later changes such as Luka merging the PR or
+   * reverting it) when no one claimed the finding since this run had it.
+   */
+  settle(claim: FindingClaim, runId: string, outcome: FindingOutcome, now: Date): Finding | null {
+    const at = now.toISOString();
+    return this.tx(() => {
+      const f = this.get(claim.id);
+      if (!f) return null;
+      const holding = f.claimRunId === runId && f.fence === claim.fence;
+      const lastHere = f.claimRunId === null && f.lastRunId === runId && f.fence === claim.fence;
+      if (!holding && !lastHere) return null;
+      let status: FindingStatus;
+      let closed: string | null = null;
+      if (outcome.kind === "release") {
+        if (!holding) return null;
+        status = f.attempts >= MAX_FINDING_ATTEMPTS ? "needs-luka" : "queued";
+      } else {
+        status = outcome.kind;
+        if (status === "resolved" || status === "reverted") closed = at;
+      }
+      const why = outcome.kind === "release" && status === "needs-luka" ? `${f.attempts} runs ended without a verdict; last: ${outcome.why}` : outcome.why;
+      this.db
+        .prepare(
+          `UPDATE findings SET status = ?, outcome = ?, claim_run_id = NULL, claim_slot = NULL, lease_until = NULL, last_run_id = ?, updated_at = ?, closed_at = COALESCE(?, closed_at)
+           WHERE id = ?`
+        )
+        .run(status, clipWords(why, 300), runId, at, closed, f.id);
+      return this.get(f.id);
+    });
+  }
+
+  /** Luka's decision: declined stays a tombstone; its inverse needs him later. */
+  decline(id: number, reason: string, now: Date): Finding | null {
+    return this.setByLuka(id, "declined", reason.trim() ? `Declined by Luka: ${reason.trim()}` : "Declined by Luka.", now);
+  }
+
+  /** Luka puts it back in the queue (also from a tombstone: his call overrides it). */
+  requeue(id: number, now: Date): Finding | null {
+    return this.setByLuka(id, "queued", "Queued again by Luka.", now, { resetAttempts: true });
+  }
+
+  private setByLuka(id: number, status: FindingStatus, outcome: string, now: Date, o: { resetAttempts?: boolean } = {}): Finding | null {
+    const at = now.toISOString();
+    return this.tx(() => {
+      const f = this.get(id);
+      if (!f) return null;
+      if (f.status === "claimed" || f.status === "building") return f;
+      this.db
+        .prepare(
+          `UPDATE findings SET status = ?, outcome = ?, updated_at = ?, closed_at = ?${o.resetAttempts ? ", attempts = 0" : ""} WHERE id = ?`
+        )
+        .run(status, clipWords(outcome, 300), at, status === "declined" ? at : null, id);
+      return this.get(id);
+    });
+  }
+}
