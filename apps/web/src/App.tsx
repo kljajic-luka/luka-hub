@@ -87,6 +87,7 @@ import { ContextRing } from "./components/ContextRing.tsx";
 import type { InspectorTab } from "./components/InspectorPanel.tsx";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
+import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { FrictionButton } from "./components/FrictionButton.tsx";
@@ -370,7 +371,6 @@ export function App() {
   });
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(isSoundEnabled);
   const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
-  const [isNearBottom, setIsNearBottom] = useState(true);
   const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
   const [dismissedNudgeKey, setDismissedNudgeKey] = useState<string | null>(null);
@@ -414,14 +414,9 @@ export function App() {
   const lastLoadedWsRef = useRef<{ wsId: string; at: number } | null>(null);
   const threadLoadSeqRef = useRef<Record<string, number>>({});
   const lastGitRefreshRef = useRef<Record<string, number>>({});
-  const isNearBottomRef = useRef<boolean>(true);
-  const scrollStateByThreadRef = useRef<Record<string, { scrollTop: number; nearBottom: boolean }>>({});
-  const prevLayoutThreadKeyRef = useRef<string | null>(null);
   const stoppingRunsRef = useRef(new Map<string, string>());
-  const mainScrollRef = useRef<HTMLElement | null>(null);
   const focusResumedThreadRef = useRef(false);
   const resumedQuestionRef = useRef<{ threadId: string; focus: boolean } | null>(null);
-  const threadContentRef = useRef<HTMLDivElement | null>(null);
   const prevActiveRunsRef = useRef<RunSnapshot[]>([]);
   const lastPollSigRef = useRef<string>("");
   const selectThreadRef = useRef<(thread: ThreadRecord) => Promise<void>>(async () => undefined);
@@ -455,6 +450,17 @@ export function App() {
     () => (activeThreadId ? (messagesByThread[activeThreadId] ?? []) : []),
     [activeThreadId, messagesByThread]
   );
+  const activeViewKey = !booting && viewMode === "thread" ? activeThreadId : null;
+  const {
+    scrollRef: mainScrollRef,
+    contentRef: threadContentRef,
+    isPinned: isNearBottom,
+    jumpToLatest,
+    saveScrollPosition,
+    forgetScrollPosition,
+    navigateToHistory,
+    preserveAnchorDuringToggle
+  } = useThreadScrollLock(activeViewKey, messages.length > 0);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
   const activeThreadRun = activeThreadId ? runsByThread[activeThreadId] : undefined;
@@ -562,15 +568,9 @@ export function App() {
   );
 
   const saveCurrentScrollState = useCallback(() => {
-    const el = mainScrollRef.current;
-    const tid = activeThreadIdRef.current;
-    if (el && tid && viewModeRef.current === "thread") {
-      scrollStateByThreadRef.current[tid] = {
-        scrollTop: el.scrollTop,
-        nearBottom: isNearBottomRef.current
-      };
-    }
-  }, []);
+    const threadId = activeThreadIdRef.current;
+    if (threadId && viewModeRef.current === "thread") saveScrollPosition(threadId);
+  }, [saveScrollPosition]);
 
   const setPromptForKey = useCallback((key: string, nextVal: string | ((cur: string) => string)) => {
     setDraftsByThread((prev) => {
@@ -864,9 +864,21 @@ export function App() {
         const data = await fetchThread(threadId);
         if (threadLoadSeqRef.current[threadId] !== seq) return data.thread;
 
-        updateThreadMessages(threadId, (prev) =>
-          mergeFetchedMessagesWithLive(data.messages, prev, runsByThreadRef.current[threadId])
-        );
+        updateThreadMessages(threadId, (previous) => {
+          const activityById = new Map(previous.map((message) => [message.id, message.metadata]));
+          return mergeFetchedMessagesWithLive(data.messages, previous, runsByThreadRef.current[threadId]).map((message) => {
+            const lastEventAt = activityById.get(message.id)?.lastEventAt;
+            if (lastEventAt === undefined || message.metadata?.lastEventAt !== undefined) return message;
+            return {
+              ...message,
+              metadata: {
+                ...message.metadata,
+                lastEventAt,
+                activityDurationMs: activityById.get(message.id)?.activityDurationMs
+              }
+            };
+          });
+        });
         const awaitingReply = pendingQuestionCount(data.messages) > 0;
         setThreadsAwaitingReply((prev) => {
           if (awaitingReply === prev.has(threadId)) return prev;
@@ -1189,60 +1201,11 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [recentlyFinishedThreadId]);
 
-  const activeViewKey = !booting && viewMode === "thread" ? activeThreadId : null;
-
-  const updateScrollProximity = useCallback((el: HTMLElement) => {
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
-    if (isNearBottomRef.current === near) return;
-    isNearBottomRef.current = near;
-    setIsNearBottom(near);
-  }, []);
-
-  const jumpToLatest = useCallback((moveFocus = false) => {
-    const el = mainScrollRef.current;
-    if (!el) return;
-    if (moveFocus) el.focus({ preventScroll: true });
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollTo({ top: el.scrollHeight, behavior: reduceMotion ? "instant" : "smooth" });
-  }, []);
-
   useLayoutEffect(() => {
-    const el = mainScrollRef.current;
-    if (!activeViewKey || !el) {
-      if (!activeViewKey) prevLayoutThreadKeyRef.current = null;
-      return;
-    }
-    if (focusResumedThreadRef.current) {
-      focusResumedThreadRef.current = false;
-      el.focus({ preventScroll: true });
-    }
-    if (prevLayoutThreadKeyRef.current === activeViewKey) return;
-    if (messages.length === 0) {
-      prevLayoutThreadKeyRef.current = null;
-      el.scrollTop = 0;
-      updateScrollProximity(el);
-      return;
-    }
-
-    prevLayoutThreadKeyRef.current = activeViewKey;
-    const saved = scrollStateByThreadRef.current[activeViewKey];
-    el.scrollTop = saved && !saved.nearBottom ? saved.scrollTop : el.scrollHeight;
-    updateScrollProximity(el);
-  }, [activeViewKey, messages.length, updateScrollProximity]);
-
-  useLayoutEffect(() => {
-    const el = mainScrollRef.current;
-    const content = threadContentRef.current;
-    if (!activeViewKey || !el || !content) return;
-    const observer = new ResizeObserver(() => {
-      if (prevLayoutThreadKeyRef.current !== activeViewKey) return;
-      if (isNearBottomRef.current) el.scrollTop = el.scrollHeight;
-      updateScrollProximity(el);
-    });
-    observer.observe(content);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [activeViewKey, updateScrollProximity]);
+    if (!activeViewKey || !focusResumedThreadRef.current || !mainScrollRef.current) return;
+    focusResumedThreadRef.current = false;
+    mainScrollRef.current.focus({ preventScroll: true });
+  }, [activeViewKey, mainScrollRef]);
 
   useLayoutEffect(() => {
     const resume = resumedQuestionRef.current;
@@ -1252,10 +1215,9 @@ export function App() {
     const cards = scroll.querySelectorAll<HTMLElement>('[data-question-card="true"]');
     const question = cards[cards.length - 1];
     if (!question) return;
-    question.scrollIntoView({ block: "start", behavior: "instant" });
+    navigateToHistory(question, "start");
     if (resume.focus) question.focus({ preventScroll: true });
-    updateScrollProximity(scroll);
-  }, [activeViewKey, threadLoad, updateScrollProximity]);
+  }, [activeViewKey, mainScrollRef, navigateToHistory, threadLoad]);
 
   useLayoutEffect(() => {
     const jump = pendingJumpMessageRef.current;
@@ -1264,10 +1226,8 @@ export function App() {
     const el = scroll.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(jump.messageId)}"]`);
     if (!el) return;
     pendingJumpMessageRef.current = null;
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ block: "center", behavior: reduceMotion ? "instant" : "smooth" });
-    updateScrollProximity(scroll);
-  }, [activeViewKey, messages.length, threadLoad, updateScrollProximity]);
+    navigateToHistory(el, "center");
+  }, [activeViewKey, mainScrollRef, messages.length, navigateToHistory, threadLoad]);
 
   const handleSelectThread = useCallback(
     async (thread: ThreadRecord, question?: { focus: boolean }) => {
@@ -1662,14 +1622,25 @@ export function App() {
         ) {
           rafHandle = window.requestAnimationFrame(flushNow);
         } else {
-          timeoutHandle = window.setTimeout(flushNow, 16);
+          timeoutHandle = window.setTimeout(flushNow, document.visibilityState === "hidden" ? 100 : 16);
         }
       };
 
+      const flushIfHidden = () => {
+        if (document.visibilityState === "hidden" && rafHandle !== null) {
+          window.cancelAnimationFrame(rafHandle);
+          rafHandle = null;
+          flushScheduled = false;
+          scheduleFlush();
+        }
+      };
+      document.addEventListener("visibilitychange", flushIfHidden);
       try {
         for await (const ev of opts.events) {
           if (ev.type === "ping") continue;
           if (ev.type === "run") {
+            currentMsg = applyStreamEventToMessage(currentMsg, ev).msg;
+            scheduleFlush();
             const nextRunId = typeof ev.data.runId === "string" ? ev.data.runId : undefined;
             const serverUserMsgId =
               typeof ev.data.userMessageId === "string" ? ev.data.userMessageId : undefined;
@@ -1759,6 +1730,7 @@ export function App() {
         if (acknowledged) pauseFollowUps(opts.threadId);
         throw err;
       } finally {
+        document.removeEventListener("visibilitychange", flushIfHidden);
         flushNow();
         if (acknowledged && streamErr && !cancelled) pauseFollowUps(opts.threadId);
         clearThreadRun(opts.threadId, activeAssistantId);
@@ -2393,6 +2365,7 @@ export function App() {
     const trimmed = prompt.trim();
     if (!trimmed || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     haptic("light");
+    jumpToLatest();
     if (activeThread?.autoRunId) {
       await steerFromComposer(trimmed);
       return;
@@ -2501,6 +2474,7 @@ export function App() {
       if (runsByThreadRef.current[targetThread.id]) {
         throw new Error("Wait for the active turn to finish, then try again.");
       }
+      if (activeThreadIdRef.current === targetThreadId && viewModeRef.current === "thread") jumpToLatest();
       let accepted = false;
       const turnAgent = getAgentForThread(targetThread);
       const result = await runStreamingTurn({
@@ -2532,7 +2506,7 @@ export function App() {
         throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, updateThreadMessages]
+    [getAgentForThread, jumpToLatest, loadWorkspaceDetails, runStreamingTurn, selectedPersona, updateThreadMessages]
   );
 
   const handleHandoff = useCallback(
@@ -3420,8 +3394,7 @@ export function App() {
     const cards = mainScrollRef.current?.querySelectorAll<HTMLElement>('[data-question-card="true"]');
     const latest = cards?.[cards.length - 1];
     if (!latest) return;
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    latest.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
+    navigateToHistory(latest, "center");
     if (focus) latest.focus({ preventScroll: true });
   }
 
@@ -3836,12 +3809,12 @@ export function App() {
             onOpenAutoRuns={() => setAutoRunSheetOpen(true)}
             onBriefVerdictSaved={showBriefVerdictSaved}
             onResumeThread={(thread, reason, focusConversation) => {
-              if (reason !== "Unsent draft") delete scrollStateByThreadRef.current[thread.id];
+              if (reason !== "Unsent draft") forgetScrollPosition(thread.id);
               focusResumedThreadRef.current = focusConversation;
               void handleSelectThread(thread, reason === "Needs reply" ? { focus: focusConversation } : undefined);
             }}
             onReviewWorktree={(thread) => {
-              delete scrollStateByThreadRef.current[thread.id];
+              forgetScrollPosition(thread.id);
               focusResumedThreadRef.current = false;
               void handleSelectThread(thread);
               openDiff(null);
@@ -3900,8 +3873,7 @@ export function App() {
                 ref={mainScrollRef}
                 aria-label="Conversation"
                 tabIndex={0}
-                onScroll={(event) => updateScrollProximity(event.currentTarget)}
-                className="flex-1 overflow-y-auto outline-offset-[-2px] [overflow-anchor:none] thin-scroll"
+                className="flex-1 overflow-y-auto outline-offset-[-2px] thin-scroll"
               >
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
                   {awaitingHistory ? (
@@ -3920,6 +3892,7 @@ export function App() {
                       personas={personas}
                       busy={busy}
                       streamingMessageId={streamingMessageId}
+                      preserveAnchorDuringToggle={preserveAnchorDuringToggle}
                       threadId={activeThreadId}
                       workspaceName={activeWorkspace.name}
                       workspacePath={activeWorkspace.path}
@@ -3962,11 +3935,12 @@ export function App() {
                 <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
                   <button
                     type="button"
-                    className="btn hit-44 anim-rise pointer-events-auto !rounded-full bg-[var(--bg-elevated)] px-3.5 shadow-[var(--shadow-elevated)] hairline"
+                    aria-label="Jump to latest"
+                    className="btn min-h-[44px] min-w-[44px] anim-rise pointer-events-auto !rounded-full bg-[var(--bg-elevated)] px-3.5 shadow-[var(--shadow-elevated)] hairline"
                     onClick={(event) => jumpToLatest(event.detail === 0)}
                   >
                     <ArrowDown className="h-3.5 w-3.5" aria-hidden />
-                    Jump to latest
+                    {busy ? "Streaming…" : "Jump to latest"}
                   </button>
                 </div>
               )}
@@ -4506,9 +4480,8 @@ export function App() {
               if (!targetThreadId) return;
               if (viewModeRef.current === "thread" && activeThreadIdRef.current === targetThreadId) {
                 window.setTimeout(() => {
-                  const el = mainScrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-                  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-                  el?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
+                  const el = mainScrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+                  if (el) navigateToHistory(el, "center");
                 }, 220);
                 return;
               }

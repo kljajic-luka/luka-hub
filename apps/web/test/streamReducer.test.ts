@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { ThreadMessage } from "../src/types.ts";
+import type { AgentActivityItem, StreamEvent, ThreadMessage } from "../src/types.ts";
 import {
   applyStreamEventToMessage,
+  groupToolActivity,
   maskStreamingHubQuestions,
   upsertActivityItem
 } from "../src/utils/streamReducer.ts";
@@ -20,6 +21,35 @@ function makeMsg(overrides: Partial<ThreadMessage> = {}): ThreadMessage {
 }
 
 describe("streamReducer", () => {
+  it("tracks the receipt time of activity events, including empty heartbeats from the run", () => {
+    const types: StreamEvent["type"][] = [
+      "run", "start", "route", "thinking", "tool", "delta", "narration", "todos", "context"
+    ];
+    let msg = makeMsg();
+    for (const [index, type] of types.entries()) {
+      msg = applyStreamEventToMessage(msg, { type, data: {} }, index + 1).msg;
+      expect(msg.metadata?.lastEventAt).toBe(index + 1);
+    }
+    expect(applyStreamEventToMessage(msg, { type: "ping", data: {} }, 100).msg).toBe(msg);
+  });
+
+  it("groups adjacent inspections and preserves the order of mutations and thinking", () => {
+    const items: AgentActivityItem[] = [
+      { kind: "tool", title: "Read", detail: "src/app.ts" },
+      { kind: "tool", title: "Grep", detail: "render" },
+      { kind: "tool", title: "view_file", detail: "src/app.ts" },
+      { kind: "tool", title: "Bash", detail: "git status --short" },
+      { kind: "tool", title: "Bash", detail: "git diff && npm test" },
+      { kind: "tool", title: "Edit", detail: "src/app.ts" },
+      { kind: "thinking", title: "Check the result" },
+      { kind: "tool", title: "Find", detail: "*.md" }
+    ];
+    const groups = groupToolActivity(items);
+    expect(groups.map((group) => group.items.length)).toEqual([4, 1, 1, 1, 1]);
+    expect(groups.map((group) => group.inspectionPaths))
+      .toEqual([["src/app.ts"], undefined, undefined, undefined, []]);
+  });
+
   it("updates a running tool in place to done/error with durationMs and outputPreview", () => {
     let items = upsertActivityItem(
       [],
@@ -209,6 +239,9 @@ describe("streamReducer", () => {
     expect(res.msg.id).toBe("db-uuid-777");
     expect(res.msg.clientKey).toBe("local-a-42");
     expect(res.msg.metadata?.questions).toHaveLength(1);
+    const completed = applyStreamEventToMessage(localMsg, { type: "done", data: {} },
+      Date.parse(localMsg.createdAt) + 28_000);
+    expect(completed.msg.metadata?.activityDurationMs).toBe(28_000);
   });
 
   it("masks partial and complete hub-questions JSON fences while streaming without false positives on normal code fences", () => {
@@ -233,6 +266,17 @@ describe("streamReducer", () => {
     // Regular code blocks like ```html or ```ts never trigger masking
     expect(maskStreamingHubQuestions("Example:\n```html\n<div>ok</div>", true)).toEqual({
       displayText: "Example:\n```html\n<div>ok</div>",
+      preparingQuestions: false
+    });
+
+    const sample = "````md\n```hub-questions\nexample\n```\n````";
+    expect(maskStreamingHubQuestions(sample, true)).toEqual({
+      displayText: sample,
+      preparingQuestions: false
+    });
+    const otherLanguage = "```hubble\ncontent";
+    expect(maskStreamingHubQuestions(otherLanguage, true)).toEqual({
+      displayText: otherLanguage,
       preparingQuestions: false
     });
 

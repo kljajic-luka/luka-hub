@@ -93,6 +93,44 @@ export function upsertActivityItem(
   return next;
 }
 
+const INSPECTION_TOOL = /^(?:read|view|glob|grep|ls|find|search)(?:[_ -](?:file|files|directory|dir|code|text|by_name|in_file|in_files|file_outline|web|tool))*$/i;
+const GIT_INSPECTION = /^git\s+(?:status|diff|log)(?:\s|$)/i;
+const COMMAND_TOOL = /^(?:bash|terminal|(?:run|execute)[_ -]command|command)$/i;
+
+interface ActivityEntry {
+  key: string;
+  items: AgentActivityItem[];
+  inspectionPaths?: string[];
+}
+
+export function groupToolActivity(activity: AgentActivityItem[]): ActivityEntry[] {
+  const entries: ActivityEntry[] = [];
+  for (const [index, item] of activity.entries()) {
+    const key = item.id ?? String(index);
+    const detail = item.detail?.trim() ?? "";
+    const readOnly = item.kind === "tool" && (
+      INSPECTION_TOOL.test(item.title) ||
+      (COMMAND_TOOL.test(item.title) && GIT_INSPECTION.test(detail) && !/[;&|><`$\n]/.test(detail))
+    );
+    if (!readOnly) {
+      entries.push({ key, items: [item] });
+      continue;
+    }
+
+    const previous = entries.at(-1);
+    const cluster = previous?.inspectionPaths
+      ? previous
+      : { key, items: [], inspectionPaths: [] };
+    if (cluster !== previous) entries.push(cluster);
+    cluster.items.push(item);
+    const paths = cluster.inspectionPaths!;
+    if (detail && /^(?:read|view)(?:$|[_ -])/i.test(item.title) && !paths.includes(detail)) {
+      paths.push(detail);
+    }
+  }
+  return entries;
+}
+
 export interface StreamReduceResult {
   msg: ThreadMessage;
   liveContextUsage?: ThreadContextUsage;
@@ -140,40 +178,62 @@ function parseContextUsage(
   return { ctx, threadCtx };
 }
 
-/**
- * Pure stream event reducer shared by both live streaming turns and run re-attachment.
- */
-const COMPLETE_HUB_QUESTIONS_RE = /\n?```hub-questions\b[\s\S]*?\n```(?:\s*\n)?/gi;
-const TRAILING_HUB_QUESTIONS_RE =
-  /(?:^|\n)```hub(?:-(?:q(?:u(?:e(?:s(?:t(?:i(?:o(?:ns?)?)?)?)?)?)?)?)?)?[\s\S]*$/i;
+const HUB_QUESTIONS_LANGUAGE = "hub-questions";
+const FENCE_LINE = /^[ ]{0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/gm;
 
-/**
- * Hides complete or partially streamed `hub-questions` fenced JSON blocks while an
- * assistant message is actively streaming so raw JSON never flickers in Markdown.
- */
+/** Keeps streamed choices out of the prose renderer until the server sends the question card. */
 export function maskStreamingHubQuestions(
   content: string,
   isStreaming: boolean
 ): { displayText: string; preparingQuestions: boolean } {
-  if (!isStreaming || !content) {
+  if (!isStreaming || !content.includes("`")) {
     return { displayText: content, preparingQuestions: false };
   }
-  let stripped = content.replace(COMPLETE_HUB_QUESTIONS_RE, "\n");
-  let masked = stripped !== content;
-  const next = stripped.replace(TRAILING_HUB_QUESTIONS_RE, "");
-  if (next !== stripped) {
-    stripped = next;
-    masked = true;
+
+  let fence: { marker: string; questions: boolean; start: number } | undefined;
+  const visible: string[] = [];
+  let cursor = 0;
+
+  for (const match of content.matchAll(FENCE_LINE)) {
+    const [line, marker = "", info = ""] = match;
+    const start = match.index;
+    if (fence) {
+      if (marker[0] !== fence.marker[0] || marker.length < fence.marker.length || info.trim()) continue;
+      if (fence.questions) {
+        visible.push(content.slice(cursor, fence.start));
+        cursor = start + line.length;
+      }
+      fence = undefined;
+      continue;
+    }
+    if (marker[0] === "`" && info.includes("`")) continue;
+
+    const language = info.trim().toLowerCase();
+    const partial = start + line.length === content.length && language.startsWith("hub") &&
+      HUB_QUESTIONS_LANGUAGE.startsWith(language);
+    const questions = marker[0] === "`" && (language === HUB_QUESTIONS_LANGUAGE || partial);
+    fence = { marker, questions, start };
   }
-  return {
-    displayText: masked ? stripped.replace(/\s+$/, "") : content,
-    preparingQuestions: masked
-  };
+
+  if (fence?.questions) {
+    visible.push(content.slice(cursor, fence.start));
+  } else if (visible.length > 0) {
+    visible.push(content.slice(cursor));
+  }
+
+  return visible.length > 0
+    ? { displayText: visible.join("").trimEnd(), preparingQuestions: true }
+    : { displayText: content, preparingQuestions: false };
 }
+
+const ACTIVITY_EVENTS = new Set<StreamEvent["type"]>([
+  "run", "start", "route", "thinking", "tool", "delta", "narration", "todos", "context", "done", "error"
+]);
 
 export function applyStreamEventToMessage(
   msg: ThreadMessage,
-  ev: StreamEvent
+  ev: StreamEvent,
+  receivedAt = Date.now()
 ): StreamReduceResult {
   if (ev.type === "handoff.seam.prepared") {
     const { syncMode, decisionReason, intent } = ev.data;
@@ -185,6 +245,15 @@ export function applyStreamEventToMessage(
     return { msg: { ...msg, metadata: { ...msg.metadata, handoff: { syncMode, decisionReason, intent } } } };
   }
 
+  if (ACTIVITY_EVENTS.has(ev.type)) {
+    msg = { ...msg, metadata: { ...msg.metadata, lastEventAt: receivedAt } };
+  }
+  if (ev.type === "done" || ev.type === "error") {
+    const elapsed = receivedAt - Date.parse(msg.createdAt);
+    if (Number.isFinite(elapsed) && elapsed >= 0) {
+      msg = { ...msg, metadata: { ...msg.metadata, activityDurationMs: elapsed } };
+    }
+  }
   if (ev.type === "route") {
     const routedAgent = typeof ev.data.agentId === "string" ? ev.data.agentId : msg.agent;
     const reason = typeof ev.data.reason === "string" ? ev.data.reason : undefined;
