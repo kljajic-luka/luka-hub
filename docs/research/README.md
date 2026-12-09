@@ -7,6 +7,7 @@ Deep research reports about this hub, and what happened to every recommendation 
 | [Personal AI Hub Architecture Strategy](2026-12-06-hub-architecture-strategy/ledger.md) | 2026-12-06 | Durability, security, the learning loop, subscriptions, project management, UI, mascot, skills, competitors |
 | [Mac Mini Local Agent Architecture](2026-12-07-mac-mini-local-agent/ledger.md) | 2026-12-07 | An always-on local agent on the Mac mini: models, runtimes, escalation, containment, terms (Serbian) |
 | [AI-Native Personal Hub Blueprint](2026-12-08-ai-native-hub-blueprint/ledger.md) | 2026-12-08 | Harness engineering, context and quota efficiency, speed, the inbox, native shells |
+| [A Verified Upgrade Loop for a One-Person AI Hub](2026-12-08-verified-upgrade-loop/ledger.md) | 2026-12-08 | Frozen proofs, a finding queue, per-stage budgets and quota, fail-closed review, outcomes, throughput, lessons |
 
 Each folder holds the original (`report.pdf` or `report.md.gz`), a searchable copy (`text.md`) and the ledger (`ledger.md`).
 
