@@ -1,4 +1,4 @@
-import type { AutoRunLimits, AutoRunPhase, AutoRunState, AutoRunStatus, AutoRunView } from "../types.ts";
+import type { AutoRunFindingView, AutoRunLimits, AutoRunPhase, AutoRunState, AutoRunStatus, AutoRunView } from "../types.ts";
 
 /**
  * Pure helpers for the auto-run supervisor (ADR 0027): what the header pill says, how
@@ -94,9 +94,40 @@ export function prNumber(url?: string): string | null {
   return url?.match(/\/pull\/(\d+)/)?.[1] ?? null;
 }
 
-/** What the run is about: the agent's claim, then the PR title, then the lane. */
+/** What the run is about: the agent's claim, then the PR title, then its finding. */
 export function runTopic(run: AutoRunView): string {
-  return run.claim?.topic || run.title || (run.status === "running" ? "Choosing a topic" : run.laneName);
+  return run.claim?.topic || run.title || run.finding?.title || (run.status === "running" ? "Reading its finding" : "Auto-run");
+}
+
+/** One line about the finding queue (ADR 0032, slice 2): what the next start would claim. */
+export function queueLine(state: AutoRunState): string {
+  const q = state.findings;
+  if (!q) return "";
+  const ready = Math.max(0, q.queued - q.waitingForBrowser);
+  const parts = [ready === 0 ? "Nothing to claim" : `${ready} ready to claim`];
+  if (q.claimed) parts.push(`${q.claimed} being fixed`);
+  if (q.needsLuka) parts.push(`${q.needsLuka} need${q.needsLuka === 1 ? "s" : ""} you`);
+  if (q.waitingForBrowser) parts.push(`${q.waitingForBrowser} wait${q.waitingForBrowser === 1 ? "s" : ""} for browser proofs`);
+  return parts.join(" · ");
+}
+
+/** The QA kit's last look at main, in a few words. */
+export function sweepLine(state: AutoRunState, now: Date): string | null {
+  const s = state.sweep;
+  if (!s) return null;
+  if (s.status === "running") return "The QA kit is checking main…";
+  const when = elapsedSince(s.at, now);
+  if (s.status === "failed") return `The QA kit could not check main ${when}: ${s.reason ?? "unknown reason"}`;
+  const n = s.issues ?? 0;
+  return `The QA kit checked main ${when}: ${n === 0 ? "no issues" : `${n} issue${n === 1 ? "" : "s"}, ${s.created ?? 0} new`}.`;
+}
+
+function elapsedSince(iso: string, now: Date): string {
+  const min = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60_000));
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 
 export interface TimelineGroup {
@@ -256,4 +287,14 @@ export function shotUrl(runId: string, file: string): string {
 /** "390 px, dark" from the QA kit's file names, else the file name. */
 export function shotCaption(shot: { file: string; width?: number; theme?: "light" | "dark" }): string {
   return shot.width ? `${shot.width} px${shot.theme ? `, ${shot.theme}` : ""}` : shot.file.replace(/\.png$/i, "");
+}
+
+/** What Luka reads after "This got in my way": where his note went. */
+export function frictionReply(f: Pick<AutoRunFindingView, "label" | "status" | "frequency">, created: boolean): string {
+  if (f.status === "needs-luka") return `Added as ${f.label}. It touches a decision you declined, so it waits for you in Auto-runs.`;
+  if (f.status === "resolved" || f.status === "declined" || f.status === "reverted") {
+    return `This matches ${f.label}, which is already ${f.status}. Noted again (${f.frequency} times); it stays closed unless you queue it again in Auto-runs.`;
+  }
+  if (!created) return `Already in the queue as ${f.label}; now seen ${f.frequency} times, so it moves up.`;
+  return `Added as ${f.label}. The next auto-run batch can take it.`;
 }

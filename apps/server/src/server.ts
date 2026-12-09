@@ -142,7 +142,7 @@ import {
 } from "./transcribe.js";
 import { WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
-import { registerAutoRunRoutes } from "./autoRun/routes.js";
+import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
 import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
 import type { WatchService } from "./watch/service.js";
@@ -4174,6 +4174,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   registerWatchRoutes(app, deps.watch);
   registerAutoRunRoutes(app, autoRun, { heartbeatMs });
+  registerFindingRoutes(app, db, autoRun);
 
   // A restart for an update must not cut off a chat turn or an auto-run (ADR 0028).
   const updater = deps.selfUpdate

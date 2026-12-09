@@ -1,8 +1,10 @@
 import fs from "node:fs/promises";
 import type { Context, Env, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import type { HubDatabase } from "../db.js";
+import { FINDING_STATUSES, frictionFinding, type FindingStatus } from "./findings.js";
 import { RunnerError } from "./runner.js";
-import type { AutoRunService, AutoRunState } from "./service.js";
+import { findingView, type AutoRunService, type AutoRunState } from "./service.js";
 
 /**
  * Auto-run supervisor endpoints (ADR 0027), mounted behind the hub's `/api/*` auth
@@ -177,5 +179,65 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     } catch (err) {
       return fail(c, err);
     }
+  });
+}
+
+/**
+ * The finding queue (ADR 0032, slice 2). Luka's one tap works whether or not auto-runs are
+ * on in this hub: the finding waits in the queue for the next batch.
+ */
+export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDatabase, service: AutoRunService | undefined, now: () => Date = () => new Date()): void {
+  const id = (c: Context) => {
+    const n = Number(String(c.req.param("id") ?? "").replace(/^f/i, ""));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  };
+
+  app.get("/api/findings", (c) => {
+    const status = c.req.query("status");
+    const statuses = status ? (status.split(",").filter((s) => (FINDING_STATUSES as readonly string[]).includes(s)) as FindingStatus[]) : undefined;
+    const list = db.findings.list({ ...(statuses ? { statuses } : {}), limit: Number(c.req.query("limit")) || 100 });
+    return c.json({ findings: list.map(findingView) });
+  });
+
+  app.get("/api/findings/:id", (c) => {
+    const n = id(c);
+    const f = n ? db.findings.get(n) : null;
+    if (!f) return c.json({ error: "Unknown finding." }, 404);
+    return c.json({ finding: findingView(f), observations: db.findings.observations(f.id, 20) });
+  });
+
+  // "This got in my way": one tap from anywhere in the hub.
+  app.post("/api/findings/friction", async (c) => {
+    const b = await body(c);
+    const input = frictionFinding({
+      note: typeof b.note === "string" ? b.note : "",
+      route: typeof b.route === "string" ? b.route.slice(0, 300) : "/",
+      ...(typeof b.view === "string" ? { view: b.view.slice(0, 200) } : {}),
+      ...(typeof b.width === "number" && Number.isFinite(b.width) ? { width: Math.round(b.width) } : {}),
+      ...(typeof b.theme === "string" ? { theme: b.theme.slice(0, 20) } : {})
+    });
+    if ("error" in input) return c.json({ error: input.error }, 400);
+    const { finding, created } = db.findings.observe(input, now());
+    service?.findingsChanged();
+    return c.json({ finding: findingView(finding), created }, created ? 201 : 200);
+  });
+
+  app.post("/api/findings/:id/decline", async (c) => {
+    const n = id(c);
+    const b = await body(c);
+    const f = n ? db.findings.decline(n, typeof b.reason === "string" ? b.reason.slice(0, 300) : "", now()) : null;
+    if (!f) return c.json({ error: "Unknown finding." }, 404);
+    if (f.status !== "declined") return c.json({ error: "A run is working on it; stop the run first." }, 409);
+    service?.findingsChanged();
+    return c.json({ finding: findingView(f), ...(service ? { state: service.state() } : {}) });
+  });
+
+  app.post("/api/findings/:id/requeue", (c) => {
+    const n = id(c);
+    const f = n ? db.findings.requeue(n, now()) : null;
+    if (!f) return c.json({ error: "Unknown finding." }, 404);
+    if (f.status !== "queued") return c.json({ error: "A run is working on it; stop the run first." }, 409);
+    service?.findingsChanged();
+    return c.json({ finding: findingView(f), ...(service ? { state: service.state() } : {}) });
   });
 }

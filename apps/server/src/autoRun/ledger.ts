@@ -88,10 +88,21 @@ export interface AutoRunRevert {
   reasons?: string[];
 }
 
+/** The finding a run claimed from the queue (ADR 0032, slice 2) and its fencing token. */
+export interface AutoRunFinding {
+  id: number;
+  fence: number;
+  title: string;
+  route?: string;
+}
+
 export interface AutoRunRecord {
   id: string;
   slot: number;
-  lane: string;
+  /** Runs from before the finding queue had a fixed lane per slot (ADR 0026). */
+  lane?: string;
+  /** What the run works on (ADR 0032, slice 2). */
+  finding?: AutoRunFinding;
   startedAt: string;
   finishedAt?: string;
   status: AutoRunStatus;

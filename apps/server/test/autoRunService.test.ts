@@ -3,14 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
-import { registerAutoRunRoutes } from "../src/autoRun/routes.js";
+import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
 import { AutoRunService, type AutoRunState } from "../src/autoRun/service.js";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import type { Shell } from "../src/autoRun/runner.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
-import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -25,6 +25,7 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
   for (const n of [1, 2]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
   fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "2": "a2@example.com" } }));
   const db = new HubDatabase(path.join(repoDir, "hub.db"));
+  seedFindings(3, db.findings);
   const runs = new RunManager();
   const pushes: PushMessage[] = [];
   const service = new AutoRunService({
@@ -37,6 +38,7 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
     agentTurn,
     ciPollMs: 5,
     changeThrottleMs: 0,
+    qaSweep: false,
     publicUrl: "https://hub.example.ts.net",
     push: { send: async (m: PushMessage) => void pushes.push(m) } as never,
     ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
@@ -47,6 +49,7 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
   });
   const app = new Hono();
   registerAutoRunRoutes(app, service, { heartbeatMs: 1000 });
+  registerFindingRoutes(app, db, service);
   cleanups.push(() => {
     db.close();
     fs.rmSync(repoDir, { recursive: true, force: true });
@@ -61,6 +64,30 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
 const numstat = "12\t3\tapps/web/src/App.tsx\n";
 
 describe("auto-run service and routes", () => {
+  it("takes Luka's one tap as a finding, de-duplicates it, and lets him decline or queue it again (ADR 0032, slice 2)", async () => {
+    const { call, service } = setup(fakeShell({ numstat }).shell, fakeTurn(writes()).turn);
+    const tap = { note: "Had to scroll to find Resume", route: "/thread", view: "Luka Hub / Login form", width: 390, theme: "dark" };
+    const first = await call("POST", "/api/findings/friction", tap);
+    expect(first.status).toBe(201);
+    const f = first.body.finding as { id: number; label: string; status: string; source: string };
+    expect(f).toMatchObject({ label: `F${f.id}`, status: "queued", source: "luka" });
+    const again = await call("POST", "/api/findings/friction", { ...tap, note: "had to scroll to find resume!" });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ created: false, finding: { id: f.id, frequency: 2 } });
+    expect((await call("POST", "/api/findings/friction", { note: " ", route: "/" })).status).toBe(400);
+    const detail = await call("GET", `/api/findings/F${f.id}`);
+    expect((detail.body.observations as { evidence: string }[])[1].evidence).toContain("On screen: Luka Hub / Login form");
+    const declined = await call("POST", `/api/findings/${f.id}/decline`, { reason: "Fine as it is" });
+    expect(declined.body.finding).toMatchObject({ status: "declined", outcome: "Declined by Luka: Fine as it is" });
+    expect(declined.body.state?.findings.queued).toBe(3);
+    // Tapping it again keeps the tombstone.
+    expect((await call("POST", "/api/findings/friction", tap)).body.finding).toMatchObject({ status: "declined", frequency: 3 });
+    const back = await call("POST", `/api/findings/${f.id}/requeue`);
+    expect(back.body.finding).toMatchObject({ status: "queued" });
+    expect(service.state().findings.queued).toBe(4);
+    expect((await call("POST", "/api/findings/999/decline")).status).toBe(404);
+  });
+
   it("answers enabled: false when the supervisor is off", async () => {
     const app = new Hono();
     registerAutoRunRoutes(app, undefined);
@@ -78,7 +105,11 @@ describe("auto-run service and routes", () => {
     expect(db.getThread(threadId)?.autoRunId).toBe(id);
     await until(() => service.state().runs[0]?.status === "merged");
     const view = service.state().runs[0];
-    expect(view).toMatchObject({ id, live: false, canRevert: true, canStop: false, needsYou: false, laneName: "Day one" });
+    expect(view).toMatchObject({ id, live: false, canRevert: true, canStop: false, needsYou: false, finding: { id: 2, title: "Resume from the brief takes a scroll (2)" } });
+    // Merged resolved its finding; the supervisor's queue shows the other two (ADR 0032, slice 2).
+    expect(db.findings.get(2)).toMatchObject({ status: "resolved", lastRunId: id });
+    expect(service.state().findings).toMatchObject({ queued: 2, resolved: 1, claimed: 0, needsLuka: 0 });
+    expect(service.state().findings.next.map((f) => f.label)).toEqual(["F1", "F3"]);
     expect(db.getThread(threadId)?.title).toBe("A1 · Resume from the brief");
     const messages = db.listMessages(threadId);
     expect(messages.map((msg) => (msg.metadata as { autoRun?: { kind: string } })?.autoRun?.kind)).toEqual(["brief", "turn", "receipt"]);

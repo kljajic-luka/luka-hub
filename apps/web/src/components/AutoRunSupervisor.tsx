@@ -22,8 +22,10 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import {
+  declineFinding,
   discardAutoRun,
   pauseAutoRunAccount,
+  requeueFinding,
   revertAutoRun,
   setAutoRunCap,
   setAutoRunKillSwitch,
@@ -42,6 +44,7 @@ import {
   phaseIndex,
   pillSummary,
   prNumber,
+  queueLine,
   reasonLine,
   receiptLines,
   repairLine,
@@ -50,6 +53,7 @@ import {
   shotUrl,
   statusWords,
   steerCopy,
+  sweepLine,
   timeline,
   type PillTone
 } from "../utils/autoRunSupervisor.ts";
@@ -434,13 +438,13 @@ function AgentCard({
 
   return (
     <section
-      aria-label={`A${account.slot}, ${account.lane.name}`}
+      aria-label={`A${account.slot}${account.finding ? `, ${account.finding.label}` : ""}`}
       className="rounded-[16px] bg-[var(--bg-surface)] p-3.5 shadow-[0_0_0_1px_var(--border-hairline)]"
     >
       <div className="flex items-center gap-2.5">
         <SlotBadge slot={account.slot} live={live} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-semibold text-[var(--text-primary)]">{account.lane.name}</div>
+          <div className="truncate text-[14px] font-semibold text-[var(--text-primary)]">{account.finding ? `${account.finding.label}: ${account.finding.title}` : `Account ${account.slot}`}</div>
           {account.email && <div className="truncate text-[11.5px] text-[var(--text-muted)]">{account.email}</div>}
         </div>
         <span className="shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]">
@@ -507,10 +511,10 @@ function AgentCard({
         <>
           <p className="mt-2 line-clamp-2 text-[12.5px] leading-[1.5] text-[var(--text-muted)]">
             {!account.signedIn
-              ? "Sign this Google account in from the usage popover to give it a lane."
+              ? "Sign this Google account in from the usage popover so it can take findings."
               : account.pausedUntil
                 ? `Paused ${pausedUntilText(account.pausedUntil, now)}${account.pauseReason === "quota" ? ", because Google pushed back." : "."}`
-                : account.lane.focus}
+                : idleLine(state)}
           </p>
           {account.signedIn && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -659,6 +663,70 @@ function TimelineRow({ run, actions, onOpenThread }: { run: AutoRunView; actions
       </div>
     </li>
   );
+}
+
+/**
+ * The finding queue (ADR 0032, slice 2): what the next start claims, and what waits for
+ * Luka. Decline keeps a finding as a tombstone; Queue again overrides one.
+ */
+function FindingQueue({ state, actions, now }: { state: AutoRunState; actions: Actions; now: Date }) {
+  const q = state.findings;
+  if (!q) return null;
+  const sweep = sweepLine(state, now);
+  const keys = [...q.needsYou, ...q.next].flatMap((f) => [`decline:${f.id}`, `requeue:${f.id}`]);
+  return (
+    <section aria-label="Finding queue" className="mt-6 px-1">
+      <h3 className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">Finding queue</h3>
+      <p className="mt-1 text-[13px] text-[var(--text-secondary)]">{queueLine(state)}</p>
+      {sweep && <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">{sweep}</p>}
+      {q.needsYou.length > 0 && (
+        <ul className="mt-2 space-y-1.5" aria-label="Findings that need you">
+          {q.needsYou.map((f) => (
+            <li key={f.id} className="rounded-[12px] bg-[var(--bg-surface)] px-3 py-2.5 shadow-[0_0_0_1px_var(--border-hairline)]">
+              <div className="text-[13px] font-medium leading-snug text-[var(--text-primary)]">
+                <span className="tabular-nums text-[var(--text-muted)]">{f.label}</span> {f.title}
+              </div>
+              {f.outcome && <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--text-muted)]">{f.outcome}</p>}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <ActionButton actions={actions} k={`requeue:${f.id}`} label={`Queue ${f.label} again`} onClick={() => actions.run(`requeue:${f.id}`, () => requeueFinding(f.id))}>
+                  <CirclePlay className="h-3.5 w-3.5" aria-hidden />
+                  Queue again
+                </ActionButton>
+                <ActionButton actions={actions} k={`decline:${f.id}`} variant="ghost" label={`Decline ${f.label}`} onClick={() => actions.run(`decline:${f.id}`, () => declineFinding(f.id))}>
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                  Decline
+                </ActionButton>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {q.next.length > 0 && (
+        <ol className="mt-2 divide-y divide-[var(--border-hairline)]" aria-label="Next in the queue">
+          {q.next.map((f) => (
+            <li key={f.id} className="flex items-center gap-2 py-2">
+              <span className="min-w-0 flex-1 text-[13px] leading-snug text-[var(--text-secondary)]">
+                <span className="tabular-nums text-[var(--text-muted)]">{f.label}</span> {f.title}
+                {f.proofKind === "browser" && <span className="ml-1 text-[11.5px] text-[var(--text-muted)]">(browser proof, later)</span>}
+              </span>
+              <ActionButton actions={actions} k={`decline:${f.id}`} variant="ghost" label={`Decline ${f.label}`} onClick={() => actions.run(`decline:${f.id}`, () => declineFinding(f.id))}>
+                <X className="h-3.5 w-3.5" aria-hidden />
+              </ActionButton>
+            </li>
+          ))}
+        </ol>
+      )}
+      <ActionError actions={actions} keys={keys} />
+    </section>
+  );
+}
+
+/** What an idle account would do on Start: the next finding, or why nothing would start. */
+function idleLine(state: AutoRunState): string {
+  const next = state.findings?.next.find((f) => f.proofKind === "vitest");
+  if (next) return `Start takes the top finding: ${next.label}, ${next.title}`;
+  if (!state.findings) return "Start claims a finding from the queue.";
+  return "The queue is empty, so Start does nothing. Tap the flag on any screen when something gets in your way.";
 }
 
 export function AutoRunSheet({
@@ -812,6 +880,8 @@ export function AutoRunSheet({
                 <div className="px-1">
                   <ActionError actions={actions} keys={["start-all", "stop-all", "cap", "kill"]} />
                 </div>
+
+                <FindingQueue state={state} actions={actions} now={now} />
 
                 <div className="mt-6">
                   {groups.length === 0 ? (
