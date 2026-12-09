@@ -39,8 +39,11 @@ import type {
   WorkspaceRolePaths,
   WorkspaceWithMeta,
   AutoRunAccountView,
+  AutoRunCohortView,
   AutoRunFindingView,
+  AutoRunOutcomeView,
   AutoRunState,
+  OutcomeVerdict,
   HubUpdateState
 } from "./types.ts";
 
@@ -1204,19 +1207,25 @@ export async function stopAllAutoRuns() {
   return apiJson<WithState<{ stopped: string[] }>>("/api/auto-runs/stop-all", { method: "POST" });
 }
 
-export async function steerAutoRun(id: string, message: string) {
+export async function steerAutoRun(id: string, message: string, activeMs?: number) {
   return apiJson<WithState<{ mode: "live" | "resumed" }>>(`/api/auto-runs/${encodeURIComponent(id)}/steer`, {
     method: "POST",
-    body: JSON.stringify({ message })
+    body: JSON.stringify({ message, ...(activeMs ? { activeMs } : {}) })
   });
 }
 
-export async function discardAutoRun(id: string) {
-  return apiJson<WithState<{ ok: true }>>(`/api/auto-runs/${encodeURIComponent(id)}/discard`, { method: "POST" });
+export async function discardAutoRun(id: string, activeMs?: number) {
+  return apiJson<WithState<{ ok: true }>>(`/api/auto-runs/${encodeURIComponent(id)}/discard`, {
+    method: "POST",
+    body: JSON.stringify(activeMs ? { activeMs } : {})
+  });
 }
 
-export async function revertAutoRun(id: string) {
-  return apiJson<WithState<{ status: "running" }>>(`/api/auto-runs/${encodeURIComponent(id)}/revert`, { method: "POST" });
+export async function revertAutoRun(id: string, activeMs?: number) {
+  return apiJson<WithState<{ status: "running" }>>(`/api/auto-runs/${encodeURIComponent(id)}/revert`, {
+    method: "POST",
+    body: JSON.stringify(activeMs ? { activeMs } : {})
+  });
 }
 
 export async function pauseAutoRunAccount(slot: number, payload: { hours?: number; resume?: boolean }) {
@@ -1258,7 +1267,40 @@ export async function requeueFinding(id: number) {
   return apiJson<WithState<{ finding: AutoRunFindingView }>>(`/api/findings/${id}/requeue`, { method: "POST" });
 }
 
-export async function markAutoRunsSeen(ids: string[]): Promise<void> {
+export async function markAutoRunsSeen(ids: string[], activeMs?: number): Promise<void> {
   if (ids.length === 0) return;
-  await apiJson("/api/auto-runs/seen", { method: "POST", body: JSON.stringify({ ids }) });
+  await apiJson("/api/auto-runs/seen", { method: "POST", body: JSON.stringify({ ids, ...(activeMs ? { activeMs } : {}) }) });
+}
+
+export async function submitFindingVerdict(
+  findingId: number,
+  payload: {
+    verdict: OutcomeVerdict;
+    runId?: string;
+    reason?: string;
+    via: "receipt" | "brief" | "override";
+    partialReversal?: boolean;
+    activeMs?: number;
+  }
+) {
+  return apiJson<WithState<{ outcome: AutoRunOutcomeView; finding: AutoRunFindingView }>>(
+    `/api/findings/${findingId}/verdict`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }
+  );
+}
+
+export async function reportFindingExposure(payload: { route: string; surface?: string }): Promise<void> {
+  await apiJson("/api/findings/exposure", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchAutoRunOutcomes(): Promise<AutoRunCohortView | { enabled: false }> {
+  return apiJson<AutoRunCohortView | { enabled: false }>("/api/auto-runs/outcomes");
 }

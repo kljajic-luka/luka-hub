@@ -161,8 +161,8 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onJumpToMes
                 key={`${r.id}-${r.messageId}`}
                 type="button"
                 title={r.summary}
-                disabled={!onJumpToMessage}
-                onClick={() => onJumpToMessage?.(r.messageId, item.threadId)}
+                disabled={!onJumpToMessage || !r.messageId}
+                onClick={() => r.messageId && onJumpToMessage?.(r.messageId, item.threadId)}
                 className="hit-44 max-w-full truncate rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-left text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               >
                 <span className="font-medium">{RECEIPT_LABEL[r.kind] ?? r.kind}</span>

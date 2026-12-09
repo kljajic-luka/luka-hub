@@ -1,4 +1,14 @@
-import type { AutoRunAccountView, AutoRunFindingView, AutoRunLimits, AutoRunPhase, AutoRunState, AutoRunStatus, AutoRunView } from "../types.ts";
+import type {
+  AutoRunAccountView,
+  AutoRunCohortView,
+  AutoRunFindingView,
+  AutoRunLimits,
+  AutoRunPhase,
+  AutoRunState,
+  AutoRunStatus,
+  AutoRunView,
+  OutcomeVerdict
+} from "../types.ts";
 
 /**
  * Pure helpers for the auto-run supervisor (ADR 0027): what the header pill says, how
@@ -187,6 +197,24 @@ export function receiptLines(run: AutoRunView): string[] {
   if (run.revert?.status === "failed" || run.revert?.status === "ready") {
     lines.push(`The revert did not merge${run.revert.reasons?.[0] ? `: ${run.revert.reasons[0]}` : "."}`);
   }
+  if (run.outcome) {
+    if (run.outcome.claudeUsage && (run.outcome.claudeUsage.input > 0 || run.outcome.claudeUsage.output > 0)) {
+      lines.push(`Claude review used ${compactTokens(run.outcome.claudeUsage.input)} input and ${compactTokens(run.outcome.claudeUsage.output)} output tokens.`);
+    }
+    if (run.outcome.qcStatus === "measured" && run.outcome.qcPoints !== null) {
+      lines.push(`Claude weekly pool: ${run.outcome.qcPoints} points.`);
+    } else if (run.outcome.qcStatus === "reset") {
+      lines.push("Claude weekly pool: unknown (reset boundary crossed).");
+    }
+    if (run.status === "merged") {
+      const seenText = run.outcome.exposures > 0 ? `Seen ${plural(run.outcome.exposures, "time", "times")} on this surface` : "Not encountered on this surface yet";
+      const ageText = run.outcome.mature ? "day 14 reached" : `day ${run.outcome.ageDays} of 14`;
+      lines.push(`${seenText} (${ageText}).`);
+    }
+    if (run.outcome.verdictLabel) {
+      lines.push(`Verdict (${run.outcome.verdictVia ?? "receipt"}): ${run.outcome.verdictLabel}.`);
+    }
+  }
   return lines;
 }
 
@@ -354,6 +382,7 @@ export function quotaSpentLine(run: AutoRunView): string | null {
     .map((w) => {
       const b = before.windows.find((x) => x.window === w.window);
       if (!b || w.usedFraction < b.usedFraction) return null;
+      if (b.resetsAt && w.resetsAt && Math.abs(Date.parse(w.resetsAt) - Date.parse(b.resetsAt)) > 60_000) return null;
       return `${words[w.window]} ${Math.round((w.usedFraction - b.usedFraction) * 1000) / 10} points`;
     })
     .filter((x): x is string => x !== null);
@@ -393,4 +422,114 @@ export function frictionReply(f: Pick<AutoRunFindingView, "label" | "status" | "
   }
   if (!created) return `Already in the queue as ${f.label}; now seen ${f.frequency} times, so it moves up.`;
   return `Added as ${f.label}. The next auto-run batch can take it.`;
+}
+
+// ---- Day-14 outcomes, attention timer & cohort summary (ADR 0032 slice 5) ----
+
+export const VERDICT_OPTIONS: ReadonlyArray<{ value: OutcomeVerdict; label: string }> = [
+  { value: "kept_noticed", label: "Kept & noticed" },
+  { value: "kept_unnoticed", label: "Kept, no difference noticed" },
+  { value: "undo_dislike", label: "Undo / dislike" },
+  { value: "not_seen", label: "Haven't seen yet" }
+];
+
+export const VERDICT_TEXT: Record<OutcomeVerdict, string> = {
+  kept_noticed: "kept & noticed",
+  kept_unnoticed: "kept, no difference noticed",
+  undo_dislike: "undo / dislike",
+  not_seen: "haven't seen yet"
+};
+
+/**
+ * Pure active-owner attention timer (R12): accumulates visible active interaction ms
+ * while ignoring hidden tabs and idle gaps longer than `idleMs` (default 2 min).
+ */
+export function createAttentionTimer(opts: { now?: () => number; idleMs?: number; visible?: () => boolean } = {}) {
+  const now = opts.now ?? (() => Date.now());
+  const idleMs = opts.idleMs ?? 120_000;
+  const visible = opts.visible ?? (() => (typeof document === "undefined" ? true : document.visibilityState === "visible"));
+  let running = false;
+  let lastTick = 0;
+  let lastActivity = 0;
+  let accumulated = 0;
+
+  const commit = (at: number) => {
+    if (!running || !visible()) {
+      lastTick = at;
+      return;
+    }
+    const boundedEnd = Math.min(at, lastActivity + idleMs);
+    if (boundedEnd > lastTick) accumulated += boundedEnd - lastTick;
+    lastTick = at;
+  };
+
+  return {
+    start() {
+      const at = now();
+      running = true;
+      lastTick = at;
+      lastActivity = at;
+    },
+    touch() {
+      const at = now();
+      if (running) commit(at);
+      else {
+        running = true;
+        lastTick = at;
+      }
+      lastActivity = at;
+    },
+    pause() {
+      if (!running) return;
+      commit(now());
+      running = false;
+    },
+    take(): number {
+      const at = now();
+      if (running) commit(at);
+      lastActivity = at;
+      const out = Math.round(accumulated);
+      accumulated = 0;
+      return out;
+    },
+    peek(): number {
+      const at = now();
+      if (!running || !visible()) return Math.round(accumulated);
+      const boundedEnd = Math.min(at, lastActivity + idleMs);
+      return Math.round(accumulated + Math.max(0, boundedEnd - lastTick));
+    }
+  };
+}
+
+export interface CohortDisplay {
+  headline: string;
+  details: string[];
+}
+
+export function cohortDisplay(view: AutoRunCohortView | undefined): CohortDisplay | null {
+  if (!view) return null;
+  const { k14, slots, costs } = view.summary;
+  const totalActivity =
+    k14.confirmed + k14.pendingCensored + k14.unknownMature + k14.revertedOrDisliked + k14.keptNoDifference + slots.requested;
+  if (totalActivity === 0 && view.awaitingVerdict.length === 0) return null;
+
+  const headline = `${k14.confirmed} kept & noticed (K14) · ${k14.pendingCensored} pending day-14 · ${Math.round(k14.smoothedPrecision * 100)}% smoothed`;
+  const qg =
+    costs.qgStatus === "measured"
+      ? `${costs.qgKnownPoints} pts${costs.qgPerK14 !== null ? ` (${costs.qgPerK14}/K14)` : ""}`
+      : costs.qgStatus === "partial"
+        ? `${costs.qgKnownPoints} pts + reset/unknown`
+        : "unknown";
+  const qc =
+    costs.qcStatus === "measured"
+      ? `${costs.qcKnownPoints} pts${costs.qcPerK14 !== null ? ` (${costs.qcPerK14}/K14)` : ""}`
+      : costs.qcStatus === "partial"
+        ? `${costs.qcKnownPoints} pts + reset/unknown`
+        : "unknown";
+  const owner = `${costs.activeOwnerMinutes} min${costs.activeMinutesPerK14 !== null ? ` (${costs.activeMinutesPerK14}/K14)` : ""}`;
+  const details = [
+    `Mature bounds ${k14.lowerBound}..${k14.upperBound} (${k14.unknownMature} unknown at maturity, ${k14.revertedOrDisliked} reverted/disliked).`,
+    `Owner time A: ${owner} · Google QG: ${qg} · Claude QC: ${qc}.`
+  ];
+  return { headline, details };
 }
