@@ -725,6 +725,7 @@ export interface AgentActivityItem {
 }
 
 export interface MessageMetadata {
+  handoff?: Pick<HandoffSeamPayload, "syncMode" | "decisionReason" | "intent">;
   routeReason?: string;
   model?: string;
   effort?: string;
@@ -1006,9 +1007,36 @@ export interface RunNarrationEntry {
   at: string;
 }
 
+export type HandoffIntentMode = "continue" | "critique" | "unstick";
+
+export interface HandoffOptions {
+  handoffIntent?: HandoffIntentMode;
+  handoffOverrideMarkdown?: string;
+}
+
+export interface HandoffSeamPayload {
+  syncMode: "fresh_ledger" | "resume_delta";
+  decisionReason: string;
+  cacheState: "warm_candidate" | "fresh";
+  budget: { estimatedTokens: number; maxTokens: number };
+  provenance: {
+    fromAgent: string | null;
+    toAgent: "claude" | "antigravity";
+    turnSeq: number;
+    ledgerVersion: number;
+    synthesisStatus: "deterministic_only";
+  };
+  invalidatedFiles: string[];
+  editableBriefMarkdown: string;
+  pointerManifestPath: string;
+  suggestedIntent: HandoffIntentMode;
+  intent: HandoffIntentMode;
+}
+
 export interface StreamEvent {
   type:
     | "route"
+    | "handoff.seam.prepared"
     | "start"
     | "thinking"
     | "delta"

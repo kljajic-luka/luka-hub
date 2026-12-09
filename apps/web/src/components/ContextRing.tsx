@@ -231,8 +231,8 @@ export function ContextRing({
                   }
                   className="btn btn-sm min-h-[44px] flex-1 justify-center sm:min-h-0"
                 >
-                  <Minimize2 className={`h-3.5 w-3.5 ${compacting ? "animate-pulse" : ""}`} />
-                  {compacting ? "Compacting…" : "Compact session"}
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  Compact session
                 </button>
               )}
               {sessionId && (

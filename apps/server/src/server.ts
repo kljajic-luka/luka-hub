@@ -21,6 +21,8 @@ import {
   type AdrInput,
   type AgentActivityItem,
   type AgentAdapter,
+  type AgentEvent,
+  type HandoffIntentMode,
   type AgentResponse,
   type AgentSummary,
   type ContextStore,
@@ -49,6 +51,7 @@ import {
 } from "./capture.js";
 import {
   HubDatabase,
+  type MessageRecord,
   type ReviewItemStatus,
   type RunOutputKind,
   type RunOutputRecord,
@@ -123,6 +126,9 @@ import {
 } from "./btw.js";
 import { MAX_TIDY_CHARS, buildVoiceTidyPrompt, cleanTidyOutput } from "./voiceTidy.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
+import { createToolEvidenceCollector, isHandoffAgent } from "./handoff/capture.js";
+import { estimateHandoffTokens, HANDOFF_TOKEN_LIMIT } from "./handoff/render.js";
+import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff } from "./handoff/service.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
   RolePathError,
@@ -491,6 +497,7 @@ export function createAppServer(deps: AppServerDeps) {
     requestedMode?: string;
     adapterIsStub: boolean;
     prompt?: string;
+    forceReadOnly?: boolean;
   }): Promise<{
     executionMode: ExecutionMode;
     cwd?: string;
@@ -503,7 +510,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (requested !== "ask" && requested !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
-    const rawMode: ExecutionMode = deps.alwaysEdit ? "edit" : requested;
+    const rawMode: ExecutionMode = opts.forceReadOnly ? "ask" : deps.alwaysEdit ? "edit" : requested;
 
     if (opts.workspace.kind !== "repo") {
       // Global Brain (Markdown, no worktree). Read-only unless alwaysEdit is on, in which
@@ -520,7 +527,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
 
     if (rawMode === "ask" || opts.adapterIsStub) {
-      return { executionMode: "ask", cwd: opts.workspace.path, activeThread: opts.thread };
+      return { executionMode: "ask", cwd: opts.thread?.worktreePath ?? opts.workspace.path, activeThread: opts.thread };
     }
 
     let activeThread = opts.thread;
@@ -648,6 +655,7 @@ export function createAppServer(deps: AppServerDeps) {
     resumedSession?: boolean;
     compactedSummary?: string | null;
     priorThreadContext?: string | null;
+    handoffMarkdown?: string;
   }): Promise<{ context?: string; usedChars: number }> => {
     const checkDir = opts.cwd || opts.workspace.path;
     const injectionMode = resolveContextInjectionMode({
@@ -669,7 +677,9 @@ export function createAppServer(deps: AppServerDeps) {
     if (bundleResult?.bundle) {
       baseParts.push(bundleResult.bundle);
     }
-    if (!opts.resumedSession && opts.compactedSummary?.trim()) {
+    if (opts.handoffMarkdown) {
+      baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.handoffMarkdown}`);
+    } else if (!opts.resumedSession && opts.compactedSummary?.trim()) {
       baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.compactedSummary.trim()}`);
     } else if (!opts.resumedSession && opts.priorThreadContext?.trim()) {
       baseParts.push(
@@ -708,14 +718,19 @@ export function createAppServer(deps: AppServerDeps) {
     workspace: WorkspaceRecord;
     includeContext?: boolean;
     runId: string;
+    cwd?: string;
+    handoffMarkdown?: string;
   }): Promise<string | undefined> => {
     if (opts.adapter.stub || !opts.savedConversationId || !opts.thread) {
       return undefined;
     }
-    const brief = buildResumeHandoffBrief(opts.thread, db.listMessages(opts.thread.id));
+    const brief = opts.handoffMarkdown ?? await buildResumeHandoffBrief({
+      db, hubDir, thread: opts.thread, workspace: opts.workspace, cwd: opts.cwd
+    });
     const fresh = await buildTurnContext({
       store: opts.store,
       workspace: opts.workspace,
+      cwd: opts.cwd,
       includeContext: opts.includeContext,
       adapterIsStub: false,
       runId: opts.runId,
@@ -723,6 +738,68 @@ export function createAppServer(deps: AppServerDeps) {
       compactedSummary: brief
     });
     return fresh.context ?? "";
+  };
+
+  const claudeOnUsageCredits = () => Boolean(
+    process.env.PERSONAL_ANTHROPIC_API_KEY?.trim() || deps.accounts?.claudeQuotaSnapshot()?.usingOverage
+  );
+
+  function readHandoffIntent(value: unknown): HandoffIntentMode | undefined {
+    if (value === undefined) return undefined;
+    if (value === "continue" || value === "critique" || value === "unstick") return value;
+    throw new HttpError(400, "handoffIntent must be continue, critique, or unstick");
+  }
+
+  function readHandoffOverride(value: unknown): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "string" || !value.trim() || estimateHandoffTokens(value.trim()) > HANDOFF_TOKEN_LIMIT) {
+      throw new HttpError(400, "handoffOverrideMarkdown must contain between 1 and 1500 estimated tokens");
+    }
+    return value.trim();
+  }
+
+  const prepareChatHandoff = async (opts: {
+    thread: ThreadRecord | null;
+    adapter: AgentAdapter;
+    cwd?: string;
+    repoRoot?: string;
+    messages: MessageRecord[];
+    conversationId?: string;
+    intent?: HandoffIntentMode;
+    override?: string;
+  }) => {
+    if (!opts.thread || !isHandoffAgent(opts.adapter.id)) {
+      if (opts.intent || opts.override !== undefined) {
+        throw new HttpError(400, "Handoff options require a Claude or Antigravity thread");
+      }
+      return undefined;
+    }
+    const prepared = await prepareHandoff({
+      db, hubDir, thread: opts.thread, cwd: opts.cwd, repoRoot: opts.repoRoot, messages: opts.messages,
+      toAgent: opts.adapter.id, intent: opts.intent, override: opts.override,
+      suppliedSession: opts.conversationId, onUsageCredits: claudeOnUsageCredits()
+    }).catch((error: unknown) => {
+      if (error instanceof HandoffOverrideBudgetError) throw new HttpError(400, error.message);
+      throw error;
+    });
+    await fs.mkdir(prepared.dir, { recursive: true, mode: 0o700 });
+    if (prepared.payload?.syncMode === "fresh_ledger") {
+      const { id, agentSessions, agentContextUsage, contextUsage } = opts.thread;
+      if (agentSessions?.[opts.adapter.id]) {
+        const sessions = { ...agentSessions };
+        const contexts = { ...agentContextUsage };
+        delete sessions[opts.adapter.id];
+        delete contexts[opts.adapter.id];
+        db.withWriteTx(() => {
+          db.handoffs.clearCursors(id, opts.adapter.id);
+          db.updateThread(id, {
+            agentSessions: sessions, agentContextUsage: contexts,
+            ...(contextUsage?.agent === opts.adapter.id ? { contextUsage: null } : {})
+          });
+        });
+      }
+    }
+    return prepared;
   };
 
   const finalizeCompletedTurn = async (opts: {
@@ -749,6 +826,11 @@ export function createAppServer(deps: AppServerDeps) {
     durationMs: number;
     sessionConversationId?: string;
     usedSavedSessionId?: string;
+    cwd?: string;
+    baseHead?: string | null;
+    toolEvidence?: AgentEvent[];
+    handoffErrorTrace?: string;
+    sessionCompacted?: boolean;
     contextUsage?: ContextWindowUsage;
     activity?: AgentActivityItem[];
     todos?: PlanTodoItem[];
@@ -857,7 +939,8 @@ export function createAppServer(deps: AppServerDeps) {
       savedMessageId = saved.id;
     }
 
-    if (opts.thread && !opts.adapterIsStub) {
+    const currentThread = threadId ? db.getThread(threadId) : null;
+    if (currentThread && !opts.adapterIsStub) {
       if (
         opts.errorMsg &&
         opts.usedSavedSessionId &&
@@ -865,20 +948,21 @@ export function createAppServer(deps: AppServerDeps) {
           opts.errorMsg
         )
       ) {
-        const nextSessions = { ...opts.thread.agentSessions };
+        const nextSessions = { ...currentThread.agentSessions };
         delete nextSessions[opts.agentId];
-        const nextAgentContextUsage = { ...opts.thread.agentContextUsage };
+        const nextAgentContextUsage = { ...currentThread.agentContextUsage };
         delete nextAgentContextUsage[opts.agentId];
-        const clearLegacy = opts.thread.contextUsage?.agent === opts.agentId;
-        db.updateThread(opts.thread.id, {
+        const clearLegacy = currentThread.contextUsage?.agent === opts.agentId;
+        db.handoffs.clearCursors(currentThread.id, opts.agentId);
+        db.updateThread(currentThread.id, {
           agentSessions: nextSessions,
           agentContextUsage: nextAgentContextUsage,
           ...(clearLegacy ? { contextUsage: null } : {})
         });
-      } else if (!opts.errorMsg && (opts.sessionConversationId || safeContextUsage || opts.thread.compactedSummary)) {
+      } else if (!opts.errorMsg && !opts.cancelled && (opts.sessionConversationId || safeContextUsage || currentThread.compactedSummary)) {
         const nextSessions = opts.sessionConversationId
-          ? { ...opts.thread.agentSessions, [opts.agentId]: opts.sessionConversationId }
-          : opts.thread.agentSessions;
+          ? { ...currentThread.agentSessions, [opts.agentId]: opts.sessionConversationId }
+          : currentThread.agentSessions;
         const nextContextUsage = safeContextUsage
           ? {
               usedTokens: safeContextUsage.usedTokens,
@@ -890,16 +974,38 @@ export function createAppServer(deps: AppServerDeps) {
               agent: opts.agentId,
               updatedAt: new Date().toISOString()
             }
-          : opts.thread.contextUsage;
+          : currentThread.contextUsage;
         const nextAgentContextUsage = safeContextUsage && nextContextUsage
-          ? { ...opts.thread.agentContextUsage, [opts.agentId]: nextContextUsage }
-          : opts.thread.agentContextUsage;
-        db.updateThread(opts.thread.id, {
+          ? { ...currentThread.agentContextUsage, [opts.agentId]: nextContextUsage }
+          : currentThread.agentContextUsage;
+        db.updateThread(currentThread.id, {
           agentSessions: nextSessions,
           contextUsage: nextContextUsage,
           agentContextUsage: nextAgentContextUsage,
-          ...(opts.thread.compactedSummary ? { compactedSummary: null } : {})
+          ...(currentThread.compactedSummary ? { compactedSummary: null } : {})
         });
+      }
+    }
+
+    if (currentThread && isHandoffAgent(opts.agentId) && !opts.pending) {
+      try {
+        const priorCursor = db.handoffs.cursor(currentThread.id, opts.agentId);
+        await captureHandoffLedger({
+          db, hubDir, thread: currentThread, cwd: opts.cwd,
+          repoRoot: opts.workspace.kind === "repo" ? opts.workspace.path : undefined,
+          turn: {
+            agent: opts.agentId, events: opts.toolEvidence ?? [],
+            baseHead: opts.baseHead, error: opts.errorMsg ?? opts.handoffErrorTrace, cancelled: opts.cancelled,
+            sessionId: opts.sessionConversationId,
+            compacted: opts.sessionCompacted || Boolean(priorCursor?.cliSessionId === opts.sessionConversationId && priorCursor?.sessionCompacted),
+            contextTokens: safeContextUsage?.usedTokens,
+            messageId: savedMessageId,
+            onUsageCredits: claudeOnUsageCredits()
+          }
+        });
+      } catch (err) {
+        db.handoffs.clearCursors(currentThread.id, opts.agentId);
+        console.warn("Could not capture handoff evidence", err instanceof Error ? err.message : err);
       }
     }
 
@@ -1250,10 +1356,15 @@ export function createAppServer(deps: AppServerDeps) {
       threadId?: string;
       workspaceId?: string;
       mode?: string;
+      handoffIntent?: HandoffIntentMode;
+      handoffOverrideMarkdown?: string;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
     }
+
+    const handoffIntent = readHandoffIntent(body.handoffIntent);
+    const handoffOverride = readHandoffOverride(body.handoffOverrideMarkdown);
 
     const thread = body.threadId ? db.getThread(body.threadId) : null;
     if (body.threadId && !thread) {
@@ -1310,27 +1421,27 @@ export function createAppServer(deps: AppServerDeps) {
         thread,
         requestedMode: body.mode,
         adapterIsStub: adapter.stub,
-        prompt: body.prompt
+        prompt: body.prompt,
+        forceReadOnly: handoffIntent === "critique"
       });
 
       const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
 
-      if (target.activeThread) {
-        db.addMessage({
-          threadId: target.activeThread.id,
-          role: "user",
-          content: body.prompt
-        });
-      }
-
       const chatRunId = randomUUID();
-      const savedConversationId = !adapter.stub
+      const handoff = await prepareChatHandoff({
+        thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
+        repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
+        conversationId: body.conversationId, intent: handoffIntent, override: handoffOverride
+      });
+      const savedConversationId = handoff ? handoff.conversationId : !adapter.stub
         ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
         : body.conversationId;
+      const toolEvidence = createToolEvidenceCollector();
       const savedSelection =
         deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
       const priorThreadContext =
         !adapter.stub &&
+        !handoff?.payload &&
         !savedConversationId &&
         target.activeThread &&
         !target.activeThread.compactedSummary
@@ -1340,22 +1451,33 @@ export function createAppServer(deps: AppServerDeps) {
         store,
         workspace,
         cwd: target.cwd,
-        includeContext: body.includeContext,
+        includeContext: handoff?.payload?.intent === "critique" ? false : body.includeContext,
         adapterIsStub: adapter.stub,
         runId: chatRunId,
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
-        priorThreadContext
+        priorThreadContext,
+        handoffMarkdown: handoff?.payload?.editableBriefMarkdown
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
         savedConversationId,
+        cwd: target.cwd,
+        handoffMarkdown: handoff?.freshFallbackMarkdown,
         thread: target.activeThread,
         store,
         workspace,
         includeContext: body.includeContext,
         runId: chatRunId
       });
+      if (target.activeThread) {
+        db.addMessage({
+          threadId: target.activeThread.id,
+          role: "user",
+          content: body.prompt
+        });
+      }
+
       const startedAt = Date.now();
       const rawResponse = await adapter.send({
         prompt: body.prompt,
@@ -1367,8 +1489,11 @@ export function createAppServer(deps: AppServerDeps) {
         persona: personaMeta,
         workspaceName: workspace.name,
         threadId: target.activeThread?.id,
-        gitIdentity: target.gitIdentity
-      });
+        gitIdentity: target.gitIdentity,
+        ...(handoff ? { addDirs: [handoff.dir], onToolEvent: toolEvidence.record } : {})
+      }).catch((error: unknown): AgentResponse => ({
+        agent: adapter.id, text: "", error: error instanceof Error ? error.message : String(error)
+      }));
       const durationMs = Date.now() - startedAt;
 
       let changedFiles: FileChangeSummary[] | undefined;
@@ -1454,6 +1579,8 @@ export function createAppServer(deps: AppServerDeps) {
         sessionConversationId: !adapter.stub ? rawResponse.conversationId : undefined,
         usedSavedSessionId: savedConversationId,
         contextUsage: chatContextUsage,
+        cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
+        sessionCompacted: rawResponse.sessionCompacted,
         model: chatModel,
         effort: savedSelection?.effort
       });
@@ -1470,16 +1597,15 @@ export function createAppServer(deps: AppServerDeps) {
         ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
         ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {})
       };
-      return c.json({ route, response }, response.error ? 502 : 200);
+      return c.json({ route, response, ...(handoff?.payload ? { handoff: handoff.payload } : {}) }, response.error ? 502 : 200);
     } finally {
       if (thread) runs.releaseReservation(thread.id);
     }
   });
 
-  function saveQuestionReply(
+  function validateQuestionReply(
     threadId: string,
-    reply: { messageId?: string; answers?: Record<string, string | string[]> },
-    prompt: string
+    reply: { messageId?: string; answers?: Record<string, string | string[]> }
   ) {
     const message = typeof reply.messageId === "string" ? db.getMessage(reply.messageId) : null;
     const questions = message?.metadata?.questions as InteractiveQuestion[] | undefined;
@@ -1503,7 +1629,7 @@ export function createAppServer(deps: AppServerDeps) {
         })) {
       throw new HttpError(400, "Provide an answer for each question");
     }
-    return db.addQuestionReply(message.id, threadId, answers, prompt);
+    return { messageId: message.id, questions, answers };
   }
 
   app.post("/api/chat/stream", async (c) => {
@@ -1516,11 +1642,16 @@ export function createAppServer(deps: AppServerDeps) {
       threadId?: string;
       workspaceId?: string;
       mode?: string;
+      handoffIntent?: HandoffIntentMode;
+      handoffOverrideMarkdown?: string;
       questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
     }
+
+    const handoffIntent = readHandoffIntent(body.handoffIntent);
+    const handoffOverride = readHandoffOverride(body.handoffOverrideMarkdown);
 
     const thread = body.threadId ? db.getThread(body.threadId) : null;
     if (body.threadId && !thread) {
@@ -1539,6 +1670,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     let run: RunSnapshot | undefined;
     try {
+      const reply = thread && body.questionReply ? validateQuestionReply(thread.id, body.questionReply) : undefined;
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
@@ -1582,20 +1714,32 @@ export function createAppServer(deps: AppServerDeps) {
         thread,
         requestedMode: body.mode,
         adapterIsStub: adapter.stub,
-        prompt: body.prompt
+        prompt: body.prompt,
+        forceReadOnly: handoffIntent === "critique"
       });
 
       const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
+      if (reply) {
+        const card = priorMessages.find((message) => message.id === reply.messageId);
+        if (card) card.metadata = { ...card.metadata, questionAnswers: reply.answers };
+      }
 
       const promptText = body.prompt;
       const streamRunId = randomUUID();
-      const savedConversationId = !adapter.stub
+      const handoff = await prepareChatHandoff({
+        thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
+        repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
+        conversationId: body.conversationId, intent: handoffIntent, override: handoffOverride
+      });
+      const savedConversationId = handoff ? handoff.conversationId : !adapter.stub
         ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
         : body.conversationId;
+      const toolEvidence = createToolEvidenceCollector();
       const savedSelection =
         deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
       const priorThreadContext =
         !adapter.stub &&
+        !handoff?.payload &&
         !savedConversationId &&
         target.activeThread &&
         !target.activeThread.compactedSummary
@@ -1605,16 +1749,19 @@ export function createAppServer(deps: AppServerDeps) {
         store,
         workspace,
         cwd: target.cwd,
-        includeContext: body.includeContext,
+        includeContext: handoff?.payload?.intent === "critique" ? false : body.includeContext,
         adapterIsStub: adapter.stub,
         runId: streamRunId,
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
-        priorThreadContext
+        priorThreadContext,
+        handoffMarkdown: handoff?.payload?.editableBriefMarkdown
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
         savedConversationId,
+        cwd: target.cwd,
+        handoffMarkdown: handoff?.freshFallbackMarkdown,
         thread: target.activeThread,
         store,
         workspace,
@@ -1623,22 +1770,18 @@ export function createAppServer(deps: AppServerDeps) {
       });
 
       const userMessage = target.activeThread
-        ? body.questionReply
-          ? saveQuestionReply(target.activeThread.id, body.questionReply, promptText)
+        ? reply
+          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText)
           : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
         : null;
-      if (target.activeThread && body.questionReply?.messageId && body.questionReply.answers) {
-        const qMsg = db.getMessage(body.questionReply.messageId);
-        const msgQuestions = qMsg?.metadata?.questions as InteractiveQuestion[] | undefined;
-        if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
-          await syncResolvedQuestionsToState({
-            workspace,
-            store,
-            thread: target.activeThread,
-            questions: msgQuestions,
-            answers: body.questionReply.answers
-          });
-        }
+      if (target.activeThread && reply) {
+        await syncResolvedQuestionsToState({
+          workspace,
+          store,
+          thread: target.activeThread,
+          questions: reply.questions,
+          answers: reply.answers
+        });
       }
 
       run = runs.start(
@@ -1665,6 +1808,10 @@ export function createAppServer(deps: AppServerDeps) {
           })
         });
 
+        if (handoff?.payload) {
+          await emit({ event: "handoff.seam.prepared", data: JSON.stringify(handoff.payload) });
+        }
+
         const startedAt = Date.now();
         const startedIso = new Date(startedAt).toISOString();
         let fullText = "";
@@ -1673,12 +1820,14 @@ export function createAppServer(deps: AppServerDeps) {
         let pendingText: string | undefined;
         let pending = false;
         let errorMsg: string | undefined;
+        let handoffErrorTrace: string | undefined;
         let resultPath: string | undefined;
         let grokRequestId: string | undefined;
         let sessionConversationId: string | undefined;
         let packedPrompt: string | undefined;
         let streamUsage: UsageSignal | undefined;
         let latestContextUsage: ContextWindowUsage | undefined;
+        let sessionCompacted = false;
         const activity: AgentActivityItem[] = [];
         let latestTodos: PlanTodoItem[] = [];
         let deferredDoneEvent: Record<string, unknown> | null = null;
@@ -1734,8 +1883,11 @@ export function createAppServer(deps: AppServerDeps) {
             workspaceName: workspace.name,
             threadId: target.activeThread?.id,
             gitIdentity: target.gitIdentity,
+            ...(handoff ? { addDirs: [handoff.dir] } : {}),
             signal
           })) {
+            if (handoff) toolEvidence.record(ev);
+            sessionCompacted ||= Boolean(ev.sessionCompacted);
             if (ev.conversationId) {
               grokRequestId = ev.conversationId;
               if (!adapter.stub) sessionConversationId = ev.conversationId;
@@ -1814,7 +1966,10 @@ export function createAppServer(deps: AppServerDeps) {
               if (ev.text) pendingText = ev.text;
             }
             fullText = finalTurnText(progressText, doneText) || pendingText || "";
-            if (ev.type === "error" && signal.aborted) continue;
+            if (ev.type === "error" && signal.aborted) {
+              handoffErrorTrace = ev.error;
+              continue;
+            }
             if (ev.type === "error" && ev.error) {
               errorMsg = ev.error;
             }
@@ -1874,7 +2029,11 @@ export function createAppServer(deps: AppServerDeps) {
 
             emit({
               event: ev.type,
-              data: JSON.stringify(ev)
+              data: ev.type === "tool" ? JSON.stringify({
+                type: ev.type, agent: ev.agent, text: ev.text, toolDetail: ev.toolDetail,
+                toolId: ev.toolId, toolStatus: ev.toolStatus, toolDurationMs: ev.toolDurationMs,
+                toolOutput: ev.toolOutput, conversationId: ev.conversationId
+              }) : JSON.stringify(ev)
             });
           }
         } catch (err) {
@@ -1987,6 +2146,9 @@ export function createAppServer(deps: AppServerDeps) {
           sessionConversationId,
           usedSavedSessionId: savedConversationId,
           contextUsage: latestContextUsage,
+          cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
+          sessionCompacted,
+          handoffErrorTrace,
           activity,
           todos: latestTodos,
           ...(runSummary && !signal.aborted ? { runSummary } : {}),
@@ -3715,6 +3877,23 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ ok: true });
   });
 
+  app.get("/api/threads/:id/handoff-preview", async (c) => {
+    const thread = db.getThread(c.req.param("id"));
+    if (!thread) throw new HttpError(404, "Unknown thread");
+    refuseAutoRunThread(thread.id, "previewing a handoff");
+    const to = c.req.query("to");
+    if (!isHandoffAgent(to)) throw new HttpError(400, "to must be claude or antigravity");
+    const intent = readHandoffIntent(c.req.query("intent"));
+    const { workspace } = resolveWorkspaceContext(thread.workspaceId);
+    const prepared = await prepareHandoff({
+      db, hubDir, thread, cwd: thread.worktreePath ?? workspace.path,
+      repoRoot: workspace.kind === "repo" ? workspace.path : undefined,
+      toAgent: to, messages: db.listMessages(thread.id), intent,
+      onUsageCredits: claudeOnUsageCredits(), preview: true
+    });
+    return c.json(prepared.payload);
+  });
+
   app.post("/api/threads/:id/reset-session", async (c) => {
     const id = c.req.param("id");
     refuseAutoRunThread(id, "resetting its session");
@@ -3737,12 +3916,15 @@ export function createAppServer(deps: AppServerDeps) {
         for (const k of Object.keys(nextAgentContextUsage)) delete nextAgentContextUsage[k];
       }
       const clearContext = !body.agent || existing.contextUsage?.agent === body.agent;
-      const thread = db.updateThread(id, {
-        agentSessions: nextSessions,
-        agentContextUsage: nextAgentContextUsage,
-        ...(clearContext ? { contextUsage: null } : {}),
-        compactedSummary: null,
-        compactedAt: null
+      const thread = db.withWriteTx(() => {
+        db.handoffs.clearCursors(id, body.agent);
+        return db.updateThread(id, {
+          agentSessions: nextSessions,
+          agentContextUsage: nextAgentContextUsage,
+          ...(clearContext ? { contextUsage: null } : {}),
+          compactedSummary: null,
+          compactedAt: null
+        });
       });
       return c.json({ thread });
     } finally {
@@ -3768,7 +3950,7 @@ export function createAppServer(deps: AppServerDeps) {
         thread: existing,
         workspace,
         agent: body.agent,
-        adapters: deps.adapters,
+        hubDir,
         agyEnv: () => deps.accounts?.agyTurnEnv() ?? process.env
       });
       return c.json(result);
@@ -3784,9 +3966,8 @@ export function createAppServer(deps: AppServerDeps) {
    *   account and tries to resume, and if agy refuses, reruns fresh with a handoff brief.
    * - Same agent (agy quota-pool hop, or a model/effort change): saves the pick and keeps the
    *   thread's CLI session, so the next turn continues the same `agy --conversation`.
-   * - Another agent: compacts the outgoing session into a handoff brief (summarized by the
-   *   incoming agent first), clears the incoming agent's stale session so the brief is
-   *   injected on its first turn, and moves the thread (same worktree) to that agent.
+   * - Another agent: compiles the deterministic ledger, clears stale sessions and moves the
+   *   thread to the selected agent on the same worktree.
    */
   app.post("/api/threads/:id/switch-capacity", async (c) => {
     const id = c.req.param("id");
@@ -3854,26 +4035,26 @@ export function createAppServer(deps: AppServerDeps) {
         thread: existing,
         workspace,
         agent: fromAgent,
-        adapters: deps.adapters,
-        summarizeWith: targetAgent,
-        agyEnv: () => accounts.agyTurnEnv()
+        hubDir
       });
       const nextSessions = { ...compacted.thread.agentSessions };
       delete nextSessions[targetAgent];
       const nextAgentContextUsage = { ...compacted.thread.agentContextUsage };
       delete nextAgentContextUsage[targetAgent];
-      const thread =
-        db.updateThread(id, {
+      const thread = db.withWriteTx(() => {
+        db.handoffs.clearCursors(id, targetAgent);
+        return db.updateThread(id, {
           activeAgent: targetAgent,
           agentSessions: nextSessions,
           agentContextUsage: nextAgentContextUsage,
           ...(compacted.thread.contextUsage?.agent === targetAgent ? { contextUsage: null } : {})
         }) ?? compacted.thread;
+      });
       return c.json({
         switchType: "cross_agent" as const,
         fromAgent,
         thread,
-        account: account ?? (await accounts.snapshot(targetAgent).catch(() => null)),
+        account: account ?? (targetAgent === "claude" ? await accounts.snapshot(targetAgent).catch(() => null) : null),
         summary: compacted.summary,
         message: compacted.message
       });

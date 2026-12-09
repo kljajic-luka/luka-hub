@@ -290,7 +290,10 @@ export class AccountsService {
           const slMs = Date.parse(parsed.observedAt);
           const hubMs = best ? Date.parse(best.observedAt) : -1;
           if (!best || (Number.isFinite(slMs) && slMs >= hubMs)) {
-            best = { observedAt: parsed.observedAt, windows: parsed.windows };
+            best = {
+              observedAt: parsed.observedAt, windows: parsed.windows,
+              ...(this.claudeReading?.usingOverage !== undefined ? { usingOverage: this.claudeReading.usingOverage } : {})
+            };
           }
         }
       } catch {

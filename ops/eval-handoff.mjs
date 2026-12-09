@@ -1,0 +1,242 @@
+#!/usr/bin/env node
+/* global console, performance, AbortSignal */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
+
+const root = path.resolve(import.meta.dirname, "..");
+const args = process.argv.slice(2);
+let dbPath;
+let live = false;
+let checkpoint = "return";
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === "--live") live = true;
+  else if (args[i] === "--db" && args[i + 1] && !args[i + 1].startsWith("--")) dbPath = path.resolve(args[++i]);
+  else if (args[i] === "--checkpoint" && ["fresh", "return"].includes(args[i + 1])) checkpoint = args[++i];
+  else if (args[i] === "--help") {
+    console.log("npm run eval:handoff -- [--db <sqlite-export>] [--live [--checkpoint fresh|return]]");
+    console.log("Set HANDOFF_EVAL_AGY_HOME to use an existing personal Antigravity account folder.");
+    process.exit(0);
+  } else throw new Error(`Unknown or incomplete option ${args[i]}`);
+}
+if (live && process.env.CI) throw new Error("Live handoff evaluation is manual only.");
+
+execFileSync(process.execPath, [path.join(root, "node_modules/typescript/bin/tsc"), "-b", "packages/core", "apps/server"], {
+  cwd: root, stdio: "inherit"
+});
+const { HubDatabase } = await import("../apps/server/dist/db.js");
+const { compactThreadSession } = await import("../apps/server/dist/compact.js");
+const { captureHandoffLedger, prepareHandoff } = await import("../apps/server/dist/handoff/service.js");
+const { chooseHandoffSyncMode } = await import("../apps/server/dist/handoff/router.js");
+const { estimateHandoffTokens, renderLivingHandoffLedger } = await import("../apps/server/dist/handoff/render.js");
+const { makeLivingHandoffLedger } = await import("../apps/server/dist/handoff/capture.js");
+
+const scratch = await mkdtemp(path.join(os.tmpdir(), "hub-handoff-eval-"));
+const hubDir = path.join(scratch, "hub");
+const cwd = path.join(scratch, "repo");
+const db = new HubDatabase(":memory:");
+const pin = "The review must preserve the stable receipt key HandoffLime17.";
+const trace = "Exit code 9\n" + "verification stack that must remain unmasked\n".repeat(150);
+let passed = 0;
+let maximum = 0;
+let pinned = 0;
+let observedPaths = 0;
+function pass(name) {
+  passed += 1;
+  console.log(`PASS ${name}`);
+}
+
+function assertBudget(markdown) {
+  const estimate = estimateHandoffTokens(markdown);
+  assert.ok(estimate <= 1_500, `Exceeded the 1,500-token limit: ${estimate}`);
+  maximum = Math.max(maximum, estimate);
+}
+
+function checkBrief(payload, reason, files = [], decision = pin) {
+  assert.equal(payload.decisionReason, reason);
+  assert.deepEqual(payload.invalidatedFiles, files);
+  assertBudget(payload.editableBriefMarkdown);
+  assert.equal(payload.budget.estimatedTokens, estimateHandoffTokens(payload.editableBriefMarkdown));
+  assert.ok(payload.editableBriefMarkdown.includes(decision), "Pinned decision lost");
+  pinned += 1;
+  observedPaths += files.length;
+}
+
+try {
+  await Promise.all([mkdir(hubDir), mkdir(cwd)]);
+  const git = (...command) => execFileSync("git", ["-c", "user.name=Handoff Replay", "-c", "user.email=handoff@example.invalid",
+    "-c", "commit.gpgsign=false", ...command], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-b", "main");
+  await writeFile(path.join(cwd, "ledger.ts"), "export const ready = false;\n");
+  git("add", ".");
+  git("commit", "-m", "Base");
+  let base = git("rev-parse", "HEAD");
+  const workspace = db.upsertWorkspace({ id: "eval", name: "Handoff replay", kind: "repo", path: cwd });
+  let thread = db.createThread({ workspaceId: workspace.id, title: "Handoff replay" });
+  const turn = async (agent, prompt, result, opts = {}) => {
+    db.addMessage({ threadId: thread.id, role: "user", content: prompt });
+    const saved = db.addMessage({ threadId: thread.id, role: "assistant", agent, content: result,
+      metadata: opts.metadata ?? (opts.error ? { error: opts.error } : undefined) });
+    if (opts.sessionId) {
+      thread = db.updateThread(thread.id, { agentSessions: { ...thread.agentSessions, [agent]: opts.sessionId } });
+    }
+    await captureHandoffLedger({ db, hubDir, cwd, thread, turn: {
+      agent, events: opts.events ?? [], error: opts.error, baseHead: base, sessionId: opts.sessionId,
+      contextTokens: opts.contextTokens ?? 20_000, onUsageCredits: false, messageId: saved.id
+    } });
+  };
+  const prepare = (toAgent, opts = {}) => prepareHandoff({
+    db, hubDir, cwd, thread, toAgent, messages: db.listMessages(thread.id), onUsageCredits: false, preview: true, ...opts
+  });
+
+  await turn("claude", "Ship the ledger review", "First pass complete.", {
+    sessionId: "claude-session", metadata: {
+      questions: [{ id: "receipt", question: "Which receipt constraint applies?" }],
+      questionAnswers: { receipt: pin }
+    }
+  });
+  checkBrief((await prepare("antigravity")).payload, "antigravity_requires_fresh");
+  pass("Claude → Antigravity starts fresh");
+
+  await turn("antigravity", "Continue the implementation", "OUTGOING RATIONALE", { sessionId: "agy-session" });
+  let prepared = await prepare("claude");
+  checkBrief(prepared.payload, "claude_warm_delta");
+  assert.equal(prepared.conversationId, "claude-session");
+  assert.match(prepared.payload.editableBriefMarkdown, /OUTGOING RATIONALE/);
+  pass("Claude → Antigravity → Claude resumes warm and retains continuity");
+
+  await writeFile(path.join(cwd, "ledger.ts"), "export const ready = true;\n");
+  git("commit", "-am", "Update the ledger");
+  await writeFile(path.join(cwd, "dirty.ts"), "export const dirty = true;\n");
+  prepared = await prepare("claude");
+  checkBrief(prepared.payload, "claude_warm_delta", ["ledger.ts", "dirty.ts"]);
+  assert.match(prepared.payload.editableBriefMarkdown, /INVALIDATED FILES — RE-READ BEFORE EDITING/);
+  pass("Mid-thread commit and dirty file both invalidate the saved view");
+
+  const cursor = db.handoffs.cursor(thread.id, "claude");
+  const route = {
+    toAgent: "claude", intentMode: "continue", cursor, gitBranchChangedOrReset: false,
+    nowMs: cursor.lastActiveAtMs, onUsageCredits: false, interveningTurns: 1, deltaPatchTokens: 500
+  };
+  for (const [name, patch, reason] of [
+    ["Cold Claude", { nowMs: cursor.lastActiveAtMs + 3_300_001 }, "cache_ttl_expired"],
+    ["Claude on usage credits", { nowMs: cursor.lastActiveAtMs + 270_001, onUsageCredits: true }, "cache_ttl_expired"],
+    ["Compacted Claude", { cursor: { ...cursor, sessionCompacted: true } }, "session_compacted"],
+    ["Claude context ceiling", { cursor: { ...cursor, estimatedCtxTokens: 40_001 } }, "context_budget_exceeded"],
+    ["Seven intervening turns", { interveningTurns: 7 }, "too_many_intervening_turns"],
+    ["Oversized delta", { deltaPatchTokens: 2001 }, "delta_budget_exceeded"],
+    ["No cursor", { cursor: undefined }, "no_cursor_session"]
+  ]) {
+    assert.deepEqual(chooseHandoffSyncMode({ ...route, ...patch }), { syncMode: "fresh_ledger", decisionReason: reason });
+    pass(name);
+  }
+
+  const critique = (await prepare("claude", { intent: "critique" })).payload;
+  checkBrief(critique, "critique_requires_fresh");
+  assert.match(critique.editableBriefMarkdown, /Independent audit/);
+  assert.doesNotMatch(critique.editableBriefMarkdown, /OUTGOING RATIONALE|Continue the implementation/);
+  pass("Critique strips outgoing rationale");
+
+  git("checkout", "-b", "switched");
+  checkBrief((await prepare("claude")).payload, "git_branch_changed_or_reset");
+  pass("Switched branches start fresh");
+  git("checkout", "main");
+  await turn("claude", "Inspect the committed change", "Reviewed.", { sessionId: "claude-session" });
+  checkBrief((await prepare("antigravity")).payload, "antigravity_requires_fresh");
+  pass("Antigravity returns fresh even with an existing cursor");
+  git("reset", "--hard", base);
+  await turn("antigravity", "Verify it", "", { error: trace, events: [{
+    type: "tool", agent: "antigravity", text: "run_command", toolCommand: "npm test", toolStatus: "error", toolExitCode: 9, rawToolOutput: trace
+  }] });
+  const unstuck = await prepare("claude");
+  checkBrief(unstuck.payload, "git_branch_changed_or_reset");
+  assert.equal(unstuck.payload.suggestedIntent, "unstick");
+  assert.match(unstuck.payload.editableBriefMarkdown, /exit 9/);
+  const failure = db.handoffs.ledger(thread.id).data.lastError.pointer;
+  assert.ok((await readFile(failure.path, "utf8")).startsWith(trace));
+  pass("Reset and Unstick preserve the exact failing trace and exit code");
+
+  const started = performance.now();
+  const compacted = await compactThreadSession({ db, hubDir, workspace, thread, agent: "claude" });
+  assert.equal(compacted.method, "deterministic");
+  assert.equal(db.handoffs.cursor(thread.id, "claude"), undefined);
+  assertBudget(compacted.summary);
+  console.log(`     Compaction wall time ${(performance.now() - started).toFixed(1)} ms, blocking model time 0 ms`);
+  pass("Deterministic compaction and capacity-switch compiler");
+
+  if (dbPath) {
+    const imported = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const hasLedger = imported.prepare("SELECT 1 FROM sqlite_master WHERE name = 'thread_handoff_ledgers'").get();
+      const rows = hasLedger ? imported.prepare("SELECT deterministic_json, rendered_markdown FROM thread_handoff_ledgers").all() : [];
+      for (const row of rows) {
+        const ledger = JSON.parse(row.deterministic_json);
+        assertBudget(row.rendered_markdown);
+        for (const intent of ["continue", "critique", "unstick"]) {
+          assertBudget(renderLivingHandoffLedger(ledger, intent));
+        }
+      }
+      const legacyThreads = imported.prepare(`
+        SELECT id, title FROM threads ${hasLedger ? "WHERE id NOT IN (SELECT thread_id FROM thread_handoff_ledgers)" : ""}
+      `).all();
+      const messages = imported.prepare(`
+        SELECT id, thread_id AS threadId, role, agent, content, metadata_json, created_at AS createdAt
+        FROM messages WHERE thread_id = ? ORDER BY created_at, rowid
+      `);
+      for (const legacy of legacyThreads) {
+        const history = messages.all(legacy.id).map(({ metadata_json, ...message }) =>
+          ({ ...message, metadata: metadata_json ? JSON.parse(metadata_json) : null }));
+        const ledger = makeLivingHandoffLedger({
+          title: legacy.title, messages: history, git: { branch: null, head: null, base: null, treeHash: null, files: [], commits: [] }
+        });
+        assertBudget(renderLivingHandoffLedger(ledger, "continue"));
+      }
+      console.log(`SQLite replay: ${rows.length} captured ledgers and ${legacyThreads.length} legacy threads checked (read-only)`);
+    } finally {
+      imported.close();
+    }
+  }
+
+  console.log(`${passed} golden scenarios passed · 0 hallucinated paths (${observedPaths} exact invalidations) · ${pinned}/${pinned} pinned decisions retained · max ${maximum}/1500 estimated tokens`);
+  if (live) {
+    const { ClaudeCodeAdapter, AntigravityAdapter } = await import("@luka-ai-hub/core");
+    const claude = new ClaudeCodeAdapter({ claudeConfigDir: path.join(os.homedir(), ".claude-personal") });
+    const agyHome = process.env.HANDOFF_EVAL_AGY_HOME;
+    const antigravity = new AntigravityAdapter({ resolveAccountHome: () => agyHome });
+    assert.ok(await claude.available(), "Personal Claude CLI unavailable");
+    assert.ok(await antigravity.available(), "Antigravity CLI unavailable");
+    base = git("rev-parse", "HEAD");
+    thread = db.createThread({ workspaceId: workspace.id, title: "Live handoff checkpoint" });
+    const options = { cwd, executionMode: "ask", signal: AbortSignal.timeout(90_000) };
+    const receipt = "HandoffLime17";
+    const seededPrompt = `Remember this exact receipt key without changing any files: ${receipt}. Reply OK.`;
+    const initial = await claude.send({ ...options, prompt: seededPrompt });
+    assert.ok(!initial.error && initial.conversationId, initial.error || "Claude provided no session");
+    await turn("claude", seededPrompt, initial.text, {
+      sessionId: initial.conversationId, contextTokens: initial.contextUsage?.usedTokens ?? 40_001
+    });
+    const recall = "Reply with only the exact receipt key already established in the thread. Do not change files.";
+    for (const adapter of checkpoint === "fresh" ? [antigravity] : [antigravity, claude]) {
+      const liveSeam = await prepare(adapter.id, { preview: false });
+      const result = await adapter.send({
+        ...options, signal: AbortSignal.timeout(90_000), prompt: recall,
+        context: liveSeam.payload.editableBriefMarkdown,
+        conversationId: liveSeam.conversationId,
+        resumeFallbackContext: liveSeam.freshFallbackMarkdown,
+        addDirs: [liveSeam.dir]
+      });
+      assert.ok(!result.error && result.text.trim() === receipt, result.error || `${adapter.id} failed receipt continuity`);
+      console.log(`LIVE ${adapter.id} · ${liveSeam.payload.syncMode} · receipt exact · cacheReadTokens ${result.contextUsage?.cacheReadTokens ?? "unreported"}`);
+      await turn(adapter.id, recall, result.text, {
+        sessionId: result.conversationId, contextTokens: result.contextUsage?.usedTokens ?? 40_001
+      });
+    }
+  }
+} finally {
+  db.close();
+  await rm(scratch, { recursive: true, force: true });
+}

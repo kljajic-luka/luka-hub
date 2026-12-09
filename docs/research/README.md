@@ -26,6 +26,7 @@ grep -ri "sandbox" docs/research/*/ledger.md
 | `open` | Suggested, nobody has decided | Ask Luka before building |
 | `parked` | Waits for the event after "Reopen when:" | Check whether the event happened |
 | `rejected` | Decided against, with the reason | Don't re-propose without new evidence |
+| [Seamless Cross-Agent Handoff Architecture](2026-12-09-seamless-agent-handoff/ledger.md) | 2026-12-09 | |
 
 A ledger is only as good as its last check. When a change builds, drops or moves something listed, update that row in the same PR. `npm test` fails when a referenced file or text disappears: if the code moved, update the reference; if the feature was removed, change the status.
 

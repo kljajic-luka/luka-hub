@@ -10,6 +10,7 @@ import {
   GitMerge,
   Pencil,
   RefreshCw,
+  ScanSearch,
   Trash2,
   WrapText,
   X
@@ -44,6 +45,7 @@ interface DiffDrawerProps {
   threadId?: string | null;
   threadTitle?: string | null;
   initialFilePath?: string | null;
+  onReviewWithClaude?: () => void;
   onStatusChange?: (status: GitStatusResult) => void;
   onAfterMutate: () => Promise<void>;
 }
@@ -56,6 +58,7 @@ export function DiffDrawer({
   threadId,
   threadTitle,
   initialFilePath,
+  onReviewWithClaude,
   onStatusChange,
   onAfterMutate
 }: DiffDrawerProps) {
@@ -543,6 +546,15 @@ export function DiffDrawer({
             </div>
           )}
 
+          {onReviewWithClaude && (files.length > 0 || branchDiff) && (
+            <div className="mx-3.5 mb-2 shrink-0 sm:mx-5">
+              <button type="button" onClick={onReviewWithClaude} className="btn btn-ghost btn-sm min-h-11 bg-[var(--accent-soft)] text-[var(--accent-fg)] sm:min-h-8">
+                <ScanSearch aria-hidden className="h-3.5 w-3.5" />
+                Review diff with Claude
+              </button>
+            </div>
+          )}
+
           {/* File filter */}
           <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-3.5 pb-3 no-scrollbar sm:px-5">
             <button
@@ -568,10 +580,10 @@ export function DiffDrawer({
                     : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                 }`}
               >
-                <span className="opacity-60">{f.status}</span>
+                <span>{f.status}</span>
                 <span className="max-w-[220px] truncate">{f.path.split("/").pop()}</span>
                 {(f.additions > 0 || f.deletions > 0) && (
-                  <span className="text-[11px] opacity-70">
+                  <span className="text-[11px]">
                     +{f.additions} −{f.deletions}
                   </span>
                 )}
@@ -601,7 +613,7 @@ export function DiffDrawer({
                 {diffLines.map((line, idx) => {
                   let cls = "text-[var(--text-muted)]";
                   if (line.startsWith("+") && !line.startsWith("+++")) {
-                    cls = "bg-[var(--diff-add-bg)] text-[var(--diff-add-fg)]";
+                    cls = "bg-[var(--diff-add-bg)] text-[var(--status-ok)]";
                   } else if (line.startsWith("-") && !line.startsWith("---")) {
                     cls = "bg-[var(--diff-del-bg)] text-[var(--diff-del-fg)]";
                   } else if (line.startsWith("@@")) {

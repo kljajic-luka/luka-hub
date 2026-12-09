@@ -91,6 +91,7 @@ async function startTestServer(opts: Partial<AppServerDeps> = {}) {
       grok
     ],
     contextStore: store,
+    hubDir,
     grokBotAdapter: grok,
     brainDir,
     projectsRoot,
@@ -1394,12 +1395,6 @@ describe("HTTP/SSE Hono server", () => {
     const receivedContexts: Array<string | undefined> = [];
     const agyAdapter = new MockAdapter("antigravity", "Antigravity", false, true, async (req) => {
       receivedContexts.push(req.context);
-      if (req.prompt.includes("Summarize this coding/brainstorming session")) {
-        return {
-          agent: "antigravity",
-          text: "**Goal:** Build PR 3\n**Completed:** Fixed onboarding\n**Next Steps:** Run UITests"
-        };
-      }
       return {
         agent: "antigravity",
         text: "Turn ok",
@@ -1450,11 +1445,12 @@ describe("HTTP/SSE Hono server", () => {
         metadata: { compacted?: boolean; previousUsedTokens?: number };
       };
     };
-    expect(compactBody.method).toBe("model");
-    expect(compactBody.summary).toContain("Build PR 3");
+    expect(compactBody.method).toBe("deterministic");
+    expect(receivedContexts).toHaveLength(1);
+    expect(compactBody.summary).toContain("Start PR 3");
     expect(compactBody.thread.agentSessions.antigravity).toBeUndefined();
     expect(compactBody.thread.contextUsage).toBeNull();
-    expect(compactBody.thread.compactedSummary).toContain("Build PR 3");
+    expect(compactBody.thread.compactedSummary).toContain("Start PR 3");
     expect(compactBody.message.role).toBe("system");
     expect(compactBody.message.metadata.compacted).toBe(true);
     expect(compactBody.message.metadata.previousUsedTokens).toBe(450_000);
@@ -1467,7 +1463,7 @@ describe("HTTP/SSE Hono server", () => {
     });
     expect(turn2.status).toBe(200);
     expect(receivedContexts.at(-1)).toContain("=== COMPACTED SESSION HANDOFF ===");
-    expect(receivedContexts.at(-1)).toContain("Build PR 3");
+    expect(receivedContexts.at(-1)).toContain("Start PR 3");
   });
 
   it("recovers orphaned running checkpoints as interrupted assistant messages on startup", async () => {
@@ -1715,7 +1711,7 @@ describe("HTTP/SSE Hono server", () => {
       expect(db.getThread(thread.id)?.agentSessions.antigravity).toBe("agy-conv-1");
     });
 
-    it("hands off across agents: compacts with the incoming agent, switches activeAgent, injects the brief", async () => {
+    it("hands off across agents: compiles the deterministic ledger, switches activeAgent, injects the brief", async () => {
       const { switchCapacity, claudeRequests, agyRequests, db, thread, baseUrl, accounts } = await setup();
       // A stale Claude session from earlier in the thread must not swallow the handoff brief.
       db.updateThread(thread.id, {
@@ -1728,16 +1724,17 @@ describe("HTTP/SSE Hono server", () => {
       const body = (await res.json()) as SwitchBody;
       expect(body.switchType).toBe("cross_agent");
       expect(body.fromAgent).toBe("antigravity");
-      expect(body.summary).toContain("Ship capacity switcher");
+      expect(body.summary).toContain("Build the switcher");
       expect(body.thread.activeAgent).toBe("claude");
       expect(body.thread.agentSessions.antigravity).toBeUndefined();
       expect(body.thread.agentSessions.claude).toBeUndefined();
-      expect(body.thread.compactedSummary).toContain("Ship capacity switcher");
+      expect(body.thread.compactedSummary).toContain("Build the switcher");
       expect(body.message?.role).toBe("system");
       expect(body.message?.metadata.compacted).toBe(true);
       expect(body.account?.agent).toBe("claude");
       expect(accounts.getSelection("claude")).toEqual({ model: "sonnet", effort: "high" });
-      // The out-of-quota agy pool was not used to summarize.
+      expect(claudeRequests).toHaveLength(0);
+      // Neither agent was called to compile the ledger.
       expect(agyRequests.length).toBe(agyCallsBefore);
 
       await fetch(`${baseUrl}/api/chat`, {
@@ -1749,7 +1746,7 @@ describe("HTTP/SSE Hono server", () => {
       expect(next.prompt).toBe("Continue");
       expect(next.conversationId).toBeUndefined();
       expect(next.context).toContain("=== COMPACTED SESSION HANDOFF ===");
-      expect(next.context).toContain("Ship capacity switcher");
+      expect(next.context).toContain("Build the switcher");
     });
   });
 
@@ -1952,7 +1949,7 @@ describe("HTTP/SSE Hono server", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ threadId: abortedThread.id, agent: "claude", prompt: "continue please" })
     });
-    expect(requests.at(-1)?.context).toContain("=== PRIOR THREAD CONTEXT ===");
+    expect(requests.at(-1)?.context).toContain("=== COMPACTED SESSION HANDOFF ===");
     expect(requests.at(-1)?.context).toContain("Inspect auth token rotation");
     expect(db.getThread(abortedThread.id)?.agentContextUsage?.claude?.usedTokens).toBe(48_000);
 

@@ -80,6 +80,7 @@ import {
 } from "./components/AccountControls.tsx";
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
+import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
@@ -129,6 +130,8 @@ import type {
   DecisionRecord,
   DiscoveredRepo,
   GitStatusResult,
+  HandoffIntentMode,
+  HandoffOptions,
   GrokPersonaInfo,
   GrokRequestRecord,
   KickoffPlanData,
@@ -211,7 +214,7 @@ type QueuedPrompt = {
   threadId: string;
   paused?: boolean;
   unconfirmed?: boolean;
-};
+} & HandoffOptions;
 
 function pendingQuestionCount(messages: readonly ThreadMessage[]): number {
   const latest = messages.findLast((message) => message.role === "assistant");
@@ -332,6 +335,7 @@ export function App() {
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("brain");
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
+  const [handoffDrafts, setHandoffDrafts] = useState<Record<string, { intent: HandoffIntentMode; brief?: string }>>({});
   const [diffInitialFile, setDiffInitialFile] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [captureModalOpen, setCaptureModalOpen] = useState(false);
@@ -1787,7 +1791,7 @@ export function App() {
       mode: ThreadMode;
       onAccepted?: () => void;
       questionReply?: { messageId: string; answers: Record<string, string | string[]> };
-    }): Promise<{ text: string; error?: string }> => {
+    } & HandoffOptions): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
         showToast(msg);
@@ -1857,7 +1861,9 @@ export function App() {
               threadId: opts.threadId,
               workspaceId: opts.workspaceId,
               mode: opts.mode,
-              questionReply: opts.questionReply
+              questionReply: opts.questionReply,
+              handoffIntent: opts.handoffIntent,
+              handoffOverrideMarkdown: opts.handoffOverrideMarkdown
             },
             ac.signal
           ),
@@ -2318,6 +2324,8 @@ export function App() {
         promptText: item.text,
         agent: item.agent,
         persona: item.persona,
+        handoffIntent: item.handoffIntent,
+        handoffOverrideMarkdown: item.handoffOverrideMarkdown,
         threadId,
         workspaceId: thread.workspaceId,
         mode: thread.mode,
@@ -2348,6 +2356,38 @@ export function App() {
     }
   }, [queuedPrompts, runsByThread, threads, messagesByThread, sendingQueue, sendQueuedPrompt]);
 
+  const lastHandoffAssistant = messages.findLast((message) =>
+    message.role === "assistant" && !message.metadata?.pending && (message.content || message.metadata?.error || message.metadata?.cancelled)
+  );
+  const handoffKey = activeThreadId ? `${activeThreadId}:${selectedAgent}` : "";
+  const handoffDraft = handoffDrafts[handoffKey];
+  const handoffIntent = handoffDraft?.intent ??
+    (lastHandoffAssistant?.metadata?.error || lastHandoffAssistant?.metadata?.cancelled ? "unstick" : "continue");
+  const showHandoff = Boolean(activeThread && !activeThread.autoRunId && isAccountAgent(selectedAgent) && (
+    (lastHandoffAssistant?.agent && lastHandoffAssistant.agent !== selectedAgent) || handoffIntent !== "continue" ||
+    handoffDraft !== undefined
+  ));
+
+  function clearHandoffDraft() {
+    if (!handoffDraft) return;
+    setHandoffDrafts((drafts) => {
+      if (drafts[handoffKey] !== handoffDraft) return drafts;
+      const next = { ...drafts };
+      delete next[handoffKey];
+      return next;
+    });
+  }
+
+  function reviewDiffWithClaude() {
+    if (!activeThread || activeThread.autoRunId) return;
+    void handleSelectAgent("claude");
+    setHandoffDrafts((drafts) => ({ ...drafts, [`${activeThread.id}:claude`]: { intent: "critique" } }));
+    setPromptForKey(activeThread.id, (current) => current.trim() ? current :
+      "Review the cumulative diff against the thread goal. Report findings with file and line references.");
+    setDiffDrawerOpen(false);
+    window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+  }
+
   async function handleSend(e?: FormEvent) {
     e?.preventDefault();
     const trimmed = prompt.trim();
@@ -2359,16 +2399,21 @@ export function App() {
     }
 
     const currentThread = activeThread;
+    const handoffOptions: HandoffOptions = showHandoff
+      ? { handoffIntent, handoffOverrideMarkdown: handoffDraft?.brief?.trim() || undefined }
+      : {};
     if (currentThread && runsByThreadRef.current[currentThread.id]) {
       const queuedItem = {
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         text: trimmed,
         agent: selectedAgent,
         persona: selectedAgent === "grok" ? selectedPersona : undefined,
-        threadId: currentThread.id
+        threadId: currentThread.id,
+        ...handoffOptions
       };
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
+      clearHandoffDraft();
       showToast("Follow-up queued");
       return;
     }
@@ -2426,8 +2471,10 @@ export function App() {
         threadId: thread.id,
         workspaceId: thread.workspaceId,
         mode: thread.mode,
+        ...handoffOptions,
         onAccepted: () => {
           accepted = true;
+          clearHandoffDraft();
           for (const key of keys) setPromptForKey(key, (current) => current === prompt ? "" : current);
           finishSending();
         }
@@ -2889,6 +2936,11 @@ export function App() {
   const openDiff = useCallback((filePath: string | null = null) => {
     setDiffInitialFile(filePath);
     setDiffDrawerOpen(true);
+  }, []);
+  const applyDiffStatus = useCallback((next: GitStatusResult) => {
+    if (next.workspaceId === activeWorkspaceIdRef.current && (next.threadId ?? null) === activeThreadIdRef.current) {
+      setGitStatus(next);
+    }
   }, []);
   const openInspector = useCallback((tab?: InspectorTab) => {
     if (tab) setInspectorTab(tab);
@@ -4079,6 +4131,20 @@ export function App() {
                   </div>
                 )}
 
+                {showHandoff && activeThreadId && isAccountAgent(selectedAgent) && (
+                  <HandoffSeamBar
+                    key={handoffKey}
+                    threadId={activeThreadId}
+                    targetAgent={selectedAgent}
+                    intent={handoffIntent}
+                    briefOverride={handoffDraft?.brief}
+                    onIntent={(intent) => setHandoffDrafts((drafts) =>
+                      drafts[handoffKey]?.intent === intent ? drafts : { ...drafts, [handoffKey]: { intent } })}
+                    onOverride={(brief) => setHandoffDrafts((drafts) =>
+                      ({ ...drafts, [handoffKey]: { intent: handoffIntent, brief } }))}
+                  />
+                )}
+
                 {renderLivingBuddy()}
 
                 <form
@@ -4270,14 +4336,8 @@ export function App() {
             threadId={activeThreadId}
             threadTitle={activeThread?.title}
             initialFilePath={diffInitialFile}
-            onStatusChange={(next) => {
-              if (
-                next.workspaceId === activeWorkspaceIdRef.current &&
-                (next.threadId ?? null) === activeThreadIdRef.current
-              ) {
-                setGitStatus(next);
-              }
-            }}
+            onReviewWithClaude={activeThread && !activeThread.autoRunId && !busy ? reviewDiffWithClaude : undefined}
+            onStatusChange={applyDiffStatus}
             onAfterMutate={async () => {
               await refreshAll();
             }}

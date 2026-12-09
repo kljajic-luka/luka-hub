@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import { rm } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -365,22 +367,31 @@ async function main() {
   let hub;
   let chrome;
   let browser;
+  let cleanupPromise;
   const cleanup = () => {
-    try {
+    cleanupPromise ??= (async () => {
+      hub?.child.kill("SIGTERM");
+      setTimeout(() => hub?.child.kill("SIGKILL"), 3_000).unref();
+      if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+        const exited = new Promise((resolve) => chrome.once("exit", resolve));
+        if (browser) {
+          void browser.shutdown();
+          await Promise.race([exited, delay(2_000, undefined, { ref: false })]);
+        }
+        if (chrome.exitCode === null && chrome.signalCode === null) {
+          chrome.kill("SIGKILL");
+          await Promise.race([exited, delay(2_000, undefined, { ref: false })]);
+        }
+      }
       browser?.close();
-    } catch {
-      // Already closed.
-    }
-    chrome?.kill("SIGKILL");
-    hub?.child.kill("SIGTERM");
-    setTimeout(() => hub?.child.kill("SIGKILL"), 3_000).unref();
-    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+      await rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 });
+    })();
+    return cleanupPromise;
   };
   // Ctrl-C, kill and a closed terminal all stop the throwaway hub too, not just this script.
   for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
     process.on(sig, () => {
-      cleanup();
-      process.exit(code);
+      void cleanup().finally(() => process.exit(code));
     });
   }
   // An uncaught error skips `finally`: still leave no Chrome or hub behind.
@@ -548,7 +559,7 @@ async function main() {
     console.error(`QA kit failed: ${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 1;
   } finally {
-    cleanup();
+    await cleanup();
   }
 }
 
