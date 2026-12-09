@@ -14,7 +14,7 @@
 | H05 | Continue, independent Critique, and Unstick | built | `apps/server/src/handoff/render.ts#Independent audit`, `apps/server/src/handoff/router.ts#suggestHandoffIntent`. |
 | H06 | Seam event and editable preview | built | `apps/server/src/server.ts#handoff.seam.prepared`, `apps/web/src/components/HandoffSeamBar.tsx#Preview / Edit handoff brief`. |
 | H07 | Qwen3.5-9B semantic worker | parked | Reopen when: Mac mini 24/7 cutover is complete and eval:handoff --live shows deterministic-only continuity gaps. |
-| H08 | Offline handoff replay and manual live eval | open | Accepted for ADR 0036. |
+| H08 | Offline handoff replay and manual live eval | built | `ops/eval-handoff.mjs#golden scenarios passed`, `ops/eval-handoff.mjs#SQLite replay`, `ops/eval-handoff.mjs#Live handoff evaluation is manual only`. |
 | H09 | Harden CLI telemetry and evaluate persistent Antigravity | partial | `packages/core/src/adapters/antigravityAdapter.ts#historicalDagError`, `packages/core/src/adapters/claudeCodeAdapter.ts#exclude-dynamic-system-prompt-sections`. Missing: Phase 5 ACP/stream pooling is parked. Reopen when: live profiling shows a continuity or latency gap that justifies pooling. |
 
 ## Facts that expire
