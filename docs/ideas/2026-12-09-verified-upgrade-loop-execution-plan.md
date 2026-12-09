@@ -22,20 +22,20 @@ button (N runs) -> evidence from real use, detectors, optional read-only scout
 
 Three Google accounts in parallel. Red test first, then frozen. Pilot size 300 production lines, 6 production files, 600 lines with tests. Claude Code builds it, one slice per session. Fail-closed review. Kill switch stays on until Luka turns it off after slice 1 merges.
 
-## What the code is today (checked 2026-12-09, `main` at `8c9166c`)
+## What the code is today (checked 2026-12-09, `main` at `8c9166c`; rows marked "slice 1" describe `feat/auto-run-merge-gate`)
 
 | Area | Today | Where |
 |---|---|---|
-| Merge check | `localChecks` runs typecheck, lint, test, build in the run's worktree. Nothing runs a check against the base. | `apps/server/src/autoRun/runner.ts` (`localChecks`) |
-| Review | Sends the first 12,000 characters of the diff to Sonnet medium. Approves on any error, timeout, bad JSON, no Claude adapter, or Claude 5-hour quota under 30%. | `apps/server/src/autoRun/service.ts` (`runPreMergeReview`) |
-| Size | 800 lines and 40 files, additions plus deletions, renames keep both paths, no production/test split. `diffStat` adds untracked files. | `autoRun/guardrails.ts` (`MAX_CHANGED_LINES`), `runner.ts` (`diffStat`) |
+| Merge check | Slice 1: `localChecks` (typecheck, lint, test, build in the run's worktree), then `prove`: the frozen proof files run on clean checkouts of the base and the head, one proof at a time. `checkMergeReady` needs a receipt and a review approval for the PR's head. | `apps/server/src/autoRun/runner.ts` (`localChecks`, `prove`, `mergeAuth`), `autoRun/proof.ts` (`verifyProof`), `autoRun/guardrails.ts` (`checkMergeReady`) |
+| Review | Slice 1: the whole diff in per-file chunks with a runner-built manifest, strict JSON, coverage checked by the runner. Only a complete approval of the PR's head counts; everything else leaves the PR `ready`. Sonnet medium, 10-minute timeout, one call, prompt capped at 240,000 characters. | `autoRun/review.ts` (`runReview`), `service.ts` (`reviewWithClaude`) |
+| Size | Slice 1: 300 production lines, 6 production files, 600 lines in total, 40 files, additions plus deletions, renames count both paths, `diffStat` adds untracked files. Paths are production, test or docs. | `autoRun/guardrails.ts` (`classifyPath`, `measureDiff`, `SIZE_LIMITS`), `runner.ts` (`diffStat`) |
 | Protected paths | Includes `ops/qa/`, `ops/prompts/`, `autoRun/`, `auth.ts`, adapters, `package*.json`, `.github/`, `docs/adr/`. Auto-runs cannot touch them; interactive sessions can. | `guardrails.ts` |
 | Topics | Three fixed lanes by account slot. A claim is a free-text file, two lines, per run. | `autoRun/prompt.ts` (`AUTO_RUN_LANES`), `runner.ts` |
 | Accounts | Slots 1-3, one agy home each (`accountHome`). A quota or 429 pushback pauses that slot for 24 h. | `runner.ts`, `ledger.ts`, `guardrails.ts` (`classifyPushback`) |
 | Model | `gemini-4-hydrogen`, effort `high`. | `guardrails.ts` |
 | Volume | Daily cap: default 3, maximum 15, Luka's app setting is 10. Every real run counts, whatever its status. | `ledger.ts` |
 | Repairs | 2 repair turns in the same agy conversation, 3 publish attempts, then held. | `runner.ts` (`MAX_REPAIRS`, `MAX_PUBLISH_ATTEMPTS`) |
-| Usage | Auto-run turns are logged with duration only. No token counts anywhere except `agy.log`. | `service.ts` (`recordAgentUsage`) |
+| Usage | Auto-run turns are logged with duration only. No token counts anywhere except `agy.log`. Slice 1: the review records Claude's token counts (when the adapter returns them) and its duration. | `service.ts` (`recordAgentUsage`, `reviewWithClaude`) |
 | QA kit | `ops/qa/shots.mjs` boots a hub with `AGY_BIN` and `CLAUDE_BIN` set to `/usr/bin/false`, so agent turns cannot run in it. `--script` drives a page. | `ops/qa/` |
 | Tests | Vitest includes `packages/*/test/**` and `apps/*/test/**`. `apps/web/test` holds pure-logic tests only (no DOM setup). The auto-run flow is tested with `fakeShell` and `fakeTurn`. | `vitest.config.ts`, `apps/server/test/helpers/autoRunFakes.ts`, `autoRunFlow.test.ts` |
 | Revert | `POST /api/auto-runs/:id/revert` opens a revert PR. There is no verdict or day-14 record. | `autoRun/routes.ts`, `service.ts` |
@@ -85,6 +85,26 @@ Done when:
 - `npm run typecheck`, `npm run lint`, `npm test` (includes `research check`) and `npm run build` pass.
 - The PR body lists what was and was not verified, and which UI claims still wait for slice 4.
 
+**What changed from the plan (slice 1, 2026-12-09):**
+
+- A control may also live in an existing test file that the change leaves byte-identical (checked at base and head), not only in the red commit. #51 needed it: neither of its `qaChrome` tests passes on the parent.
+- `failureText` is per failing test, and `proof.json` may instead be `{"untestable": "why"}`, which leaves the PR for Luka.
+- Already satisfied ends as `held` with `proof.status: "already-satisfied"` (no new run status); an open PR is closed with `--delete-branch`.
+- Oversize still gets the two repair turns it got before; the repair text now says to keep one outcome, never delete tests and never split. Then it is held.
+- The review runs after CI, only when everything else holds (`reviewPending`), in a new `reviewing` phase. One Claude call per head; over 240,000 characters it does not run.
+- Reverts (Luka pressed Revert) need neither proof nor review. The CLI fallback has no reviewer, so its runs never merge on their own.
+- Added `ops/proof-replay.mjs` to run the verifier on two real trees.
+- The research report was not imported: no path was given in the session.
+
+**Found for later slices:**
+
+- Vitest truncates arrays in assertion messages (`expected [ '--headless=new', …(10) ] to deeply equal ArrayContaining{…}`), so `failureText` can only use what the message shows. The prompt could ask for `expect(x, "message")` so the reason is explicit (slice 2 or 3).
+- The QA kit's sample auto-runs (in `ops/qa/`, protected) have no running run with a diff, so the new meter and the Review phase cannot be screenshotted yet (slice 4).
+- A steer that changes the topic keeps the old frozen proof; the run then ends `ready`. The steer prompt says nothing about the proof.
+- The proof lock is per process: the hub and the CLI fallback could prove at the same time (rare; the CLI only runs when the hub is down).
+- R6 leftovers: binary or generated files and moved source are not flagged by size; tests deleted outside the red commit are not flagged.
+- Cost per head: about 15-20 s for the proof pair (two APFS clones, two `packages/core` builds, two Vitest runs) and one Claude review per pushed head.
+
 ### Slice 2: the finding queue (R2, R8)
 
 Replace the three lanes with a queue of real, de-duplicated findings. Findings and observations in SQLite, canonical key with a unique index, atomic claim across the three accounts, tombstones, one source feeding it, the board shows claims. Ask Luka first: which source comes first (recommended: a one-tap "this got in my way" plus the QA kit's structured findings), and whether to add a read-only scout. Check ledger rows B10 and B12 before building.
@@ -109,8 +129,8 @@ Measure train saturation and real CI minutes. Area leases only if workers are id
 
 | Slice | Status | Branch | PR | Notes |
 |---|---|---|---|---|
-| 0 | Done 2026-12-09: ADR 0032, this plan, slice 1 kickoff | `fix/redesign-auto-runs-write-deep` | not yet open | Stacked on the audit and ADR 0031 commits |
-| 1 | Not started | | | |
+| 0 | Done 2026-12-09: ADR 0032, this plan, slice 1 kickoff | `fix/redesign-auto-runs-write-deep` | #53 (merged as `caffbe2`) | Stacked on the audit and ADR 0031 commits |
+| 1 | Built 2026-12-09, waiting for Luka's review and merge | `feat/auto-run-merge-gate` | not yet open | Proof verifier, fail-closed review, size policy; real two-tree run on #51 proved; kill switch still on |
 | 2 | Not started | | | |
 | 3 | Not started | | | |
 | 4 | Not started | | | |
