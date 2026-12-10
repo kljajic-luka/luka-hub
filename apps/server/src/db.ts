@@ -190,10 +190,13 @@ export interface AgentUsageSummary {
   lastUsedAt: string;
 }
 
+export const MAX_BOT_TURNS_PER_USER_MESSAGE = 2;
+
 export interface GrokRequestRecord {
   id: string;
   workspaceId: string;
   threadId: string | null;
+  userMessageId: string | null;
   personaId: string;
   personaHandle: string;
   personaRole: string;
@@ -211,6 +214,7 @@ export interface CreateGrokRequestInput {
   id: string;
   workspaceId: string;
   threadId?: string | null;
+  userMessageId?: string | null;
   personaId: string;
   personaHandle: string;
   personaRole: string;
@@ -355,6 +359,7 @@ interface GrokRequestRow {
   id: string;
   workspace_id: string;
   thread_id: string | null;
+  user_message_id: string | null;
   persona_id: string;
   persona_handle: string;
   persona_role: string;
@@ -532,6 +537,7 @@ function mapGrokRequest(row: GrokRequestRow): GrokRequestRecord {
     id: row.id,
     workspaceId: row.workspace_id,
     threadId: row.thread_id ?? null,
+    userMessageId: row.user_message_id ?? null,
     personaId: row.persona_id,
     personaHandle: row.persona_handle,
     personaRole: row.persona_role,
@@ -754,6 +760,7 @@ export class HubDatabase {
         id TEXT PRIMARY KEY,
         workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
         thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
+        user_message_id TEXT,
         persona_id TEXT NOT NULL,
         persona_handle TEXT NOT NULL,
         persona_role TEXT NOT NULL,
@@ -765,6 +772,20 @@ export class HubDatabase {
         webhook_triggered INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         replied_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS grok_drop_consumed (
+        request_id TEXT PRIMARY KEY,
+        file_path TEXT NOT NULL,
+        file_sha TEXT,
+        consumed_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS http_etag_cache (
+        url TEXT PRIMARY KEY,
+        etag TEXT NOT NULL,
+        body_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
 
       CREATE INDEX IF NOT EXISTS idx_threads_workspace_updated
@@ -899,6 +920,7 @@ export class HubDatabase {
     this.ensureColumn("threads", "participants_json", "TEXT");
     this.ensureColumn("threads", "current_turn_seq", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("threads", "ledger_version", "INTEGER NOT NULL DEFAULT 0");
+    this.ensureColumn("grok_requests", "user_message_id", "TEXT");
 
     // Covering composite indexes for hot queries (after ensureColumn ensures columns exist on legacy DBs).
     this.db.exec(`
@@ -1493,12 +1515,13 @@ export class HubDatabase {
     this.db
       .prepare(
         `INSERT INTO grok_requests (
-           id, workspace_id, thread_id, persona_id, persona_handle, persona_role,
+           id, workspace_id, thread_id, user_message_id, persona_id, persona_handle, persona_role,
            prompt, packed_prompt, result_path, status, webhook_triggered, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            workspace_id = excluded.workspace_id,
            thread_id = excluded.thread_id,
+           user_message_id = excluded.user_message_id,
            persona_id = excluded.persona_id,
            persona_handle = excluded.persona_handle,
            persona_role = excluded.persona_role,
@@ -1514,6 +1537,7 @@ export class HubDatabase {
         input.id,
         input.workspaceId,
         input.threadId ?? null,
+        input.userMessageId ?? null,
         input.personaId,
         input.personaHandle,
         input.personaRole,
@@ -1534,7 +1558,7 @@ export class HubDatabase {
   getGrokRequest(id: string): GrokRequestRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, thread_id, persona_id, persona_handle, persona_role,
+        `SELECT id, workspace_id, thread_id, user_message_id, persona_id, persona_handle, persona_role,
                 prompt, packed_prompt, result_path, status, reply_text, webhook_triggered,
                 created_at, replied_at
          FROM grok_requests WHERE id = ?`
@@ -1565,7 +1589,7 @@ export class HubDatabase {
     const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.db
       .prepare(
-        `SELECT id, workspace_id, thread_id, persona_id, persona_handle, persona_role,
+        `SELECT id, workspace_id, thread_id, user_message_id, persona_id, persona_handle, persona_role,
                 prompt, packed_prompt, result_path, status, reply_text, webhook_triggered,
                 created_at, replied_at
          FROM grok_requests
@@ -1605,6 +1629,112 @@ export class HubDatabase {
             .get()
     ) as unknown as { cnt: number };
     return Number(row?.cnt ?? 0);
+  }
+
+  isGrokDropConsumed(requestId: string): boolean {
+    const row = this.db
+      .prepare(`SELECT 1 AS found FROM grok_drop_consumed WHERE request_id = ?`)
+      .get(requestId) as unknown as { found: number } | undefined;
+    return Boolean(row?.found);
+  }
+
+  markGrokDropConsumed(input: {
+    requestId: string;
+    filePath: string;
+    fileSha?: string | null;
+  }): boolean {
+    return this.withWriteTx(() => {
+      const result = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO grok_drop_consumed (request_id, file_path, file_sha, consumed_at)
+           VALUES (?, ?, ?, ?)`
+        )
+        .run(input.requestId, input.filePath, input.fileSha ?? null, new Date().toISOString());
+      return Number(result.changes ?? 0) > 0;
+    });
+  }
+
+  getHttpEtagCache(url: string): { etag: string; body: unknown } | null {
+    const row = this.db
+      .prepare(`SELECT etag, body_json FROM http_etag_cache WHERE url = ?`)
+      .get(url) as unknown as { etag: string; body_json: string } | undefined;
+    if (!row) return null;
+    try {
+      return { etag: row.etag, body: JSON.parse(row.body_json) as unknown };
+    } catch {
+      return null;
+    }
+  }
+
+  putHttpEtagCache(url: string, etag: string, body: unknown): void {
+    this.withWriteTx(() => {
+      this.db
+        .prepare(
+          `INSERT INTO http_etag_cache (url, etag, body_json, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(url) DO UPDATE SET
+             etag = excluded.etag,
+             body_json = excluded.body_json,
+             updated_at = excluded.updated_at`
+        )
+        .run(url, etag, JSON.stringify(body), new Date().toISOString());
+    });
+  }
+
+  countBotTurnsSinceLastUserMessage(threadId: string): { userMessageId: string | null; count: number } {
+    const lastUser = this.db
+      .prepare(
+        `SELECT id, rowid, created_at
+         FROM messages
+         WHERE thread_id = ? AND role = 'user'
+         ORDER BY rowid DESC
+         LIMIT 1`
+      )
+      .get(threadId) as unknown as { id: string; rowid: number; created_at: string } | undefined;
+
+    if (lastUser) {
+      const grokRow = this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM grok_requests
+           WHERE thread_id = ?
+             AND (user_message_id = ? OR (user_message_id IS NULL AND created_at >= ?))`
+        )
+        .get(threadId, lastUser.id, lastUser.created_at) as unknown as { cnt: number };
+      const otherRow = this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM messages
+           WHERE thread_id = ?
+             AND rowid > ?
+             AND role = 'assistant'
+             AND COALESCE(json_extract(metadata_json, '$.bridge'), '') != 'grok'
+             AND COALESCE(json_extract(metadata_json, '$.grokRequestId'), '') = ''`
+        )
+        .get(threadId, lastUser.rowid) as unknown as { cnt: number };
+      return {
+        userMessageId: lastUser.id,
+        count: Number(grokRow?.cnt ?? 0) + Number(otherRow?.cnt ?? 0)
+      };
+    }
+
+    const grokRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM grok_requests WHERE thread_id = ?`)
+      .get(threadId) as unknown as { cnt: number };
+    const otherRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM messages
+         WHERE thread_id = ?
+           AND role = 'assistant'
+           AND COALESCE(json_extract(metadata_json, '$.bridge'), '') != 'grok'
+           AND COALESCE(json_extract(metadata_json, '$.grokRequestId'), '') = ''`
+      )
+      .get(threadId) as unknown as { cnt: number };
+    return {
+      userMessageId: null,
+      count: Number(grokRow?.cnt ?? 0) + Number(otherRow?.cnt ?? 0)
+    };
   }
 
   // ---- Review Queue (Distill + After-Turn Lesson Proposals) ----

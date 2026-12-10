@@ -34,6 +34,9 @@ export interface ServerConfig {
   grokBotWebhookSecret?: string;
   grokBotWebhookAuthHeader?: string;
   grokPersonaWebhookUrls: Record<string, string>;
+  hubDropRepo?: string;
+  hubDropGithubToken?: string;
+  hubDropPollSeconds: number;
   xaiApiKey?: string;
   expectedGithubUser: string;
   personalGitName?: string;
@@ -175,6 +178,12 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     grokBotWebhookSecret: process.env.GROK_BOT_WEBHOOK_SECRET || undefined,
     grokBotWebhookAuthHeader: process.env.GROK_BOT_WEBHOOK_AUTH_HEADER?.trim() || undefined,
     grokPersonaWebhookUrls,
+    hubDropRepo: process.env.HUB_DROP_REPO?.trim() || undefined,
+    hubDropGithubToken: process.env.HUB_DROP_GITHUB_TOKEN?.trim() || undefined,
+    hubDropPollSeconds: (() => {
+      const v = Number.parseInt(process.env.HUB_DROP_POLL_SECONDS || "10", 10);
+      return Number.isFinite(v) && v >= 1 ? Math.min(v, 300) : 10;
+    })(),
     xaiApiKey: process.env.XAI_API_KEY || undefined,
     expectedGithubUser: process.env.EXPECTED_GITHUB_USER || "kljajic-luka",
     personalGitName: process.env.PERSONAL_GIT_NAME || undefined,

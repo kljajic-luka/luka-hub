@@ -142,7 +142,7 @@ async function main() {
 
   // Late-bound: an update restarts through the same clean shutdown as SIGTERM.
   const lifecycle: { shutdown?: (code: number) => void } = {};
-  const { server, db, autoRun, updater, stopRetroScheduler } = createAppServer({
+  const { server, db, autoRun, updater, stopRetroScheduler, grokDropPoller } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, grokBotAdapter, grokModelAdapter],
     contextStore,
     grokBotAdapter,
@@ -178,6 +178,16 @@ async function main() {
             publicUrl: config.publicUrl,
             defaultCap: config.autoRunDailyCap,
             ciPollMs: config.autoRunCiPollSeconds * 1000,
+            log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
+          }
+        }
+      : {}),
+    ...(config.hubDropRepo && config.hubDropGithubToken
+      ? {
+          grokDrop: {
+            repo: config.hubDropRepo,
+            token: config.hubDropGithubToken,
+            pollMs: config.hubDropPollSeconds * 1000,
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
           }
         }
@@ -219,6 +229,12 @@ async function main() {
         `[luka-ai-hub] watch loop on: ${config.watchRepos.join(", ")} every ${config.watchIntervalMinutes} min, brief at ${config.morningBriefTime}${config.githubReadToken ? "" : " (no GitHub token: CI/PR skipped)"}`
       );
     }
+    if (grokDropPoller) {
+      grokDropPoller.start();
+      console.log(
+        `[luka-ai-hub] grok-drop polling ${config.hubDropRepo} every ${config.hubDropPollSeconds} s`
+      );
+    }
   });
 
   // Never leave a whisper-server child behind, however the hub exits.
@@ -231,6 +247,7 @@ async function main() {
     if (code === RESTART_EXIT_CODE) console.warn("[luka-ai-hub] restarting on the updated build");
     transcriber?.close();
     watch?.stop();
+    grokDropPoller?.stop();
     updater?.stop();
     stopRetroScheduler?.();
     // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
