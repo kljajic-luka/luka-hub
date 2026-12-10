@@ -110,6 +110,8 @@ export function buildBatonAugmentationHint(opts: {
   /** Role cards (or persona files); `pm` and `grok-pm` name the same role. */
   personas: readonly { id: string }[];
   sessionAgent: string;
+  /** False when Grok Bot is switched off, so agents are not told to use `grok-<name>`. */
+  grokAvailable?: boolean;
 }): string {
   const remaining = Math.max(0, opts.turnBudget - opts.turnsUsed);
   const roles = [...new Set(opts.personas.map((p) => roleIdOf(p.id)))];
@@ -121,7 +123,7 @@ export function buildBatonAugmentationHint(opts: {
     "```hub-baton",
     `{ "act": "propose", "confidence": 0.8, "artifacts": [], "next": "critic", "turns_left": ${Math.max(0, remaining - 1)}, "note": "1-line handoff note", "state_ops": [] }`,
     "```",
-    `Allowed \`next\` values: ${personaList} | session | luka | none. A persona replies in seconds; write \`grok-<name>\` only when you want Grok Bot's different model, which takes minutes. \`act\`: ${TURN_ACTS.join(" | ")}. \`confidence\`: 0 to 1. \`artifacts\`: files, PRs or links you produced.`,
+    `Allowed \`next\` values: ${personaList} | session | luka | none. A persona replies in seconds.${opts.grokAvailable === false ? "" : " Write `grok-<name>` only when you want Grok Bot's different model, which takes minutes."} \`act\`: ${TURN_ACTS.join(" | ")}. \`confidence\`: 0 to 1. \`artifacts\`: files, PRs or links you produced.`,
     `Optional \`state_ops\` record thread state: { "op": ${STATE_OP_KINDS.join(" | ")}, "text": "..." } (set_plan uses "steps": [...]; resolve_question takes the question's "id"). An unreadable card is sent back to you once to fix.`,
     "Rules: omit `hub-baton` (or set `next: \"luka\"`) whenever Luka should review or decide next; any `hub-baton` block is ignored if you also include `hub-questions`."
   ].join("\n");

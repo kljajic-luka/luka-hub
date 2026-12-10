@@ -65,7 +65,7 @@ interface MessageListProps {
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
   onCaptureFromMessage: (msg: ThreadMessage, kind: "idea" | "adr" | "state") => Promise<void>;
-  onCopyForGrok: (msg: ThreadMessage) => Promise<void>;
+  onCopyForGrok?: (msg: ThreadMessage) => Promise<void>;
   onSubmitGrokReply: (opts: {
     grokRequestId: string;
     reply: string;
@@ -111,7 +111,7 @@ interface MessageRowProps {
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
   onCapture: (msg: ThreadMessage, kind: "idea" | "adr" | "state") => Promise<void>;
-  onCopyForGrok: (msg: ThreadMessage) => Promise<void>;
+  onCopyForGrok?: (msg: ThreadMessage) => Promise<void>;
   onCopyText: (key: string, text: string) => Promise<void>;
   onToggleCompact: (msgId: string) => void;
   onGrokDraftChange: (grokReqId: string, value: string) => void;
@@ -689,13 +689,17 @@ const MessageRow = memo(function MessageRow({
                     Update STATE.md
                   </button>
                 </Popover.Close>
-                <div className="menu-sep" />
-                <Popover.Close asChild>
-                  <button type="button" className="menu-item" onClick={() => void onCopyForGrok(msg)}>
-                    <Copy className="h-4 w-4" />
-                    Copy for Grok
-                  </button>
-                </Popover.Close>
+                {onCopyForGrok && (
+                  <>
+                    <div className="menu-sep" />
+                    <Popover.Close asChild>
+                      <button type="button" className="menu-item" onClick={() => void onCopyForGrok(msg)}>
+                        <Copy className="h-4 w-4" />
+                        Copy for Grok
+                      </button>
+                    </Popover.Close>
+                  </>
+                )}
               </Popover.Content>
             </Popover.Portal>
           </Popover.Root>

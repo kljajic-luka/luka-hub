@@ -122,11 +122,12 @@ export function AgentStatusBar({
         : visual.shortName;
   const modeLabel = mode === "edit" ? "Edit" : "Ask";
 
+  // Grok Bot is off unless the server registers it (HUB_GROK_BOT=on).
   const rows = AGENT_ORDER.map((id) => ({
     id,
     visual: getAgentVisual(id),
     telemetry: agents.find((a) => a.id === id)
-  }));
+  })).filter((row) => row.id !== "grok" || row.telemetry);
   const modeControl = !alwaysEdit && (
     <div
       className="segmented shrink-0"
@@ -371,7 +372,9 @@ export function AgentStatusBar({
                 <div className="mt-2 flex flex-wrap items-center gap-1 px-1.5">
                   <span className="mr-1 text-[12px] text-[var(--text-muted)]">Runs on</span>
                   <div role="radiogroup" aria-label="Persona engine for this thread" className="contents">
-                    {PERSONA_ENGINE_OPTIONS.map((option) => {
+                    {PERSONA_ENGINE_OPTIONS.filter(
+                      (option) => option.id !== "grok" || agents.some((a) => a.id === "grok")
+                    ).map((option) => {
                       const active = option.id === personaEngine;
                       const offline =
                         option.id !== null &&

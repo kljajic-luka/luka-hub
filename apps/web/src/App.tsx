@@ -188,6 +188,7 @@ import { copyToClipboard, getAgentVisual, resolveThreadContextUsage } from "./ut
 import { handOffReply } from "./utils/handoff.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
 import {
+  PERSONA_AGENT,
   detectComposerPersona,
   isPersonaSelection,
   personaTargetOf,
@@ -809,13 +810,18 @@ export function App() {
     [activeThread?.autoRunId, autoRunState]
   );
 
+  /** Grok Bot is off unless the server registers it (HUB_GROK_BOT=on). Unknown until telemetry loads. */
+  const grokBotOff = telemetry ? !telemetry.agents.some((a) => a.id === "grok") : false;
+
   const selectedAgent = useMemo(() => {
-    if (activeThreadId && selectedAgentByThread[activeThreadId]) {
-      return selectedAgentByThread[activeThreadId]!;
-    }
-    if (activeThread?.activeAgent) return activeThread.activeAgent;
-    return selectedAgentByThread["__hub__"] ?? "claude";
-  }, [activeThread, activeThreadId, selectedAgentByThread]);
+    const pick =
+      (activeThreadId && selectedAgentByThread[activeThreadId]) ||
+      activeThread?.activeAgent ||
+      selectedAgentByThread["__hub__"] ||
+      "claude";
+    // A thread left on Grok keeps its role and runs it on the local persona engine.
+    return grokBotOff && pick === "grok" ? PERSONA_AGENT : pick;
+  }, [activeThread, activeThreadId, selectedAgentByThread, grokBotOff]);
 
   const loadWorkspaceDetails = useCallback(
     async (
@@ -3563,7 +3569,12 @@ export function App() {
 
       // A persona's error is retried as that persona: `errMsg.agent` is only its engine,
       // and the coding agent behind it may edit files.
-      const personaRetry = action.id === "ask_other_agent" ? null : personaTargetOf(errMsg);
+      const personaTarget = action.id === "ask_other_agent" ? null : personaTargetOf(errMsg);
+      // With Grok Bot off, an old Grok persona message is retried on the local persona engine.
+      const personaRetry =
+        personaTarget && grokBotOff && personaTarget.agent === "grok"
+          ? { agent: PERSONA_AGENT, persona: personaTarget.persona.replace(/^grok-/, "") }
+          : personaTarget;
       const nextAgent =
         action.id === "ask_other_agent" && action.targetAgent
           ? action.targetAgent
@@ -3583,6 +3594,7 @@ export function App() {
     [
       activeThread,
       executePromptInThread,
+      grokBotOff,
       handleCompactSession,
       handlePickCapacity,
       selectedAgent,
@@ -4345,7 +4357,7 @@ export function App() {
                       onContinueInterrupted={handleContinueInterrupted}
                       onHandoff={handleHandoff}
                       onCaptureFromMessage={handleCaptureFromMessage}
-                      onCopyForGrok={handleCopyForGrok}
+                      onCopyForGrok={grokBotOff ? undefined : handleCopyForGrok}
                       onSubmitGrokReply={handleSubmitGrokReply}
                       onOpenFileDiff={openDiff}
                       onOpenOutput={openOutputPreview}

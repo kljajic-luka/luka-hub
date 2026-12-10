@@ -59,6 +59,11 @@ describe("Day one teammate selection", () => {
     expect(pickDefaultTeammate(choices)).toBe("antigravity");
   });
 
+  it("leaves Grok out when the server does not register it (Grok Bot off)", () => {
+    const choices = resolveTeammateChoices([makeAgent("antigravity", true), makeAgent("claude", true)], []);
+    expect(choices.map((c) => c.id)).toEqual(["antigravity", "claude"]);
+  });
+
   it("falls back to Claude when Antigravity is unavailable or low on quota", () => {
     const unavail = resolveTeammateChoices(
       [makeAgent("antigravity", false, { unavailableReason: "Sign in to Google AI Pro first." }), makeAgent("claude", true), makeAgent("grok", true)],

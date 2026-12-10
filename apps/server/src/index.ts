@@ -98,13 +98,17 @@ async function main() {
   });
   late.accounts = accounts;
 
-  const grokBotAdapter = new GrokBotAdapter({
-    hubDir: config.hubDir,
-    webhookUrl: config.grokBotWebhookUrl,
-    webhookSecret: config.grokBotWebhookSecret,
-    webhookAuthHeader: config.grokBotWebhookAuthHeader,
-    personaWebhookUrls: config.grokPersonaWebhookUrls
-  });
+  // Off switch: with HUB_GROK_BOT unset or not "on", Grok Bot is not registered,
+  // no webhook fires and hub-drop is never polled. Personas run on Claude/agy.
+  const grokBotAdapter = config.grokBotEnabled
+    ? new GrokBotAdapter({
+        hubDir: config.hubDir,
+        webhookUrl: config.grokBotWebhookUrl,
+        webhookSecret: config.grokBotWebhookSecret,
+        webhookAuthHeader: config.grokBotWebhookAuthHeader,
+        personaWebhookUrls: config.grokPersonaWebhookUrls
+      })
+    : undefined;
 
   const grokModelAdapter = new GrokModelAdapter({
     apiKey: config.xaiApiKey
@@ -154,7 +158,7 @@ async function main() {
   // Late-bound: an update restarts through the same clean shutdown as SIGTERM.
   const lifecycle: { shutdown?: (code: number) => void } = {};
   const { server, db, autoRun, updater, stopRetroScheduler, grokDropPoller } = createAppServer({
-    adapters: [claudeAdapter, antigravityAdapter, grokBotAdapter, grokModelAdapter],
+    adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
     contextStore,
     grokBotAdapter,
     expectedGithubUser: config.expectedGithubUser,
@@ -197,7 +201,7 @@ async function main() {
           }
         }
       : {}),
-    ...(config.hubDropRepo && config.hubDropGithubToken
+    ...(config.grokBotEnabled && config.hubDropRepo && config.hubDropGithubToken
       ? {
           grokDrop: {
             repo: config.hubDropRepo,
