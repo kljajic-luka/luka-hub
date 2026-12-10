@@ -28,6 +28,7 @@ import {
   type ContextStore,
   type ContextWindowUsage,
   type DecisionStatus,
+  type EffortLevel,
   type ExecutionMode,
   type FileChangeSummary,
   type GrokBotAdapter,
@@ -127,6 +128,15 @@ import {
   type BtwPreset
 } from "./btw.js";
 import { MAX_TIDY_CHARS, buildVoiceTidyPrompt, cleanTidyOutput } from "./voiceTidy.js";
+import {
+  MAX_PROMPT_TIDY_CHARS,
+  TidyFailure,
+  assembleTidyContext,
+  listRepoFiles,
+  runPromptTidy,
+  type TidyAnswer,
+  type TidyRunner
+} from "./promptTidy.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { createToolEvidenceCollector, isHandoffAgent } from "./handoff/capture.js";
 import { estimateHandoffTokens, HANDOFF_TOKEN_LIMIT } from "./handoff/render.js";
@@ -2548,6 +2558,130 @@ export function createAppServer(deps: AppServerDeps) {
       ...(fast.label ? { modelLabel: fast.label } : {}),
       durationMs: Date.now() - startedAt
     });
+  });
+
+  /**
+   * Tidy up any prompt (ADR 0038): Claude Sonnet on the personal login, Antigravity's
+   * saved model when Claude can't. Returns questions or the rewritten prompt; it never
+   * sends anything to an agent.
+   */
+  app.post("/api/prompt/tidy", async (c) => {
+    const body = await readJsonBody<{
+      text?: string;
+      workspaceId?: string;
+      threadId?: string;
+      answers?: unknown;
+      skipQuestions?: boolean;
+    }>(c);
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text) throw new HttpError(400, "text is required");
+    if (text.length > MAX_PROMPT_TIDY_CHARS) throw new HttpError(413, "This prompt is too long to tidy.");
+    const answers: TidyAnswer[] | undefined = Array.isArray(body.answers)
+      ? body.answers
+          .filter((a): a is TidyAnswer => Boolean(a) && typeof a.question === "string" && typeof a.answer === "string")
+          .slice(0, 3)
+          .map((a) => ({ question: a.question.slice(0, 300), answer: a.answer.slice(0, 600) }))
+      : undefined;
+    const thread = body.threadId ? db.getThread(body.threadId) : null;
+    const { workspace, store } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
+
+    const runners: TidyRunner[] = [];
+    for (const id of ["claude", "antigravity"]) {
+      const adapter = adapterMap.get(id);
+      if (!adapter || adapter.stub || !(await adapter.available().catch(() => false))) continue;
+      const catalog: BtwModelCatalog | undefined =
+        deps.accounts && isAccountAgent(adapter.id)
+          ? await deps.accounts.modelCatalog(adapter.id).catch(() => undefined)
+          : undefined;
+      let model: string | undefined;
+      let effort: EffortLevel | undefined;
+      let modelLabel: string | undefined;
+      if (id === "claude") {
+        model = "sonnet";
+        effort = "medium";
+        modelLabel = catalog?.models.find((m) => m.id === "sonnet")?.label ?? "Sonnet";
+      } else {
+        // Antigravity keeps Luka's saved model; only the label is looked up.
+        const saved = catalog?.models.find((m) => m.id === catalog.selection?.model);
+        modelLabel = saved?.label;
+      }
+      const name = id === "claude" ? `Claude ${modelLabel}` : modelLabel ? `Antigravity (${modelLabel})` : "Antigravity";
+      runners.push({
+        id,
+        name,
+        ...(modelLabel ? { modelLabel } : {}),
+        run: async (prompt, signal) => {
+          const res = await adapter.send({
+            prompt,
+            cwd: workspace.path,
+            executionMode: "ask",
+            workspaceName: workspace.name,
+            sideQuestion: true,
+            signal,
+            ...(model ? { model } : {}),
+            ...(effort ? { effort } : {})
+          });
+          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}) };
+        }
+      });
+    }
+    if (runners.length === 0) throw new HttpError(503, "No agent is available to tidy right now.");
+
+    const [rules, state, repoFiles] = await Promise.all([
+      store.readRules().catch(() => ""),
+      store.readState().catch(() => ""),
+      workspace.kind === "repo" ? listRepoFiles(workspace.path) : Promise.resolve([] as string[])
+    ]);
+    const recent = thread
+      ? db
+          .listMessages(thread.id)
+          .filter((m) => m.role === "user" || m.role === "assistant")
+          .slice(-6)
+          .map((m) => ({ role: m.role, content: m.content }))
+      : [];
+    const context = assembleTidyContext({ text, workspaceName: workspace.name, rules, state, repoFiles, thread: recent });
+
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error("timed out")), VOICE_TIDY_TIMEOUT_MS);
+    const onClientGone = () => abort.abort(new Error("cancelled"));
+    c.req.raw.signal?.addEventListener("abort", onClientGone, { once: true });
+    const startedAt = Date.now();
+    try {
+      const outcome = await runPromptTidy({
+        text,
+        context,
+        repoFiles,
+        ...(answers ? { answers } : {}),
+        skippedQuestions: body.skipQuestions === true,
+        runners,
+        signal: abort.signal,
+        onAttempt: (runner, result, durationMs) => {
+          db.recordAgentUsage({
+            agent: runner.id,
+            workspaceId: workspace.id,
+            threadId: thread?.id ?? null,
+            model: runner.id === "claude" ? "sonnet" : null,
+            kind: "prompt_tidy",
+            response: { text: result.text, ...(result.error ? { error: result.error } : {}) },
+            durationMs
+          });
+        }
+      });
+      return c.json({ ...outcome, durationMs: Date.now() - startedAt });
+    } catch (err) {
+      if (abort.signal.aborted) {
+        const reason = abort.signal.reason instanceof Error ? abort.signal.reason.message : "";
+        throw new HttpError(reason === "timed out" ? 504 : 499, reason === "timed out"
+          ? "Tidy up took longer than 3 minutes and was stopped. Your text is unchanged."
+          : "Cancelled.");
+      }
+      const agent = err instanceof TidyFailure ? err.agent ?? "claude" : "claude";
+      const raw = err instanceof Error ? err.message : String(err);
+      throw new HttpError(502, friendlyBtwError(agent, raw).replace(", so the question was dropped", ""));
+    } finally {
+      clearTimeout(timer);
+      c.req.raw.signal?.removeEventListener("abort", onClientGone);
+    }
   });
 
   app.post("/api/handoff", async (c) => {
