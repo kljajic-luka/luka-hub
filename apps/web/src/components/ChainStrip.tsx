@@ -1,6 +1,7 @@
 import { Check, Loader2, PauseCircle, X } from "lucide-react";
 import { useState } from "react";
 import type { ActiveChainState } from "../types.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 
 interface ChainStripProps {
   chain: ActiveChainState;
@@ -48,12 +49,14 @@ export function ChainStrip({ chain, onApproveStep2, onCancel }: ChainStripProps)
       {chain.phase === "awaiting_approval" && (
         <div className="mt-3 space-y-2">
           {editingPrompt && (
-            <textarea
-              rows={4}
-              value={promptDraft}
-              onChange={(e) => setPromptDraft(e.target.value)}
-              className="field resize-none"
-            />
+            <FieldWithCopy value={promptDraft} label="step 2 prompt" multiline>
+              <textarea
+                rows={4}
+                value={promptDraft}
+                onChange={(e) => setPromptDraft(e.target.value)}
+                className="field resize-none pr-9"
+              />
+            </FieldWithCopy>
           )}
 
           <div className="flex flex-wrap items-center justify-end gap-1.5">

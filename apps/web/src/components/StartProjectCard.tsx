@@ -3,6 +3,7 @@ import type { AccountSnapshot, AgentTelemetry } from "../types.ts";
 import { pickDefaultTeammate, resolveTeammateChoices, type TeammateId } from "../utils/dayOne.ts";
 import { toneDotClass } from "../utils/format.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 
 const MAX_INTENTION_CHARS = 2000;
 
@@ -88,32 +89,36 @@ export function StartProjectCard({
 
         <label className="block">
           <span className="sr-only">Your intention</span>
-          <textarea
-            ref={textareaRef}
-            value={intention}
-            onChange={(e) => setIntention(e.target.value)}
-            onKeyDown={onKeyDown}
-            readOnly={busy}
-            rows={prominent ? 4 : 3}
-            maxLength={MAX_INTENTION_CHARS}
-            placeholder="e.g. A small website for my bakery with a menu and pickup orders"
-            className="field resize-y leading-6"
-            aria-describedby={error ? "start-project-error" : undefined}
-            aria-invalid={error ? true : undefined}
-          />
+          <FieldWithCopy value={intention} label="project intention" multiline>
+            <textarea
+              ref={textareaRef}
+              value={intention}
+              onChange={(e) => setIntention(e.target.value)}
+              onKeyDown={onKeyDown}
+              readOnly={busy}
+              rows={prominent ? 4 : 3}
+              maxLength={MAX_INTENTION_CHARS}
+              placeholder="e.g. A small website for my bakery with a menu and pickup orders"
+              className="field resize-y pr-9 leading-6"
+              aria-describedby={error ? "start-project-error" : undefined}
+              aria-invalid={error ? true : undefined}
+            />
+          </FieldWithCopy>
         </label>
 
         <label className="block text-[12px] text-[var(--text-secondary)]">
           Name <span className="text-[var(--text-subtle)]">(optional, otherwise picked from your words)</span>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            readOnly={busy}
-            maxLength={60}
-            placeholder="Tiny Bakery"
-            className="field mt-1"
-            autoCapitalize="words"
-          />
+          <FieldWithCopy value={name} label="project name" className="mt-1">
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              readOnly={busy}
+              maxLength={60}
+              placeholder="Tiny Bakery"
+              className="field pr-9"
+              autoCapitalize="words"
+            />
+          </FieldWithCopy>
         </label>
 
         <div>

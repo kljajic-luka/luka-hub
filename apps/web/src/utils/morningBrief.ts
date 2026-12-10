@@ -10,6 +10,12 @@ export function briefDateFromSearch(search: string): string | null {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 }
 
+/** `?thread=<id>` (iPhone push notification deep link) or null. */
+export function threadIdFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get("thread")?.trim();
+  return value ? value : null;
+}
+
 /**
  * Show a pending brief until Luka gives a verdict or hides it for the session.
  * A brief opened from the push (`?brief=`) always shows, verdict or not.

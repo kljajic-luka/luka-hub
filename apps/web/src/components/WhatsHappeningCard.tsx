@@ -24,6 +24,7 @@ import {
   type LucideIcon
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { CopyFieldButton } from "./CopyFieldButton.tsx";
 import type {
   AgentActivityItem,
   BtwCard,
@@ -834,6 +835,7 @@ function WhatsHappeningBody({
             enterKeyHint="send"
             className="min-w-0 flex-1 bg-transparent py-1 text-[16px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-subtle)] sm:text-[13px]"
           />
+          <CopyFieldButton value={question} label="/btw question" compact />
           <div
             role="radiogroup"
             aria-label="Which agent answers"

@@ -16,6 +16,7 @@ import {
   Square
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
   AgyAccountInfo,
   FileChangeSummary,
@@ -522,13 +523,15 @@ const MessageRow = memo(function MessageRow({
             </button>
           </div>
 
-          <textarea
-            rows={3}
-            placeholder="Paste Grok's reply here…"
-            value={grokDraft}
-            onChange={(e) => onGrokDraftChange(grokReqId, e.target.value)}
-            className="field resize-none"
-          />
+          <FieldWithCopy value={grokDraft} label="Grok reply" multiline>
+            <textarea
+              rows={3}
+              placeholder="Paste Grok's reply here…"
+              value={grokDraft}
+              onChange={(e) => onGrokDraftChange(grokReqId, e.target.value)}
+              className="field resize-none pr-9"
+            />
+          </FieldWithCopy>
 
           <div className="flex justify-end">
             <button

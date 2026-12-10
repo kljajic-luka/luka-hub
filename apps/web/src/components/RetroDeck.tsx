@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, Pencil, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { LessonEvaluation, LessonProvenance, RetroReceipt, ReviewItemRecord } from "../types.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 
 /** Lesson-ladder rungs available in slice 1 (ADR 0025). */
 type LessonForm = "lesson" | "agents-rule";
@@ -214,21 +215,25 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
 
         {editing ? (
           <div className="space-y-2">
-            <input
-              value={trigger}
-              onChange={(e) => setTrigger(e.target.value)}
-              placeholder="When…"
-              aria-label="Situation"
-              className="field"
-            />
-            <textarea
-              rows={2}
-              value={rule}
-              onChange={(e) => setRule(e.target.value)}
-              placeholder="What to do"
-              aria-label="Rule"
-              className="field resize-none"
-            />
+            <FieldWithCopy value={trigger} label="situation">
+              <input
+                value={trigger}
+                onChange={(e) => setTrigger(e.target.value)}
+                placeholder="When…"
+                aria-label="Situation"
+                className="field pr-9"
+              />
+            </FieldWithCopy>
+            <FieldWithCopy value={rule} label="rule" multiline>
+              <textarea
+                rows={2}
+                value={rule}
+                onChange={(e) => setRule(e.target.value)}
+                placeholder="What to do"
+                aria-label="Rule"
+                className="field resize-none pr-9"
+              />
+            </FieldWithCopy>
             {isRepo && (
               <div role="radiogroup" aria-label="Where it goes" className="flex flex-wrap gap-1.5">
                 {(Object.keys(FORM_LABEL) as LessonForm[]).map((f) => (

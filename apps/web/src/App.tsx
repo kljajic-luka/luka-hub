@@ -67,6 +67,7 @@ import {
   followAutoRuns,
   markAutoRunsSeen,
   reportFindingExposure,
+  reportNotificationPresence,
   steerAutoRun
 } from "./api.ts";
 import { AgentStatusBar } from "./components/AgentStatusBar.tsx";
@@ -90,7 +91,9 @@ import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
+import { CopyFieldButton } from "./components/CopyFieldButton.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
+import { useMobileViewport } from "./hooks/useMobileViewport.ts";
 import { TidyPanel } from "./components/TidyPanel.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { FrictionButton } from "./components/FrictionButton.tsx";
@@ -177,7 +180,7 @@ import {
 } from "./utils/capacity.ts";
 import { copyToClipboard, getAgentVisual, resolveThreadContextUsage } from "./utils/format.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
-import { briefDateFromSearch } from "./utils/morningBrief.ts";
+import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts";
 import { seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import {
@@ -289,6 +292,7 @@ function deriveThreadTitle(prompt: string): string {
 }
 
 export function App() {
+  useMobileViewport();
   const canAutoReloadRef = useRef(true);
   // ADR 0028: only reload stale build when idle and no unsaved composer drafts exist.
   useReloadOnNewBuild(() => canAutoReloadRef.current);
@@ -298,7 +302,10 @@ export function App() {
   const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
     () => new URLSearchParams(window.location.search).get("autoRuns") === "1"
   );
-  const initialSavedThreadId = useMemo(() => openedBriefDate ? null : getSavedLastThreadId(), [openedBriefDate]);
+  const initialSavedThreadId = useMemo(
+    () => (openedBriefDate ? null : (threadIdFromSearch(window.location.search) ?? getSavedLastThreadId())),
+    [openedBriefDate]
+  );
   const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
   const [booting, setBooting] = useState(true);
   const [identity, setIdentity] = useState<AuthIdentity | null>(null);
@@ -960,7 +967,9 @@ export function App() {
         setAuthBlocked(false);
 
         if (opts?.initialBoot) {
-          const savedId = openedBriefDate ? null : getSavedLastThreadId();
+          const savedId = openedBriefDate
+            ? null
+            : (threadIdFromSearch(window.location.search) ?? getSavedLastThreadId());
           const workspacesPromise = fetchWorkspaces(true);
           const threadsPromise = fetchThreads();
 
@@ -1083,6 +1092,23 @@ export function App() {
     initialBootedRef.current = true;
     void refreshAll({ initialBoot: true });
   }, [refreshAll]);
+
+  // ADR 0039: tell the push service which thread Luka is actively viewing so phone pushes stay calm.
+  useEffect(() => {
+    if (booting) return;
+    const ping = () => {
+      const visible = typeof document !== "undefined" && document.visibilityState === "visible";
+      const threadHere = viewMode === "thread" ? activeThreadId : null;
+      void reportNotificationPresence(threadHere, visible);
+    };
+    ping();
+    const timer = window.setInterval(ping, 20_000);
+    document.addEventListener("visibilitychange", ping);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", ping);
+    };
+  }, [activeThreadId, booting, viewMode]);
 
   // Poll active runs lightly when any thread is busy or on CompanyHub
   useEffect(() => {
@@ -4463,6 +4489,7 @@ export function App() {
                     />
 
                     <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                      <CopyFieldButton value={prompt} label="message" compact />
                       <ContextRing
                         thread={activeThread}
                         selectedAgent={selectedAgent}

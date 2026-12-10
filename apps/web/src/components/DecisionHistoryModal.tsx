@@ -3,6 +3,7 @@ import { GitCommitHorizontal, History, Plus, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { createDecision, fetchDecisionHistory } from "../api.ts";
 import type { DecisionRecord } from "../types.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
@@ -177,37 +178,45 @@ export function DecisionHistoryModal({
                   {currentRecord ? `Supersede "${currentRecord.topic}"` : "Record a decision"}
                 </div>
                 {!currentRecord && (
-                  <input
-                    required
-                    placeholder="Topic (e.g. Memory Model)"
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value)}
-                    className="field"
-                  />
+                  <FieldWithCopy value={topic} label="decision topic">
+                    <input
+                      required
+                      placeholder="Topic (e.g. Memory Model)"
+                      value={topic}
+                      onChange={(e) => setTopic(e.target.value)}
+                      className="field pr-9"
+                    />
+                  </FieldWithCopy>
                 )}
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Decision (what we decided)"
-                  value={decision}
-                  onChange={(e) => setDecision(e.target.value)}
-                  className="field resize-none"
-                />
-                <textarea
-                  required
-                  rows={2}
-                  placeholder="Why (reasoning / trade-offs)"
-                  value={why}
-                  onChange={(e) => setWhy(e.target.value)}
-                  className="field resize-none"
-                />
-                {currentRecord && (
-                  <input
-                    placeholder="What changed and why? (optional)"
-                    value={changeSummary}
-                    onChange={(e) => setChangeSummary(e.target.value)}
-                    className="field"
+                <FieldWithCopy value={decision} label="decision" multiline>
+                  <textarea
+                    required
+                    rows={3}
+                    placeholder="Decision (what we decided)"
+                    value={decision}
+                    onChange={(e) => setDecision(e.target.value)}
+                    className="field resize-none pr-9"
                   />
+                </FieldWithCopy>
+                <FieldWithCopy value={why} label="decision reasoning" multiline>
+                  <textarea
+                    required
+                    rows={2}
+                    placeholder="Why (reasoning / trade-offs)"
+                    value={why}
+                    onChange={(e) => setWhy(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
+                {currentRecord && (
+                  <FieldWithCopy value={changeSummary} label="change summary">
+                    <input
+                      placeholder="What changed and why? (optional)"
+                      value={changeSummary}
+                      onChange={(e) => setChangeSummary(e.target.value)}
+                      className="field pr-9"
+                    />
+                  </FieldWithCopy>
                 )}
                 <div className="flex justify-end gap-2 pt-1">
                   {currentRecord && (

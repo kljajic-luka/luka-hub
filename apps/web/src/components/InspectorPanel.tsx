@@ -1,5 +1,11 @@
 import { Bell, ChevronRight, Moon, Plus, RefreshCw, Sparkles, Sun, UploadCloud, X, Zap } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  fetchNotificationSettings,
+  saveNotificationSettings,
+  sendTestNotification,
+  type NotificationSettings
+} from "../api.ts";
 import type {
   AuthIdentity,
   BrainSyncResult,
@@ -144,6 +150,51 @@ export function InspectorPanel({
   const [outputFilter, setOutputFilter] = useState<RunOutputKind | "all">("all");
   const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
   const [notifEnabled, setNotifEnabled] = useState(() => readNotificationsEnabled());
+  const [pushState, setPushState] = useState<{
+    settings: NotificationSettings;
+    configured: boolean;
+    provider: string;
+  } | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNote, setPushNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchNotificationSettings()
+      .then((res) => {
+        if (!cancelled) setPushState(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function updatePush(patch: Parameters<typeof saveNotificationSettings>[0]) {
+    setPushBusy(true);
+    setPushNote(null);
+    try {
+      const next = await saveNotificationSettings(patch);
+      setPushState(next);
+    } catch (err) {
+      setPushNote(err instanceof Error ? err.message : "Could not save push settings");
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function handleTestPush() {
+    setPushBusy(true);
+    setPushNote(null);
+    try {
+      await sendTestNotification();
+      setPushNote("Test notification sent to iPhone.");
+    } catch (err) {
+      setPushNote(err instanceof Error ? err.message : "Could not send test notification");
+    } finally {
+      setPushBusy(false);
+    }
+  }
 
   const notifStatusLabel = !isDesktopNotificationSupported()
     ? "Unavailable"
@@ -696,6 +747,104 @@ export function InspectorPanel({
                   </Row>
                 )}
               </Group>
+
+              {pushState && (
+                <div className="mt-3 rounded-xl bg-[var(--bg-card)] p-3 hairline">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                        iPhone push notifications
+                      </div>
+                      <div className="text-[11.5px] text-[var(--text-muted)]">
+                        {pushState.configured ? `Via ${pushState.provider}` : "Not configured (HUB_PUSH_NTFY_URL)"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void updatePush({ enabled: !pushState.settings.enabled })}
+                      className={`btn btn-sm min-h-[44px] lg:min-h-0 ${
+                        pushState.settings.enabled ? "btn-primary" : "btn-ghost"
+                      }`}
+                    >
+                      {pushState.settings.enabled ? "On" : "Off"}
+                    </button>
+                  </div>
+
+                  {pushState.settings.enabled && (
+                    <div className="mt-2.5 space-y-2 border-t border-[var(--border-hairline)] pt-2.5">
+                      <div className="grid grid-cols-2 gap-1.5 text-[12px]">
+                        {(
+                          [
+                            ["needsYou", "Needs you"],
+                            ["done", "Session done"],
+                            ["error", "Run failed"],
+                            ["stalled", "Run stalled"],
+                            ["quota", "Quota limit"],
+                            ["pr", "PR & CI"]
+                          ] as const
+                        ).map(([key, label]) => (
+                          <label key={key} className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
+                            <input
+                              type="checkbox"
+                              disabled={pushBusy}
+                              checked={pushState.settings.events[key]}
+                              onChange={(e) =>
+                                void updatePush({ events: { [key]: e.target.checked } })
+                              }
+                            />
+                            <span>{label}</span>
+                          </label>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2 text-[12px]">
+                        <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
+                          <input
+                            type="checkbox"
+                            disabled={pushBusy}
+                            checked={pushState.settings.quietHours.enabled}
+                            onChange={(e) =>
+                              void updatePush({ quietHours: { enabled: e.target.checked } })
+                            }
+                          />
+                          <span>
+                            Quiet hours ({pushState.settings.quietHours.start}–{pushState.settings.quietHours.end})
+                          </span>
+                        </label>
+                        {pushState.settings.quietHours.enabled && (
+                          <label className="flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+                            <input
+                              type="checkbox"
+                              disabled={pushBusy}
+                              checked={pushState.settings.quietHours.allowUrgent}
+                              onChange={(e) =>
+                                void updatePush({ quietHours: { allowUrgent: e.target.checked } })
+                              }
+                            />
+                            <span>Urgent bypasses</span>
+                          </label>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={pushBusy || !pushState.configured}
+                          onClick={() => void handleTestPush()}
+                          className="btn btn-ghost btn-sm min-h-[44px] lg:min-h-0"
+                        >
+                          <Bell className="h-3.5 w-3.5" />
+                          Send test push
+                        </button>
+                        {pushNote && (
+                          <span className="text-[11.5px] text-[var(--text-muted)]">{pushNote}</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <details className="group mt-3">
                 <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]">

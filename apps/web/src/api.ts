@@ -1501,3 +1501,129 @@ export async function reportFindingExposure(payload: { route: string; surface?: 
 export async function fetchAutoRunOutcomes(): Promise<AutoRunCohortView | { enabled: false }> {
   return apiJson<AutoRunCohortView | { enabled: false }>("/api/auto-runs/outcomes");
 }
+
+// ---- Branch Pull Requests (ADR 0039) ----
+
+export type PrCheckStatus = "passing" | "pending" | "failing" | "none";
+
+export interface BranchPrInfo {
+  number: number;
+  url: string;
+  title: string;
+  state: "OPEN" | "CLOSED" | "MERGED" | string;
+  isDraft: boolean;
+  mergeable: string;
+  headRefName: string;
+  baseRefName: string;
+  checkStatus: PrCheckStatus;
+  failingChecks: string[];
+  totalChecks: number;
+  passedChecks: number;
+}
+
+export async function fetchBranchPr(workspaceId: string, threadId?: string | null): Promise<{
+  branch: string;
+  pr: BranchPrInfo | null;
+}> {
+  const params = new URLSearchParams({ workspaceId });
+  if (threadId) params.set("threadId", threadId);
+  return apiJson(`/api/git/pr?${params.toString()}`);
+}
+
+export async function publishBranchPr(payload: {
+  workspaceId: string;
+  threadId?: string | null;
+  title?: string;
+  body?: string;
+  draft?: boolean;
+}): Promise<{
+  workspaceId: string;
+  threadId: string | null;
+  created: boolean;
+  branch: string;
+  pr: BranchPrInfo;
+}> {
+  return apiJson("/api/git/pr/publish", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function mergeBranchPr(payload: {
+  workspaceId: string;
+  threadId?: string | null;
+  prNumber?: number;
+  waitForChecks?: boolean;
+}): Promise<{
+  workspaceId: string;
+  threadId: string | null;
+  status: "merged" | "auto_merge_enabled" | "pending";
+  branch: string;
+  pr: BranchPrInfo;
+  message: string;
+}> {
+  return apiJson("/api/git/pr/merge", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+// ---- iPhone Push Notifications (ADR 0039) ----
+
+export interface NotificationSettings {
+  enabled: boolean;
+  events: {
+    needsYou: boolean;
+    done: boolean;
+    error: boolean;
+    stalled: boolean;
+    quota: boolean;
+    pr: boolean;
+  };
+  quietHours: {
+    enabled: boolean;
+    start: string;
+    end: string;
+    allowUrgent: boolean;
+  };
+}
+
+export type NotificationSettingsPatch = {
+  enabled?: boolean;
+  events?: Partial<NotificationSettings["events"]>;
+  quietHours?: Partial<NotificationSettings["quietHours"]>;
+};
+
+export async function fetchNotificationSettings(): Promise<{
+  settings: NotificationSettings;
+  configured: boolean;
+  provider: string;
+}> {
+  return apiJson("/api/notifications/settings");
+}
+
+export async function saveNotificationSettings(patch: NotificationSettingsPatch): Promise<{
+  settings: NotificationSettings;
+  configured: boolean;
+  provider: string;
+}> {
+  return apiJson("/api/notifications/settings", {
+    method: "PUT",
+    body: JSON.stringify(patch)
+  });
+}
+
+export async function sendTestNotification(): Promise<{ ok: boolean }> {
+  return apiJson("/api/notifications/test", { method: "POST" });
+}
+
+export async function reportNotificationPresence(threadId: string | null, visible: boolean): Promise<void> {
+  try {
+    await apiJson("/api/notifications/presence", {
+      method: "POST",
+      body: JSON.stringify({ threadId, visible })
+    });
+  } catch {
+    // Presence updates are best-effort.
+  }
+}

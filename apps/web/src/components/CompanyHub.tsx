@@ -25,6 +25,7 @@ import type {
   WorkspaceWithMeta
 } from "../types.ts";
 import { formatRelativeTime } from "../utils/format.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import { HubUpdateCard } from "./HubUpdateCard.tsx";
 import { MorningBriefCard } from "./MorningBriefCard.tsx";
 import { StartProjectCard } from "./StartProjectCard.tsx";
@@ -129,15 +130,17 @@ function RoleMapForm({
         {ROLE_FIELDS.map((field) => (
           <label key={field.key} className="block text-[12px] text-[var(--text-secondary)]">
             {field.label}
-            <input
-              value={draft[field.key]}
-              onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
-              placeholder={field.placeholder}
-              className="field mt-1 font-mono text-[12.5px]"
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-            />
+            <FieldWithCopy value={draft[field.key]} label={field.label} className="mt-1">
+              <input
+                value={draft[field.key]}
+                onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                placeholder={field.placeholder}
+                className="field pr-9 font-mono text-[12.5px]"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+              />
+            </FieldWithCopy>
           </label>
         ))}
       </div>

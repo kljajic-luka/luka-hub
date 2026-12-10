@@ -11,6 +11,7 @@ import {
   verdictLabel,
   writeDismissedBrief
 } from "../utils/morningBrief.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import { VerdictButtons } from "./VerdictButtons.tsx";
 
 /**
@@ -250,15 +251,17 @@ export function MorningBriefCard({
           event.preventDefault();
           if (draft.trim()) void submit({ verdict: "edited", markdown: draft });
         }}>
-          <textarea
-            ref={editField}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            rows={8}
-            readOnly={busy}
-            aria-label="Edit the brief"
-            className="field w-full font-mono text-[16px] md:text-sm"
-          />
+          <FieldWithCopy value={draft} label="morning brief" multiline>
+            <textarea
+              ref={editField}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              rows={8}
+              readOnly={busy}
+              aria-label="Edit the brief"
+              className="field w-full pr-9 font-mono text-[16px] md:text-sm"
+            />
+          </FieldWithCopy>
           {error && <p role="alert" className="break-words text-[var(--status-err)]">{error}</p>}
           <div className="flex justify-end gap-1.5">
             <button type="button" className="btn btn-sm btn-ghost min-h-[44px] md:min-h-0" onClick={cancelForm} disabled={busy}>
@@ -278,14 +281,16 @@ export function MorningBriefCard({
         }}>
           <label className="block">
             <span className="mb-1 block">Reason for rejecting (optional)</span>
-            <input
-              ref={rejectField}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              readOnly={busy}
-              className="field min-h-[44px] w-full text-[16px] md:min-h-0 md:text-sm"
-              maxLength={500}
-            />
+            <FieldWithCopy value={reason} label="rejection reason">
+              <input
+                ref={rejectField}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                readOnly={busy}
+                className="field min-h-[44px] w-full pr-9 text-[16px] md:min-h-0 md:text-sm"
+                maxLength={500}
+              />
+            </FieldWithCopy>
           </label>
           {error && <p role="alert" className="break-words text-[var(--status-err)]">{error}</p>}
           <div className="flex justify-end gap-1.5">
