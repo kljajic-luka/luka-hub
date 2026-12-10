@@ -1,7 +1,7 @@
 # ADR 0041 — Threads v2: role-card personas, turn cards, shared thread state, router and gates
 
 - Date: 2026-12-10
-- Status: Accepted (design); nothing built yet
+- Status: Accepted; build steps 1 (turn card) and 2 (thread state) are built
 - Deciders: Luka (12 interactive answers), Claude Code
 
 ## Context
