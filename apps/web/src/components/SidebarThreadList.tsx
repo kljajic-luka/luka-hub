@@ -1,4 +1,4 @@
-import { Check, MoreHorizontal, Pencil, Sparkles, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, MoreHorizontal, Pencil, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadRecord } from "../types.ts";
 import {
@@ -8,9 +8,11 @@ import {
   holdSidebarPlacement,
   placementOf,
   type SidebarGroup,
+  type SidebarGroupId,
   type SidebarPlacement,
   type SidebarRow
 } from "../utils/sidebarGroups.ts";
+import { readFoldedGroups, toggleFolded, writeFoldedGroups } from "../utils/sidebarFold.ts";
 
 /** One clock for every row: a second while something is live, half a minute otherwise. */
 function useNow(live: boolean): number {
@@ -354,6 +356,13 @@ export function SidebarThreadList({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
+  const [folded, setFolded] = useState<Set<SidebarGroupId>>(() => readFoldedGroups());
+  const toggleGroup = (id: SidebarGroupId) =>
+    setFolded((prev) => {
+      const next = toggleFolded(prev, id);
+      writeFoldedGroups(next);
+      return next;
+    });
   useEffect(() => {
     if (!confirmDeleteId) return;
     const t = window.setTimeout(() => setConfirmDeleteId(null), 4000);
@@ -399,21 +408,35 @@ export function SidebarThreadList({
     >
       {shown.map((group) => {
         const headingId = `${baseId}-${group.id}`;
+        const listId = `${headingId}-rows`;
+        const isFolded = folded.has(group.id);
         return (
           <div key={group.id} role="group" aria-labelledby={headingId}>
-            <h3
-              id={headingId}
-              className="flex items-center gap-1.5 px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]"
-            >
-              {group.label}
-              {group.id !== "earlier" && (
-                <span className="font-mono tabular-nums text-[var(--text-subtle)]">
-                  <span className="sr-only">, </span>
-                  {group.rows.length}
-                </span>
-              )}
+            <h3 className="px-1">
+              <button
+                type="button"
+                id={headingId}
+                aria-expanded={!isFolded}
+                aria-controls={listId}
+                title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
+                onClick={() => toggleGroup(group.id)}
+                className="flex min-h-[44px] w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] motion-reduce:transition-none sm:min-h-[24px]"
+              >
+                <ChevronDown
+                  aria-hidden
+                  className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${isFolded ? "-rotate-90" : ""}`}
+                />
+                {group.label}
+                {(group.id !== "earlier" || isFolded) && (
+                  <span className="font-mono tabular-nums text-[var(--text-subtle)]">
+                    <span className="sr-only">, </span>
+                    {group.rows.length}
+                  </span>
+                )}
+                {isFolded && <span className="sr-only">, folded</span>}
+              </button>
             </h3>
-            <div className="space-y-0.5">
+            <div id={listId} hidden={isFolded} className="space-y-0.5">
               {group.rows.map((row) => (
                 <ThreadRow
                   key={row.thread.id}
