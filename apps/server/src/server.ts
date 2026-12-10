@@ -52,6 +52,7 @@ import {
   buildBatonAugmentationHint,
   buildBatonHandoffPrompt,
   buildGrokThreadTranscript,
+  GROK_RECENT_TRANSCRIPT,
   clampBatonTurnBudget,
   extractHubBaton,
   resolveBatonTransition,
@@ -64,6 +65,12 @@ import {
   originalReplyForRepair,
   type InvalidTurnCard
 } from "./turnCard.js";
+import {
+  emptyThreadState,
+  hasThreadStateContent,
+  renderThreadState,
+  type ThreadStateView
+} from "./threadState.js";
 import { GrokDropPoller, type GrokDropFetchLike } from "./grokDrop.js";
 import {
   CaptureHttpError,
@@ -790,6 +797,34 @@ export function createAppServer(deps: AppServerDeps) {
     return health;
   };
 
+  const threadStateView = (threadId: string): ThreadStateView | null => {
+    const latest = db.threadStates.latest(threadId);
+    if (!latest) return null;
+    const { seq: _seq, ...state } = latest.state;
+    return {
+      ...state,
+      version: latest.version,
+      holder: db.getThreadBatonIfExists(threadId)?.currentHolder ?? "luka",
+      updatedAt: latest.createdAt
+    };
+  };
+
+  /** What a Grok request needs from the thread: state, full transcript and its recent tail. */
+  const grokThreadFields = (threadId: string, messages: readonly MessageRecord[]) => {
+    const transcript = buildGrokThreadTranscript(messages);
+    const recentTranscript = buildGrokThreadTranscript(messages, GROK_RECENT_TRANSCRIPT);
+    const view = threadStateView(threadId) ?? {
+      ...emptyThreadState(),
+      version: 0,
+      holder: db.getThreadBatonIfExists(threadId)?.currentHolder ?? "luka",
+      updatedAt: new Date().toISOString()
+    };
+    return {
+      threadState: renderThreadState(view),
+      ...(transcript ? { transcript, recentTranscript } : {})
+    };
+  };
+
   const buildTurnContext = async (opts: {
     store: LayeredContextStore;
     workspace: WorkspaceRecord;
@@ -802,6 +837,8 @@ export function createAppServer(deps: AppServerDeps) {
     priorThreadContext?: string | null;
     handoffMarkdown?: string;
     batonHint?: string;
+    /** Thread whose shared state goes ahead of any transcript. Grok takes it as its own field. */
+    stateThreadId?: string;
   }): Promise<{ context?: string; usedChars: number }> => {
     const checkDir = opts.cwd || opts.workspace.path;
     const injectionMode = resolveContextInjectionMode({
@@ -822,6 +859,12 @@ export function createAppServer(deps: AppServerDeps) {
     const baseParts: string[] = [];
     if (bundleResult?.bundle) {
       baseParts.push(bundleResult.bundle);
+    }
+    const stateView = opts.stateThreadId ? threadStateView(opts.stateThreadId) : null;
+    if (stateView && hasThreadStateContent(stateView)) {
+      baseParts.push(
+        `=== THREAD STATE ===\n(Shared notes the agents recorded for this thread. Read them before any transcript. Luka's latest message wins over them.)\n${renderThreadState(stateView)}`
+      );
     }
     if (opts.handoffMarkdown) {
       baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.handoffMarkdown}`);
@@ -884,7 +927,8 @@ export function createAppServer(deps: AppServerDeps) {
       adapterIsStub: false,
       runId: opts.runId,
       resumedSession: false,
-      compactedSummary: brief
+      compactedSummary: brief,
+      stateThreadId: opts.thread.id
     });
     return fresh.context ?? "";
   };
@@ -1761,7 +1805,8 @@ export function createAppServer(deps: AppServerDeps) {
         compactedSummary: target.activeThread?.compactedSummary,
         priorThreadContext,
         handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
-        batonHint
+        batonHint,
+        stateThreadId: isGrokTurn ? undefined : target.activeThread?.id
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
@@ -1775,8 +1820,10 @@ export function createAppServer(deps: AppServerDeps) {
         runId: chatRunId
       });
 
-      const grokTranscript =
-        isGrokTurn && grokDropPoller ? buildGrokThreadTranscript(priorMessages) : undefined;
+      const grokThread =
+        isGrokTurn && target.activeThread
+          ? grokThreadFields(target.activeThread.id, grokDropPoller ? priorMessages : [])
+          : undefined;
       const grokBatonContext: GrokBatonContext | undefined =
         isGrokTurn && initialBaton
           ? {
@@ -1791,7 +1838,7 @@ export function createAppServer(deps: AppServerDeps) {
       const rawResponse = await adapter.send({
         prompt: body.prompt,
         context,
-        ...(grokTranscript ? { transcript: grokTranscript } : {}),
+        ...grokThread,
         ...(grokBatonContext ? { baton: grokBatonContext } : {}),
         conversationId: savedConversationId,
         ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
@@ -1845,6 +1892,7 @@ export function createAppServer(deps: AppServerDeps) {
             formatGrokPackedPrompt({
               prompt: body.prompt,
               context,
+              ...grokThread,
               persona: personaMeta,
               workspaceName: workspace.name,
               conversationId: rawResponse.conversationId
@@ -2196,7 +2244,8 @@ export function createAppServer(deps: AppServerDeps) {
         compactedSummary: target.activeThread?.compactedSummary,
         priorThreadContext,
         handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
-        batonHint
+        batonHint,
+        stateThreadId: isGrokTurn ? undefined : target.activeThread?.id
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
@@ -2210,8 +2259,10 @@ export function createAppServer(deps: AppServerDeps) {
         runId: streamRunId
       });
 
-      const grokTranscript =
-        isGrokTurn && grokDropPoller ? buildGrokThreadTranscript(priorMessages) : undefined;
+      const grokThread =
+        isGrokTurn && target.activeThread
+          ? grokThreadFields(target.activeThread.id, grokDropPoller ? priorMessages : [])
+          : undefined;
       const grokBatonContext: GrokBatonContext | undefined =
         isGrokTurn && initialBaton
           ? {
@@ -2322,7 +2373,7 @@ export function createAppServer(deps: AppServerDeps) {
           for await (const ev of adapter.stream({
             prompt: promptText,
             context,
-            ...(grokTranscript ? { transcript: grokTranscript } : {}),
+            ...grokThread,
             ...(grokBatonContext ? { baton: grokBatonContext } : {}),
             conversationId: savedConversationId,
             ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
@@ -3391,7 +3442,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
     const threadMessages = thread ? db.listMessages(thread.id) : [];
-    const threadTranscript = thread ? buildGrokThreadTranscript(threadMessages) : undefined;
+    const grokThread = thread ? grokThreadFields(thread.id, threadMessages) : undefined;
     if (body.createRequest && grok) {
       const turnBudget = thread ? db.countBotTurnsSinceLastUserMessage(thread.id) : null;
       const threadBatonBudget = thread
@@ -3406,7 +3457,7 @@ export function createAppServer(deps: AppServerDeps) {
       const response = await grok.send({
         prompt: body.prompt,
         context: packedContext,
-        ...(threadTranscript ? { transcript: threadTranscript } : {}),
+        ...grokThread,
         persona: personaMeta,
         workspaceName: workspace.name,
         threadId: thread?.id
@@ -3440,7 +3491,7 @@ export function createAppServer(deps: AppServerDeps) {
     const packedPrompt = formatGrokPackedPrompt({
       prompt: body.prompt,
       context: packedContext,
-      ...(threadTranscript ? { transcript: threadTranscript } : {}),
+      ...grokThread,
       persona: personaMeta,
       workspaceName: workspace.name
     });
@@ -3513,7 +3564,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     const baton = claimed.baton;
     const allMessages = db.listMessages(opts.thread.id);
-    const transcript = buildGrokThreadTranscript(allMessages);
+    const grokThread = grokThreadFields(opts.thread.id, allMessages);
     const bundleResult = await store.buildContextBundleWithMeta();
     const packedContext = [bundleResult.bundle, buildInteractiveQuestionsHint()]
       .filter(Boolean)
@@ -3532,7 +3583,7 @@ export function createAppServer(deps: AppServerDeps) {
       .send({
         prompt: handoffPrompt,
         context: packedContext,
-        ...(transcript ? { transcript } : {}),
+        ...grokThread,
         baton: {
           turnsUsed: baton.turnsUsed,
           turnBudget: baton.turnBudget,
@@ -3741,7 +3792,8 @@ export function createAppServer(deps: AppServerDeps) {
         compactedSummary: target.activeThread?.compactedSummary,
         priorThreadContext,
         handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
-        batonHint
+        batonHint,
+        stateThreadId: opts.thread.id
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
@@ -4395,6 +4447,10 @@ export function createAppServer(deps: AppServerDeps) {
   ) {
     grokAdapterInstance.setDropRequestWriter(async (input) => {
       try {
+        // Sidecars first: they must exist before the request that links them.
+        for (const sidecar of input.sidecars) {
+          await grokDropPoller.writeRequestSidecar(sidecar);
+        }
         return await grokDropPoller.writeRequestFile({
           id: input.id,
           markdown: input.markdown,
@@ -5584,6 +5640,14 @@ export function createAppServer(deps: AppServerDeps) {
     const activeRun = runs.activeForThreadWithState(id) ?? null;
     const baton = db.getThreadBaton(id, { turnBudget: defaultAutonomousTurnBudget });
     return c.json({ thread, messages, activeRun, baton });
+  });
+
+  app.get("/api/threads/:id/state", (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) {
+      throw new HttpError(404, `Unknown thread: ${id}`);
+    }
+    return c.json({ state: threadStateView(id) });
   });
 
   app.get("/api/threads/:id/baton", (c) => {

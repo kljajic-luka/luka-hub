@@ -664,8 +664,12 @@ describe("GrokDropPoller and loop cap", () => {
     let criticReqId: string | undefined;
     for (let i = 0; i < 40; i += 1) {
       if (webhookCalls.length >= 2) {
-        criticReqId = (JSON.parse(webhookCalls[1].body) as { id: string }).id;
-        break;
+        const sentId = (JSON.parse(webhookCalls[1].body) as { id: string }).id;
+        // The webhook fires before the request is saved; polling needs the saved one.
+        if (db.getGrokRequest(sentId)) {
+          criticReqId = sentId;
+          break;
+        }
       }
       await new Promise((r) => setTimeout(r, 25));
     }
@@ -1060,5 +1064,73 @@ describe("GrokDropPoller and loop cap", () => {
     const replySse = await replyRes.text();
     expect(replySse).toContain('"agentId":"claude"');
     expect(webhookCalls).toHaveLength(4);
+  });
+
+  it("writes brief.md beside the request, keeps the long transcript out of it, and gives coding agents the state first", async () => {
+    const fake = createFakeGitHubDropFetch();
+    const claudeAdapter = new MockAdapter("claude", "Claude Code");
+    const contexts: string[] = [];
+    claudeAdapter.nextStreamText = (req) => {
+      contexts.push(req.context ?? "");
+      return "Noted.";
+    };
+    const { baseUrl, db } = await startDropServer({ dropFetch: fake.fetchImpl, claudeAdapter });
+    const post = (url: string, body: unknown) =>
+      fetch(`${baseUrl}${url}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body)
+      });
+    const created = await post("/api/threads", { workspaceId: "global", title: "Thread state" });
+    const { thread } = (await created.json()) as { thread: { id: string } };
+
+    db.addMessage({ threadId: thread.id, role: "user", content: `OLDEST ${"x".repeat(20_000)}` });
+    for (let i = 0; i < 6; i += 1) {
+      db.addMessage({ threadId: thread.id, role: "user", content: `recent ${i}` });
+    }
+    db.addMessage({
+      threadId: thread.id,
+      role: "assistant",
+      agent: "claude",
+      content: "Decided.",
+      metadata: { baton: { next: "luka", stateOps: [{ op: "add_decision", text: "Ship the brief" }] } }
+    });
+
+    await post("/api/chat", {
+      threadId: thread.id,
+      agent: "auto",
+      prompt: "@grok-pm Review the plan",
+      conversationId: "state-1"
+    });
+
+    const request = fake.writtenRequests.get("state-1.md")?.content ?? "";
+    const brief = fake.writtenRequests.get("state-1.brief.md")?.content ?? "";
+    const transcript = fake.writtenRequests.get("state-1.transcript.md")?.content ?? "";
+    expect(brief).toContain("# Thread brief (state-1)");
+    expect(brief).toContain("- [d1] Ship the brief (claude)");
+    expect(brief).toContain("Turn holder: @grok-pm.");
+    expect(request).toContain("## Thread State");
+    expect(request).toContain("requests/state-1.brief.md");
+    expect(request).toContain("requests/state-1.transcript.md");
+    expect(request).toContain("recent 5");
+    expect(request).not.toContain("OLDEST");
+    expect(request.indexOf("## Thread State")).toBeLessThan(request.indexOf("## Recent Messages"));
+    expect(transcript).toContain("OLDEST");
+
+    const detail = await fetch(`${baseUrl}/api/threads/${thread.id}/state`);
+    expect(await detail.json()).toMatchObject({
+      state: { version: 1, holder: "grok-pm", decisions: [{ id: "d1", text: "Ship the brief" }] }
+    });
+
+    const claudeRes = await post("/api/chat/stream", {
+      threadId: thread.id,
+      agent: "claude",
+      prompt: "Carry on"
+    });
+    await claudeRes.text();
+    const context = contexts.at(-1) ?? "";
+    expect(context).toContain("=== THREAD STATE ===");
+    expect(context).toContain("Ship the brief");
+    expect(context.indexOf("=== THREAD STATE ===")).toBeLessThan(context.indexOf("recent 5"));
   });
 });

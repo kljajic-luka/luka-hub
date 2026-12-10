@@ -104,7 +104,7 @@ export function buildBatonAugmentationHint(opts: {
     `{ "act": "propose", "confidence": 0.8, "artifacts": [], "next": "grok-pm", "turns_left": ${Math.max(0, remaining - 1)}, "note": "1-line handoff note", "state_ops": [] }`,
     "```",
     `Allowed \`next\` values: ${personaList} | luka | none. \`act\`: ${TURN_ACTS.join(" | ")}. \`confidence\`: 0 to 1. \`artifacts\`: files, PRs or links you produced.`,
-    `Optional \`state_ops\` record thread state: { "op": ${STATE_OP_KINDS.join(" | ")}, "text": "..." } (set_plan uses "steps": [...]). An unreadable card is sent back to you once to fix.`,
+    `Optional \`state_ops\` record thread state: { "op": ${STATE_OP_KINDS.join(" | ")}, "text": "..." } (set_plan uses "steps": [...]; resolve_question takes the question's "id"). An unreadable card is sent back to you once to fix.`,
     "Rules: omit `hub-baton` (or set `next: \"luka\"`) whenever Luka should review or decide next; any `hub-baton` block is ignored if you also include `hub-questions`."
   ].join("\n");
 }
@@ -169,6 +169,9 @@ function summarizeAnsweredQuestions(m: MessageRecord): string | null {
   }
   return pairs.length > 0 ? `[Answered questions: ${pairs.join("; ")}]` : null;
 }
+
+/** The tail a Grok drop request carries; the full transcript is written beside it (ADR 0041). */
+export const GROK_RECENT_TRANSCRIPT = { maxMessages: 6, maxChars: 8_000 } as const;
 
 /**
  * Formats a chronological thread transcript for `requests/<id>.md` (ADR 0040),
