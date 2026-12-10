@@ -289,11 +289,25 @@ export class GrokDropPoller {
       throw new Error("Invalid Grok request id");
     }
     const requestPath = `requests/${safeId}.md`;
-    const encodedPath = requestPath.split("/").map(encodeURIComponent).join("/");
-    const url = `${this.apiBase}/repos/${this.opts.repo}/contents/${encodedPath}`;
-    const contentBase64 = Buffer.from(input.markdown, "utf8").toString("base64");
     const personaLabel = input.personaHandle ? ` (${input.personaHandle})` : "";
-    const message = `hub: request ${safeId}${personaLabel}`;
+    await this.putFile(requestPath, input.markdown, `hub: request ${safeId}${personaLabel}`);
+    this.stats.requestsWritten += 1;
+    return { repo: this.opts.repo, requestPath };
+  }
+
+  /** Writes a file that sits beside a request (`brief.md`, full transcript; ADR 0041). */
+  async writeRequestSidecar(input: { path: string; markdown: string }): Promise<void> {
+    const name = /^requests\/([a-zA-Z0-9_-]+\.(?:brief|transcript)\.md)$/.exec(input.path)?.[1];
+    if (!name) {
+      throw new Error(`Invalid Grok request sidecar path: ${input.path}`);
+    }
+    await this.putFile(input.path, input.markdown, `hub: ${name}`);
+  }
+
+  private async putFile(filePath: string, markdown: string, message: string): Promise<void> {
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    const url = `${this.apiBase}/repos/${this.opts.repo}/contents/${encodedPath}`;
+    const contentBase64 = Buffer.from(markdown, "utf8").toString("base64");
 
     const putFile = async (sha?: string) => {
       const headers: Record<string, string> = {
@@ -344,7 +358,7 @@ export class GrokDropPoller {
       }
 
       if (res.status !== 200 && res.status !== 201) {
-        let detail = `GitHub ${res.status} writing ${requestPath}`;
+        let detail = `GitHub ${res.status} writing ${filePath}`;
         try {
           const errJson = (await res.json()) as { message?: unknown };
           if (typeof errJson?.message === "string") {
@@ -355,9 +369,6 @@ export class GrokDropPoller {
         }
         throw new Error(detail);
       }
-
-      this.stats.requestsWritten += 1;
-      return { repo: this.opts.repo, requestPath };
     } catch (error) {
       this.stats.writeErrors += 1;
       throw error;

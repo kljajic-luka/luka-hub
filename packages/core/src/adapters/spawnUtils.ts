@@ -156,6 +156,7 @@ export function formatGrokPackedPrompt(opts: {
   prompt: string;
   context?: string;
   transcript?: string;
+  threadState?: string;
   persona?: GrokPersonaMeta;
   workspaceName?: string;
   conversationId?: string;
@@ -172,6 +173,9 @@ export function formatGrokPackedPrompt(opts: {
   }
   if (opts.conversationId?.trim()) {
     lines.push(`Request ID: ${opts.conversationId.trim()}`);
+  }
+  if (opts.threadState?.trim()) {
+    lines.push("", "--- Thread State ---", opts.threadState.trim());
   }
   if (opts.context?.trim()) {
     lines.push("", "--- Shared Hub Context ---", opts.context.trim());
