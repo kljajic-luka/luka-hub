@@ -44,7 +44,12 @@ export function buildPriorThreadContext(
   const maxMessages = opts.maxMessages ?? 12;
   const maxChars = opts.maxChars ?? 4000;
   const candidates = messages
-    .filter((m) => m.content.trim() && (m.role !== "system" || !m.metadata?.compacted))
+    .filter(
+      (m) =>
+        m.content.trim() &&
+        !m.metadata?.pending &&
+        (m.role !== "system" || !m.metadata?.compacted)
+    )
     .slice(-maxMessages);
   if (candidates.length === 0) return undefined;
 
@@ -52,7 +57,11 @@ export function buildPriorThreadContext(
   let total = 0;
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     const m = candidates[i];
-    const speaker = m.role === "user" ? "Luka" : m.agent ?? m.role;
+    const personaHandle =
+      typeof m.metadata?.personaHandle === "string" && m.metadata.personaHandle.trim()
+        ? m.metadata.personaHandle.trim()
+        : null;
+    const speaker = m.role === "user" ? "Luka" : (personaHandle ?? m.agent ?? m.role);
     const entry = `[${speaker}]: ${clipText(m.content, 500)}`;
     if (lines.length > 0 && total + entry.length + 2 > maxChars) break;
     lines.unshift(entry);

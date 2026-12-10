@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { routePrompt } from "../src/router.js";
+import { detectGrokMention, routePrompt } from "../src/router.js";
 
 describe("routePrompt", () => {
   it("honors explicit @agent mention overrides", () => {
@@ -86,5 +86,77 @@ describe("routePrompt", () => {
     });
     expect(decision.agentId).toBe("grok");
     expect(decision.reason).toContain("Default fallback");
+  });
+
+  it("routes space-separated @grok pm/critic/ops in routePrompt", () => {
+    const decision = routePrompt("@grok pm prioritize this feature");
+    expect(decision.agentId).toBe("grok");
+    expect(decision.personaId).toBe("grok-pm");
+    expect(decision.personaHandle).toBe("@grok-pm");
+    expect(decision.explicitOverride).toBe(true);
+  });
+});
+
+describe("detectGrokMention", () => {
+  it("detects @grok-pm, @grok-critic, @grok-ops, space-separated forms, bare @grok, and custom personas", () => {
+    expect(detectGrokMention("@grok-pm check this thread")).toMatchObject({
+      agentId: "grok",
+      personaId: "grok-pm",
+      personaHandle: "@grok-pm",
+      explicitOverride: true
+    });
+    expect(detectGrokMention("Hey @grok-critic, sanity check this")).toMatchObject({
+      agentId: "grok",
+      personaId: "grok-critic",
+      personaHandle: "@grok-critic"
+    });
+    expect(detectGrokMention("@grok-ops check launchd")).toMatchObject({
+      agentId: "grok",
+      personaId: "grok-ops",
+      personaHandle: "@grok-ops"
+    });
+    expect(detectGrokMention("@grok pm prioritize this")).toMatchObject({
+      agentId: "grok",
+      personaId: "grok-pm",
+      personaHandle: "@grok-pm"
+    });
+    expect(detectGrokMention("@grok critic review")).toMatchObject({
+      agentId: "grok",
+      personaId: "grok-critic",
+      personaHandle: "@grok-critic"
+    });
+    expect(detectGrokMention("@grok ops check logs")).toMatchObject({
+      agentId: "grok",
+      personaId: "grok-ops",
+      personaHandle: "@grok-ops"
+    });
+    expect(detectGrokMention("Ask @grok what it thinks")).toMatchObject({
+      agentId: "grok",
+      explicitOverride: true
+    });
+    expect(
+      detectGrokMention("@growth-lead plan launch", {
+        knownPersonaIds: ["grok-pm", "growth-lead"]
+      })
+    ).toMatchObject({
+      agentId: "grok",
+      personaId: "growth-lead",
+      personaHandle: "@growth-lead"
+    });
+  });
+
+  it("ignores code spans, fenced code blocks, @grok-model, emails, bare prose, and unavailable grok", () => {
+    expect(detectGrokMention("Update the `@grok-pm` mention parser")).toBeNull();
+    expect(detectGrokMention("Quote `` `@grok-pm` `` inside double backticks")).toBeNull();
+    expect(detectGrokMention("Check this:\n```\n@grok-pm inside fence\n```")).toBeNull();
+    expect(detectGrokMention("Check this:\n~~~\n@grok critic inside tilde\n~~~")).toBeNull();
+    expect(detectGrokMention("@grok-model explain quantum keys")).toBeNull();
+    expect(detectGrokMention("Email user@grok.ai about the build")).toBeNull();
+    expect(detectGrokMention("fix grok pm webhook routing in server.ts")).toBeNull();
+    expect(
+      detectGrokMention("@grok-pm hello", {
+        availableAgents: ["claude", "antigravity"]
+      })
+    ).toBeNull();
   });
 });
