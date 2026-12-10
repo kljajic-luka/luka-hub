@@ -2250,6 +2250,21 @@ describe("HTTP/SSE Hono server", () => {
     expect(metricsBody.metrics.graduatedCheckCount).toBe(1);
   });
 
+  it("keeps Grok Bot off unless HUB_GROK_BOT=on", () => {
+    const prev = process.env.HUB_GROK_BOT;
+    try {
+      delete process.env.HUB_GROK_BOT;
+      expect(loadConfig(os.tmpdir()).grokBotEnabled).toBe(false);
+      process.env.HUB_GROK_BOT = "off";
+      expect(loadConfig(os.tmpdir()).grokBotEnabled).toBe(false);
+      process.env.HUB_GROK_BOT = "on";
+      expect(loadConfig(os.tmpdir()).grokBotEnabled).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.HUB_GROK_BOT;
+      else process.env.HUB_GROK_BOT = prev;
+    }
+  });
+
   it("loads GROK_BOT_WEBHOOK_AUTH_HEADER from .env via loadConfig", async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-config-env-"));
     cleanups.push(() => fs.rm(tmpDir, { recursive: true, force: true }));

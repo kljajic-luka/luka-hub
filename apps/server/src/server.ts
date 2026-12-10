@@ -1927,6 +1927,7 @@ export function createAppServer(deps: AppServerDeps) {
               turnsUsed: initialBaton.turnsUsed,
               turnBudget: initialBaton.turnBudget,
               personas,
+              grokAvailable: adapterMap.has("grok"),
               sessionAgent: initialBaton.sessionAgent
             })
           : undefined;
@@ -2397,6 +2398,7 @@ export function createAppServer(deps: AppServerDeps) {
               turnsUsed: initialBaton.turnsUsed,
               turnBudget: initialBaton.turnBudget,
               personas,
+              grokAvailable: adapterMap.has("grok"),
               sessionAgent: initialBaton.sessionAgent
             })
           : undefined;
@@ -3740,6 +3742,7 @@ export function createAppServer(deps: AppServerDeps) {
               turnsUsed: opts.baton.turnsUsed,
               turnBudget: opts.baton.turnBudget,
               personas: opts.cards,
+              grokAvailable: adapterMap.has("grok"),
               sessionAgent: opts.baton.sessionAgent
             })
           ]
@@ -4304,6 +4307,7 @@ export function createAppServer(deps: AppServerDeps) {
         turnsUsed: baton.turnsUsed,
         turnBudget: baton.turnBudget,
         personas,
+        grokAvailable: adapterMap.has("grok"),
         sessionAgent: baton.sessionAgent
       });
       const handoffPrompt =

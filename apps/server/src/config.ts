@@ -30,6 +30,8 @@ export interface ServerConfig {
   agyWorkspace: string;
   agyAskMode: string;
   agyEditMode: string;
+  /** Grok Bot (webhooks + hub-drop polling). Off unless HUB_GROK_BOT=on. */
+  grokBotEnabled: boolean;
   grokBotWebhookUrl?: string;
   grokBotWebhookSecret?: string;
   grokBotWebhookAuthHeader?: string;
@@ -175,6 +177,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     agyWorkspace: path.resolve(expandHome(process.env.AGY_WORKSPACE || hubDir)),
     agyAskMode: process.env.AGY_ASK_MODE || "plan",
     agyEditMode: process.env.AGY_EDIT_MODE || "accept-edits",
+    grokBotEnabled: process.env.HUB_GROK_BOT?.trim().toLowerCase() === "on",
     grokBotWebhookUrl:
       process.env.GROK_BOT_WEBHOOK_URL || process.env.GROK_WEBHOOK_URL || undefined,
     grokBotWebhookSecret: process.env.GROK_BOT_WEBHOOK_SECRET || undefined,

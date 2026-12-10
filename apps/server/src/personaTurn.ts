@@ -32,7 +32,10 @@ export function resolvePersonaEngine(opts: {
   availableAgents: readonly string[];
   health?: Partial<Record<string, AgentRouteHealth>>;
 }): PersonaEngine | null {
-  const pin = isGrokPinnedSpeaker(opts.speaker) ? "grok" : (opts.requested ?? opts.threadPin ?? null);
+  const grokOff = !opts.availableAgents.includes("grok");
+  const asked = isGrokPinnedSpeaker(opts.speaker) ? "grok" : (opts.requested ?? opts.threadPin ?? null);
+  // Grok Bot switched off (HUB_GROK_BOT): a Grok pin falls through to the local engines.
+  const pin = asked === "grok" && grokOff ? null : asked;
   if (pin) return opts.availableAgents.includes(pin) ? pin : null;
   const available = LOCAL_ENGINES.filter((id) => opts.availableAgents.includes(id));
   const healthy = available.find((id) => !opts.health?.[id]?.cooldownActive && !opts.health?.[id]?.lowQuota);
