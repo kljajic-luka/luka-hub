@@ -771,6 +771,18 @@ export interface MessageMetadata {
   compactedBy?: string;
   compactedAgent?: string;
   previousUsedTokens?: number;
+  requestPath?: string;
+  transcriptMode?: "drop_pointer" | "inline";
+  baton?: {
+    next: string;
+    turnsLeft?: number | null;
+    note?: string | null;
+  };
+  batonHop?: boolean;
+  batonNotice?: boolean;
+  reason?: string;
+  turnsUsed?: number;
+  turnBudget?: number;
 }
 
 export interface ThreadMessage {
@@ -822,6 +834,31 @@ export interface GrokPersonaInfo {
   webhookConfigured?: boolean;
 }
 
+export type BatonStatus =
+  | "idle"
+  | "running"
+  | "waiting_grok"
+  | "paused_luka"
+  | "budget_exhausted"
+  | "stopped"
+  | "error";
+
+export interface ThreadBatonState {
+  threadId: string;
+  enabled: boolean;
+  status: BatonStatus;
+  turnBudget: number;
+  turnsUsed: number;
+  sessionAgent: string;
+  currentHolder: string | null;
+  lastSpeaker: string | null;
+  lastNote: string | null;
+  lastStopReason: string | null;
+  userMessageId: string | null;
+  pendingGrokRequestId: string | null;
+  updatedAt: string;
+}
+
 export interface GrokRequestRecord {
   id: string;
   workspaceId: string;
@@ -832,6 +869,8 @@ export interface GrokRequestRecord {
   prompt: string;
   packedPrompt: string;
   resultPath: string;
+  requestPath?: string | null;
+  transcriptMode?: "drop_pointer" | "inline" | null;
   status: "pending" | "replied";
   replyText: string | null;
   webhookTriggered: boolean;
