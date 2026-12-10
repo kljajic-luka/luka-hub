@@ -25,7 +25,8 @@
     "qa:shots": "node ops/qa/shots.mjs",
     "qa:checks": "node ops/qa/checks.mjs",
     "research": "node ops/research/research.mjs",
-    "eval:handoff": "node ops/eval-handoff.mjs"
+    "eval:handoff": "node ops/eval-handoff.mjs",
+    "eval:tidy": "node ops/eval-tidy.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.24.0",
