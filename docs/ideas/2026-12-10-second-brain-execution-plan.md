@@ -4,7 +4,7 @@
 - Author: Antigravity (brainstorm with Luka, 6 interactive rounds / 17 answers)
 - Decisions: [ADR 0042](../adr/0042-personal-second-brain-decisions.md)
 - Idea doc and seed content: [2026-12-10-second-brain.md](2026-12-10-second-brain.md)
-- Source: [Personal AI Second Brain Design](../research/2026-12-09-second-brain/ledger.md) (2026-12-09). This plan carries everything a slice session needs, so no session depends on reading the raw report text.
+- Source: [Personal AI Second Brain Design](../research/2026-12-09-memory-second-brain/ledger.md) (2026-12-09). This plan carries everything a slice session needs, so no session depends on reading the raw report text.
 - How it runs: one slice per session, in order. Every session ends by writing the kickoff prompt for the next slice (protocol at the bottom).
 
 ## The goal
@@ -144,7 +144,7 @@ End (all of it, in this order):
 
 1. Four checks pass: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` (plus `npm run research -- check`).
 2. Update this plan: the slice status row, a short "What changed from the plan" and "Found for later slices" under the slice, and fix any text the build made untrue.
-3. Update the ledger rows in `docs/research/2026-12-09-second-brain/ledger.md` (and any related ledgers such as `S17`, `M15`, `M20`, `B13`) in the same PR.
+3. Update the ledger rows in `docs/research/2026-12-09-memory-second-brain/ledger.md` (and any related ledgers such as `S17`, `M15`, `M20`, `B13`) in the same PR.
 4. Update `STATE.md` (Done, In flight, Next, Open questions). Add a line to `docs/LESSONS.md` only if Luka corrected you or you repeated a mistake.
 5. Write the PR body to the run's outputs folder. If `git push` or `gh` is denied, stop retrying and give Luka the exact commands to copy.
 6. Write the next slice's kickoff prompt to `docs/ideas/2026-12-10-second-brain-slice-N-kickoff.md`, commit it with the slice, and print the whole prompt as one fenced block in your final message so Luka can copy it.

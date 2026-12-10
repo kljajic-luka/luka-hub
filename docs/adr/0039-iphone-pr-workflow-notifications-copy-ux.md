@@ -31,4 +31,4 @@ Luka uses the hub primarily from his iPhone (`apps/ios` and mobile Safari over T
 
 - `applyAgentGuards` supports `allowPrWorkflow: true` (used by chat turns) while keeping strict block mode (`allowPrWorkflow: false`) for `autoRun` and existing guard tests.
 - Deploy secrets (Cloudflare, `ntfy`, `hub-drop`, Grok webhook secret, `HUB_GITHUB_READ_TOKEN`, company/enterprise tokens) remain stripped from all agent child processes.
-- Research ledger row `S30` in `docs/research/2026-12-06-hub-architecture-strategy/ledger.md` moves from `partial` to `built`.
+- Research ledger row `S30` in `docs/research/2026-12-06-strategy-hub-architecture/ledger.md` moves from `partial` to `built`.

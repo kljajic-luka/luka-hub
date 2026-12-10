@@ -1,16 +1,38 @@
 # Research library
 
-Deep research reports about this hub, and what happened to every recommendation in them (ADR 0030). Reports about all of Luka's projects belong in `luka-brain` instead.
+Deep research reports about this hub, and what happened to every recommendation in them (ADR 0030). A report about another project goes into that project's own `docs/research/` (ADR 0042).
 
 | Report | Date | About |
 |---|---|---|
-| [Personal AI Hub Architecture Strategy](2026-12-06-hub-architecture-strategy/ledger.md) | 2026-12-06 | Durability, security, the learning loop, subscriptions, project management, UI, mascot, skills, competitors |
-| [Mac Mini Local Agent Architecture](2026-12-07-mac-mini-local-agent/ledger.md) | 2026-12-07 | An always-on local agent on the Mac mini: models, runtimes, escalation, containment, terms (Serbian) |
-| [AI-Native Personal Hub Blueprint](2026-12-08-ai-native-hub-blueprint/ledger.md) | 2026-12-08 | Harness engineering, context and quota efficiency, speed, the inbox, native shells |
-| [A Verified Upgrade Loop for a One-Person AI Hub](2026-12-08-verified-upgrade-loop/ledger.md) | 2026-12-08 | Frozen proofs, a finding queue, per-stage budgets and quota, fail-closed review, outcomes, throughput, lessons |
-| [Personal AI Second Brain Design](2026-12-09-second-brain/ledger.md) | 2026-12-09 | Two-tier Markdown second brain, Taste Triplets, local 9B capture & Say-Back, FTS5, BELIEFMEM conflict resolution, brainstorm mode, privacy/ToS, paired replay |
+| [Personal AI Hub Architecture Strategy](2026-12-06-strategy-hub-architecture/ledger.md) | 2026-12-06 | Durability, security, the learning loop, subscriptions, project management, UI, mascot, skills, competitors |
+| [Mac Mini Local Agent Architecture](2026-12-07-infra-mac-mini-local-agent/ledger.md) | 2026-12-07 | An always-on local agent on the Mac mini: models, runtimes, escalation, containment, terms (Serbian) |
+| [AI-Native Personal Hub Blueprint](2026-12-08-strategy-ai-native-blueprint/ledger.md) | 2026-12-08 | Harness engineering, context and quota efficiency, speed, the inbox, native shells |
+| [A Verified Upgrade Loop for a One-Person AI Hub](2026-12-08-autorun-verified-upgrade-loop/ledger.md) | 2026-12-08 | Frozen proofs, a finding queue, per-stage budgets and quota, fail-closed review, outcomes, throughput, lessons |
+| [Seamless Cross-Agent Handoff Architecture](2026-12-09-agents-seamless-handoff/ledger.md) | 2026-12-09 | Switching a thread between Claude and Antigravity mid-task: cursors, a deterministic ledger, compaction, the switch router |
+| [Personal AI Second Brain Design](2026-12-09-memory-second-brain/ledger.md) | 2026-12-09 | Two-tier Markdown second brain, Taste Triplets, local 9B capture & Say-Back, FTS5, BELIEFMEM conflict resolution, brainstorm mode, privacy/ToS, paired replay |
 
-Each folder holds the original (`report.pdf` or `report.md.gz`), a searchable copy (`text.md`) and the ledger (`ledger.md`).
+Each folder holds the original (`report.pdf` or `report.md.gz`), a searchable copy (`text.md`) and the ledger (`ledger.md`). Reports sent from a thread (ADR 0042) will use the fuller layout in that ADR: `report.md`, `plan.md`, `prompt.md`, `sources.md`, `assets/`, `ledger.md`, `run.json`.
+
+## Names (ADR 0042)
+
+Every report lives in `<date>-<area>-<topic>/`, for example `2026-12-14-ux-premium-motion-feel/`.
+
+- **date:** the day the report landed, `YYYY-MM-DD`, so the folder list reads as a timeline.
+- **area:** one word from the list below. Adding an area means editing this list on purpose. `ls docs/research | grep -- -ux-` shows every UX report.
+- **topic:** 2 to 4 lowercase words that name the subject, not the question (`premium-motion-feel`, not `how-to-make-scrolling-smoother`). The whole folder name is at most 60 characters.
+- **A deeper run on an earlier report** gets its own folder whose topic extends the parent's (`2026-12-20-ux-premium-motion-feel-scroll`).
+- **Title:** `<Subject>: <the question it answers>`, for example "Premium motion feel: what makes a hybrid app feel native in 2026". Older reports keep their own titles.
+
+| Area | What goes there |
+|---|---|
+| `strategy` | Whole-hub direction that spans several areas |
+| `agents` | Claude Code, Antigravity and Grok: adapters, handoff, accounts, quota |
+| `autorun` | Unattended improvement runs, proofs, the merge train |
+| `threads` | Thread protocol, personas, the baton, thread state |
+| `ux` | Look, feel, motion and the web app's screens |
+| `mobile` | The iPhone app, phone access, notifications |
+| `memory` | `STATE.md`, ADRs, lessons, the brain, the research library itself |
+| `infra` | The Mac mini, launchd, Tailscale, backups, CI |
 
 ## Before building something
 
@@ -27,7 +49,6 @@ grep -ri "sandbox" docs/research/*/ledger.md
 | `open` | Suggested, nobody has decided | Ask Luka before building |
 | `parked` | Waits for the event after "Reopen when:" | Check whether the event happened |
 | `rejected` | Decided against, with the reason | Don't re-propose without new evidence |
-| [Seamless Cross-Agent Handoff Architecture](2026-12-09-seamless-agent-handoff/ledger.md) | 2026-12-09 | |
 
 A ledger is only as good as its last check. When a change builds, drops or moves something listed, update that row in the same PR. `npm test` fails when a referenced file or text disappears: if the code moved, update the reference; if the feature was removed, change the status.
 
@@ -42,7 +63,7 @@ Paste the file into the deep research tool. It lists what exists, what was rejec
 ## Adding a report
 
 ```bash
-npm run research -- add ~/Downloads/report.pdf --slug short-name --title "Report title" --date 2027-01-15
+npm run research -- add ~/Downloads/report.pdf --slug ux-premium-motion-feel --title "Premium motion feel: what makes a hybrid app feel native" --date 2027-01-15
 ```
 
 Then fill the ledger: one row per recommendation, each checked against the code before it gets a status, and the facts that will expire (prices, terms, model rankings, versions). `npm run research -- check` says what is still wrong.
