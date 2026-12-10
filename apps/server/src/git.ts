@@ -284,6 +284,33 @@ export async function renameWorktreeBranch(opts: {
   });
 }
 
+/**
+ * True when `branch` has left this Mac: it tracks an upstream, or any remote has a
+ * branch of the same name. A published branch is never renamed automatically (ADR 0038).
+ * Errors count as published, so a broken check never leads to a rename.
+ */
+export async function isBranchPublished(repoPath: string, branch: string): Promise<boolean> {
+  try {
+    const realRepo = await fs.realpath(repoPath);
+    const upstream = await runGit(["config", "--get", `branch.${branch}.remote`], {
+      cwd: realRepo,
+      allowFailure: true
+    });
+    if (upstream.exitCode === 0 && upstream.stdout.trim()) return true;
+    const remotes = await runGit(["for-each-ref", "--format=%(refname)", "refs/remotes/"], {
+      cwd: realRepo,
+      allowFailure: true
+    });
+    if (remotes.exitCode !== 0) return true;
+    return remotes.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .some((ref) => /^refs\/remotes\/[^/]+\//.test(ref) && ref.replace(/^refs\/remotes\/[^/]+\//, "") === branch);
+  } catch {
+    return true;
+  }
+}
+
 function validateRepoRelativePath(repoRoot: string, relPath: string): string {
   const trimmed = relPath.trim();
   if (!trimmed || path.isAbsolute(trimmed)) {
@@ -332,9 +359,18 @@ export async function ensureThreadWorktree(opts: {
   threadTitle: string;
   prompt?: string | null;
   requestedBranch?: string | null;
+  /** A model-written branch (ADR 0038) to use instead of the word rules when one is made. */
+  preferredBranch?: string | null;
   existingWorktreePath?: string | null;
   existingWorktreeBranch?: string | null;
-}): Promise<{ worktreePath: string; worktreeBranch: string; baseBranch: string; created: boolean }> {
+}): Promise<{
+  worktreePath: string;
+  worktreeBranch: string;
+  baseBranch: string;
+  created: boolean;
+  /** How a new or renamed branch got its name; absent when the branch was kept as it was. */
+  branchSource?: "manual" | "model" | "derived";
+}> {
   const realRepoPath = await fs.realpath(opts.repoPath);
   if (!(await isGitRepoWithHead(realRepoPath))) {
     throw new GitError(
@@ -357,11 +393,19 @@ export async function ensureThreadWorktree(opts: {
       }
       derivedBranch = validated.branch;
     } else {
-      derivedBranch = deriveBranchName({
-        prompt: opts.prompt,
-        title: opts.threadTitle
-      });
+      const preferred = opts.preferredBranch?.trim() ? validateBranchName(opts.preferredBranch) : null;
+      derivedBranch = preferred?.ok
+        ? preferred.branch
+        : deriveBranchName({
+            prompt: opts.prompt,
+            title: opts.threadTitle
+          });
     }
+    const derivedSource: "manual" | "model" | "derived" = opts.requestedBranch?.trim()
+      ? "manual"
+      : opts.preferredBranch?.trim() && validateBranchName(opts.preferredBranch).ok
+        ? "model"
+        : "derived";
 
     const headRes = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: realRepoPath });
     const baseBranch = headRes.stdout.trim() || "main";
@@ -378,6 +422,7 @@ export async function ensureThreadWorktree(opts: {
         if (check.exitCode === 0) {
           const realExisting = await fs.realpath(existingPath);
           let activeBranch = check.stdout.trim() || opts.existingWorktreeBranch || derivedBranch;
+          let renamedSource: "manual" | "model" | "derived" | undefined;
           if (
             !opts.requestedBranch &&
             isPlaceholderBranch(activeBranch) &&
@@ -392,13 +437,15 @@ export async function ensureThreadWorktree(opts: {
             if (exists.exitCode !== 0) {
               await runGit(["branch", "-m", activeBranch, uniqueTarget], { cwd: realWorktree });
               activeBranch = uniqueTarget;
+              renamedSource = derivedSource;
             }
           }
           return {
             worktreePath: realExisting,
             worktreeBranch: activeBranch,
             baseBranch,
-            created: false
+            created: false,
+            ...(renamedSource ? { branchSource: renamedSource } : {})
           };
         }
       }
@@ -433,7 +480,8 @@ export async function ensureThreadWorktree(opts: {
       worktreePath: await fs.realpath(targetWorktreePath),
       worktreeBranch: branchName,
       baseBranch,
-      created: true
+      created: true,
+      ...(keepExisting ? {} : { branchSource: derivedSource })
     };
   });
 }

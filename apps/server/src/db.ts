@@ -75,9 +75,22 @@ export interface ThreadRecord {
   compactedAt: string | null;
   /** Set on the hidden thread of an autonomous run (ADR 0027). */
   autoRunId?: string;
+  /**
+   * Who wrote the title (ADR 0038): `prompt` is the instant placeholder cut from the
+   * first prompt, `model` the short title a fast model wrote, `manual` Luka's own.
+   * Null on threads from before ADR 0038 and on auto-run threads; those are never renamed.
+   */
+  titleSource?: ThreadTitleSource | null;
+  /** Who named the worktree branch: `derived` (word rules), `model`, or `manual`. */
+  branchSource?: ThreadBranchSource | null;
+  /** The model's branch for a thread that has no worktree yet (used when one is made). */
+  suggestedBranch?: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type ThreadTitleSource = "prompt" | "model" | "manual";
+export type ThreadBranchSource = "derived" | "model" | "manual";
 
 export interface CreateThreadInput {
   id?: string;
@@ -95,6 +108,7 @@ export interface CreateThreadInput {
   compactedSummary?: string | null;
   compactedAt?: string | null;
   autoRunId?: string | null;
+  titleSource?: ThreadTitleSource | null;
 }
 
 export type LearningSignalKind = "friction" | "first_pass_verify" | "graduated_check";
@@ -116,6 +130,11 @@ export interface UpdateThreadInput {
   agentContextUsage?: Record<string, ThreadContextUsage>;
   compactedSummary?: string | null;
   compactedAt?: string | null;
+  titleSource?: ThreadTitleSource | null;
+  branchSource?: ThreadBranchSource | null;
+  suggestedBranch?: string | null;
+  /** Leave `updated_at` alone (background renames must not reorder the list). */
+  keepUpdatedAt?: boolean;
 }
 
 export interface UnseenThreadUpdate {
@@ -347,6 +366,9 @@ interface ThreadRow {
   compacted_summary: string | null;
   compacted_at: string | null;
   auto_run_id?: string | null;
+  title_source?: string | null;
+  branch_source?: string | null;
+  suggested_branch?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -522,9 +544,20 @@ function mapThread(row: ThreadRow): ThreadRecord {
     compactedSummary: row.compacted_summary ?? null,
     compactedAt: row.compacted_at ?? null,
     ...(row.auto_run_id ? { autoRunId: row.auto_run_id } : {}),
+    titleSource: parseTitleSource(row.title_source),
+    branchSource: parseBranchSource(row.branch_source),
+    suggestedBranch: row.suggested_branch ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
+}
+
+function parseTitleSource(raw: string | null | undefined): ThreadTitleSource | null {
+  return raw === "prompt" || raw === "model" || raw === "manual" ? raw : null;
+}
+
+function parseBranchSource(raw: string | null | undefined): ThreadBranchSource | null {
+  return raw === "derived" || raw === "model" || raw === "manual" ? raw : null;
 }
 
 function mapGrokRequest(row: GrokRequestRow): GrokRequestRecord {
@@ -895,6 +928,9 @@ export class HubDatabase {
     this.ensureColumn("threads", "compacted_at", "TEXT");
     this.ensureColumn("threads", "reviewed_at", "TEXT");
     this.ensureColumn("threads", "auto_run_id", "TEXT");
+    this.ensureColumn("threads", "title_source", "TEXT");
+    this.ensureColumn("threads", "branch_source", "TEXT");
+    this.ensureColumn("threads", "suggested_branch", "TEXT");
     this.ensureColumn("threads", "thread_kind", "TEXT NOT NULL DEFAULT 'execution'");
     this.ensureColumn("threads", "participants_json", "TEXT");
     this.ensureColumn("threads", "current_turn_seq", "INTEGER NOT NULL DEFAULT 0");
@@ -1025,8 +1061,8 @@ export class HubDatabase {
       Object.keys(initialMap).length > 0 ? JSON.stringify(initialMap) : null;
     this.db
       .prepare(
-        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, reviewed_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, reviewed_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -1044,6 +1080,7 @@ export class HubDatabase {
         input.compactedSummary ?? null,
         input.compactedAt ?? null,
         input.autoRunId ?? null,
+        input.titleSource ?? null,
         now,
         now,
         now
@@ -1061,14 +1098,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -1080,7 +1117,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -1090,7 +1127,7 @@ export class HubDatabase {
   getThreadByAutoRunId(autoRunId: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, created_at, updated_at
          FROM threads WHERE auto_run_id = ? LIMIT 1`
       )
       .get(autoRunId) as unknown as ThreadRow | undefined;
@@ -1102,8 +1139,12 @@ export class HubDatabase {
       const existing = this.getThread(id);
       if (!existing) return null;
 
-      const now = new Date().toISOString();
+      const now = patch.keepUpdatedAt ? existing.updatedAt : new Date().toISOString();
       const title = patch.title ?? existing.title;
+      const titleSource = patch.titleSource !== undefined ? patch.titleSource : existing.titleSource ?? null;
+      const branchSource = patch.branchSource !== undefined ? patch.branchSource : existing.branchSource ?? null;
+      const suggestedBranch =
+        patch.suggestedBranch !== undefined ? patch.suggestedBranch : existing.suggestedBranch ?? null;
       const activeAgent = patch.activeAgent ?? existing.activeAgent;
       const mode = patch.mode ?? existing.mode;
       const worktreePath =
@@ -1140,7 +1181,7 @@ export class HubDatabase {
       this.db
         .prepare(
           `UPDATE threads
-           SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, agent_context_usage_json = ?, compacted_summary = ?, compacted_at = ?, updated_at = ?
+           SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, agent_context_usage_json = ?, compacted_summary = ?, compacted_at = ?, title_source = ?, branch_source = ?, suggested_branch = ?, updated_at = ?
            WHERE id = ?`
         )
         .run(
@@ -1154,6 +1195,9 @@ export class HubDatabase {
           Object.keys(nextAgentContextUsage).length > 0 ? JSON.stringify(nextAgentContextUsage) : null,
           compactedSummary,
           compactedAt,
+          titleSource,
+          branchSource,
+          suggestedBranch,
           now,
           id
         );
@@ -1230,6 +1274,29 @@ export class HubDatabase {
          AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
     ).all() as Array<{ id: string }>;
     return rows.map((row) => row.id);
+  }
+
+  /**
+   * The first unanswered question on each thread waiting for Luka (ADR 0038 sidebar
+   * "Asks:" line), with when it was asked. Same rule as `listThreadsAwaitingReply`.
+   */
+  listThreadQuestionPreviews(): Array<{ threadId: string; question: string; askedAt: string }> {
+    const rows = this.db.prepare(
+      `SELECT t.id AS thread_id, json_extract(m.metadata_json, '$.questions[0].question') AS question, m.created_at
+       FROM threads AS t
+       JOIN messages AS m ON m.rowid = (
+         SELECT rowid FROM messages
+         WHERE thread_id = t.id AND role = 'assistant'
+         ORDER BY created_at DESC, rowid DESC LIMIT 1
+       )
+       WHERE json_array_length(m.metadata_json, '$.questions') > 0
+         AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
+    ).all() as Array<{ thread_id: string; question: unknown; created_at: string }>;
+    return rows.map((row) => ({
+      threadId: row.thread_id,
+      question: typeof row.question === "string" ? row.question.replace(/\s+/g, " ").trim().slice(0, 160) : "",
+      askedAt: row.created_at
+    }));
   }
 
   /**
