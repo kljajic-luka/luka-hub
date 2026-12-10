@@ -5,7 +5,13 @@ import { DatabaseSync } from "node:sqlite";
 import { FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
 import { LESSON_GOVERNANCE_SCHEMA, LessonGovernanceStore } from "./autoRun/lessonGovernance.js";
 import { OUTCOMES_SCHEMA, OutcomeStore } from "./autoRun/outcomes.js";
-import { classifyUsageSignal, sanitizeContextUsage, type UsageSignal } from "@luka-ai-hub/core";
+import { classifyUsageSignal, sanitizeContextUsage, type GrokTranscriptMode, type UsageSignal } from "@luka-ai-hub/core";
+import {
+  clampBatonTurnBudget,
+  DEFAULT_BATON_TURN_BUDGET,
+  type BatonStatus,
+  type ThreadBatonRecord
+} from "./baton.js";
 import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
@@ -209,7 +215,7 @@ export interface AgentUsageSummary {
   lastUsedAt: string;
 }
 
-export const MAX_BOT_TURNS_PER_USER_MESSAGE = 2;
+export const MAX_BOT_TURNS_PER_USER_MESSAGE = DEFAULT_BATON_TURN_BUDGET;
 
 export interface GrokRequestRecord {
   id: string;
@@ -222,6 +228,8 @@ export interface GrokRequestRecord {
   prompt: string;
   packedPrompt: string;
   resultPath: string;
+  requestPath: string | null;
+  transcriptMode: GrokTranscriptMode | null;
   status: "pending" | "replied";
   replyText: string | null;
   webhookTriggered: boolean;
@@ -240,6 +248,8 @@ export interface CreateGrokRequestInput {
   prompt: string;
   packedPrompt: string;
   resultPath: string;
+  requestPath?: string | null;
+  transcriptMode?: GrokTranscriptMode | null;
   webhookTriggered?: boolean;
 }
 
@@ -388,6 +398,8 @@ interface GrokRequestRow {
   prompt: string;
   packed_prompt: string;
   result_path: string;
+  request_path: string | null;
+  transcript_mode: string | null;
   status: "pending" | "replied";
   reply_text: string | null;
   webhook_triggered: number;
@@ -577,6 +589,11 @@ function mapGrokRequest(row: GrokRequestRow): GrokRequestRecord {
     prompt: row.prompt,
     packedPrompt: row.packed_prompt,
     resultPath: row.result_path,
+    requestPath: row.request_path ?? null,
+    transcriptMode:
+      row.transcript_mode === "drop_pointer" || row.transcript_mode === "inline"
+        ? row.transcript_mode
+        : null,
     status: row.status,
     replyText: row.reply_text ?? null,
     webhookTriggered: Boolean(row.webhook_triggered),
@@ -821,6 +838,23 @@ export class HubDatabase {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS thread_baton (
+        thread_id TEXT PRIMARY KEY,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'idle',
+        turn_budget INTEGER NOT NULL DEFAULT 8,
+        turns_used INTEGER NOT NULL DEFAULT 0,
+        session_agent TEXT NOT NULL DEFAULT 'claude',
+        current_holder TEXT,
+        last_speaker TEXT,
+        last_note TEXT,
+        last_stop_reason TEXT,
+        user_message_id TEXT,
+        pending_grok_request_id TEXT,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE
+      );
+
       CREATE INDEX IF NOT EXISTS idx_threads_workspace_updated
         ON threads(workspace_id, updated_at);
       CREATE INDEX IF NOT EXISTS idx_messages_thread_created
@@ -957,6 +991,8 @@ export class HubDatabase {
     this.ensureColumn("threads", "current_turn_seq", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("threads", "ledger_version", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("grok_requests", "user_message_id", "TEXT");
+    this.ensureColumn("grok_requests", "request_path", "TEXT");
+    this.ensureColumn("grok_requests", "transcript_mode", "TEXT");
 
     // Covering composite indexes for hot queries (after ensureColumn ensures columns exist on legacy DBs).
     this.db.exec(`
@@ -1583,8 +1619,8 @@ export class HubDatabase {
       .prepare(
         `INSERT INTO grok_requests (
            id, workspace_id, thread_id, user_message_id, persona_id, persona_handle, persona_role,
-           prompt, packed_prompt, result_path, status, webhook_triggered, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+           prompt, packed_prompt, result_path, request_path, transcript_mode, status, webhook_triggered, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            workspace_id = excluded.workspace_id,
            thread_id = excluded.thread_id,
@@ -1595,6 +1631,8 @@ export class HubDatabase {
            prompt = excluded.prompt,
            packed_prompt = excluded.packed_prompt,
            result_path = excluded.result_path,
+           request_path = excluded.request_path,
+           transcript_mode = excluded.transcript_mode,
            status = 'pending',
            reply_text = NULL,
            replied_at = NULL,
@@ -1611,6 +1649,8 @@ export class HubDatabase {
         input.prompt,
         input.packedPrompt,
         input.resultPath,
+        input.requestPath ?? null,
+        input.transcriptMode ?? null,
         input.webhookTriggered ? 1 : 0,
         now
       );
@@ -1626,8 +1666,8 @@ export class HubDatabase {
     const row = this.db
       .prepare(
         `SELECT id, workspace_id, thread_id, user_message_id, persona_id, persona_handle, persona_role,
-                prompt, packed_prompt, result_path, status, reply_text, webhook_triggered,
-                created_at, replied_at
+                prompt, packed_prompt, result_path, request_path, transcript_mode, status, reply_text,
+                webhook_triggered, created_at, replied_at
          FROM grok_requests WHERE id = ?`
       )
       .get(id) as unknown as GrokRequestRow | undefined;
@@ -1657,8 +1697,8 @@ export class HubDatabase {
     const rows = this.db
       .prepare(
         `SELECT id, workspace_id, thread_id, user_message_id, persona_id, persona_handle, persona_role,
-                prompt, packed_prompt, result_path, status, reply_text, webhook_triggered,
-                created_at, replied_at
+                prompt, packed_prompt, result_path, request_path, transcript_mode, status, reply_text,
+                webhook_triggered, created_at, replied_at
          FROM grok_requests
          ${whereSql}
          ORDER BY created_at DESC, rowid DESC`
@@ -1802,6 +1842,303 @@ export class HubDatabase {
       userMessageId: null,
       count: Number(grokRow?.cnt ?? 0) + Number(otherRow?.cnt ?? 0)
     };
+  }
+
+  // ---- Autonomous Thread Baton (ADR 0040) ----
+
+  private mapThreadBatonRow(row: {
+    thread_id: string;
+    enabled: number;
+    status: string;
+    turn_budget: number;
+    turns_used: number;
+    session_agent: string;
+    current_holder: string | null;
+    last_speaker: string | null;
+    last_note: string | null;
+    last_stop_reason: string | null;
+    user_message_id: string | null;
+    pending_grok_request_id: string | null;
+    updated_at: string;
+  }): ThreadBatonRecord {
+    const validStatus: BatonStatus =
+      row.status === "running" ||
+      row.status === "waiting_grok" ||
+      row.status === "paused_luka" ||
+      row.status === "budget_exhausted" ||
+      row.status === "stopped" ||
+      row.status === "error"
+        ? row.status
+        : "idle";
+    return {
+      threadId: row.thread_id,
+      enabled: Boolean(row.enabled),
+      status: validStatus,
+      turnBudget: clampBatonTurnBudget(row.turn_budget),
+      turnsUsed: Math.max(0, Number(row.turns_used ?? 0)),
+      sessionAgent: row.session_agent || "claude",
+      currentHolder: row.current_holder ?? null,
+      lastSpeaker: row.last_speaker ?? null,
+      lastNote: row.last_note ?? null,
+      lastStopReason: row.last_stop_reason ?? null,
+      userMessageId: row.user_message_id ?? null,
+      pendingGrokRequestId: row.pending_grok_request_id ?? null,
+      updatedAt: row.updated_at
+    };
+  }
+
+  getThreadBatonIfExists(threadId: string): ThreadBatonRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT thread_id, enabled, status, turn_budget, turns_used, session_agent,
+                current_holder, last_speaker, last_note, last_stop_reason,
+                user_message_id, pending_grok_request_id, updated_at
+         FROM thread_baton WHERE thread_id = ?`
+      )
+      .get(threadId) as
+      | {
+          thread_id: string;
+          enabled: number;
+          status: string;
+          turn_budget: number;
+          turns_used: number;
+          session_agent: string;
+          current_holder: string | null;
+          last_speaker: string | null;
+          last_note: string | null;
+          last_stop_reason: string | null;
+          user_message_id: string | null;
+          pending_grok_request_id: string | null;
+          updated_at: string;
+        }
+      | undefined;
+    return row ? this.mapThreadBatonRow(row) : null;
+  }
+
+  getThreadBaton(
+    threadId: string,
+    defaults?: { turnBudget?: number; sessionAgent?: string }
+  ): ThreadBatonRecord {
+    const existing = this.getThreadBatonIfExists(threadId);
+    if (existing) return existing;
+    const thread = this.getThread(threadId);
+    const defaultSession =
+      defaults?.sessionAgent ??
+      (thread?.activeAgent === "claude" || thread?.activeAgent === "antigravity"
+        ? thread.activeAgent
+        : "claude");
+    return {
+      threadId,
+      enabled: true,
+      status: "idle",
+      turnBudget: clampBatonTurnBudget(defaults?.turnBudget),
+      turnsUsed: 0,
+      sessionAgent: defaultSession,
+      currentHolder: null,
+      lastSpeaker: null,
+      lastNote: null,
+      lastStopReason: null,
+      userMessageId: null,
+      pendingGrokRequestId: null,
+      updatedAt: thread?.updatedAt ?? new Date().toISOString()
+    };
+  }
+
+  listActiveThreadBatons(): ThreadBatonRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT thread_id, enabled, status, turn_budget, turns_used, session_agent,
+                current_holder, last_speaker, last_note, last_stop_reason,
+                user_message_id, pending_grok_request_id, updated_at
+         FROM thread_baton
+         WHERE status IN ('running', 'waiting_grok', 'paused_luka', 'budget_exhausted', 'stopped', 'error')
+            OR turns_used > 0
+         ORDER BY updated_at DESC`
+      )
+      .all() as Array<{
+      thread_id: string;
+      enabled: number;
+      status: string;
+      turn_budget: number;
+      turns_used: number;
+      session_agent: string;
+      current_holder: string | null;
+      last_speaker: string | null;
+      last_note: string | null;
+      last_stop_reason: string | null;
+      user_message_id: string | null;
+      pending_grok_request_id: string | null;
+      updated_at: string;
+    }>;
+    return rows.map((row) => this.mapThreadBatonRow(row));
+  }
+
+  upsertThreadBaton(
+    threadId: string,
+    patch: Partial<{
+      enabled: boolean;
+      status: BatonStatus;
+      turnBudget: number;
+      turnsUsed: number;
+      sessionAgent: string;
+      currentHolder: string | null;
+      lastSpeaker: string | null;
+      lastNote: string | null;
+      lastStopReason: string | null;
+      userMessageId: string | null;
+      pendingGrokRequestId: string | null;
+    }>,
+    defaults?: { turnBudget?: number; sessionAgent?: string }
+  ): ThreadBatonRecord {
+    return this.withWriteTx(() => {
+      const current = this.getThreadBaton(threadId, defaults);
+      const next: ThreadBatonRecord = {
+        threadId,
+        enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
+        status: patch.status !== undefined ? patch.status : current.status,
+        turnBudget:
+          patch.turnBudget !== undefined
+            ? clampBatonTurnBudget(patch.turnBudget, current.turnBudget)
+            : current.turnBudget,
+        turnsUsed:
+          patch.turnsUsed !== undefined ? Math.max(0, Math.trunc(patch.turnsUsed)) : current.turnsUsed,
+        sessionAgent:
+          patch.sessionAgent !== undefined && patch.sessionAgent.trim()
+            ? patch.sessionAgent.trim()
+            : current.sessionAgent,
+        currentHolder:
+          patch.currentHolder !== undefined ? patch.currentHolder : current.currentHolder,
+        lastSpeaker: patch.lastSpeaker !== undefined ? patch.lastSpeaker : current.lastSpeaker,
+        lastNote: patch.lastNote !== undefined ? patch.lastNote : current.lastNote,
+        lastStopReason:
+          patch.lastStopReason !== undefined ? patch.lastStopReason : current.lastStopReason,
+        userMessageId:
+          patch.userMessageId !== undefined ? patch.userMessageId : current.userMessageId,
+        pendingGrokRequestId:
+          patch.pendingGrokRequestId !== undefined
+            ? patch.pendingGrokRequestId
+            : current.pendingGrokRequestId,
+        updatedAt: new Date().toISOString()
+      };
+      this.db
+        .prepare(
+          `INSERT INTO thread_baton (
+             thread_id, enabled, status, turn_budget, turns_used, session_agent,
+             current_holder, last_speaker, last_note, last_stop_reason,
+             user_message_id, pending_grok_request_id, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(thread_id) DO UPDATE SET
+             enabled = excluded.enabled,
+             status = excluded.status,
+             turn_budget = excluded.turn_budget,
+             turns_used = excluded.turns_used,
+             session_agent = excluded.session_agent,
+             current_holder = excluded.current_holder,
+             last_speaker = excluded.last_speaker,
+             last_note = excluded.last_note,
+             last_stop_reason = excluded.last_stop_reason,
+             user_message_id = excluded.user_message_id,
+             pending_grok_request_id = excluded.pending_grok_request_id,
+             updated_at = excluded.updated_at`
+        )
+        .run(
+          next.threadId,
+          next.enabled ? 1 : 0,
+          next.status,
+          next.turnBudget,
+          next.turnsUsed,
+          next.sessionAgent,
+          next.currentHolder,
+          next.lastSpeaker,
+          next.lastNote,
+          next.lastStopReason,
+          next.userMessageId,
+          next.pendingGrokRequestId,
+          next.updatedAt
+        );
+      return this.getThreadBaton(threadId, defaults);
+    });
+  }
+
+  resetThreadBatonForUserMessage(opts: {
+    threadId: string;
+    userMessageId: string | null;
+    defaultBudget?: number;
+    sessionAgent?: string;
+    turnsUsed?: number;
+    status?: BatonStatus;
+    currentHolder?: string | null;
+    pendingGrokRequestId?: string | null;
+  }): ThreadBatonRecord {
+    return this.withWriteTx(() => {
+      const existing = this.getThreadBatonIfExists(opts.threadId);
+      const nextSession =
+        opts.sessionAgent === "claude" || opts.sessionAgent === "antigravity"
+          ? opts.sessionAgent
+          : existing?.sessionAgent ??
+            this.getThreadBaton(opts.threadId, { turnBudget: opts.defaultBudget }).sessionAgent;
+      const turnBudget = existing
+        ? existing.turnBudget
+        : clampBatonTurnBudget(opts.defaultBudget);
+      return this.upsertThreadBaton(
+        opts.threadId,
+        {
+          enabled: existing ? existing.enabled : true,
+          status: opts.status ?? "idle",
+          turnBudget,
+          turnsUsed: opts.turnsUsed ?? 0,
+          sessionAgent: nextSession,
+          currentHolder: opts.currentHolder ?? null,
+          lastSpeaker: "luka",
+          lastNote: null,
+          lastStopReason: null,
+          userMessageId: opts.userMessageId,
+          pendingGrokRequestId: opts.pendingGrokRequestId ?? null
+        },
+        { turnBudget, sessionAgent: nextSession }
+      );
+    });
+  }
+
+  consumeThreadBatonTurn(opts: {
+    threadId: string;
+    nextHolder: string;
+    status: BatonStatus;
+    lastSpeaker: string;
+    note?: string | null;
+    pendingGrokRequestId?: string | null;
+    defaultBudget?: number;
+  }): { allowed: boolean; baton: ThreadBatonRecord } {
+    return this.withWriteTx(() => {
+      const current = this.getThreadBaton(opts.threadId, {
+        turnBudget: opts.defaultBudget
+      });
+      if (!current.enabled || current.status === "stopped") {
+        const stopped = this.upsertThreadBaton(opts.threadId, {
+          status: "stopped",
+          lastStopReason: "paused_by_user"
+        });
+        return { allowed: false, baton: stopped };
+      }
+      if (current.turnsUsed >= current.turnBudget) {
+        const exhausted = this.upsertThreadBaton(opts.threadId, {
+          status: "budget_exhausted",
+          currentHolder: null,
+          lastStopReason: "turn_budget_reached"
+        });
+        return { allowed: false, baton: exhausted };
+      }
+      const updated = this.upsertThreadBaton(opts.threadId, {
+        status: opts.status,
+        turnsUsed: current.turnsUsed + 1,
+        currentHolder: opts.nextHolder,
+        lastSpeaker: opts.lastSpeaker,
+        lastNote: opts.note ?? null,
+        lastStopReason: null,
+        pendingGrokRequestId: opts.pendingGrokRequestId ?? null
+      });
+      return { allowed: true, baton: updated };
+    });
   }
 
   // ---- Review Queue (Distill + After-Turn Lesson Proposals) ----

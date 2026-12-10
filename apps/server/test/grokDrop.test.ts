@@ -19,6 +19,7 @@ import { PersonalToolsMonitor } from "../src/tools.js";
 class MockAdapter implements AgentAdapter {
   readonly capabilities = ["code", "chat"] as const;
   readonly mode = "mock";
+  nextStreamText?: (req: AgentRequest) => string;
 
   constructor(
     readonly id: string,
@@ -35,9 +36,10 @@ class MockAdapter implements AgentAdapter {
   }
 
   async *stream(req: AgentRequest): AsyncIterable<AgentEvent> {
+    const reply = this.nextStreamText ? this.nextStreamText(req) : `${this.id}:${req.prompt}`;
     yield { type: "start", agent: this.id };
-    yield { type: "message", agent: this.id, text: `${this.id}:${req.prompt}` };
-    yield { type: "done", agent: this.id, text: `${this.id}:${req.prompt}` };
+    yield { type: "message", agent: this.id, text: reply };
+    yield { type: "done", agent: this.id, text: reply };
   }
 
   async handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse> {
@@ -48,6 +50,7 @@ class MockAdapter implements AgentAdapter {
 function createFakeGitHubDropFetch(initialFiles: Record<string, string> = {}) {
   let dirEtag = 'W/"dir-1"';
   const files = new Map<string, { content: string; sha: string; etag: string }>();
+  const writtenRequests = new Map<string, { content: string; sha: string }>();
   let seq = 1;
 
   for (const [name, content] of Object.entries(initialFiles)) {
@@ -55,13 +58,58 @@ function createFakeGitHubDropFetch(initialFiles: Record<string, string> = {}) {
     seq += 1;
   }
 
-  const calls: Array<{ url: string; ifNoneMatch: string | null }> = [];
+  const calls: Array<{ url: string; method: string; ifNoneMatch: string | null }> = [];
 
   const fetchImpl: GrokDropFetchLike = async (url, init) => {
+    const method = (init?.method ?? "GET").toUpperCase();
     const ifNoneMatch = init?.headers?.["If-None-Match"] ?? null;
-    calls.push({ url, ifNoneMatch });
+    calls.push({ url, method, ifNoneMatch });
 
     const u = new URL(url);
+    const reqMatch = u.pathname.match(/^\/repos\/kljajic-luka\/hub-drop\/contents\/requests\/(.+)$/);
+    if (reqMatch) {
+      const name = decodeURIComponent(reqMatch[1]);
+      if (method === "GET") {
+        const existing = writtenRequests.get(name);
+        if (!existing) {
+          return {
+            status: 404,
+            headers: { get: () => null },
+            json: async () => ({ message: "Not Found" }),
+            text: async () => '{"message":"Not Found"}'
+          };
+        }
+        return {
+          status: 200,
+          headers: { get: (k) => (k.toLowerCase() === "x-ratelimit-remaining" ? "4998" : null) },
+          json: async () => ({ type: "file", sha: existing.sha }),
+          text: async () => JSON.stringify({ type: "file", sha: existing.sha })
+        };
+      }
+      if (method === "PUT") {
+        const body = JSON.parse(init?.body ?? "{}") as { content?: string; sha?: string };
+        const existing = writtenRequests.get(name);
+        if (existing && body.sha !== existing.sha) {
+          return {
+            status: 422,
+            headers: { get: () => null },
+            json: async () => ({ message: "Invalid request. sha wasn't supplied." }),
+            text: async () => '{"message":"Invalid request. sha wasn\'t supplied."}'
+          };
+        }
+        seq += 1;
+        const decoded = Buffer.from(body.content ?? "", "base64").toString("utf8");
+        const nextSha = `req-sha-${seq}`;
+        writtenRequests.set(name, { content: decoded, sha: nextSha });
+        return {
+          status: existing ? 200 : 201,
+          headers: { get: (k) => (k.toLowerCase() === "x-ratelimit-remaining" ? "4997" : null) },
+          json: async () => ({ content: { path: `requests/${name}`, sha: nextSha } }),
+          text: async () => JSON.stringify({ content: { path: `requests/${name}`, sha: nextSha } })
+        };
+      }
+    }
+
     if (u.pathname === "/repos/kljajic-luka/hub-drop/contents/replies") {
       if (ifNoneMatch === dirEtag) {
         return {
@@ -144,6 +192,7 @@ function createFakeGitHubDropFetch(initialFiles: Record<string, string> = {}) {
   return {
     fetchImpl,
     calls,
+    writtenRequests,
     setFile(name: string, content: string) {
       seq += 1;
       dirEtag = `W/"dir-${seq}"`;
@@ -164,6 +213,7 @@ afterEach(async () => {
 async function startDropServer(opts: {
   dropFetch?: GrokDropFetchLike;
   webhookCalls?: Array<{ url: string; body: string }>;
+  claudeAdapter?: MockAdapter;
 }) {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-grok-drop-"));
   const hubDir = path.join(rootDir, "hub");
@@ -207,7 +257,7 @@ async function startDropServer(opts: {
 
   const { server, db, grokDropPoller } = createAppServer({
     adapters: [
-      new MockAdapter("claude", "Claude Code"),
+      opts.claudeAdapter ?? new MockAdapter("claude", "Claude Code"),
       new MockAdapter("antigravity", "Antigravity"),
       grok
     ],
@@ -312,11 +362,20 @@ describe("GrokDropPoller and loop cap", () => {
     const sentPayload = JSON.parse(webhookCalls[0].body) as {
       id: string;
       threadId: string | null;
+      transcript_mode: string;
+      request_path: string;
       resultPath: string;
+      packedPrompt?: unknown;
+      context?: unknown;
     };
     expect(sentPayload.id).toBe("req-drop-1");
     expect(sentPayload.threadId).toBe(thread.id);
+    expect(sentPayload.transcript_mode).toBe("drop_pointer");
+    expect(sentPayload.request_path).toBe("requests/req-drop-1.md");
     expect(sentPayload.resultPath).toBe("replies/req-drop-1.md");
+    expect(sentPayload.packedPrompt).toBeUndefined();
+    expect(sentPayload.context).toBeUndefined();
+    expect(fake.writtenRequests.get("req-drop-1.md")?.content).toContain("Prioritize our drop poller");
 
     // Bot writes reply mentioning @grok-critic + @grok-ops (must NOT chain) and a hub-questions block.
     fake.setFile(
@@ -428,7 +487,7 @@ describe("GrokDropPoller and loop cap", () => {
     expect(db.isGrokDropConsumed("bad-thread")).toBe(false);
   });
 
-  it("enforces the loop cap: blocks persona->persona handoffs and limits to 2 bot turns per user message", async () => {
+  it("enforces the loop cap: blocks persona->persona handoffs, defaults to 8 turns, and respects per-thread budgets", async () => {
     const { baseUrl, db } = await startDropServer({});
 
     const threadRes = await fetch(`${baseUrl}/api/threads`, {
@@ -438,7 +497,13 @@ describe("GrokDropPoller and loop cap", () => {
     });
     const { thread } = (await threadRes.json()) as { thread: { id: string } };
 
-    // 1. Persona -> persona handoff is always blocked.
+    // Default autonomous turn budget is 8.
+    const defaultBatonRes = await fetch(`${baseUrl}/api/threads/${thread.id}/baton`);
+    expect(defaultBatonRes.status).toBe(200);
+    const defaultBatonJson = (await defaultBatonRes.json()) as { baton: { turnBudget: number } };
+    expect(defaultBatonJson.baton.turnBudget).toBe(8);
+
+    // 1. Persona -> persona manual handoff is always blocked.
     const chainRes = await fetch(`${baseUrl}/api/handoff`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -453,7 +518,14 @@ describe("GrokDropPoller and loop cap", () => {
     const chainJson = (await chainRes.json()) as { error: string };
     expect(chainJson.error).toContain("Loop cap");
 
-    // 2. First user message allows up to 2 bot turns; 3rd bot turn is blocked with 409.
+    // 2. Lower thread budget to 2 -> 2 bot turns succeed, 3rd returns 409.
+    const patchRes = await fetch(`${baseUrl}/api/threads/${thread.id}/baton`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ turnBudget: 2 })
+    });
+    expect(patchRes.status).toBe(200);
+
     await fetch(`${baseUrl}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -524,5 +596,188 @@ describe("GrokDropPoller and loop cap", () => {
     });
     expect(nextUserChat.status).toBe(200);
     expect(db.countBotTurnsSinceLastUserMessage(thread.id).count).toBe(1);
+  });
+
+  it("runs autonomous baton loop (@grok-pm -> claude -> @grok-critic -> luka), enforces turn cap, respects hub-questions, and supports /baton/stop", async () => {
+    const fake = createFakeGitHubDropFetch({ "README.md": "# Drop repo" });
+    const webhookCalls: Array<{ url: string; body: string }> = [];
+    const claudeAdapter = new MockAdapter("claude", "Claude Code");
+    claudeAdapter.nextStreamText = () =>
+      [
+        "Implemented the drop pointer schema.",
+        "",
+        "```hub-baton",
+        '{"next":"grok-critic","turns_left":5,"note":"Check for race conditions"}',
+        "```"
+      ].join("\n");
+
+    const { baseUrl, db, grokDropPoller } = await startDropServer({
+      dropFetch: fake.fetchImpl,
+      webhookCalls,
+      claudeAdapter
+    });
+
+    const threadRes = await fetch(`${baseUrl}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "global", title: "Autonomous Baton Loop" })
+    });
+    const { thread } = (await threadRes.json()) as { thread: { id: string } };
+
+    // Turn 1: Luka asks @grok-pm.
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "auto",
+        prompt: "@grok-pm Kick off drop pointer design",
+        conversationId: "baton-1"
+      })
+    });
+    expect(db.getThreadBaton(thread.id)).toMatchObject({
+      turnsUsed: 1,
+      turnBudget: 8,
+      status: "waiting_grok",
+      currentHolder: "grok-pm"
+    });
+    expect(fake.writtenRequests.has("baton-1.md")).toBe(true);
+
+    // Turn 2: @grok-pm hands baton to `session` (Claude).
+    fake.setFile(
+      "baton-1.md",
+      [
+        "---",
+        "request_id: baton-1",
+        "persona: grok-pm",
+        `thread_id: ${thread.id}`,
+        "next: session",
+        "turns_left: 6",
+        "handoff_note: Implement schema first",
+        "---",
+        "Build the drop pointer schema."
+      ].join("\n")
+    );
+    await grokDropPoller!.pollOnce();
+
+    // Wait briefly for the async Claude stream turn -> Turn 3 (@grok-critic) webhook to fire.
+    let criticReqId: string | undefined;
+    for (let i = 0; i < 40; i += 1) {
+      if (webhookCalls.length >= 2) {
+        criticReqId = (JSON.parse(webhookCalls[1].body) as { id: string }).id;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(criticReqId).toBeTruthy();
+    expect(db.getThreadBaton(thread.id)).toMatchObject({
+      turnsUsed: 3,
+      status: "waiting_grok",
+      currentHolder: "grok-critic"
+    });
+    const criticRequestDoc = fake.writtenRequests.get(`${criticReqId}.md`)?.content ?? "";
+    expect(criticRequestDoc).toContain("Implemented the drop pointer schema.");
+    expect(criticRequestDoc).toContain("Check for race conditions");
+
+    // Turn 3 reply from @grok-critic hands back to Luka.
+    fake.setFile(
+      `${criticReqId}.md`,
+      [
+        "---",
+        `request_id: ${criticReqId}`,
+        "persona: grok-critic",
+        `thread_id: ${thread.id}`,
+        "next: luka",
+        "turns_left: 4",
+        "---",
+        "Looks solid, ready for Luka."
+      ].join("\n")
+    );
+    await grokDropPoller!.pollOnce();
+    expect(webhookCalls).toHaveLength(2);
+    expect(db.getThreadBaton(thread.id)).toMatchObject({
+      turnsUsed: 3,
+      status: "paused_luka",
+      currentHolder: null,
+      lastStopReason: "handed_to_luka"
+    });
+
+    // Test authoritative turn cap at 3/3 -> `budget_exhausted` + system notice + reset on Luka message.
+    await fetch(`${baseUrl}/api/threads/${thread.id}/baton`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ turnBudget: 3 })
+    });
+    // Start a fresh user message with budget=3 -> turnsUsed=1, then simulate manual reply chaining when budget is already 3/3.
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "auto",
+        prompt: "@grok-pm Run until budget 3",
+        conversationId: "cap-1"
+      })
+    });
+    db.upsertThreadBaton(thread.id, { turnsUsed: 3 });
+    await fetch(`${baseUrl}/api/agents/grok/reply`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: "cap-1",
+        reply: 'Done.\n\n```hub-baton\n{"next":"session","turns_left":2}\n```'
+      })
+    });
+    expect(db.getThreadBaton(thread.id)).toMatchObject({
+      status: "budget_exhausted",
+      turnsUsed: 3,
+      turnBudget: 3,
+      lastStopReason: "turn_budget_reached"
+    });
+    const msgsAfterCap = db.listMessages(thread.id);
+    expect(msgsAfterCap.some((m) => m.metadata?.batonNotice === true)).toBe(true);
+
+    // Test hub-questions overrides baton + /baton/stop halts loop.
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "auto",
+        prompt: "@grok-pm Ask Luka if unsure",
+        conversationId: "q-override"
+      })
+    });
+    expect(db.getThreadBaton(thread.id).turnsUsed).toBe(1);
+    await fetch(`${baseUrl}/api/agents/grok/reply`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: "q-override",
+        reply: [
+          "Should we ship now?",
+          "```hub-questions",
+          '[{"id":"q1","question":"Ship?","options":[{"label":"Yes","recommended":true},{"label":"No"}]}]',
+          "```",
+          "```hub-baton",
+          '{"next":"session","turns_left":2}',
+          "```"
+        ].join("\n")
+      })
+    });
+    expect(db.getThreadBaton(thread.id)).toMatchObject({
+      status: "paused_luka",
+      lastStopReason: "questions_for_luka"
+    });
+
+    const stopRes = await fetch(`${baseUrl}/api/threads/${thread.id}/baton/stop`, {
+      method: "POST"
+    });
+    expect(stopRes.status).toBe(200);
+    expect(db.getThreadBaton(thread.id)).toMatchObject({
+      enabled: false,
+      status: "stopped",
+      lastStopReason: "stopped_by_user"
+    });
   });
 });

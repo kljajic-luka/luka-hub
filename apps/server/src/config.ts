@@ -37,6 +37,8 @@ export interface ServerConfig {
   hubDropRepo?: string;
   hubDropGithubToken?: string;
   hubDropPollSeconds: number;
+  /** ADR 0040: default autonomous turn budget per Luka message (1..20, default 8). */
+  autonomousTurnBudget: number;
   xaiApiKey?: string;
   expectedGithubUser: string;
   personalGitName?: string;
@@ -183,6 +185,10 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     hubDropPollSeconds: (() => {
       const v = Number.parseInt(process.env.HUB_DROP_POLL_SECONDS || "10", 10);
       return Number.isFinite(v) && v >= 1 ? Math.min(v, 300) : 10;
+    })(),
+    autonomousTurnBudget: (() => {
+      const v = Number.parseInt(process.env.HUB_AUTONOMOUS_TURN_BUDGET || "8", 10);
+      return Number.isFinite(v) && v >= 1 ? Math.min(v, 20) : 8;
     })(),
     xaiApiKey: process.env.XAI_API_KEY || undefined,
     expectedGithubUser: process.env.EXPECTED_GITHUB_USER || "kljajic-luka",

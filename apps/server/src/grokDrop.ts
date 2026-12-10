@@ -1,9 +1,10 @@
 import { parseFrontmatter } from "@luka-ai-hub/core";
+import { extractHubBaton, normalizeBatonSpeaker, type ParsedBatonDirective } from "./baton.js";
 import type { GrokRequestRecord, HubDatabase } from "./db.js";
 
 export type GrokDropFetchLike = (
   url: string,
-  init?: { headers?: Record<string, string>; signal?: AbortSignal }
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }
 ) => Promise<{
   status: number;
   headers: { get(name: string): string | null };
@@ -16,6 +17,10 @@ export interface ParsedGrokDropReply {
   persona: string | null;
   threadId: string | null;
   createdAt: string | null;
+  next: string | null;
+  turnsLeft: number | null;
+  handoffNote: string | null;
+  baton: ParsedBatonDirective | null;
   reply: string;
 }
 
@@ -52,6 +57,8 @@ export interface GrokDropStatus {
     ingested: number;
     skipped: number;
     rateLimitRemaining: number | null;
+    requestsWritten?: number;
+    writeErrors?: number;
   };
 }
 
@@ -66,6 +73,7 @@ export interface GrokDropPollerOptions {
     threadId?: string;
     workspaceId: string;
     filePath: string;
+    baton?: ParsedBatonDirective | null;
   }) => Promise<void>;
   pollMs?: number;
   apiBase?: string;
@@ -78,14 +86,39 @@ export function normalizeGrokPersonaId(value: string): string {
   return value.trim().replace(/^@/, "").toLowerCase();
 }
 
+function parseOptionalNonNegInt(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  return Math.max(0, Number.parseInt(trimmed, 10));
+}
+
 export function parseGrokDropReply(markdown: string): ParsedGrokDropReply {
   const { meta, body } = parseFrontmatter(markdown);
+  const { cleanedText, baton: bodyBaton } = extractHubBaton(body);
+  const frontmatterNext = meta.next?.trim() ? normalizeBatonSpeaker(meta.next) : null;
+  const frontmatterTurnsLeft = parseOptionalNonNegInt(meta.turns_left ?? meta.turnsLeft);
+  const frontmatterNote =
+    meta.handoff_note?.trim() || meta.note?.trim() || null;
+
+  const baton: ParsedBatonDirective | null = frontmatterNext
+    ? {
+        next: frontmatterNext,
+        turnsLeft: frontmatterTurnsLeft ?? bodyBaton?.turnsLeft ?? null,
+        note: frontmatterNote ?? bodyBaton?.note ?? null
+      }
+    : bodyBaton;
+
   return {
     requestId: meta.request_id?.trim() || null,
     persona: meta.persona?.trim() || null,
     threadId: meta.thread_id?.trim() || null,
     createdAt: meta.created_at?.trim() || null,
-    reply: body.trim()
+    next: baton?.next ?? null,
+    turnsLeft: baton?.turnsLeft ?? frontmatterTurnsLeft,
+    handoffNote: baton?.note ?? frontmatterNote,
+    baton,
+    reply: cleanedText.trim()
   };
 }
 
@@ -146,7 +179,9 @@ export class GrokDropPoller {
     errors: 0,
     ingested: 0,
     skipped: 0,
-    rateLimitRemaining: null as number | null
+    rateLimitRemaining: null as number | null,
+    requestsWritten: 0,
+    writeErrors: 0
   };
 
   constructor(private readonly opts: GrokDropPollerOptions) {
@@ -249,6 +284,95 @@ export class GrokDropPoller {
     return { data, notModified: false, notFound: false };
   }
 
+  /**
+   * Writes the full request markdown to `requests/<id>.md` in `HUB_DROP_REPO`
+   * so webhooks only need to carry a slim `drop_pointer` payload (ADR 0040).
+   */
+  async writeRequestFile(input: {
+    id: string;
+    markdown: string;
+    personaHandle?: string;
+  }): Promise<{ repo: string; requestPath: string }> {
+    const safeId = input.id.replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!safeId) {
+      throw new Error("Invalid Grok request id");
+    }
+    const requestPath = `requests/${safeId}.md`;
+    const encodedPath = requestPath.split("/").map(encodeURIComponent).join("/");
+    const url = `${this.apiBase}/repos/${this.opts.repo}/contents/${encodedPath}`;
+    const contentBase64 = Buffer.from(input.markdown, "utf8").toString("base64");
+    const personaLabel = input.personaHandle ? ` (${input.personaHandle})` : "";
+    const message = `hub: request ${safeId}${personaLabel}`;
+
+    const putFile = async (sha?: string) => {
+      const headers: Record<string, string> = {
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "luka-ai-hub-grok-drop",
+        Authorization: `Bearer ${this.opts.token}`
+      };
+      this.stats.requests += 1;
+      return this.fetchImpl(url, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          message,
+          content: contentBase64,
+          ...(sha ? { sha } : {})
+        }),
+        signal: AbortSignal.timeout(this.timeoutMs)
+      });
+    };
+
+    try {
+      let res = await putFile();
+      if (res.status === 422) {
+        // File already exists in hub-drop (retry with existing sha).
+        const existingRes = await this.fetchImpl(url, {
+          method: "GET",
+          headers: {
+            Accept: "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "luka-ai-hub-grok-drop",
+            Authorization: `Bearer ${this.opts.token}`
+          },
+          signal: AbortSignal.timeout(this.timeoutMs)
+        });
+        if (existingRes.status === 200) {
+          const existing = (await existingRes.json()) as { sha?: unknown };
+          if (typeof existing?.sha === "string" && existing.sha) {
+            res = await putFile(existing.sha);
+          }
+        }
+      }
+
+      const remaining = Number.parseInt(res.headers.get("x-ratelimit-remaining") ?? "", 10);
+      if (Number.isFinite(remaining)) {
+        this.stats.rateLimitRemaining = remaining;
+      }
+
+      if (res.status !== 200 && res.status !== 201) {
+        let detail = `GitHub ${res.status} writing ${requestPath}`;
+        try {
+          const errJson = (await res.json()) as { message?: unknown };
+          if (typeof errJson?.message === "string") {
+            detail = `${detail}: ${errJson.message}`;
+          }
+        } catch {
+          // Keep status-only detail.
+        }
+        throw new Error(detail);
+      }
+
+      this.stats.requestsWritten += 1;
+      return { repo: this.opts.repo, requestPath };
+    } catch (error) {
+      this.stats.writeErrors += 1;
+      throw error;
+    }
+  }
+
   pollOnce(opts?: { force?: boolean }): Promise<GrokDropPollResult> {
     if (this.polling) return this.polling;
     this.polling = this.runPollOnce(opts).finally(() => {
@@ -326,7 +450,8 @@ export class GrokDropPoller {
           personaId: pendingReq.personaId,
           threadId: pendingReq.threadId ?? undefined,
           workspaceId: pendingReq.workspaceId,
-          filePath: entry.path
+          filePath: entry.path,
+          baton: parsed.baton
         });
         ingested += 1;
         this.stats.ingested += 1;

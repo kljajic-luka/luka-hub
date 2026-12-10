@@ -181,6 +181,7 @@ async function main() {
     push,
     publicUrl: config.publicUrl,
     retroScheduler: process.env.HUB_RETRO !== "off",
+    autonomousTurnBudget: config.autonomousTurnBudget,
     ...(config.autoRuns
       ? {
           autoRun: {
