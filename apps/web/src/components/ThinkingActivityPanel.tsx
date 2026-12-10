@@ -55,7 +55,7 @@ function ToolOutput({ output }: { output: string }) {
   const lines = output.split("\n");
   return (
     <>
-      <pre className="mt-1 ml-5 max-h-[140px] overflow-auto rounded-lg bg-[var(--bg-card)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-muted)] hairline thin-scroll">
+      <pre className="mt-1 ml-5 max-h-[140px] overflow-auto rounded-lg bg-[var(--bg-card)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-muted)] hairline thin-scroll scroll-chain">
         {full ? output : lines.slice(0, 80).join("\n")}
       </pre>
       {lines.length > 80 && (
@@ -225,7 +225,7 @@ export function ThinkingActivityPanel({
             <div className="pt-2"><LiveFileChips activity={activity} gitFiles={gitFiles} onOpenFileDiff={onOpenFileDiff} /></div>
           )}
           {groups.length > 0 && (
-            <div ref={timeline} className="mt-2 max-h-[240px] space-y-1.5 overflow-y-auto rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-[12.5px] hairline thin-scroll">
+            <div ref={timeline} className="mt-2 max-h-[240px] space-y-1.5 overflow-y-auto rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-[12.5px] hairline thin-scroll scroll-chain">
               {groups.map((group) => group.inspectionPaths ? (
                 <InspectionGroup key={group.key} items={group.items} paths={group.inspectionPaths}
                   streaming={streaming} onOpenFile={onOpenWorkspaceFile && ((path) => {
