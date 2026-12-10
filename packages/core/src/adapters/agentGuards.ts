@@ -18,7 +18,10 @@ const DEPLOY_CREDENTIAL_PATTERNS: readonly RegExp[] = [
   /^CF_API_(TOKEN|KEY)$/i,
   // ADR 0024: the watch loop's read-only GitHub token and the ntfy push token.
   /^HUB_GITHUB_READ_TOKEN$/i,
-  /^HUB_PUSH_NTFY_TOKEN$/i
+  /^HUB_PUSH_NTFY_TOKEN$/i,
+  // Grok Bot webhook secret and hub-drop GitHub token stay server-side only.
+  /^HUB_DROP_GITHUB_TOKEN$/i,
+  /^GROK_BOT_WEBHOOK_SECRET$/i
 ];
 
 /**

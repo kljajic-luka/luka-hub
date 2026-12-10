@@ -234,6 +234,7 @@ export interface AgentEvent {
   worktreeBranch?: string;
   packedPrompt?: string;
   persona?: GrokPersonaMeta;
+  webhookTriggered?: boolean;
 }
 
 export interface HandoffPayload {

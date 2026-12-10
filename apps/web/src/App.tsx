@@ -318,6 +318,8 @@ export function App() {
   const [selectedPersona, setSelectedPersona] = useState<string>("grok-pm");
   const [personas, setPersonas] = useState<GrokPersonaInfo[]>([]);
   const [pendingGrokRequests, setPendingGrokRequests] = useState<GrokRequestRecord[]>([]);
+  const pendingGrokRequestsRef = useRef<GrokRequestRecord[]>([]);
+  pendingGrokRequestsRef.current = pendingGrokRequests;
 
   const [contextData, setContextData] = useState<ContextPayload | null>(null);
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
@@ -1180,6 +1182,57 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [anyRunBusy, viewMode, loadThreadMessages]);
+
+  const hasPendingGrok = pendingGrokRequests.length > 0;
+  useEffect(() => {
+    if (!hasPendingGrok || !activeWorkspaceId) return;
+    let cancelled = false;
+    let polling = false;
+    async function pollPendingGrok() {
+      if (cancelled || polling || !activeWorkspaceId) return;
+      polling = true;
+      try {
+        const nextList = await fetchGrokPending({
+          workspaceId: activeWorkspaceId,
+          status: "pending"
+        });
+        if (cancelled) return;
+        const prevList = pendingGrokRequestsRef.current;
+        const nextIds = new Set(nextList.map((r) => r.id));
+        const changed =
+          prevList.length !== nextList.length || prevList.some((r) => !nextIds.has(r.id));
+        if (changed) {
+          setPendingGrokRequests(nextList);
+          const openThreadId = activeThreadIdRef.current;
+          if (
+            openThreadId &&
+            prevList.some((r) => r.threadId === openThreadId && !nextIds.has(r.id))
+          ) {
+            void loadThreadMessages(openThreadId).catch(() => undefined);
+          }
+        }
+      } catch {
+        // Keep current pending state on transient poll errors.
+      } finally {
+        polling = false;
+      }
+    }
+    const schedule = () => {
+      if (cancelled) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      void pollPendingGrok();
+    };
+    const interval = window.setInterval(schedule, 6000);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) void pollPendingGrok();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [hasPendingGrok, activeWorkspaceId, loadThreadMessages]);
 
   useEffect(() => {
     if (booting || viewMode !== "thread" || !activeThreadId) return;

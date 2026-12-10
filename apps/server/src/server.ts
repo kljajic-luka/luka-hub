@@ -43,6 +43,7 @@ import {
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
+import { GrokDropPoller, type GrokDropFetchLike } from "./grokDrop.js";
 import {
   CaptureHttpError,
   handleContextCapture,
@@ -51,6 +52,7 @@ import {
 } from "./capture.js";
 import {
   HubDatabase,
+  MAX_BOT_TURNS_PER_USER_MESSAGE,
   type MessageRecord,
   type ReviewItemStatus,
   type RunOutputKind,
@@ -213,6 +215,15 @@ export interface AppServerDeps {
    * `adapter` to name with a fake model (stub adapters are always skipped).
    */
   threadNaming?: boolean | { adapter?: AgentAdapter; timeoutMs?: number };
+  /** Conditional GitHub polling for Grok replies (`HUB_DROP_REPO`). */
+  grokDrop?: {
+    repo: string;
+    token: string;
+    pollMs?: number;
+    apiBase?: string;
+    fetch?: GrokDropFetchLike;
+    log?: (msg: string) => void;
+  };
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
@@ -344,6 +355,13 @@ function resolveGrokAgentInput(
     agentInput: agentTrim,
     explicitPersona: personaHint || undefined
   };
+}
+
+function isGrokPersonaAgent(id: string | undefined): boolean {
+  if (!id) return false;
+  const clean = id.trim().replace(/^@/, "").toLowerCase();
+  if (!clean || clean === "grok-model") return false;
+  return clean === "grok" || clean.startsWith("grok-");
 }
 
 function computeHonestStatusLabel(opts: {
@@ -1521,12 +1539,14 @@ export function createAppServer(deps: AppServerDeps) {
         includeContext: body.includeContext,
         runId: chatRunId
       });
+      const userMessage = target.activeThread
+        ? db.addMessage({
+            threadId: target.activeThread.id,
+            role: "user",
+            content: body.prompt
+          })
+        : null;
       if (target.activeThread) {
-        db.addMessage({
-          threadId: target.activeThread.id,
-          role: "user",
-          content: body.prompt
-        });
         void threadNamer.schedule(target.activeThread.id);
       }
 
@@ -1576,6 +1596,7 @@ export function createAppServer(deps: AppServerDeps) {
           id: rawResponse.conversationId,
           workspaceId: workspace.id,
           threadId: target.activeThread?.id ?? null,
+          userMessageId: userMessage?.id ?? null,
           personaId: personaMeta?.id ?? "grok-pm",
           personaHandle: personaMeta?.handle ?? "@grok-pm",
           personaRole: personaMeta?.role ?? "Product Manager",
@@ -2155,6 +2176,7 @@ export function createAppServer(deps: AppServerDeps) {
             id: grokRequestId,
             workspaceId: workspace.id,
             threadId: target.activeThread?.id ?? null,
+            userMessageId: userMessage?.id ?? null,
             personaId: personaMeta?.id ?? "grok-pm",
             personaHandle: personaMeta?.handle ?? "@grok-pm",
             personaRole: personaMeta?.role ?? "Product Manager",
@@ -2624,6 +2646,15 @@ export function createAppServer(deps: AppServerDeps) {
       const personas = await store.listPersonas();
       const { agentInput, explicitPersona } = resolveGrokAgentInput(body.to, body.persona);
       const targetId = agentInput || body.to;
+      if (isGrokPersonaAgent(body.from) && targetId === "grok") {
+        throw new HttpError(409, "Loop cap: a persona reply cannot trigger another persona.");
+      }
+      if (thread && db.countBotTurnsSinceLastUserMessage(thread.id).count >= MAX_BOT_TURNS_PER_USER_MESSAGE) {
+        throw new HttpError(
+          409,
+          `Loop cap: at most ${MAX_BOT_TURNS_PER_USER_MESSAGE} bot turns are allowed per user message. Send a new message to continue.`
+        );
+      }
       const personaMeta =
         targetId === "grok"
           ? resolvePersonaMeta(explicitPersona ?? "grok-pm", personas)
@@ -2774,6 +2805,13 @@ export function createAppServer(deps: AppServerDeps) {
 
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
     if (body.createRequest && grok) {
+      const turnBudget = thread ? db.countBotTurnsSinceLastUserMessage(thread.id) : null;
+      if (turnBudget && turnBudget.count >= MAX_BOT_TURNS_PER_USER_MESSAGE) {
+        throw new HttpError(
+          409,
+          `Loop cap: at most ${MAX_BOT_TURNS_PER_USER_MESSAGE} bot turns are allowed per user message. Send a new message to continue.`
+        );
+      }
       const response = await grok.send({
         prompt: body.prompt,
         context: packedContext,
@@ -2787,6 +2825,7 @@ export function createAppServer(deps: AppServerDeps) {
               id: response.conversationId,
               workspaceId: workspace.id,
               threadId: thread?.id ?? null,
+              userMessageId: turnBudget?.userMessageId ?? null,
               personaId: personaMeta.id,
               personaHandle: personaMeta.handle,
               personaRole: personaMeta.role,
@@ -2819,37 +2858,46 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
-  app.post("/api/agents/grok/reply", async (c) => {
+  async function ingestGrokReply(params: {
+    id: string;
+    reply: string;
+    workspaceId?: string;
+    threadId?: string;
+    personaId?: string;
+    source?: "manual" | "hub-drop";
+    filePath?: string;
+  }) {
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
-    if (!grok || typeof grok.submitReply !== "function") {
-      throw new HttpError(404, "GrokBotAdapter not registered");
-    }
-    const body = await readJsonBody<{
-      id?: string;
-      reply?: string;
-      workspaceId?: string;
-      threadId?: string;
-      personaId?: string;
-    }>(c);
-    if (!body.id || !body.reply) {
-      throw new HttpError(400, "id and reply are required");
+    const existingReq = db.getGrokRequest(params.id);
+    if (params.source === "hub-drop" && existingReq?.status === "replied") {
+      return { response: null, request: existingReq, message: null, duplicate: true };
     }
 
-    const existingReq = db.getGrokRequest(body.id);
-    const targetWorkspaceId = body.workspaceId ?? existingReq?.workspaceId;
-    const targetThreadId = body.threadId ?? existingReq?.threadId ?? undefined;
+    const targetWorkspaceId = params.workspaceId ?? existingReq?.workspaceId;
+    const targetThreadId = params.threadId ?? existingReq?.threadId ?? undefined;
     const { workspace, store } = resolveWorkspaceContext(targetWorkspaceId);
     const personas = await store.listPersonas();
     const personaMeta = resolvePersonaMeta(
-      body.personaId ?? existingReq?.personaId,
+      params.personaId ?? existingReq?.personaId,
       personas
     );
 
-    const parsedGrok = extractHubQuestions(body.reply);
+    const parsedGrok = extractHubQuestions(params.reply);
     const grokCleanedReply = parsedGrok.cleanedText;
 
-    const response = await grok.submitReply(body.id, grokCleanedReply, personaMeta);
-    const updatedReq = existingReq ? db.markGrokRequestReplied(body.id, grokCleanedReply) : null;
+    const response =
+      grok && typeof grok.submitReply === "function"
+        ? await grok.submitReply(params.id, grokCleanedReply, personaMeta)
+        : {
+            agent: "grok",
+            conversationId: params.id,
+            resultPath: existingReq?.resultPath ?? `.hub/inbox/grok-${params.id}.md`,
+            pending: false,
+            text: grokCleanedReply,
+            persona: personaMeta,
+            usage: classifyUsageSignal({ agentId: "grok" })
+          };
+    const updatedReq = existingReq ? db.markGrokRequestReplied(params.id, grokCleanedReply) : null;
 
     let injectedMessage = null;
     let targetThread: ThreadRecord | null = null;
@@ -2868,11 +2916,13 @@ export function createAppServer(deps: AppServerDeps) {
           content: grokCleanedReply,
           metadata: {
             bridge: "grok",
-            grokRequestId: body.id,
+            grokRequestId: params.id,
             resultPath: response.resultPath,
             personaId: personaMeta?.id ?? existingReq?.personaId ?? "grok-pm",
             personaHandle: personaMeta?.handle ?? existingReq?.personaHandle ?? "@grok-pm",
             personaRole: personaMeta?.role ?? existingReq?.personaRole ?? "Product Manager",
+            source: params.source ?? "manual",
+            ...(params.filePath ? { dropFilePath: params.filePath } : {}),
             ...(parsedGrok.questions.length > 0 ? { questions: parsedGrok.questions } : {}),
             ...(grokKickoffPlan ? { kickoffPlan: grokKickoffPlan } : {})
           }
@@ -2893,7 +2943,7 @@ export function createAppServer(deps: AppServerDeps) {
     await store.recordTurn({
       timestamp: new Date().toISOString(),
       agent: personaMeta?.id ?? existingReq?.personaId ?? "grok",
-      prompt: existingReq?.prompt ?? `(reply for ${body.id})`,
+      prompt: existingReq?.prompt ?? `(reply for ${params.id})`,
       output: grokCleanedReply
     });
 
@@ -2908,10 +2958,68 @@ export function createAppServer(deps: AppServerDeps) {
       });
     }
 
+    return { response, request: updatedReq, message: injectedMessage, duplicate: false };
+  }
+
+  const grokDropPoller = deps.grokDrop
+    ? new GrokDropPoller({
+        repo: deps.grokDrop.repo,
+        token: deps.grokDrop.token,
+        db,
+        pollMs: deps.grokDrop.pollMs,
+        apiBase: deps.grokDrop.apiBase,
+        fetch: deps.grokDrop.fetch,
+        log: deps.grokDrop.log,
+        onReply: async (input) => {
+          await ingestGrokReply({
+            id: input.id,
+            reply: input.reply,
+            workspaceId: input.workspaceId,
+            threadId: input.threadId,
+            personaId: input.personaId,
+            source: "hub-drop",
+            filePath: input.filePath
+          });
+        }
+      })
+    : undefined;
+
+  app.post("/api/agents/grok/poll", async (c) => {
+    if (!grokDropPoller) {
+      return c.json({ configured: false, polled: false, ingested: 0, skipped: 0, notModified: false });
+    }
+    const result = await grokDropPoller.pollOnce({ force: true });
+    return c.json({ ...result, status: grokDropPoller.status() });
+  });
+
+  app.post("/api/agents/grok/reply", async (c) => {
+    const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
+    if (!grok || typeof grok.submitReply !== "function") {
+      throw new HttpError(404, "GrokBotAdapter not registered");
+    }
+    const body = await readJsonBody<{
+      id?: string;
+      reply?: string;
+      workspaceId?: string;
+      threadId?: string;
+      personaId?: string;
+    }>(c);
+    if (!body.id || !body.reply) {
+      throw new HttpError(400, "id and reply are required");
+    }
+
+    const result = await ingestGrokReply({
+      id: body.id,
+      reply: body.reply,
+      workspaceId: body.workspaceId,
+      threadId: body.threadId,
+      personaId: body.personaId,
+      source: "manual"
+    });
     return c.json({
-      response,
-      request: updatedReq,
-      message: injectedMessage
+      response: result.response,
+      request: result.request,
+      message: result.message
     });
   });
 
@@ -4577,6 +4685,7 @@ export function createAppServer(deps: AppServerDeps) {
       },
       grok: {
         pendingCount: pendingGrokCount,
+        drop: grokDropPoller?.status() ?? { configured: false },
         personas: personas.map((p) => ({
           id: p.id,
           handle: p.handle,
@@ -4639,5 +4748,5 @@ export function createAppServer(deps: AppServerDeps) {
 
   const server = createAdaptorServer({ fetch: app.fetch });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, stopRetroScheduler };
+  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, stopRetroScheduler, grokDropPoller };
 }

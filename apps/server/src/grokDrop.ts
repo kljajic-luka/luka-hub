@@ -1,0 +1,343 @@
+import { parseFrontmatter } from "@luka-ai-hub/core";
+import type { GrokRequestRecord, HubDatabase } from "./db.js";
+
+export type GrokDropFetchLike = (
+  url: string,
+  init?: { headers?: Record<string, string>; signal?: AbortSignal }
+) => Promise<{
+  status: number;
+  headers: { get(name: string): string | null };
+  json(): Promise<unknown>;
+  text(): Promise<string>;
+}>;
+
+export interface ParsedGrokDropReply {
+  requestId: string | null;
+  persona: string | null;
+  threadId: string | null;
+  createdAt: string | null;
+  reply: string;
+}
+
+export interface GitHubDirEntry {
+  name: string;
+  path: string;
+  sha?: string;
+  type: string;
+}
+
+export interface GitHubFileResponse {
+  type?: unknown;
+  encoding?: unknown;
+  content?: unknown;
+  sha?: unknown;
+}
+
+export interface GrokDropPollResult {
+  polled: boolean;
+  ingested: number;
+  skipped: number;
+  notModified: boolean;
+}
+
+export interface GrokDropStatus {
+  configured: boolean;
+  repo?: string;
+  running?: boolean;
+  lastPollAt?: string | null;
+  stats?: {
+    requests: number;
+    notModified: number;
+    errors: number;
+    ingested: number;
+    skipped: number;
+    rateLimitRemaining: number | null;
+  };
+}
+
+export interface GrokDropPollerOptions {
+  repo: string;
+  token: string;
+  db: HubDatabase;
+  onReply: (input: {
+    id: string;
+    reply: string;
+    personaId: string;
+    threadId?: string;
+    workspaceId: string;
+    filePath: string;
+  }) => Promise<void>;
+  pollMs?: number;
+  apiBase?: string;
+  timeoutMs?: number;
+  fetch?: GrokDropFetchLike;
+  log?: (msg: string) => void;
+}
+
+export function normalizeGrokPersonaId(value: string): string {
+  return value.trim().replace(/^@/, "").toLowerCase();
+}
+
+export function parseGrokDropReply(markdown: string): ParsedGrokDropReply {
+  const { meta, body } = parseFrontmatter(markdown);
+  return {
+    requestId: meta.request_id?.trim() || null,
+    persona: meta.persona?.trim() || null,
+    threadId: meta.thread_id?.trim() || null,
+    createdAt: meta.created_at?.trim() || null,
+    reply: body.trim()
+  };
+}
+
+export function validateDropReplyForPending(
+  parsed: ParsedGrokDropReply,
+  pending: GrokRequestRecord
+): { ok: true } | { ok: false; reason: string } {
+  if (!parsed.requestId || parsed.requestId !== pending.id) {
+    return {
+      ok: false,
+      reason: `request_id mismatch (expected ${pending.id}, got ${parsed.requestId ?? "missing"})`
+    };
+  }
+  if (
+    !parsed.persona ||
+    normalizeGrokPersonaId(parsed.persona) !== normalizeGrokPersonaId(pending.personaId)
+  ) {
+    return {
+      ok: false,
+      reason: `persona mismatch (expected ${pending.personaId}, got ${parsed.persona ?? "missing"})`
+    };
+  }
+  if (pending.threadId) {
+    if (parsed.threadId !== pending.threadId) {
+      return {
+        ok: false,
+        reason: `thread_id mismatch (expected ${pending.threadId}, got ${parsed.threadId ?? "missing"})`
+      };
+    }
+  } else if (parsed.threadId) {
+    return {
+      ok: false,
+      reason: `thread_id mismatch (expected empty, got ${parsed.threadId})`
+    };
+  }
+  if (!parsed.reply) {
+    return { ok: false, reason: "empty reply body" };
+  }
+  return { ok: true };
+}
+
+/**
+ * Conditional GitHub REST poller for Grok persona replies stored at
+ * `replies/<id>.md` in `HUB_DROP_REPO` (`ETag` / `If-None-Match`).
+ * Only issues GET requests; consumed request IDs are tracked in SQLite.
+ */
+export class GrokDropPoller {
+  private readonly apiBase: string;
+  private readonly fetchImpl: GrokDropFetchLike;
+  private readonly timeoutMs: number;
+  private readonly pollMs: number;
+  private timer: NodeJS.Timeout | null = null;
+  private polling: Promise<GrokDropPollResult> | null = null;
+  private lastPollAt: string | null = null;
+  readonly stats = {
+    requests: 0,
+    notModified: 0,
+    errors: 0,
+    ingested: 0,
+    skipped: 0,
+    rateLimitRemaining: null as number | null
+  };
+
+  constructor(private readonly opts: GrokDropPollerOptions) {
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(opts.repo)) {
+      throw new Error(`Invalid HUB_DROP_REPO slug: ${opts.repo}`);
+    }
+    this.apiBase = (opts.apiBase ?? "https://api.github.com").replace(/\/+$/, "");
+    this.fetchImpl = opts.fetch ?? (globalThis.fetch as unknown as GrokDropFetchLike);
+    this.timeoutMs = opts.timeoutMs ?? 15_000;
+    this.pollMs = Math.max(1_000, opts.pollMs ?? 10_000);
+  }
+
+  status(): GrokDropStatus {
+    return {
+      configured: true,
+      repo: this.opts.repo,
+      running: Boolean(this.timer),
+      lastPollAt: this.lastPollAt,
+      stats: { ...this.stats }
+    };
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      void this.pollOnce().catch((err: unknown) => {
+        this.opts.log?.(
+          `[grok-drop] poll failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      });
+    }, this.pollMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  private async getJson<T>(
+    pathAndQuery: string
+  ): Promise<{ data: T | null; notModified: boolean; notFound: boolean }> {
+    const url = `${this.apiBase}${pathAndQuery}`;
+    const cached = this.opts.db.getHttpEtagCache(url);
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "luka-ai-hub-grok-drop",
+      Authorization: `Bearer ${this.opts.token}`
+    };
+    if (cached) {
+      headers["If-None-Match"] = cached.etag;
+    }
+
+    this.stats.requests += 1;
+    let res: Awaited<ReturnType<GrokDropFetchLike>>;
+    try {
+      res = await this.fetchImpl(url, {
+        headers,
+        signal: AbortSignal.timeout(this.timeoutMs)
+      });
+    } catch (error) {
+      this.stats.errors += 1;
+      throw new Error(
+        `GitHub drop request failed: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+
+    const remaining = Number.parseInt(res.headers.get("x-ratelimit-remaining") ?? "", 10);
+    if (Number.isFinite(remaining)) {
+      this.stats.rateLimitRemaining = remaining;
+    }
+
+    if (res.status === 304 && cached) {
+      this.stats.notModified += 1;
+      return { data: cached.body as T, notModified: true, notFound: false };
+    }
+    if (res.status === 404) {
+      return { data: null, notModified: false, notFound: true };
+    }
+    if (res.status !== 200) {
+      this.stats.errors += 1;
+      let detail = `GitHub ${res.status} for ${pathAndQuery}`;
+      try {
+        const body = (await res.json()) as { message?: unknown };
+        if (typeof body?.message === "string") {
+          detail = `${detail}: ${body.message}`;
+        }
+      } catch {
+        // Keep status-only message.
+      }
+      throw new Error(detail);
+    }
+
+    const data = (await res.json()) as T;
+    const etag = res.headers.get("etag");
+    if (etag) {
+      this.opts.db.putHttpEtagCache(url, etag, data);
+    }
+    return { data, notModified: false, notFound: false };
+  }
+
+  pollOnce(opts?: { force?: boolean }): Promise<GrokDropPollResult> {
+    if (this.polling) return this.polling;
+    this.polling = this.runPollOnce(opts).finally(() => {
+      this.polling = null;
+    });
+    return this.polling;
+  }
+
+  private async runPollOnce(opts?: { force?: boolean }): Promise<GrokDropPollResult> {
+    const pending = this.opts.db.listGrokRequests({ status: "pending" });
+    if (pending.length === 0 && !opts?.force) {
+      return { polled: false, ingested: 0, skipped: 0, notModified: false };
+    }
+
+    this.lastPollAt = new Date().toISOString();
+    const { data, notModified, notFound } = await this.getJson<GitHubDirEntry[]>(
+      `/repos/${this.opts.repo}/contents/replies`
+    );
+    if (notFound || !Array.isArray(data)) {
+      return { polled: true, ingested: 0, skipped: 0, notModified };
+    }
+
+    const pendingById = new Map(pending.map((r) => [r.id, r]));
+    let ingested = 0;
+    let skipped = 0;
+
+    for (const entry of data) {
+      if (entry.type !== "file") continue;
+      if (entry.name.toLowerCase() === "readme.md") continue;
+      if (!entry.name.toLowerCase().endsWith(".md")) continue;
+
+      const fileId = entry.name.slice(0, -3);
+      if (this.opts.db.isGrokDropConsumed(fileId)) continue;
+      const pendingReq = pendingById.get(fileId);
+      if (!pendingReq) continue;
+
+      const encodedPath = entry.path.split("/").map(encodeURIComponent).join("/");
+      const fileRes = await this.getJson<GitHubFileResponse>(
+        `/repos/${this.opts.repo}/contents/${encodedPath}`
+      );
+      if (
+        fileRes.notFound ||
+        !fileRes.data ||
+        fileRes.data.type !== "file" ||
+        fileRes.data.encoding !== "base64" ||
+        typeof fileRes.data.content !== "string"
+      ) {
+        skipped += 1;
+        this.stats.skipped += 1;
+        this.opts.log?.(`[grok-drop] skipped unreadable file ${entry.path}`);
+        continue;
+      }
+
+      const markdown = Buffer.from(fileRes.data.content, "base64").toString("utf8");
+      const parsed = parseGrokDropReply(markdown);
+      const validation = validateDropReplyForPending(parsed, pendingReq);
+      if (!validation.ok) {
+        skipped += 1;
+        this.stats.skipped += 1;
+        this.opts.log?.(`[grok-drop] skipped ${entry.path}: ${validation.reason}`);
+        continue;
+      }
+
+      const claimed = this.opts.db.markGrokDropConsumed({
+        requestId: pendingReq.id,
+        filePath: entry.path,
+        fileSha: entry.sha ?? (typeof fileRes.data.sha === "string" ? fileRes.data.sha : null)
+      });
+      if (!claimed) continue;
+
+      try {
+        await this.opts.onReply({
+          id: pendingReq.id,
+          reply: parsed.reply,
+          personaId: pendingReq.personaId,
+          threadId: pendingReq.threadId ?? undefined,
+          workspaceId: pendingReq.workspaceId,
+          filePath: entry.path
+        });
+        ingested += 1;
+        this.stats.ingested += 1;
+      } catch (err) {
+        this.stats.errors += 1;
+        this.opts.log?.(
+          `[grok-drop] failed to ingest ${entry.path}: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
+    return { polled: true, ingested, skipped, notModified };
+  }
+}
