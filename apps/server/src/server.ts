@@ -2720,6 +2720,7 @@ export function createAppServer(deps: AppServerDeps) {
         text,
         context,
         repoFiles,
+        ...(workspace.kind === "repo" ? { repoRoot: workspace.path } : {}),
         ...(answers ? { answers } : {}),
         skippedQuestions: body.skipQuestions === true,
         runners,

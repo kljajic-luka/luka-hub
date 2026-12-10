@@ -87,7 +87,7 @@ function runnerFor(log) {
 
 function check(c, output, answers) {
   const context = tidy.assembleTidyContext({ text: c.text, workspaceName: "luka-ai-hub", rules, state, repoFiles, thread: c.thread });
-  return tidy.checkTidyResult({ original: c.text, answers, output, repoFiles, contextBlock: context.block });
+  return tidy.checkTidyResult({ original: c.text, answers, output, repoFiles, contextBlock: context.block, repoRoot: repo });
 }
 
 if (!live) {
@@ -119,13 +119,13 @@ for (const c of set) {
   const started = performance.now();
   let questions = null;
   let answers;
-  let outcome = await tidy.runPromptTidy({ text: c.text, context, repoFiles, runners: [runnerFor(log)], signal: new AbortController().signal });
+  let outcome = await tidy.runPromptTidy({ text: c.text, context, repoFiles, repoRoot: repo, runners: [runnerFor(log)], signal: new AbortController().signal });
   const firstMs = Math.round(performance.now() - started);
   if (outcome.status === "questions") {
     questions = outcome.questions;
     // The eval taps the recommended answer, the way "Fill recommended" would.
     answers = questions.map((q) => ({ question: q.question, answer: (q.options.find((o) => o.recommended) ?? q.options[0]).label }));
-    outcome = await tidy.runPromptTidy({ text: c.text, context, repoFiles, answers, runners: [runnerFor(log)], signal: new AbortController().signal });
+    outcome = await tidy.runPromptTidy({ text: c.text, context, repoFiles, repoRoot: repo, answers, runners: [runnerFor(log)], signal: new AbortController().signal });
   }
   const totalMs = Math.round(performance.now() - started);
   const newText = outcome.status === "done" ? outcome.text : "";
