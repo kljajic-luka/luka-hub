@@ -118,7 +118,7 @@ You are implementing **ADR 0043: Thread UX, Loading Choreography & Unified Artif
 - `apps/web/src/components/DiffDrawer.tsx` (fix pre-existing WCAG contrast warnings on `"M"` status pill and disabled `"Discard all"` button)
 - `package.json` / `ops/qa/shots.mjs` (add `apca-w3@0.1.9` devDependency + APCA checks alongside existing WCAG 2.1 checks)
 - `apps/web/test/qa/` (new deterministic headless QA proof scripts driven by `ops/qa/shots.mjs` / local SSE replay fixture)
-- `docs/research/2026-12-09-thread-ux-artifact-viewer/` (created via `npm run research -- add`)
+- `docs/research/2026-12-09-ux-thread-artifact-viewer/` (created via `npm run research -- add`)
 - `docs/research/2026-12-08-strategy-ai-native-blueprint/ledger.md` (update `B14`)
 - `docs/research/2026-12-06-strategy-hub-architecture/ledger.md` (update `S33`)
 - `STATE.md` (update at session end)
@@ -140,11 +140,11 @@ You are implementing **ADR 0043: Thread UX, Loading Choreography & Unified Artif
    - Run:
      ```bash
      npm run research -- add "/Users/luka/Downloads/Thread UX & Artifact Viewer.pdf" \
-       --slug thread-ux-artifact-viewer \
+       --slug ux-thread-artifact-viewer \
        --title "Thread UX/UI, Loading Choreography & Unified Artifact Viewer" \
        --date 2026-12-09
      ```
-   - Fill `docs/research/2026-12-09-thread-ux-artifact-viewer/ledger.md` with accurate `built` / `partial` / `open` / `parked` / `rejected` statuses + verified `file#symbol` code refs for `R1`–`R12` and expiring facts.
+   - Fill `docs/research/2026-12-09-ux-thread-artifact-viewer/ledger.md` with accurate `built` / `partial` / `open` / `parked` / `rejected` statuses + verified `file#symbol` code refs for `R1`–`R12` and expiring facts.
    - Update `docs/research/2026-12-08-strategy-ai-native-blueprint/ledger.md` (`B14` → `built` with new OKLCH/APCA refs) and `docs/research/2026-12-06-strategy-hub-architecture/ledger.md` (`S33` → `partial` noting `content-visibility: auto` built for threads, diff virtualization parked).
    - Run `npm run research -- check` until it passes with zero errors.
 

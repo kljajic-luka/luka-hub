@@ -1,6 +1,6 @@
 # Research library
 
-Deep research reports about this hub, and what happened to every recommendation in them (ADR 0030). A report about another project goes into that project's own `docs/research/` (ADR 0042).
+Deep research reports about this hub, and what happened to every recommendation in them (ADR 0030). A report about another project goes into that project's own `docs/research/` (ADR 0044).
 
 | Report | Date | About |
 |---|---|---|
@@ -11,9 +11,9 @@ Deep research reports about this hub, and what happened to every recommendation 
 | [Seamless Cross-Agent Handoff Architecture](2026-12-09-agents-seamless-handoff/ledger.md) | 2026-12-09 | Switching a thread between Claude and Antigravity mid-task: cursors, a deterministic ledger, compaction, the switch router |
 | [Personal AI Second Brain Design](2026-12-09-memory-second-brain/ledger.md) | 2026-12-09 | Two-tier Markdown second brain, Taste Triplets, local 9B capture & Say-Back, FTS5, BELIEFMEM conflict resolution, brainstorm mode, privacy/ToS, paired replay |
 
-Each folder holds the original (`report.pdf` or `report.md.gz`), a searchable copy (`text.md`) and the ledger (`ledger.md`). Reports sent from a thread (ADR 0042) will use the fuller layout in that ADR: `report.md`, `plan.md`, `prompt.md`, `sources.md`, `assets/`, `ledger.md`, `run.json`.
+Each folder holds the original (`report.pdf` or `report.md.gz`), a searchable copy (`text.md`) and the ledger (`ledger.md`). Reports sent from a thread (ADR 0044) will use the fuller layout in that ADR: `report.md`, `plan.md`, `prompt.md`, `sources.md`, `assets/`, `ledger.md`, `run.json`.
 
-## Names (ADR 0042)
+## Names (ADR 0044)
 
 Every report lives in `<date>-<area>-<topic>/`, for example `2026-12-14-ux-premium-motion-feel/`.
 

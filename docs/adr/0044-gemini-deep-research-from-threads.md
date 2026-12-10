@@ -1,13 +1,13 @@
-# ADR 0042 — Gemini Deep Research from a thread
+# ADR 0044 — Gemini Deep Research from a thread
 
 - Date: 2026-12-10
-- Status: Accepted, not built. The five existing report folders were renamed to the new layout in the same PR.
+- Status: Accepted, not built. The six existing report folders were renamed to the new layout in the same PR. Drafted as 0042 and renumbered, because #83 took 0042 and 0043.
 - Deciders: Luka (10 interactive answers in two rounds), Claude Code
 - Amends: ADR 0013 decision 6 ("Paid key: removed") and `AGENTS.md` rule 4, for one research-only key. Agent turns still never get a paid Google key.
 
 ## Context
 
-Luka runs Gemini Deep Research by hand. An agent in a hub thread helps write the prompt. Luka pastes it into the Gemini app, waits, downloads the report and attaches it to a session, where it feeds a planning session in the repo. All five reports in `docs/research/` (2026-12-06 to 2026-12-09) came this way. He wants the thread to send the prompt and receive the report with no manual steps.
+Luka runs Gemini Deep Research by hand. An agent in a hub thread helps write the prompt. Luka pastes it into the Gemini app, waits, downloads the report and attaches it to a session, where it feeds a planning session in the repo. All six reports in `docs/research/` (2026-12-06 to 2026-12-09) came this way. He wants the thread to send the prompt and receive the report with no manual steps.
 
 What research on 2026-12-10 found (sources at the end):
 
@@ -43,7 +43,7 @@ What research on 2026-12-10 found (sources at the end):
 6. **Standard by default, Max when Luka asks.** "Max", "deep" or similar in Luka's request sets `depth: max`.
 7. **Reports go into the thread's own repo.** They are filed in `docs/research/` of the repo the thread belongs to, where the planning session happens. That is never another repo, so ADR 0041's outside-repo gate doesn't apply. The first report in a repo creates its library: a `README.md` with an area list the thread's agent drafts for that repo.
 8. **A report reaches `main` through its own docs PR.** After the ledger turn, the hub commits the folder on a `docs/research-<area>-<topic>` branch, opens a docs-only PR, waits for CI and squash-merges it (ADR 0039). The report is on `main` within minutes even when the thread never opens a PR of its own. The second-brain prompts were lost on an unmerged branch exactly that way.
-9. **One naming layout everywhere, including the old reports.** The layout below applies to every report. The five existing hub reports were renamed to it, and every reference was updated.
+9. **One naming layout everywhere, including the old reports.** The layout below applies to every report. The six existing hub reports were renamed to it, and every reference was updated.
 10. **The global rule gets the same exception.** `luka-brain/AGENTS.md` names the one research-only key next to "no paid `GEMINI_API_KEY`", so agents in other repos don't refuse to send.
 
 ## Research library layout
@@ -91,7 +91,7 @@ parent: none
 
 `report.md` is both the original and the searchable text, so the library check accepts it in place of `text.md`. The README index gains `Area` and `Depth` columns. Older reports keep `report.pdf` or `report.md.gz` alongside `text.md`.
 
-The five existing reports were renamed as follows:
+The six existing reports were renamed as follows:
 
 | Before | After |
 |---|---|
@@ -100,6 +100,7 @@ The five existing reports were renamed as follows:
 | `2026-12-08-ai-native-hub-blueprint` | `2026-12-08-strategy-ai-native-blueprint` |
 | `2026-12-08-verified-upgrade-loop` | `2026-12-08-autorun-verified-upgrade-loop` |
 | `2026-12-09-seamless-agent-handoff` | `2026-12-09-agents-seamless-handoff` |
+| `2026-12-09-second-brain` | `2026-12-09-memory-second-brain` |
 
 ## How a run works
 
@@ -109,7 +110,7 @@ The five existing reports were renamed as follows:
 4. **Plan.** Deep Research returns its plan. The hub shows it in the thread and approves it verbatim.
 5. **Research.** The run continues in the background. A live card streams Deep Research's progress notes and shows the estimated cost (from token counts) and the month's total.
    - The interaction ID is stored in SQLite, so a hub restart picks the run up again, the way `grokDrop.ts` picks up Grok replies.
-6. **Land.** The hub writes the library folder, puts the report in the thread's outputs folder (an Output card that opens in the artifact viewer) and sends an ntfy push: "Report ready: <title>".
+6. **Land.** The hub writes the library folder, puts the report in the thread's outputs folder (an Output card that opens in ADR 0043's artifact viewer) and sends an ntfy push: "Report ready: <title>".
    - The thread's agent then gets one automatic turn to draft `ledger.md`, with rows marked `open` and checked against the code where it can.
    - The hub opens the docs PR and merges it once CI passes (decision 8).
 7. **Follow-ups.**
