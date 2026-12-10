@@ -2,7 +2,7 @@
 
 - Date: 2026-12-10
 - Author: Antigravity (brainstorm with Luka, 6 interactive rounds / 17 answers)
-- Decisions: [ADR 0037](../adr/0037-personal-second-brain-decisions.md)
+- Decisions: [ADR 0042](../adr/0042-personal-second-brain-decisions.md)
 - Execution plan: [2026-12-10-second-brain-execution-plan.md](2026-12-10-second-brain-execution-plan.md)
 - Status: Design and seed notes only (`~/luka-brain` stays untouched until Slice 1 builds the schema and guards)
 

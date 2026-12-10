@@ -2,7 +2,7 @@
 
 - Date: 2026-12-10
 - Author: Antigravity (brainstorm with Luka, 6 interactive rounds / 17 answers)
-- Decisions: [ADR 0037](../adr/0037-personal-second-brain-decisions.md)
+- Decisions: [ADR 0042](../adr/0042-personal-second-brain-decisions.md)
 - Idea doc and seed content: [2026-12-10-second-brain.md](2026-12-10-second-brain.md)
 - Source: [Personal AI Second Brain Design](../research/2026-12-09-second-brain/ledger.md) (2026-12-09). This plan carries everything a slice session needs, so no session depends on reading the raw report text.
 - How it runs: one slice per session, in order. Every session ends by writing the kickoff prompt for the next slice (protocol at the bottom).
@@ -20,7 +20,7 @@ walk / voice -> whisper.cpp -> local Qwen3.5-9B (llama-server / mlx-lm)
   -> Sunday read-only lint + <=7-card weekly diff digest + 3-number drift check
 ```
 
-## Decided (ADR 0037)
+## Decided (ADR 0042)
 
 Sparring partner over passive recorder; active pushback only in brainstorms and planning (coding turns follow quietly); single-callout pushback (`[Brain tension: <id>, <date>]`) then defer to current turn; global core in `~/luka-brain` while project decisions/ADRs/killed ideas stay in each repo; Taste Triplets + `why` + falsifier; 800-1,200 tok `core.md` (1,400-tok hard cap) + `topics/` + `archive/`; split 72 KB `STATE.md` on disk (<=600 tok) + `archive/state-log.md` and surface repo `rejected` ledger rows; 30s Say-Back + 21d provisional + <=7-card Sunday digest; local Qwen3.5-9B via `llama-server` or `mlx-lm` (never Ollama) escalating only big cloud-safe clashes to `claude -p`; `brain_fts` SQLite FTS5 + Sunday read-only lint (vectors, graphs, frameworks, autonomous nightly rewrites stay rejected); full consumer wiring + full security/Unicode/deny guards; keep 3 Antigravity accounts per ADR 0032 + training/telemetry OFF; 40-case paired McNemar replay + 3-number Sunday drift script; 5 slices with explicit stop/earn gates; `~/luka-brain` stays untouched until Slice 1.
 
@@ -125,7 +125,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 
 | Slice | Status | Branch | PR | Notes |
 |---|---|---|---|---|
-| 0 | Done 2026-12-10 | `docs/second-brain-decisions` | (PR number after Luka opens it) | Report imported (`P01`-`P14`), primary terms verified, 6 rounds / 17 answers recorded in ADR 0037, design/seed doc, 5-slice plan, Slice 1 kickoff, `~/luka-brain` untouched |
+| 0 | Done 2026-12-10 | `docs/second-brain-decisions` | (PR number after Luka opens it) | Report imported (`P01`-`P14`), primary terms verified, 6 rounds / 17 answers recorded in ADR 0042, design/seed doc, 5-slice plan, Slice 1 kickoff, `~/luka-brain` untouched |
 | 1 | Pending | - | - | Core brain (`core.md`), `STATE.md` split, sanitizer + `brain/private/` block + `<user_memory_data>`, repo `rejected` surfacing, Claude env opt-outs |
 | 2 | Pending | - | - | Local Qwen3.5-9B (`llama-server` / `mlx-lm`), Stages 0/1/3/4, `brain_fts` FTS5, 30s Say-Back + 21d provisional |
 | 3 | Pending | - | - | Brainstorm mode prompt, Stage 5 BELIEFMEM resolver, Sunday lint + <=7-card Weekly Diff Digest |
@@ -136,7 +136,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 
 Start:
 
-1. Read `AGENTS.md`, `STATE.md`, `docs/LESSONS.md`, ADR 0037, `docs/ideas/2026-12-10-second-brain.md`, this plan, and the slice kickoff prompt you were given.
+1. Read `AGENTS.md`, `STATE.md`, `docs/LESSONS.md`, ADR 0042, `docs/ideas/2026-12-10-second-brain.md`, this plan, and the slice kickoff prompt you were given.
 2. Run the kickoff's preflight. If it fails, stop and say so; do not guess.
 3. Ask Luka the kickoff's open questions as interactive questions (recommended option first) before building.
 

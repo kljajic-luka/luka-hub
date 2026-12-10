@@ -1,4 +1,4 @@
-# 0037. Personal second brain: architecture and rollout decisions
+# 0042. Personal second brain: architecture and rollout decisions
 
 - Date: 2026-12-10
 - Status: Accepted (decisions only; nothing is built; `~/luka-brain` untouched until Slice 1)

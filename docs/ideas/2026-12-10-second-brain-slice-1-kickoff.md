@@ -2,29 +2,29 @@
 
 - Date: 2026-12-10
 - Author: Antigravity (brainstorm with Luka)
-- Decisions: [ADR 0037](../adr/0037-personal-second-brain-decisions.md). Design and seed: [design doc](2026-12-10-second-brain.md). Plan: [execution plan](2026-12-10-second-brain-execution-plan.md).
+- Decisions: [ADR 0042](../adr/0042-personal-second-brain-decisions.md). Design and seed: [design doc](2026-12-10-second-brain.md). Plan: [execution plan](2026-12-10-second-brain-execution-plan.md).
 - Use: paste everything below the line into a fresh Claude Code session in `~/projects/luka-ai-hub`, personal profile (`CLAUDE_CONFIG_DIR=~/.claude-personal`), after Luka merges `docs/second-brain-decisions` to `main`.
 
 ---
 
-You are building Slice 1 of the personal second brain in the Luka AI Hub (`~/projects/luka-ai-hub`). Luka's architectural decisions are in `docs/adr/0037-personal-second-brain-decisions.md`, the design and seed content are in `docs/ideas/2026-12-10-second-brain.md`, and the 5-slice plan is in `docs/ideas/2026-12-10-second-brain-execution-plan.md`. This is one session and one PR. At the end, write the Slice 2 kickoff prompt.
+You are building Slice 1 of the personal second brain in the Luka AI Hub (`~/projects/luka-ai-hub`). Luka's architectural decisions are in `docs/adr/0042-personal-second-brain-decisions.md`, the design and seed content are in `docs/ideas/2026-12-10-second-brain.md`, and the 5-slice plan is in `docs/ideas/2026-12-10-second-brain-execution-plan.md`. This is one session and one PR. At the end, write the Slice 2 kickoff prompt.
 
 ## Preflight (stop and tell Luka if any step fails; do not guess)
 
 Run these first and read the output:
 
-1. `git fetch origin && git log origin/main --oneline | head -8` must show the squash commit of `docs/second-brain-decisions` (ADR 0037, second-brain ledger, design doc, execution plan, Slice 1 kickoff). Also `git ls-tree origin/main docs/adr/ | grep 0037` must print a line. If not, stop and tell Luka to push and merge `docs/second-brain-decisions` first.
+1. `git fetch origin && git log origin/main --oneline | head -8` must show the squash commit that brought in the second brain docs (PR from `chore/rescue-leftover-work`: ADR 0042, second-brain ledger, design doc, execution plan, Slice 1 kickoff). Also `git ls-tree origin/main docs/adr/ | grep 0042` must print a line. If not, stop and tell Luka to push and merge `docs/second-brain-decisions` first.
 2. Start a clean branch from latest main: `git switch -c feat/second-brain-slice-1 origin/main` (never commit on `main`).
 3. Confirm `npm run typecheck` passes cleanly on the new branch before editing.
 4. Check current global brain and repo state size: `ls -la ~/luka-brain` and `wc -c STATE.md`.
 
 ## Read first
 
-`AGENTS.md`, `STATE.md` (Done and Next), `docs/LESSONS.md`, `docs/adr/0037-personal-second-brain-decisions.md`, `docs/ideas/2026-12-10-second-brain.md`, `docs/ideas/2026-12-10-second-brain-execution-plan.md`, `docs/research/2026-12-09-second-brain/ledger.md`, `packages/core/src/store/layeredContextStore.ts`, `packages/core/src/store/repoHubStore.ts`, `packages/core/src/adapters/claudeCodeAdapter.ts`, `packages/core/src/adapters/agentGuards.ts`, `ops/research/research.mjs`, and `apps/server/src/server.ts` (around `/api/context/state`, `buildContextBundleWithMeta`, and `/api/agents/grok/pack`).
+`AGENTS.md`, `STATE.md` (Done and Next), `docs/LESSONS.md`, `docs/adr/0042-personal-second-brain-decisions.md`, `docs/ideas/2026-12-10-second-brain.md`, `docs/ideas/2026-12-10-second-brain-execution-plan.md`, `docs/research/2026-12-09-second-brain/ledger.md`, `packages/core/src/store/layeredContextStore.ts`, `packages/core/src/store/repoHubStore.ts`, `packages/core/src/adapters/claudeCodeAdapter.ts`, `packages/core/src/adapters/agentGuards.ts`, `ops/research/research.mjs`, and `apps/server/src/server.ts` (around `/api/context/state`, `buildContextBundleWithMeta`, and `/api/agents/grok/pack`).
 
 ## Decisions already made (do not re-ask)
 
-- Sparring partner, not a passive recorder; push back in brainstorms/planning only (coding turns follow quietly), naming the clash once with ID and date (`[Brain tension: <id>, <date>]`), then following Luka's current turn (ADR 0037 decisions 1-3).
+- Sparring partner, not a passive recorder; push back in brainstorms/planning only (coding turns follow quietly), naming the clash once with ID and date (`[Brain tension: <id>, <date>]`), then following Luka's current turn (ADR 0042 decisions 1-3).
 - Global core lives in `~/luka-brain`; project-level taste, decisions and killed ideas stay in each repo's ADRs and research ledgers (do not mirror `brain/projects/` inside `~/luka-brain`) (decision 4).
 - `~/luka-brain/core.md` targets 800-1,200 tokens with a code-enforced hard cap at 1,400 tokens / 5,600 chars / 90 lines at the earliest static prefix; taste uses Taste Triplets (`principle`, `Yes, like this`, `No, not this`) + `why` + falsifier; raw transcripts and auto-generated repo summaries stay out (decisions 5-6).
 - Split `STATE.md` on disk to <=600 tokens + archive log, and surface repo `rejected` rows from `docs/research/*/ledger.md` into the project layer of the hub bundle (decision 7).
