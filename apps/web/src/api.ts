@@ -17,7 +17,8 @@ import type {
   DiscoveredRepo,
   GitDiffResult,
   GitStatusResult,
-  GrokPersonaInfo,
+  PersonaEngine,
+  PersonaInfo,
   GrokRequestRecord,
   LessonRecord,
   MorningBriefRecord,
@@ -211,6 +212,7 @@ export async function createThread(payload: {
   mode?: ThreadMode;
   /** "prompt": the title is the placeholder cut from the first prompt (ADR 0038). */
   titleSource?: "prompt";
+  personaEngine?: PersonaEngine;
 }): Promise<ThreadRecord> {
   const data = await apiJson<{ thread: ThreadRecord }>("/api/threads", {
     method: "POST",
@@ -276,7 +278,13 @@ export async function pollGrokDrop(): Promise<{
 
 export async function updateThread(
   id: string,
-  patch: { title?: string; activeAgent?: string; mode?: ThreadMode; titleSource?: "prompt" }
+  patch: {
+    title?: string;
+    activeAgent?: string;
+    mode?: ThreadMode;
+    titleSource?: "prompt";
+    personaEngine?: PersonaEngine | "auto";
+  }
 ): Promise<ThreadRecord> {
   const data = await apiJson<{ thread: ThreadRecord }>(`/api/threads/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -632,9 +640,9 @@ export async function fetchTools(refresh = false): Promise<PersonalToolsSnapshot
   return data.tools;
 }
 
-export async function fetchGrokPersonas(workspaceId: string): Promise<GrokPersonaInfo[]> {
-  const data = await apiJson<{ personas: GrokPersonaInfo[] }>(
-    `/api/agents/grok/personas?workspaceId=${encodeURIComponent(workspaceId)}`
+export async function fetchPersonas(workspaceId: string): Promise<PersonaInfo[]> {
+  const data = await apiJson<{ personas: PersonaInfo[] }>(
+    `/api/personas?workspaceId=${encodeURIComponent(workspaceId)}`
   );
   return data.personas;
 }
@@ -661,7 +669,7 @@ export async function packGrokPrompt(payload: {
   threadId?: string;
   createRequest?: boolean;
 }): Promise<{
-  persona: GrokPersonaInfo;
+  persona: PersonaInfo;
   packedPrompt: string;
   request?: GrokRequestRecord | null;
 }> {
@@ -1064,6 +1072,8 @@ export async function* streamChat(
     workspaceId?: string;
     mode?: ThreadMode;
     questionReply?: { messageId: string; answers: Record<string, string | string[]> };
+    /** `agent` is final: mentions quoted inside the prompt do not reroute it. */
+    explicitTarget?: boolean;
   } & HandoffOptions,
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {

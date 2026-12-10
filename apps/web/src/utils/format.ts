@@ -63,7 +63,10 @@ export function getAgentVisual(agentId: string | null | undefined): AgentVisualM
     return { id: "antigravity", shortName: "Antigravity", roleHint: "Code, repo edits, tests", monogram: "A" };
   }
   if (norm.startsWith("grok")) {
-    return { id: "grok", shortName: "Grok", roleHint: "Async PM, critic and ops personas", monogram: "G" };
+    return { id: "grok", shortName: "Grok", roleHint: "Run the persona on Grok Bot", monogram: "G" };
+  }
+  if (norm === "persona") {
+    return { id: "persona", shortName: "Persona", roleHint: "Role cards: pm, critic, ops", monogram: "P" };
   }
   if (norm === "luka" || norm === "user") {
     return { id: norm, shortName: "You", roleHint: "", monogram: "L" };
