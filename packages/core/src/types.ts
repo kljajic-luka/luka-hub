@@ -80,6 +80,10 @@ export interface AgentRequest {
   context?: string;
   /** Full chronological thread transcript for Grok drop-pointer requests (ADR 0040). */
   transcript?: string;
+  /** Short tail of `transcript`. When shorter, a drop request carries it and links the full file (ADR 0041). */
+  recentTranscript?: string;
+  /** Rendered shared thread state, shown before any transcript (ADR 0041). */
+  threadState?: string;
   /** Current autonomous baton budget/holder context (ADR 0040). */
   baton?: GrokBatonContext;
   conversationId?: string;

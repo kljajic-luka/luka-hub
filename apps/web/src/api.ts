@@ -42,6 +42,7 @@ import type {
   ThreadMessage,
   ThreadMode,
   ThreadRecord,
+  ThreadStateView,
   RoleSourceView,
   WorkspaceContextSummary,
   WorkspaceRolePaths,
@@ -225,6 +226,13 @@ export async function fetchThread(id: string): Promise<{
   baton?: ThreadBatonState | null;
 }> {
   return apiJson(`/api/threads/${encodeURIComponent(id)}`);
+}
+
+export async function fetchThreadState(id: string): Promise<ThreadStateView | null> {
+  const data = await apiJson<{ state: ThreadStateView | null }>(
+    `/api/threads/${encodeURIComponent(id)}/state`
+  );
+  return data.state;
 }
 
 export async function fetchThreadBaton(id: string): Promise<ThreadBatonState> {

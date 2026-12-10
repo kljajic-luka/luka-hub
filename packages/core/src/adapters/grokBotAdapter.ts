@@ -62,6 +62,32 @@ export interface GrokDropRequestWriteInput {
   transcript?: string;
   baton?: GrokBatonContext;
   markdown: string;
+  /** Files written beside the request: `brief.md` and, when the request is shortened, the longer transcript. */
+  sidecars: GrokDropSidecar[];
+}
+
+export interface GrokDropSidecar {
+  path: string;
+  markdown: string;
+}
+
+/** The rendered thread brief stored at `requests/<id>.brief.md` (ADR 0041). */
+export function formatGrokBriefMarkdown(opts: {
+  id: string;
+  requestPath: string;
+  threadState: string;
+  transcriptPath?: string;
+}): string {
+  return [
+    `# Thread brief (${opts.id})`,
+    "",
+    opts.threadState.trim(),
+    "",
+    "---",
+    `Request: \`${opts.requestPath}\``,
+    ...(opts.transcriptPath ? [`Longer transcript, if the brief is not enough: \`${opts.transcriptPath}\``] : []),
+    ""
+  ].join("\n");
 }
 
 export type GrokDropRequestWriter = (
@@ -81,6 +107,10 @@ export function formatGrokDropRequestMarkdown(opts: {
   prompt: string;
   context?: string;
   transcript?: string;
+  threadState?: string;
+  briefPath?: string;
+  /** Set when `transcript` is only the recent tail and the full one is at this path. */
+  transcriptPath?: string;
   baton?: GrokBatonContext;
   createdAt?: string;
 }): string {
@@ -120,7 +150,20 @@ export function formatGrokDropRequestMarkdown(opts: {
     lines.push("", `## Persona Instructions (${opts.persona.handle})`, opts.persona.content.trim());
   }
 
-  if (opts.transcript?.trim()) {
+  if (opts.threadState?.trim()) {
+    lines.push("", "## Thread State", "Read this first.");
+    if (opts.briefPath) lines.push(`Also at \`${opts.briefPath}\`.`);
+    lines.push("", opts.threadState.trim());
+  }
+
+  if (opts.transcriptPath) {
+    lines.push(
+      "",
+      "## Recent Messages",
+      `A longer transcript is at \`${opts.transcriptPath}\`. Read it only if the state and these messages are not enough.`
+    );
+    if (opts.transcript?.trim()) lines.push("", opts.transcript.trim());
+  } else if (opts.transcript?.trim()) {
     lines.push("", "## Thread Transcript", opts.transcript.trim());
   }
 
@@ -147,7 +190,11 @@ export function formatGrokDropRequestMarkdown(opts: {
     "---",
     "```",
     "- Omit `next` (or set `next: luka` / `next: none` / `turns_left: 0`) whenever Luka should weigh in next.",
-    "- `act`, `confidence` and `artifacts` make this a turn card (ADR 0041). To record thread state, end the body with a fenced `hub-baton` JSON block holding `state_ops`, e.g. `[{ \"op\": \"add_decision\", \"text\": \"...\" }]`.",
+    "- `act`, `confidence` and `artifacts` make this a turn card (ADR 0041). To record thread state, end the body with this fenced block:",
+    "```hub-baton",
+    '{ "state_ops": [{ "op": "add_decision", "text": "..." }] }',
+    "```",
+    '  Ops: `set_goal`, `add_decision`, `open_question` (each with `text`), `resolve_question` (with the `id` shown in Thread State) and `set_plan` (with `steps`).',
     "- If the hub cannot read your card, it asks you once to fix it; a second unreadable card hands the thread to Luka.",
     "- If you include a fenced `hub-questions` JSON block for Luka, the hub pauses and hands back to Luka automatically.",
     ""
@@ -254,6 +301,7 @@ export class GrokBotAdapter implements AgentAdapter {
       prompt: req.prompt,
       context: req.context,
       transcript: req.transcript,
+      threadState: req.threadState,
       persona: req.persona,
       workspaceName: req.workspaceName,
       conversationId: req.conversationId
@@ -274,6 +322,26 @@ export class GrokBotAdapter implements AgentAdapter {
       ...req,
       conversationId: safeId
     });
+    // A drop request can link files, so it carries the state and a short tail.
+    const full = req.transcript?.trim();
+    const recent = req.recentTranscript?.trim();
+    const transcriptRel = full && recent && recent !== full ? `requests/${safeId}.transcript.md` : undefined;
+    const briefRel = req.threadState?.trim() ? `requests/${safeId}.brief.md` : undefined;
+    const sidecars: GrokDropSidecar[] = [];
+    if (briefRel) {
+      sidecars.push({
+        path: briefRel,
+        markdown: formatGrokBriefMarkdown({
+          id: safeId,
+          requestPath: requestRel,
+          threadState: req.threadState!,
+          transcriptPath: transcriptRel
+        })
+      });
+    }
+    if (transcriptRel) {
+      sidecars.push({ path: transcriptRel, markdown: `# Thread transcript (${safeId})\n\n${full}\n` });
+    }
     const requestMarkdown = formatGrokDropRequestMarkdown({
       id: safeId,
       requestPath: requestRel,
@@ -283,7 +351,10 @@ export class GrokBotAdapter implements AgentAdapter {
       persona,
       prompt: req.prompt,
       context: req.context,
-      transcript: req.transcript,
+      transcript: transcriptRel ? recent : full,
+      threadState: req.threadState,
+      briefPath: briefRel,
+      transcriptPath: transcriptRel,
       baton: req.baton
     });
 
@@ -319,7 +390,8 @@ export class GrokBotAdapter implements AgentAdapter {
             context: req.context,
             transcript: req.transcript,
             baton: req.baton,
-            markdown: requestMarkdown
+            markdown: requestMarkdown,
+            sidecars
           });
         } catch (err) {
           console.warn(
@@ -343,6 +415,7 @@ export class GrokBotAdapter implements AgentAdapter {
               request_path: dropResult.requestPath,
               drop_path: dropResult.requestPath,
               requestPath: dropResult.requestPath,
+              ...(briefRel ? { brief_path: briefRel } : {}),
               resultPath: dropReplyRel,
               result_path: dropReplyRel,
               drop_repo: dropResult.repo,

@@ -13,6 +13,7 @@ import {
   type ThreadBatonRecord
 } from "./baton.js";
 import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
+import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo";
@@ -674,6 +675,7 @@ export class HubDatabase {
   private readonly db: DatabaseSync;
   private txDepth = 0;
   private handoffStore?: HandoffStore;
+  private threadStateStore?: ThreadStateStore;
   private findingStore: FindingStore | null = null;
   private outcomeStore: OutcomeStore | null = null;
   private lessonGovernanceStore: LessonGovernanceStore | null = null;
@@ -737,6 +739,12 @@ export class HubDatabase {
   get lessonGovernance(): LessonGovernanceStore {
     this.lessonGovernanceStore ??= new LessonGovernanceStore(this.db, (fn) => this.withWriteTx(fn), this.outcomes);
     return this.lessonGovernanceStore;
+  }
+
+  /** Versioned thread state written by turn-card ops (ADR 0041). */
+  get threadStates(): ThreadStateStore {
+    this.threadStateStore ??= new ThreadStateStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.threadStateStore;
   }
 
   get handoffs(): HandoffStore {
@@ -953,6 +961,7 @@ export class HubDatabase {
 
     // The finding queue & outcome ledger for auto-runs (ADR 0032, slices 2, 5 & 6).
     this.db.exec(HANDOFF_SCHEMA);
+    this.db.exec(THREAD_STATE_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(OUTCOMES_SCHEMA);
     this.db.exec(LESSON_GOVERNANCE_SCHEMA);
@@ -1023,6 +1032,26 @@ export class HubDatabase {
     this.ensureColumn("usage_events", "suggested_handoff_to", "TEXT");
     this.ensureColumn("usage_events", "input_tokens", "INTEGER");
     this.ensureColumn("usage_events", "output_tokens", "INTEGER");
+    this.backfillThreadStates();
+  }
+
+  /** Replays turn cards saved before the thread state existed, once per thread. */
+  private backfillThreadStates(): void {
+    const rows = this.db
+      .prepare(
+        `SELECT id, thread_id, role, agent, content, metadata_json, created_at FROM messages
+         WHERE role = 'assistant' AND metadata_json LIKE '%"baton":%'
+           AND thread_id NOT IN (SELECT thread_id FROM thread_state_versions)
+         ORDER BY created_at ASC, rowid ASC`
+      )
+      .all() as unknown as MessageRow[];
+    if (rows.length === 0) return;
+    this.withWriteTx(() => {
+      for (const row of rows) {
+        const message = mapMessage(row);
+        this.threadStates.recordMessage(message, message.createdAt);
+      }
+    });
   }
 
   close(): void {
@@ -1290,7 +1319,10 @@ export class HubDatabase {
            FROM messages WHERE id = ?`
         )
         .get(id) as unknown as MessageRow;
-      return mapMessage(row);
+      const message = mapMessage(row);
+      // Same transaction: a saved turn card and its state ops never drift apart.
+      this.threadStates.recordMessage(message, now);
+      return message;
     });
   }
 

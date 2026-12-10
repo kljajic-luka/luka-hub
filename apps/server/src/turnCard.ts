@@ -21,7 +21,7 @@ export const STATE_OP_KINDS = [
 ] as const;
 export type StateOpKind = (typeof STATE_OP_KINDS)[number];
 
-/** Parsed and stored with the message; applied to thread state in ADR 0041 PR 2. */
+/** Stored with the message and applied to the thread state (`threadState.ts`). */
 export interface TurnStateOp {
   op: StateOpKind;
   text?: string;
@@ -207,6 +207,10 @@ export function parseTurnCard(raw: unknown): TurnCardParse {
   if (obj.next !== undefined && typeof obj.next !== "string") errors.push("next must be a string");
   if (!next && act === "ask_luka") next = "luka";
   if (!next && act === "done") next = "none";
+  // A card that only records state hands back to Luka, like a reply with no card.
+  const rawOps = obj.state_ops ?? obj.stateOps;
+  const stateOnly = obj.act === undefined && obj.next === undefined && Array.isArray(rawOps) && rawOps.length > 0;
+  if (!next && stateOnly) next = "luka";
   if (!next && typeof obj.next !== "string" && obj.next !== undefined) {
     // already reported as "next must be a string"
   } else if (!next) {
@@ -405,7 +409,7 @@ export function buildTurnCardRepairPrompt(errors: readonly string[]): string {
     "Your last reply ended with a `hub-baton` turn card the hub could not read:",
     ...errors.slice(0, 8).map((e) => `- ${e}`),
     "",
-    "Reply with only a corrected card in a fenced `hub-baton` JSON block. Keep the same decision; do not redo the work.",
+    "Reply with only a corrected card in a fenced `hub-baton` JSON block. Keep the same decision and state_ops; do not redo the work.",
     "```hub-baton",
     '{ "act": "handoff", "confidence": 0.8, "artifacts": [], "next": "grok-critic", "turns_left": 3, "note": "1-line handoff note", "state_ops": [] }',
     "```",
