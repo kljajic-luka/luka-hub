@@ -86,6 +86,7 @@ import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx"
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { BatonStrip } from "./components/BatonStrip.tsx";
+import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
@@ -4353,6 +4354,13 @@ export function App() {
             {/* Composer */}
             <footer className="safe-pb shrink-0 px-3 sm:px-6">
               <div className="relative mx-auto max-w-3xl">
+
+                {activeThreadId && (
+                  <ThreadStatePanel
+                    threadId={activeThreadId}
+                    refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}:${busy}:${batonByThread[activeThreadId]?.updatedAt ?? ""}`}
+                  />
+                )}
 
                 {activeThreadId && batonByThread[activeThreadId] && (
                   <BatonStrip

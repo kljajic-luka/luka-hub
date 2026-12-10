@@ -853,6 +853,19 @@ export type BatonStatus =
   | "stopped"
   | "error";
 
+/** Shared thread state written by turn-card ops (ADR 0041). */
+export interface ThreadStateView {
+  version: number;
+  holder: string;
+  goal: string | null;
+  decisions: { id: string; text: string; by: string }[];
+  plan: string[];
+  openQuestions: { id: string; text: string; by: string }[];
+  lastSpeaker: string | null;
+  next: string | null;
+  updatedAt: string;
+}
+
 export interface ThreadBatonState {
   threadId: string;
   enabled: boolean;
