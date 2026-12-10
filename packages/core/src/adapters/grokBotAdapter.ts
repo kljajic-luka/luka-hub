@@ -181,7 +181,7 @@ export function formatGrokDropRequestMarkdown(opts: {
     `persona: ${opts.persona?.handle ?? "@grok-pm"}`,
     ...(opts.threadId ? [`thread_id: ${opts.threadId}`] : ["thread_id: null"]),
     `created_at: ${createdAt}`,
-    "next: session # session | grok-pm | grok-critic | grok-ops | luka | none",
+    "next: session # session | pm | critic | ops (local, fast) | grok-pm | grok-critic | grok-ops | luka | none",
     `turns_left: ${opts.baton ? Math.max(0, opts.baton.turnsLeft) : 0}`,
     "handoff_note: Brief 1-line note for the next speaker",
     "act: propose # propose | critique | approve | ask_luka | handoff | done",

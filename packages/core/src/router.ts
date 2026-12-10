@@ -196,6 +196,22 @@ export function detectGrokMention(
   return null;
 }
 
+/**
+ * A bare role mention (`@pm`, `@critic`), outside code: the role card on the
+ * thread's engine, as opposed to `@grok-pm` which pins Grok Bot (ADR 0041).
+ */
+export function detectRoleMention(prompt: string, roleIds: readonly string[]): string | null {
+  if (roleIds.length === 0) return null;
+  const alternation = [...roleIds]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join("|");
+  const match = stripCodeForMentions(prompt).match(
+    new RegExp(`${GROK_OVERRIDE_BOUNDARY}@(${alternation})(?![\\w@/-]|\\.\\w)`, "i")
+  );
+  return match?.[1]?.toLowerCase() ?? null;
+}
+
 function pickHealthyAgent(
   candidates: string[],
   isAvailable: (id: string) => boolean,

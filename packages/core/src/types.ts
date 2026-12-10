@@ -116,6 +116,11 @@ export interface AgentRequest {
    * autonomous run's own run folder (ADR 0026). Ignored by CLIs that don't list the flag.
    */
   addDirs?: string[];
+  /**
+   * A persona turn (ADR 0041): only these read-only tools, no connectors and no
+   * saved session. Claude enforces the list; Antigravity runs in its read-only ask mode.
+   */
+  personaTools?: readonly ("read" | "web")[];
   /** Server-side tool evidence for non-streaming sends. */
   onToolEvent?: (event: AgentEvent) => void;
 }
