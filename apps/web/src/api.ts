@@ -206,6 +206,8 @@ export async function createThread(payload: {
   title?: string;
   activeAgent?: string;
   mode?: ThreadMode;
+  /** "prompt": the title is the placeholder cut from the first prompt (ADR 0038). */
+  titleSource?: "prompt";
 }): Promise<ThreadRecord> {
   const data = await apiJson<{ thread: ThreadRecord }>("/api/threads", {
     method: "POST",
@@ -224,7 +226,7 @@ export async function fetchThread(id: string): Promise<{
 
 export async function updateThread(
   id: string,
-  patch: { title?: string; activeAgent?: string; mode?: ThreadMode }
+  patch: { title?: string; activeAgent?: string; mode?: ThreadMode; titleSource?: "prompt" }
 ): Promise<ThreadRecord> {
   const data = await apiJson<{ thread: ThreadRecord }>(`/api/threads/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -1155,10 +1157,28 @@ export interface UnseenThreadUpdate {
   finishedAt: string;
 }
 
+export interface ThreadQuestionPreview {
+  threadId: string;
+  question: string;
+  askedAt: string;
+}
+
+export interface ThreadNameUpdate {
+  threadId: string;
+  title: string;
+  titleSource: ThreadRecord["titleSource"];
+  worktreeBranch: string | null;
+  at: number;
+}
+
 export async function fetchRunActivity() {
   return apiJson<{
     runs: RunSnapshot[];
     needsReplyThreadIds: string[];
+    /** The first open question per thread waiting for Luka (ADR 0038 sidebar). */
+    needsReply?: ThreadQuestionPreview[];
+    /** Names the background namer wrote in the last few minutes (ADR 0038). */
+    threadNames?: ThreadNameUpdate[];
     unseenUpdates: UnseenThreadUpdate[];
     pendingReviewItems?: PendingReviewSummary[];
   }>("/api/runs/active");

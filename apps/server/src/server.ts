@@ -110,6 +110,8 @@ import {
   isGitRepoWithHead,
   mergeThreadWorktreeToMain,
   renameWorktreeBranch,
+  isBranchPublished,
+  resolveUniqueBranchName,
   syncGlobalBrain,
   type ThreadWorktreeSummary
 } from "./git.js";
@@ -127,6 +129,8 @@ import {
   type BtwPreset
 } from "./btw.js";
 import { MAX_TIDY_CHARS, buildVoiceTidyPrompt, cleanTidyOutput } from "./voiceTidy.js";
+import { createThreadNamer, fallbackThreadTitle } from "./threadNaming.js";
+import { isPlaceholderText } from "./branchName.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { createToolEvidenceCollector, isHandoffAgent } from "./handoff/capture.js";
 import { estimateHandoffTokens, HANDOFF_TOKEN_LIMIT } from "./handoff/render.js";
@@ -206,6 +210,11 @@ export interface AppServerDeps {
   autoRun?: Omit<AutoRunServiceOptions, "db" | "runs" | "ensureWorkspace" | "resolveGitIdentity" | "narratorAdapter" | "accounts">;
   /** One-tap update from main (ADR 0028); the server adds what would block a restart. */
   selfUpdate?: Omit<HubUpdaterOptions, "busy">;
+  /**
+   * Background thread names (ADR 0038). Off unless set; index.ts turns it on. Tests pass
+   * `adapter` to name with a fake model (stub adapters are always skipped).
+   */
+  threadNaming?: boolean | { adapter?: AgentAdapter; timeoutMs?: number };
   /** Conditional GitHub polling for Grok replies (`HUB_DROP_REPO`). */
   grokDrop?: {
     repo: string;
@@ -551,17 +560,13 @@ export function createAppServer(deps: AppServerDeps) {
     let activeThread = opts.thread;
     if (!activeThread && deps.alwaysEdit) {
       // Every edit needs its own worktree, which hangs off a thread: create one.
-      const cleanPrompt = opts.prompt?.trim().replace(/\s+/g, " ") ?? "";
-      const autoTitle = cleanPrompt
-        ? cleanPrompt.length > 48
-          ? `${cleanPrompt.slice(0, 45)}...`
-          : cleanPrompt
-        : "Quick task";
+      const hasPrompt = Boolean(opts.prompt?.trim());
       activeThread = db.createThread({
         workspaceId: opts.workspace.id,
-        title: autoTitle,
+        title: hasPrompt ? fallbackThreadTitle(opts.prompt ?? "") : "Quick task",
         activeAgent: opts.workspace.defaultAgent,
-        mode: "edit"
+        mode: "edit",
+        ...(hasPrompt ? { titleSource: "prompt" as const } : {})
       });
     }
     if (!activeThread) {
@@ -585,6 +590,7 @@ export function createAppServer(deps: AppServerDeps) {
       threadId: activeThread.id,
       threadTitle: activeThread.title,
       prompt: opts.prompt,
+      preferredBranch: activeThread.branchSource === "manual" ? null : activeThread.suggestedBranch,
       existingWorktreePath: activeThread.worktreePath,
       existingWorktreeBranch: activeThread.worktreeBranch
     });
@@ -595,7 +601,9 @@ export function createAppServer(deps: AppServerDeps) {
       activeThread =
         db.updateThread(activeThread.id, {
           worktreePath: wt.worktreePath,
-          worktreeBranch: wt.worktreeBranch
+          worktreeBranch: wt.worktreeBranch,
+          ...(wt.branchSource ? { branchSource: wt.branchSource } : {}),
+          ...(activeThread.suggestedBranch ? { suggestedBranch: null } : {})
         }) ?? activeThread;
     }
     return {
@@ -1190,6 +1198,49 @@ export function createAppServer(deps: AppServerDeps) {
       })
     );
 
+  const namingOpts = deps.threadNaming ? (deps.threadNaming === true ? {} : deps.threadNaming) : null;
+  const threadNamer = createThreadNamer({
+    getThread: (id) => db.getThread(id),
+    firstUserPrompt: (threadId) => db.listMessages(threadId).find((m) => m.role === "user")?.content ?? null,
+    updateThread: (id, patch) => db.updateThread(id, patch),
+    pickModel: async () => {
+      if (!namingOpts) return null;
+      if (namingOpts.adapter) return { adapter: namingOpts.adapter };
+      for (const id of ["claude", "antigravity"]) {
+        const candidate = adapterMap.get(id);
+        if (!candidate || candidate.stub || !(await candidate.available().catch(() => false))) continue;
+        const catalog: BtwModelCatalog | undefined =
+          deps.accounts && isAccountAgent(candidate.id)
+            ? await deps.accounts.modelCatalog(candidate.id).catch(() => undefined)
+            : undefined;
+        const fast = resolveFastBtwModel(candidate.id, catalog);
+        return { adapter: candidate, ...(fast.model ? { model: fast.model } : {}), ...(fast.effort ? { effort: fast.effort } : {}) };
+      }
+      return null;
+    },
+    workspaceFor: (thread) => {
+      const ws = workspaces.getWorkspace(thread.workspaceId);
+      return ws ? { name: ws.name, path: ws.kind === "repo" ? ws.path : workspaces.brainDir, isRepo: ws.kind === "repo" } : null;
+    },
+    isBranchPublished,
+    uniqueBranch: resolveUniqueBranchName,
+    renameBranch: (opts) => renameWorktreeBranch(opts),
+    recordUsage: ({ agent, threadId, model, response, durationMs }) => {
+      const thread = db.getThread(threadId);
+      db.recordAgentUsage({
+        agent,
+        workspaceId: thread?.workspaceId ?? null,
+        threadId,
+        model,
+        kind: "thread_name",
+        response,
+        durationMs
+      });
+    },
+    log: (message) => console.warn(message),
+    ...(namingOpts?.timeoutMs ? { timeoutMs: namingOpts.timeoutMs } : {})
+  });
+
   const app = new Hono<AppEnv>();
   const runs = deps.runs ?? new RunManager();
   const autoRun = deps.autoRun
@@ -1495,6 +1546,9 @@ export function createAppServer(deps: AppServerDeps) {
             content: body.prompt
           })
         : null;
+      if (target.activeThread) {
+        void threadNamer.schedule(target.activeThread.id);
+      }
 
       const startedAt = Date.now();
       const rawResponse = await adapter.send({
@@ -1523,7 +1577,8 @@ export function createAppServer(deps: AppServerDeps) {
       ) {
         const gitStat = await getGitStatus(target.cwd, {
           worktreePath: target.worktreePath,
-          worktreeBranch: target.worktreeBranch
+          worktreeBranch:
+            (target.activeThread ? db.getThread(target.activeThread.id)?.worktreeBranch : null) ?? target.worktreeBranch
         });
         changedFiles = gitStat.files;
       }
@@ -1591,7 +1646,7 @@ export function createAppServer(deps: AppServerDeps) {
         packedPrompt: rawResponse.packedPrompt,
         changedFiles,
         worktreePath: target.worktreePath,
-        worktreeBranch: target.worktreeBranch,
+        worktreeBranch: (target.activeThread ? db.getThread(target.activeThread.id)?.worktreeBranch : null) ?? target.worktreeBranch,
         usageSignal,
         contextChars,
         durationMs,
@@ -1611,7 +1666,10 @@ export function createAppServer(deps: AppServerDeps) {
         usage: usageSignal,
         changedFiles: changedFiles ?? rawResponse.changedFiles,
         worktreePath: target.worktreePath ?? rawResponse.worktreePath,
-        worktreeBranch: target.worktreeBranch ?? rawResponse.worktreeBranch,
+        worktreeBranch:
+          (target.activeThread ? db.getThread(target.activeThread.id)?.worktreeBranch : null) ??
+          target.worktreeBranch ??
+          rawResponse.worktreeBranch,
         persona: personaMeta ?? rawResponse.persona,
         ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
         ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {})
@@ -1793,6 +1851,8 @@ export function createAppServer(deps: AppServerDeps) {
           ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText)
           : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
         : null;
+      // ADR 0038: name the thread in the background; the turn below never waits for it.
+      if (target.activeThread) void threadNamer.schedule(target.activeThread.id);
       if (target.activeThread && reply) {
         await syncResolvedQuestionsToState({
           workspace,
@@ -2082,6 +2142,9 @@ export function createAppServer(deps: AppServerDeps) {
             error: errorMsg
           });
 
+        // The background namer may have renamed the branch during the turn (ADR 0038).
+        const liveBranch =
+          (target.activeThread ? db.getThread(target.activeThread.id)?.worktreeBranch : null) ?? target.worktreeBranch;
         let postTurnChangedFiles: FileChangeSummary[] | undefined;
         if (
           target.executionMode === "edit" &&
@@ -2091,7 +2154,7 @@ export function createAppServer(deps: AppServerDeps) {
         ) {
           const gitStat = await getGitStatus(target.cwd, {
             worktreePath: target.worktreePath,
-            worktreeBranch: target.worktreeBranch
+            worktreeBranch: liveBranch
           });
           postTurnChangedFiles = gitStat.files;
         }
@@ -2159,7 +2222,7 @@ export function createAppServer(deps: AppServerDeps) {
           packedPrompt,
           changedFiles: postTurnChangedFiles,
           worktreePath: target.worktreePath,
-          worktreeBranch: target.worktreeBranch,
+          worktreeBranch: liveBranch,
           usageSignal: finalUsage,
           contextChars,
           durationMs,
@@ -2196,7 +2259,7 @@ export function createAppServer(deps: AppServerDeps) {
             ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
             changedFiles: postTurnChangedFiles ?? deferredDoneEvent.changedFiles,
             worktreePath: target.worktreePath ?? deferredDoneEvent.worktreePath,
-            worktreeBranch: target.worktreeBranch ?? deferredDoneEvent.worktreeBranch,
+            worktreeBranch: liveBranch ?? deferredDoneEvent.worktreeBranch,
             persona: personaMeta ?? deferredDoneEvent.persona,
             ...(latestContextUsage ? { contextUsage: latestContextUsage } : {}),
             ...(resolvedModel ? { model: resolvedModel } : {}),
@@ -2270,6 +2333,12 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({
       runs: runs.listActive().filter((r) => !isAutoRun(r.threadId)),
       needsReplyThreadIds: db.listThreadsAwaitingReply().filter((id) => !isAutoRun(id)),
+      needsReply: db.listThreadQuestionPreviews().filter((q) => !isAutoRun(q.threadId)),
+      // Current values, not the namer's snapshot: a later manual rename must win.
+      threadNames: threadNamer.recent().flatMap((e) => {
+        const t = db.getThread(e.threadId);
+        return t ? [{ threadId: t.id, title: t.title, titleSource: t.titleSource ?? null, worktreeBranch: t.worktreeBranch, at: e.at }] : [];
+      }),
       unseenUpdates: db.listUnseenUpdates().filter((u) => !isAutoRun(u.threadId)),
       pendingReviewItems: db
         .listReviewItems({ status: "pending" })
@@ -3910,6 +3979,8 @@ export function createAppServer(deps: AppServerDeps) {
       title?: string;
       activeAgent?: string;
       mode?: string;
+      /** "prompt": the title is the placeholder cut from the first prompt (ADR 0038). */
+      titleSource?: string;
     }>(c);
     const workspaceId = body.workspaceId || "global";
     const workspace = workspaces.getWorkspace(workspaceId);
@@ -3924,7 +3995,10 @@ export function createAppServer(deps: AppServerDeps) {
       workspaceId: workspace.id,
       title: body.title?.trim() || "New thread",
       activeAgent: body.activeAgent?.trim() || workspace.defaultAgent,
-      mode
+      mode,
+      ...(body.title?.trim() && !isPlaceholderText(body.title)
+        ? { titleSource: body.titleSource === "prompt" ? ("prompt" as const) : ("manual" as const) }
+        : {})
     });
     return c.json({ thread }, 201);
   });
@@ -3955,12 +4029,16 @@ export function createAppServer(deps: AppServerDeps) {
       title?: string;
       activeAgent?: string;
       mode?: string;
+      titleSource?: string;
     }>(c);
     if (body.mode !== undefined && body.mode !== "ask" && body.mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
+    const newTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120) || undefined;
     const thread = db.updateThread(id, {
-      title: body.title?.trim() || undefined,
+      title: newTitle,
+      // A title typed by Luka is never replaced by a model name (ADR 0038).
+      ...(newTitle ? { titleSource: body.titleSource === "prompt" ? ("prompt" as const) : ("manual" as const) } : {}),
       activeAgent: body.activeAgent?.trim() || undefined,
       mode: (deps.alwaysEdit && body.mode !== undefined ? "edit" : body.mode) as ThreadMode | undefined
     });
@@ -4348,13 +4426,15 @@ export function createAppServer(deps: AppServerDeps) {
       threadTitle: thread.title,
       prompt: body.prompt,
       requestedBranch: body.branch,
+      preferredBranch: thread.branchSource === "manual" ? null : thread.suggestedBranch,
       existingWorktreePath: thread.worktreePath,
       existingWorktreeBranch: thread.worktreeBranch
     });
     const updatedThread = db.updateThread(thread.id, {
       mode: "edit",
       worktreePath: wt.worktreePath,
-      worktreeBranch: wt.worktreeBranch
+      worktreeBranch: wt.worktreeBranch,
+      ...(wt.branchSource ? { branchSource: wt.branchSource } : {})
     });
     return c.json({
       workspaceId: workspace.id,
@@ -4393,7 +4473,7 @@ export function createAppServer(deps: AppServerDeps) {
       newBranch: body.branch
     });
     const updatedThread =
-      db.updateThread(thread.id, { worktreeBranch: res.branch }) ?? thread;
+      db.updateThread(thread.id, { worktreeBranch: res.branch, branchSource: "manual" }) ?? thread;
     return c.json({
       ok: true,
       workspaceId: workspace.id,

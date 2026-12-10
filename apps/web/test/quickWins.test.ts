@@ -114,7 +114,7 @@ describe("sidebar rail persistence", () => {
     expect(html).toContain('aria-label="Expand sidebar (⌘B)"');
     expect(html).toContain('aria-label="Rhythm"');
     expect(html).toContain("Running feature:");
-    expect(html).toContain('aria-label="Finished review (finished)"');
+    expect(html).toContain('aria-label="Finished review: Done. Not opened yet"');
     expect(html).toContain('aria-label="Search or jump to (⌘K)"');
     expect(html).toContain('aria-label="Switch to light theme"');
   });
