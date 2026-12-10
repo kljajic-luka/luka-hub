@@ -1,8 +1,9 @@
 # State
 
-Updated: 2026-12-10T13:55:00.000Z
+Updated: 2026-12-10T16:30:00.000Z
 
 ## Done
+- **Threads v2 design brainstorm (ADR 0041, 2026-12-10, Claude Code, `claude/luka-hub-brainstorm-as5pl2`):** Luka answered 12 questions on the seven-step live-personas proposal. Decided: personas become role cards that any engine can run (fast local engine by default, Grok Bot pinned on demand); typed turn cards with one repair; a versioned thread state written as ops; a rule router with an LLM tiebreak, in shadow mode first; a council debate card; an autonomy dial with a turn + time + quota budget; gates on merges, money and outside repos via ntfy; `ask_persona` that returns a ticket and answers inline when fast; `eval:threads` replayed from recordings on every PR and live each night; ADR autopilot and pre-wake on `@`. Docs only, nothing built.
 - **Autonomous Threads Phase 1: Drop Pointer, Baton Protocol, and 8-Turn Cap (ADR 0040, 2026-12-10, Antigravity, `feat/autonomous-threads-drop-baton`):**
   - *Drop pointer (`packages/core`, `apps/server/src/grokDrop.ts`):* `GrokBotAdapter` writes full request markdown (`requests/<id>.md` with frontmatter, prompt, persona instructions, chronological `buildGrokThreadTranscript`, single shared hub context, and reply/baton protocol) via `GrokDropPoller.writeRequestFile` (`PUT /contents/requests/<id>.md` with `422` SHA retry) and sends a slim, routing-first `drop_pointer` webhook (`<= 1500` char prompt preview, no `packedPrompt` or duplicate `context`), falling back to routing-first `inline` mode if write access is unavailable.
   - *Baton & 8-turn cap (`apps/server/src/baton.ts`, `db.ts`, `server.ts`, `config.ts`):* Added `thread_baton` SQLite table (`consumeThreadBatonTurn` atomic cap, default `8` turns via `HUB_AUTONOMOUS_TURN_BUDGET`, clamped `1..20`), `replies/<id>.md` frontmatter (`next`, `turns_left`, `handoff_note`) and coding-agent `hub-baton` extraction, recursive server dispatch (`dispatchBatonIfNeeded` between coding agents and Grok personas), safety gates (omit/zero/`hub-questions` hands back to Luka, self-loop blocked, `POST /api/threads/:id/baton/stop`), quiet intermediate notifications, and `GET`/`PATCH` `/api/threads/:id/baton`.
@@ -182,6 +183,7 @@ Updated: 2026-12-10T13:55:00.000Z
 - Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
 
 ## Next
+- **Threads v2 (ADR 0041), PR 1 of 7: turn card.** Schema plus a parser that still accepts old `hub-baton` and Grok frontmatter, the one-repair loop, a card chip in the UI, tests. Then thread state (PR 2), and role cards with live presence (PR 3).
 - **ADR 0038 (optional):** Luka's own notes on `.hub/tidy-eval/report.md` and `.hub/tidy-eval/synthetic/report.md` can feed the next Tidy up prompt change; re-run `npm run eval:tidy -- --live` after any change. `.env.bak-202612100901` in the main checkout is not covered by `.gitignore`.
 - **Thread UX:** Start the unified artifact viewer and clipboard branch from updated `origin/main` after PR 1 merges. The output-copy prerequisite is already on main via PR #64 (`3cf5e60`). Start the OKLCH/APCA, browser QA gates, and research-library branch after PR 2 merges.
 - After the mini builds the iPhone app, remove the personal Apple ID from the MacBook Xcode. Settle the held and stopped auto-runs on the mini.
