@@ -379,10 +379,14 @@ describe("agent guards", () => {
       PATH: "/usr/bin",
       HUB_GITHUB_READ_TOKEN: "github_pat_x",
       HUB_PUSH_NTFY_TOKEN: "tk_x",
+      HUB_DROP_GITHUB_TOKEN: "github_pat_drop",
+      GROK_BOT_WEBHOOK_SECRET: "whsec_x",
       HUB_PUSH_NTFY_TOPIC: "brief"
     });
     expect(env.HUB_GITHUB_READ_TOKEN).toBeUndefined();
     expect(env.HUB_PUSH_NTFY_TOKEN).toBeUndefined();
+    expect(env.HUB_DROP_GITHUB_TOKEN).toBeUndefined();
+    expect(env.GROK_BOT_WEBHOOK_SECRET).toBeUndefined();
     expect(env.HUB_PUSH_NTFY_TOPIC).toBe("brief");
   });
 
@@ -771,6 +775,7 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
     const res = await grok.send({
       prompt: "Ship signing čćžšđ → 🚀",
       conversationId: "hmac1",
+      threadId: "thread-1",
       workspaceName: "luka-ai-hub",
       context: "STATE: Live signing",
       persona: {
@@ -799,19 +804,38 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
 
     const parsedBody = JSON.parse(capturedBody) as {
       id: string;
+      threadId: string | null;
       prompt: string;
       packedPrompt: string;
       persona: { handle: string } | null;
       resultPath: string;
     };
     expect(parsedBody.id).toBe("hmac1");
+    expect(parsedBody.threadId).toBe("thread-1");
     expect(parsedBody.prompt).toBe("Ship signing čćžšđ → 🚀");
     expect(parsedBody.packedPrompt).toContain("Persona: @grok-pm");
     expect(parsedBody.persona?.handle).toBe("@grok-pm");
-    expect(parsedBody.resultPath).toBe(".hub/inbox/grok-hmac1.md");
+    expect(parsedBody.resultPath).toBe("replies/hmac1.md");
     expect(res.webhookTriggered).toBe(true);
     expect(res.pending).toBe(true);
     expect(res.error).toBeUndefined();
+
+    const streamed: Array<{ type: string; webhookTriggered?: boolean }> = [];
+    for await (const ev of grok.stream({
+      prompt: "Stream signing check",
+      conversationId: "hmac-stream-1",
+      threadId: "thread-1",
+      persona: {
+        id: "grok-pm",
+        handle: "@grok-pm",
+        name: "Product Manager",
+        role: "Product Manager",
+        content: "Prioritize scope."
+      }
+    })) {
+      streamed.push({ type: ev.type, webhookTriggered: ev.webhookTriggered });
+    }
+    expect(streamed.find((e) => e.type === "done")?.webhookTriggered).toBe(true);
   });
 
   it("fails closed in hmac_t_v1 mode when webhookSecret is missing", async () => {

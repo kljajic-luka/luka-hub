@@ -123,6 +123,7 @@ export class GrokBotAdapter implements AgentAdapter {
     const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "");
     const outboxRel = `.hub/outbox/grok-${safeId}.md`;
     const inboxRel = `.hub/inbox/grok-${safeId}.md`;
+    const dropReplyRel = `replies/${safeId}.md`;
     const outboxPath = resolveSafePath(this.hubDir, outboxRel);
 
     const { packedPrompt, persona } = this.packPrompt({
@@ -149,12 +150,13 @@ export class GrokBotAdapter implements AgentAdapter {
     if (targetWebhookUrl) {
       const rawBody = JSON.stringify({
         id: safeId,
+        threadId: req.threadId ?? null,
         prompt: req.prompt,
         packedPrompt,
         context: req.context ?? "",
         persona: persona ?? null,
         workspaceName: req.workspaceName ?? null,
-        resultPath: inboxRel
+        resultPath: dropReplyRel
       });
       const headers: Record<string, string> = {
         "Content-Type": "application/json"
@@ -227,7 +229,7 @@ export class GrokBotAdapter implements AgentAdapter {
         conversationId: safeId,
         resultPath: inboxRel,
         pending: true,
-        text: `Webhook triggered for ${safeId}${personaLabel}. Waiting for reply at ${inboxRel} or POST /api/agents/grok/reply.`,
+        text: `Webhook triggered for ${safeId}${personaLabel}. Waiting for reply at ${dropReplyRel} or POST /api/agents/grok/reply.`,
         packedPrompt,
         persona,
         webhookTriggered: true,
@@ -295,6 +297,7 @@ export class GrokBotAdapter implements AgentAdapter {
       resultPath: response.resultPath,
       packedPrompt: response.packedPrompt,
       persona: response.persona,
+      webhookTriggered: response.webhookTriggered,
       usage: response.usage
     };
   }
