@@ -178,6 +178,7 @@ import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.t
 import { briefDateFromSearch } from "./utils/morningBrief.ts";
 import { seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
+import { applyThreadNameUpdates } from "./utils/threadNames.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
 import {
   markDistillOfferDismissed,
@@ -298,6 +299,10 @@ export function App() {
     initialSavedThreadId ? "thread" : "hub"
   );
   const [threadsAwaitingReply, setThreadsAwaitingReply] = useState<ReadonlySet<string>>(new Set());
+  // ADR 0038: the first open question per waiting thread, for the sidebar's "Asks:" line.
+  const [threadQuestions, setThreadQuestions] = useState<ReadonlyMap<string, { question: string; askedAt: string }>>(
+    () => new Map()
+  );
   const [messagesByThread, setMessagesByThread] = useState<Record<string, ThreadMessage[]>>({});
   const [runsByThread, setRunsByThread] = useState<Record<string, ActiveThreadRun>>({});
   const [threadLoads, setThreadLoads] = useState<
@@ -1073,10 +1078,16 @@ export function App() {
         const {
           runs: current,
           needsReplyThreadIds,
+          needsReply: polledQuestions,
+          threadNames,
           unseenUpdates: polledUnseen,
           pendingReviewItems: polledPending
         } = await fetchRunActivity();
         if (cancelled) return;
+        if (threadNames?.length) {
+          // Model names land within seconds of the first prompt (ADR 0038).
+          setThreads((prev) => applyThreadNameUpdates(prev, threadNames));
+        }
         const previous = prevActiveRunsRef.current;
         prevActiveRunsRef.current = current;
         const nextNeeds = needsReplyThreadIds ?? [];
@@ -1089,6 +1100,7 @@ export function App() {
         const sig = JSON.stringify({
           r: current.map((x) => `${x.id}:${x.status}:${x.lastSeq ?? ""}:${x.latestStep?.title ?? ""}:${x.latestNarration?.at ?? ""}`),
           n: nextNeeds,
+          q: (polledQuestions ?? []).map((x) => `${x.threadId}:${x.question}`),
           p: nextPending.map((x) => x.id),
           u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`)
         });
@@ -1096,6 +1108,7 @@ export function App() {
           lastPollSigRef.current = sig;
           setActiveRuns(current);
           setThreadsAwaitingReply(new Set(nextNeeds));
+          setThreadQuestions(new Map((polledQuestions ?? []).map((q) => [q.threadId, { question: q.question, askedAt: q.askedAt }])));
           setPendingReviewItems(nextPending);
           setUnseenUpdates(filteredUpdates);
         }
@@ -1328,6 +1341,28 @@ export function App() {
       }
     },
     [threads, handleSelectThread, handleNewThread]
+  );
+
+  // Manual rename (ADR 0038): optimistic, rolled back with a plain message if it fails.
+  const handleRenameThread = useCallback(
+    async (threadId: string, title: string) => {
+      const before = threadsRef.current.find((t) => t.id === threadId);
+      if (!before || before.title === title) return;
+      setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, title, titleSource: "manual" } : t)));
+      try {
+        const saved = await updateThread(threadId, { title });
+        setThreads((prev) => prev.map((t) => (t.id === threadId ? saved : t)));
+      } catch (err) {
+        setThreads((prev) =>
+          prev.map((t) => (t.id === threadId && t.title === title ? { ...t, title: before.title, titleSource: before.titleSource } : t))
+        );
+        showToast(
+          `Couldn't rename "${before.title}": ${err instanceof Error ? err.message : "the hub didn't answer"}. The old name is kept.`,
+          "error"
+        );
+      }
+    },
+    [showToast]
   );
 
   const handleDeleteThread = useCallback(
@@ -2421,6 +2456,7 @@ export function App() {
         const created = await createThread({
           workspaceId: activeWorkspaceId,
           title: deriveThreadTitle(trimmed),
+          titleSource: "prompt",
           activeAgent: selectedAgent,
           mode: "ask"
         });
@@ -2441,7 +2477,7 @@ export function App() {
           saveLastThreadId(created.id);
         }
       } else if (thread.title === "New thread") {
-        const renamed = await updateThread(thread.id, { title: deriveThreadTitle(trimmed) });
+        const renamed = await updateThread(thread.id, { title: deriveThreadTitle(trimmed), titleSource: "prompt" });
         thread = renamed;
         setThreads((prev) => prev.map((t) => (t.id === renamed.id ? renamed : t)));
       }
@@ -2672,6 +2708,7 @@ export function App() {
         thread = await createThread({
           workspaceId: activeWorkspaceId,
           title: deriveThreadTitle(goalPrompt),
+          titleSource: "prompt",
           activeAgent: preset.step1Agent,
           mode: "ask"
         });
@@ -3501,6 +3538,11 @@ export function App() {
       onDeleteThread={(id) => {
         void handleDeleteThread(id);
       }}
+      onRenameThread={(id, title) => {
+        void handleRenameThread(id, title);
+      }}
+      threadQuestions={threadQuestions}
+      worktreesByThread={worktreesByThread}
       onToggleTheme={toggleTheme}
       onOpenCommandPalette={() => {
         setMobileNavOpen(false);
@@ -4288,6 +4330,10 @@ export function App() {
           <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] lg:hidden" />
           <Dialog.Content
             aria-describedby={undefined}
+            // Escape in an inline field (thread rename) cancels the edit, not the drawer.
+            onEscapeKeyDown={(e) => {
+              if ((e.target as HTMLElement | null)?.closest?.("[data-escape-local]")) e.preventDefault();
+            }}
             className="anim-drawer-left safe-pt fixed inset-y-0 left-0 z-50 w-[300px] max-w-[86vw] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)] lg:hidden"
           >
             <Dialog.Title className="sr-only">Companies and threads</Dialog.Title>

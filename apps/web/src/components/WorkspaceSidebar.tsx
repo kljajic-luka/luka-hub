@@ -1,5 +1,4 @@
 import {
-  Check,
   ChevronsLeft,
   ChevronsRight,
   GitMerge,
@@ -9,23 +8,23 @@ import {
   Plus,
   Search,
   Sparkles,
-  Sun,
-  Trash2
+  Sun
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import type {
   AuthIdentity,
   MascotState,
   PendingReviewSummary,
   RunSnapshot,
   ThreadRecord,
+  ThreadWorktreeSummary,
   WorkspaceWithMeta
 } from "../types.ts";
-import { formatRelativeTime } from "../utils/format.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { usePullToRefresh } from "../utils/pullToRefresh.ts";
-import { formatPendingReviewHeadline } from "../utils/resumableThreads.ts";
+import { buildSidebarGroups, type SidebarRow } from "../utils/sidebarGroups.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
+import { SidebarThreadList, StateGlyph } from "./SidebarThreadList.tsx";
 
 interface WorkspaceSidebarProps {
   workspaces: WorkspaceWithMeta[];
@@ -33,8 +32,12 @@ interface WorkspaceSidebarProps {
   activeRuns?: RunSnapshot[];
   unreadDoneThreadIds?: ReadonlySet<string>;
   needsYouThreadIds?: ReadonlySet<string>;
-  unseenUpdates?: ReadonlyArray<{ threadId: string; kind: "review" | "stopped"; headline: string }>;
+  unseenUpdates?: ReadonlyArray<{ threadId: string; kind: "review" | "stopped"; headline: string; finishedAt?: string }>;
   pendingReviewItems?: ReadonlyArray<PendingReviewSummary>;
+  /** The first open question per thread waiting for Luka ("Asks: …"). */
+  threadQuestions?: ReadonlyMap<string, { question: string; askedAt: string }>;
+  /** Worktree changes per thread, for Done rows ("Ready to merge", "+120 −8"). */
+  worktreesByThread?: Readonly<Record<string, ThreadWorktreeSummary>>;
   activeWorkspaceId: string;
   activeThreadId: string | null;
   viewMode: "hub" | "thread";
@@ -47,6 +50,8 @@ interface WorkspaceSidebarProps {
   onSelectThread: (thread: ThreadRecord) => void;
   onNewThread: (workspaceId: string) => void;
   onDeleteThread: (threadId: string) => void;
+  /** Manual rename (ADR 0038): a typed name is never replaced by a model name. */
+  onRenameThread?: (threadId: string, title: string) => void;
   onToggleTheme: () => void;
   onOpenCommandPalette: () => void;
   /** Touch pull at the top of the list (phone). Resolves when the lists are fresh. */
@@ -63,28 +68,6 @@ function rowClass(active: boolean): string {
 
 function RailTooltip({ label: _label }: { label: string }) {
   return null;
-}
-
-function SidebarElapsed({ startedAt }: { startedAt: string }) {
-  const [sec, setSec] = useState(() => {
-    const t = Date.parse(startedAt);
-    return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 1000)) : 0;
-  });
-  useEffect(() => {
-    const base = Date.parse(startedAt);
-    if (!Number.isFinite(base)) return;
-    const tick = () => setSec(Math.max(0, Math.floor((Date.now() - base) / 1000)));
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [startedAt]);
-
-  const label = sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
-  return (
-    <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-subtle)]">
-      {label}
-    </span>
-  );
 }
 
 function describeSidebarRun(run: RunSnapshot): { mood: MascotState; line: string } {
@@ -111,6 +94,8 @@ export function WorkspaceSidebar({
   needsYouThreadIds,
   unseenUpdates,
   pendingReviewItems,
+  threadQuestions,
+  worktreesByThread,
   activeWorkspaceId,
   activeThreadId,
   viewMode,
@@ -123,64 +108,67 @@ export function WorkspaceSidebar({
   onSelectThread,
   onNewThread,
   onDeleteThread,
+  onRenameThread,
   onToggleTheme,
   onOpenCommandPalette,
   onRefresh
 }: WorkspaceSidebarProps) {
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  useEffect(() => {
-    if (!confirmDeleteId) return;
-    const t = window.setTimeout(() => setConfirmDeleteId(null), 4000);
-    return () => window.clearTimeout(t);
-  }, [confirmDeleteId]);
-
   const listRef = useRef<HTMLDivElement>(null);
   const pull = usePullToRefresh(listRef, collapsed ? undefined : onRefresh);
-  const workspaceThreads =
-    viewMode === "hub"
-      ? threads.slice(0, 12)
-      : threads.filter((t) => t.workspaceId === activeWorkspaceId);
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
+  const threadsHeading =
+    viewMode === "hub" ? "Threads" : activeWorkspace ? `${activeWorkspace.name} threads` : "Threads";
   const defaultNewThreadWsId =
     viewMode === "hub"
       ? (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId)
       : activeWorkspaceId;
-  const runningByThreadId = new Map<string, RunSnapshot>();
   const runningWorkspaceIds = new Set<string>();
-  const unseenByThreadId = new Map<string, { kind: "review" | "stopped"; headline: string }>();
-  for (const update of unseenUpdates ?? []) unseenByThreadId.set(update.threadId, update);
   const reviewCountByWorkspace = new Map<string, number>();
-  const reviewItemsByThread = new Map<string, PendingReviewSummary[]>();
   for (const item of pendingReviewItems ?? []) {
     reviewCountByWorkspace.set(item.workspaceId, (reviewCountByWorkspace.get(item.workspaceId) ?? 0) + 1);
-    if (item.threadId) {
-      const list = reviewItemsByThread.get(item.threadId) ?? [];
-      list.push(item);
-      reviewItemsByThread.set(item.threadId, list);
-    }
   }
   for (const run of activeRuns) {
-    if (run.status !== "running") continue;
-    if (run.workspaceId) runningWorkspaceIds.add(run.workspaceId);
-    if (run.threadId) runningByThreadId.set(run.threadId, run);
+    if (run.status === "running" && run.workspaceId) runningWorkspaceIds.add(run.workspaceId);
   }
 
+  const allGroups = useMemo(() => {
+    const running = new Map<string, RunSnapshot>();
+    for (const run of activeRuns) {
+      if (run.status === "running" && run.threadId) running.set(run.threadId, run);
+    }
+    const unseen = new Map<string, { kind: "review" | "stopped"; headline: string; finishedAt?: string }>();
+    for (const update of unseenUpdates ?? []) unseen.set(update.threadId, update);
+    const reviews = new Map<string, PendingReviewSummary[]>();
+    for (const item of pendingReviewItems ?? []) {
+      if (!item.threadId) continue;
+      const list = reviews.get(item.threadId) ?? [];
+      list.push(item);
+      reviews.set(item.threadId, list);
+    }
+    return {
+      running,
+      signals: {
+        running,
+        needsYou: needsYouThreadIds ?? new Set<string>(),
+        questions: threadQuestions,
+        unseen,
+        unreadDone: unreadDoneThreadIds,
+        reviews,
+        worktrees: new Map(Object.entries(worktreesByThread ?? {}))
+      }
+    };
+  }, [activeRuns, unseenUpdates, pendingReviewItems, needsYouThreadIds, threadQuestions, unreadDoneThreadIds, worktreesByThread]);
+
+  const groups = useMemo(() => {
+    const scoped = viewMode === "hub" ? threads : threads.filter((t) => t.workspaceId === activeWorkspaceId);
+    return buildSidebarGroups(scoped, { ...allGroups.signals, ...(viewMode === "hub" ? { earlierLimit: 8 } : {}) });
+  }, [threads, viewMode, activeWorkspaceId, allGroups]);
+
   if (collapsed) {
-    const runningThreads = threads.filter((t) => runningByThreadId.has(t.id));
-    const needsYouThreads = threads.filter((t) => !runningByThreadId.has(t.id) && needsYouThreadIds?.has(t.id));
-    const finishedUnreadThreads = threads.filter(
-      (t) => !runningByThreadId.has(t.id) && !needsYouThreadIds?.has(t.id) && (
-        unreadDoneThreadIds?.has(t.id) || unseenByThreadId.has(t.id)
-      )
-    );
-    const reviewThreads = threads.filter(
-      (t) =>
-        !runningByThreadId.has(t.id) &&
-        !needsYouThreadIds?.has(t.id) &&
-        !unreadDoneThreadIds?.has(t.id) &&
-        !unseenByThreadId.has(t.id) &&
-        reviewItemsByThread.has(t.id)
-    );
+    // The rail shows what needs attention across every project, in the same groups.
+    const railGroups = buildSidebarGroups(threads, allGroups.signals).filter((g) => g.id !== "earlier");
+    const railLabel = (row: SidebarRow) =>
+      `${row.thread.title}: ${row.stateLabel}${row.line ? `. ${row.line}` : ""}`;
 
     return (
       <div className="flex h-full w-[56px] flex-col items-center bg-[var(--bg-sidebar)] py-3">
@@ -221,27 +209,6 @@ export function WorkspaceSidebar({
             <RailTooltip label="Home" />
           </div>
 
-          {needsYouThreads.map((t) => {
-            const active = t.id === activeThreadId && viewMode === "thread";
-            return (
-              <div key={`need-${t.id}`} className="group/rail relative">
-                <button
-                  type="button"
-                  onClick={() => onSelectThread(t)}
-                  aria-label={`${t.title} (Needs you)`}
-                  title={`${t.title} · Needs you`}
-                  className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] text-[13px] font-semibold text-[var(--status-warn)] transition-colors ${
-                    active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
-                  }`}
-                >
-                  ?
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--status-warn)] ring-2 ring-[var(--bg-sidebar)]" />
-                </button>
-                <RailTooltip label={`${t.title} (Needs you)`} />
-              </div>
-            );
-          })}
-
           <div className="my-1 h-px w-6 bg-[var(--border-hairline)]" />
 
           {workspaces.map((ws) => {
@@ -281,93 +248,53 @@ export function WorkspaceSidebar({
             );
           })}
 
-          {(runningThreads.length > 0 || finishedUnreadThreads.length > 0 || reviewThreads.length > 0) && (
-            <>
+          {railGroups.map((group) => (
+            <div key={group.id} role="group" aria-label={group.label} className="flex flex-col items-center gap-1.5">
               <div className="my-1 h-px w-6 bg-[var(--border-hairline)]" />
-              {runningThreads.map((t) => {
+              {group.rows.map((row) => {
+                const t = row.thread;
                 const active = t.id === activeThreadId && viewMode === "thread";
-                const run = runningByThreadId.get(t.id);
-                const info = run ? describeSidebarRun(run) : { mood: "thinking" as MascotState, line: "Working" };
-                return (
-                  <div key={t.id} className="group/rail relative">
-                    <button
-                      type="button"
-                      onClick={() => onSelectThread(t)}
-                      aria-label={`${t.title}: ${info.line}`}
-                      title={`${t.title} · ${info.line}`}
-                      className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
-                        active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
-                      }`}
-                    >
-                      <MascotSprite
-                        state={info.mood}
-                        size={24}
-                        mode={active ? "still" : "mini"}
-                        disableBoop
-                      />
-                      <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-sidebar)]" />
-                    </button>
-                    <RailTooltip label={`${t.title}: ${info.line}`} />
-                  </div>
-                );
-              })}
-
-              {reviewThreads.map((t) => {
-                const active = t.id === activeThreadId && viewMode === "thread";
-                const items = reviewItemsByThread.get(t.id) ?? [];
-                const label = `${t.title}: ${formatPendingReviewHeadline(items)}`;
-                return (
-                  <div key={`rev-${t.id}`} className="group/rail relative">
-                    <button
-                      type="button"
-                      onClick={() => onSelectThread(t)}
-                      aria-label={label}
-                      title={label}
-                      className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] text-[var(--accent-fg)] transition-colors ${
-                        active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
-                      }`}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-sidebar)]" />
-                    </button>
-                    <RailTooltip label={label} />
-                  </div>
-                );
-              })}
-
-              {finishedUnreadThreads.map((t) => {
-                const active = t.id === activeThreadId && viewMode === "thread";
-                const unseen = unseenByThreadId.get(t.id);
-                const stopped = unseen?.kind === "stopped";
-                const label = unseen?.headline
-                  ? `${t.title}: ${unseen.headline}`
-                  : `${t.title} (finished)`;
+                const label = railLabel(row);
+                const run = allGroups.running.get(t.id);
                 return (
                   <div key={t.id} className="group/rail relative">
                     <button
                       type="button"
                       onClick={() => onSelectThread(t)}
                       aria-label={label}
+                      aria-current={active ? "page" : undefined}
                       title={label}
                       className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
-                        active
-                          ? "bg-[var(--bg-hover)] text-[var(--status-ok)]"
-                          : stopped
-                            ? "text-[var(--status-err)] hover:bg-[var(--bg-hover)]"
-                            : "text-[var(--status-ok)] hover:bg-[var(--bg-hover)]"
+                        active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
                       }`}
                     >
-                      {stopped ? "!" : <Check className="h-4 w-4" />}
-                      <span className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--bg-sidebar)] ${
-                        stopped ? "bg-[var(--status-err)]" : "bg-[var(--status-ok)]"
-                      }`} />
+                      {run ? (
+                        <MascotSprite
+                          state={describeSidebarRun(run).mood}
+                          size={24}
+                          mode={active ? "still" : "mini"}
+                          disableBoop
+                        />
+                      ) : row.state === "asks" ? (
+                        <>
+                          <span aria-hidden className="text-[13px] font-semibold text-[var(--status-warn)]">?</span>
+                          <span aria-hidden className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--status-warn)] ring-2 ring-[var(--bg-sidebar)]" />
+                        </>
+                      ) : (
+                        <StateGlyph row={row} size={16} />
+                      )}
+                      {row.progress && (
+                        <span className="absolute -bottom-0.5 right-0 rounded-[4px] bg-[var(--bg-sidebar)] px-0.5 font-mono text-[9px] leading-[11px] tabular-nums text-[var(--text-muted)]">
+                          {row.progress.done}/{row.progress.total}
+                        </span>
+                      )}
                     </button>
                     <RailTooltip label={label} />
                   </div>
                 );
               })}
-            </>
-          )}
+            </div>
+          ))}
         </div>
 
         {/* Bottom controls: Search (⌘K) + Theme */}
@@ -515,16 +442,10 @@ export function WorkspaceSidebar({
           </div>
         </section>
 
-        {/* Threads in active project or recent across all projects */}
-        <section>
+        {/* Threads, status first (ADR 0038): Needs you, Working, Done, Earlier */}
+        <section aria-label={threadsHeading}>
           <div className="flex items-center justify-between pb-1.5 pl-2.5 pr-1">
-            <span className="eyebrow truncate">
-              {viewMode === "hub"
-                ? "Recent threads"
-                : activeWorkspace
-                  ? `${activeWorkspace.name} threads`
-                  : "Threads"}
-            </span>
+            <h2 className="eyebrow truncate">{threadsHeading}</h2>
             <button
               type="button"
               onClick={() => onNewThread(defaultNewThreadWsId)}
@@ -536,7 +457,7 @@ export function WorkspaceSidebar({
             </button>
           </div>
 
-          {workspaceThreads.length === 0 ? (
+          {groups.length === 0 ? (
             <button
               type="button"
               onClick={() => onNewThread(defaultNewThreadWsId)}
@@ -545,137 +466,14 @@ export function WorkspaceSidebar({
               Start the first thread
             </button>
           ) : (
-            <div className="space-y-0.5">
-              {workspaceThreads.map((t) => {
-                const active = t.id === activeThreadId && viewMode === "thread";
-                const running = runningByThreadId.get(t.id);
-                const runInfo = running ? describeSidebarRun(running) : null;
-                const needsYou = !running && Boolean(needsYouThreadIds?.has(t.id));
-                const unseen = !running && !needsYou ? unseenByThreadId.get(t.id) : undefined;
-                const unreadDone = !running && !needsYou && !unseen && unreadDoneThreadIds?.has(t.id);
-                const threadReviews = !running && !needsYou ? reviewItemsByThread.get(t.id) : undefined;
-                const reviewHeadline =
-                  !unseen && !unreadDone && threadReviews?.length
-                    ? formatPendingReviewHeadline(threadReviews)
-                    : "";
-                return (
-                  <div
-                    key={t.id}
-                    className={`group flex items-center rounded-[10px] transition-colors ${
-                      active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectThread(t)}
-                      className="min-h-[44px] min-w-0 flex-1 py-2 pl-2.5 pr-1 text-left lg:min-h-0"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        {running && runInfo && (
-                          <span className="shrink-0" title={runInfo.line}>
-                            <MascotSprite
-                              state={runInfo.mood}
-                              size={22}
-                              mode={active ? "still" : "mini"}
-                              disableBoop
-                            />
-                          </span>
-                        )}
-                        {unreadDone && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
-                        )}
-                        {unseen?.kind === "review" && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok)]" />
-                        )}
-                        <span
-                          className={`min-w-0 flex-1 truncate text-[13.5px] ${
-                            active ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
-                          }`}
-                        >
-                          {t.title}
-                        </span>
-                        {needsYou && (
-                          <span className="shrink-0 rounded-full bg-[var(--status-warn)]/15 px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-warn)]">
-                            Needs you
-                          </span>
-                        )}
-                        {unseen?.kind === "stopped" && (
-                          <span className="shrink-0 rounded-full bg-[var(--status-err)]/12 px-1.5 py-0.5 text-[10px] font-medium text-[var(--status-err)]">
-                            Stopped
-                          </span>
-                        )}
-                        {(unreadDone || unseen?.kind === "review") && (
-                          <span className="dot shrink-0 bg-[var(--status-ok)]" title="Finished" />
-                        )}
-                        {threadReviews && threadReviews.length > 0 && (
-                          <span
-                            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-fg)]"
-                            title={`${threadReviews.length} to review`}
-                          >
-                            <Sparkles className="h-2.5 w-2.5" aria-hidden />
-                            {threadReviews.length}
-                          </span>
-                        )}
-                      </div>
-                      {running && runInfo ? (
-                        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11.5px] text-[var(--text-muted)]">
-                          <span className="min-w-0 flex-1 truncate" title={runInfo.line}>
-                            {runInfo.line}
-                          </span>
-                          <SidebarElapsed startedAt={running.startedAt} />
-                        </div>
-                      ) : unseen ? (
-                        <div className="mt-0.5 truncate text-[11.5px] text-[var(--text-secondary)]" title={unseen.headline}>
-                          {unseen.headline}
-                        </div>
-                      ) : reviewHeadline ? (
-                        <div className="mt-0.5 truncate text-[11.5px] text-[var(--text-secondary)]" title={reviewHeadline}>
-                          {reviewHeadline}
-                        </div>
-                      ) : (
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text-subtle)]">
-                          {t.mode === "edit" && <span className="text-[var(--accent-fg)]">Edit</span>}
-                          {t.mode === "edit" && <span>·</span>}
-                          <span>{formatRelativeTime(t.updatedAt)}</span>
-                        </div>
-                      )}
-                    </button>
-                    {confirmDeleteId === t.id ? (
-                      <div className="mr-1 flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            onDeleteThread(t.id);
-                          }}
-                          aria-label={`Confirm delete thread ${t.title}`}
-                          className="min-h-[32px] rounded-md bg-[var(--diff-del-bg)] px-2 text-[11px] font-medium text-[var(--status-err)] hover:opacity-90"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          aria-label="Cancel delete"
-                          className="min-h-[32px] rounded-md px-1.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-active)]"
-                        >
-                          No
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(t.id)}
-                        aria-label={`Delete thread ${t.title}`}
-                        className="btn-icon btn-icon-sm mr-1 opacity-0 hover:!text-[var(--status-err)] focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-60"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <SidebarThreadList
+              groups={groups}
+              activeThreadId={activeThreadId}
+              isThreadView={viewMode === "thread"}
+              onSelectThread={onSelectThread}
+              onDeleteThread={onDeleteThread}
+              onRenameThread={onRenameThread}
+            />
           )}
         </section>
         </div>

@@ -88,6 +88,27 @@ export async function seedDatabase(root, dbPath, repoDir) {
       agent: "claude",
       content: "1. Hold the sticks like you would hold a bird: firm enough that it can't fly away, loose enough not to hurt it.\n2. Start slower than feels useful.\n3. Five minutes today beats an hour on Sunday."
     });
+    // A thread waiting on Luka, so the sidebar's "Needs you" group shows (ADR 0038).
+    const t3 = db.createThread({ workspaceId: ws.id, title: "Metronome click sound", activeAgent: "claude", mode: "edit", titleSource: "model" });
+    db.addMessage({ threadId: t3.id, role: "user", content: "Give the metronome a softer click, it sounds harsh in headphones." });
+    db.addMessage({
+      threadId: t3.id,
+      role: "assistant",
+      agent: "claude",
+      content: "Two softer sounds are ready. Which one should the metronome use?",
+      metadata: {
+        questions: [
+          {
+            id: "q1",
+            question: "Use the woodblock or the rimshot for the click?",
+            options: [
+              { label: "Woodblock", reason: "Softest in headphones", recommended: true },
+              { label: "Rimshot", reason: "Cuts through louder music" }
+            ]
+          }
+        ]
+      }
+    });
   } finally {
     db.close();
   }
