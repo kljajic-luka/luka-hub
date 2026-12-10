@@ -352,7 +352,7 @@ export function turnCardFromFrontmatter(
 
 function speakerOf(m: MessageRecord): string {
   const persona = typeof m.metadata?.personaId === "string" ? m.metadata.personaId : null;
-  return normalizeBatonSpeaker(m.agent === "grok" && persona ? persona : m.agent);
+  return normalizeBatonSpeaker(persona ?? m.agent);
 }
 
 /**
@@ -411,7 +411,7 @@ export function buildTurnCardRepairPrompt(errors: readonly string[]): string {
     "",
     "Reply with only a corrected card in a fenced `hub-baton` JSON block. Keep the same decision and state_ops; do not redo the work.",
     "```hub-baton",
-    '{ "act": "handoff", "confidence": 0.8, "artifacts": [], "next": "grok-critic", "turns_left": 3, "note": "1-line handoff note", "state_ops": [] }',
+    '{ "act": "handoff", "confidence": 0.8, "artifacts": [], "next": "critic", "turns_left": 3, "note": "1-line handoff note", "state_ops": [] }',
     "```",
     `act: ${TURN_ACTS.join(" | ")}. confidence: 0 to 1. state_ops: { "op": ${STATE_OP_KINDS.map((k) => `"${k}"`).join(" | ")}, "text": "..." } (set_plan uses "steps": [...]).`
   ].join("\n");

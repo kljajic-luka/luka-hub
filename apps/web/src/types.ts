@@ -301,6 +301,7 @@ export interface ThreadRecord {
   titleSource?: "prompt" | "model" | "manual" | null;
   branchSource?: "derived" | "model" | "manual" | null;
   suggestedBranch?: string | null;
+  personaEngine?: PersonaEngine | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -743,6 +744,8 @@ export interface MessageMetadata {
   personaId?: string;
   personaHandle?: string;
   personaRole?: string;
+  /** Set when a persona turn ran on a local engine. */
+  personaEngine?: "claude" | "antigravity";
   changedFiles?: FileChangeSummary[];
   worktreePath?: string;
   worktreeBranch?: string;
@@ -833,14 +836,18 @@ export interface AgentTelemetry extends AgentSummary {
   statusLabel: string;
 }
 
-export interface GrokPersonaInfo {
+/** Where a thread's persona turns run (ADR 0041). Null = the fast local default. */
+export type PersonaEngine = "claude" | "antigravity" | "grok";
+
+/** A role card. `id` is the role without an engine prefix (`pm`). */
+export interface PersonaInfo {
   id: string;
   handle: string;
   name: string;
   role: string;
-  filename?: string;
-  path?: string;
-  content?: string;
+  voice?: string | null;
+  duties?: string[];
+  tools?: Array<"read" | "web">;
   webhookConfigured?: boolean;
 }
 
@@ -973,7 +980,7 @@ export interface TelemetryPayload {
   contextBudget: ContextBudgetMeta;
   grok: {
     pendingCount: number;
-    personas: GrokPersonaInfo[];
+    personas: PersonaInfo[];
   };
   tools: PersonalToolsSnapshot;
 }
@@ -1006,7 +1013,7 @@ export interface ContextPayload {
   adrs: AdrEntry[];
   decisions?: DecisionRecord[];
   lessons?: LessonRecord[];
-  personas: GrokPersonaInfo[];
+  personas: PersonaInfo[];
   summary: WorkspaceContextSummary;
   bundle: string;
   bundleMeta: ContextBudgetMeta;

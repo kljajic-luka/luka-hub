@@ -36,6 +36,13 @@ export const CLAUDE_DISALLOWED_TOOLS: readonly string[] = [
   "Bash(npx wrangler:*)"
 ];
 
+/** Secrets a persona turn may not read, even inside its own working folder. */
+export const CLAUDE_PERSONA_DENIED_READS: readonly string[] = [
+  "Read(**/.env)",
+  "Read(**/.env.*)",
+  "Read(**/.hub/**)"
+];
+
 /**
  * Commands blocked when PR workflow is enabled (ADR 0039): deploys, force pushes,
  * and direct pushes to `main`/`master` stay blocked; feature branch PRs are allowed.

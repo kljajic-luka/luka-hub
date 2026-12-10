@@ -5,7 +5,14 @@ import { DatabaseSync } from "node:sqlite";
 import { FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
 import { LESSON_GOVERNANCE_SCHEMA, LessonGovernanceStore } from "./autoRun/lessonGovernance.js";
 import { OUTCOMES_SCHEMA, OutcomeStore } from "./autoRun/outcomes.js";
-import { classifyUsageSignal, sanitizeContextUsage, type GrokTranscriptMode, type UsageSignal } from "@luka-ai-hub/core";
+import {
+  classifyUsageSignal,
+  isPersonaEngine,
+  sanitizeContextUsage,
+  type GrokTranscriptMode,
+  type PersonaEngine,
+  type UsageSignal
+} from "@luka-ai-hub/core";
 import {
   clampBatonTurnBudget,
   DEFAULT_BATON_TURN_BUDGET,
@@ -92,6 +99,8 @@ export interface ThreadRecord {
   branchSource?: ThreadBranchSource | null;
   /** The model's branch for a thread that has no worktree yet (used when one is made). */
   suggestedBranch?: string | null;
+  /** Engine this thread's `@pm`-style persona turns are pinned to; null = fast local (ADR 0041). */
+  personaEngine?: PersonaEngine | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -116,6 +125,7 @@ export interface CreateThreadInput {
   compactedAt?: string | null;
   autoRunId?: string | null;
   titleSource?: ThreadTitleSource | null;
+  personaEngine?: PersonaEngine | null;
 }
 
 export type LearningSignalKind = "friction" | "first_pass_verify" | "graduated_check";
@@ -140,6 +150,7 @@ export interface UpdateThreadInput {
   titleSource?: ThreadTitleSource | null;
   branchSource?: ThreadBranchSource | null;
   suggestedBranch?: string | null;
+  personaEngine?: PersonaEngine | null;
   /** Leave `updated_at` alone (background renames must not reorder the list). */
   keepUpdatedAt?: boolean;
 }
@@ -384,6 +395,7 @@ interface ThreadRow {
   title_source?: string | null;
   branch_source?: string | null;
   suggested_branch?: string | null;
+  persona_engine?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -565,6 +577,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     titleSource: parseTitleSource(row.title_source),
     branchSource: parseBranchSource(row.branch_source),
     suggestedBranch: row.suggested_branch ?? null,
+    personaEngine: isPersonaEngine(row.persona_engine) ? row.persona_engine : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -995,6 +1008,7 @@ export class HubDatabase {
     this.ensureColumn("threads", "title_source", "TEXT");
     this.ensureColumn("threads", "branch_source", "TEXT");
     this.ensureColumn("threads", "suggested_branch", "TEXT");
+    this.ensureColumn("threads", "persona_engine", "TEXT");
     this.ensureColumn("threads", "thread_kind", "TEXT NOT NULL DEFAULT 'execution'");
     this.ensureColumn("threads", "participants_json", "TEXT");
     this.ensureColumn("threads", "current_turn_seq", "INTEGER NOT NULL DEFAULT 0");
@@ -1148,8 +1162,8 @@ export class HubDatabase {
       Object.keys(initialMap).length > 0 ? JSON.stringify(initialMap) : null;
     this.db
       .prepare(
-        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, reviewed_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, reviewed_at, persona_engine, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -1169,6 +1183,7 @@ export class HubDatabase {
         input.autoRunId ?? null,
         input.titleSource ?? null,
         now,
+        input.personaEngine ?? null,
         now,
         now
       );
@@ -1185,14 +1200,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -1204,7 +1219,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -1214,7 +1229,7 @@ export class HubDatabase {
   getThreadByAutoRunId(autoRunId: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, created_at, updated_at
          FROM threads WHERE auto_run_id = ? LIMIT 1`
       )
       .get(autoRunId) as unknown as ThreadRow | undefined;
@@ -1232,6 +1247,8 @@ export class HubDatabase {
       const branchSource = patch.branchSource !== undefined ? patch.branchSource : existing.branchSource ?? null;
       const suggestedBranch =
         patch.suggestedBranch !== undefined ? patch.suggestedBranch : existing.suggestedBranch ?? null;
+      const personaEngine =
+        patch.personaEngine !== undefined ? patch.personaEngine : existing.personaEngine ?? null;
       const activeAgent = patch.activeAgent ?? existing.activeAgent;
       const mode = patch.mode ?? existing.mode;
       const worktreePath =
@@ -1268,7 +1285,7 @@ export class HubDatabase {
       this.db
         .prepare(
           `UPDATE threads
-           SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, agent_context_usage_json = ?, compacted_summary = ?, compacted_at = ?, title_source = ?, branch_source = ?, suggested_branch = ?, updated_at = ?
+           SET title = ?, active_agent = ?, mode = ?, worktree_path = ?, worktree_branch = ?, agent_sessions_json = ?, context_usage_json = ?, agent_context_usage_json = ?, compacted_summary = ?, compacted_at = ?, title_source = ?, branch_source = ?, suggested_branch = ?, persona_engine = ?, updated_at = ?
            WHERE id = ?`
         )
         .run(
@@ -1285,6 +1302,7 @@ export class HubDatabase {
           titleSource,
           branchSource,
           suggestedBranch,
+          personaEngine,
           now,
           id
         );

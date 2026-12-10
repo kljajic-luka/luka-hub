@@ -37,7 +37,7 @@ import {
   fetchDecisions,
   fetchGitStatus,
   fetchGrokPending,
-  fetchGrokPersonas,
+  fetchPersonas,
   fetchLessons,
   fetchMeWithPolicy,
   fetchOutputs,
@@ -144,7 +144,8 @@ import type {
   GitStatusResult,
   HandoffIntentMode,
   HandoffOptions,
-  GrokPersonaInfo,
+  PersonaEngine,
+  PersonaInfo,
   GrokRequestRecord,
   KickoffPlanData,
   LessonRecord,
@@ -186,6 +187,13 @@ import {
 } from "./utils/capacity.ts";
 import { copyToClipboard, getAgentVisual, resolveThreadContextUsage } from "./utils/format.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
+import {
+  PERSONA_AGENT,
+  detectComposerPersona,
+  isPersonaSelection,
+  personaTargetOf,
+  turnPersonaFor
+} from "./utils/personas.ts";
 import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts";
 import { seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
@@ -348,8 +356,10 @@ export function App() {
   const [pollingDrop, setPollingDrop] = useState(false);
 
   const [selectedAgentByThread, setSelectedAgentByThread] = useState<Record<string, string>>({});
-  const [selectedPersona, setSelectedPersona] = useState<string>("grok-pm");
-  const [personas, setPersonas] = useState<GrokPersonaInfo[]>([]);
+  const [selectedPersona, setSelectedPersona] = useState<string>("pm");
+  const [personas, setPersonas] = useState<PersonaInfo[]>([]);
+  // The persona engine picked before the first message creates the thread.
+  const [draftPersonaEngine, setDraftPersonaEngine] = useState<PersonaEngine | null>(null);
   const [pendingGrokRequests, setPendingGrokRequests] = useState<GrokRequestRecord[]>([]);
   const pendingGrokRequestsRef = useRef<GrokRequestRecord[]>([]);
   pendingGrokRequestsRef.current = pendingGrokRequests;
@@ -848,7 +858,7 @@ export function App() {
         await Promise.all([
           fetchContext(wsId),
           fetchTelemetry(wsId),
-          fetchGrokPersonas(wsId),
+          fetchPersonas(wsId),
           fetchGrokPending({ workspaceId: wsId, status: "pending" }),
           fetchBrainSyncStatus().catch(() => null),
           fetchDecisions({ workspaceId: wsId, status: "current" }).catch(() => ({
@@ -1593,6 +1603,29 @@ export function App() {
     [setSelectedAgentForThread]
   );
 
+  const handlePickPersonaEngine = useCallback(
+    async (engine: PersonaEngine | null) => {
+      const targetThreadId = activeThreadIdRef.current;
+      if (!targetThreadId) {
+        setDraftPersonaEngine(engine);
+        return;
+      }
+      const before = threadsRef.current.find((t) => t.id === targetThreadId)?.personaEngine ?? null;
+      const apply = (personaEngine: PersonaEngine | null) =>
+        setThreads((prev) =>
+          prev.map((t) => (t.id === targetThreadId ? { ...t, personaEngine } : t))
+        );
+      apply(engine);
+      try {
+        await updateThread(targetThreadId, { personaEngine: engine ?? "auto" });
+      } catch (err) {
+        apply(before);
+        showToast(err instanceof Error ? err.message : "Could not change the persona engine", "error");
+      }
+    },
+    [showToast]
+  );
+
   // Dictated text is appended to whatever is already in the composer; never auto-sent.
   // Subscription usage bars + model/thinking pickers (Claude Code, Antigravity; not Grok Bot).
   const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, onError: showToast });
@@ -1791,18 +1824,15 @@ export function App() {
             ? `Couldn't tidy: ${tidyHere.message} Your text is unchanged.`
             : "Tidy up cancelled. Your text is unchanged.";
 
-  // Auto-detect @grok-<persona> in prompt input for smooth persona switching
+  // Auto-detect @<role> / @grok-<role> in the prompt input for smooth persona switching
   function handlePromptChange(value: string) {
     setPrompt(value);
     markComposerTyping();
     const tid = activeThreadIdRef.current;
-    const mention = value.match(/@(grok-[a-z0-9_-]+)/i);
+    const mention = detectComposerPersona(value, personas.map((p) => p.id));
     if (mention) {
-      const candidate = mention[1].toLowerCase();
-      if (personas.some((p) => p.id.toLowerCase() === candidate)) {
-        setSelectedAgentForThread(tid, "grok");
-        setSelectedPersona(candidate);
-      }
+      setSelectedAgentForThread(tid, mention.agent);
+      setSelectedPersona(mention.role);
     } else if (/@claude\b/i.test(value)) {
       setSelectedAgentForThread(tid, "claude");
     } else if (/@antigravity\b/i.test(value)) {
@@ -2082,6 +2112,7 @@ export function App() {
       mode: ThreadMode;
       onAccepted?: () => void;
       questionReply?: { messageId: string; answers: Record<string, string | string[]> };
+      explicitTarget?: boolean;
     } & HandoffOptions): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -2153,6 +2184,7 @@ export function App() {
               workspaceId: opts.workspaceId,
               mode: opts.mode,
               questionReply: opts.questionReply,
+              explicitTarget: opts.explicitTarget,
               handoffIntent: opts.handoffIntent,
               handoffOverrideMarkdown: opts.handoffOverrideMarkdown
             },
@@ -2588,6 +2620,7 @@ export function App() {
       threadId: string;
       workspaceId: string;
       mode: ThreadMode;
+      explicitTarget?: boolean;
     }) => {
       await runStreamingTurn(opts);
     },
@@ -2704,7 +2737,7 @@ export function App() {
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         text: trimmed,
         agent: selectedAgent,
-        persona: selectedAgent === "grok" ? selectedPersona : undefined,
+        persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: currentThread.id,
         ...handoffOptions
       };
@@ -2737,8 +2770,10 @@ export function App() {
           title: deriveThreadTitle(trimmed),
           titleSource: "prompt",
           activeAgent: selectedAgent,
-          mode: "ask"
+          mode: "ask",
+          personaEngine: draftPersonaEngine ?? undefined
         });
+        setDraftPersonaEngine(null);
         thread = created;
         setThreads((prev) => [created, ...prev]);
         if (
@@ -2765,7 +2800,7 @@ export function App() {
       await runStreamingTurn({
         promptText: trimmed,
         agent: selectedAgent,
-        persona: selectedAgent === "grok" ? selectedPersona : undefined,
+        persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: thread.id,
         workspaceId: thread.workspaceId,
         mode: thread.mode,
@@ -2805,7 +2840,7 @@ export function App() {
       const result = await runStreamingTurn({
         promptText: formattedReply,
         agent: turnAgent,
-        persona: turnAgent === "grok" ? selectedPersona : undefined,
+        persona: turnPersonaFor(turnAgent, selectedPersona),
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode,
@@ -2841,7 +2876,22 @@ export function App() {
         threadsRef.current.find((t) => t.id === activeThreadIdRef.current);
       if (!msg.content.trim() || !targetThread || runsByThreadRef.current[targetThread.id]) return;
       setThreadError(targetThread.id, null);
+      const source = msg.metadata?.personaHandle ?? msg.agent ?? "agent";
+      const turn = {
+        promptText: `Handed off from ${source}:\n\n${msg.content}`,
+        agent: targetAgent,
+        persona: targetPersona,
+        threadId: targetThread.id,
+        workspaceId: targetThread.workspaceId,
+        mode: targetThread.mode,
+        // The quoted answer may mention other agents; only the picked target runs.
+        explicitTarget: true
+      };
       try {
+        if (targetAgent === PERSONA_AGENT) {
+          await runStreamingTurn(turn);
+          return;
+        }
         const res = await runHandoff({
           from: msg.agent || "assistant",
           to: targetAgent,
@@ -2852,14 +2902,7 @@ export function App() {
           threadId: targetThread.id,
           mode: targetThread.mode
         });
-        await runStreamingTurn({
-          promptText: `Handed off from ${msg.agent || "agent"}:\n\n${msg.content}`,
-          agent: targetAgent,
-          persona: targetPersona,
-          threadId: targetThread.id,
-          workspaceId: targetThread.workspaceId,
-          mode: targetThread.mode
-        }).catch(() => undefined);
+        await runStreamingTurn(turn).catch(() => undefined);
         if (res.error) setThreadError(targetThread.id, res.error);
         showToast(`Handed off → ${targetPersona ? `@${targetPersona}` : targetAgent}`, "success");
       } catch (err) {
@@ -2928,7 +2971,7 @@ export function App() {
       try {
         const packed = await packGrokPrompt({
           prompt: msg.content,
-          persona: selectedPersona,
+          persona: turnPersonaFor("grok", selectedPersona),
           workspaceId: activeWorkspaceIdRef.current,
           threadId: activeThreadIdRef.current ?? undefined
         });
@@ -3142,6 +3185,7 @@ export function App() {
       promptText: approvedPrompt,
       agent: chain.step2Agent,
       persona: chain.step2Persona,
+      explicitTarget: true,
       threadId: chain.threadId,
       workspaceId: chain.workspaceId,
       mode
@@ -3233,7 +3277,7 @@ export function App() {
     void runStreamingTurn({
       promptText: kickoffPrompt,
       agent: thread.activeAgent,
-      persona: thread.activeAgent === "grok" ? selectedPersona : undefined,
+      persona: turnPersonaFor(thread.activeAgent, selectedPersona),
       threadId: thread.id,
       workspaceId: thread.workspaceId,
       mode: thread.mode,
@@ -3257,7 +3301,7 @@ export function App() {
       if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
       const currentAgent = getAgentForThread(targetThread);
       const buildAgent =
-        currentAgent === "grok"
+        isPersonaSelection(currentAgent)
           ? pickCodingTeammate(telemetry?.agents ?? [])
           : currentAgent;
       if (!buildAgent) {
@@ -3467,7 +3511,7 @@ export function App() {
       await executePromptInThread({
         promptText: resumeText,
         agent: selectedAgent,
-        persona: selectedAgent === "grok" ? selectedPersona : undefined,
+        persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode
@@ -3538,16 +3582,20 @@ export function App() {
         errMsg.metadata?.interruptedPrompt?.trim() ||
         "Please retry the previous step.";
 
+      // A persona's error is retried as that persona: `errMsg.agent` is only its engine,
+      // and the coding agent behind it may edit files.
+      const personaRetry = action.id === "ask_other_agent" ? null : personaTargetOf(errMsg);
       const nextAgent =
         action.id === "ask_other_agent" && action.targetAgent
           ? action.targetAgent
-          : errMsg.agent ?? targetThread.activeAgent ?? selectedAgent;
+          : personaRetry?.agent ?? errMsg.agent ?? targetThread.activeAgent ?? selectedAgent;
       if (action.id === "ask_other_agent" && action.targetAgent) {
         setSelectedAgentForThread(targetThread.id, action.targetAgent);
       }
       await executePromptInThread({
         promptText: retryPrompt,
         agent: nextAgent,
+        ...(personaRetry ? { persona: personaRetry.persona, explicitTarget: true } : {}),
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode
@@ -3729,8 +3777,8 @@ export function App() {
   const queueWaitingForDecision = Boolean(activeThreadId && !busy && isWaitingForDecision(activeThreadId));
   const queueWaitingForRemoteRun = !busy && activeRuns.some((run) => run.threadId === activeThreadId);
   const agentDisplayName =
-    selectedAgent === "grok"
-      ? `@${selectedPersona}`
+    isPersonaSelection(selectedAgent)
+      ? `@${turnPersonaFor(selectedAgent, selectedPersona)}`
       : (telemetry?.agents.find((a) => a.id === selectedAgent)?.displayName ??
         (selectedAgent === "antigravity" ? "Antigravity" : "Claude"));
   const isEditMode = activeThread?.mode === "edit" && activeWorkspace.kind === "repo";
@@ -4305,7 +4353,7 @@ export function App() {
                       canEdit={activeWorkspace.kind === "repo"}
                       threadMode={activeThread?.mode ?? "ask"}
                       kickoffBuildAgentLabel={
-                        selectedAgent === "grok"
+                        isPersonaSelection(selectedAgent)
                           ? (() => {
                               const coder = pickCodingTeammate(telemetry?.agents ?? []);
                               return coder ? getAgentVisual(coder).shortName : undefined;
@@ -4564,8 +4612,8 @@ export function App() {
                               : activeAutoRun.status === "running"
                                 ? `A${activeAutoRun.slot} is publishing; Stop it to change course.`
                                 : `A${activeAutoRun.slot} is done; start a new run from the supervisor.`
-                        : selectedAgent === "grok"
-                        ? `Message @${selectedPersona}…`
+                        : isPersonaSelection(selectedAgent)
+                        ? `Message ${agentDisplayName}…`
                         : isEditMode
                           ? `Describe the change for ${activeWorkspace.name}…`
                           : `Ask ${agentDisplayName} anything…`
@@ -4596,6 +4644,10 @@ export function App() {
                       selectedAgent={selectedAgent}
                       selectedPersona={selectedPersona}
                       personas={personas}
+                      personaEngine={
+                        activeThread ? (activeThread.personaEngine ?? null) : draftPersonaEngine
+                      }
+                      onPickPersonaEngine={(engine) => void handlePickPersonaEngine(engine)}
                       agents={telemetry?.agents ?? []}
                       contextBudget={telemetry?.contextBudget ?? null}
                       tools={telemetry?.tools ?? null}

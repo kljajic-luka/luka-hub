@@ -13,4 +13,5 @@ export * from "./adapters/antigravityAccount.js";
 export * from "./adapters/grokBotAdapter.js";
 export * from "./adapters/grokModelAdapter.js";
 export * from "./router.js";
+export * from "./personas.js";
 export * from "./orchestrator.js";

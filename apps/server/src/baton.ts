@@ -1,4 +1,6 @@
+import { roleIdOf, type AgentRouteHealth, type PersonaEngine } from "@luka-ai-hub/core";
 import type { MessageRecord } from "./db.js";
+import { resolvePersonaEngine, type LocalPersonaEngine } from "./personaTurn.js";
 import {
   extractTurnCard,
   normalizeBatonSpeaker,
@@ -49,6 +51,13 @@ export type BatonTarget =
       speaker: string;
       agentId: "grok";
       personaId: string;
+    }
+  | {
+      /** A role card on a local engine (ADR 0041). */
+      speaker: string;
+      agentId: "persona";
+      personaId: string;
+      engine: LocalPersonaEngine;
     };
 
 export type BatonResolution =
@@ -88,22 +97,31 @@ export function extractHubBaton(text: string): {
   return { cleanedText: extracted.cleanedText, baton: extracted.card, invalidCard: extracted.invalid };
 }
 
+const PLAIN_SPEAKERS = new Set(["claude", "antigravity", "session", "luka", "hub", "none"]);
+
+/** Personas are written as handles (`@pm`, `@grok-pm`); agents and Luka stay plain. */
+export function formatSpeakerHandle(speaker: string): string {
+  return !speaker || PLAIN_SPEAKERS.has(speaker) ? speaker : `@${speaker}`;
+}
+
 export function buildBatonAugmentationHint(opts: {
   turnsUsed: number;
   turnBudget: number;
-  personas: readonly { id: string; handle: string }[];
+  /** Role cards (or persona files); `pm` and `grok-pm` name the same role. */
+  personas: readonly { id: string }[];
   sessionAgent: string;
 }): string {
   const remaining = Math.max(0, opts.turnBudget - opts.turnsUsed);
-  const personaList = opts.personas.map((p) => p.id).join(" | ") || "grok-pm | grok-critic | grok-ops";
+  const roles = [...new Set(opts.personas.map((p) => roleIdOf(p.id)))];
+  const personaList = (roles.length ? roles : ["pm", "critic", "ops"]).join(" | ");
   return [
     "=== HUB AUTONOMOUS BATON ===",
     `Autonomous turn ${opts.turnsUsed} of ${opts.turnBudget} (${remaining} turns remaining before returning to Luka; active session agent: ${opts.sessionAgent}).`,
     "When another participant should respond automatically without waiting for Luka, end your reply with a fenced `hub-baton` JSON turn card:",
     "```hub-baton",
-    `{ "act": "propose", "confidence": 0.8, "artifacts": [], "next": "grok-pm", "turns_left": ${Math.max(0, remaining - 1)}, "note": "1-line handoff note", "state_ops": [] }`,
+    `{ "act": "propose", "confidence": 0.8, "artifacts": [], "next": "critic", "turns_left": ${Math.max(0, remaining - 1)}, "note": "1-line handoff note", "state_ops": [] }`,
     "```",
-    `Allowed \`next\` values: ${personaList} | luka | none. \`act\`: ${TURN_ACTS.join(" | ")}. \`confidence\`: 0 to 1. \`artifacts\`: files, PRs or links you produced.`,
+    `Allowed \`next\` values: ${personaList} | session | luka | none. A persona replies in seconds; write \`grok-<name>\` only when you want Grok Bot's different model, which takes minutes. \`act\`: ${TURN_ACTS.join(" | ")}. \`confidence\`: 0 to 1. \`artifacts\`: files, PRs or links you produced.`,
     `Optional \`state_ops\` record thread state: { "op": ${STATE_OP_KINDS.join(" | ")}, "text": "..." } (set_plan uses "steps": [...]; resolve_question takes the question's "id"). An unreadable card is sent back to you once to fix.`,
     "Rules: omit `hub-baton` (or set `next: \"luka\"`) whenever Luka should review or decide next; any `hub-baton` block is ignored if you also include `hub-questions`."
   ].join("\n");
@@ -116,9 +134,7 @@ export function buildBatonHandoffPrompt(opts: {
   note?: string | null;
   latestReply: string;
 }): string {
-  const fromLabel = opts.fromSpeaker.startsWith("grok-")
-    ? `@${opts.fromSpeaker}`
-    : opts.fromSpeaker;
+  const fromLabel = formatSpeakerHandle(opts.fromSpeaker);
   const remaining = Math.max(0, opts.turnBudget - opts.turnsUsed);
   const lines = [
     `Autonomous baton passed to you from ${fromLabel} (turn ${opts.turnsUsed}/${opts.turnBudget}, ${remaining} remaining after this turn).`
@@ -220,6 +236,9 @@ export function resolveBatonTransition(opts: {
   hasQuestionsForLuka: boolean;
   knownPersonaIds: readonly string[];
   availableAgents: readonly string[];
+  /** The thread's persona engine pin, and which local engines are healthy. */
+  personaEngine?: PersonaEngine | null;
+  agentHealth?: Partial<Record<string, AgentRouteHealth>>;
 }): BatonResolution {
   const note = opts.directive?.note ?? null;
   if (!opts.state.enabled || opts.state.status === "stopped") {
@@ -273,9 +292,7 @@ export function resolveBatonTransition(opts: {
     };
   }
 
-  const normalizedPersonas = new Set(
-    opts.knownPersonaIds.map((id) => normalizeBatonSpeaker(id)).filter(Boolean)
-  );
+  const roles = new Set(opts.knownPersonaIds.map((id) => roleIdOf(id)));
   const available = new Set(opts.availableAgents.map((id) => normalizeBatonSpeaker(id)));
 
   let target: BatonTarget | null = null;
@@ -296,8 +313,19 @@ export function resolveBatonTransition(opts: {
     if (available.has(next)) {
       target = { speaker: next, agentId: next };
     }
-  } else if (normalizedPersonas.has(next) && available.has("grok")) {
-    target = { speaker: next, agentId: "grok", personaId: next };
+  } else if (roles.has(roleIdOf(next))) {
+    const engine = resolvePersonaEngine({
+      speaker: next,
+      threadPin: opts.personaEngine,
+      availableAgents: opts.availableAgents,
+      health: opts.agentHealth
+    });
+    const role = roleIdOf(next);
+    if (engine === "grok") {
+      target = { speaker: `grok-${role}`, agentId: "grok", personaId: `grok-${role}` };
+    } else if (engine) {
+      target = { speaker: role, agentId: "persona", personaId: role, engine };
+    }
   }
 
   if (!target) {

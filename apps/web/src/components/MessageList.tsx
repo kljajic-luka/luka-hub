@@ -20,7 +20,7 @@ import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
   AgyAccountInfo,
   FileChangeSummary,
-  GrokPersonaInfo,
+  PersonaInfo,
   GrokRequestRecord,
   KickoffPlanData,
   RunOutputRecord,
@@ -44,7 +44,7 @@ import { TurnCardChip } from "./TurnCardChip.tsx";
 interface MessageListProps {
   messages: ThreadMessage[];
   pendingGrokRequests: GrokRequestRecord[];
-  personas: GrokPersonaInfo[];
+  personas: PersonaInfo[];
   busy: boolean;
   streamingMessageId: string | null;
   preserveAnchorDuringToggle: (panel: HTMLElement | null, toggle: () => void) => void;
@@ -99,7 +99,7 @@ interface MessageRowProps {
   busy: boolean;
   workspacePath?: string | null;
   worktreePath?: string | null;
-  personas: GrokPersonaInfo[];
+  personas: PersonaInfo[];
   pendingGrokRecord?: GrokRequestRecord;
   grokDraft: string;
   isCopied: boolean;
@@ -636,9 +636,9 @@ const MessageRow = memo(function MessageRow({
                     <button
                       type="button"
                       className="menu-item"
-                      onClick={() => void onHandoff(msg, "grok", p.id)}
+                      onClick={() => void onHandoff(msg, "persona", p.id)}
                     >
-                      <AgentIcon agentId="grok" size={18} />
+                      <AgentIcon agentId={p.id} size={18} />
                       <span className="flex-1 truncate">{p.handle}</span>
                       <span className="text-[11.5px] text-[var(--text-subtle)]">{p.role}</span>
                     </button>

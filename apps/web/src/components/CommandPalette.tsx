@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type {
-  GrokPersonaInfo,
+  PersonaInfo,
   ThreadRecord,
   TwoStepChainPreset,
   WorkspaceWithMeta
@@ -38,7 +38,7 @@ interface CommandPaletteProps {
   onOpenChange: (open: boolean) => void;
   workspaces: WorkspaceWithMeta[];
   threads: ThreadRecord[];
-  personas: GrokPersonaInfo[];
+  personas: PersonaInfo[];
   theme: "dark" | "light";
   activeWorkspaceKind: "brain" | "repo";
   onGoHome: () => void;
@@ -168,7 +168,7 @@ export function CommandPalette({
         hint: p.role,
         icon: Brain,
         run: () => {
-          onSelectAgent("grok", p.id);
+          onSelectAgent("persona", p.id);
           closeAndReset();
         }
       })),
