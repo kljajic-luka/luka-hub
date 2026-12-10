@@ -8,6 +8,7 @@ import { createAdaptorServer, type HttpBindings } from "@hono/node-server";
 import {
   appendProgressText,
   classifyUsageSignal,
+  detectGrokMention,
   endSession,
   finalTurnText,
   formatCooldownLabel,
@@ -22,6 +23,7 @@ import {
   type AgentActivityItem,
   type AgentAdapter,
   type AgentEvent,
+  type AgentRouteHealth,
   type HandoffIntentMode,
   type AgentResponse,
   type AgentSummary,
@@ -389,6 +391,48 @@ function resolveGrokAgentInput(
   return {
     agentInput: agentTrim,
     explicitPersona: personaHint || undefined
+  };
+}
+
+function resolveChatRoute(opts: {
+  prompt: string;
+  requested: string;
+  explicitPersona?: string;
+  availableAgents: string[];
+  knownPersonaIds: string[];
+  agentHealth: Partial<Record<string, AgentRouteHealth>>;
+  skipGrokMentionOverride?: boolean;
+}) {
+  if (opts.requested === "auto") {
+    return routePrompt(opts.prompt, {
+      availableAgents: opts.availableAgents,
+      knownPersonaIds: opts.knownPersonaIds,
+      agentHealth: opts.agentHealth
+    });
+  }
+  if (!opts.skipGrokMentionOverride) {
+    const grokMention = detectGrokMention(opts.prompt, {
+      availableAgents: opts.availableAgents,
+      knownPersonaIds: opts.knownPersonaIds
+    });
+    if (grokMention) {
+      if (opts.requested === "grok" && !grokMention.personaId && opts.explicitPersona) {
+        return {
+          ...grokMention,
+          personaId: opts.explicitPersona,
+          personaHandle: `@${opts.explicitPersona}`
+        };
+      }
+      return grokMention;
+    }
+  }
+  return {
+    agentId: opts.requested,
+    reason: "Explicit selection",
+    scores: {},
+    explicitOverride: true,
+    personaId: opts.explicitPersona,
+    personaHandle: opts.explicitPersona ? `@${opts.explicitPersona}` : undefined
   };
 }
 
@@ -763,7 +807,9 @@ export function createAppServer(deps: AppServerDeps) {
       baseParts.push(`=== COMPACTED SESSION HANDOFF ===\n${opts.compactedSummary.trim()}`);
     } else if (!opts.resumedSession && opts.priorThreadContext?.trim()) {
       baseParts.push(
-        `=== PRIOR THREAD CONTEXT ===\n(Continuing this thread in a fresh CLI session. Earlier messages in this thread:)\n${opts.priorThreadContext.trim()}`
+        opts.adapterIsStub
+          ? `=== PRIOR THREAD CONTEXT ===\n(Earlier messages in this thread:)\n${opts.priorThreadContext.trim()}`
+          : `=== PRIOR THREAD CONTEXT ===\n(Continuing this thread in a fresh CLI session. Earlier messages in this thread:)\n${opts.priorThreadContext.trim()}`
       );
     }
     const baseContext = baseParts.join("\n\n");
@@ -1555,21 +1601,15 @@ export function createAppServer(deps: AppServerDeps) {
         store.listPersonas()
       ]);
 
-      const route =
-        requested === "auto"
-          ? routePrompt(body.prompt, {
-              availableAgents,
-              knownPersonaIds: personas.map((p) => p.id),
-              agentHealth: buildAgentRouteHealth(workspace.id)
-            })
-          : {
-              agentId: requested,
-              reason: "Explicit selection",
-              scores: {},
-              explicitOverride: true,
-              personaId: explicitPersona,
-              personaHandle: explicitPersona ? `@${explicitPersona}` : undefined
-            };
+      const route = resolveChatRoute({
+        prompt: body.prompt,
+        requested,
+        explicitPersona,
+        availableAgents,
+        knownPersonaIds: personas.map((p) => p.id),
+        agentHealth: buildAgentRouteHealth(workspace.id),
+        skipGrokMentionOverride: Boolean(handoffIntent || handoffOverride !== undefined)
+      });
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
@@ -1577,7 +1617,7 @@ export function createAppServer(deps: AppServerDeps) {
 
       const personaMeta =
         adapter.id === "grok"
-          ? resolvePersonaMeta(explicitPersona ?? route.personaId ?? "grok-pm", personas)
+          ? resolvePersonaMeta(route.personaId ?? explicitPersona ?? "grok-pm", personas)
           : undefined;
 
       const target = await resolveExecutionTarget({
@@ -1604,11 +1644,10 @@ export function createAppServer(deps: AppServerDeps) {
       const savedSelection =
         deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
       const priorThreadContext =
-        !adapter.stub &&
         !handoff?.payload &&
-        !savedConversationId &&
         target.activeThread &&
-        !target.activeThread.compactedSummary
+        !target.activeThread.compactedSummary &&
+        (adapter.id === "grok" || (!adapter.stub && !savedConversationId))
           ? buildPriorThreadContext(priorMessages)
           : undefined;
       const { context, usedChars: contextChars } = await buildTurnContext({
@@ -1856,21 +1895,17 @@ export function createAppServer(deps: AppServerDeps) {
         store.listPersonas()
       ]);
 
-      const route =
-        requested === "auto"
-          ? routePrompt(body.prompt, {
-              availableAgents,
-              knownPersonaIds: personas.map((p) => p.id),
-              agentHealth: buildAgentRouteHealth(workspace.id)
-            })
-          : {
-              agentId: requested,
-              reason: "Explicit selection",
-              scores: {},
-              explicitOverride: true,
-              personaId: explicitPersona,
-              personaHandle: explicitPersona ? `@${explicitPersona}` : undefined
-            };
+      const route = resolveChatRoute({
+        prompt: body.prompt,
+        requested,
+        explicitPersona,
+        availableAgents,
+        knownPersonaIds: personas.map((p) => p.id),
+        agentHealth: buildAgentRouteHealth(workspace.id),
+        skipGrokMentionOverride: Boolean(
+          reply || handoffIntent || handoffOverride !== undefined
+        )
+      });
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
@@ -1878,7 +1913,7 @@ export function createAppServer(deps: AppServerDeps) {
 
       const personaMeta =
         adapter.id === "grok"
-          ? resolvePersonaMeta(explicitPersona ?? route.personaId ?? "grok-pm", personas)
+          ? resolvePersonaMeta(route.personaId ?? explicitPersona ?? "grok-pm", personas)
           : undefined;
 
       const target = await resolveExecutionTarget({
@@ -1910,11 +1945,10 @@ export function createAppServer(deps: AppServerDeps) {
       const savedSelection =
         deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
       const priorThreadContext =
-        !adapter.stub &&
         !handoff?.payload &&
-        !savedConversationId &&
         target.activeThread &&
-        !target.activeThread.compactedSummary
+        !target.activeThread.compactedSummary &&
+        (adapter.id === "grok" || (!adapter.stub && !savedConversationId))
           ? buildPriorThreadContext(priorMessages)
           : undefined;
       const { context, usedChars: contextChars } = await buildTurnContext({
@@ -1977,6 +2011,13 @@ export function createAppServer(deps: AppServerDeps) {
           event: "route",
           data: JSON.stringify({
             ...route,
+            ...(personaMeta
+              ? {
+                  personaId: personaMeta.id,
+                  personaHandle: personaMeta.handle,
+                  personaRole: personaMeta.role
+                }
+              : {}),
             ...(resolvedModel ? { model: resolvedModel } : {}),
             ...(resolvedEffort ? { effort: resolvedEffort } : {})
           })
