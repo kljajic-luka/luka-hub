@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
@@ -19,7 +20,9 @@ import {
   applyAgentGuards,
   BLOCKED_PUSH_SCHEME,
   CLAUDE_DISALLOWED_TOOLS,
-  editModeIdentityError
+  CLAUDE_PR_DISALLOWED_TOOLS,
+  editModeIdentityError,
+  ensureSafeGitPrePushHook
 } from "../src/adapters/agentGuards.js";
 import {
   buildClaudeChildEnv,
@@ -395,6 +398,57 @@ describe("agent guards", () => {
     expect(editModeIdentityError("edit", undefined)).toMatch(/identity/);
     expect(editModeIdentityError("edit", { name: "Luka", email: " " })).toMatch(/identity/);
     expect(editModeIdentityError("edit", PERSONAL_IDENTITY)).toBeUndefined();
+  });
+
+  it("allows PR workflow safely when enabled: hooks block main/work remotes and deploy secrets stay stripped", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-pr-hook-"));
+    tempDirs.push(dir);
+    const hookPath = ensureSafeGitPrePushHook(dir, "kljajic-luka");
+
+    const env = applyAgentGuards(
+      {
+        PATH: "/usr/bin",
+        CLOUDFLARE_API_TOKEN: "cf-secret",
+        HUB_PUSH_NTFY_TOKEN: "ntfy-secret",
+        HUB_GITHUB_READ_TOKEN: "read-secret",
+        GH_TOKEN: "ambient-token"
+      },
+      {
+        gitIdentity: PERSONAL_IDENTITY,
+        allowPrWorkflow: true,
+        personalGhConfigDir: "/Users/luka/.config/gh",
+        gitGuardHooksDir: dir
+      }
+    );
+
+    expect(env.CLOUDFLARE_API_TOKEN).toBeUndefined();
+    expect(env.HUB_PUSH_NTFY_TOKEN).toBeUndefined();
+    expect(env.HUB_GITHUB_READ_TOKEN).toBeUndefined();
+    expect(env.GH_TOKEN).toBeUndefined();
+    expect(env.GH_CONFIG_DIR).toBe("/Users/luka/.config/gh");
+    expect(env.GIT_CONFIG_KEY_0).toBe("core.hooksPath");
+    expect(env.GIT_CONFIG_VALUE_0).toBe(dir);
+    expect(CLAUDE_PR_DISALLOWED_TOOLS).toContain("Bash(git push origin main:*)");
+    expect(CLAUDE_PR_DISALLOWED_TOOLS).not.toContain("Bash(gh:*)");
+
+    // Feature branch on personal repo passes the pre-push hook.
+    execFileSync(hookPath, ["origin", "https://github.com/kljajic-luka/luka-hub.git"], {
+      input: "refs/heads/feat/test abc refs/heads/feat/test def\n"
+    });
+
+    // Direct push to main fails.
+    expect(() =>
+      execFileSync(hookPath, ["origin", "https://github.com/kljajic-luka/luka-hub.git"], {
+        input: "refs/heads/main abc refs/heads/main def\n"
+      })
+    ).toThrow();
+
+    // Work/company remote fails even on a feature branch.
+    expect(() =>
+      execFileSync(hookPath, ["origin", "https://github.com/hireai-org/secret-repo.git"], {
+        input: "refs/heads/feat/test abc refs/heads/feat/test def\n"
+      })
+    ).toThrow();
   });
 });
 

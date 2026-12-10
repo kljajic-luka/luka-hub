@@ -3,11 +3,13 @@ import {
   ClaudeCodeAdapter,
   buildAntigravityChildEnv,
   buildClaudeChildEnv,
+  ensureSafeGitPrePushHook,
   GrokBotAdapter,
   GrokModelAdapter,
   LayeredContextStore
 } from "@luka-ai-hub/core";
 import { loadConfig } from "./config.js";
+import os from "node:os";
 import path from "node:path";
 import { AccountsService } from "./accounts.js";
 import { authStartupWarnings } from "./auth.js";
@@ -30,6 +32,9 @@ async function main() {
   await contextStore.ensureSeeded();
 
   const stateDir = path.join(config.hubDir, ".hub");
+  const gitGuardHooksDir = path.join(stateDir, "git-hooks");
+  ensureSafeGitPrePushHook(gitGuardHooksDir, config.expectedGithubUser);
+  const personalGhConfigDir = path.join(os.homedir(), ".config", "gh");
   // Late-bound so the adapters and the accounts service can reference each other.
   const late: { accounts?: AccountsService } = {};
 
@@ -39,6 +44,9 @@ async function main() {
     claudeConfigDir: config.claudeConfigDir,
     editPermissionMode: config.claudeEditPermissionMode,
     cwd: config.hubDir,
+    allowPrWorkflow: true,
+    personalGhConfigDir,
+    gitGuardHooksDir,
     getSelection: () => late.accounts?.getSelection("claude") ?? {},
     onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot)
   });
@@ -50,6 +58,9 @@ async function main() {
     askMode: config.agyAskMode,
     editMode: config.agyEditMode,
     editSkipPermissions: config.agyEditSkipPermissions,
+    allowPrWorkflow: true,
+    personalGhConfigDir,
+    gitGuardHooksDir,
     // ADR 0013: every turn runs on the Google account Luka picked (its own home folder),
     // with the conversation's local files copied there first so it can resume.
     resolveAccountHome: (req) => late.accounts?.prepareAgyTurnAsync(req.conversationId),
@@ -167,6 +178,8 @@ async function main() {
     transcriber,
     accounts,
     watch,
+    push,
+    publicUrl: config.publicUrl,
     retroScheduler: process.env.HUB_RETRO !== "off",
     ...(config.autoRuns
       ? {

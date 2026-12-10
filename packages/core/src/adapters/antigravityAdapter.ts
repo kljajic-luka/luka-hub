@@ -57,6 +57,10 @@ export interface AntigravityConfig {
   probeHelp?: (bin: string) => Promise<string>;
   /** The user's current model/effort pick, read at the start of every turn. */
   getSelection?: () => ModelSelection;
+  /** ADR 0039: allow branch pushes & PR creation/merge via guarded hooks + personal `gh` dir. */
+  allowPrWorkflow?: boolean;
+  personalGhConfigDir?: string;
+  gitGuardHooksDir?: string;
 }
 
 /** What the installed `agy` CLI actually supports, derived from `agy --help`. */
@@ -644,6 +648,9 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly probeHelp: (bin: string) => Promise<string>;
   private supportPromise: Promise<AgyCliSupport> | null = null;
   private readonly getSelection?: () => ModelSelection;
+  private readonly allowPrWorkflow: boolean;
+  private readonly personalGhConfigDir?: string;
+  private readonly gitGuardHooksDir?: string;
 
   constructor(config: AntigravityConfig = {}) {
     this.bin = config.bin || process.env.AGY_BIN || "agy";
@@ -660,6 +667,9 @@ export class AntigravityAdapter implements AgentAdapter {
     this.baseEnv = config.baseEnv ?? process.env;
     this.probeHelp = config.probeHelp ?? defaultProbeHelp;
     this.getSelection = config.getSelection;
+    this.allowPrWorkflow = Boolean(config.allowPrWorkflow);
+    this.personalGhConfigDir = config.personalGhConfigDir;
+    this.gitGuardHooksDir = config.gitGuardHooksDir;
     if (config.helpText !== undefined) {
       this.supportPromise = Promise.resolve(parseAgyHelp(config.helpText));
     }
@@ -755,7 +765,10 @@ export class AntigravityAdapter implements AgentAdapter {
 
   private buildEnv(req: AgentRequest, home: string | undefined): NodeJS.ProcessEnv {
     return applyAgentGuards(buildAntigravityChildEnv(this.baseEnv, { home }), {
-      gitIdentity: req.gitIdentity
+      gitIdentity: req.gitIdentity,
+      allowPrWorkflow: this.allowPrWorkflow,
+      personalGhConfigDir: this.personalGhConfigDir,
+      gitGuardHooksDir: this.gitGuardHooksDir
     });
   }
 

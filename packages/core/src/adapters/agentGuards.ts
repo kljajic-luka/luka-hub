@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { GitIdentity } from "../types.js";
@@ -25,8 +26,8 @@ const DEPLOY_CREDENTIAL_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * Commands the Claude CLI may never run from the hub (belt-and-braces on top of the
- * env guards below). Pushing, GitHub CLI and Cloudflare deploys stay with Luka.
+ * Commands the Claude CLI may never run in strict/autoRun mode (belt-and-braces on top
+ * of the env guards below).
  */
 export const CLAUDE_DISALLOWED_TOOLS: readonly string[] = [
   "Bash(git push:*)",
@@ -35,21 +36,85 @@ export const CLAUDE_DISALLOWED_TOOLS: readonly string[] = [
   "Bash(npx wrangler:*)"
 ];
 
+/**
+ * Commands blocked when PR workflow is enabled (ADR 0039): deploys, force pushes,
+ * and direct pushes to `main`/`master` stay blocked; feature branch PRs are allowed.
+ */
+export const CLAUDE_PR_DISALLOWED_TOOLS: readonly string[] = [
+  "Bash(wrangler:*)",
+  "Bash(npx wrangler:*)",
+  "Bash(git push origin main:*)",
+  "Bash(git push origin master:*)",
+  "Bash(git push --force:*)",
+  "Bash(git push -f:*)"
+];
+
 export function blockedGhConfigDir(): string {
   return path.join(os.tmpdir(), "luka-ai-hub-gh-disabled");
 }
 
 /**
+ * Writes an executable `pre-push` hook that blocks pushes to `main`/`master` and any
+ * remote outside `expectedGithubUser` (case-insensitive) when PR workflow is active.
+ */
+export function ensureSafeGitPrePushHook(hooksDir: string, expectedGithubUser: string): string {
+  fs.mkdirSync(hooksDir, { recursive: true });
+  const hookPath = path.join(hooksDir, "pre-push");
+  const expected = expectedGithubUser.trim().replace(/[^a-zA-Z0-9-]/g, "").toLowerCase();
+  const script = [
+    "#!/bin/sh",
+    "set -eu",
+    'remote_url="${2:-}"',
+    'expected_user="' + expected + '"',
+    'if [ -n "$expected_user" ] && [ -n "$remote_url" ]; then',
+    '  lower_url="$(printf \'%s\' "$remote_url" | tr \'[:upper:]\' \'[:lower:]\')"',
+    '  case "$lower_url" in',
+    '    *github.com[:/]"$expected_user"/*) ;;',
+    '    *)',
+    '      echo "Hub pre-push guard: only personal github.com/$expected_user/* remotes are allowed ($remote_url)" >&2',
+    '      exit 1',
+    '      ;;',
+    '  esac',
+    'fi',
+    'while read -r local_ref local_sha remote_ref remote_sha; do',
+    '  case "$remote_ref" in',
+    '    refs/heads/main|refs/heads/master)',
+    '      echo "Hub pre-push guard: direct pushes to $remote_ref are blocked; use a feature branch and PR." >&2',
+    '      exit 1',
+    '      ;;',
+    '  esac',
+    'done',
+    "exit 0",
+    ""
+  ].join("\n");
+  fs.writeFileSync(hookPath, script, { encoding: "utf8", mode: 0o755 });
+  fs.chmodSync(hookPath, 0o755);
+  return hookPath;
+}
+
+export interface AgentGuardOptions {
+  gitIdentity?: GitIdentity;
+  /**
+   * When true (ADR 0039), agents can run `gh` with `personalGhConfigDir` and push
+   * `<type>/<slug>` branches guarded by `gitGuardHooksDir` (never `main` or work remotes).
+   * Defaults to false (strict block).
+   */
+  allowPrWorkflow?: boolean;
+  personalGhConfigDir?: string;
+  gitGuardHooksDir?: string;
+}
+
+/**
  * Applies the hub's agent guards to an already-scrubbed child env:
- * - every `git push` fails (pushInsteadOf → non-existent remote helper),
- * - `gh` runs logged-out (empty GH_CONFIG_DIR, no GH/GitHub tokens),
- * - Cloudflare API tokens are removed,
- * - when a personal identity is given, git author/committer are forced to it, so an
- *   agent's own `git commit` can never use a global work identity.
+ * - deploy/token env vars (Cloudflare, ntfy, hub-drop, read tokens) are always removed,
+ * - in strict mode (`allowPrWorkflow !== true`): every `git push` fails and `gh` runs logged-out,
+ * - in PR workflow mode (`allowPrWorkflow === true`): `core.hooksPath` enforces the safe
+ *   `pre-push` hook and `GH_CONFIG_DIR` points at the personal `gh` config dir,
+ * - when a personal identity is given, git author/committer are forced to it.
  */
 export function applyAgentGuards(
   env: NodeJS.ProcessEnv,
-  opts: { gitIdentity?: GitIdentity } = {}
+  opts: AgentGuardOptions = {}
 ): NodeJS.ProcessEnv {
   const guarded: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(env)) {
@@ -60,7 +125,7 @@ export function applyAgentGuards(
     guarded[key] = value;
   }
 
-  // Preserve any caller-provided GIT_CONFIG_* entries, then append the push block.
+  // Preserve any caller-provided GIT_CONFIG_* entries, then append push/hook guard config.
   const existingCount = Number.parseInt(env.GIT_CONFIG_COUNT ?? "0", 10);
   let index = 0;
   if (Number.isFinite(existingCount) && existingCount > 0) {
@@ -73,14 +138,24 @@ export function applyAgentGuards(
       index += 1;
     }
   }
-  for (const prefix of PUSH_BLOCK_PREFIXES) {
-    guarded[`GIT_CONFIG_KEY_${index}`] = `url.${BLOCKED_PUSH_SCHEME}.pushInsteadOf`;
-    guarded[`GIT_CONFIG_VALUE_${index}`] = prefix;
-    index += 1;
-  }
-  guarded.GIT_CONFIG_COUNT = String(index);
 
-  guarded.GH_CONFIG_DIR = blockedGhConfigDir();
+  if (opts.allowPrWorkflow) {
+    if (opts.gitGuardHooksDir?.trim()) {
+      guarded[`GIT_CONFIG_KEY_${index}`] = "core.hooksPath";
+      guarded[`GIT_CONFIG_VALUE_${index}`] = opts.gitGuardHooksDir.trim();
+      index += 1;
+    }
+    if (index > 0) guarded.GIT_CONFIG_COUNT = String(index);
+    guarded.GH_CONFIG_DIR = opts.personalGhConfigDir?.trim() || blockedGhConfigDir();
+  } else {
+    for (const prefix of PUSH_BLOCK_PREFIXES) {
+      guarded[`GIT_CONFIG_KEY_${index}`] = `url.${BLOCKED_PUSH_SCHEME}.pushInsteadOf`;
+      guarded[`GIT_CONFIG_VALUE_${index}`] = prefix;
+      index += 1;
+    }
+    guarded.GIT_CONFIG_COUNT = String(index);
+    guarded.GH_CONFIG_DIR = blockedGhConfigDir();
+  }
   guarded.GH_PROMPT_DISABLED = "1";
 
   if (opts.gitIdentity) {
