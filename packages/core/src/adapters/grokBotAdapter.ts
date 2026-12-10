@@ -9,7 +9,9 @@ import type {
   AgentId,
   AgentRequest,
   AgentResponse,
+  GrokBatonContext,
   GrokPersonaMeta,
+  GrokTranscriptMode,
   HandoffPayload
 } from "../types.js";
 import {
@@ -20,6 +22,134 @@ import {
 import { classifyUsageSignal } from "./usageParser.js";
 
 export const HUB_WEBHOOK_SIGNATURE_HEADER = "X-Hub-Webhook-Signature";
+const DROP_WEBHOOK_PROMPT_MAX_CHARS = 1500;
+
+function formatYamlScalar(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "null";
+  const str = String(value);
+  if (str === "") return '""';
+  if (
+    /[\n\r:#"'{}[\],&*!?|>%@`]/.test(str) ||
+    str !== str.trim() ||
+    str === "null" ||
+    str === "true" ||
+    str === "false"
+  ) {
+    return JSON.stringify(str);
+  }
+  return str;
+}
+
+function clipWebhookPrompt(prompt: string, requestPath: string): string {
+  const trimmed = prompt.trim();
+  if (trimmed.length <= DROP_WEBHOOK_PROMPT_MAX_CHARS) return trimmed;
+  const suffix = `\n… (full prompt and transcript in ${requestPath})`;
+  const sliceLen = Math.max(120, DROP_WEBHOOK_PROMPT_MAX_CHARS - suffix.length);
+  return `${trimmed.slice(0, sliceLen).trimEnd()}${suffix}`;
+}
+
+export interface GrokDropRequestWriteInput {
+  id: string;
+  requestPath: string;
+  resultPath: string;
+  threadId?: string;
+  workspaceName?: string;
+  persona?: GrokPersonaMeta;
+  prompt: string;
+  packedPrompt: string;
+  context?: string;
+  transcript?: string;
+  baton?: GrokBatonContext;
+  markdown: string;
+}
+
+export type GrokDropRequestWriter = (
+  input: GrokDropRequestWriteInput
+) => Promise<{ repo: string; requestPath: string } | null>;
+
+/**
+ * Formats the full Grok request markdown stored at `requests/<id>.md` in `hub-drop` (ADR 0040).
+ */
+export function formatGrokDropRequestMarkdown(opts: {
+  id: string;
+  requestPath: string;
+  resultPath: string;
+  threadId?: string;
+  workspaceName?: string;
+  persona?: GrokPersonaMeta;
+  prompt: string;
+  context?: string;
+  transcript?: string;
+  baton?: GrokBatonContext;
+  createdAt?: string;
+}): string {
+  const createdAt = opts.createdAt ?? new Date().toISOString();
+  const lines = [
+    "---",
+    `request_id: ${formatYamlScalar(opts.id)}`,
+    `thread_id: ${formatYamlScalar(opts.threadId ?? null)}`,
+    `workspace: ${formatYamlScalar(opts.workspaceName ?? null)}`,
+    `persona: ${formatYamlScalar(opts.persona?.handle ?? null)}`,
+    `request_path: ${formatYamlScalar(opts.requestPath)}`,
+    `result_path: ${formatYamlScalar(opts.resultPath)}`,
+    `transcript_mode: drop_pointer`,
+    `baton_session_agent: ${formatYamlScalar(opts.baton?.sessionAgent ?? null)}`,
+    `turns_used: ${formatYamlScalar(opts.baton?.turnsUsed ?? null)}`,
+    `turn_budget: ${formatYamlScalar(opts.baton?.turnBudget ?? null)}`,
+    `turns_left: ${formatYamlScalar(opts.baton?.turnsLeft ?? null)}`,
+    `created_at: ${formatYamlScalar(createdAt)}`,
+    "---",
+    "",
+    `# Grok Request (${opts.id})`,
+    ""
+  ];
+
+  if (opts.baton) {
+    lines.push(
+      `- Autonomous turn: ${opts.baton.turnsUsed}/${opts.baton.turnBudget} (${opts.baton.turnsLeft} left after this reply)`,
+      `- Active coding session agent (\`session\`): \`${opts.baton.sessionAgent}\``,
+      ...(opts.baton.handoffNote?.trim() ? [`- Handoff note: ${opts.baton.handoffNote.trim()}`] : []),
+      ""
+    );
+  }
+
+  lines.push("## Prompt", opts.prompt.trim());
+
+  if (opts.persona?.content?.trim()) {
+    lines.push("", `## Persona Instructions (${opts.persona.handle})`, opts.persona.content.trim());
+  }
+
+  if (opts.transcript?.trim()) {
+    lines.push("", "## Thread Transcript", opts.transcript.trim());
+  }
+
+  if (opts.context?.trim()) {
+    lines.push("", "## Shared Hub Context", opts.context.trim());
+  }
+
+  lines.push(
+    "",
+    "## Reply & Baton Protocol",
+    `Write your reply markdown to \`${opts.resultPath}\` with YAML frontmatter:`,
+    "```yaml",
+    "---",
+    `request_id: ${opts.id}`,
+    `persona: ${opts.persona?.handle ?? "@grok-pm"}`,
+    ...(opts.threadId ? [`thread_id: ${opts.threadId}`] : ["thread_id: null"]),
+    `created_at: ${createdAt}`,
+    "next: session # session | grok-pm | grok-critic | grok-ops | luka | none",
+    `turns_left: ${opts.baton ? Math.max(0, opts.baton.turnsLeft) : 0}`,
+    "handoff_note: Brief 1-line note for the next speaker",
+    "---",
+    "```",
+    "- Omit `next` (or set `next: luka` / `next: none` / `turns_left: 0`) whenever Luka should weigh in next.",
+    "- If you include a fenced `hub-questions` JSON block for Luka, the hub pauses and hands back to Luka automatically.",
+    ""
+  );
+
+  return lines.join("\n");
+}
 
 /**
  * Computes `t=<unix seconds>,v1=<hex HMAC-SHA256>` over `<t>.<rawBody>` keyed with `secret`.
@@ -45,6 +175,7 @@ export interface GrokBotConfig {
   webhookSecret?: string;
   webhookAuthHeader?: string;
   personaWebhookUrls?: Record<string, string>;
+  writeDropRequest?: GrokDropRequestWriter;
   fetchFn?: FetchLike;
   now?: () => number;
 }
@@ -73,6 +204,7 @@ export class GrokBotAdapter implements AgentAdapter {
   private readonly webhookSecret?: string;
   private readonly webhookAuthHeader?: string;
   private readonly personaWebhookUrls: Record<string, string>;
+  private dropRequestWriter?: GrokDropRequestWriter;
   private readonly fetchFn: FetchLike;
   private readonly now: () => number;
 
@@ -86,8 +218,13 @@ export class GrokBotAdapter implements AgentAdapter {
     this.webhookAuthHeader =
       (config.webhookAuthHeader ?? process.env.GROK_BOT_WEBHOOK_AUTH_HEADER)?.trim() || undefined;
     this.personaWebhookUrls = { ...(config.personaWebhookUrls ?? {}) };
+    this.dropRequestWriter = config.writeDropRequest;
     this.fetchFn = config.fetchFn ?? ((input, init) => fetch(input, init));
     this.now = config.now ?? (() => Date.now());
+  }
+
+  setDropRequestWriter(writer?: GrokDropRequestWriter): void {
+    this.dropRequestWriter = writer;
   }
 
   async available(): Promise<boolean> {
@@ -111,6 +248,7 @@ export class GrokBotAdapter implements AgentAdapter {
     const packedPrompt = formatGrokPackedPrompt({
       prompt: req.prompt,
       context: req.context,
+      transcript: req.transcript,
       persona: req.persona,
       workspaceName: req.workspaceName,
       conversationId: req.conversationId
@@ -123,12 +261,25 @@ export class GrokBotAdapter implements AgentAdapter {
     const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "");
     const outboxRel = `.hub/outbox/grok-${safeId}.md`;
     const inboxRel = `.hub/inbox/grok-${safeId}.md`;
+    const requestRel = `requests/${safeId}.md`;
     const dropReplyRel = `replies/${safeId}.md`;
     const outboxPath = resolveSafePath(this.hubDir, outboxRel);
 
     const { packedPrompt, persona } = this.packPrompt({
       ...req,
       conversationId: safeId
+    });
+    const requestMarkdown = formatGrokDropRequestMarkdown({
+      id: safeId,
+      requestPath: requestRel,
+      resultPath: dropReplyRel,
+      threadId: req.threadId,
+      workspaceName: req.workspaceName,
+      persona,
+      prompt: req.prompt,
+      context: req.context,
+      transcript: req.transcript,
+      baton: req.baton
     });
 
     const outboxContent = [
@@ -148,16 +299,72 @@ export class GrokBotAdapter implements AgentAdapter {
 
     const targetWebhookUrl = this.getWebhookUrl(persona?.id);
     if (targetWebhookUrl) {
-      const rawBody = JSON.stringify({
-        id: safeId,
-        threadId: req.threadId ?? null,
-        prompt: req.prompt,
-        packedPrompt,
-        context: req.context ?? "",
-        persona: persona ?? null,
-        workspaceName: req.workspaceName ?? null,
-        resultPath: dropReplyRel
-      });
+      let dropResult: { repo: string; requestPath: string } | null = null;
+      if (this.dropRequestWriter) {
+        try {
+          dropResult = await this.dropRequestWriter({
+            id: safeId,
+            requestPath: requestRel,
+            resultPath: dropReplyRel,
+            threadId: req.threadId,
+            workspaceName: req.workspaceName,
+            persona,
+            prompt: req.prompt,
+            packedPrompt,
+            context: req.context,
+            transcript: req.transcript,
+            baton: req.baton,
+            markdown: requestMarkdown
+          });
+        } catch (err) {
+          console.warn(
+            `[grok-bot] drop request write failed for ${safeId}; falling back to inline: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+          dropResult = null;
+        }
+      }
+
+      const transcriptMode: GrokTranscriptMode = dropResult ? "drop_pointer" : "inline";
+      const webhookPayload =
+        transcriptMode === "drop_pointer" && dropResult
+          ? {
+              id: safeId,
+              request_id: safeId,
+              threadId: req.threadId ?? null,
+              thread_id: req.threadId ?? null,
+              transcript_mode: "drop_pointer" as const,
+              request_path: dropResult.requestPath,
+              drop_path: dropResult.requestPath,
+              requestPath: dropResult.requestPath,
+              resultPath: dropReplyRel,
+              result_path: dropReplyRel,
+              drop_repo: dropResult.repo,
+              workspaceName: req.workspaceName ?? null,
+              persona: persona
+                ? { id: persona.id, handle: persona.handle, name: persona.name, role: persona.role }
+                : null,
+              baton: req.baton ?? null,
+              prompt: clipWebhookPrompt(req.prompt, dropResult.requestPath)
+            }
+          : {
+              id: safeId,
+              request_id: safeId,
+              threadId: req.threadId ?? null,
+              thread_id: req.threadId ?? null,
+              transcript_mode: "inline" as const,
+              request_path: null,
+              drop_path: null,
+              resultPath: dropReplyRel,
+              result_path: dropReplyRel,
+              workspaceName: req.workspaceName ?? null,
+              persona: persona ?? null,
+              baton: req.baton ?? null,
+              prompt: req.prompt,
+              packedPrompt
+            };
+      const rawBody = JSON.stringify(webhookPayload);
       const headers: Record<string, string> = {
         "Content-Type": "application/json"
       };
@@ -169,6 +376,8 @@ export class GrokBotAdapter implements AgentAdapter {
             agent: this.id,
             conversationId: safeId,
             resultPath: inboxRel,
+            requestPath: dropResult?.requestPath,
+            transcriptMode,
             pending: true,
             text: "",
             error,
@@ -200,6 +409,8 @@ export class GrokBotAdapter implements AgentAdapter {
           agent: this.id,
           conversationId: safeId,
           resultPath: inboxRel,
+          requestPath: dropResult?.requestPath,
+          transcriptMode,
           pending: true,
           text: "",
           error,
@@ -215,6 +426,8 @@ export class GrokBotAdapter implements AgentAdapter {
           agent: this.id,
           conversationId: safeId,
           resultPath: inboxRel,
+          requestPath: dropResult?.requestPath,
+          transcriptMode,
           pending: false,
           text: immediateReply,
           packedPrompt,
@@ -224,12 +437,15 @@ export class GrokBotAdapter implements AgentAdapter {
         };
       }
       const personaLabel = persona ? ` (${persona.handle})` : "";
+      const requestHint = dropResult ? ` (prompt at ${dropResult.requestPath})` : "";
       return {
         agent: this.id,
         conversationId: safeId,
         resultPath: inboxRel,
+        requestPath: dropResult?.requestPath,
+        transcriptMode,
         pending: true,
-        text: `Webhook triggered for ${safeId}${personaLabel}. Waiting for reply at ${dropReplyRel} or POST /api/agents/grok/reply.`,
+        text: `Webhook triggered for ${safeId}${personaLabel}${requestHint}. Waiting for reply at ${dropReplyRel} or POST /api/agents/grok/reply.`,
         packedPrompt,
         persona,
         webhookTriggered: true,
@@ -261,6 +477,8 @@ export class GrokBotAdapter implements AgentAdapter {
         error: response.error,
         conversationId: response.conversationId,
         resultPath: response.resultPath,
+        requestPath: response.requestPath,
+        transcriptMode: response.transcriptMode,
         packedPrompt: response.packedPrompt,
         persona: response.persona,
         usage: response.usage
@@ -274,6 +492,8 @@ export class GrokBotAdapter implements AgentAdapter {
         text: response.text,
         conversationId: response.conversationId,
         resultPath: response.resultPath,
+        requestPath: response.requestPath,
+        transcriptMode: response.transcriptMode,
         packedPrompt: response.packedPrompt,
         persona: response.persona,
         usage: response.usage
@@ -285,6 +505,8 @@ export class GrokBotAdapter implements AgentAdapter {
         text: response.text,
         conversationId: response.conversationId,
         resultPath: response.resultPath,
+        requestPath: response.requestPath,
+        transcriptMode: response.transcriptMode,
         packedPrompt: response.packedPrompt,
         persona: response.persona,
         usage: response.usage
@@ -295,6 +517,8 @@ export class GrokBotAdapter implements AgentAdapter {
       agent: this.id,
       conversationId: response.conversationId,
       resultPath: response.resultPath,
+      requestPath: response.requestPath,
+      transcriptMode: response.transcriptMode,
       packedPrompt: response.packedPrompt,
       persona: response.persona,
       webhookTriggered: response.webhookTriggered,

@@ -38,6 +38,7 @@ import type {
   HandoffOptions,
   HandoffSeamPayload,
   TelemetryPayload,
+  ThreadBatonState,
   ThreadMessage,
   ThreadMode,
   ThreadRecord,
@@ -221,8 +222,48 @@ export async function fetchThread(id: string): Promise<{
   thread: ThreadRecord;
   messages: ThreadMessage[];
   activeRun?: RunSnapshotWithState | null;
+  baton?: ThreadBatonState | null;
 }> {
   return apiJson(`/api/threads/${encodeURIComponent(id)}`);
+}
+
+export async function fetchThreadBaton(id: string): Promise<ThreadBatonState> {
+  const data = await apiJson<{ baton: ThreadBatonState }>(
+    `/api/threads/${encodeURIComponent(id)}/baton`
+  );
+  return data.baton;
+}
+
+export async function updateThreadBaton(
+  id: string,
+  patch: { enabled?: boolean; turnBudget?: number; sessionAgent?: "claude" | "antigravity" }
+): Promise<ThreadBatonState> {
+  const data = await apiJson<{ baton: ThreadBatonState }>(
+    `/api/threads/${encodeURIComponent(id)}/baton`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    }
+  );
+  return data.baton;
+}
+
+export async function stopThreadBaton(
+  id: string
+): Promise<{ baton: ThreadBatonState; cancelledRun: boolean }> {
+  return apiJson(`/api/threads/${encodeURIComponent(id)}/baton/stop`, {
+    method: "POST"
+  });
+}
+
+export async function pollGrokDrop(): Promise<{
+  configured?: boolean;
+  polled: boolean;
+  ingested: number;
+  skipped: number;
+  notModified: boolean;
+}> {
+  return apiJson("/api/agents/grok/poll", { method: "POST" });
 }
 
 export async function updateThread(
@@ -1293,6 +1334,7 @@ export async function fetchRunActivity() {
     /** Names the background namer wrote in the last few minutes (ADR 0038). */
     threadNames?: ThreadNameUpdate[];
     unseenUpdates: UnseenThreadUpdate[];
+    batonThreads?: ThreadBatonState[];
     pendingReviewItems?: PendingReviewSummary[];
   }>("/api/runs/active");
 }

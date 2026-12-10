@@ -246,6 +246,20 @@ const MessageRow = memo(function MessageRow({
     );
   }
 
+  if (msg.role === "system" && meta.batonNotice) {
+    return (
+      <div className={`my-2${riseClass}`}>
+        <div className="flex items-center gap-3">
+          <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-card)] px-3 py-1 text-[11.5px] font-medium text-[var(--text-muted)] hairline">
+            {msg.content}
+          </span>
+          <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+        </div>
+      </div>
+    );
+  }
+
   if (msg.role === "system" && meta.compacted) {
     const prevTok =
       typeof meta.previousUsedTokens === "number" && meta.previousUsedTokens > 0
@@ -322,6 +336,29 @@ const MessageRow = memo(function MessageRow({
           </span>
         )}
         {meta.chainStep && <span className="text-[12px] text-[var(--text-muted)]">{meta.chainStep}</span>}
+        {meta.baton?.next && (
+          <span
+            title={meta.baton.note || undefined}
+            className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hairline"
+          >
+            Baton →{" "}
+            {meta.baton.next === "luka" || meta.baton.next === "none"
+              ? "Luka"
+              : meta.baton.next.startsWith("grok-")
+                ? `@${meta.baton.next}`
+                : meta.baton.next === "session"
+                  ? "session"
+                  : meta.baton.next}
+          </span>
+        )}
+        {meta.requestPath && (
+          <span
+            title={`Drop pointer: ${meta.requestPath}`}
+            className="hidden shrink-0 rounded-full bg-[var(--bg-card)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-subtle)] hairline sm:inline-flex"
+          >
+            Drop: {meta.requestPath}
+          </span>
+        )}
         {subtitle && (
           <span className="min-w-0 truncate text-[12px] text-[var(--text-subtle)]">{subtitle}</span>
         )}

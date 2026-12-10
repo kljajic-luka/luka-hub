@@ -48,11 +48,13 @@ import {
   fetchWorkspaces,
   getSavedToken,
   packGrokPrompt,
+  pollGrokDrop,
   registerWorkspace,
   updateWorkspaceRoles,
   resetThreadSession,
   runHandoff,
   setSavedToken,
+  stopThreadBaton,
   cancelRun,
   fetchActiveRun,
   fetchRunActivity,
@@ -64,6 +66,7 @@ import {
   tidyPrompt,
   triggerBrainSync,
   updateThread,
+  updateThreadBaton,
   followAutoRuns,
   markAutoRunsSeen,
   reportFindingExposure,
@@ -82,6 +85,7 @@ import {
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
+import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
@@ -151,6 +155,7 @@ import type {
   RunSnapshotWithState,
   StreamEvent,
   TelemetryPayload,
+  ThreadBatonState,
   ThreadMessage,
   ThreadMode,
   ThreadRecord,
@@ -335,6 +340,11 @@ export function App() {
   const [errorsByThread, setErrorsByThread] = useState<Record<string, string | null>>({});
   const [compactingByThread, setCompactingByThread] = useState<Record<string, boolean>>({});
   const [chainsByThread, setChainsByThread] = useState<Record<string, ActiveChainState | null>>({});
+  const [batonByThread, setBatonByThread] = useState<Record<string, ThreadBatonState>>({});
+  const batonByThreadRef = useRef<Record<string, ThreadBatonState>>({});
+  batonByThreadRef.current = batonByThread;
+  const [batonBusy, setBatonBusy] = useState(false);
+  const [pollingDrop, setPollingDrop] = useState(false);
 
   const [selectedAgentByThread, setSelectedAgentByThread] = useState<Record<string, string>>({});
   const [selectedPersona, setSelectedPersona] = useState<string>("grok-pm");
@@ -938,6 +948,9 @@ export function App() {
         if (opts?.syncSelectedAgent) {
           setSelectedAgentForThread(threadId, data.thread.activeAgent || "claude");
         }
+        if (data.baton) {
+          setBatonByThread((prev) => ({ ...prev, [threadId]: data.baton! }));
+        }
         if (data.activeRun && !runsByThreadRef.current[threadId]) {
           void attachToRunRef.current(threadId, data.activeRun);
         }
@@ -1124,6 +1137,7 @@ export function App() {
           needsReply: polledQuestions,
           threadNames,
           unseenUpdates: polledUnseen,
+          batonThreads: polledBatons,
           pendingReviewItems: polledPending
         } = await fetchRunActivity();
         if (cancelled) return;
@@ -1140,12 +1154,14 @@ export function App() {
           if (!updates.some((item) => item.threadId === id)) pendingReviewRef.current.delete(id);
         }
         const filteredUpdates = updates.filter((item) => !pendingReviewRef.current.has(item.threadId));
+        const nextBatons = polledBatons ?? [];
         const sig = JSON.stringify({
           r: current.map((x) => `${x.id}:${x.status}:${x.lastSeq ?? ""}:${x.latestStep?.title ?? ""}:${x.latestNarration?.at ?? ""}`),
           n: nextNeeds,
           q: (polledQuestions ?? []).map((x) => `${x.threadId}:${x.question}`),
           p: nextPending.map((x) => x.id),
-          u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`)
+          u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`),
+          b: nextBatons.map((x) => `${x.threadId}:${x.status}:${x.turnsUsed}:${x.turnBudget}:${x.currentHolder ?? ""}:${x.updatedAt}`)
         });
         if (sig !== lastPollSigRef.current) {
           lastPollSigRef.current = sig;
@@ -1154,6 +1170,32 @@ export function App() {
           setThreadQuestions(new Map((polledQuestions ?? []).map((q) => [q.threadId, { question: q.question, askedAt: q.askedAt }])));
           setPendingReviewItems(nextPending);
           setUnseenUpdates(filteredUpdates);
+          if (nextBatons.length > 0) {
+            const openTid = activeThreadIdRef.current;
+            const prevOpenBaton = openTid ? batonByThreadRef.current[openTid] : undefined;
+            const nextOpenBaton = openTid ? nextBatons.find((b) => b.threadId === openTid) : undefined;
+            setBatonByThread((prev) => {
+              const next = { ...prev };
+              for (const b of nextBatons) next[b.threadId] = b;
+              return next;
+            });
+            if (
+              openTid &&
+              nextOpenBaton &&
+              (!prevOpenBaton ||
+                prevOpenBaton.updatedAt !== nextOpenBaton.updatedAt ||
+                prevOpenBaton.turnsUsed !== nextOpenBaton.turnsUsed ||
+                prevOpenBaton.status !== nextOpenBaton.status) &&
+              !runsByThreadRef.current[openTid]
+            ) {
+              void loadThreadMessages(openTid).catch(() => undefined);
+              if (activeWorkspaceIdRef.current) {
+                void fetchGrokPending({ workspaceId: activeWorkspaceIdRef.current, status: "pending" })
+                  .then((list) => setPendingGrokRequests(list))
+                  .catch(() => undefined);
+              }
+            }
+          }
         }
 
         const runningThreadIds = new Set(current.map((run) => run.threadId));
@@ -1224,7 +1266,8 @@ export function App() {
     };
   }, [anyRunBusy, viewMode, loadThreadMessages]);
 
-  const hasPendingGrok = pendingGrokRequests.length > 0;
+  const hasWaitingBatonGrok = Object.values(batonByThread).some((b) => b.status === "waiting_grok");
+  const hasPendingGrok = pendingGrokRequests.length > 0 || hasWaitingBatonGrok;
   useEffect(() => {
     if (!hasPendingGrok || !activeWorkspaceId) return;
     let cancelled = false;
@@ -2932,6 +2975,79 @@ export function App() {
     [loadThreadMessages, loadWorkspaceDetails, setThreadError, showToast]
   );
 
+  const handleStopBaton = useCallback(async () => {
+    const tid = activeThreadIdRef.current;
+    if (!tid || batonBusy) return;
+    setBatonBusy(true);
+    try {
+      const res = await stopThreadBaton(tid);
+      setBatonByThread((prev) => ({ ...prev, [tid]: res.baton }));
+      await loadThreadMessages(tid);
+      showToast("Autonomous loop stopped", "info");
+    } catch (err) {
+      setThreadError(tid, err instanceof Error ? err.message : "Failed to stop autonomous loop");
+    } finally {
+      setBatonBusy(false);
+    }
+  }, [batonBusy, loadThreadMessages, setThreadError, showToast]);
+
+  const handleResumeBaton = useCallback(async () => {
+    const tid = activeThreadIdRef.current;
+    if (!tid || batonBusy) return;
+    setBatonBusy(true);
+    try {
+      const baton = await updateThreadBaton(tid, { enabled: true });
+      setBatonByThread((prev) => ({ ...prev, [tid]: baton }));
+    } catch (err) {
+      setThreadError(tid, err instanceof Error ? err.message : "Failed to enable baton");
+    } finally {
+      setBatonBusy(false);
+    }
+  }, [batonBusy, setThreadError]);
+
+  const handleChangeBatonBudget = useCallback(
+    async (turnBudget: number) => {
+      const tid = activeThreadIdRef.current;
+      if (!tid || batonBusy) return;
+      setBatonBusy(true);
+      try {
+        const baton = await updateThreadBaton(tid, { turnBudget });
+        setBatonByThread((prev) => ({ ...prev, [tid]: baton }));
+      } catch (err) {
+        setThreadError(tid, err instanceof Error ? err.message : "Failed to update turn budget");
+      } finally {
+        setBatonBusy(false);
+      }
+    },
+    [batonBusy, setThreadError]
+  );
+
+  const handleCheckGrokDrop = useCallback(async () => {
+    const tid = activeThreadIdRef.current;
+    const wsId = activeWorkspaceIdRef.current;
+    if (pollingDrop) return;
+    setPollingDrop(true);
+    try {
+      const res = await pollGrokDrop();
+      if (wsId) {
+        const nextList = await fetchGrokPending({ workspaceId: wsId, status: "pending" });
+        setPendingGrokRequests(nextList);
+      }
+      if (tid) {
+        await loadThreadMessages(tid);
+      }
+      if (res.ingested > 0) {
+        showToast(`Pulled ${res.ingested} Grok ${res.ingested === 1 ? "reply" : "replies"}`, "success");
+      } else {
+        showToast("No new replies yet", "info");
+      }
+    } catch (err) {
+      setThreadError(tid, err instanceof Error ? err.message : "Failed to check replies");
+    } finally {
+      setPollingDrop(false);
+    }
+  }, [loadThreadMessages, pollingDrop, setThreadError, showToast]);
+
   // 2-Step Review Chain Execution (Always pauses between Step 1 and Step 2)
   async function handleStartChain(preset: TwoStepChainPreset, goalPrompt: string) {
     if (activeThread && runsByThreadRef.current[activeThread.id]) return;
@@ -4237,6 +4353,18 @@ export function App() {
             {/* Composer */}
             <footer className="safe-pb shrink-0 px-3 sm:px-6">
               <div className="relative mx-auto max-w-3xl">
+
+                {activeThreadId && batonByThread[activeThreadId] && (
+                  <BatonStrip
+                    baton={batonByThread[activeThreadId]}
+                    busy={batonBusy}
+                    pollingDrop={pollingDrop}
+                    onStop={() => void handleStopBaton()}
+                    onResume={() => void handleResumeBaton()}
+                    onChangeBudget={(budget) => void handleChangeBatonBudget(budget)}
+                    onCheckReplies={() => void handleCheckGrokDrop()}
+                  />
+                )}
 
                 {activeChain && (
                   <ChainStrip

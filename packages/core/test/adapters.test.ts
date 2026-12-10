@@ -32,7 +32,7 @@ import {
   parseClaudeNdjsonLine
 } from "../src/adapters/claudeCodeAdapter.js";
 import { collectStreamEvents, finalTurnText, streamChildProcessNdjson } from "../src/adapters/spawnUtils.js";
-import { GrokBotAdapter } from "../src/adapters/grokBotAdapter.js";
+import { GrokBotAdapter, HUB_WEBHOOK_SIGNATURE_HEADER } from "../src/adapters/grokBotAdapter.js";
 import { GrokModelAdapter } from "../src/adapters/grokModelAdapter.js";
 import type { ChildProcessLike, SpawnLike } from "../src/adapters/spawnUtils.js";
 
@@ -859,6 +859,8 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
     const parsedBody = JSON.parse(capturedBody) as {
       id: string;
       threadId: string | null;
+      transcript_mode: string;
+      context?: unknown;
       prompt: string;
       packedPrompt: string;
       persona: { handle: string } | null;
@@ -866,10 +868,13 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
     };
     expect(parsedBody.id).toBe("hmac1");
     expect(parsedBody.threadId).toBe("thread-1");
+    expect(parsedBody.transcript_mode).toBe("inline");
+    expect(parsedBody.context).toBeUndefined();
     expect(parsedBody.prompt).toBe("Ship signing čćžšđ → 🚀");
     expect(parsedBody.packedPrompt).toContain("Persona: @grok-pm");
     expect(parsedBody.persona?.handle).toBe("@grok-pm");
     expect(parsedBody.resultPath).toBe("replies/hmac1.md");
+    expect(res.transcriptMode).toBe("inline");
     expect(res.webhookTriggered).toBe(true);
     expect(res.pending).toBe(true);
     expect(res.error).toBeUndefined();
@@ -890,6 +895,97 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
       streamed.push({ type: ev.type, webhookTriggered: ev.webhookTriggered });
     }
     expect(streamed.find((e) => e.type === "done")?.webhookTriggered).toBe(true);
+  });
+
+  it("writes requests/<id>.md via writeDropRequest, sends slim drop_pointer webhook with HMAC, and falls back to inline on failure", async () => {
+    const hubDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-grok-drop-ptr-"));
+    tempDirs.push(hubDir);
+
+    const written: Array<{ requestPath: string; markdown: string }> = [];
+    let capturedBody = "";
+    let capturedSig = "";
+    const secret = "whsec_drop_pointer";
+
+    const grok = new GrokBotAdapter({
+      hubDir,
+      webhookUrl: "https://example.invalid/grok-pm",
+      webhookAuthHeader: "hmac_t_v1",
+      webhookSecret: secret,
+      now: () => 1_796_900_000_000,
+      writeDropRequest: async (input) => {
+        written.push({ requestPath: input.requestPath, markdown: input.markdown });
+        return { repo: "kljajic-luka/hub-drop", requestPath: input.requestPath };
+      },
+      fetchFn: async (_input, init) => {
+        capturedBody = typeof init?.body === "string" ? init.body : "";
+        capturedSig =
+          (init?.headers as Record<string, string>)?.[HUB_WEBHOOK_SIGNATURE_HEADER] ?? "";
+        return new Response(JSON.stringify({ ok: true }), { status: 202 });
+      }
+    });
+
+    const res = await grok.send({
+      prompt: "A".repeat(2500),
+      conversationId: "dp-1",
+      threadId: "thread-42",
+      workspaceName: "luka-ai-hub",
+      context: "Huge shared hub context ".repeat(400),
+      transcript: "### Luka\nEarlier thread turn\n\n### Claude Code\nBuilt initial endpoint.",
+      baton: { turnsUsed: 1, turnBudget: 8, turnsLeft: 7, sessionAgent: "claude" },
+      persona: {
+        id: "grok-pm",
+        handle: "@grok-pm",
+        name: "Product Manager",
+        role: "Product Manager",
+        content: "Focus on MVP."
+      }
+    });
+
+    expect(written).toHaveLength(1);
+    expect(written[0].requestPath).toBe("requests/dp-1.md");
+    expect(written[0].markdown).toContain("transcript_mode: drop_pointer");
+    expect(written[0].markdown).toContain("## Thread Transcript");
+    expect(written[0].markdown).toContain("Earlier thread turn");
+    expect(written[0].markdown).toContain("## Shared Hub Context");
+    expect(written[0].markdown).toContain("## Reply & Baton Protocol");
+
+    expect(capturedBody.length).toBeLessThan(2500);
+    const payload = JSON.parse(capturedBody) as Record<string, unknown>;
+    expect(payload.id).toBe("dp-1");
+    expect(payload.request_id).toBe("dp-1");
+    expect(payload.thread_id).toBe("thread-42");
+    expect(payload.transcript_mode).toBe("drop_pointer");
+    expect(payload.request_path).toBe("requests/dp-1.md");
+    expect(payload.drop_path).toBe("requests/dp-1.md");
+    expect(payload.resultPath).toBe("replies/dp-1.md");
+    expect(payload.drop_repo).toBe("kljajic-luka/hub-drop");
+    expect(payload.packedPrompt).toBeUndefined();
+    expect(payload.context).toBeUndefined();
+    expect(String(payload.prompt)).toContain("requests/dp-1.md");
+    expect(res.requestPath).toBe("requests/dp-1.md");
+    expect(res.transcriptMode).toBe("drop_pointer");
+
+    const expectedHex = createHmac("sha256", secret)
+      .update(`1796900000.${capturedBody}`, "utf8")
+      .digest("hex");
+    expect(capturedSig).toBe(`t=1796900000,v1=${expectedHex}`);
+
+    // Fallback to inline when writeDropRequest throws
+    grok.setDropRequestWriter(async () => {
+      throw new Error("403 Resource not accessible by personal access token");
+    });
+    const fallbackRes = await grok.send({
+      prompt: "Fallback test",
+      conversationId: "dp-fallback",
+      threadId: "thread-42",
+      context: "Shared context"
+    });
+    expect(fallbackRes.transcriptMode).toBe("inline");
+    expect(fallbackRes.requestPath).toBeUndefined();
+    const fallbackPayload = JSON.parse(capturedBody) as Record<string, unknown>;
+    expect(fallbackPayload.transcript_mode).toBe("inline");
+    expect(fallbackPayload.packedPrompt).toContain("Shared context");
+    expect(fallbackPayload.context).toBeUndefined();
   });
 
   it("fails closed in hmac_t_v1 mode when webhookSecret is missing", async () => {

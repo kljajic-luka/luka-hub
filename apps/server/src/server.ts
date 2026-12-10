@@ -34,7 +34,9 @@ import {
   type ExecutionMode,
   type FileChangeSummary,
   type GrokBotAdapter,
+  type GrokBatonContext,
   type GrokPersonaMeta,
+  type GrokTranscriptMode,
   type IdeaInput,
   type PersonaEntry,
   type Plan,
@@ -46,6 +48,15 @@ import {
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
+import {
+  buildBatonAugmentationHint,
+  buildBatonHandoffPrompt,
+  buildGrokThreadTranscript,
+  clampBatonTurnBudget,
+  extractHubBaton,
+  resolveBatonTransition,
+  type ParsedBatonDirective
+} from "./baton.js";
 import { GrokDropPoller, type GrokDropFetchLike } from "./grokDrop.js";
 import {
   CaptureHttpError,
@@ -261,6 +272,8 @@ export interface AppServerDeps {
   stallThresholdMs?: number;
   /** Injectable command runner for PR publish/merge endpoints (tests). */
   prRunner?: PrCommandRunner;
+  /** Default autonomous thread turn budget per Luka message (1..20, default 8; ADR 0040). */
+  autonomousTurnBudget?: number;
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
@@ -542,6 +555,7 @@ export function createAppServer(deps: AppServerDeps) {
   workspaces.ensureGlobalWorkspace();
 
   const defaultMaxChars = deps.contextMaxChars ?? 16000;
+  const defaultAutonomousTurnBudget = clampBatonTurnBudget(deps.autonomousTurnBudget);
   const expectedGithubUser = deps.expectedGithubUser || "kljajic-luka";
   const notificationStateDir =
     deps.hubDir
@@ -780,6 +794,7 @@ export function createAppServer(deps: AppServerDeps) {
     compactedSummary?: string | null;
     priorThreadContext?: string | null;
     handoffMarkdown?: string;
+    batonHint?: string;
   }): Promise<{ context?: string; usedChars: number }> => {
     const checkDir = opts.cwd || opts.workspace.path;
     const injectionMode = resolveContextInjectionMode({
@@ -827,7 +842,8 @@ export function createAppServer(deps: AppServerDeps) {
     const isIosProject =
       opts.workspace.kind === "repo" ? await detectIosProject(opts.workspace.path) : false;
     const augmentation = buildTurnAugmentation({ outputDir, isIosProject });
-    const combined = baseContext ? `${baseContext}\n\n${augmentation}` : augmentation;
+    const fullAugmentation = opts.batonHint ? `${augmentation}\n\n${opts.batonHint}` : augmentation;
+    const combined = baseContext ? `${baseContext}\n\n${fullAugmentation}` : fullAugmentation;
     return { context: combined, usedChars: bundleResult?.usedChars ?? 0 };
   };
 
@@ -942,6 +958,8 @@ export function createAppServer(deps: AppServerDeps) {
     runId: string;
     pending?: boolean;
     resultPath?: string;
+    requestPath?: string;
+    transcriptMode?: GrokTranscriptMode;
     grokRequestId?: string;
     packedPrompt?: string;
     changedFiles?: FileChangeSummary[];
@@ -963,10 +981,12 @@ export function createAppServer(deps: AppServerDeps) {
     runSummary?: RunSummaryData;
     model?: string;
     effort?: string;
+    suppressDoneNotification?: boolean;
   }): Promise<{
     messageId: string | null;
     cleanedText: string;
     questions: InteractiveQuestion[];
+    baton: ParsedBatonDirective | null;
     outputs: RunOutputRecord[];
     kickoffPlan: KickoffPlanMeta | null;
   }> => {
@@ -976,8 +996,13 @@ export function createAppServer(deps: AppServerDeps) {
       !opts.errorMsg && !opts.pending && opts.rawText
         ? extractHubQuestions(opts.rawText)
         : { cleanedText: opts.rawText, questions: [] };
-    const cleanedText = extractedQuestions.cleanedText;
+    const extractedBaton =
+      !opts.errorMsg && !opts.pending && extractedQuestions.cleanedText
+        ? extractHubBaton(extractedQuestions.cleanedText)
+        : { cleanedText: extractedQuestions.cleanedText, baton: null };
+    const cleanedText = extractedBaton.cleanedText;
     const questions = opts.cancelled ? [] : extractedQuestions.questions;
+    const baton = opts.cancelled ? null : extractedBaton.baton;
     const kickoffParsed =
       !opts.errorMsg &&
       !opts.cancelled &&
@@ -1032,10 +1057,13 @@ export function createAppServer(deps: AppServerDeps) {
                     pending: true,
                     resultPath: opts.resultPath,
                     grokRequestId: opts.grokRequestId,
-                    packedPrompt: opts.packedPrompt
+                    packedPrompt: opts.packedPrompt,
+                    ...(opts.requestPath ? { requestPath: opts.requestPath } : {}),
+                    ...(opts.transcriptMode ? { transcriptMode: opts.transcriptMode } : {})
                   }
                 : {}),
               ...(opts.cancelled ? { cancelled: true } : {}),
+              ...(baton ? { baton } : {}),
               ...(opts.personaMeta
                 ? {
                     personaId: opts.personaMeta.id,
@@ -1186,7 +1214,7 @@ export function createAppServer(deps: AppServerDeps) {
           questionCount: Math.max(1, questions.length),
           firstQuestion: questions[0]?.question
         });
-      } else if (cleanedText) {
+      } else if (cleanedText && !opts.suppressDoneNotification) {
         void notifications.notifyRunDone({
           threadId,
           threadTitle,
@@ -1216,7 +1244,7 @@ export function createAppServer(deps: AppServerDeps) {
       }
     }
 
-    return { messageId: savedMessageId, cleanedText, questions, outputs, kickoffPlan };
+    return { messageId: savedMessageId, cleanedText, questions, baton, outputs, kickoffPlan };
   };
 
   async function persistWorkspaceState(opts: {
@@ -1381,6 +1409,22 @@ export function createAppServer(deps: AppServerDeps) {
     log: (message) => console.warn(message),
     ...(namingOpts?.timeoutMs ? { timeoutMs: namingOpts.timeoutMs } : {})
   });
+
+  const shouldInjectBatonHint = (
+    threadId: string,
+    priorMessages: readonly MessageRecord[],
+    prompt: string
+  ): boolean => {
+    if (/@grok-[a-z0-9_-]+/i.test(prompt)) return true;
+    const existing = db.getThreadBatonIfExists(threadId);
+    if (existing && (existing.turnsUsed > 0 || existing.status !== "idle")) return true;
+    return priorMessages.some(
+      (m) =>
+        m.agent === "grok" ||
+        Boolean(m.metadata?.grokRequestId) ||
+        Boolean(m.metadata?.baton)
+    );
+  };
 
   const app = new Hono<AppEnv>();
   const runs = deps.runs ?? new RunManager();
@@ -1587,6 +1631,7 @@ export function createAppServer(deps: AppServerDeps) {
         "This thread already has an active run in progress. Wait for it to finish or stop it first."
       );
     }
+    let postChatBaton: (() => void) | undefined;
     try {
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
@@ -1631,6 +1676,12 @@ export function createAppServer(deps: AppServerDeps) {
 
       const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
 
+      const isGrokTurn = adapter.id === "grok";
+      const batonEngaged = Boolean(
+        target.activeThread &&
+          (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, body.prompt))
+      );
+
       const chatRunId = randomUUID();
       const handoff = await prepareChatHandoff({
         thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
@@ -1647,9 +1698,47 @@ export function createAppServer(deps: AppServerDeps) {
         !handoff?.payload &&
         target.activeThread &&
         !target.activeThread.compactedSummary &&
-        (adapter.id === "grok" || (!adapter.stub && !savedConversationId))
+        ((adapter.id === "grok" && !grokDropPoller) || (!adapter.stub && !savedConversationId))
           ? buildPriorThreadContext(priorMessages)
           : undefined;
+      const userMessage = target.activeThread
+        ? db.addMessage({
+            threadId: target.activeThread.id,
+            role: "user",
+            content: body.prompt
+          })
+        : null;
+      if (target.activeThread) {
+        void threadNamer.schedule(target.activeThread.id);
+      }
+
+      const initialBaton = target.activeThread
+        ? db.resetThreadBatonForUserMessage({
+            threadId: target.activeThread.id,
+            userMessageId: userMessage?.id ?? null,
+            defaultBudget: defaultAutonomousTurnBudget,
+            sessionAgent:
+              adapter.id === "claude" || adapter.id === "antigravity" ? adapter.id : undefined,
+            turnsUsed: batonEngaged ? 1 : 0,
+            status: isGrokTurn ? "waiting_grok" : batonEngaged ? "running" : "idle",
+            currentHolder: isGrokTurn
+              ? (personaMeta?.id ?? "grok-pm")
+              : batonEngaged
+                ? adapter.id
+                : null
+          })
+        : null;
+
+      const batonHint =
+        !adapter.stub && batonEngaged && initialBaton
+          ? buildBatonAugmentationHint({
+              turnsUsed: initialBaton.turnsUsed,
+              turnBudget: initialBaton.turnBudget,
+              personas,
+              sessionAgent: initialBaton.sessionAgent
+            })
+          : undefined;
+
       const { context, usedChars: contextChars } = await buildTurnContext({
         store,
         workspace,
@@ -1660,7 +1749,8 @@ export function createAppServer(deps: AppServerDeps) {
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
         priorThreadContext,
-        handoffMarkdown: handoff?.payload?.editableBriefMarkdown
+        handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
+        batonHint
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
@@ -1673,21 +1763,25 @@ export function createAppServer(deps: AppServerDeps) {
         includeContext: body.includeContext,
         runId: chatRunId
       });
-      const userMessage = target.activeThread
-        ? db.addMessage({
-            threadId: target.activeThread.id,
-            role: "user",
-            content: body.prompt
-          })
-        : null;
-      if (target.activeThread) {
-        void threadNamer.schedule(target.activeThread.id);
-      }
+
+      const grokTranscript =
+        isGrokTurn && grokDropPoller ? buildGrokThreadTranscript(priorMessages) : undefined;
+      const grokBatonContext: GrokBatonContext | undefined =
+        isGrokTurn && initialBaton
+          ? {
+              turnsUsed: initialBaton.turnsUsed,
+              turnBudget: initialBaton.turnBudget,
+              turnsLeft: Math.max(0, initialBaton.turnBudget - initialBaton.turnsUsed),
+              sessionAgent: initialBaton.sessionAgent
+            }
+          : undefined;
 
       const startedAt = Date.now();
       const rawResponse = await adapter.send({
         prompt: body.prompt,
         context,
+        ...(grokTranscript ? { transcript: grokTranscript } : {}),
+        ...(grokBatonContext ? { baton: grokBatonContext } : {}),
         conversationId: savedConversationId,
         ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
         cwd: target.cwd,
@@ -1745,7 +1839,20 @@ export function createAppServer(deps: AppServerDeps) {
               conversationId: rawResponse.conversationId
             }),
           resultPath: rawResponse.resultPath,
+          requestPath: rawResponse.requestPath ?? null,
+          transcriptMode: rawResponse.transcriptMode ?? null,
           webhookTriggered: rawResponse.webhookTriggered
+        });
+        if (target.activeThread) {
+          db.upsertThreadBaton(target.activeThread.id, {
+            pendingGrokRequestId: rawResponse.conversationId
+          });
+        }
+      } else if (isGrokTurn && target.activeThread && rawResponse.error) {
+        db.upsertThreadBaton(target.activeThread.id, {
+          status: "error",
+          currentHolder: null,
+          lastStopReason: rawResponse.error
         });
       }
 
@@ -1763,6 +1870,14 @@ export function createAppServer(deps: AppServerDeps) {
           ) ?? undefined)
         : undefined;
 
+      const chatHasBaton = Boolean(
+        !rawResponse.error &&
+          !rawResponse.pending &&
+          !adapter.stub &&
+          target.activeThread &&
+          extractHubBaton(rawResponse.text).baton
+      );
+
       const finalized = await finalizeCompletedTurn({
         workspace,
         store,
@@ -1776,6 +1891,8 @@ export function createAppServer(deps: AppServerDeps) {
         runId: chatRunId,
         pending: rawResponse.pending,
         resultPath: rawResponse.resultPath,
+        requestPath: rawResponse.requestPath,
+        transcriptMode: rawResponse.transcriptMode,
         grokRequestId: rawResponse.conversationId,
         packedPrompt: rawResponse.packedPrompt,
         changedFiles,
@@ -1790,8 +1907,48 @@ export function createAppServer(deps: AppServerDeps) {
         cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
         sessionCompacted: rawResponse.sessionCompacted,
         model: chatModel,
-        effort: savedSelection?.effort
+        effort: savedSelection?.effort,
+        suppressDoneNotification: chatHasBaton
       });
+
+      if (target.activeThread && !adapter.stub) {
+        if (rawResponse.error) {
+          db.upsertThreadBaton(target.activeThread.id, {
+            status: "error",
+            currentHolder: null,
+            lastStopReason: rawResponse.error
+          });
+        } else if (finalized.questions.length > 0) {
+          db.upsertThreadBaton(target.activeThread.id, {
+            status: "paused_luka",
+            currentHolder: null,
+            lastSpeaker: adapter.id,
+            lastStopReason: "questions_for_luka"
+          });
+        } else if (finalized.baton) {
+          const activeThreadId = target.activeThread.id;
+          const batonDirective = finalized.baton;
+          const replyText = finalized.cleanedText;
+          postChatBaton = () => {
+            void dispatchBatonIfNeeded({
+              threadId: activeThreadId,
+              currentSpeaker: adapter.id,
+              replyText,
+              directive: batonDirective,
+              hasQuestionsForLuka: false,
+              notifyOnHandback: true
+            }).catch((err: unknown) => {
+              console.warn("[baton] post-chat dispatch failed:", err instanceof Error ? err.message : err);
+            });
+          };
+        } else if (batonEngaged) {
+          db.upsertThreadBaton(target.activeThread.id, {
+            status: "idle",
+            currentHolder: null,
+            lastSpeaker: adapter.id
+          });
+        }
+      }
 
       const response = {
         ...rawResponse,
@@ -1811,6 +1968,7 @@ export function createAppServer(deps: AppServerDeps) {
       return c.json({ route, response, ...(handoff?.payload ? { handoff: handoff.payload } : {}) }, response.error ? 502 : 200);
     } finally {
       if (thread) runs.releaseReservation(thread.id);
+      if (postChatBaton) setImmediate(postChatBaton);
     }
   });
 
@@ -1931,6 +2089,12 @@ export function createAppServer(deps: AppServerDeps) {
         if (card) card.metadata = { ...card.metadata, questionAnswers: reply.answers };
       }
 
+      const isGrokTurn = adapter.id === "grok";
+      const batonEngaged = Boolean(
+        target.activeThread &&
+          (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, body.prompt))
+      );
+
       const promptText = body.prompt;
       const streamRunId = randomUUID();
       const handoff = await prepareChatHandoff({
@@ -1948,33 +2112,9 @@ export function createAppServer(deps: AppServerDeps) {
         !handoff?.payload &&
         target.activeThread &&
         !target.activeThread.compactedSummary &&
-        (adapter.id === "grok" || (!adapter.stub && !savedConversationId))
+        ((adapter.id === "grok" && !grokDropPoller) || (!adapter.stub && !savedConversationId))
           ? buildPriorThreadContext(priorMessages)
           : undefined;
-      const { context, usedChars: contextChars } = await buildTurnContext({
-        store,
-        workspace,
-        cwd: target.cwd,
-        includeContext: handoff?.payload?.intent === "critique" ? false : body.includeContext,
-        adapterIsStub: adapter.stub,
-        runId: streamRunId,
-        resumedSession: Boolean(!adapter.stub && savedConversationId),
-        compactedSummary: target.activeThread?.compactedSummary,
-        priorThreadContext,
-        handoffMarkdown: handoff?.payload?.editableBriefMarkdown
-      });
-      const resumeFallbackContext = await buildResumeFallbackContext({
-        adapter,
-        savedConversationId,
-        cwd: target.cwd,
-        handoffMarkdown: handoff?.freshFallbackMarkdown,
-        thread: target.activeThread,
-        store,
-        workspace,
-        includeContext: body.includeContext,
-        runId: streamRunId
-      });
-
       const userMessage = target.activeThread
         ? reply
           ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText)
@@ -1991,6 +2131,70 @@ export function createAppServer(deps: AppServerDeps) {
           answers: reply.answers
         });
       }
+
+      const initialBaton = target.activeThread
+        ? db.resetThreadBatonForUserMessage({
+            threadId: target.activeThread.id,
+            userMessageId: userMessage?.id ?? null,
+            defaultBudget: defaultAutonomousTurnBudget,
+            sessionAgent:
+              adapter.id === "claude" || adapter.id === "antigravity" ? adapter.id : undefined,
+            turnsUsed: batonEngaged ? 1 : 0,
+            status: isGrokTurn ? "waiting_grok" : batonEngaged ? "running" : "idle",
+            currentHolder: isGrokTurn
+              ? (personaMeta?.id ?? "grok-pm")
+              : batonEngaged
+                ? adapter.id
+                : null
+          })
+        : null;
+
+      const batonHint =
+        !adapter.stub && batonEngaged && initialBaton
+          ? buildBatonAugmentationHint({
+              turnsUsed: initialBaton.turnsUsed,
+              turnBudget: initialBaton.turnBudget,
+              personas,
+              sessionAgent: initialBaton.sessionAgent
+            })
+          : undefined;
+
+      const { context, usedChars: contextChars } = await buildTurnContext({
+        store,
+        workspace,
+        cwd: target.cwd,
+        includeContext: handoff?.payload?.intent === "critique" ? false : body.includeContext,
+        adapterIsStub: adapter.stub,
+        runId: streamRunId,
+        resumedSession: Boolean(!adapter.stub && savedConversationId),
+        compactedSummary: target.activeThread?.compactedSummary,
+        priorThreadContext,
+        handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
+        batonHint
+      });
+      const resumeFallbackContext = await buildResumeFallbackContext({
+        adapter,
+        savedConversationId,
+        cwd: target.cwd,
+        handoffMarkdown: handoff?.freshFallbackMarkdown,
+        thread: target.activeThread,
+        store,
+        workspace,
+        includeContext: body.includeContext,
+        runId: streamRunId
+      });
+
+      const grokTranscript =
+        isGrokTurn && grokDropPoller ? buildGrokThreadTranscript(priorMessages) : undefined;
+      const grokBatonContext: GrokBatonContext | undefined =
+        isGrokTurn && initialBaton
+          ? {
+              turnsUsed: initialBaton.turnsUsed,
+              turnBudget: initialBaton.turnBudget,
+              turnsLeft: Math.max(0, initialBaton.turnBudget - initialBaton.turnsUsed),
+              sessionAgent: initialBaton.sessionAgent
+            }
+          : undefined;
 
       run = runs.start(
         {
@@ -2037,6 +2241,8 @@ export function createAppServer(deps: AppServerDeps) {
         let errorMsg: string | undefined;
         let handoffErrorTrace: string | undefined;
         let resultPath: string | undefined;
+        let requestPath: string | undefined;
+        let transcriptMode: GrokTranscriptMode | undefined;
         let grokRequestId: string | undefined;
         let sessionConversationId: string | undefined;
         let packedPrompt: string | undefined;
@@ -2090,6 +2296,8 @@ export function createAppServer(deps: AppServerDeps) {
           for await (const ev of adapter.stream({
             prompt: promptText,
             context,
+            ...(grokTranscript ? { transcript: grokTranscript } : {}),
+            ...(grokBatonContext ? { baton: grokBatonContext } : {}),
             conversationId: savedConversationId,
             ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
             cwd: target.cwd,
@@ -2107,6 +2315,8 @@ export function createAppServer(deps: AppServerDeps) {
               grokRequestId = ev.conversationId;
               if (!adapter.stub) sessionConversationId = ev.conversationId;
             }
+            if (ev.requestPath) requestPath = ev.requestPath;
+            if (ev.transcriptMode) transcriptMode = ev.transcriptMode;
             if (ev.model) {
               resolvedModel = ev.model;
             }
@@ -2327,7 +2537,20 @@ export function createAppServer(deps: AppServerDeps) {
                 conversationId: grokRequestId
               }),
             resultPath,
+            requestPath: requestPath ?? null,
+            transcriptMode: transcriptMode ?? null,
             webhookTriggered
+          });
+          if (target.activeThread) {
+            db.upsertThreadBaton(target.activeThread.id, {
+              pendingGrokRequestId: grokRequestId
+            });
+          }
+        } else if (isGrokTurn && target.activeThread && (errorMsg || signal.aborted)) {
+          db.upsertThreadBaton(target.activeThread.id, {
+            status: signal.aborted ? "stopped" : "error",
+            currentHolder: null,
+            lastStopReason: signal.aborted ? "stopped_by_user" : errorMsg
           });
         }
 
@@ -2339,6 +2562,15 @@ export function createAppServer(deps: AppServerDeps) {
               latestContextUsage.model ?? resolvedModel
             ) ?? undefined;
         }
+
+        const streamHasBaton = Boolean(
+          !signal.aborted &&
+            !errorMsg &&
+            !pending &&
+            !adapter.stub &&
+            target.activeThread &&
+            extractHubBaton(fullText).baton
+        );
 
         const finalized = await finalizeCompletedTurn({
           workspace,
@@ -2354,6 +2586,8 @@ export function createAppServer(deps: AppServerDeps) {
           runId: streamRunId,
           pending: !signal.aborted && pending,
           resultPath,
+          requestPath,
+          transcriptMode,
           grokRequestId,
           packedPrompt,
           changedFiles: postTurnChangedFiles,
@@ -2372,7 +2606,8 @@ export function createAppServer(deps: AppServerDeps) {
           todos: latestTodos,
           ...(runSummary && !signal.aborted ? { runSummary } : {}),
           model: resolvedModel,
-          effort: resolvedEffort
+          effort: resolvedEffort,
+          suppressDoneNotification: streamHasBaton
         });
 
         if (checkpointThreadId && !adapter.stub) {
@@ -2444,6 +2679,52 @@ export function createAppServer(deps: AppServerDeps) {
             })
             .catch(() => undefined);
         }
+
+        if (target.activeThread && !adapter.stub) {
+          if (signal.aborted) {
+            db.upsertThreadBaton(target.activeThread.id, {
+              status: "stopped",
+              currentHolder: null,
+              lastStopReason: "stopped_by_user"
+            });
+          } else if (errorMsg) {
+            db.upsertThreadBaton(target.activeThread.id, {
+              status: "error",
+              currentHolder: null,
+              lastStopReason: errorMsg
+            });
+          } else if (finalized.questions.length > 0) {
+            db.upsertThreadBaton(target.activeThread.id, {
+              status: "paused_luka",
+              currentHolder: null,
+              lastSpeaker: adapter.id,
+              lastStopReason: "questions_for_luka"
+            });
+          } else if (finalized.baton) {
+            const activeThreadId = target.activeThread.id;
+            const batonDirective = finalized.baton;
+            const replyText = finalized.cleanedText;
+            // Schedule after executor returns so `run.finish("done")` releases `activeForThread`.
+            setTimeout(() => {
+              void dispatchBatonIfNeeded({
+                threadId: activeThreadId,
+                currentSpeaker: adapter.id,
+                replyText,
+                directive: batonDirective,
+                hasQuestionsForLuka: false,
+                notifyOnHandback: true
+              }).catch((err: unknown) => {
+                console.warn("[baton] post-stream dispatch failed:", err instanceof Error ? err.message : err);
+              });
+            }, 0);
+          } else if (batonEngaged) {
+            db.upsertThreadBaton(target.activeThread.id, {
+              status: "idle",
+              currentHolder: null,
+              lastSpeaker: adapter.id
+            });
+          }
+        }
       }
       );
     } finally {
@@ -2476,6 +2757,7 @@ export function createAppServer(deps: AppServerDeps) {
         return t ? [{ threadId: t.id, title: t.title, titleSource: t.titleSource ?? null, worktreeBranch: t.worktreeBranch, at: e.at }] : [];
       }),
       unseenUpdates: db.listUnseenUpdates().filter((u) => !isAutoRun(u.threadId)),
+      batonThreads: db.listActiveThreadBatons().filter((b) => !isAutoRun(b.threadId)),
       pendingReviewItems: db
         .listReviewItems({ status: "pending" })
         .filter((item) => !isAutoRun(item.threadId))
@@ -2910,10 +3192,13 @@ export function createAppServer(deps: AppServerDeps) {
       if (isGrokPersonaAgent(body.from) && targetId === "grok") {
         throw new HttpError(409, "Loop cap: a persona reply cannot trigger another persona.");
       }
-      if (thread && db.countBotTurnsSinceLastUserMessage(thread.id).count >= MAX_BOT_TURNS_PER_USER_MESSAGE) {
+      const threadBatonBudget = thread
+        ? db.getThreadBaton(thread.id, { turnBudget: defaultAutonomousTurnBudget }).turnBudget
+        : MAX_BOT_TURNS_PER_USER_MESSAGE;
+      if (thread && db.countBotTurnsSinceLastUserMessage(thread.id).count >= threadBatonBudget) {
         throw new HttpError(
           409,
-          `Loop cap: at most ${MAX_BOT_TURNS_PER_USER_MESSAGE} bot turns are allowed per user message. Send a new message to continue.`
+          `Loop cap: at most ${threadBatonBudget} bot turns are allowed per user message. Send a new message to continue.`
         );
       }
       const personaMeta =
@@ -3065,17 +3350,23 @@ export function createAppServer(deps: AppServerDeps) {
         : [bundleResult?.bundle, buildInteractiveQuestionsHint()].filter(Boolean).join("\n\n");
 
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
+    const threadMessages = thread ? db.listMessages(thread.id) : [];
+    const threadTranscript = thread ? buildGrokThreadTranscript(threadMessages) : undefined;
     if (body.createRequest && grok) {
       const turnBudget = thread ? db.countBotTurnsSinceLastUserMessage(thread.id) : null;
-      if (turnBudget && turnBudget.count >= MAX_BOT_TURNS_PER_USER_MESSAGE) {
+      const threadBatonBudget = thread
+        ? db.getThreadBaton(thread.id, { turnBudget: defaultAutonomousTurnBudget }).turnBudget
+        : MAX_BOT_TURNS_PER_USER_MESSAGE;
+      if (turnBudget && turnBudget.count >= threadBatonBudget) {
         throw new HttpError(
           409,
-          `Loop cap: at most ${MAX_BOT_TURNS_PER_USER_MESSAGE} bot turns are allowed per user message. Send a new message to continue.`
+          `Loop cap: at most ${threadBatonBudget} bot turns are allowed per user message. Send a new message to continue.`
         );
       }
       const response = await grok.send({
         prompt: body.prompt,
         context: packedContext,
+        ...(threadTranscript ? { transcript: threadTranscript } : {}),
         persona: personaMeta,
         workspaceName: workspace.name,
         threadId: thread?.id
@@ -3093,6 +3384,8 @@ export function createAppServer(deps: AppServerDeps) {
               prompt: body.prompt,
               packedPrompt: response.packedPrompt ?? body.prompt,
               resultPath: response.resultPath,
+              requestPath: response.requestPath ?? null,
+              transcriptMode: response.transcriptMode ?? null,
               webhookTriggered: response.webhookTriggered
             })
           : null;
@@ -3107,6 +3400,7 @@ export function createAppServer(deps: AppServerDeps) {
     const packedPrompt = formatGrokPackedPrompt({
       prompt: body.prompt,
       context: packedContext,
+      ...(threadTranscript ? { transcript: threadTranscript } : {}),
       persona: personaMeta,
       workspaceName: workspace.name
     });
@@ -3119,6 +3413,680 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
+  async function dispatchBatonToGrok(opts: {
+    thread: ThreadRecord;
+    personaId: string;
+    fromSpeaker: string;
+    replyText: string;
+    note: string | null;
+  }) {
+    const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
+    if (!grok) return;
+    const { workspace, store } = resolveWorkspaceContext(opts.thread.workspaceId);
+    const personas = await store.listPersonas();
+    const personaMeta = resolvePersonaMeta(opts.personaId, personas);
+    if (!personaMeta) {
+      db.upsertThreadBaton(opts.thread.id, {
+        status: "paused_luka",
+        currentHolder: null,
+        lastSpeaker: opts.fromSpeaker,
+        lastStopReason: "unknown_or_unavailable_target"
+      });
+      return;
+    }
+
+    const claimed = db.consumeThreadBatonTurn({
+      threadId: opts.thread.id,
+      nextHolder: personaMeta.id,
+      status: "waiting_grok",
+      lastSpeaker: opts.fromSpeaker,
+      note: opts.note,
+      defaultBudget: defaultAutonomousTurnBudget
+    });
+    if (!claimed.allowed) {
+      if (claimed.baton.status === "budget_exhausted") {
+        db.addMessage({
+          threadId: opts.thread.id,
+          role: "system",
+          agent: "hub",
+          content: `Autonomous turn budget reached (${claimed.baton.turnsUsed}/${claimed.baton.turnBudget} turns). Handing back to Luka.`,
+          metadata: {
+            batonNotice: true,
+            reason: "budget_exhausted",
+            turnsUsed: claimed.baton.turnsUsed,
+            turnBudget: claimed.baton.turnBudget
+          }
+        });
+        void notifications.notifyNeedsYou({
+          threadId: opts.thread.id,
+          threadTitle: opts.thread.title,
+          workspaceName: workspace.name,
+          agentName: "Baton",
+          questionCount: 1,
+          firstQuestion: `Turn budget (${claimed.baton.turnsUsed}/${claimed.baton.turnBudget}) reached.`
+        });
+      }
+      return;
+    }
+
+    const baton = claimed.baton;
+    const allMessages = db.listMessages(opts.thread.id);
+    const transcript = buildGrokThreadTranscript(allMessages);
+    const bundleResult = await store.buildContextBundleWithMeta();
+    const packedContext = [bundleResult.bundle, buildInteractiveQuestionsHint()]
+      .filter(Boolean)
+      .join("\n\n");
+    const handoffPrompt = buildBatonHandoffPrompt({
+      fromSpeaker: opts.fromSpeaker,
+      turnsUsed: baton.turnsUsed,
+      turnBudget: baton.turnBudget,
+      note: opts.note,
+      latestReply: opts.replyText
+    });
+
+    const rawResponse = await grok
+      .send({
+        prompt: handoffPrompt,
+        context: packedContext,
+        ...(transcript ? { transcript } : {}),
+        baton: {
+          turnsUsed: baton.turnsUsed,
+          turnBudget: baton.turnBudget,
+          turnsLeft: Math.max(0, baton.turnBudget - baton.turnsUsed),
+          sessionAgent: baton.sessionAgent,
+          ...(opts.note ? { handoffNote: opts.note } : {})
+        },
+        persona: personaMeta,
+        workspaceName: workspace.name,
+        threadId: opts.thread.id
+      })
+      .catch((error: unknown): AgentResponse => ({
+        agent: "grok",
+        text: "",
+        error: error instanceof Error ? error.message : String(error)
+      }));
+
+    if (rawResponse.error) {
+      db.upsertThreadBaton(opts.thread.id, {
+        status: "error",
+        currentHolder: null,
+        lastStopReason: rawResponse.error
+      });
+      db.addMessage({
+        threadId: opts.thread.id,
+        role: "assistant",
+        agent: "grok",
+        content: `Error: ${rawResponse.error}`,
+        metadata: {
+          error: rawResponse.error,
+          batonHop: true,
+          personaId: personaMeta.id,
+          personaHandle: personaMeta.handle,
+          personaRole: personaMeta.role,
+          usage: rawResponse.usage ?? classifyUsageSignal({ agentId: "grok", error: rawResponse.error })
+        }
+      });
+      void notifications.notifyRunError({
+        threadId: opts.thread.id,
+        threadTitle: opts.thread.title,
+        workspaceName: workspace.name,
+        agentName: personaMeta.handle,
+        error: rawResponse.error
+      });
+      return;
+    }
+
+    if (rawResponse.conversationId && rawResponse.resultPath) {
+      db.createGrokRequest({
+        id: rawResponse.conversationId,
+        workspaceId: workspace.id,
+        threadId: opts.thread.id,
+        userMessageId: baton.userMessageId,
+        personaId: personaMeta.id,
+        personaHandle: personaMeta.handle,
+        personaRole: personaMeta.role,
+        prompt: handoffPrompt,
+        packedPrompt: rawResponse.packedPrompt ?? handoffPrompt,
+        resultPath: rawResponse.resultPath,
+        requestPath: rawResponse.requestPath ?? null,
+        transcriptMode: rawResponse.transcriptMode ?? null,
+        webhookTriggered: rawResponse.webhookTriggered
+      });
+      db.upsertThreadBaton(opts.thread.id, {
+        pendingGrokRequestId: rawResponse.conversationId
+      });
+    }
+
+    db.addMessage({
+      threadId: opts.thread.id,
+      role: "assistant",
+      agent: "grok",
+      content: rawResponse.text,
+      metadata: {
+        pending: true,
+        batonHop: true,
+        resultPath: rawResponse.resultPath,
+        grokRequestId: rawResponse.conversationId,
+        packedPrompt: rawResponse.packedPrompt,
+        ...(rawResponse.requestPath ? { requestPath: rawResponse.requestPath } : {}),
+        ...(rawResponse.transcriptMode ? { transcriptMode: rawResponse.transcriptMode } : {}),
+        personaId: personaMeta.id,
+        personaHandle: personaMeta.handle,
+        personaRole: personaMeta.role,
+        usage: rawResponse.usage ?? classifyUsageSignal({ agentId: "grok", pending: true })
+      }
+    });
+  }
+
+  async function dispatchBatonToCodingAgent(opts: {
+    thread: ThreadRecord;
+    agentId: "claude" | "antigravity";
+    fromSpeaker: string;
+    replyText: string;
+    note: string | null;
+  }) {
+    const adapter = adapterMap.get(opts.agentId);
+    if (!adapter || adapter.stub) {
+      db.upsertThreadBaton(opts.thread.id, {
+        status: "paused_luka",
+        currentHolder: null,
+        lastSpeaker: opts.fromSpeaker,
+        lastStopReason: "unknown_or_unavailable_target"
+      });
+      return;
+    }
+
+    if (!runs.tryReserveThread(opts.thread.id)) {
+      db.upsertThreadBaton(opts.thread.id, {
+        status: "paused_luka",
+        currentHolder: null,
+        lastSpeaker: opts.fromSpeaker,
+        lastStopReason: "thread_busy"
+      });
+      return;
+    }
+
+    try {
+      const claimed = db.consumeThreadBatonTurn({
+        threadId: opts.thread.id,
+        nextHolder: opts.agentId,
+        status: "running",
+        lastSpeaker: opts.fromSpeaker,
+        note: opts.note,
+        defaultBudget: defaultAutonomousTurnBudget
+      });
+      if (!claimed.allowed) {
+        const { workspace } = resolveWorkspaceContext(opts.thread.workspaceId);
+        if (claimed.baton.status === "budget_exhausted") {
+          db.addMessage({
+            threadId: opts.thread.id,
+            role: "system",
+            agent: "hub",
+            content: `Autonomous turn budget reached (${claimed.baton.turnsUsed}/${claimed.baton.turnBudget} turns). Handing back to Luka.`,
+            metadata: {
+              batonNotice: true,
+              reason: "budget_exhausted",
+              turnsUsed: claimed.baton.turnsUsed,
+              turnBudget: claimed.baton.turnBudget
+            }
+          });
+          void notifications.notifyNeedsYou({
+            threadId: opts.thread.id,
+            threadTitle: opts.thread.title,
+            workspaceName: workspace.name,
+            agentName: "Baton",
+            questionCount: 1,
+            firstQuestion: `Turn budget (${claimed.baton.turnsUsed}/${claimed.baton.turnBudget}) reached.`
+          });
+        }
+        return;
+      }
+
+      const baton = claimed.baton;
+      const { workspace, store } = resolveWorkspaceContext(opts.thread.workspaceId);
+      const personas = await store.listPersonas();
+      const target = await resolveExecutionTarget({
+        workspace,
+        thread: opts.thread,
+        adapterIsStub: false,
+        prompt: opts.note ?? opts.replyText
+      });
+      const priorMessages = target.activeThread ? db.listMessages(target.activeThread.id) : [];
+      const streamRunId = randomUUID();
+      const handoff = await prepareChatHandoff({
+        thread: target.activeThread,
+        adapter,
+        cwd: target.cwd,
+        messages: priorMessages,
+        repoRoot: workspace.kind === "repo" ? workspace.path : undefined
+      });
+      const savedConversationId = handoff
+        ? handoff.conversationId
+        : target.activeThread?.agentSessions?.[adapter.id];
+      const toolEvidence = createToolEvidenceCollector();
+      const savedSelection =
+        deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
+      const priorThreadContext =
+        !handoff?.payload && !savedConversationId && target.activeThread && !target.activeThread.compactedSummary
+          ? buildPriorThreadContext(priorMessages)
+          : undefined;
+      const batonHint = buildBatonAugmentationHint({
+        turnsUsed: baton.turnsUsed,
+        turnBudget: baton.turnBudget,
+        personas,
+        sessionAgent: baton.sessionAgent
+      });
+      const handoffPrompt = buildBatonHandoffPrompt({
+        fromSpeaker: opts.fromSpeaker,
+        turnsUsed: baton.turnsUsed,
+        turnBudget: baton.turnBudget,
+        note: opts.note,
+        latestReply: opts.replyText
+      });
+      const { context, usedChars: contextChars } = await buildTurnContext({
+        store,
+        workspace,
+        cwd: target.cwd,
+        adapterIsStub: false,
+        runId: streamRunId,
+        resumedSession: Boolean(savedConversationId),
+        compactedSummary: target.activeThread?.compactedSummary,
+        priorThreadContext,
+        handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
+        batonHint
+      });
+      const resumeFallbackContext = await buildResumeFallbackContext({
+        adapter,
+        savedConversationId,
+        cwd: target.cwd,
+        handoffMarkdown: handoff?.freshFallbackMarkdown,
+        thread: target.activeThread,
+        store,
+        workspace,
+        runId: streamRunId
+      });
+
+      runs.start(
+        {
+          threadId: opts.thread.id,
+          workspaceId: workspace.id,
+          agent: adapter.id,
+          ...(baton.userMessageId ? { userMessageId: baton.userMessageId } : {})
+        },
+        async (emitRaw, signal) => {
+          const emit = async (frame: { event: string; data: string }) => {
+            emitRaw(frame.event, frame.data);
+          };
+
+          let resolvedModel = savedSelection?.model;
+          const resolvedEffort = savedSelection?.effort;
+
+          await emit({
+            event: "route",
+            data: JSON.stringify({
+              agentId: adapter.id,
+              reason: `Autonomous baton from ${opts.fromSpeaker}`,
+              scores: {},
+              explicitOverride: true,
+              ...(resolvedModel ? { model: resolvedModel } : {}),
+              ...(resolvedEffort ? { effort: resolvedEffort } : {})
+            })
+          });
+
+          if (handoff?.payload) {
+            await emit({ event: "handoff.seam.prepared", data: JSON.stringify(handoff.payload) });
+          }
+
+          const startedAt = Date.now();
+          const startedIso = new Date(startedAt).toISOString();
+          let fullText = "";
+          let progressText = "";
+          let doneText: string | undefined;
+          let errorMsg: string | undefined;
+          let handoffErrorTrace: string | undefined;
+          let sessionConversationId: string | undefined;
+          let streamUsage: UsageSignal | undefined;
+          let latestContextUsage: ContextWindowUsage | undefined;
+          let sessionCompacted = false;
+          const activity: AgentActivityItem[] = [];
+          let latestTodos: PlanTodoItem[] = [];
+          let deferredDoneEvent: Record<string, unknown> | null = null;
+          let lastCheckpointAt = 0;
+
+          db.upsertRunCheckpoint({
+            id: streamRunId,
+            threadId: opts.thread.id,
+            workspaceId: workspace.id,
+            agent: adapter.id,
+            model: resolvedModel ?? null,
+            prompt: handoffPrompt,
+            startedAt: startedIso
+          });
+          lastCheckpointAt = Date.now();
+
+          try {
+            for await (const ev of adapter.stream({
+              prompt: handoffPrompt,
+              context,
+              conversationId: savedConversationId,
+              ...(resumeFallbackContext !== undefined ? { resumeFallbackContext } : {}),
+              cwd: target.cwd,
+              executionMode: target.executionMode,
+              workspaceName: workspace.name,
+              threadId: opts.thread.id,
+              gitIdentity: target.gitIdentity,
+              ...(handoff ? { addDirs: [handoff.dir] } : {}),
+              signal
+            })) {
+              if (handoff) toolEvidence.record(ev);
+              sessionCompacted ||= Boolean(ev.sessionCompacted);
+              if (ev.conversationId) sessionConversationId = ev.conversationId;
+              if (ev.model) resolvedModel = ev.model;
+              if (ev.usage) streamUsage = ev.usage;
+              if (ev.contextUsage) {
+                const effectiveModel = ev.contextUsage.model ?? resolvedModel;
+                if (effectiveModel) resolvedModel = effectiveModel;
+                const explicitWindow =
+                  ev.contextUsage.contextWindow ?? latestContextUsage?.contextWindow ?? ev.contextWindow;
+                const fallbackWindow = inferContextWindow(adapter.id, effectiveModel);
+                latestContextUsage = {
+                  ...latestContextUsage,
+                  ...ev.contextUsage,
+                  contextWindow: explicitWindow ?? fallbackWindow,
+                  ...(effectiveModel ? { model: effectiveModel } : {})
+                };
+                emit({
+                  event: "context",
+                  data: JSON.stringify({ agent: adapter.id, contextUsage: latestContextUsage })
+                });
+              }
+              if (ev.type === "thinking" || ev.type === "tool") {
+                upsertRunActivity(activity, ev, 200);
+              }
+              if (ev.type === "todos" && Array.isArray(ev.todos)) {
+                latestTodos = ev.todos;
+              }
+              if (ev.type === "delta" || ev.type === "message") {
+                progressText = appendProgressText(progressText, ev);
+              }
+              if (ev.type === "done" && ev.text) doneText = ev.text;
+              fullText = finalTurnText(progressText, doneText) || "";
+              if (ev.type === "error" && signal.aborted) {
+                handoffErrorTrace = ev.error;
+                continue;
+              }
+              if (ev.type === "error" && ev.error) {
+                errorMsg = ev.error;
+              }
+              if (Date.now() - lastCheckpointAt >= 2500) {
+                db.upsertRunCheckpoint({
+                  id: streamRunId,
+                  threadId: opts.thread.id,
+                  workspaceId: workspace.id,
+                  agent: adapter.id,
+                  model: resolvedModel ?? null,
+                  prompt: handoffPrompt,
+                  partialText: fullText,
+                  activity,
+                  startedAt: startedIso
+                });
+                lastCheckpointAt = Date.now();
+              }
+              if (ev.type === "done") {
+                deferredDoneEvent = { ...ev };
+                continue;
+              }
+              emit({ event: ev.type, data: JSON.stringify(ev) });
+            }
+          } catch (err) {
+            if (!signal.aborted) {
+              errorMsg = err instanceof Error ? err.message : "Stream error";
+              streamUsage = classifyUsageSignal({ agentId: adapter.id, error: errorMsg });
+              emit({
+                event: "error",
+                data: JSON.stringify({
+                  type: "error",
+                  agent: adapter.id,
+                  error: errorMsg,
+                  usage: streamUsage
+                })
+              });
+            }
+          }
+
+          const durationMs = Date.now() - startedAt;
+          const finalUsage =
+            streamUsage ?? classifyUsageSignal({ agentId: adapter.id, error: errorMsg });
+          const liveBranch = db.getThread(opts.thread.id)?.worktreeBranch ?? target.worktreeBranch;
+          let postTurnChangedFiles: FileChangeSummary[] | undefined;
+          if (
+            target.executionMode === "edit" &&
+            target.cwd &&
+            (await isGitRepoWithHead(target.cwd))
+          ) {
+            const gitStat = await getGitStatus(target.cwd, {
+              worktreePath: target.worktreePath,
+              worktreeBranch: liveBranch
+            });
+            postTurnChangedFiles = gitStat.files;
+          }
+
+          if (latestContextUsage) {
+            latestContextUsage =
+              sanitizeContextUsage(
+                latestContextUsage,
+                adapter.id,
+                latestContextUsage.model ?? resolvedModel
+              ) ?? undefined;
+          }
+
+          const finalized = await finalizeCompletedTurn({
+            workspace,
+            store,
+            thread: target.activeThread,
+            agentId: adapter.id,
+            adapterIsStub: false,
+            promptText: handoffPrompt,
+            rawText: fullText,
+            errorMsg: signal.aborted ? undefined : errorMsg,
+            cancelled: signal.aborted,
+            runId: streamRunId,
+            changedFiles: postTurnChangedFiles,
+            worktreePath: target.worktreePath,
+            worktreeBranch: liveBranch,
+            usageSignal: finalUsage,
+            contextChars,
+            durationMs,
+            sessionConversationId,
+            usedSavedSessionId: savedConversationId,
+            contextUsage: latestContextUsage,
+            cwd: target.cwd,
+            baseHead: handoff?.baseHead,
+            toolEvidence: toolEvidence.events,
+            sessionCompacted,
+            handoffErrorTrace,
+            activity,
+            todos: latestTodos,
+            model: resolvedModel,
+            effort: resolvedEffort,
+            suppressDoneNotification: true
+          });
+
+          db.finishRunCheckpoint(
+            streamRunId,
+            signal.aborted ? "cancelled" : errorMsg ? "error" : "completed",
+            {
+              partialText: finalized.cleanedText || fullText,
+              activity,
+              model: resolvedModel ?? null
+            }
+          );
+
+          if (deferredDoneEvent) {
+            emit({
+              event: "done",
+              data: JSON.stringify({
+                ...deferredDoneEvent,
+                ...(finalized.messageId ? { messageId: finalized.messageId } : {}),
+                ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
+                changedFiles: postTurnChangedFiles ?? deferredDoneEvent.changedFiles,
+                worktreePath: target.worktreePath ?? deferredDoneEvent.worktreePath,
+                worktreeBranch: liveBranch ?? deferredDoneEvent.worktreeBranch,
+                ...(latestContextUsage ? { contextUsage: latestContextUsage } : {}),
+                ...(resolvedModel ? { model: resolvedModel } : {}),
+                ...(resolvedEffort ? { effort: resolvedEffort } : {}),
+                ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
+                ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+                ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
+                ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
+                usage: finalUsage
+              })
+            });
+          }
+
+          if (signal.aborted) {
+            db.upsertThreadBaton(opts.thread.id, {
+              status: "stopped",
+              currentHolder: null,
+              lastStopReason: "stopped_by_user"
+            });
+            return;
+          }
+          if (errorMsg) {
+            db.upsertThreadBaton(opts.thread.id, {
+              status: "error",
+              currentHolder: null,
+              lastStopReason: errorMsg
+            });
+            return;
+          }
+          if (finalized.questions.length > 0) {
+            db.upsertThreadBaton(opts.thread.id, {
+              status: "paused_luka",
+              currentHolder: null,
+              lastSpeaker: adapter.id,
+              lastStopReason: "questions_for_luka"
+            });
+            return;
+          }
+
+          setTimeout(() => {
+            void dispatchBatonIfNeeded({
+              threadId: opts.thread.id,
+              currentSpeaker: adapter.id,
+              replyText: finalized.cleanedText,
+              directive: finalized.baton,
+              hasQuestionsForLuka: false,
+              notifyOnHandback: true
+            }).catch((err: unknown) => {
+              console.warn("[baton] coding dispatch failed:", err instanceof Error ? err.message : err);
+            });
+          }, 0);
+        }
+      );
+    } finally {
+      runs.releaseReservation(opts.thread.id);
+    }
+  }
+
+  async function dispatchBatonIfNeeded(opts: {
+    threadId: string;
+    currentSpeaker: string;
+    replyText: string;
+    directive: ParsedBatonDirective | null;
+    hasQuestionsForLuka: boolean;
+    notifyOnHandback?: boolean;
+  }) {
+    const thread = db.getThread(opts.threadId);
+    if (!thread || thread.autoRunId) return;
+    const { workspace, store } = resolveWorkspaceContext(thread.workspaceId);
+    const [availableAgents, personas] = await Promise.all([
+      orchestrator.getAvailableAgentIds(),
+      store.listPersonas()
+    ]);
+    const currentState = db.getThreadBaton(thread.id, {
+      turnBudget: defaultAutonomousTurnBudget
+    });
+    const resolution = resolveBatonTransition({
+      directive: opts.directive,
+      currentSpeaker: opts.currentSpeaker,
+      state: currentState,
+      hasQuestionsForLuka: opts.hasQuestionsForLuka,
+      knownPersonaIds: personas.map((p) => p.id),
+      availableAgents
+    });
+
+    if (resolution.action === "handback") {
+      const updated = db.upsertThreadBaton(thread.id, {
+        status: resolution.status,
+        currentHolder: null,
+        lastSpeaker: opts.currentSpeaker,
+        lastNote: resolution.note,
+        lastStopReason: resolution.reason,
+        pendingGrokRequestId: null
+      });
+      if (resolution.status === "budget_exhausted") {
+        db.addMessage({
+          threadId: thread.id,
+          role: "system",
+          agent: "hub",
+          content: `Autonomous turn budget reached (${updated.turnsUsed}/${updated.turnBudget} turns). Handing back to Luka.`,
+          metadata: {
+            batonNotice: true,
+            reason: "budget_exhausted",
+            turnsUsed: updated.turnsUsed,
+            turnBudget: updated.turnBudget
+          }
+        });
+        void notifications.notifyNeedsYou({
+          threadId: thread.id,
+          threadTitle: thread.title,
+          workspaceName: workspace.name,
+          agentName: "Baton",
+          questionCount: 1,
+          firstQuestion: `Turn budget (${updated.turnsUsed}/${updated.turnBudget}) reached.`
+        });
+      } else if (opts.notifyOnHandback && resolution.status === "paused_luka") {
+        if (opts.hasQuestionsForLuka) {
+          void notifications.notifyNeedsYou({
+            threadId: thread.id,
+            threadTitle: thread.title,
+            workspaceName: workspace.name,
+            agentName: opts.currentSpeaker,
+            questionCount: 1
+          });
+        } else if (opts.replyText.trim()) {
+          void notifications.notifyRunDone({
+            threadId: thread.id,
+            threadTitle: thread.title,
+            workspaceName: workspace.name,
+            agentName: opts.currentSpeaker,
+            text: opts.replyText
+          });
+        }
+      }
+      return;
+    }
+
+    if (resolution.target.agentId === "grok") {
+      await dispatchBatonToGrok({
+        thread,
+        personaId: resolution.target.personaId,
+        fromSpeaker: opts.currentSpeaker,
+        replyText: opts.replyText,
+        note: resolution.note
+      });
+    } else {
+      await dispatchBatonToCodingAgent({
+        thread,
+        agentId: resolution.target.agentId,
+        fromSpeaker: opts.currentSpeaker,
+        replyText: opts.replyText,
+        note: resolution.note
+      });
+    }
+  }
+
   async function ingestGrokReply(params: {
     id: string;
     reply: string;
@@ -3127,6 +4095,7 @@ export function createAppServer(deps: AppServerDeps) {
     personaId?: string;
     source?: "manual" | "hub-drop";
     filePath?: string;
+    baton?: ParsedBatonDirective | null;
   }) {
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
     const existingReq = db.getGrokRequest(params.id);
@@ -3144,7 +4113,9 @@ export function createAppServer(deps: AppServerDeps) {
     );
 
     const parsedGrok = extractHubQuestions(params.reply);
-    const grokCleanedReply = parsedGrok.cleanedText;
+    const extractedBaton = extractHubBaton(parsedGrok.cleanedText);
+    const batonDirective = params.baton ?? extractedBaton.baton;
+    const grokCleanedReply = extractedBaton.cleanedText;
 
     const response =
       grok && typeof grok.submitReply === "function"
@@ -3179,11 +4150,14 @@ export function createAppServer(deps: AppServerDeps) {
             bridge: "grok",
             grokRequestId: params.id,
             resultPath: response.resultPath,
+            ...(existingReq?.requestPath ? { requestPath: existingReq.requestPath } : {}),
+            ...(existingReq?.transcriptMode ? { transcriptMode: existingReq.transcriptMode } : {}),
             personaId: personaMeta?.id ?? existingReq?.personaId ?? "grok-pm",
             personaHandle: personaMeta?.handle ?? existingReq?.personaHandle ?? "@grok-pm",
             personaRole: personaMeta?.role ?? existingReq?.personaRole ?? "Product Manager",
             source: params.source ?? "manual",
             ...(params.filePath ? { dropFilePath: params.filePath } : {}),
+            ...(batonDirective ? { baton: batonDirective } : {}),
             ...(parsedGrok.questions.length > 0 ? { questions: parsedGrok.questions } : {}),
             ...(grokKickoffPlan ? { kickoffPlan: grokKickoffPlan } : {})
           }
@@ -3219,6 +4193,17 @@ export function createAppServer(deps: AppServerDeps) {
       });
     }
 
+    if (targetThread) {
+      await dispatchBatonIfNeeded({
+        threadId: targetThread.id,
+        currentSpeaker: personaMeta?.id ?? existingReq?.personaId ?? "grok-pm",
+        replyText: grokCleanedReply,
+        directive: batonDirective,
+        hasQuestionsForLuka: parsedGrok.questions.length > 0 || Boolean(grokKickoffParsed),
+        notifyOnHandback: params.source === "hub-drop"
+      });
+    }
+
     return { response, request: updatedReq, message: injectedMessage, duplicate: false };
   }
 
@@ -3239,11 +4224,37 @@ export function createAppServer(deps: AppServerDeps) {
             threadId: input.threadId,
             personaId: input.personaId,
             source: "hub-drop",
-            filePath: input.filePath
+            filePath: input.filePath,
+            baton: input.baton
           });
         }
       })
     : undefined;
+
+  const grokAdapterInstance =
+    deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
+  if (
+    grokDropPoller &&
+    grokAdapterInstance &&
+    typeof grokAdapterInstance.setDropRequestWriter === "function"
+  ) {
+    grokAdapterInstance.setDropRequestWriter(async (input) => {
+      try {
+        return await grokDropPoller.writeRequestFile({
+          id: input.id,
+          markdown: input.markdown,
+          personaHandle: input.persona?.handle
+        });
+      } catch (err) {
+        deps.grokDrop?.log?.(
+          `[grok-drop] failed to write ${input.requestPath}; falling back to inline: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+        return null;
+      }
+    });
+  }
 
   app.post("/api/agents/grok/poll", async (c) => {
     if (!grokDropPoller) {
@@ -4416,7 +5427,81 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const messages = db.listMessages(id);
     const activeRun = runs.activeForThreadWithState(id) ?? null;
-    return c.json({ thread, messages, activeRun });
+    const baton = db.getThreadBaton(id, { turnBudget: defaultAutonomousTurnBudget });
+    return c.json({ thread, messages, activeRun, baton });
+  });
+
+  app.get("/api/threads/:id/baton", (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) {
+      throw new HttpError(404, `Unknown thread: ${id}`);
+    }
+    const baton = db.getThreadBaton(id, { turnBudget: defaultAutonomousTurnBudget });
+    return c.json({ baton });
+  });
+
+  app.patch("/api/threads/:id/baton", async (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) {
+      throw new HttpError(404, `Unknown thread: ${id}`);
+    }
+    const body = await readJsonBody<{
+      enabled?: boolean;
+      turnBudget?: number;
+      sessionAgent?: string;
+    }>(c);
+    if (
+      body.turnBudget !== undefined &&
+      (!Number.isInteger(body.turnBudget) || body.turnBudget < 1 || body.turnBudget > 20)
+    ) {
+      throw new HttpError(400, "turnBudget must be an integer between 1 and 20");
+    }
+    if (
+      body.sessionAgent !== undefined &&
+      body.sessionAgent !== "claude" &&
+      body.sessionAgent !== "antigravity"
+    ) {
+      throw new HttpError(400, "sessionAgent must be 'claude' or 'antigravity'");
+    }
+    const current = db.getThreadBaton(id, { turnBudget: defaultAutonomousTurnBudget });
+    const nextStatus =
+      body.enabled === true && current.status === "stopped"
+        ? "paused_luka"
+        : body.enabled === false && current.status === "idle"
+          ? "stopped"
+          : undefined;
+    const baton = db.upsertThreadBaton(
+      id,
+      {
+        ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+        ...(body.turnBudget !== undefined ? { turnBudget: body.turnBudget } : {}),
+        ...(body.sessionAgent !== undefined ? { sessionAgent: body.sessionAgent } : {}),
+        ...(nextStatus ? { status: nextStatus, lastStopReason: body.enabled ? null : "paused_by_user" } : {})
+      },
+      { turnBudget: defaultAutonomousTurnBudget }
+    );
+    return c.json({ baton });
+  });
+
+  app.post("/api/threads/:id/baton/stop", (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) {
+      throw new HttpError(404, `Unknown thread: ${id}`);
+    }
+    const active = runs.activeForThread(id);
+    const cancelledRun = active ? runs.cancel(active.id) : false;
+    const baton = db.upsertThreadBaton(
+      id,
+      {
+        enabled: false,
+        status: "stopped",
+        currentHolder: null,
+        lastStopReason: "stopped_by_user",
+        pendingGrokRequestId: null
+      },
+      { turnBudget: defaultAutonomousTurnBudget }
+    );
+    return c.json({ baton, cancelledRun });
   });
 
   app.post("/api/threads/:id/reviewed", (c) => {

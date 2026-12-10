@@ -155,6 +155,7 @@ export function formatHandoffPrompt(from: AgentId, payload: HandoffPayload): str
 export function formatGrokPackedPrompt(opts: {
   prompt: string;
   context?: string;
+  transcript?: string;
   persona?: GrokPersonaMeta;
   workspaceName?: string;
   conversationId?: string;
@@ -174,6 +175,9 @@ export function formatGrokPackedPrompt(opts: {
   }
   if (opts.context?.trim()) {
     lines.push("", "--- Shared Hub Context ---", opts.context.trim());
+  }
+  if (opts.transcript?.trim()) {
+    lines.push("", "--- Thread Transcript ---", opts.transcript.trim());
   }
   lines.push("", "--- Request ---", opts.prompt.trim());
   return lines.join("\n").trim();
@@ -244,6 +248,9 @@ export async function collectStreamEvents(
   let worktreeBranch: string | undefined;
   let packedPrompt: string | undefined;
   let persona: GrokPersonaMeta | undefined;
+  let webhookTriggered: boolean | undefined;
+  let requestPath: string | undefined;
+  let transcriptMode: AgentResponse["transcriptMode"];
 
   for await (const ev of events) {
     if (ev.type === "tool") onToolEvent?.(ev);
@@ -274,6 +281,9 @@ export async function collectStreamEvents(
     if (ev.worktreeBranch) worktreeBranch = ev.worktreeBranch;
     if (ev.packedPrompt) packedPrompt = ev.packedPrompt;
     if (ev.persona) persona = ev.persona;
+    if (ev.webhookTriggered !== undefined) webhookTriggered = ev.webhookTriggered;
+    if (ev.requestPath) requestPath = ev.requestPath;
+    if (ev.transcriptMode) transcriptMode = ev.transcriptMode;
 
     if (ev.type === "delta" || ev.type === "message") {
       progressText = appendProgressText(progressText, ev);
@@ -313,7 +323,10 @@ export async function collectStreamEvents(
     worktreePath,
     worktreeBranch,
     packedPrompt,
-    persona
+    persona,
+    ...(webhookTriggered !== undefined ? { webhookTriggered } : {}),
+    ...(requestPath ? { requestPath } : {}),
+    ...(transcriptMode ? { transcriptMode } : {})
   };
 }
 
