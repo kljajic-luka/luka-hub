@@ -177,6 +177,14 @@ import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
 import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
+import {
+  getBranchPrStatus,
+  mergeBranchPr,
+  publishBranchPr,
+  type PrCommandRunner
+} from "./gitPr.js";
+import { HubNotificationService, type NotificationSettingsPatch } from "./notifications.js";
+import type { PushSender } from "./watch/push.js";
 import type { WatchService } from "./watch/service.js";
 
 export interface AppServerDeps {
@@ -243,6 +251,14 @@ export interface AppServerDeps {
     fetch?: GrokDropFetchLike;
     log?: (msg: string) => void;
   };
+  /** Push notification sender (ntfy today, native APNs later; ADR 0039). */
+  push?: PushSender;
+  /** Hub's Tailscale/public URL for push deep links and action buttons. */
+  publicUrl?: string;
+  /** Threshold (ms) after which an active run with no new events fires a stalled push. */
+  stallThresholdMs?: number;
+  /** Injectable command runner for PR publish/merge endpoints (tests). */
+  prRunner?: PrCommandRunner;
 }
 
 /** ~5 minutes of 16 kHz mono 16-bit WAV, with headroom. */
@@ -483,6 +499,17 @@ export function createAppServer(deps: AppServerDeps) {
 
   const defaultMaxChars = deps.contextMaxChars ?? 16000;
   const expectedGithubUser = deps.expectedGithubUser || "kljajic-luka";
+  const notificationStateDir =
+    deps.hubDir
+      ? path.join(hubDir, ".hub")
+      : deps.dbPath && deps.dbPath !== ":memory:"
+        ? path.dirname(path.resolve(deps.dbPath))
+        : undefined;
+  const notifications = new HubNotificationService({
+    stateDir: notificationStateDir,
+    push: deps.push,
+    publicUrl: deps.publicUrl
+  });
   const toolsMonitor =
     deps.toolsMonitor ??
     new PersonalToolsMonitor({
@@ -1062,15 +1089,16 @@ export function createAppServer(deps: AppServerDeps) {
       }
     }
 
+    const usageStatus = classifyUsageStatus({
+      pending: opts.pending,
+      error: opts.errorMsg,
+      usage: opts.usageSignal
+    });
     db.recordUsage({
       threadId,
       workspaceId: opts.workspace.id,
       agent: opts.agentId,
-      status: classifyUsageStatus({
-        pending: opts.pending,
-        error: opts.errorMsg,
-        usage: opts.usageSignal
-      }),
+      status: usageStatus,
       signalCode: opts.usageSignal.code,
       cooldownUntil: opts.usageSignal.cooldownUntil ?? null,
       hint: opts.usageSignal.hint ?? null,
@@ -1082,6 +1110,46 @@ export function createAppServer(deps: AppServerDeps) {
       durationMs: opts.durationMs,
       detail: opts.errorMsg ?? null
     });
+
+    if (!opts.cancelled && !opts.pending && !currentThread?.autoRunId && threadId) {
+      const agentLabel = adapterMap.get(opts.agentId)?.displayName ?? opts.agentId;
+      const threadTitle = currentThread?.title ?? opts.thread?.title;
+      if (usageStatus === "rate_limited") {
+        void notifications.notifyQuotaWall({
+          threadId,
+          threadTitle,
+          workspaceName: opts.workspace.name,
+          agentName: agentLabel,
+          hint: opts.usageSignal.hint ?? opts.errorMsg,
+          suggestedHandoffTo: opts.usageSignal.suggestedHandoffTo
+        });
+      } else if (opts.errorMsg) {
+        void notifications.notifyRunError({
+          threadId,
+          threadTitle,
+          workspaceName: opts.workspace.name,
+          agentName: agentLabel,
+          error: opts.errorMsg
+        });
+      } else if (questions.length > 0 || kickoffPlan) {
+        void notifications.notifyNeedsYou({
+          threadId,
+          threadTitle,
+          workspaceName: opts.workspace.name,
+          agentName: agentLabel,
+          questionCount: Math.max(1, questions.length),
+          firstQuestion: questions[0]?.question
+        });
+      } else if (cleanedText) {
+        void notifications.notifyRunDone({
+          threadId,
+          threadTitle,
+          workspaceName: opts.workspace.name,
+          agentName: agentLabel,
+          text: cleanedText
+        });
+      }
+    }
 
     if (!opts.errorMsg && !opts.cancelled && cleanedText) {
       await storeRecordTurnSafe(opts.store, {
@@ -4884,6 +4952,128 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
+  app.get("/api/git/pr", async (c) => {
+    const workspaceId = c.req.query("workspaceId") || undefined;
+    const threadId = c.req.query("threadId") || undefined;
+    const { targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
+    const status = await getBranchPrStatus(targetDir, expectedGithubUser, deps.prRunner);
+    return c.json(status);
+  });
+
+  app.post("/api/git/pr/publish", async (c) => {
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      threadId?: string;
+      title?: string;
+      body?: string;
+      draft?: boolean;
+    }>(c);
+    const { workspace, thread, targetDir } = await resolveRepoGitDir({
+      workspaceId: body.workspaceId,
+      threadId: body.threadId
+    });
+    const result = await publishBranchPr(targetDir, {
+      expectedUser: expectedGithubUser,
+      title: body.title,
+      body: body.body,
+      draft: Boolean(body.draft),
+      runCmd: deps.prRunner
+    });
+    if (result.pr.checkStatus === "failing") {
+      void notifications.notifyPrCiFailed({
+        workspaceName: workspace.name,
+        threadId: thread?.id ?? null,
+        prNumber: result.pr.number,
+        prUrl: result.pr.url,
+        failingChecks: result.pr.failingChecks
+      });
+    } else if (result.created || result.pr.checkStatus === "passing") {
+      void notifications.notifyPrReady({
+        workspaceId: workspace.id,
+        workspaceName: workspace.name,
+        threadId: thread?.id ?? null,
+        prNumber: result.pr.number,
+        prUrl: result.pr.url,
+        prTitle: result.pr.title,
+        checkStatus: result.pr.checkStatus
+      });
+    }
+    return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, ...result });
+  });
+
+  app.post("/api/git/pr/merge", async (c) => {
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      threadId?: string;
+      prNumber?: number;
+      waitForChecks?: boolean;
+    }>(c);
+    const { workspace, thread, targetDir } = await resolveRepoGitDir({
+      workspaceId: body.workspaceId,
+      threadId: body.threadId
+    });
+    try {
+      const result = await mergeBranchPr(targetDir, {
+        expectedUser: expectedGithubUser,
+        prNumber: typeof body.prNumber === "number" ? body.prNumber : undefined,
+        waitForChecks: body.waitForChecks,
+        runCmd: deps.prRunner
+      });
+      if (result.status === "merged") {
+        void notifications.notifyPrMerged({
+          workspaceName: workspace.name,
+          threadId: thread?.id ?? null,
+          prNumber: result.pr.number,
+          prTitle: result.pr.title
+        });
+      }
+      return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, ...result });
+    } catch (err) {
+      if (err instanceof GitError && err.status === 409) {
+        const current = await getBranchPrStatus(targetDir, expectedGithubUser, deps.prRunner).catch(() => null);
+        if (current?.pr) {
+          void notifications.notifyPrCiFailed({
+            workspaceName: workspace.name,
+            threadId: thread?.id ?? null,
+            prNumber: current.pr.number,
+            prUrl: current.pr.url,
+            failingChecks: current.pr.failingChecks
+          });
+        }
+      }
+      throw err;
+    }
+  });
+
+  app.get("/api/notifications/settings", (c) => {
+    return c.json(notifications.getStatus());
+  });
+
+  app.put("/api/notifications/settings", async (c) => {
+    const patch = await readJsonBody<NotificationSettingsPatch>(c);
+    const settings = await notifications.updateSettings(patch);
+    return c.json({ ...notifications.getStatus(), settings });
+  });
+
+  app.post("/api/notifications/test", async (c) => {
+    try {
+      await notifications.sendTest();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Test notification failed";
+      throw new HttpError(notifications.getStatus().configured ? 502 : 503, msg);
+    }
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/notifications/presence", async (c) => {
+    const body = await readJsonBody<{ threadId?: string | null; visible?: boolean }>(c);
+    notifications.recordPresence(
+      typeof body.threadId === "string" ? body.threadId : null,
+      Boolean(body.visible)
+    );
+    return c.json({ ok: true });
+  });
+
   app.get("/api/brain/sync", async (c) => {
     const status = await getBrainSyncStatus(workspaces.brainDir, { expectedGithubUser });
     return c.json({ status });
@@ -5042,8 +5232,37 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ error: message }, 500);
   });
 
+  const stallThresholdMs = deps.stallThresholdMs ?? 4 * 60_000;
+  const checkStalledRuns = () => {
+    const nowMs = Date.now();
+    for (const run of runs.listActive()) {
+      if (!run.threadId) continue;
+      const thread = db.getThread(run.threadId);
+      if (thread?.autoRunId) continue;
+      const events = runs.getEvents(run.id);
+      const lastTs = events[events.length - 1]?.ts ?? Date.parse(run.startedAt);
+      if (Number.isFinite(lastTs) && nowMs - lastTs >= stallThresholdMs) {
+        const ws = workspaces.getWorkspace(run.workspaceId);
+        const agentLabel = adapterMap.get(run.agent)?.displayName ?? run.agent;
+        void notifications.notifyRunStalled({
+          runId: run.id,
+          threadId: run.threadId,
+          threadTitle: thread?.title,
+          workspaceName: ws?.name,
+          agentName: agentLabel,
+          idleMinutes: Math.max(1, Math.round((nowMs - lastTs) / 60_000))
+        });
+      }
+    }
+  };
+  const stallTimer = setInterval(checkStalledRuns, Math.min(60_000, Math.max(5_000, Math.floor(stallThresholdMs / 2))));
+  stallTimer.unref?.();
+
   const server = createAdaptorServer({ fetch: app.fetch });
-  server.on("close", () => clearInterval(voicePruneTimer));
+  server.on("close", () => {
+    clearInterval(voicePruneTimer);
+    clearInterval(stallTimer);
+  });
 
   return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, stopRetroScheduler, grokDropPoller };
 }

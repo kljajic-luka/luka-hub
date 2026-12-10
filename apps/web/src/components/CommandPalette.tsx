@@ -30,6 +30,7 @@ import type {
 } from "../types.ts";
 import { CHAIN_PRESETS } from "../utils/format.ts";
 import { searchThreads } from "../utils/threadSearch.ts";
+import { CopyFieldButton, FieldWithCopy } from "./CopyFieldButton.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface CommandPaletteProps {
@@ -426,16 +427,19 @@ export function CommandPalette({
               className="min-w-0 flex-1 bg-transparent text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:outline-none sm:text-[15px]"
             />
             {query && !selectedChain && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm shrink-0"
-                onClick={() => {
-                  changeQuery("");
-                  inputRef.current?.focus();
-                }}
-              >
-                Clear
-              </button>
+              <>
+                <CopyFieldButton value={query} label="search query" compact />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm shrink-0"
+                  onClick={() => {
+                    changeQuery("");
+                    inputRef.current?.focus();
+                  }}
+                >
+                  Clear
+                </button>
+              </>
             )}
             <Dialog.Close asChild>
               <button type="button" aria-label="Close command palette" className="btn-icon btn-icon-sm">
@@ -460,14 +464,16 @@ export function CommandPalette({
                   {selectedChain.description} It always pauses for your review before step 2.
                 </p>
               </div>
-              <textarea
-                rows={4}
-                autoFocus
-                placeholder="Describe the goal for step 1…"
-                value={chainPrompt}
-                onChange={(e) => setChainPrompt(e.target.value)}
-                className="field resize-none"
-              />
+              <FieldWithCopy value={chainPrompt} label="chain goal" multiline>
+                <textarea
+                  rows={4}
+                  autoFocus
+                  placeholder="Describe the goal for step 1…"
+                  value={chainPrompt}
+                  onChange={(e) => setChainPrompt(e.target.value)}
+                  className="field resize-none pr-9"
+                />
+              </FieldWithCopy>
               <div className="flex items-center justify-between gap-2">
                 <button type="button" onClick={() => {
                   setSelectedChain(null);

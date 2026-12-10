@@ -2,6 +2,7 @@ import { Check, HelpCircle, Send, Sparkles } from "lucide-react";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 
 const OTHER_KEY = "__other__";
 
@@ -265,27 +266,29 @@ export function InteractiveQuestionCard({
                   </button>
                   {otherSelected && (
                     <div className="px-3 pb-2">
-                      <input
-                        ref={(el) => {
-                          if (el && focusOtherQidRef.current === q.id) {
-                            focusOtherQidRef.current = null;
-                            el.focus();
-                          }
-                        }}
-                        type="text"
-                        disabled={busy || submitting}
-                        aria-label={`Custom answer for ${q.question}`}
-                        placeholder="Type your answer…"
-                        value={customText[q.id] ?? ""}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          updateDraft((prev) => ({
-                            ...prev,
-                            customText: { ...prev.customText, [q.id]: val }
-                          }));
-                        }}
-                        className="field"
-                      />
+                      <FieldWithCopy value={customText[q.id] ?? ""} label="custom answer">
+                        <input
+                          ref={(el) => {
+                            if (el && focusOtherQidRef.current === q.id) {
+                              focusOtherQidRef.current = null;
+                              el.focus();
+                            }
+                          }}
+                          type="text"
+                          disabled={busy || submitting}
+                          aria-label={`Custom answer for ${q.question}`}
+                          placeholder="Type your answer…"
+                          value={customText[q.id] ?? ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            updateDraft((prev) => ({
+                              ...prev,
+                              customText: { ...prev.customText, [q.id]: val }
+                            }));
+                          }}
+                          className="field pr-9"
+                        />
+                      </FieldWithCopy>
                     </div>
                   )}
                 </div>

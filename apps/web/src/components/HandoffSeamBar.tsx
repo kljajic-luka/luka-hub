@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { fetchHandoffPreview } from "../api.ts";
 import type { HandoffIntentMode, HandoffSeamPayload } from "../types.ts";
+import { CopyFieldButton } from "./CopyFieldButton.tsx";
 
 const INTENTS = [
   { value: "continue", label: "Continue" },
@@ -92,11 +93,18 @@ export function HandoffSeamBar({
               spellCheck={false}
               className="block max-h-[24dvh] w-full resize-y rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-2 font-mono text-base text-[var(--text-primary)] sm:text-xs"
             />
-            {briefOverride !== undefined && (
-              <button type="button" className="btn btn-ghost btn-sm min-h-11 sm:min-h-8" onClick={() => onOverride()}>
-                Reset brief
-              </button>
-            )}
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <CopyFieldButton
+                value={briefOverride ?? preview.editableBriefMarkdown}
+                label="handoff brief"
+                compact
+              />
+              {briefOverride !== undefined && (
+                <button type="button" className="btn btn-ghost btn-sm min-h-11 sm:min-h-8" onClick={() => onOverride()}>
+                  Reset brief
+                </button>
+              )}
+            </div>
           </>
         ) : current?.error ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">

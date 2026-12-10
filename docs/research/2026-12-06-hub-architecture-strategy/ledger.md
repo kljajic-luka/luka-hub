@@ -38,7 +38,7 @@
 | S27 | Shape Up style pitches with appetite and no-gos | open | |
 | S28 | A weekly shipping digest and a deterministic "what next" | open | |
 | S29 | A design token contract that keeps agents on style | partial | `docs/ui-spec.md#--bg-canvas`. Missing: a check that fails on off-spec values. |
-| S30 | Push to the phone when a run finishes, fails or needs you | partial | `apps/server/src/watch/push.ts#ntfy` (ADR 0024 chose self-hosted ntfy over Web Push). Missing: pushes for runs; only the Morning Brief sends one. |
+| S30 | Push to the phone when a run finishes, fails or needs you | built | `apps/server/src/notifications.ts#export class HubNotificationService`, `apps/server/src/watch/push.ts#ntfy` (ADR 0024, ADR 0039). Pushes Needs you, Done, Error, Stalled, Quota wall, and PR ready/CI/merged with deep links, action buttons, presence suppression, and quiet hours. |
 | S31 | A command palette with prefixes, highlighted matches and recency ranking | partial | `apps/web/src/components/CommandPalette.tsx#group: "Navigation"`. Missing: prefixes, highlights and ranking. |
 | S32 | Queue follow-ups while a run is working, and collapse tool activity | built | `apps/web/src/App.tsx#queuedPrompts`, `apps/web/src/components/ThinkingActivityPanel.tsx#ThinkingActivityPanel` |
 | S33 | Virtualize long streams and large diffs | open | |

@@ -12,6 +12,7 @@ import {
   runThreadRetro
 } from "../api.ts";
 import type { LessonEvaluation, LessonProvenance, LessonVersionRecord, ReviewItemRecord } from "../types.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import { isRetroItem, LessonGovernancePreview, RetroDeck } from "./RetroDeck.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
@@ -449,70 +450,86 @@ export function DistillReviewSheet({
 
                     {item.kind === "decision" && (
                       <div className="space-y-2">
-                        <input
-                          value={d.topic}
-                          onChange={(e) => patchDraft(item.id, { topic: e.target.value })}
-                          placeholder="Topic"
-                          className="field"
-                        />
-                        <textarea
-                          rows={2}
-                          value={d.decision}
-                          onChange={(e) => patchDraft(item.id, { decision: e.target.value })}
-                          placeholder="Decision"
-                          className="field resize-none"
-                        />
-                        <textarea
-                          rows={2}
-                          value={d.why}
-                          onChange={(e) => patchDraft(item.id, { why: e.target.value })}
-                          placeholder="Why"
-                          className="field resize-none"
-                        />
-                        {d.supersedes && (
+                        <FieldWithCopy value={d.topic} label="decision topic">
                           <input
-                            value={d.changeSummary}
-                            onChange={(e) => patchDraft(item.id, { changeSummary: e.target.value })}
-                            placeholder="What changed and why?"
-                            className="field"
+                            value={d.topic}
+                            onChange={(e) => patchDraft(item.id, { topic: e.target.value })}
+                            placeholder="Topic"
+                            className="field pr-9"
                           />
+                        </FieldWithCopy>
+                        <FieldWithCopy value={d.decision} label="decision" multiline>
+                          <textarea
+                            rows={2}
+                            value={d.decision}
+                            onChange={(e) => patchDraft(item.id, { decision: e.target.value })}
+                            placeholder="Decision"
+                            className="field resize-none pr-9"
+                          />
+                        </FieldWithCopy>
+                        <FieldWithCopy value={d.why} label="decision reasoning" multiline>
+                          <textarea
+                            rows={2}
+                            value={d.why}
+                            onChange={(e) => patchDraft(item.id, { why: e.target.value })}
+                            placeholder="Why"
+                            className="field resize-none pr-9"
+                          />
+                        </FieldWithCopy>
+                        {d.supersedes && (
+                          <FieldWithCopy value={d.changeSummary} label="change summary">
+                            <input
+                              value={d.changeSummary}
+                              onChange={(e) => patchDraft(item.id, { changeSummary: e.target.value })}
+                              placeholder="What changed and why?"
+                              className="field pr-9"
+                            />
+                          </FieldWithCopy>
                         )}
                       </div>
                     )}
 
                     {item.kind === "idea" && (
                       <div className="space-y-2">
-                        <input
-                          value={d.title}
-                          onChange={(e) => patchDraft(item.id, { title: e.target.value })}
-                          placeholder="Idea title"
-                          className="field"
-                        />
-                        <textarea
-                          rows={3}
-                          value={d.body}
-                          onChange={(e) => patchDraft(item.id, { body: e.target.value })}
-                          placeholder="Idea details"
-                          className="field resize-none"
-                        />
+                        <FieldWithCopy value={d.title} label="idea title">
+                          <input
+                            value={d.title}
+                            onChange={(e) => patchDraft(item.id, { title: e.target.value })}
+                            placeholder="Idea title"
+                            className="field pr-9"
+                          />
+                        </FieldWithCopy>
+                        <FieldWithCopy value={d.body} label="idea details" multiline>
+                          <textarea
+                            rows={3}
+                            value={d.body}
+                            onChange={(e) => patchDraft(item.id, { body: e.target.value })}
+                            placeholder="Idea details"
+                            className="field resize-none pr-9"
+                          />
+                        </FieldWithCopy>
                       </div>
                     )}
 
                     {item.kind === "lesson" && (
                       <div className="space-y-2">
-                        <input
-                          value={d.mistake}
-                          onChange={(e) => patchDraft(item.id, { mistake: e.target.value })}
-                          placeholder="Mistake (what went wrong)"
-                          className="field"
-                        />
-                        <textarea
-                          rows={2}
-                          value={d.rule}
-                          onChange={(e) => patchDraft(item.id, { rule: e.target.value })}
-                          placeholder="Rule (what to do instead)"
-                          className="field resize-none"
-                        />
+                        <FieldWithCopy value={d.mistake} label="lesson situation">
+                          <input
+                            value={d.mistake}
+                            onChange={(e) => patchDraft(item.id, { mistake: e.target.value })}
+                            placeholder="Mistake (what went wrong)"
+                            className="field pr-9"
+                          />
+                        </FieldWithCopy>
+                        <FieldWithCopy value={d.rule} label="lesson rule" multiline>
+                          <textarea
+                            rows={2}
+                            value={d.rule}
+                            onChange={(e) => patchDraft(item.id, { rule: e.target.value })}
+                            placeholder="Rule (what to do instead)"
+                            className="field resize-none pr-9"
+                          />
+                        </FieldWithCopy>
                         <p className="font-mono text-[11px] text-[var(--text-subtle)]">
                           - {d.date || "today"}: {d.mistake.trim() || "…"} → {d.rule.trim() || "…"}
                         </p>

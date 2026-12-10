@@ -33,6 +33,7 @@ import { classifyUsageSignal, sanitizeContextUsage, scrubPersonalEnv } from "./u
 import {
   applyAgentGuards,
   CLAUDE_DISALLOWED_TOOLS,
+  CLAUDE_PR_DISALLOWED_TOOLS,
   editModeIdentityError
 } from "./agentGuards.js";
 
@@ -57,6 +58,10 @@ export interface ClaudeCodeConfig {
   getSelection?: () => ModelSelection;
   /** Receives the subscription windows from every `rate_limit_event` the CLI emits. */
   onRateLimit?: (snapshot: ClaudeRateLimitSnapshot) => void;
+  /** ADR 0039: allow branch pushes & PR creation/merge via guarded hooks + personal `gh` dir. */
+  allowPrWorkflow?: boolean;
+  personalGhConfigDir?: string;
+  gitGuardHooksDir?: string;
 }
 
 /** Claude subscription usage, exactly as Claude Code's `rate_limit_event` reported it. */
@@ -746,6 +751,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly hostDefaultConfigDir?: string;
   private readonly getSelection?: () => ModelSelection;
   private readonly onRateLimit?: (snapshot: ClaudeRateLimitSnapshot) => void;
+  private readonly allowPrWorkflow: boolean;
+  private readonly personalGhConfigDir?: string;
+  private readonly gitGuardHooksDir?: string;
 
   constructor(config: ClaudeCodeConfig = {}) {
     this.bin = config.bin || process.env.CLAUDE_BIN || "claude";
@@ -764,6 +772,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this.hostDefaultConfigDir = config.hostDefaultConfigDir;
     this.getSelection = config.getSelection;
     this.onRateLimit = config.onRateLimit;
+    this.allowPrWorkflow = Boolean(config.allowPrWorkflow);
+    this.personalGhConfigDir = config.personalGhConfigDir;
+    this.gitGuardHooksDir = config.gitGuardHooksDir;
   }
 
   /** The model/effort for this turn: the request's own, else the user's saved pick. */
@@ -803,7 +814,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       "--permission-mode",
       permissionMode,
       "--disallowedTools",
-      ...CLAUDE_DISALLOWED_TOOLS
+      ...(this.allowPrWorkflow ? CLAUDE_PR_DISALLOWED_TOOLS : CLAUDE_DISALLOWED_TOOLS)
     ];
     if (excludeDynamicSections) args.push("--exclude-dynamic-system-prompt-sections");
     const { model, effort } = this.resolveSelection(req);
@@ -833,7 +844,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         personalAnthropicApiKey: this.personalAnthropicApiKey,
         claudeConfigDir: this.claudeConfigDir
       }),
-      { gitIdentity: req.gitIdentity }
+      {
+        gitIdentity: req.gitIdentity,
+        allowPrWorkflow: this.allowPrWorkflow,
+        personalGhConfigDir: this.personalGhConfigDir,
+        gitGuardHooksDir: this.gitGuardHooksDir
+      }
     );
     const run = async function* (this: ClaudeCodeAdapter, r: AgentRequest) {
       // Custom spawns are used by tests and may have no host CLI.

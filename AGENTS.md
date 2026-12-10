@@ -26,7 +26,7 @@ This repository is the shared hub for Luka's personal AI agents (`Claude Code`, 
    - `main` changes only through a pull request. Never commit on `main`, push to it directly or force-push it.
    - Work on a branch named `<type>/<slug>` (types from ADR 0011). Commit with Conventional Commits (`feat(web): ...`), in small logical commits.
    - Before pushing, run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`; CI runs the same on every PR.
-   - Push the branch and open a PR (template in `.github/`) when Luka asks. Merging is Luka's decision: squash merge, then delete the branch.
+   - Agents and the hub have permission (ADR 0039) to push `<type>/<slug>` branches, open PRs (template in `.github/`), wait for checks/CI to pass, and squash-merge + delete the branch on personal `kljajic-luka` repos. Never push or force-push `main`.
    - Commit as Luka's personal git identity; `gh` signed in as `kljajic-luka`.
 8. **Personal Claude profile**
    - Claude Code sessions in this repo and in `~/Desktop/MaliRitam` run with `CLAUDE_CONFIG_DIR=~/.claude-personal` (Luka's personal login, no company plugins). The work profile `~/.claude` is not used here.

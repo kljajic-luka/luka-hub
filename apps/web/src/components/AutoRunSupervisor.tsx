@@ -61,6 +61,7 @@ import {
   timeline,
   type PillTone
 } from "../utils/autoRunSupervisor.ts";
+import { CopyFieldButton } from "./CopyFieldButton.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 import { VerdictButtons } from "./VerdictButtons.tsx";
 
@@ -277,10 +278,13 @@ function SteerBox({
       />
       <div className="mt-1 flex items-center justify-between gap-2 px-1">
         <span className="text-[11.5px] leading-snug text-[var(--text-muted)]">{copy.hint}</span>
-        <ActionButton actions={actions} k={k} onClick={send} label={`Send steer to A${run.slot}`} variant="primary" disabled={!text.trim()}>
+        <div className="flex items-center gap-1">
+          <CopyFieldButton value={text} label={`steer note for A${run.slot}`} compact />
+          <ActionButton actions={actions} k={k} onClick={send} label={`Send steer to A${run.slot}`} variant="primary" disabled={!text.trim()}>
           <Send className="h-3.5 w-3.5" aria-hidden />
           Send
         </ActionButton>
+        </div>
       </div>
     </div>
   );

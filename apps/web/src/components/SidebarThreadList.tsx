@@ -1,6 +1,7 @@
 import { Check, ChevronDown, MoreHorizontal, Pencil, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadRecord } from "../types.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import {
   agentShortName,
   formatElapsed,
@@ -158,25 +159,27 @@ function ThreadRow({
       {renaming ? (
         <div className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 py-1.5 pl-2.5 pr-1 lg:min-h-[36px]">
           <StateGlyph row={row} />
-          <input
-            ref={inputRef}
-            value={draft}
-            maxLength={120}
-            aria-label="Thread name"
-            data-escape-local
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                finish(draft);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                finish(null);
-              }
-            }}
-            onBlur={() => finish(draft)}
-            className="field !h-8 !min-h-0 min-w-0 flex-1 !px-2 !py-0 text-[13.5px]"
-          />
+          <FieldWithCopy value={draft} label="thread name" className="min-w-0 flex-1">
+            <input
+              ref={inputRef}
+              value={draft}
+              maxLength={120}
+              aria-label="Thread name"
+              data-escape-local
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  finish(draft);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  finish(null);
+                }
+              }}
+              onBlur={() => finish(draft)}
+              className="field !h-8 !min-h-0 w-full min-w-0 !py-0 !pl-2 !pr-8 text-[13.5px]"
+            />
+          </FieldWithCopy>
         </div>
       ) : (
         <button

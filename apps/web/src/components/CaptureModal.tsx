@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { addAdrDirect, appendIdeaDirect, captureContext, updateStateDirect } from "../api.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 export interface CaptureDraft {
@@ -168,89 +169,109 @@ export function CaptureModal({
           <form onSubmit={handleSubmit} className="safe-pb mt-4 space-y-2.5 overflow-y-auto thin-scroll">
             {kind === "idea" && (
               <>
-                <input
-                  required
-                  placeholder="Idea title"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="field"
-                />
-                <textarea
-                  required
-                  rows={5}
-                  placeholder="Idea details…"
-                  value={body}
-                  onChange={(e) => setBody(e.target.value)}
-                  className="field resize-none"
-                />
+                <FieldWithCopy value={title} label="idea title">
+                  <input
+                    required
+                    placeholder="Idea title"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="field pr-9"
+                  />
+                </FieldWithCopy>
+                <FieldWithCopy value={body} label="idea details" multiline>
+                  <textarea
+                    required
+                    rows={5}
+                    placeholder="Idea details…"
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
               </>
             )}
 
             {kind === "adr" && (
               <>
-                <input
-                  required
-                  placeholder="ADR Title"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="field"
-                />
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Context"
-                  value={adrContext}
-                  onChange={(e) => setAdrContext(e.target.value)}
-                  className="field resize-none"
-                />
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Decision"
-                  value={adrDecision}
-                  onChange={(e) => setAdrDecision(e.target.value)}
-                  className="field resize-none"
-                />
-                <textarea
-                  rows={2}
-                  placeholder="Consequences (optional)"
-                  value={adrConsequences}
-                  onChange={(e) => setAdrConsequences(e.target.value)}
-                  className="field resize-none"
-                />
+                <FieldWithCopy value={title} label="ADR title">
+                  <input
+                    required
+                    placeholder="ADR Title"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="field pr-9"
+                  />
+                </FieldWithCopy>
+                <FieldWithCopy value={adrContext} label="ADR context" multiline>
+                  <textarea
+                    required
+                    rows={3}
+                    placeholder="Context"
+                    value={adrContext}
+                    onChange={(e) => setAdrContext(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
+                <FieldWithCopy value={adrDecision} label="ADR decision" multiline>
+                  <textarea
+                    required
+                    rows={3}
+                    placeholder="Decision"
+                    value={adrDecision}
+                    onChange={(e) => setAdrDecision(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
+                <FieldWithCopy value={adrConsequences} label="ADR consequences" multiline>
+                  <textarea
+                    rows={2}
+                    placeholder="Consequences (optional)"
+                    value={adrConsequences}
+                    onChange={(e) => setAdrConsequences(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
               </>
             )}
 
             {kind === "state" && (
               <>
-                <textarea
-                  rows={2}
-                  placeholder="Done (one bullet per line)"
-                  value={doneLines}
-                  onChange={(e) => setDoneLines(e.target.value)}
-                  className="field resize-none"
-                />
-                <textarea
-                  rows={2}
-                  placeholder="In flight (one bullet per line)"
-                  value={inFlightLines}
-                  onChange={(e) => setInFlightLines(e.target.value)}
-                  className="field resize-none"
-                />
-                <textarea
-                  rows={2}
-                  placeholder="Next (one bullet per line)"
-                  value={nextLines}
-                  onChange={(e) => setNextLines(e.target.value)}
-                  className="field resize-none"
-                />
-                <textarea
-                  rows={2}
-                  placeholder="Open questions (one bullet per line)"
-                  value={questionLines}
-                  onChange={(e) => setQuestionLines(e.target.value)}
-                  className="field resize-none"
-                />
+                <FieldWithCopy value={doneLines} label="Done items" multiline>
+                  <textarea
+                    rows={2}
+                    placeholder="Done (one bullet per line)"
+                    value={doneLines}
+                    onChange={(e) => setDoneLines(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
+                <FieldWithCopy value={inFlightLines} label="In flight items" multiline>
+                  <textarea
+                    rows={2}
+                    placeholder="In flight (one bullet per line)"
+                    value={inFlightLines}
+                    onChange={(e) => setInFlightLines(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
+                <FieldWithCopy value={nextLines} label="Next items" multiline>
+                  <textarea
+                    rows={2}
+                    placeholder="Next (one bullet per line)"
+                    value={nextLines}
+                    onChange={(e) => setNextLines(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
+                <FieldWithCopy value={questionLines} label="Open questions" multiline>
+                  <textarea
+                    rows={2}
+                    placeholder="Open questions (one bullet per line)"
+                    value={questionLines}
+                    onChange={(e) => setQuestionLines(e.target.value)}
+                    className="field resize-none pr-9"
+                  />
+                </FieldWithCopy>
               </>
             )}
 

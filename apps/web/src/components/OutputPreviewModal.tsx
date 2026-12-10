@@ -22,6 +22,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  const [mdMode, setMdMode] = useState<"rendered" | "raw">("rendered");
   const [deleting, setDeleting] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -48,6 +49,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
 
     let cancelled = false;
     setViewport("desktop");
+    setMdMode("rendered");
 
     if (output.kind === "report") {
       setLoading(true);
@@ -142,9 +144,9 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-dialog fixed inset-3 z-50 flex flex-col overflow-hidden rounded-2xl bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] sm:inset-8"
+          className="anim-dialog fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--bg-elevated)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-8 sm:rounded-2xl sm:pt-0 sm:pb-0"
         >
-          <div className="flex items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3 sm:px-5">
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
             <div className="min-w-0">
               <Dialog.Title className="truncate text-[15px] font-semibold text-[var(--text-primary)]">
                 {output.title}
@@ -155,7 +157,28 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
               </p>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
+              {output.kind === "report" && isMarkdown && (
+                <div className="segmented mr-1 inline-flex">
+                  <button
+                    type="button"
+                    data-active={mdMode === "rendered" ? "true" : undefined}
+                    onClick={() => setMdMode("rendered")}
+                    className="hit-44 px-2 text-[12px]"
+                  >
+                    Read
+                  </button>
+                  <button
+                    type="button"
+                    data-active={mdMode === "raw" ? "true" : undefined}
+                    onClick={() => setMdMode("raw")}
+                    className="hit-44 px-2 text-[12px]"
+                  >
+                    Raw
+                  </button>
+                </div>
+              )}
+
               {output.kind === "mockup" && (
                 <div className="segmented mr-1 hidden sm:inline-flex">
                   <button
@@ -182,7 +205,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                   type="button"
                   disabled={copyStatus === "copying"}
                   onClick={() => void handleCopy()}
-                  className="btn btn-ghost btn-sm"
+                  className="btn btn-ghost btn-sm hit-44 min-h-[44px] sm:min-h-0"
                   aria-label={
                     copyStatus === "copied"
                       ? `Copied ${output.filename}`
@@ -236,22 +259,22 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
               )}
 
               <Dialog.Close asChild>
-                <button type="button" aria-label="Close preview" className="btn-icon btn-icon-sm">
+                <button type="button" aria-label="Close preview" className="btn-icon btn-icon-sm hit-44">
                   <X className="h-4 w-4" />
                 </button>
               </Dialog.Close>
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto bg-[var(--bg-canvas)] p-4 sm:p-6">
+          <div className="flex-1 overflow-auto bg-[var(--bg-canvas)] sm:p-6">
             {error && (
-              <div className="rounded-xl bg-[var(--bg-card)] px-4 py-3 text-[13px] text-[var(--status-err)]">
+              <div className="m-4 rounded-xl bg-[var(--bg-card)] px-4 py-3 text-[13px] text-[var(--status-err)]">
                 {error}
               </div>
             )}
 
             {output.kind === "image" && (
-              <div className="flex h-full items-center justify-center">
+              <div className="flex h-full items-center justify-center p-4 sm:p-0">
                 <img
                   src={contentUrl}
                   alt={output.title}
@@ -261,7 +284,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
             )}
 
             {output.kind === "mockup" && (
-              <div className="flex h-full justify-center">
+              <div className="flex h-full justify-center p-3 sm:p-0">
                 <iframe
                   title={output.title}
                   src={contentUrl}
@@ -274,14 +297,16 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
             )}
 
             {output.kind === "report" && (
-              <div className="mx-auto max-w-3xl rounded-xl bg-[var(--bg-surface)] p-5 hairline">
+              <div className="min-h-full bg-[var(--bg-surface)] px-4 py-4 sm:mx-auto sm:min-h-0 sm:max-w-3xl sm:rounded-xl sm:p-6 sm:hairline">
                 {loading ? (
                   <p className="text-[13px] text-[var(--text-muted)]">Loading report…</p>
                 ) : textContent !== null ? (
-                  isMarkdown ? (
-                    <Markdown>{textContent}</Markdown>
+                  isMarkdown && mdMode === "rendered" ? (
+                    <div className="break-words">
+                      <Markdown>{textContent}</Markdown>
+                    </div>
                   ) : (
-                    <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[12.5px] leading-relaxed text-[var(--text-primary)]">
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed text-[var(--text-primary)]">
                       {textContent}
                     </pre>
                   )

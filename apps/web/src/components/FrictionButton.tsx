@@ -3,6 +3,7 @@ import { Flag, LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { reportFriction } from "../api.ts";
 import { frictionReply } from "../utils/autoRunSupervisor.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
 
 type Phase = { kind: "idle" } | { kind: "sending" } | { kind: "done"; text: string } | { kind: "error"; text: string };
 
@@ -75,22 +76,24 @@ export function FrictionButton({ route, view }: { route: string; view: string })
             </p>
           ) : (
             <>
-              <textarea
-                autoFocus
-                value={note}
-                maxLength={600}
-                rows={3}
-                onChange={(e) => setNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    send();
-                  }
-                }}
-                placeholder="Had to scroll to find Resume after coming back"
-                aria-label="What got in your way"
-                className="mt-3 w-full resize-none rounded-[12px] bg-[var(--bg-card)] px-3 py-2.5 text-[14px] leading-snug text-[var(--text-primary)] outline-none placeholder:text-[var(--text-subtle)] focus-visible:shadow-[0_0_0_2px_var(--accent-soft)]"
-              />
+              <FieldWithCopy value={note} label="friction note" multiline className="mt-3">
+                <textarea
+                  autoFocus
+                  value={note}
+                  maxLength={600}
+                  rows={3}
+                  onChange={(e) => setNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      send();
+                    }
+                  }}
+                  placeholder="Had to scroll to find Resume after coming back"
+                  aria-label="What got in your way"
+                  className="w-full resize-none rounded-[12px] bg-[var(--bg-card)] py-2.5 pl-3 pr-9 text-[14px] leading-snug text-[var(--text-primary)] outline-none placeholder:text-[var(--text-subtle)] focus-visible:shadow-[0_0_0_2px_var(--accent-soft)]"
+                />
+              </FieldWithCopy>
               {phase.kind === "error" && (
                 <p role="alert" className="mt-2 text-[12.5px] text-[var(--status-err)]">
                   {phase.text}

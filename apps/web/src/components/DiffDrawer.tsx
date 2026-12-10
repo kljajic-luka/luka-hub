@@ -5,9 +5,11 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  ExternalLink,
   GitBranch,
   GitCommit,
   GitMerge,
+  GitPullRequest,
   Pencil,
   RefreshCw,
   ScanSearch,
@@ -19,11 +21,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   commitGitChanges,
   discardGitChanges,
+  fetchBranchPr,
   fetchGitDiff,
   fetchGitFile,
   fetchGitStatus,
+  mergeBranchPr,
   mergeWorktreeToMain,
-  renameWorktreeBranch
+  publishBranchPr,
+  renameWorktreeBranch,
+  type BranchPrInfo
 } from "../api.ts";
 import type { GitDiffResult, GitStatusResult } from "../types.ts";
 import {
@@ -35,6 +41,8 @@ import {
 import { copyToClipboard } from "../utils/format.ts";
 import { haptic } from "../utils/haptics.ts";
 import { copyOutputToClipboard, resolveDiffCopyMarkdownPath } from "../utils/outputCopy.ts";
+import { FieldWithCopy } from "./CopyFieldButton.tsx";
+import { Markdown } from "./Markdown.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 interface DiffDrawerProps {
@@ -74,6 +82,9 @@ export function DiffDrawer({
   const [branchDraft, setBranchDraft] = useState("");
   const [hunkCursor, setHunkCursor] = useState(0);
   const [markdownContent, setMarkdownContent] = useState<string | null>(null);
+  const [mdViewMode, setMdViewMode] = useState<"diff" | "reader">("diff");
+  const [prInfo, setPrInfo] = useState<BranchPrInfo | null>(null);
+  const [prBusy, setPrBusy] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
   const loadSeqRef = useRef(0);
   const diffScrollRef = useRef<HTMLDivElement>(null);
@@ -108,6 +119,18 @@ export function DiffDrawer({
       onStatusChange?.(st);
       setDiffResult(df);
       setHunkCursor(0);
+      const activeBranch = st.worktreeBranch || st.branch;
+      if (activeBranch && activeBranch !== "main" && activeBranch !== "master" && activeBranch !== "HEAD") {
+        void fetchBranchPr(workspaceId, threadId)
+          .then((res) => {
+            if (seq === loadSeqRef.current) setPrInfo(res.pr);
+          })
+          .catch(() => {
+            if (seq === loadSeqRef.current) setPrInfo(null);
+          });
+      } else {
+        setPrInfo(null);
+      }
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load git status/diff");
@@ -221,6 +244,52 @@ export function DiffDrawer({
     }
   }
 
+  async function handlePublishPr() {
+    if (prBusy || busy) return;
+    setPrBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await publishBranchPr({
+        workspaceId,
+        threadId,
+        title: threadTitle?.trim() || undefined
+      });
+      setPrInfo(res.pr);
+      setNotice(res.created ? `Opened PR #${res.pr.number}` : `Pushed updates to PR #${res.pr.number}`);
+      haptic("success");
+      await loadGit(selectedFile);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open pull request");
+    } finally {
+      setPrBusy(false);
+    }
+  }
+
+  async function handleMergePr() {
+    if (prBusy || busy) return;
+    setPrBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await mergeBranchPr({
+        workspaceId,
+        threadId,
+        prNumber: prInfo?.number,
+        waitForChecks: true
+      });
+      setPrInfo(res.pr);
+      setNotice(res.message);
+      haptic("success");
+      await loadGit(null);
+      await onAfterMutate();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not merge pull request");
+    } finally {
+      setPrBusy(false);
+    }
+  }
+
   function toggleWrapLines() {
     setWrapLines((prev) => {
       const next = !prev;
@@ -251,6 +320,7 @@ export function DiffDrawer({
     }
     setCopyStatus("idle");
     setMarkdownContent(null);
+    setMdViewMode("diff");
 
     if (!open || !copyMarkdownPath) return;
     let cancelled = false;
@@ -379,20 +449,22 @@ export function DiffDrawer({
                     }}
                     className="flex items-center gap-1"
                   >
-                    <input
-                      type="text"
-                      value={branchDraft}
-                      onChange={(e) => setBranchDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape") {
-                          setEditingBranch(false);
-                        }
-                      }}
-                      autoFocus
-                      aria-label="New branch name"
-                      placeholder="feat/concise-slug"
-                      className="h-8 min-w-0 max-w-48 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] px-2 font-mono text-[16px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none sm:h-7 sm:text-[12px]"
-                    />
+                    <FieldWithCopy value={branchDraft} label="branch name" className="min-w-0 flex-1">
+                      <input
+                        type="text"
+                        value={branchDraft}
+                        onChange={(e) => setBranchDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setEditingBranch(false);
+                          }
+                        }}
+                        autoFocus
+                        aria-label="New branch name"
+                        placeholder="feat/concise-slug"
+                        className="h-8 w-full min-w-0 max-w-52 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-card)] pl-2 pr-8 font-mono text-[16px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none sm:h-7 sm:text-[12px]"
+                      />
+                    </FieldWithCopy>
                     <button
                       type="submit"
                       disabled={busy || !branchDraft.trim()}
@@ -438,39 +510,59 @@ export function DiffDrawer({
 
             <div className="flex shrink-0 items-center gap-0.5">
               {copyMarkdownPath && (
-                <button
-                  type="button"
-                  disabled={copyStatus === "copying"}
-                  onClick={() => void handleCopyMarkdown()}
-                  aria-label={
-                    copyStatus === "copied"
-                      ? `Copied ${copyMarkdownPath}`
-                      : copyStatus === "error"
-                        ? `Copy failed for ${copyMarkdownPath}`
-                        : `Copy ${copyMarkdownPath}`
-                  }
-                  title={
-                    copyStatus === "copied"
-                      ? "Copied Markdown to clipboard"
-                      : copyStatus === "error"
-                        ? "Copy failed"
-                        : `Copy ${copyMarkdownPath}`
-                  }
-                  className="btn btn-ghost btn-sm mr-0.5"
-                >
-                  {copyStatus === "copied" ? (
-                    <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  <span className="hidden sm:inline">
-                    {copyStatus === "copied"
-                      ? "Copied"
-                      : copyStatus === "error"
-                        ? "Copy failed"
-                        : "Copy"}
-                  </span>
-                </button>
+                <>
+                  <div className="segmented mr-1 inline-flex">
+                    <button
+                      type="button"
+                      data-active={mdViewMode === "diff" ? "true" : undefined}
+                      onClick={() => setMdViewMode("diff")}
+                      className="hit-44 px-2 text-[12px]"
+                    >
+                      Diff
+                    </button>
+                    <button
+                      type="button"
+                      data-active={mdViewMode === "reader" ? "true" : undefined}
+                      onClick={() => setMdViewMode("reader")}
+                      className="hit-44 px-2 text-[12px]"
+                    >
+                      Read
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={copyStatus === "copying"}
+                    onClick={() => void handleCopyMarkdown()}
+                    aria-label={
+                      copyStatus === "copied"
+                        ? `Copied ${copyMarkdownPath}`
+                        : copyStatus === "error"
+                          ? `Copy failed for ${copyMarkdownPath}`
+                          : `Copy ${copyMarkdownPath}`
+                    }
+                    title={
+                      copyStatus === "copied"
+                        ? "Copied Markdown to clipboard"
+                        : copyStatus === "error"
+                          ? "Copy failed"
+                          : `Copy ${copyMarkdownPath}`
+                    }
+                    className="btn btn-ghost btn-sm hit-44 mr-0.5 min-h-[44px] sm:min-h-0"
+                  >
+                    {copyStatus === "copied" ? (
+                      <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {copyStatus === "copied"
+                        ? "Copied"
+                        : copyStatus === "error"
+                          ? "Copy failed"
+                          : "Copy"}
+                    </span>
+                  </button>
+                </>
               )}
               {hunkIndices.length > 1 && (
                 <div className="flex items-center gap-0.5 pr-1">
@@ -541,8 +633,64 @@ export function DiffDrawer({
               <GitMerge className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {branchDiff.aheadCommits} {branchDiff.aheadCommits === 1 ? "commit" : "commits"} ahead of{" "}
-                <span className="font-mono">{branchDiff.baseBranch}</span> — committed and ready to merge.
+                <span className="font-mono">{branchDiff.baseBranch}</span> — committed and ready to ship.
               </span>
+            </div>
+          )}
+
+          {status && (status.worktreeBranch || status.branch) && !["main", "master", "HEAD"].includes(status.worktreeBranch || status.branch) && (branchDiff || prInfo || status.ahead > 0) && (
+            <div className="mx-3.5 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[12.5px] sm:mx-5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" />
+                {prInfo ? (
+                  <>
+                    <a
+                      href={prInfo.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)] underline decoration-[var(--border-strong)] underline-offset-2"
+                    >
+                      PR #{prInfo.number}
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        prInfo.checkStatus === "failing"
+                          ? "bg-[var(--diff-del-bg)] text-[var(--status-err)]"
+                          : prInfo.checkStatus === "pending"
+                            ? "bg-[var(--bg-active)] text-[var(--status-warn)]"
+                            : "bg-[var(--diff-add-bg)] text-[var(--status-ok)]"
+                      }`}
+                    >
+                      {prInfo.checkStatus === "none" ? "Ready" : `Checks: ${prInfo.checkStatus}`}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-[var(--text-secondary)]">No pull request opened yet</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={prBusy || busy}
+                  onClick={() => void handlePublishPr()}
+                  className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-0"
+                >
+                  <GitPullRequest className="h-3.5 w-3.5" />
+                  {prInfo ? "Push update" : "Open PR"}
+                </button>
+                {prInfo && prInfo.state === "OPEN" && (
+                  <button
+                    type="button"
+                    disabled={prBusy || busy || prInfo.checkStatus === "failing"}
+                    onClick={() => void handleMergePr()}
+                    className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
+                  >
+                    <GitMerge className="h-3.5 w-3.5" />
+                    {prInfo.checkStatus === "pending" ? "Auto-merge" : "Squash & merge"}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -591,9 +739,19 @@ export function DiffDrawer({
             ))}
           </div>
 
-          {/* Unified diff */}
+          {/* Unified diff or Markdown reader */}
           <div ref={diffScrollRef} className="min-h-[30vh] flex-1 overflow-auto thin-scroll border-y border-[var(--border-hairline)] bg-[var(--bg-canvas)] font-mono text-[12px] leading-[1.65]">
-            {!hasDiffText ? (
+            {copyMarkdownPath && mdViewMode === "reader" ? (
+              <div className="min-h-full bg-[var(--bg-surface)] px-4 py-4 font-sans text-[14px] leading-relaxed sm:px-6">
+                {markdownContent !== null ? (
+                  <div className="mx-auto max-w-3xl break-words">
+                    <Markdown>{markdownContent}</Markdown>
+                  </div>
+                ) : (
+                  <p className="text-[13px] text-[var(--text-muted)]">Loading {copyMarkdownPath}…</p>
+                )}
+              </div>
+            ) : !hasDiffText ? (
               <div className="flex h-full min-h-[30vh] flex-col items-center justify-center gap-1 px-6 text-center">
                 <span className="font-sans text-[14px] text-[var(--text-secondary)]">Working tree is clean</span>
                 {status?.isWorktree && (
@@ -653,19 +811,21 @@ export function DiffDrawer({
                     </div>
                   )}
                   <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      placeholder="Commit message"
-                      value={commitMsg}
-                      onChange={(e) => setCommitMsg(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && commitMsg.trim() && !busy && !status?.clean) {
-                          e.preventDefault();
-                          void handleLocalCommit();
-                        }
-                      }}
-                      className="field min-w-0 flex-1"
-                    />
+                    <FieldWithCopy value={commitMsg} label="commit message" className="min-w-0 flex-1">
+                      <input
+                        type="text"
+                        placeholder="Commit message"
+                        value={commitMsg}
+                        onChange={(e) => setCommitMsg(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && commitMsg.trim() && !busy && !status?.clean) {
+                            e.preventDefault();
+                            void handleLocalCommit();
+                          }
+                        }}
+                        className="field w-full min-w-0 pr-9"
+                      />
+                    </FieldWithCopy>
                     <button
                       type="button"
                       disabled={busy || !commitMsg.trim() || status?.clean}
