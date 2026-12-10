@@ -1,7 +1,19 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Loader2, Mic, Moon, RotateCcw, Square, Trash2 } from "lucide-react";
+import { Check, Copy, History, Loader2, Mic, Moon, Play, RotateCcw, Square, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchVoiceStatus, transcribeAudio, warmVoice, type VoiceStatus } from "../api.ts";
+import {
+  deleteVoiceRecording,
+  fetchVoiceRecordingBlob,
+  fetchVoiceRecordings,
+  fetchVoiceStatus,
+  saveVoiceRecording,
+  transcribeAudio,
+  updateVoiceRecording,
+  warmVoice,
+  type HubVoiceRecording,
+  type HubVoiceRecordingStatus,
+  type VoiceStatus
+} from "../api.ts";
 import { joinTranscripts, pickRecorderMimeType, recordingToWavSegments } from "../utils/audio.ts";
 import {
   importNativeRecording,
@@ -23,25 +35,18 @@ import {
 import { PocketMode } from "./PocketMode.tsx";
 
 /**
- * Tap-to-talk dictation for the composer (ADR 0007, ADR 0021). Tap (or ⌘⇧Space /
- * Ctrl⇧Space) to start, tap again to stop; the recording is transcribed by the hub's
- * local whisper.cpp and the text is handed to `onTranscript`. Nothing is sent to an agent.
+ * Tap-to-talk dictation for the composer (ADR 0007, ADR 0021, ADR 0037).
  *
- * Long walks: up to 30 minutes, transcribed in ~4-minute pieces. Every chunk is saved
- * on the device as it arrives and deleted only once its text is in the composer, so a
- * failed transcription can be retried. Pocket mode keeps the screen awake but black,
- * because iOS stops a web app's microphone when the phone locks.
- *
- * Inside the Luka Hub iPhone app (ADR 0022) the app's native recorder is used instead: it
- * keeps recording while the phone is locked, so Pocket mode is not offered there. The
- * finished m4a is copied into the same IndexedDB store and goes through the same pieces →
- * /api/transcribe → composer flow.
+ * Every recording's chunks are written to IndexedDB while talking, then uploaded
+ * to the hub's `.hub/voice/` folder as soon as recording stops — before decoding,
+ * silence checking, or whisper inference. Both the audio and transcript stay on
+ * the hub for 7 days and appear in Recent recordings across devices.
  */
 
 type Phase = "idle" | "starting" | "recording" | "transcribing";
 
 const MAX_SECONDS = 30 * 60;
-/** Below this peak level the recording is treated as silence. */
+/** Below this peak level the automatic pass treats the recording as silent (manual retry bypasses it). */
 const SILENCE_PEAK = 0.01;
 
 type WakeLockSentinelLike = { release: () => Promise<void>; released?: boolean };
@@ -67,17 +72,25 @@ function unsupportedReason(): string | undefined {
   return undefined;
 }
 
-function formatElapsed(seconds: number): string {
+export function formatVoiceElapsed(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-function formatWhen(ts: number): string {
+export function formatVoiceWhen(ts: number | string): string {
   const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
   const sameDay = d.toDateString() === new Date().toDateString();
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return sameDay ? `Today ${time}` : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+
+export function voiceStatusTag(status: HubVoiceRecordingStatus): string | null {
+  if (status === "transcribed") return null;
+  if (status === "silent") return "Quiet";
+  if (status === "error") return "Failed";
+  return "Audio saved";
 }
 
 function isTouchDevice(): boolean {
@@ -86,10 +99,16 @@ function isTouchDevice(): boolean {
 
 export function VoiceButton({
   onTranscript,
-  onError
+  onError,
+  onBusyChange,
+  workspaceId,
+  threadId
 }: {
   onTranscript: (text: string) => void;
   onError: (message: string) => void;
+  onBusyChange?: (busy: boolean) => void;
+  workspaceId?: string;
+  threadId?: string | null;
 }) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -98,7 +117,13 @@ export function VoiceButton({
   const [pocket, setPocket] = useState(false);
   const [wakeLockHeld, setWakeLockHeld] = useState(false);
   const [pending, setPending] = useState<StoredRecording[]>([]);
-  const [pendingOpen, setPendingOpen] = useState(false);
+  const [recent, setRecent] = useState<HubVoiceRecording[]>([]);
+  const [retentionDays, setRetentionDays] = useState(7);
+  const [recentOpen, setRecentOpen] = useState(false);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [playUrl, setPlayUrl] = useState<string | null>(null);
+  const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -112,10 +137,30 @@ export function VoiceButton({
   const startedAtRef = useRef(0);
   const nativePollRef = useRef<number | null>(null);
   const nativeHandledRef = useRef<Set<string>>(new Set());
+  const playUrlRef = useRef<string | null>(null);
   phaseRef.current = phase;
 
   const native = useMemo(() => nativeVoice(), []);
   const browserReason = native ? undefined : unsupportedReason();
+
+  useEffect(() => {
+    onBusyChange?.(phase !== "idle");
+  }, [onBusyChange, phase]);
+
+  const stopPlayback = useCallback(() => {
+    if (playUrlRef.current) {
+      URL.revokeObjectURL(playUrlRef.current);
+      playUrlRef.current = null;
+    }
+    setPlayUrl(null);
+    setPlayingId(null);
+  }, []);
+
+  useEffect(() => stopPlayback, [stopPlayback]);
+
+  useEffect(() => {
+    if (!recentOpen) stopPlayback();
+  }, [recentOpen, stopPlayback]);
 
   const refreshPending = useCallback(async () => {
     try {
@@ -125,16 +170,27 @@ export function VoiceButton({
     }
   }, []);
 
+  const refreshRecent = useCallback(async () => {
+    try {
+      const data = await fetchVoiceRecordings();
+      setRecent(data.recordings ?? []);
+      if (typeof data.retentionDays === "number") setRetentionDays(data.retentionDays);
+    } catch {
+      // Keep any previously loaded list when offline or restarting.
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     fetchVoiceStatus()
       .then((s) => !cancelled && setStatus(s))
       .catch(() => !cancelled && setStatus({ available: false, running: false, reason: "Hub unreachable" }));
     void refreshPending();
+    void refreshRecent();
     return () => {
       cancelled = true;
     };
-  }, [refreshPending]);
+  }, [refreshPending, refreshRecent]);
 
   // ---- wake lock: keep the screen (and so the mic) on while recording ----
   const acquireWakeLock = useCallback(async () => {
@@ -170,52 +226,116 @@ export function VoiceButton({
   useEffect(() => releaseMic, [releaseMic]);
 
   /**
-   * Transcribes a recording piece by piece; keeps it on the device if anything fails.
-   * Resolves true once the recording is no longer needed (text in the composer, or silence).
+   * Saves the raw recording to `.hub/voice/` first (so decoding/whisper failures
+   * or quiet mic levels never lose audio), then transcribes piece by piece.
    */
   const transcribeStored = useCallback(
-    async (blob: Blob, stored: StoredRecording | null): Promise<boolean> => {
+    async (
+      blob: Blob,
+      stored: StoredRecording | null,
+      opts?: { hubRec?: HubVoiceRecording | null; ignoreSilence?: boolean; createdAt?: number }
+    ): Promise<boolean> => {
       setPhase("transcribing");
       setProgress(null);
+      let hubRec = opts?.hubRec ?? null;
       try {
-        const { segments, seconds, peak } = await recordingToWavSegments(blob);
-        if (seconds < 0.3 || peak < SILENCE_PEAK) {
-          if (stored) await deleteRecording(stored.id).catch(() => undefined);
-          onError("Didn't catch anything. Check the microphone and try again.");
-          return true;
+        if (!hubRec) {
+          if (blob.size === 0) {
+            if (stored) await deleteRecording(stored.id).catch(() => undefined);
+            onError("Didn't catch anything. Check the microphone and try again.");
+            return true;
+          }
+          try {
+            hubRec = await saveVoiceRecording(blob, {
+              mimeType: blob.type || stored?.mimeType || "audio/webm",
+              createdAt: stored?.createdAt ?? opts?.createdAt ?? Date.now(),
+              workspaceId,
+              threadId: threadId ?? undefined
+            });
+            if (stored) await deleteRecording(stored.id).catch(() => undefined);
+            void refreshRecent();
+          } catch (err) {
+            const message = err instanceof Error ? err.message : "Could not save recording to hub";
+            if (stored) {
+              await updateRecording(stored.id, { status: "recorded", lastError: message }).catch(() => undefined);
+              onError(`Voice: ${message}. Saved on this device — open Recent recordings to retry.`);
+            } else {
+              onError(`Voice: ${message}`);
+            }
+            return false;
+          }
         }
-        if (stored) await updateRecording(stored.id, { seconds, status: "recorded" }).catch(() => undefined);
-        const parts: string[] = [];
-        setProgress({ done: 0, total: segments.length });
-        for (let i = 0; i < segments.length; i += 1) {
-          const { text } = await transcribeAudio(segments[i]);
-          parts.push(text);
-          setProgress({ done: i + 1, total: segments.length });
-        }
-        const text = joinTranscripts(parts);
-        if (!text) {
-          onError("No speech recognised");
+
+        let decoded: Awaited<ReturnType<typeof recordingToWavSegments>>;
+        try {
+          decoded = await recordingToWavSegments(blob);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Could not decode the recording";
+          await updateVoiceRecording(hubRec.id, { status: "error", lastError: message }).catch(() => undefined);
+          onError(`Voice: ${message}. Audio is saved in Recent recordings.`);
           return false;
         }
-        onTranscript(text);
-        if (stored) await deleteRecording(stored.id).catch(() => undefined);
-        return true;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Voice input failed";
-        if (stored) {
-          await updateRecording(stored.id, { status: "recorded", lastError: message }).catch(() => undefined);
-          onError(`Voice: ${message}. Your recording is saved on this device: tap the mic to try again.`);
-        } else {
-          onError(`Voice: ${message}`);
+
+        const { segments, seconds, peak } = decoded;
+        if (!opts?.ignoreSilence && (seconds < 0.3 || peak < SILENCE_PEAK)) {
+          await updateVoiceRecording(hubRec.id, {
+            status: "silent",
+            seconds,
+            lastError: "Didn't catch anything (sound was very quiet)"
+          }).catch(() => undefined);
+          onError("Didn't catch anything — audio is saved in Recent recordings.");
+          return true;
         }
-        return false;
+
+        const parts: string[] = [];
+        setProgress({ done: 0, total: segments.length });
+        try {
+          for (let i = 0; i < segments.length; i += 1) {
+            const { text } = await transcribeAudio(segments[i]);
+            parts.push(text);
+            setProgress({ done: i + 1, total: segments.length });
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Transcription failed";
+          const partial = joinTranscripts(parts);
+          await updateVoiceRecording(hubRec.id, {
+            status: "error",
+            seconds,
+            lastError: message,
+            ...(partial ? { transcript: partial } : {})
+          }).catch(() => undefined);
+          onError(`Voice: ${message}. Audio is saved in Recent recordings — tap Transcribe to retry.`);
+          return false;
+        }
+
+        const text = joinTranscripts(parts);
+        if (!text) {
+          await updateVoiceRecording(hubRec.id, {
+            status: "silent",
+            seconds,
+            lastError: "No speech recognised"
+          }).catch(() => undefined);
+          onError("No speech recognised — audio is saved in Recent recordings.");
+          return false;
+        }
+
+        await updateVoiceRecording(hubRec.id, {
+          status: "transcribed",
+          seconds,
+          transcript: text,
+          lastError: null,
+          transcribedAt: new Date().toISOString()
+        }).catch(() => undefined);
+        onTranscript(text);
+        return true;
       } finally {
         setPhase("idle");
         setProgress(null);
         void refreshPending();
+        void refreshRecent();
       }
     },
-    [onError, onTranscript, refreshPending]
+    [onError, onTranscript, refreshPending, refreshRecent, threadId, workspaceId]
   );
 
   // ---- iPhone app: native recorder (ADR 0022) ----
@@ -233,7 +353,7 @@ export function VoiceButton({
     nativePollRef.current = window.setInterval(() => void syncNativeRef.current(), 500);
   }, [stopNativePolling]);
 
-  /** Copies a finished native recording into IndexedDB, then transcribes it. */
+  /** Copies a finished native recording into IndexedDB, then uploads & transcribes it. */
   const finishNative = useCallback(
     async (rec: NativeRecording) => {
       if (!native || nativeHandledRef.current.has(rec.id)) return;
@@ -247,8 +367,8 @@ export function VoiceButton({
           setPhase("idle");
           return;
         }
-        const finished = await transcribeStored(imported.blob, imported.stored);
-        // IndexedDB refused it, so the app kept its copy: drop that too once the text is in.
+        const finished = await transcribeStored(imported.blob, imported.stored, { createdAt: rec.createdAt });
+        // IndexedDB refused it, so the app kept its copy: drop that too once saved on the hub / finished.
         if (finished && !imported.stored) await native.remove(rec.id).catch(() => undefined);
       } catch (err) {
         setPhase("idle");
@@ -274,7 +394,7 @@ export function VoiceButton({
       }
       if (imported > 0) {
         void refreshPending();
-        onError(`${imported === 1 ? "A voice note" : `${imported} voice notes`} from the app ${imported === 1 ? "is" : "are"} saved: tap the mic to transcribe.`);
+        onError(`${imported === 1 ? "A voice note" : `${imported} voice notes`} from the app ${imported === 1 ? "is" : "are"} saved: open Recent recordings to transcribe.`);
       }
     },
     [native, onError, refreshPending]
@@ -315,18 +435,18 @@ export function VoiceButton({
 
   useEffect(() => {
     if (!native) return;
-    const syncNative = () => syncNativeRef.current();
-    void syncNative();
+    const sync = () => syncNativeRef.current();
+    void sync();
     function onNativeEvent(e: Event) {
       const detail = (e as CustomEvent<NativeVoiceEvent>).detail;
       if (detail?.event === "started" || detail?.event === "paused" || detail?.event === "resumed") {
         setElapsed(detail.elapsed);
       } else {
-        void syncNative();
+        void sync();
       }
     }
     function onVisible() {
-      if (document.visibilityState === "visible") void syncNative();
+      if (document.visibilityState === "visible") void sync();
     }
     window.addEventListener("lukavoice", onNativeEvent);
     document.addEventListener("visibilitychange", onVisible);
@@ -403,10 +523,11 @@ export function VoiceButton({
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || mimeType || "audio/webm" });
         const stored = storedRef.current;
+        const createdAt = startedAtRef.current || Date.now();
         releaseMic();
         void saveChainRef.current.then(() => {
           storedRef.current = null;
-          return transcribeStored(blob, stored);
+          return transcribeStored(blob, stored, { createdAt });
         });
       };
       // If iOS ends the track (phone locked, call, Siri), finish with what we have.
@@ -456,12 +577,12 @@ export function VoiceButton({
       const track = streamRef.current?.getAudioTracks()[0];
       const recorder = recorderRef.current;
       const cutOff = !track || track.readyState === "ended" || !recorder || recorder.state === "inactive";
-      const at = formatElapsed((hiddenAt - startedAtRef.current) / 1000);
+      const at = formatVoiceElapsed((hiddenAt - startedAtRef.current) / 1000);
       if (cutOff) {
         onError(`The phone locked and iOS stopped the mic at ${at}. Everything up to then is saved. Use Pocket mode to keep going.`);
         stop();
       } else if (away > 3) {
-        onError(`The hub was in the background for ${formatElapsed(away)} from ${at}; that part may be missing. Pocket mode avoids this.`);
+        onError(`The hub was in the background for ${formatVoiceElapsed(away)} from ${at}; that part may be missing. Pocket mode avoids this.`);
       }
     }
     document.addEventListener("visibilitychange", onVisibility);
@@ -475,10 +596,10 @@ export function VoiceButton({
 
   const retryPending = useCallback(
     async (rec: StoredRecording) => {
-      setPendingOpen(false);
+      setRecentOpen(false);
       try {
         const blob = await loadRecordingBlob(rec);
-        await transcribeStored(blob, rec);
+        await transcribeStored(blob, rec, { ignoreSilence: true });
       } catch (err) {
         onError(err instanceof Error ? `Voice: ${err.message}` : "Could not load the saved recording");
       }
@@ -495,8 +616,77 @@ export function VoiceButton({
     [refreshPending]
   );
 
+  const retryHubRecording = useCallback(
+    async (rec: HubVoiceRecording) => {
+      setRecentOpen(false);
+      setPhase("transcribing");
+      try {
+        const blob = await fetchVoiceRecordingBlob(rec.id);
+        await transcribeStored(blob, null, { hubRec: rec, ignoreSilence: true });
+      } catch (err) {
+        setPhase("idle");
+        onError(err instanceof Error ? `Voice: ${err.message}` : "Could not load the saved recording");
+      }
+    },
+    [onError, transcribeStored]
+  );
+
+  const discardHubRecording = useCallback(
+    async (rec: HubVoiceRecording) => {
+      if (!window.confirm("Delete this saved recording? It can't be recovered.")) return;
+      if (playingId === rec.id) stopPlayback();
+      try {
+        await deleteVoiceRecording(rec.id);
+        void refreshRecent();
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Could not delete recording");
+      }
+    },
+    [onError, playingId, refreshRecent, stopPlayback]
+  );
+
+  const togglePlayback = useCallback(
+    async (rec: HubVoiceRecording) => {
+      if (playingId === rec.id) {
+        stopPlayback();
+        return;
+      }
+      stopPlayback();
+      setLoadingAudioId(rec.id);
+      try {
+        const blob = await fetchVoiceRecordingBlob(rec.id);
+        const url = URL.createObjectURL(blob);
+        playUrlRef.current = url;
+        setPlayUrl(url);
+        setPlayingId(rec.id);
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Could not play recording");
+      } finally {
+        setLoadingAudioId((cur) => (cur === rec.id ? null : cur));
+      }
+    },
+    [onError, playingId, stopPlayback]
+  );
+
+  const copyTranscript = useCallback(
+    async (rec: HubVoiceRecording) => {
+      if (!rec.transcript) return;
+      try {
+        await navigator.clipboard.writeText(rec.transcript);
+        setCopiedId(rec.id);
+        window.setTimeout(() => {
+          setCopiedId((cur) => (cur === rec.id ? null : cur));
+        }, 1500);
+      } catch {
+        onError("Could not copy transcript to clipboard");
+      }
+    },
+    [onError]
+  );
+
   const disabledReason = browserReason ?? (status && !status.available ? status.reason : undefined);
   const usable = !disabledReason && status !== null;
+  const transcribeReady = status?.available === true;
 
   // ⌘⇧Space / Ctrl⇧Space toggles dictation while the hub is focused.
   useEffect(() => {
@@ -536,7 +726,7 @@ export function VoiceButton({
           className="hit-44 inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--bg-active)] pl-2.5 pr-3 text-[13px] tabular-nums text-[var(--text-primary)] transition-opacity hover:opacity-85"
         >
           <span className="voice-dot h-2 w-2 rounded-full bg-[var(--status-err)]" aria-hidden />
-          {formatElapsed(elapsed)}
+          {formatVoiceElapsed(elapsed)}
           <Square className="ml-0.5 h-3 w-3 fill-current" />
         </button>
         {pocket && (
@@ -564,79 +754,217 @@ export function VoiceButton({
   }
 
   const busy = phase === "starting" || phase === "transcribing";
+  const attentionCount = pending.length + recent.filter((r) => r.status !== "transcribed").length;
+  const hasSaved = pending.length > 0 || recent.length > 0;
+
   const micButton = (
     <button
       type="button"
-      onClick={pending.length > 0 && !busy ? undefined : toggle}
+      onClick={toggle}
       disabled={!usable || busy}
-      aria-label={
-        phase === "transcribing" ? "Transcribing" : pending.length > 0 ? `Dictate (${pending.length} saved)` : "Dictate"
-      }
+      aria-label={phase === "transcribing" ? "Transcribing" : "Dictate"}
       title={disabledReason ?? (phase === "transcribing" ? "Transcribing…" : "Dictate (⌘⇧Space)")}
-      className="btn-icon btn-icon-sm relative mr-1 !h-8 !w-8"
+      className="btn-icon btn-icon-sm hit-44 relative !h-8 !w-8"
     >
       {busy ? <Loader2 className="h-[18px] w-[18px] animate-spin" /> : <Mic className="h-[18px] w-[18px]" />}
-      {pending.length > 0 && !busy && (
-        <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--status-warn)] px-1 text-[10px] font-semibold text-black">
-          {pending.length}
-        </span>
-      )}
     </button>
   );
 
-  if (pending.length === 0 || busy) return micButton;
+  if (!hasSaved || busy) {
+    return <span className="mr-1 inline-flex items-center">{micButton}</span>;
+  }
 
   return (
-    <Popover.Root open={pendingOpen} onOpenChange={setPendingOpen}>
-      <Popover.Trigger asChild>{micButton}</Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          side="top"
-          align="end"
-          sideOffset={10}
-          collisionPadding={12}
-          className="menu anim-pop w-[min(20rem,calc(100vw-24px))] p-1.5"
-        >
-          <div className="menu-label">Saved recordings</div>
-          {pending.map((rec) => (
-            <div key={rec.id} className="flex items-center gap-2 px-2.5 py-1.5">
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-medium">
-                  {formatWhen(rec.createdAt)}
-                  {rec.seconds ? ` · ${formatElapsed(rec.seconds)}` : ""}
-                </span>
-                {rec.lastError && (
-                  <span className="block truncate text-[11.5px] text-[var(--status-warn)]">{rec.lastError}</span>
-                )}
-              </span>
-              <button type="button" className="btn btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7" onClick={() => void retryPending(rec)}>
-                <RotateCcw className="h-3 w-3" />
-                Transcribe
-              </button>
-              <button
-                type="button"
-                aria-label="Delete saved recording"
-                className="btn-icon btn-icon-sm !h-7 !w-7"
-                onClick={() => void discardPending(rec)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))}
-          <div className="menu-sep" />
+    <span className="mr-1 inline-flex items-center gap-0.5">
+      <Popover.Root
+        open={recentOpen}
+        onOpenChange={(open) => {
+          setRecentOpen(open);
+          if (open) {
+            void refreshPending();
+            void refreshRecent();
+          }
+        }}
+      >
+        <Popover.Trigger asChild>
           <button
             type="button"
-            className="menu-item"
-            onClick={() => {
-              setPendingOpen(false);
-              void start();
-            }}
+            aria-label={
+              attentionCount > 0 ? `Recent recordings (${attentionCount} untranscribed)` : "Recent recordings"
+            }
+            title={`Recent recordings (${recent.length + pending.length})`}
+            className="btn-icon btn-icon-sm hit-44 relative !h-8 !w-8"
           >
-            <Mic className="h-4 w-4" />
-            New recording
+            <History className="h-[16px] w-[16px]" />
+            {attentionCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--status-warn)] px-1 text-[10px] font-semibold text-black">
+                {attentionCount}
+              </span>
+            )}
           </button>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            side="top"
+            align="end"
+            sideOffset={10}
+            collisionPadding={12}
+            className="menu anim-pop w-[min(22rem,calc(100vw-24px))] p-1.5"
+          >
+            <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
+              <span className="text-[11.5px] font-medium text-[var(--text-subtle)]">Recent recordings</span>
+              <span className="text-[11px] text-[var(--text-subtle)]">Kept {retentionDays} days</span>
+            </div>
+
+            <div className="max-h-[min(24rem,60dvh)] overflow-y-auto">
+              {pending.length > 0 && (
+                <>
+                  <div className="menu-label">On this device</div>
+                  {pending.map((rec) => (
+                    <div key={rec.id} className="rounded-[9px] px-2.5 py-2 hover:bg-[var(--bg-hover)]">
+                      <div className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-medium">
+                            {formatVoiceWhen(rec.createdAt)}
+                            {rec.seconds ? ` · ${formatVoiceElapsed(rec.seconds)}` : ""}
+                          </span>
+                          {rec.lastError && (
+                            <span className="block truncate text-[11.5px] text-[var(--status-warn)]">
+                              {rec.lastError}
+                            </span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7"
+                          onClick={() => void retryPending(rec)}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Transcribe
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Delete saved recording"
+                          className="btn-icon btn-icon-sm hit-44 !h-7 !w-7"
+                          onClick={() => void discardPending(rec)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {recent.length > 0 && <div className="menu-sep" />}
+                </>
+              )}
+
+              {recent.map((rec) => {
+                const tag = voiceStatusTag(rec.status);
+                const isPlaying = playingId === rec.id;
+                const isLoadingAudio = loadingAudioId === rec.id;
+                return (
+                  <div key={rec.id} className="rounded-[9px] px-2.5 py-2 hover:bg-[var(--bg-hover)]">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium">
+                          <span>{formatVoiceWhen(rec.createdAt)}</span>
+                          {typeof rec.seconds === "number" && rec.seconds > 0 && (
+                            <span className="tabular-nums text-[var(--text-secondary)]">
+                              · {formatVoiceElapsed(rec.seconds)}
+                            </span>
+                          )}
+                          {tag && (
+                            <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--status-warn)]">
+                              {tag}
+                            </span>
+                          )}
+                        </div>
+                        {rec.transcript ? (
+                          <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--text-secondary)]">
+                            {rec.transcript}
+                          </p>
+                        ) : rec.lastError ? (
+                          <p className="mt-0.5 truncate text-[11.5px] text-[var(--status-warn)]">{rec.lastError}</p>
+                        ) : null}
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label="Delete saved recording"
+                        title="Delete recording"
+                        className="btn-icon btn-icon-sm hit-44 !h-7 !w-7 shrink-0"
+                        onClick={() => void discardHubRecording(rec)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {rec.transcript && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm min-h-[44px] !px-2.5 !text-[12px] sm:min-h-0 sm:!h-7"
+                            onClick={() => {
+                              onTranscript(rec.transcript as string);
+                              setRecentOpen(false);
+                            }}
+                          >
+                            Use
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7"
+                            onClick={() => void copyTranscript(rec)}
+                          >
+                            {copiedId === rec.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                            {copiedId === rec.id ? "Copied" : "Copy"}
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isLoadingAudio}
+                        className="btn btn-ghost btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7"
+                        onClick={() => void togglePlayback(rec)}
+                      >
+                        {isLoadingAudio ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : isPlaying ? (
+                          <Square className="h-3 w-3 fill-current" />
+                        ) : (
+                          <Play className="h-3 w-3" />
+                        )}
+                        {isPlaying ? "Stop" : "Play"}
+                      </button>
+
+                      {transcribeReady && (
+                        <button
+                          type="button"
+                          className={
+                            rec.status === "transcribed"
+                              ? "btn btn-ghost btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7"
+                              : "btn btn-sm min-h-[44px] !px-2.5 !text-[12px] sm:min-h-0 sm:!h-7"
+                          }
+                          onClick={() => void retryHubRecording(rec)}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          {rec.status === "transcribed" ? "Re-transcribe" : "Transcribe"}
+                        </button>
+                      )}
+                    </div>
+
+                    {isPlaying && playUrl && (
+                      <audio controls autoPlay src={playUrl} className="mt-2 h-8 w-full" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      {micButton}
+    </span>
   );
 }

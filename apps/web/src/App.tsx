@@ -1530,6 +1530,7 @@ export function App() {
 
   // ADR 0021: after a long voice note, the composer offers Tidy up for it.
   const [voiceNote, setVoiceNote] = useState<{ raw: string } | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
 
   const handleVoiceTranscript = useCallback(
     (text: string) => {
@@ -3563,7 +3564,7 @@ export function App() {
     return label ? `${label}${agy?.selection.effort ? ` (${agy.selection.effort})` : ""}` : null;
   }, [accountsState.accounts]);
 
-  canAutoReloadRef.current = !anyRunBusy && Object.keys(draftsByThread).length === 0;
+  canAutoReloadRef.current = !anyRunBusy && !voiceBusy && Object.keys(draftsByThread).length === 0;
 
   const { fraction: contextFraction } = useMemo(
     () => resolveThreadContextUsage(activeThread, selectedAgent, activeAccountModel),
@@ -4488,7 +4489,13 @@ export function App() {
                           <Sparkles className="h-[17px] w-[17px]" />
                         )}
                       </button>
-                      <VoiceButton onTranscript={handleVoiceTranscript} onError={showToast} />
+                      <VoiceButton
+                        onTranscript={handleVoiceTranscript}
+                        onError={showToast}
+                        onBusyChange={setVoiceBusy}
+                        workspaceId={activeWorkspaceId}
+                        threadId={activeThreadId}
+                      />
                       {busy && !sending && !stopping && prompt.trim() && (
                         <button
                           type="submit"

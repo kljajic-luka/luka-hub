@@ -165,6 +165,13 @@ import {
   isWav,
   type Transcriber
 } from "./transcribe.js";
+import {
+  MAX_VOICE_RECORDING_BYTES,
+  VOICE_RETENTION_DAYS,
+  VoiceRecordingStore,
+  isValidVoiceRecordingId,
+  type VoiceRecordingStatus
+} from "./voiceStore.js";
 import { isPathWithinRoot, WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
@@ -207,6 +214,8 @@ export interface AppServerDeps {
   sseHeartbeatMs?: number;
   /** Local speech-to-text for the mic button (whisper.cpp). Absent: voice is off. */
   transcriber?: Transcriber;
+  /** Override 7-day retention for `.hub/voice/` recordings (mainly for tests). */
+  voiceRetentionMs?: number;
   /** Subscription usage + model/thinking pickers (Claude Code, Antigravity). */
   accounts?: AccountsService;
   /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
@@ -454,6 +463,14 @@ export function createAppServer(deps: AppServerDeps) {
         : process.cwd())
   );
   const db = deps.db ?? new HubDatabase(deps.dbPath ?? ":memory:");
+  const voiceStore = new VoiceRecordingStore(path.join(hubDir, ".hub", "voice"), {
+    retentionMs: deps.voiceRetentionMs
+  });
+  void voiceStore.pruneExpired().catch(() => undefined);
+  const voicePruneTimer = setInterval(() => {
+    void voiceStore.pruneExpired().catch(() => undefined);
+  }, 60 * 60_000);
+  voicePruneTimer.unref?.();
   db.markOrphanedRunsInterrupted();
   const workspaces = new WorkspaceRegistry({
     db,
@@ -1368,7 +1385,7 @@ export function createAppServer(deps: AppServerDeps) {
     onError: (c) => c.json({ error: "Request body too large" }, 413)
   });
   app.use("/api/*", async (c, next) => {
-    if (c.req.path === "/api/transcribe") {
+    if (c.req.path === "/api/transcribe" || (c.req.path === "/api/voice/recordings" && c.req.method === "POST")) {
       await next();
       return;
     }
@@ -3829,6 +3846,150 @@ export function createAppServer(deps: AppServerDeps) {
     }
   );
 
+  // Recent voice recordings (ADR 0037): raw audio + metadata/transcripts saved in `.hub/voice/` for 7 days.
+  app.get("/api/voice/recordings", async (c) => {
+    const recordings = await voiceStore.list();
+    return c.json({ recordings, retentionDays: VOICE_RETENTION_DAYS });
+  });
+
+  app.post(
+    "/api/voice/recordings",
+    bodyLimit({
+      maxSize: MAX_VOICE_RECORDING_BYTES,
+      onError: (c) => c.json({ error: "Recording too large" }, 413)
+    }),
+    async (c) => {
+      const audio = Buffer.from(await c.req.arrayBuffer());
+      if (audio.length === 0) throw new HttpError(400, "Recording audio is empty");
+      if (audio.length > MAX_VOICE_RECORDING_BYTES) throw new HttpError(413, "Recording too large");
+      const mimeType = c.req.query("mimeType") || c.req.header("content-type") || "audio/webm";
+      const createdAt = c.req.query("createdAt");
+      const secondsRaw = c.req.query("seconds");
+      const secondsParsed = secondsRaw !== undefined ? Number(secondsRaw) : undefined;
+      const seconds =
+        secondsParsed !== undefined && Number.isFinite(secondsParsed) && secondsParsed >= 0
+          ? secondsParsed
+          : undefined;
+      const workspaceId = c.req.query("workspaceId");
+      const threadId = c.req.query("threadId");
+      const recording = await voiceStore.create({
+        audio,
+        mimeType,
+        createdAt,
+        seconds,
+        workspaceId,
+        threadId
+      });
+      return c.json({ recording }, 201);
+    }
+  );
+
+  app.patch("/api/voice/recordings/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!isValidVoiceRecordingId(id)) throw new HttpError(400, "Invalid recording id");
+    const body = await readJsonBody<{
+      status?: string;
+      seconds?: number;
+      transcript?: string;
+      lastError?: string | null;
+      transcribedAt?: string;
+    }>(c);
+    const validStatuses = new Set<VoiceRecordingStatus>(["uploaded", "transcribed", "silent", "error"]);
+    if (body.status !== undefined && !validStatuses.has(body.status as VoiceRecordingStatus)) {
+      throw new HttpError(400, "Invalid recording status");
+    }
+    if (body.seconds !== undefined && (typeof body.seconds !== "number" || !Number.isFinite(body.seconds) || body.seconds < 0)) {
+      throw new HttpError(400, "Invalid recording duration");
+    }
+    if (body.transcript !== undefined && typeof body.transcript !== "string") {
+      throw new HttpError(400, "Invalid transcript");
+    }
+    if (body.lastError !== undefined && body.lastError !== null && typeof body.lastError !== "string") {
+      throw new HttpError(400, "Invalid lastError");
+    }
+    const updated = await voiceStore.update(id, {
+      status: body.status as VoiceRecordingStatus | undefined,
+      seconds: body.seconds,
+      transcript: body.transcript,
+      lastError: body.lastError,
+      transcribedAt: typeof body.transcribedAt === "string" ? body.transcribedAt : undefined
+    });
+    if (!updated) throw new HttpError(404, `Unknown recording: ${id}`);
+    return c.json({ recording: updated });
+  });
+
+  app.get("/api/voice/recordings/:id/audio", async (c) => {
+    const id = c.req.param("id");
+    if (!isValidVoiceRecordingId(id)) throw new HttpError(400, "Invalid recording id");
+    const rec = await voiceStore.get(id);
+    if (!rec) throw new HttpError(404, `Unknown recording: ${id}`);
+    let absPath: string;
+    try {
+      absPath = voiceStore.resolveAudioPath(rec.audioFile);
+    } catch {
+      throw new HttpError(403, "Recording audio path is invalid");
+    }
+    let content: Buffer;
+    try {
+      const stat = await fs.lstat(absPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new HttpError(403, "Recording audio must be a regular file");
+      }
+      content = await fs.readFile(absPath);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(404, "Recording audio file not found on disk");
+    }
+
+    const total = content.length;
+    const baseHeaders: Record<string, string> = {
+      "content-type": rec.mimeType || "application/octet-stream",
+      "accept-ranges": "bytes",
+      "content-disposition": `inline; filename="${rec.audioFile}"`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, max-age=3600"
+    };
+    const rangeHeader = c.req.header("range");
+    if (rangeHeader) {
+      const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+      if (!match || (match[1] === "" && match[2] === "")) {
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": `bytes */${total}` }
+        });
+      }
+      const start = match[1] === "" ? Math.max(0, total - Number(match[2])) : Number(match[1]);
+      const end = match[1] === "" || match[2] === "" ? total - 1 : Math.min(total - 1, Number(match[2]));
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": `bytes */${total}` }
+        });
+      }
+      const slice = content.subarray(start, end + 1);
+      return new Response(new Uint8Array(slice), {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          "content-range": `bytes ${start}-${end}/${total}`,
+          "content-length": String(slice.length)
+        }
+      });
+    }
+    return new Response(new Uint8Array(content), {
+      status: 200,
+      headers: { ...baseHeaders, "content-length": String(total) }
+    });
+  });
+
+  app.delete("/api/voice/recordings/:id", async (c) => {
+    const id = c.req.param("id");
+    if (!isValidVoiceRecordingId(id)) throw new HttpError(400, "Invalid recording id");
+    const removed = await voiceStore.remove(id);
+    if (!removed) throw new HttpError(404, `Unknown recording: ${id}`);
+    return c.json({ ok: true });
+  });
+
   // Subscription accounts: 5-hour / weekly usage and model + thinking pickers.
   function requireAccounts(): AccountsService {
     if (!deps.accounts) throw new HttpError(503, "Account usage is not configured on this hub");
@@ -4882,6 +5043,7 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   const server = createAdaptorServer({ fetch: app.fetch });
+  server.on("close", () => clearInterval(voicePruneTimer));
 
   return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, stopRetroScheduler, grokDropPoller };
 }
