@@ -6,6 +6,8 @@
  * agent: the result only goes back to the composer.
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -329,6 +331,8 @@ export function mustKeepTokens(text: string): string[] {
 export interface TidyCheck {
   invented: string[];
   dropped: string[];
+  /** Files Luka's own text names that the project doesn't have (kept as written, but flagged). */
+  unknownInRequest: string[];
 }
 
 /**
@@ -341,6 +345,8 @@ export function checkTidyResult(opts: {
   output: string;
   repoFiles: string[];
   contextBlock?: string;
+  /** The repo on disk, so ignored files that exist (`.hub/hub.sqlite`) count as real. */
+  repoRoot?: string;
 }): TidyCheck {
   const source = [opts.original, ...(opts.answers ?? []).map((a) => `${a.question} ${a.answer}`), opts.contextBlock ?? ""]
     .join("\n")
@@ -352,14 +358,26 @@ export function checkTidyResult(opts: {
     const parts = f.split("/");
     for (let i = 1; i < parts.length; i++) dirSet.add(parts.slice(0, i).join("/"));
   }
+  const inProject = (p: string) => {
+    const trimmed = p.toLowerCase().replace(/^\.\//, "").replace(/\/$/, "");
+    if (fileSet.has(trimmed) || dirSet.has(trimmed) || baseSet.has(trimmed)) return true;
+    for (const f of fileSet) if (f.endsWith(`/${trimmed}`)) return true;
+    return Boolean(opts.repoRoot && existsSync(path.join(opts.repoRoot, p.replace(/^\.\//, ""))));
+  };
+  // A template ("YYYY-MM-DD-slug.md", "<id>.md") names no real file.
+  const isTemplate = (p: string) => /YYYY|<|>|\*|\{/.test(p);
   const invented = extractPaths(opts.output).filter((p) => {
     const lower = p.toLowerCase().replace(/^\.\//, "");
     if (source.includes(lower)) return false;
-    const trimmed = lower.replace(/\/$/, "");
-    if (fileSet.has(trimmed) || dirSet.has(trimmed) || baseSet.has(trimmed)) return false;
-    for (const f of fileSet) if (f.endsWith(`/${trimmed}`)) return false;
-    return true;
+    return !inProject(p);
   });
+  // Absolute and home paths point outside the repo, so the file list can't judge them.
+  const unknownInRequest =
+    fileSet.size === 0 ? [] : extractPaths(opts.original).filter(
+          // Only real paths: a bare name ("PROFILE.md") may live in another repo, or be the end
+          // of a path with spaces in it.
+          (p) => p.includes("/") && !/^(\/|~)/.test(p) && !isTemplate(p) && !inProject(p)
+        );
   const out = opts.output.toLowerCase();
   const normalize = (s: string) => s.toLowerCase().replace(/,/g, "");
   const outNumbers = normalize(opts.output);
@@ -370,7 +388,7 @@ export function checkTidyResult(opts: {
     if (/^[\d.,:%]+$/.test(t) && outNumbers.includes(normalize(t))) return false;
     return true;
   });
-  return { invented, dropped };
+  return { invented, dropped, unknownInRequest };
 }
 
 export interface TidyRunner {
@@ -411,6 +429,7 @@ export async function runPromptTidy(opts: {
   text: string;
   context: TidyContext;
   repoFiles: string[];
+  repoRoot?: string;
   answers?: TidyAnswer[];
   skippedQuestions?: boolean;
   runners: TidyRunner[];
@@ -448,7 +467,14 @@ export async function runPromptTidy(opts: {
     if (reply.kind === "questions") return { status: "questions", questions: reply.questions, ...meta };
 
     const check = (output: string) =>
-      checkTidyResult({ original: opts.text, answers: opts.answers, output, repoFiles: opts.repoFiles, contextBlock: opts.context.block });
+      checkTidyResult({
+        original: opts.text,
+        answers: opts.answers,
+        output,
+        repoFiles: opts.repoFiles,
+        contextBlock: opts.context.block,
+        ...(opts.repoRoot ? { repoRoot: opts.repoRoot } : {})
+      });
     let text = reply.text;
     let result = check(text);
     if (result.invented.length > 0 || result.dropped.length > 0) {
@@ -472,6 +498,9 @@ export async function runPromptTidy(opts: {
       }
     }
     const warnings: string[] = [];
+    if (result.unknownInRequest.length > 0) {
+      warnings.push(`Your text names ${result.unknownInRequest.join(", ")}, which isn't in the project. The agent will have to find the right file.`);
+    }
     if (result.invented.length > 0) {
       warnings.push(`Mentions ${result.invented.join(", ")}, which isn't in your text or the project. Check it before sending.`);
     }

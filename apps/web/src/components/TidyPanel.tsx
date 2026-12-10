@@ -101,12 +101,18 @@ export function TidyPanel({ state, onCancel, onRetry, onClose, onToggle, onUndo,
           <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
           <span className="min-w-[12rem] flex-1 truncate">
             {state.editedMeanwhile
-              ? "Tidied version is ready. You kept typing, so your text stays in the box."
+              ? "You kept typing, so your text stays. The tidied version doesn't have your newest words."
               : showing === "tidied"
                 ? `Tidied by ${result.agentName}${secs}. Edit it freely.`
                 : `Showing your original. Tidied by ${result.agentName}.`}
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            {state.editedMeanwhile && (
+              <button type="button" className={smallBtn} onClick={onRetry}>
+                <RotateCcw aria-hidden className="h-3 w-3" />
+                Tidy again
+              </button>
+            )}
             <div className="segmented shrink-0" role="group" aria-label="Which version is in the box">
               <button type="button" aria-pressed={showing === "original"} data-active={showing === "original"} onClick={showing === "original" ? undefined : onToggle}>
                 Original

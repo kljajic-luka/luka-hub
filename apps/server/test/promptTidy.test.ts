@@ -127,6 +127,17 @@ describe("invention and loss checks", () => {
     expect(check.dropped).toEqual([]);
   });
 
+  it("flags a file Luka named that the project lacks, but not templates or real ignored files", () => {
+    const check = checkTidyResult({
+      original: "fix src/utils/scrollMagic.ts, see docs/ideas/YYYY-MM-DD-slug.md, apps/web/src/App.tsx and /Users/me/x/y.md",
+      output: "Fix src/utils/scrollMagic.ts.",
+      repoFiles: FILES
+    });
+    expect(check.unknownInRequest).toEqual(["src/utils/scrollMagic.ts"]);
+    expect(check.invented).toEqual([]);
+    expect(checkTidyResult({ original: "fix a/b/c.ts", output: "x", repoFiles: [] }).unknownInRequest).toEqual([]);
+  });
+
   it("flags a dropped number, and accepts 1,500 written as 1500", () => {
     const check = checkTidyResult({ original: "wait 1,500 ms then 30 s", output: "Wait 1500 ms.", repoFiles: [] });
     expect(check.dropped).toEqual(["30"]);
