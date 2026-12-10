@@ -1626,13 +1626,19 @@ export function App() {
   const handleStartTidyRef = useRef(handleStartTidy);
   handleStartTidyRef.current = handleStartTidy;
 
+  // Answers go with what is in the box now, so words typed while the questions were up count.
+  const tidySourceText = (cur: { key: string; original: string }) => {
+    const now = draftsByThreadRef.current[cur.key] ?? "";
+    return now.trim() ? now : cur.original;
+  };
+
   const handleTidyAnswer = useCallback(
     async (questions: InteractiveQuestion[], answers: Record<string, string | string[]>) => {
       const cur = tidyRef.current;
       if (cur.phase !== "questions") return;
       clearQuestionDraft(`tidy-${cur.token}`);
       await runTidy(
-        { phase: "working", key: cur.key, original: cur.original, startedAt: Date.now(), stage: "answers" },
+        { phase: "working", key: cur.key, original: tidySourceText(cur), startedAt: Date.now(), stage: "answers" },
         { answers: tidyAnswersFrom(questions, answers) }
       );
     },
@@ -1644,7 +1650,7 @@ export function App() {
     if (cur.phase !== "questions") return;
     clearQuestionDraft(`tidy-${cur.token}`);
     void runTidy(
-      { phase: "working", key: cur.key, original: cur.original, startedAt: Date.now(), stage: "answers" },
+      { phase: "working", key: cur.key, original: tidySourceText(cur), startedAt: Date.now(), stage: "answers" },
       { skipQuestions: true }
     );
   }, [runTidy]);
@@ -1704,7 +1710,7 @@ export function App() {
         ? `Tidy up has ${tidyHere.questions.length === 1 ? "a question" : `${tidyHere.questions.length} questions`} before it writes the prompt.`
         : tidyHere.phase === "done"
           ? tidyHere.editedMeanwhile
-            ? "Tidied version is ready. Your text stays in the box."
+            ? "You kept typing, so your text stays. The tidied version doesn't have your newest words. Tidy again to include them."
             : tidyHere.showing === "tidied"
               ? `Tidied by ${tidyHere.result.agentName}. The tidied prompt is in the box.${
                   tidyHere.result.warnings.length > 0 ? ` ${tidyHere.result.warnings.join(" ")}` : ""

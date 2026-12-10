@@ -44,7 +44,7 @@ const MOCK = `(() => {
             text: ${JSON.stringify(TIDIED)},
             warnings: ["Mentions src/audio/click.ts, which isn't in your text or the project. Check it before sending."] }));
         }
-      }, 900);
+      }, window.__tidyDelay || 900);
     });
   };
   return true;
@@ -143,6 +143,33 @@ export default async function ({ page, base, assert, control }) {
     await page.clickText("Undo");
     assert.equal(await value(), ORIGINAL);
     assert.doesNotMatch(await bodyText(), /Tidied by/);
+  });
+
+  await control("answers tidy what is in the box now, and a late result never overwrites typing", async () => {
+    // Words typed while the questions are up go into the tidied prompt's request.
+    await page.click('button[aria-label="Tidy up this prompt"]');
+    await waitText(/One thing before Tidy up writes it/);
+    await page.type(COMPOSER, " Also blink the beat.");
+    const sent = await page.evaluate(`(() => { const orig = window.fetch; window.__tidyBodies = []; window.fetch = (url, init) => { if (String(url).includes("/api/prompt/tidy")) window.__tidyBodies.push(JSON.parse(init.body)); return orig(url, init); }; return true; })()`);
+    assert.ok(sent);
+    await page.click(`${TIDY_CARD} button.btn-ghost:not([title])`);
+    await waitText(/Tidied by Claude Sonnet 5\.5/);
+    const bodies = await page.evaluate("window.__tidyBodies");
+    assert.match(bodies[0].text, /Also blink the beat\.$/);
+    await page.clickText("Undo");
+    assert.match(await value(), /Also blink the beat\.$/);
+    // A result that lands after more typing waits behind the toggle, with Tidy again.
+    await page.evaluate("window.__tidyDelay = 2500");
+    await page.click('button[aria-label="Tidy up this prompt"]');
+    await waitText(/One thing before Tidy up writes it/);
+    await page.click(`${TIDY_CARD} button.btn-ghost:not([title])`);
+    await page.type(COMPOSER, " And count in.");
+    await waitText(/You kept typing, so your text stays/);
+    assert.match(await value(), /And count in\.$/);
+    assert.match(await bodyText(), /Tidy again/);
+    await page.clickText("Undo");
+    await page.evaluate("window.__tidyDelay = 0");
+    await setComposer(ORIGINAL);
   });
 
   await control("Skip questions still writes a prompt", async () => {
