@@ -1,5 +1,5 @@
 import { Check, HelpCircle, Send, Sparkles } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
 
@@ -15,6 +15,10 @@ interface InteractiveQuestionCardProps {
     answers: Record<string, string | string[]>,
     formattedReply: string
   ) => Promise<void>;
+  /** Overrides "Send answer(s)", e.g. for Tidy up where nothing is sent to an agent. */
+  submitLabel?: string;
+  /** Shown left of the submit button (Tidy up puts Skip there). */
+  secondaryAction?: ReactNode;
 }
 
 export function InteractiveQuestionCard({
@@ -22,7 +26,9 @@ export function InteractiveQuestionCard({
   questions,
   savedAnswers,
   busy,
-  onSubmitAnswers
+  onSubmitAnswers,
+  submitLabel,
+  secondaryAction
 }: InteractiveQuestionCardProps) {
   const [draft, updateDraft] = useQuestionDraft(messageId);
   const selected = draft.selected;
@@ -295,7 +301,8 @@ export function InteractiveQuestionCard({
           {submitError} Your choices are still here.
         </p>
       )}
-      <div className="flex justify-end pt-1">
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+        {secondaryAction}
         <button
           type="button"
           disabled={!allAnswered || (busy && !submitting)}
@@ -304,7 +311,11 @@ export function InteractiveQuestionCard({
           className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
         >
           <Send className="h-3.5 w-3.5" />
-          {submitting ? "Sending…" : submitError ? "Retry send" : questions.length === 1 ? "Send answer" : "Send answers"}
+          {submitting
+            ? "Sending…"
+            : submitError
+              ? "Retry send"
+              : submitLabel ?? (questions.length === 1 ? "Send answer" : "Send answers")}
         </button>
       </div>
     </div>

@@ -61,7 +61,7 @@ import {
   streamRun,
   submitGrokReply,
   switchThreadCapacity,
-  tidyVoiceTranscript,
+  tidyPrompt,
   triggerBrainSync,
   updateThread,
   followAutoRuns,
@@ -91,6 +91,7 @@ import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
+import { TidyPanel } from "./components/TidyPanel.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { FrictionButton } from "./components/FrictionButton.tsx";
 import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunSupervisor.tsx";
@@ -153,7 +154,8 @@ import type {
   ThreadWorktreeSummary,
   TwoStepChainPreset,
   WorkspaceRolePaths,
-  WorkspaceWithMeta
+  WorkspaceWithMeta,
+  InteractiveQuestion
 } from "./types.ts";
 import type { UnseenThreadUpdate } from "./api.ts";
 import {
@@ -178,6 +180,19 @@ import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.t
 import { briefDateFromSearch } from "./utils/morningBrief.ts";
 import { seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
+import {
+  TIDY_IDLE,
+  cancelTidy,
+  failTidy,
+  isTidyShortcut,
+  receiveTidy,
+  startTidy,
+  tidyAnswersFrom,
+  tidyShortcutLabel,
+  toggleTidy,
+  undoTidy,
+  type TidyState
+} from "./utils/promptTidy.ts";
 import { applyThreadNameUpdates } from "./utils/threadNames.ts";
 import { clearQuestionDraft, migrateQuestionDraft } from "./utils/questionDrafts.ts";
 import {
@@ -1513,14 +1528,12 @@ export function App() {
   const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, onError: showToast });
   const showAccountControls = isAccountAgent(selectedAgent);
 
-  // ADR 0021: the last voice note, so a long one can be tidied (and switched back).
-  const [voiceNote, setVoiceNote] = useState<{ raw: string; tidy?: string; showing: "raw" | "tidy"; busy?: boolean } | null>(
-    null
-  );
+  // ADR 0021: after a long voice note, the composer offers Tidy up for it.
+  const [voiceNote, setVoiceNote] = useState<{ raw: string } | null>(null);
 
   const handleVoiceTranscript = useCallback(
     (text: string) => {
-      setVoiceNote(text.split(/\s+/).length >= VOICE_TIDY_MIN_WORDS ? { raw: text, showing: "raw" } : null);
+      setVoiceNote(text.split(/\s+/).length >= VOICE_TIDY_MIN_WORDS ? { raw: text } : null);
       setPrompt((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text));
       requestAnimationFrame(() => {
         const el = composerRef.current;
@@ -1532,43 +1545,174 @@ export function App() {
     [setPrompt]
   );
 
-  // Forget the voice note once its text has left the composer (sent or deleted).
+  // Forget the voice note once its text has left the composer (sent, deleted or tidied).
   useEffect(() => {
-    if (!voiceNote) return;
-    const shown = voiceNote.showing === "tidy" && voiceNote.tidy ? voiceNote.tidy : voiceNote.raw;
-    if (!prompt.includes(shown)) setVoiceNote(null);
+    if (voiceNote && !prompt.includes(voiceNote.raw)) setVoiceNote(null);
   }, [prompt, voiceNote]);
 
-  const handleTidyVoice = useCallback(async () => {
-    const note = voiceNote;
-    if (!note || note.busy) return;
-    if (note.tidy) {
-      setPrompt((cur) => (cur.includes(note.raw) ? cur.replace(note.raw, note.tidy as string) : cur));
-      setVoiceNote({ ...note, showing: "tidy" });
+  // ADR 0038: Tidy up any prompt. The composer holds what Luka sees; `tidy` keeps the
+  // other version and the text from before, keyed to the draft it belongs to.
+  const [tidy, setTidyState] = useState<TidyState>(TIDY_IDLE);
+  const tidyRef = useRef<TidyState>(TIDY_IDLE);
+  const setTidy = useCallback((next: TidyState) => {
+    tidyRef.current = next;
+    setTidyState(next);
+  }, []);
+  const tidyAbortRef = useRef<AbortController | null>(null);
+
+  const runTidy = useCallback(
+    async (
+      working: Extract<TidyState, { phase: "working" }>,
+      extra: { answers?: { question: string; answer: string }[]; skipQuestions?: boolean }
+    ) => {
+      tidyAbortRef.current?.abort();
+      const abort = new AbortController();
+      tidyAbortRef.current = abort;
+      setTidy(working);
+      const isCurrent = () => tidyRef.current === working && !abort.signal.aborted;
+      try {
+        const res = await tidyPrompt(
+          {
+            text: working.original,
+            ...(working.key === "__hub__" ? { workspaceId: activeWorkspaceIdRef.current } : { threadId: working.key }),
+            ...extra
+          },
+          abort.signal
+        );
+        if (!isCurrent()) return;
+        if (res.status === "questions") {
+          setTidy({
+            phase: "questions",
+            key: working.key,
+            original: working.original,
+            questions: res.questions,
+            agentName: res.agentName,
+            token: String(working.startedAt)
+          });
+          return;
+        }
+        const current = draftsByThreadRef.current[working.key] ?? "";
+        const next = receiveTidy(working, current, {
+          text: res.text,
+          agentName: res.agentName,
+          ...(res.modelLabel ? { modelLabel: res.modelLabel } : {}),
+          warnings: res.warnings ?? [],
+          durationMs: Date.now() - working.startedAt
+        });
+        setTidy(next.state);
+        if (next.prompt !== undefined) setPromptForKey(working.key, next.prompt);
+      } catch (err) {
+        if (!isCurrent()) return;
+        setTidy(failTidy(working, err instanceof Error ? err.message : "Something went wrong."));
+      } finally {
+        if (tidyAbortRef.current === abort) tidyAbortRef.current = null;
+      }
+    },
+    [setTidy, setPromptForKey]
+  );
+
+  const handleStartTidy = useCallback(() => {
+    const text = draftsByThreadRef.current[draftKey] ?? "";
+    const cur = tidyRef.current;
+    if (cur.phase === "working" && cur.key === draftKey) return;
+    if (!text.trim()) {
+      composerRef.current?.focus();
+      showToast("Write or dictate something first, then Tidy up.");
       return;
     }
-    setVoiceNote({ ...note, busy: true });
-    try {
-      const res = await tidyVoiceTranscript({
-        text: note.raw,
-        agent: selectedAgent === "grok" ? undefined : selectedAgent,
-        workspaceId: activeWorkspace.id,
-        threadId: activeThreadIdRef.current ?? undefined
-      });
-      setPrompt((cur) => (cur.includes(note.raw) ? cur.replace(note.raw, res.text) : `${cur.replace(/\s+$/, "")}\n\n${res.text}`));
-      setVoiceNote({ raw: note.raw, tidy: res.text, showing: "tidy" });
-    } catch (err) {
-      setVoiceNote({ ...note, busy: false });
-      showToast(err instanceof Error ? `Tidy-up: ${err.message}` : "Tidy-up failed", "error");
-    }
-  }, [voiceNote, setPrompt, selectedAgent, activeWorkspace.id, showToast]);
+    haptic("light");
+    void runTidy(startTidy(draftKey, text), {});
+  }, [draftKey, runTidy, showToast]);
+  const handleStartTidyRef = useRef(handleStartTidy);
+  handleStartTidyRef.current = handleStartTidy;
 
-  const handleUseOriginalVoice = useCallback(() => {
-    const note = voiceNote;
-    if (!note?.tidy) return;
-    setPrompt((cur) => (cur.includes(note.tidy as string) ? cur.replace(note.tidy as string, note.raw) : cur));
-    setVoiceNote({ ...note, showing: "raw" });
-  }, [voiceNote, setPrompt]);
+  const handleTidyAnswer = useCallback(
+    async (questions: InteractiveQuestion[], answers: Record<string, string | string[]>) => {
+      const cur = tidyRef.current;
+      if (cur.phase !== "questions") return;
+      clearQuestionDraft(`tidy-${cur.token}`);
+      await runTidy(
+        { phase: "working", key: cur.key, original: cur.original, startedAt: Date.now(), stage: "answers" },
+        { answers: tidyAnswersFrom(questions, answers) }
+      );
+    },
+    [runTidy]
+  );
+
+  const handleSkipTidyQuestions = useCallback(() => {
+    const cur = tidyRef.current;
+    if (cur.phase !== "questions") return;
+    clearQuestionDraft(`tidy-${cur.token}`);
+    void runTidy(
+      { phase: "working", key: cur.key, original: cur.original, startedAt: Date.now(), stage: "answers" },
+      { skipQuestions: true }
+    );
+  }, [runTidy]);
+
+  const handleCancelTidy = useCallback(() => {
+    tidyAbortRef.current?.abort();
+    tidyAbortRef.current = null;
+    setTidy(cancelTidy(tidyRef.current));
+  }, [setTidy]);
+
+  const handleRetryTidy = useCallback(() => {
+    const cur = tidyRef.current;
+    if (cur.phase === "idle") return;
+    const text = draftsByThreadRef.current[cur.key] ?? "";
+    void runTidy(startTidy(cur.key, text.trim() ? text : cur.original), {});
+  }, [runTidy]);
+
+  const handleToggleTidy = useCallback(() => {
+    const cur = tidyRef.current;
+    if (cur.phase !== "done") return;
+    const next = toggleTidy(cur, draftsByThreadRef.current[cur.key] ?? "");
+    setTidy(next.state);
+    if (next.prompt !== undefined) setPromptForKey(cur.key, next.prompt);
+  }, [setTidy, setPromptForKey]);
+
+  const handleUndoTidy = useCallback(() => {
+    const cur = tidyRef.current;
+    const next = undoTidy(cur);
+    setTidy(next.state);
+    if (cur.phase !== "idle" && next.prompt !== undefined) setPromptForKey(cur.key, next.prompt);
+    composerRef.current?.focus();
+  }, [setTidy, setPromptForKey]);
+
+  const handleCloseTidy = useCallback(() => {
+    tidyAbortRef.current?.abort();
+    tidyAbortRef.current = null;
+    setTidy(TIDY_IDLE);
+    composerRef.current?.focus();
+  }, [setTidy]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (!isTidyShortcut(e) || !composerRef.current) return;
+      e.preventDefault();
+      handleStartTidyRef.current();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const tidyHere = tidy.phase !== "idle" && tidy.key === draftKey ? tidy : null;
+  const tidyAnnouncement = !tidyHere
+    ? ""
+    : tidyHere.phase === "working"
+      ? "Tidy up started."
+      : tidyHere.phase === "questions"
+        ? `Tidy up has ${tidyHere.questions.length === 1 ? "a question" : `${tidyHere.questions.length} questions`} before it writes the prompt.`
+        : tidyHere.phase === "done"
+          ? tidyHere.editedMeanwhile
+            ? "Tidied version is ready. Your text stays in the box."
+            : tidyHere.showing === "tidied"
+              ? `Tidied by ${tidyHere.result.agentName}. The tidied prompt is in the box.${
+                  tidyHere.result.warnings.length > 0 ? ` ${tidyHere.result.warnings.join(" ")}` : ""
+                }`
+              : "Your original text is in the box."
+          : tidyHere.phase === "error"
+            ? `Couldn't tidy: ${tidyHere.message} Your text is unchanged.`
+            : "Tidy up cancelled. Your text is unchanged.";
 
   // Auto-detect @grok-<persona> in prompt input for smooth persona switching
   function handlePromptChange(value: string) {
@@ -2462,6 +2606,11 @@ export function App() {
     e?.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
+    if (tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey) {
+      tidyAbortRef.current?.abort();
+      tidyAbortRef.current = null;
+      setTidy(TIDY_IDLE);
+    }
     haptic("light");
     jumpToLatest();
     if (activeThread?.autoRunId) {
@@ -4132,40 +4281,38 @@ export function App() {
                   </div>
                 )}
 
-                {voiceNote && (
-                  <div className="mb-2 flex items-center gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1.5 text-[12.5px] text-[var(--text-secondary)]">
-                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {voiceNote.busy
-                        ? "Tidying your voice note…"
-                        : voiceNote.showing === "tidy"
-                          ? "Tidied voice note in the box"
-                          : `Voice note · ${voiceNote.raw.split(/\s+/).length} words`}
-                    </span>
-                    {voiceNote.showing === "tidy" ? (
-                      <button type="button" className="btn btn-sm hit-44 !h-7 !px-2.5 !text-[12px]" onClick={handleUseOriginalVoice}>
-                        Use original
+                <p className="sr-only" aria-live="polite">
+                  {tidyAnnouncement}
+                </p>
+                {tidyHere ? (
+                  <TidyPanel
+                    state={tidyHere}
+                    onCancel={handleCancelTidy}
+                    onRetry={handleRetryTidy}
+                    onClose={handleCloseTidy}
+                    onToggle={handleToggleTidy}
+                    onUndo={handleUndoTidy}
+                    onAnswer={handleTidyAnswer}
+                    onSkipQuestions={handleSkipTidyQuestions}
+                  />
+                ) : (
+                  voiceNote && (
+                    <div className="mb-2 flex items-center gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1.5 text-[12.5px] text-[var(--text-secondary)]">
+                      <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                      <span className="min-w-0 flex-1 truncate">Voice note · {voiceNote.raw.split(/\s+/).length} words</span>
+                      <button type="button" className="btn btn-sm hit-44 !h-7 !px-2.5 !text-[12px]" onClick={handleStartTidy}>
+                        Tidy up
                       </button>
-                    ) : (
                       <button
                         type="button"
-                        className="btn btn-sm hit-44 !h-7 !px-2.5 !text-[12px]"
-                        disabled={voiceNote.busy}
-                        onClick={() => void handleTidyVoice()}
+                        aria-label="Dismiss voice note hint"
+                        className="btn-icon btn-icon-sm !h-7 !w-7"
+                        onClick={() => setVoiceNote(null)}
                       >
-                        {voiceNote.busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-                        {voiceNote.tidy ? "Use tidied" : "Tidy up"}
+                        <X className="h-3.5 w-3.5" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label="Dismiss"
-                      className="btn-icon btn-icon-sm !h-7 !w-7"
-                      onClick={() => setVoiceNote(null)}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                    </div>
+                  )
                 )}
 
                 {showCapacityBanner && capacityAlert && (
@@ -4320,6 +4467,21 @@ export function App() {
                         onCompactSession={handleCompactSession}
                         onResetSession={handleResetSession}
                       />
+                      <button
+                        type="button"
+                        onClick={handleStartTidy}
+                        aria-label={tidyHere?.phase === "working" ? "Tidy up is working" : "Tidy up this prompt"}
+                        aria-keyshortcuts="Meta+Shift+U Control+Shift+U"
+                        aria-disabled={!prompt.trim() || tidyHere?.phase === "working" || undefined}
+                        title={prompt.trim() ? `Tidy up (${tidyShortcutLabel()})` : `Tidy up: write something first (${tidyShortcutLabel()})`}
+                        className="btn-icon btn-icon-sm !h-8 !w-8 aria-disabled:opacity-45"
+                      >
+                        {tidyHere?.phase === "working" ? (
+                          <Loader2 className="h-[17px] w-[17px] animate-spin" />
+                        ) : (
+                          <Sparkles className="h-[17px] w-[17px]" />
+                        )}
+                      </button>
                       <VoiceButton onTranscript={handleVoiceTranscript} onError={showToast} />
                       {busy && !sending && !stopping && prompt.trim() && (
                         <button
