@@ -88,6 +88,8 @@ import type { InspectorTab } from "./components/InspectorPanel.tsx";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
+import { usePromptJump } from "./hooks/usePromptJump.ts";
+import { PromptRail } from "./components/PromptRail.tsx";
 import { VoiceButton } from "./components/VoiceButton.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { FrictionButton } from "./components/FrictionButton.tsx";
@@ -695,6 +697,14 @@ export function App() {
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [prompt, viewMode]);
+
+  const { prompts, activePrompt, jumpToPrompt } = usePromptJump({
+    scrollRef: mainScrollRef,
+    threadKey: activeViewKey,
+    messages,
+    navigateToHistory,
+    jumpToLatest
+  });
 
   // Global Cmd+K / Ctrl+K Command Palette and Cmd+B / Ctrl+B sidebar rail shortcut
   useEffect(() => {
@@ -3931,6 +3941,7 @@ export function App() {
                   )}
                 </div>
               </main>
+              <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />
               {!isNearBottom && messages.length > 0 && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
                   <button
