@@ -30,7 +30,8 @@ const KEYS = {
   ArrowLeft: ["ArrowLeft", 37],
   ArrowUp: ["ArrowUp", 38],
   ArrowRight: ["ArrowRight", 39],
-  ArrowDown: ["ArrowDown", 40]
+  ArrowDown: ["ArrowDown", 40],
+  F2: ["F2", 113]
 };
 
 export function findChrome() {

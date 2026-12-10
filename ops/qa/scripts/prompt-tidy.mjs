@@ -11,6 +11,8 @@
  */
 /* global process */
 const COMPOSER = 'textarea[aria-label="Message"]';
+// The thread may have its own question card, so every click on the Tidy up card is scoped.
+const TIDY_CARD = 'section[aria-label="Tidy up questions"]';
 const ORIGINAL = "um so the metronome click should be louder on the phone, like 20 percent, and keep the woodblock";
 const TIDIED =
   "Make the metronome click about 20 percent louder on the phone. Keep the woodblock sound.\n\nDone when the click is clearly louder on the phone and the woodblock still plays.";
@@ -119,8 +121,8 @@ export default async function ({ page, base, assert, control }) {
   if (end === "questions") return;
 
   await control("answers produce the tidied prompt, the writer and the warning", async () => {
-    await page.clickText("Fill recommended");
-    await page.clickText("Write the prompt");
+    await page.click(`${TIDY_CARD} button[title^="Fill unanswered"]`);
+    await page.click(`${TIDY_CARD} button.btn-primary`);
     await waitText(/Tidied by Claude Sonnet 5\.5/);
     assert.equal(await value(), TIDIED);
     assert.match(await bodyText(), /src\/audio\/click\.ts, which isn't in your text/);
@@ -146,7 +148,7 @@ export default async function ({ page, base, assert, control }) {
   await control("Skip questions still writes a prompt", async () => {
     await page.click('button[aria-label="Tidy up this prompt"]');
     await waitText(/Skip questions/);
-    await page.clickText("Skip questions");
+    await page.click(`${TIDY_CARD} button.btn-ghost:not([title])`);
     await waitText(/Tidied by Claude Sonnet 5\.5/);
     assert.equal(await value(), TIDIED);
   });

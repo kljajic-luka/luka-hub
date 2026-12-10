@@ -294,6 +294,13 @@ export interface ThreadRecord {
   compactedAt?: string | null;
   /** Set on the hidden thread of an autonomous run (ADR 0027). */
   autoRunId?: string;
+  /**
+   * Who wrote the title (ADR 0038): `prompt` = the instant placeholder, `model` = the
+   * fast model's name, `manual` = Luka. Null on older threads.
+   */
+  titleSource?: "prompt" | "model" | "manual" | null;
+  branchSource?: "derived" | "model" | "manual" | null;
+  suggestedBranch?: string | null;
   createdAt: string;
   updatedAt: string;
 }
