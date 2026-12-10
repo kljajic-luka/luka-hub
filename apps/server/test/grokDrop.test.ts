@@ -781,6 +781,111 @@ describe("GrokDropPoller and loop cap", () => {
     });
   });
 
+  it("asks a persona to repair an unreadable turn card once, then hands back to Luka (ADR 0041)", async () => {
+    const fake = createFakeGitHubDropFetch({ "README.md": "# Drop repo" });
+    const webhookCalls: Array<{ url: string; body: string }> = [];
+    const { baseUrl, db, grokDropPoller } = await startDropServer({ dropFetch: fake.fetchImpl, webhookCalls });
+
+    const threadRes = await fetch(`${baseUrl}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "global", title: "Card repair" })
+    });
+    const { thread } = (await threadRes.json()) as { thread: { id: string } };
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, agent: "auto", prompt: "@grok-pm Plan it", conversationId: "card-1" })
+    });
+
+    const brokenReply = (id: string) =>
+      [
+        "---",
+        `request_id: ${id}`,
+        "persona: grok-pm",
+        `thread_id: ${thread.id}`,
+        "next: session",
+        "act: approve",
+        "confidence: 1.5",
+        "---",
+        "Ship the parser first."
+      ].join("\n");
+
+    fake.setFile("card-1.md", brokenReply("card-1"));
+    await grokDropPoller!.pollOnce();
+
+    expect(webhookCalls).toHaveLength(2);
+    const repairId = (JSON.parse(webhookCalls[1].body) as { id: string }).id;
+    const repairDoc = fake.writtenRequests.get(`${repairId}.md`)?.content ?? "";
+    expect(repairDoc).toContain("could not read");
+    expect(repairDoc).toContain("confidence must be a number from 0 to 1");
+    expect(db.getThreadBaton(thread.id)).toMatchObject({ status: "waiting_grok", currentHolder: "grok-pm", turnsUsed: 2 });
+    const afterFirst = db.listMessages(thread.id);
+    const stored = afterFirst.find((m) => m.metadata?.grokRequestId === "card-1" && m.metadata?.pending !== true);
+    expect(stored?.metadata?.turnCardInvalid).toMatchObject({ errors: ["confidence must be a number from 0 to 1"] });
+    expect(afterFirst.filter((m) => m.metadata?.turnCardRepair === true)).toHaveLength(1);
+
+    // The repair is still unreadable: no second repair, the thread goes back to Luka.
+    fake.setFile(`${repairId}.md`, brokenReply(repairId));
+    await grokDropPoller!.pollOnce();
+    expect(webhookCalls).toHaveLength(2);
+    expect(db.getThreadBaton(thread.id)).toMatchObject({
+      status: "paused_luka",
+      currentHolder: null,
+      lastStopReason: "invalid_turn_card"
+    });
+    const notices = db.listMessages(thread.id).filter((m) => m.metadata?.batonNotice === true);
+    expect(notices.at(-1)?.content).toContain("still unreadable after one repair");
+  });
+
+  it("repairs a coding agent's card and forwards its original reply to the next speaker (ADR 0041)", async () => {
+    const fake = createFakeGitHubDropFetch({ "README.md": "# Drop repo" });
+    const webhookCalls: Array<{ url: string; body: string }> = [];
+    const claudeAdapter = new MockAdapter("claude", "Claude Code");
+    const claudePrompts: string[] = [];
+    claudeAdapter.nextStreamText = (req) => {
+      claudePrompts.push(req.prompt);
+      if (claudePrompts.length === 1) {
+        return ["Built the turn card parser.", "", "```hub-baton", '{"act":"propose","confidence":2,"next":"grok-critic"}', "```"].join("\n");
+      }
+      return ["```hub-baton", '{"act":"propose","confidence":0.7,"next":"grok-critic","turns_left":4}', "```"].join("\n");
+    };
+    const { baseUrl, db, grokDropPoller } = await startDropServer({ dropFetch: fake.fetchImpl, webhookCalls, claudeAdapter });
+
+    const threadRes = await fetch(`${baseUrl}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "global", title: "Claude card repair" })
+    });
+    const { thread } = (await threadRes.json()) as { thread: { id: string } };
+    await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, agent: "auto", prompt: "@grok-pm Kick off", conversationId: "cr-1" })
+    });
+    fake.setFile(
+      "cr-1.md",
+      ["---", "request_id: cr-1", "persona: grok-pm", `thread_id: ${thread.id}`, "next: session", "turns_left: 6", "---", "Build it."].join("\n")
+    );
+    await grokDropPoller!.pollOnce();
+
+    for (let i = 0; i < 80 && webhookCalls.length < 2; i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(claudePrompts).toHaveLength(2);
+    expect(claudePrompts[1]).toContain("confidence must be a number from 0 to 1");
+    expect(webhookCalls).toHaveLength(2);
+    const criticId = (JSON.parse(webhookCalls[1].body) as { id: string }).id;
+    const criticDoc = fake.writtenRequests.get(`${criticId}.md`)?.content ?? "";
+    expect(criticDoc).toContain("Built the turn card parser.");
+    expect(db.getThreadBaton(thread.id)).toMatchObject({ status: "waiting_grok", currentHolder: "grok-critic", turnsUsed: 4 });
+    const repaired = db
+      .listMessages(thread.id)
+      .filter((m) => m.role === "assistant" && m.agent === "claude")
+      .at(-1);
+    expect(repaired?.metadata?.baton).toMatchObject({ version: 2, act: "propose", confidence: 0.7 });
+  });
+
   it("routes @grok mentions from claude/antigravity threads to Grok with prior thread context without changing activeAgent", async () => {
     const webhookCalls: Array<{ url: string; body: string }> = [];
     const { baseUrl, db } = await startDropServer({ webhookCalls });

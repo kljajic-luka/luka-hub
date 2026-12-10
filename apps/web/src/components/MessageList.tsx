@@ -39,6 +39,7 @@ import { OutputCard } from "./OutputCard.tsx";
 import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { ThinkingActivityPanel } from "./ThinkingActivityPanel.tsx";
+import { TurnCardChip } from "./TurnCardChip.tsx";
 
 interface MessageListProps {
   messages: ThreadMessage[];
@@ -336,19 +337,13 @@ const MessageRow = memo(function MessageRow({
           </span>
         )}
         {meta.chainStep && <span className="text-[12px] text-[var(--text-muted)]">{meta.chainStep}</span>}
-        {meta.baton?.next && (
+        {meta.baton?.next && <TurnCardChip card={meta.baton} />}
+        {!meta.baton && meta.turnCardInvalid && (
           <span
-            title={meta.baton.note || undefined}
+            title={`Turn card unreadable: ${meta.turnCardInvalid.errors.join("; ")}`}
             className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hairline"
           >
-            Baton →{" "}
-            {meta.baton.next === "luka" || meta.baton.next === "none"
-              ? "Luka"
-              : meta.baton.next.startsWith("grok-")
-                ? `@${meta.baton.next}`
-                : meta.baton.next === "session"
-                  ? "session"
-                  : meta.baton.next}
+            Card unreadable
           </span>
         )}
         {meta.requestPath && (

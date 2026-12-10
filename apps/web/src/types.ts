@@ -773,17 +773,27 @@ export interface MessageMetadata {
   previousUsedTokens?: number;
   requestPath?: string;
   transcriptMode?: "drop_pointer" | "inline";
+  /** Turn card (ADR 0041); `version` 1 or missing = an ADR 0040 baton block. */
   baton?: {
     next: string;
     turnsLeft?: number | null;
     note?: string | null;
+    version?: 1 | 2;
+    act?: TurnCardAct | null;
+    confidence?: number | null;
+    artifacts?: string[];
+    stateOps?: Array<{ op: string; text?: string; id?: string; steps?: string[] }>;
   };
+  /** A turn card was present but unreadable; the hub asked for one repair. */
+  turnCardInvalid?: { errors: string[] };
   batonHop?: boolean;
   batonNotice?: boolean;
   reason?: string;
   turnsUsed?: number;
   turnBudget?: number;
 }
+
+export type TurnCardAct = "propose" | "critique" | "approve" | "ask_luka" | "handoff" | "done";
 
 export interface ThreadMessage {
   id: string;

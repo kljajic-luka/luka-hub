@@ -1,5 +1,6 @@
 import { parseFrontmatter } from "@luka-ai-hub/core";
-import { extractHubBaton, normalizeBatonSpeaker, type ParsedBatonDirective } from "./baton.js";
+import type { ParsedBatonDirective } from "./baton.js";
+import { extractTurnCard, turnCardFromFrontmatter, type InvalidTurnCard, type TurnCard } from "./turnCard.js";
 import type { GrokRequestRecord, HubDatabase } from "./db.js";
 
 export type GrokDropFetchLike = (
@@ -20,7 +21,9 @@ export interface ParsedGrokDropReply {
   next: string | null;
   turnsLeft: number | null;
   handoffNote: string | null;
-  baton: ParsedBatonDirective | null;
+  baton: TurnCard | null;
+  /** Set when the reply carried a turn card the hub could not read (ADR 0041). */
+  invalidCard: InvalidTurnCard | null;
   reply: string;
 }
 
@@ -74,6 +77,7 @@ export interface GrokDropPollerOptions {
     workspaceId: string;
     filePath: string;
     baton?: ParsedBatonDirective | null;
+    invalidCard?: InvalidTurnCard | null;
   }) => Promise<void>;
   pollMs?: number;
   apiBase?: string;
@@ -86,39 +90,26 @@ export function normalizeGrokPersonaId(value: string): string {
   return value.trim().replace(/^@/, "").toLowerCase();
 }
 
-function parseOptionalNonNegInt(raw: string | null | undefined): number | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  return Math.max(0, Number.parseInt(trimmed, 10));
-}
-
 export function parseGrokDropReply(markdown: string): ParsedGrokDropReply {
   const { meta, body } = parseFrontmatter(markdown);
-  const { cleanedText, baton: bodyBaton } = extractHubBaton(body);
-  const frontmatterNext = meta.next?.trim() ? normalizeBatonSpeaker(meta.next) : null;
-  const frontmatterTurnsLeft = parseOptionalNonNegInt(meta.turns_left ?? meta.turnsLeft);
-  const frontmatterNote =
-    meta.handoff_note?.trim() || meta.note?.trim() || null;
-
-  const baton: ParsedBatonDirective | null = frontmatterNext
-    ? {
-        next: frontmatterNext,
-        turnsLeft: frontmatterTurnsLeft ?? bodyBaton?.turnsLeft ?? null,
-        note: frontmatterNote ?? bodyBaton?.note ?? null
-      }
-    : bodyBaton;
+  const bodyCard = extractTurnCard(body);
+  const { card, invalid } = turnCardFromFrontmatter(meta, bodyCard);
+  const frontmatterNote = meta.handoff_note?.trim() || meta.note?.trim() || null;
+  const frontmatterTurns = meta.turns_left ?? meta.turnsLeft;
 
   return {
     requestId: meta.request_id?.trim() || null,
     persona: meta.persona?.trim() || null,
     threadId: meta.thread_id?.trim() || null,
     createdAt: meta.created_at?.trim() || null,
-    next: baton?.next ?? null,
-    turnsLeft: baton?.turnsLeft ?? frontmatterTurnsLeft,
-    handoffNote: baton?.note ?? frontmatterNote,
-    baton,
-    reply: cleanedText.trim()
+    next: card?.next ?? null,
+    turnsLeft:
+      card?.turnsLeft ??
+      (frontmatterTurns && /^\d+$/.test(frontmatterTurns.trim()) ? Number.parseInt(frontmatterTurns.trim(), 10) : null),
+    handoffNote: card?.note ?? frontmatterNote,
+    baton: card,
+    invalidCard: invalid,
+    reply: bodyCard.cleanedText.trim()
   };
 }
 
@@ -451,7 +442,8 @@ export class GrokDropPoller {
           threadId: pendingReq.threadId ?? undefined,
           workspaceId: pendingReq.workspaceId,
           filePath: entry.path,
-          baton: parsed.baton
+          baton: parsed.baton,
+          invalidCard: parsed.invalidCard
         });
         ingested += 1;
         this.stats.ingested += 1;
