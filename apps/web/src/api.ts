@@ -1115,6 +1115,94 @@ export async function transcribeAudio(wav: Blob): Promise<{ text: string; ms: nu
   });
 }
 
+export type HubVoiceRecordingStatus = "uploaded" | "transcribed" | "silent" | "error";
+
+export interface HubVoiceRecording {
+  id: string;
+  createdAt: string;
+  mimeType: string;
+  audioFile: string;
+  sizeBytes: number;
+  seconds?: number;
+  status: HubVoiceRecordingStatus;
+  transcript?: string;
+  lastError?: string;
+  workspaceId?: string;
+  threadId?: string;
+  transcribedAt?: string;
+}
+
+export async function fetchVoiceRecordings(): Promise<{
+  recordings: HubVoiceRecording[];
+  retentionDays: number;
+}> {
+  return apiJson("/api/voice/recordings");
+}
+
+export async function saveVoiceRecording(
+  audio: Blob,
+  meta?: {
+    mimeType?: string;
+    createdAt?: number | string;
+    seconds?: number;
+    workspaceId?: string;
+    threadId?: string;
+  }
+): Promise<HubVoiceRecording> {
+  const mimeType = meta?.mimeType || audio.type || "audio/webm";
+  const params = new URLSearchParams();
+  params.set("mimeType", mimeType);
+  if (meta?.createdAt !== undefined) params.set("createdAt", String(meta.createdAt));
+  if (typeof meta?.seconds === "number" && Number.isFinite(meta.seconds)) {
+    params.set("seconds", String(meta.seconds));
+  }
+  if (meta?.workspaceId) params.set("workspaceId", meta.workspaceId);
+  if (meta?.threadId) params.set("threadId", meta.threadId);
+  const data = await apiJson<{ recording: HubVoiceRecording }>(`/api/voice/recordings?${params.toString()}`, {
+    method: "POST",
+    headers: { "content-type": mimeType },
+    body: audio
+  });
+  return data.recording;
+}
+
+export async function updateVoiceRecording(
+  id: string,
+  patch: {
+    status?: HubVoiceRecordingStatus;
+    seconds?: number;
+    transcript?: string;
+    lastError?: string | null;
+    transcribedAt?: string;
+  }
+): Promise<HubVoiceRecording> {
+  const data = await apiJson<{ recording: HubVoiceRecording }>(
+    `/api/voice/recordings/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    }
+  );
+  return data.recording;
+}
+
+export async function fetchVoiceRecordingBlob(id: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  const token = getSavedToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(`/api/voice/recordings/${encodeURIComponent(id)}/audio`, { headers });
+  if (!res.ok) {
+    throw new ApiError(res.status, `Could not load recording audio (${res.status})`);
+  }
+  return res.blob();
+}
+
+export async function deleteVoiceRecording(id: string): Promise<void> {
+  await apiJson<{ ok: boolean }>(`/api/voice/recordings/${encodeURIComponent(id)}`, {
+    method: "DELETE"
+  });
+}
+
 // ---- Subscription accounts ----
 
 export async function fetchAccounts(): Promise<AccountSnapshot[]> {
