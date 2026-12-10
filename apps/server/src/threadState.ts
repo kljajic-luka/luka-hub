@@ -1,3 +1,4 @@
+import { formatSpeakerHandle } from "./baton.js";
 import type { TurnStateOp } from "./turnCard.js";
 
 /**
@@ -136,7 +137,7 @@ function oneLine(value: string): string {
 }
 
 function speakerName(speaker: string): string {
-  return speaker.startsWith("grok-") ? `@${speaker}` : speaker;
+  return formatSpeakerHandle(speaker);
 }
 
 /** Markdown for prompts and `brief.md`, with `###` section headings. */

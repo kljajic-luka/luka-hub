@@ -22,9 +22,10 @@ export function formatBatonSpeakerLabel(speaker: string | null | undefined): str
   const clean = speaker.trim().replace(/^@/, "").toLowerCase();
   if (clean === "claude") return "Claude";
   if (clean === "antigravity") return "Antigravity";
-  if (clean.startsWith("grok-")) return `@${clean}`;
   if (clean === "luka") return "Luka";
-  return speaker;
+  if (clean === "session" || clean === "hub" || clean === "none") return clean;
+  // Everything else is a persona: `@pm` on a local engine, `@grok-pm` on Grok Bot.
+  return `@${clean}`;
 }
 
 export function formatBatonSummary(baton: ThreadBatonState): string {

@@ -101,7 +101,7 @@ export class ThreadStateStore {
 
     const personaId = message.metadata?.personaId;
     const speaker = normalizeBatonSpeaker(
-      message.agent === "grok" && typeof personaId === "string" ? personaId : message.agent
+      typeof personaId === "string" ? personaId : message.agent
     );
     const asksLuka = Array.isArray(message.metadata?.questions) && message.metadata.questions.length > 0;
     const next = asksLuka ? "luka" : normalizeBatonSpeaker(typeof card.next === "string" ? card.next : "") || null;

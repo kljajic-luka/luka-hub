@@ -30,7 +30,10 @@ function handoffInputs(input: HandoffThreadInput, messages: MessageRecord[]) {
   const dir = getThreadHandoffDir(hubDir, thread.id);
   const prior = db.handoffs.ledger(thread.id)?.data;
   const { turnSeq, ledgerVersion } = db.handoffs.watermarks(thread.id);
-  const lastAssistant = messages.findLast((message) => message.role === "assistant" && !message.metadata?.pending);
+  // A role card on a local engine (ADR 0041) is not that agent's session talking.
+  const lastAssistant = messages.findLast(
+    (message) => message.role === "assistant" && !message.metadata?.pending && !message.metadata?.personaEngine
+  );
   return { dir, prior, turnSeq, ledgerVersion, lastAssistant };
 }
 

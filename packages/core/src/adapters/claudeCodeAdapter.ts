@@ -33,6 +33,7 @@ import { classifyUsageSignal, sanitizeContextUsage, scrubPersonalEnv } from "./u
 import {
   applyAgentGuards,
   CLAUDE_DISALLOWED_TOOLS,
+  CLAUDE_PERSONA_DENIED_READS,
   CLAUDE_PR_DISALLOWED_TOOLS,
   editModeIdentityError
 } from "./agentGuards.js";
@@ -803,7 +804,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   buildArgs(req: AgentRequest, excludeDynamicSections = false): string[] {
     const prompt = formatPromptWithContext(req.prompt, req.context);
     const execMode = req.executionMode ?? "ask";
-    const permissionMode = execMode === "edit" ? this.editPermissionMode : "plan";
+    // A persona is not a planner: it answers in `dontAsk`, where anything not
+    // pre-approved is denied, with only its own read-only tools loaded.
+    const persona = req.personaTools;
+    const permissionMode = persona ? "dontAsk" : execMode === "edit" ? this.editPermissionMode : "plan";
     const args = [
       "-p",
       prompt,
@@ -814,7 +818,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       "--permission-mode",
       permissionMode,
       "--disallowedTools",
-      ...(this.allowPrWorkflow ? CLAUDE_PR_DISALLOWED_TOOLS : CLAUDE_DISALLOWED_TOOLS)
+      ...(this.allowPrWorkflow ? CLAUDE_PR_DISALLOWED_TOOLS : CLAUDE_DISALLOWED_TOOLS),
+      ...(persona ? CLAUDE_PERSONA_DENIED_READS : [])
     ];
     if (excludeDynamicSections) args.push("--exclude-dynamic-system-prompt-sections");
     const { model, effort } = this.resolveSelection(req);
@@ -824,6 +829,15 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       // A /btw side question answers from the prompt alone: no built-in tools, no MCP
       // connectors (`--tools ""` leaves claude.ai connectors loaded), nothing saved.
       args.push("--tools", "", "--strict-mcp-config", "--no-session-persistence");
+    }
+    if (persona) {
+      const tools = [
+        ...(persona.includes("read") ? ["Read", "Glob", "Grep"] : []),
+        ...(persona.includes("web") ? ["WebSearch", "WebFetch"] : [])
+      ];
+      args.push("--tools", tools.join(","), "--strict-mcp-config", "--no-session-persistence");
+      // Reads inside the working folder need no approval; the web tools do.
+      if (persona.includes("web")) args.push("--allowedTools", "WebSearch", "WebFetch");
     }
     if (req.conversationId) {
       args.push("--resume", req.conversationId);
