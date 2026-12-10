@@ -125,7 +125,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 
 | Slice | Status | Branch | PR | Notes |
 |---|---|---|---|---|
-| 0 | Done 2026-12-10 | `docs/second-brain-decisions` | (PR number after Luka opens it) | Report imported (`P01`-`P14`), primary terms verified, 6 rounds / 17 answers recorded in ADR 0042, design/seed doc, 5-slice plan, Slice 1 kickoff, `~/luka-brain` untouched |
+| 0 | Done 2026-12-10 | `docs/second-brain-decisions` | Merged from `chore/rescue-leftover-work` | Report imported (`P01`-`P14`), primary terms verified, 6 rounds / 17 answers recorded in ADR 0042, design/seed doc, 5-slice plan, Slice 1 kickoff, `~/luka-brain` untouched |
 | 1 | Pending | - | - | Core brain (`core.md`), `STATE.md` split, sanitizer + `brain/private/` block + `<user_memory_data>`, repo `rejected` surfacing, Claude env opt-outs |
 | 2 | Pending | - | - | Local Qwen3.5-9B (`llama-server` / `mlx-lm`), Stages 0/1/3/4, `brain_fts` FTS5, 30s Say-Back + 21d provisional |
 | 3 | Pending | - | - | Brainstorm mode prompt, Stage 5 BELIEFMEM resolver, Sunday lint + <=7-card Weekly Diff Digest |
