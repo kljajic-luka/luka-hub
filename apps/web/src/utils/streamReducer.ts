@@ -259,6 +259,10 @@ export function applyStreamEventToMessage(
     const reason = typeof ev.data.reason === "string" ? ev.data.reason : undefined;
     const model = typeof ev.data.model === "string" ? ev.data.model : undefined;
     const effort = typeof ev.data.effort === "string" ? ev.data.effort : undefined;
+    const personaId = typeof ev.data.personaId === "string" ? ev.data.personaId : undefined;
+    const personaHandle =
+      typeof ev.data.personaHandle === "string" ? ev.data.personaHandle : undefined;
+    const personaRole = typeof ev.data.personaRole === "string" ? ev.data.personaRole : undefined;
     return {
       msg: {
         ...msg,
@@ -267,7 +271,10 @@ export function applyStreamEventToMessage(
           ...msg.metadata,
           ...(reason ? { routeReason: reason } : {}),
           ...(model ? { model } : {}),
-          ...(effort ? { effort } : {})
+          ...(effort ? { effort } : {}),
+          ...(personaId ? { personaId } : {}),
+          ...(personaHandle ? { personaHandle } : {}),
+          ...(personaRole ? { personaRole } : {})
         }
       }
     };
@@ -453,6 +460,14 @@ export function applyStreamEventToMessage(
     const resultPath = typeof ev.data.resultPath === "string" ? ev.data.resultPath : undefined;
     const packedPrompt =
       typeof ev.data.packedPrompt === "string" ? ev.data.packedPrompt : undefined;
+    const personaRaw =
+      ev.data.persona && typeof ev.data.persona === "object" && !Array.isArray(ev.data.persona)
+        ? (ev.data.persona as Record<string, unknown>)
+        : null;
+    const personaId = typeof personaRaw?.id === "string" ? personaRaw.id : undefined;
+    const personaHandle =
+      typeof personaRaw?.handle === "string" ? personaRaw.handle : undefined;
+    const personaRole = typeof personaRaw?.role === "string" ? personaRaw.role : undefined;
     return {
       msg: {
         ...msg,
@@ -462,7 +477,10 @@ export function applyStreamEventToMessage(
           pending: true,
           grokRequestId,
           resultPath,
-          packedPrompt
+          packedPrompt,
+          ...(personaId ? { personaId } : {}),
+          ...(personaHandle ? { personaHandle } : {}),
+          ...(personaRole ? { personaRole } : {})
         }
       }
     };

@@ -780,4 +780,180 @@ describe("GrokDropPoller and loop cap", () => {
       lastStopReason: "stopped_by_user"
     });
   });
+
+  it("routes @grok mentions from claude/antigravity threads to Grok with prior thread context without changing activeAgent", async () => {
+    const webhookCalls: Array<{ url: string; body: string }> = [];
+    const { baseUrl, db } = await startDropServer({ webhookCalls });
+
+    const threadRes = await fetch(`${baseUrl}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        workspaceId: "global",
+        title: "Mixed Agent Thread",
+        activeAgent: "claude"
+      })
+    });
+    const { thread } = (await threadRes.json()) as { thread: { id: string; activeAgent: string } };
+    expect(thread.activeAgent).toBe("claude");
+
+    // Seed prior messages plus a pending placeholder that should be omitted from prior context.
+    db.addMessage({ threadId: thread.id, role: "user", content: "We are designing the mobile inbox." });
+    db.addMessage({
+      threadId: thread.id,
+      role: "assistant",
+      agent: "claude",
+      content: "Let us keep the triage header compact."
+    });
+    db.addMessage({
+      threadId: thread.id,
+      role: "assistant",
+      agent: "grok",
+      content: "Webhook triggered. Waiting for reply...",
+      metadata: { pending: true }
+    });
+
+    // 1. POST /api/chat with agent="claude" and @grok-pm
+    const claudeMentionRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "claude",
+        prompt: "@grok-pm Summarize what we should prioritize next.",
+        conversationId: "mention-claude-1"
+      })
+    });
+    expect(claudeMentionRes.status).toBe(200);
+    const claudeMentionJson = (await claudeMentionRes.json()) as {
+      route: { agentId: string; personaId?: string; personaHandle?: string };
+      response: { agent: string; pending?: boolean };
+    };
+    expect(claudeMentionJson.route.agentId).toBe("grok");
+    expect(claudeMentionJson.route.personaId).toBe("grok-pm");
+    expect(claudeMentionJson.response.agent).toBe("grok");
+    expect(claudeMentionJson.response.pending).toBe(true);
+    expect(webhookCalls).toHaveLength(1);
+    expect(webhookCalls[0].url).toBe("https://example.invalid/grok-pm");
+    const firstPayload = JSON.parse(webhookCalls[0].body) as {
+      persona?: { id: string; handle: string };
+      context?: string;
+      packedPrompt?: string;
+    };
+    expect(firstPayload.persona?.id).toBe("grok-pm");
+    expect(firstPayload.context).toBeUndefined();
+    expect(firstPayload.packedPrompt).toContain("=== PRIOR THREAD CONTEXT ===");
+    expect(firstPayload.packedPrompt).toContain("[Luka]: We are designing the mobile inbox.");
+    expect(firstPayload.packedPrompt).toContain("[claude]: Let us keep the triage header compact.");
+    expect(firstPayload.packedPrompt).not.toContain("Waiting for reply...");
+    expect(db.getGrokRequest("mention-claude-1")).not.toBeNull();
+    expect(db.getThread(thread.id)?.activeAgent).toBe("claude");
+
+    // 2. POST /api/chat with agent="antigravity" and space-separated "@grok critic"
+    const agyMentionRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "antigravity",
+        prompt: "Hey @grok critic review this plan",
+        conversationId: "mention-agy-1"
+      })
+    });
+    expect(agyMentionRes.status).toBe(200);
+    expect(webhookCalls).toHaveLength(2);
+    expect(webhookCalls[1].url).toBe("https://example.invalid/grok-critic");
+    expect(db.getGrokRequest("mention-agy-1")?.personaId).toBe("grok-critic");
+    expect(db.getThread(thread.id)?.activeAgent).toBe("claude");
+
+    // 3. POST /api/chat/stream with agent="antigravity" and @grok-pm emits route event with persona fields
+    const streamRes = await fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "antigravity",
+        prompt: "@grok-pm Quick stream test",
+        conversationId: "mention-stream-1"
+      })
+    });
+    expect(streamRes.status).toBe(200);
+    const sseText = await streamRes.text();
+    expect(sseText).toContain("event: route");
+    expect(sseText).toContain('"agentId":"grok"');
+    expect(sseText).toContain('"personaId":"grok-pm"');
+    expect(sseText).toContain('"personaHandle":"@grok-pm"');
+    expect(sseText).toContain('"personaRole":"Product Manager"');
+    expect(webhookCalls).toHaveLength(3);
+    expect(db.getGrokRequest("mention-stream-1")?.personaId).toBe("grok-pm");
+    expect(db.getThread(thread.id)?.activeAgent).toBe("claude");
+
+    // 4. Quoted @grok-pm in inline backticks or fenced code stays with Claude (no webhook triggered)
+    const quotedRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "claude",
+        prompt: "Fix `@grok-pm` parsing and:\n```\n@grok-pm\n```"
+      })
+    });
+    expect(quotedRes.status).toBe(200);
+    const quotedJson = (await quotedRes.json()) as { route: { agentId: string }; response: { agent: string } };
+    expect(quotedJson.route.agentId).toBe("claude");
+    expect(quotedJson.response.agent).toBe("claude");
+    expect(webhookCalls).toHaveLength(3);
+
+    // 5. Explicit @grok-critic mention overrides default persona="grok-pm" when agent="grok"
+    const personaOverrideRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "grok",
+        persona: "grok-pm",
+        prompt: "@grok-critic poke holes in this",
+        conversationId: "mention-persona-override-1"
+      })
+    });
+    expect(personaOverrideRes.status).toBe(200);
+    expect(webhookCalls).toHaveLength(4);
+    expect(webhookCalls[3].url).toBe("https://example.invalid/grok-critic");
+    expect(db.getGrokRequest("mention-persona-override-1")?.personaId).toBe("grok-critic");
+
+    // 6. Answering a Claude question card whose prompt text mentions @grok-pm never hijacks to Grok
+    const questionMsg = db.addMessage({
+      threadId: thread.id,
+      role: "assistant",
+      agent: "claude",
+      content: "Should mentions override?",
+      metadata: {
+        questions: [
+          {
+            id: "q1",
+            question: "Override?",
+            multiSelect: false,
+            options: [
+              { label: "Yes", reason: "Seamless", recommended: true },
+              { label: "No", reason: "Explicit only" }
+            ]
+          }
+        ]
+      }
+    });
+    const replyRes = await fetch(`${baseUrl}/api/chat/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "claude",
+        prompt: "My choice for @grok-pm override: Yes",
+        questionReply: { messageId: questionMsg.id, answers: { q1: "Yes" } }
+      })
+    });
+    expect(replyRes.status).toBe(200);
+    const replySse = await replyRes.text();
+    expect(replySse).toContain('"agentId":"claude"');
+    expect(webhookCalls).toHaveLength(4);
+  });
 });

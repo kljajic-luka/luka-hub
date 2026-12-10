@@ -287,4 +287,47 @@ describe("streamReducer", () => {
       preparingQuestions: false
     });
   });
+
+  it("carries persona metadata when route switches a placeholder to grok and on pending", () => {
+    let msg = makeMsg({ agent: "claude", metadata: null });
+
+    msg = applyStreamEventToMessage(msg, {
+      type: "route",
+      data: {
+        agentId: "grok",
+        reason: "Explicit @grok-pm persona override",
+        personaId: "grok-pm",
+        personaHandle: "@grok-pm",
+        personaRole: "Product Manager"
+      }
+    }).msg;
+
+    expect(msg.agent).toBe("grok");
+    expect(msg.metadata?.personaId).toBe("grok-pm");
+    expect(msg.metadata?.personaHandle).toBe("@grok-pm");
+    expect(msg.metadata?.personaRole).toBe("Product Manager");
+    expect(msg.metadata?.routeReason).toBe("Explicit @grok-pm persona override");
+
+    msg = applyStreamEventToMessage(msg, {
+      type: "pending",
+      data: {
+        text: "Webhook triggered.",
+        conversationId: "req-123",
+        resultPath: ".hub/inbox/grok-req-123.md",
+        packedPrompt: "packed",
+        persona: {
+          id: "grok-critic",
+          handle: "@grok-critic",
+          role: "Strategist & Critic"
+        }
+      }
+    }).msg;
+
+    expect(msg.content).toBe("Webhook triggered.");
+    expect(msg.metadata?.pending).toBe(true);
+    expect(msg.metadata?.grokRequestId).toBe("req-123");
+    expect(msg.metadata?.personaId).toBe("grok-critic");
+    expect(msg.metadata?.personaHandle).toBe("@grok-critic");
+    expect(msg.metadata?.personaRole).toBe("Strategist & Critic");
+  });
 });

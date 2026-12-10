@@ -76,9 +76,124 @@ const SCORING_RULES: ScoringRule[] = [
 const DEFAULT_PRIORITY = ["antigravity", "claude", "grok", "grok-model"];
 
 const LEADING_AT_BOUNDARY = "(?:^|[\\s([{\"'`])";
+const GROK_OVERRIDE_BOUNDARY = "(?:^|[\\s([{\"'])";
+const DEFAULT_GROK_PERSONA_SUFFIXES = ["pm", "critic", "ops"];
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripCodeForMentions(prompt: string): string {
+  // Replace fenced code blocks first, then inline code spans, so quoted examples like `@grok-pm` don't route.
+  const withoutFences = prompt.replace(
+    /(^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?)?(?:\n[ \t]{0,3}\2[ \t]*(?=\n|$)|$)/g,
+    "$1 "
+  );
+  return withoutFences.replace(/(`+)[\s\S]*?\1/g, " ");
+}
+
+function buildGrokSuffixPattern(customPersonaIds: readonly string[]): string {
+  const suffixes = Array.from(
+    new Set([
+      ...DEFAULT_GROK_PERSONA_SUFFIXES,
+      ...customPersonaIds
+        .filter((id) => id.startsWith("grok-"))
+        .map((id) => id.slice(5))
+        .filter((suffix) => Boolean(suffix) && suffix !== "model")
+    ])
+  );
+  return suffixes.map(escapeRegExp).join("|");
+}
+
+function normalizeKnownPersonaIds(knownPersonaIds?: readonly string[]): string[] {
+  return (knownPersonaIds ?? [])
+    .map((id) => id.replace(/^@/, "").toLowerCase())
+    .filter((id) => id && id !== "grok-model" && id !== "grok");
+}
+
+/**
+ * Detects an explicit Grok Bot mention (`@grok-pm`, `@grok pm`, `@grok`, or a known custom persona)
+ * outside code blocks and inline code spans. Used to let Grok participate in any thread regardless of
+ * which agent is selected in the composer.
+ */
+export function detectGrokMention(
+  prompt: string,
+  options: Pick<RouteOptions, "availableAgents" | "knownPersonaIds"> = {}
+): RouteDecision | null {
+  if (options.availableAgents && !options.availableAgents.includes("grok")) {
+    return null;
+  }
+
+  const sanitized = stripCodeForMentions(prompt);
+  const scores: Record<string, number> = { claude: 0, antigravity: 0, grok: 0 };
+  const customPersonaIds = normalizeKnownPersonaIds(options.knownPersonaIds);
+
+  const personaRegex = new RegExp(
+    `${GROK_OVERRIDE_BOUNDARY}@(grok-[a-z0-9][a-z0-9_-]*)\\b`,
+    "gi"
+  );
+  for (const match of sanitized.matchAll(personaRegex)) {
+    const rawPersona = match[1]?.toLowerCase();
+    if (rawPersona && rawPersona !== "grok-model") {
+      return {
+        agentId: "grok",
+        personaId: rawPersona,
+        personaHandle: `@${rawPersona}`,
+        reason: `Explicit @${rawPersona} persona override`,
+        scores,
+        explicitOverride: true
+      };
+    }
+  }
+
+  const suffixAlternation = buildGrokSuffixPattern(customPersonaIds);
+  if (suffixAlternation) {
+    const spacePersonaMatch = sanitized.match(
+      new RegExp(`${GROK_OVERRIDE_BOUNDARY}@grok[ \\t]+(${suffixAlternation})\\b`, "i")
+    );
+    const suffix = spacePersonaMatch?.[1]?.toLowerCase();
+    if (suffix && suffix !== "model") {
+      const personaId = `grok-${suffix}`;
+      return {
+        agentId: "grok",
+        personaId,
+        personaHandle: `@${personaId}`,
+        reason: `Explicit @${personaId} persona override`,
+        scores,
+        explicitOverride: true
+      };
+    }
+  }
+
+  for (const customId of customPersonaIds) {
+    const customMatch = sanitized.match(
+      new RegExp(`${GROK_OVERRIDE_BOUNDARY}@(${escapeRegExp(customId)})\\b`, "i")
+    );
+    if (customMatch) {
+      return {
+        agentId: "grok",
+        personaId: customId,
+        personaHandle: `@${customId}`,
+        reason: `Explicit @${customId} persona override`,
+        scores,
+        explicitOverride: true
+      };
+    }
+  }
+
+  const bareGrokMatch = sanitized.match(
+    new RegExp(`${GROK_OVERRIDE_BOUNDARY}@grok\\b(?!-model\\b)`, "i")
+  );
+  if (bareGrokMatch) {
+    return {
+      agentId: "grok",
+      reason: "Explicit @grok override",
+      scores,
+      explicitOverride: true
+    };
+  }
+
+  return null;
 }
 
 function pickHealthyAgent(
@@ -121,9 +236,7 @@ export function routePrompt(prompt: string, options: RouteOptions = {}): RouteDe
     grok: 0
   };
 
-  const customPersonaIds = (options.knownPersonaIds ?? [])
-    .map((id) => id.replace(/^@/, "").toLowerCase())
-    .filter((id) => id && id !== "grok-model" && id !== "grok");
+  const customPersonaIds = normalizeKnownPersonaIds(options.knownPersonaIds);
 
   const personaMentionMatch = prompt.match(
     new RegExp(`${LEADING_AT_BOUNDARY}@(grok-[a-z0-9][a-z0-9_-]*)\\b`, "i")
@@ -149,6 +262,36 @@ export function routePrompt(prompt: string, options: RouteOptions = {}): RouteDe
       scores,
       explicitOverride: true
     };
+  }
+
+  const suffixAlternation = buildGrokSuffixPattern(customPersonaIds);
+  if (suffixAlternation) {
+    const spacePersonaMatch = prompt.match(
+      new RegExp(`${LEADING_AT_BOUNDARY}@grok[ \\t]+(${suffixAlternation})\\b`, "i")
+    );
+    const suffix = spacePersonaMatch?.[1]?.toLowerCase();
+    if (suffix && suffix !== "model") {
+      const personaId = `grok-${suffix}`;
+      if (isAvailable("grok")) {
+        return {
+          agentId: "grok",
+          personaId,
+          personaHandle: `@${personaId}`,
+          reason: `Explicit @${personaId} persona override`,
+          scores,
+          explicitOverride: true
+        };
+      }
+      const fallback = DEFAULT_PRIORITY.find(isAvailable) ?? "grok";
+      return {
+        agentId: fallback,
+        personaId,
+        personaHandle: `@${personaId}`,
+        reason: `Explicit @${personaId} unavailable; fell back to ${fallback}`,
+        scores,
+        explicitOverride: true
+      };
+    }
   }
 
   for (const customId of customPersonaIds) {
