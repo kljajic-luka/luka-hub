@@ -206,6 +206,10 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
+/* Boxes inside the thread pass the vertical wheel on; `contain` stops the conversation dead under the pointer. */
+.thin-scroll.scroll-chain {
+  overscroll-behavior-y: auto;
+}
 .thin-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -656,6 +660,7 @@
   margin: 0;
   padding: 12px 14px;
   overflow-x: auto;
+  overscroll-behavior-y: auto;
   font-size: 12.5px;
   line-height: 1.6;
   color: var(--text-secondary);
@@ -666,6 +671,7 @@
 .md .md-table {
   margin: 0 0 1em;
   overflow-x: auto;
+  overscroll-behavior-y: auto;
   border-radius: 10px;
   border: 1px solid var(--border-hairline);
 }
@@ -1315,6 +1321,10 @@
 
 .thread-message {
   content-visibility: visible;
+}
+
+[data-user-prompt] {
+  scroll-margin-top: 16px;
 }
 
 .thread-message-settled {
