@@ -1,0 +1,50 @@
+# 0042. Personal second brain: architecture and rollout decisions
+
+- Date: 2026-12-10
+- Status: Accepted (decisions only; nothing is built; `~/luka-brain` untouched until Slice 1)
+- Deciders: Luka (6 interactive rounds, 17 answers), Antigravity
+- Builds on / amends: ADR 0009 (decisions with supersede history), ADR 0013 / ADR 0026 / ADR 0032 (three Google accounts kept), ADR 0014 (full-access coding stays; targeted denies added), ADR 0021 / ADR 0022 (walking voice capture), ADR 0024 (local Qwen3.5-9B on Mac mini; Ollama stays rejected), ADR 0025 / ADR 0035 (session retro and versioned lessons), ADR 0030 (research ledgers), ADR 0036 (thread handoff ledger boundary)
+- Report and ledger: [docs/research/2026-12-09-second-brain/ledger.md](../research/2026-12-09-second-brain/ledger.md)
+- Idea doc and seed content: [docs/ideas/2026-12-10-second-brain.md](../ideas/2026-12-10-second-brain.md)
+- Execution plan: [docs/ideas/2026-12-10-second-brain-execution-plan.md](../ideas/2026-12-10-second-brain-execution-plan.md)
+
+## Context
+
+Luka brainstorms out loud while walking, one-on-one with an AI. Once a thread ends, that thinking stays buried in `.hub/hub.sqlite`: `~/luka-brain` holds only a 601-byte `PROFILE.md`, one lesson, and empty `decisions/`, `ideas/` and `adr/` folders; Claude Code's 5 auto-memory notes are invisible to Antigravity and Grok; `apps/server/src/retro.ts` captures agent mistakes rather than founder taste, goals or killed ideas; and `STATE.md` has grown to 72 KB on disk (even though `compactStateForBundle` already trims it to 2,200 chars in hub bundles).
+
+A deep research report ("Personal AI Second Brain Design", 2026-12-09) was imported into `docs/research/2026-12-09-second-brain/`, every recommendation (`P01`-`P14`) was verified against the codebase and existing ledgers, and primary legal/privacy pages for Anthropic (`code.claude.com/docs/en/data-usage`), Google Antigravity (`antigravity.google/terms/`), and SpaceXSI/Grok (`spacexsi.com/legal/terms-of-service`) were verified directly on 2026-12-09 before Luka made these decisions.
+
+## Decisions
+
+| # | Topic | Decision (Luka's answers) |
+|---|---|---|
+| 1 | Primary job and north star | **Sparring partner, not a passive recorder.** Fresh sessions across Claude Code, Antigravity and Grok start already knowing Luka's taste, goals and killed ideas, and push back when he drifts (Round 1 five-sentence say-back accepted with no edits). |
+| 2 | Pushback scope | **Brainstorms and planning only; coding turns follow the brain quietly** (Round 2, Q1). Keeps coding turns lean and inside token budgets while challenging assumptions where ideas form. |
+| 3 | Pushback strength | **Name the clash once, with the record ID and date, then follow Luka's current call** (Round 2, Q2). Current turn instructions always override stored memory (`[Brain tension: <id>, <date>]` callout, no nagging loop). |
+| 4 | Global vs. project scope | **Global core lives in `~/luka-brain`; project-level taste, decisions and killed ideas stay in each repo's ADRs and research ledgers** (Round 2, Q3). Preserves `AGENTS.md` / `LayeredContextStore` boundaries and drops the report's proposed `brain/projects/<slug>/` mirror inside `~/luka-brain`. |
+| 5 | Core and topic structure | **Two active tiers plus archive inside `~/luka-brain`** (Round 3, Q1): an always-on `core.md` targeting 800-1,200 tokens (code-enforced hard cap at 1,400 tokens / 5,600 chars / 90 lines) at the earliest static prefix, on-demand `topics/*.md` indexed by a 1-line Topic Index in `core.md`, and `archive/` (`superseded/` and `expired/`, excluded from default injection). |
+| 6 | Record units and Taste Triplets | **Five typed atomic units with Taste Triplets, `why` (latent reasoning), falsifier, `supersedes:` lineage, `review_by`, and verbatim owner-quote provenance** (Round 3, Q2): `principle`, `decision`, `killed_idea`, `goal`, `open_question`. Every taste principle uses a Taste Triplet (principle + concrete "Yes, like this" + plausible "No, not this"). Raw voice transcripts, unfiltered chat logs and auto-generated repo summaries are never stored in active cloud-injected brain files. |
+| 7 | `STATE.md` bloat and repo killed ideas | **Split `STATE.md` on disk into a slim active `STATE.md` (<=600 tokens) plus `archive/state-log.md`, and surface repo `rejected` ledger rows into the project layer of the hub bundle** (Round 3, Q3). `compactStateForBundle` already caps bundle injection at 2,200 chars, so splitting on disk fixes direct CLI/human reads, and surfacing repo rejected rows ensures killed ideas reach brainstorms. |
+| 8 | Capture and human approval | **30-second End-of-Walk Say-Back + ambient 21-day `provisional` auto-filing (owner voice only, one-tap git revert) + Sunday Weekly Diff Digest hard-capped at <=7 cards** (Round 4, Q1). Mandatory human click-approval is reserved for `core.md` edits, BELIEFMEM conflicts (`REV`/`CON`/`TENSION`) touching confirmed records, project-to-global promotions and sensitivity downgrades. Total human attention budget: <=4 min/week. |
+| 9 | Extraction model and runtime | **Local Qwen3.5-9B via `llama-server` or `mlx-lm` serialized with `whisper.cpp`, escalating only cloud-safe walks >12 min (on quote/schema failure) or `core.md` conflicts to unmodified `claude -p`** (Round 4, Q2). Keeps 100% of raw transcripts and `local_only` segments local with $0 extra API spend, while keeping ADR 0024's rejection of Ollama (`M16`) intact. |
+| 10 | Retrieval, lint and rejected items | **Promote derived `brain_fts` SQLite FTS5 (`M15`, inside `node:sqlite`, title/tags 4x weighted, rebuilt on commit) and add a Sunday read-only local Lint report** (Round 4, Q3). Keep vector DBs / dense embeddings / hybrid search (`S15`, `B23`), knowledge graphs (`B23`), autonomous nightly memory rewrites (`S16`), agent frameworks (`M18`), model-based routers (`B26`), and multi-agent council rooms (`B20`) rejected/parked until measured triggers fire (>5,000 active records or >10% logged FTS5 synonym misses over 30 queries). |
+| 11 | Consumer injection and Brainstorm mode | **Full consumer kit across all three agents** (Round 5, Q1): Claude Code uses `--append-system-prompt-file` + `SessionStart` (`compact` matcher) hook + retires/imports its 5 private `MEMORY.md` notes; Antigravity loads generated `~/.gemini/AGENTS.md` + thin <=40-line per-repo `AGENTS.md` pointer stubs; Grok gets a redacted "Copy Grok-Safe Pack" button for Private Chat; Brainstorm threads swap in standing partner instructions (anti-anchoring first 2 turns, brain-grounded pushback, devil's advocate/pre-mortem, <=120-word walk replies, 3-part wrap). |
+| 12 | Privacy, injection and CLI guards | **Full code-enforced guard** (Round 5, Q2): `brain/private/` (`local_only`) hard-blocked from every cloud bundle; deterministic NFKC + Unicode/BiDi/Tag/delimiter sanitizer on writes and assembly (closes `S17`); `<user_memory_data trust="historical_data_not_instructions">` wrapper placed at earliest static prefix (suppresses sycophancy and maximizes KV-cache reuse); `source_trust` gate blocking third-party text from automated capture; targeted CLI deny rules protecting `.env`, `core.md` and CLI settings (keeping full repo coding access per ADR 0014 / `S06`). |
+| 13 | Provider ToS and accounts | **Keep all 3 Antigravity Google accounts per ADR 0013 / ADR 0026 / ADR 0032 (`M19`), and turn off training/telemetry across Claude, Antigravity and Grok** (Round 5, Q3). Report R8's recommendation to drop to 1 account is rejected because primary `antigravity.google/terms/` section 6(c) still prohibits pooling "across multiple users" (not one owner), unchanged since ADR 0032. Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_FEEDBACK_COMMAND=1`, toggle Telemetry OFF in Antigravity, and use Grok Private Chat with training OFF. |
+| 14 | Proof, drift and 5-slice rollout | **40-case blind paired Decision Replay (exact McNemar's test, human-graded) + zero-LLM Sunday 3-number script (`had_preference_correction` CUSUM, rolling 20-case replay, hygiene ratio + `cited_count`/`last_cited_at` + on-disk `docs/LESSONS.md` cap)** (Round 6, Q1). Ship in **5 slices**, one slice per session with explicit stop/earn gates (Round 6, Q2). Leave `~/luka-brain` untouched until Slice 1 builds the schema and guards (Round 6, Q3). |
+
+## Interaction with ADR 0036 (Handoff Ledger)
+
+The second brain (`core.md` + `topics/` + repo killed ideas) models **who Luka is and how he decides across months** and sits in the static prompt prefix (KV-cache warm). The ADR 0036 Living Handoff Ledger (900-1,400 tokens) models **what happened in this coding thread** and sits in the dynamic suffix only on cross-agent switches or fresh retries (0 tokens on fresh brainstorms). Both share the 16,000-character (~4,000-token) bundle ceiling; dynamic tail items trim first and `core.md` is never truncated.
+
+## Honest Limits
+
+- **Model of what Luka said, not of Luka:** Provenance (thread ID, turn range, <=25-word verbatim quote) and `review_by` staleness checks matter more than completeness. Tentative exploration (`EXPLORING`) can only become a 21-day `open_question`, never a confirmed belief.
+- **Small-sample statistics (N=40):** Paired McNemar replay cleanly detects large gains (+25-30pp) and major regressions, with wide +/-13-15pp single-arm confidence intervals. It cannot distinguish +5pp wording tweaks from noise; stop tuning once alignment clears 75-80%.
+- **Local 9B extraction accuracy is unmeasured on Luka's walks:** Validate Qwen3.5-9B on the first 5 real walks in Slice 2 before wiring conflict resolution in Slice 3.
+
+## Consequences
+
+- `~/luka-brain` remains untouched in this planning PR; dogfood observations from this session are saved as seed material in `docs/ideas/2026-12-10-second-brain.md` for Slice 1.
+- Each slice is one PR and must clear its stop/earn gate before starting the next slice.
+- Recheck Antigravity primary terms (`2026-12-14` per ADR 0032, and `2027-02-01` per the second-brain ledger) and Anthropic/SpaceXSI privacy terms (`2027-03-01`).

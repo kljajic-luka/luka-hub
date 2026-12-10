@@ -1349,7 +1349,17 @@ export class HubDatabase {
          ORDER BY created_at ASC, rowid ASC`
       )
       .all(threadId) as unknown as MessageRow[];
-    return rows.map(mapMessage);
+    return rows.map((row) => this.withoutDeletedOutputs(mapMessage(row)));
+  }
+
+  /** A reply keeps its own copy of its output cards; drop the ones deleted since. */
+  private withoutDeletedOutputs(message: MessageRecord): MessageRecord {
+    const outputs = message.metadata?.outputs;
+    if (!Array.isArray(outputs) || outputs.length === 0) return message;
+    const exists = this.db.prepare(`SELECT 1 FROM run_outputs WHERE id = ?`);
+    const kept = (outputs as Array<{ id: string }>).filter((o) => exists.get(o.id) !== undefined);
+    if (kept.length === outputs.length) return message;
+    return { ...message, metadata: { ...message.metadata, outputs: kept } };
   }
 
   listThreadsAwaitingReply(): string[] {
@@ -1453,7 +1463,7 @@ export class HubDatabase {
          FROM messages WHERE id = ?`
       )
       .get(id) as unknown as MessageRow | undefined;
-    return row ? mapMessage(row) : null;
+    return row ? this.withoutDeletedOutputs(mapMessage(row)) : null;
   }
 
   getThreadMessageStats(threadId: string): {

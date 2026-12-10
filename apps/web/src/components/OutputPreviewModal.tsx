@@ -24,6 +24,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [mdMode, setMdMode] = useState<"rendered" | "raw">("rendered");
   const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -34,11 +35,18 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
   }, []);
 
   useEffect(() => {
+    if (!confirmDelete) return;
+    const t = window.setTimeout(() => setConfirmDelete(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmDelete]);
+
+  useEffect(() => {
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
     setCopyStatus("idle");
+    setConfirmDelete(false);
 
     if (!output) {
       setTextContent(null);
@@ -127,6 +135,8 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
 
   async function handleDelete() {
     if (!output || !onDelete || deleting) return;
+    if (!confirmDelete) return setConfirmDelete(true);
+    setConfirmDelete(false);
     setDeleting(true);
     try {
       await onDelete(output.id);
@@ -251,10 +261,12 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                   type="button"
                   disabled={deleting}
                   onClick={() => void handleDelete()}
-                  className="btn btn-ghost btn-sm text-[var(--status-err)]"
-                  title="Delete output"
+                  className={`btn btn-sm ${confirmDelete ? "btn-danger" : "btn-ghost text-[var(--status-err)]"}`}
+                  aria-label={confirmDelete ? `Tap again to delete ${output.filename}` : `Delete ${output.filename}`}
+                  title={confirmDelete ? "Tap again to delete" : "Delete output"}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
+                  {confirmDelete && <span>Delete?</span>}
                 </button>
               )}
 
