@@ -91,6 +91,7 @@ async function main() {
     hubDir: config.hubDir,
     webhookUrl: config.grokBotWebhookUrl,
     webhookSecret: config.grokBotWebhookSecret,
+    webhookAuthHeader: config.grokBotWebhookAuthHeader,
     personaWebhookUrls: config.grokPersonaWebhookUrls
   });
 
