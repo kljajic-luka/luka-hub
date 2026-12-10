@@ -1,8 +1,8 @@
 # ADR 0042 — Gemini Deep Research from a thread
 
 - Date: 2026-12-10
-- Status: Accepted, not built. Where reports land and how they reach `main` are follow-up questions (asked 2026-12-10).
-- Deciders: Luka (6 interactive answers), Claude Code
+- Status: Accepted, not built. The five existing report folders were renamed to the new layout in the same PR.
+- Deciders: Luka (10 interactive answers in two rounds), Claude Code
 - Amends: ADR 0013 decision 6 ("Paid key: removed") and `AGENTS.md` rule 4, for one research-only key. Agent turns still never get a paid Google key.
 
 ## Context
@@ -41,8 +41,12 @@ What research on 2026-12-10 found (sources at the end):
    - In the thread it opens as a document: an Output card that opens in the artifact viewer.
    - It is also filed under `docs/research/` with a fixed folder and file layout (below) and a draft ledger, so later planning sessions can find it and build on it.
 6. **Standard by default, Max when Luka asks.** "Max", "deep" or similar in Luka's request sets `depth: max`.
+7. **Reports go into the thread's own repo.** They are filed in `docs/research/` of the repo the thread belongs to, where the planning session happens. That is never another repo, so ADR 0041's outside-repo gate doesn't apply. The first report in a repo creates its library: a `README.md` with an area list the thread's agent drafts for that repo.
+8. **A report reaches `main` through its own docs PR.** After the ledger turn, the hub commits the folder on a `docs/research-<area>-<topic>` branch, opens a docs-only PR, waits for CI and squash-merges it (ADR 0039). The report is on `main` within minutes even when the thread never opens a PR of its own. The second-brain prompts were lost on an unmerged branch exactly that way.
+9. **One naming layout everywhere, including the old reports.** The layout below applies to every report. The five existing hub reports were renamed to it, and every reference was updated.
+10. **The global rule gets the same exception.** `luka-brain/AGENTS.md` names the one research-only key next to "no paid `GEMINI_API_KEY`", so agents in other repos don't refuse to send.
 
-## Research library layout (proposed, confirm in the follow-up questions)
+## Research library layout
 
 One layout for every report, in every repo that has a library, so agents never have to guess paths.
 
@@ -51,7 +55,7 @@ One layout for every report, in every repo that has a library, so agents never h
 Example: `docs/research/2026-12-14-ux-premium-motion-feel/`
 
 - **`date`**: the day the report landed (`YYYY-MM-DD`). `ls` reads as a timeline.
-- **`area`**: one word from the repo's area list at the top of `docs/research/README.md`. The hub's list is `threads`, `agents`, `autorun`, `ux`, `mobile`, `memory`, `infra` and `product`. Adding an area means editing that list on purpose. `ls docs/research | grep -- '-ux-'` shows every UX report.
+- **`area`**: one word from the area list in the repo's `docs/research/README.md`. The hub's list is `strategy`, `agents`, `autorun`, `threads`, `ux`, `mobile`, `memory` and `infra`. Adding an area means editing that list on purpose. `ls docs/research | grep -- '-ux-'` shows every UX report.
 - **`topic`**: 2–4 lowercase words that name the subject, not the question. For example `premium-motion-feel`, not `how-to-make-scrolling-smoother`. The whole folder name is at most 60 characters.
 - **A deeper run on an earlier report** gets its own folder whose topic extends the parent's, for example `2026-12-20-ux-premium-motion-feel-scroll`. Its frontmatter sets `parent`.
 
@@ -87,9 +91,19 @@ parent: none
 
 `report.md` is both the original and the searchable text, so the library check accepts it in place of `text.md`. The README index gains `Area` and `Depth` columns. Older reports keep `report.pdf` or `report.md.gz` alongside `text.md`.
 
+The five existing reports were renamed as follows:
+
+| Before | After |
+|---|---|
+| `2026-12-06-hub-architecture-strategy` | `2026-12-06-strategy-hub-architecture` |
+| `2026-12-07-mac-mini-local-agent` | `2026-12-07-infra-mac-mini-local-agent` |
+| `2026-12-08-ai-native-hub-blueprint` | `2026-12-08-strategy-ai-native-blueprint` |
+| `2026-12-08-verified-upgrade-loop` | `2026-12-08-autorun-verified-upgrade-loop` |
+| `2026-12-09-seamless-agent-handoff` | `2026-12-09-agents-seamless-handoff` |
+
 ## How a run works
 
-1. **Draft.** Luka and the thread's agent write the prompt, as today. If the repo has a research library, the hub attaches the output of `npm run research -- brief` as a document input: what exists and what was rejected, with names removed. This keeps the report from proposing things the ledgers already settled.
+1. **Draft.** Luka and the thread's agent write the prompt, as today. If the repo's library has ledgers, the hub attaches the output of `npm run research -- brief` as a document input: what exists and what was rejected, with names removed. This keeps the report from proposing things the ledgers already settled.
 2. **Send.** Luka says "send it". The agent emits `hub-research`.
 3. **Budget check.** The hub adds the month's estimated spend to the depth's upper estimate ($3 standard, $7 Max). If the total would pass $10, the hub doesn't send. The card says why and offers "Copy prompt for the Gemini app", which is today's manual path.
 4. **Plan.** Deep Research returns its plan. The hub shows it in the thread and approves it verbatim.
@@ -97,13 +111,15 @@ parent: none
    - The interaction ID is stored in SQLite, so a hub restart picks the run up again, the way `grokDrop.ts` picks up Grok replies.
 6. **Land.** The hub writes the library folder, puts the report in the thread's outputs folder (an Output card that opens in the artifact viewer) and sends an ntfy push: "Report ready: <title>".
    - The thread's agent then gets one automatic turn to draft `ledger.md`, with rows marked `open` and checked against the code where it can.
+   - The hub opens the docs PR and merges it once CI passes (decision 8).
 7. **Follow-ups.**
    - Questions about the report go to the thread's agent, which reads the file. That costs no credits.
    - Questions that need new web research start a new run chained with `previous_interaction_id` (possible within the 55 days Google keeps the run), filed as a child folder.
 
 ## Consequences
 
-- `AGENTS.md` rule 4 and `docs/research/constraints.md` name the one key exception. The global rule in `luka-brain` ("no paid `GEMINI_API_KEY`") still needs Luka's say.
+- `AGENTS.md` rule 4, `docs/research/constraints.md` and the global rule in `luka-brain` all name the one key exception.
+- ADR 0030 sent reports about other projects to `luka-brain`. Under decision 7 they go into each project's own `docs/research/` instead.
 - `ops/research/research.mjs` learns the new layout: `report.md` without `text.md`, the area list and the new index columns.
 - CI never calls the API. Tests use recorded interaction fixtures.
 - Google's Discount Exclusions list wasn't checked. The first real run confirms on the billing page that the credits paid for it.
