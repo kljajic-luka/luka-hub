@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -14,6 +15,7 @@ import {
 } from "@luka-ai-hub/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { AccountsService, type CommandRunner } from "../src/accounts.js";
+import { loadConfig } from "../src/config.js";
 import { HubDatabase } from "../src/db.js";
 import { runGit } from "../src/git.js";
 import { RunManager } from "../src/runs.js";
@@ -2246,6 +2248,162 @@ describe("HTTP/SSE Hono server", () => {
       metrics: { frictionCount: number; firstPassVerifyCount: number; graduatedCheckCount: number };
     };
     expect(metricsBody.metrics.graduatedCheckCount).toBe(1);
+  });
+
+  it("loads GROK_BOT_WEBHOOK_AUTH_HEADER from .env via loadConfig", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-config-env-"));
+    cleanups.push(() => fs.rm(tmpDir, { recursive: true, force: true }));
+
+    const prevAuthHeader = process.env.GROK_BOT_WEBHOOK_AUTH_HEADER;
+    const prevSecret = process.env.GROK_BOT_WEBHOOK_SECRET;
+    const prevPmUrl = process.env.GROK_BOT_WEBHOOK_URL_GROK_PM;
+    delete process.env.GROK_BOT_WEBHOOK_AUTH_HEADER;
+    delete process.env.GROK_BOT_WEBHOOK_SECRET;
+    delete process.env.GROK_BOT_WEBHOOK_URL_GROK_PM;
+
+    try {
+      await fs.writeFile(
+        path.join(tmpDir, ".env"),
+        [
+          "GROK_BOT_WEBHOOK_URL_GROK_PM=https://example.invalid/pm",
+          "GROK_BOT_WEBHOOK_SECRET=test-secret-xyz",
+          "GROK_BOT_WEBHOOK_AUTH_HEADER=hmac_t_v1"
+        ].join("\n"),
+        "utf8"
+      );
+
+      const cfg = loadConfig(tmpDir);
+      expect(cfg.grokBotWebhookAuthHeader).toBe("hmac_t_v1");
+      expect(cfg.grokBotWebhookSecret).toBe("test-secret-xyz");
+      expect(cfg.grokPersonaWebhookUrls["grok-pm"]).toBe("https://example.invalid/pm");
+    } finally {
+      if (prevAuthHeader === undefined) delete process.env.GROK_BOT_WEBHOOK_AUTH_HEADER;
+      else process.env.GROK_BOT_WEBHOOK_AUTH_HEADER = prevAuthHeader;
+      if (prevSecret === undefined) delete process.env.GROK_BOT_WEBHOOK_SECRET;
+      else process.env.GROK_BOT_WEBHOOK_SECRET = prevSecret;
+      if (prevPmUrl === undefined) delete process.env.GROK_BOT_WEBHOOK_URL_GROK_PM;
+      else process.env.GROK_BOT_WEBHOOK_URL_GROK_PM = prevPmUrl;
+    }
+  });
+
+  it("signs @grok-pm webhook with hmac_t_v1 and completes the /api/agents/grok/reply round-trip in a thread", async () => {
+    const grokHubDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-grok-rt-"));
+    cleanups.push(() => fs.rm(grokHubDir, { recursive: true, force: true }));
+
+    const secret = "whsec_roundtrip_secret_456";
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody = "";
+
+    const grok = new GrokBotAdapter({
+      hubDir: grokHubDir,
+      webhookSecret: secret,
+      webhookAuthHeader: "hmac_t_v1",
+      personaWebhookUrls: {
+        "grok-pm": "https://example.invalid/grok-pm"
+      },
+      now: () => 1_796_895_700_456,
+      fetchFn: async (input, init) => {
+        capturedUrl = String(input);
+        capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+        capturedBody = typeof init?.body === "string" ? init.body : "";
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+    });
+
+    const { baseUrl } = await startTestServer({
+      adapters: [
+        new MockAdapter("claude", "Claude Code", false, true),
+        new MockAdapter("antigravity", "Antigravity", false, true),
+        grok
+      ],
+      grokBotAdapter: grok
+    });
+
+    const threadRes = await fetch(`${baseUrl}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: "global", title: "Signed Grok PM round-trip" })
+    });
+    expect(threadRes.status).toBe(201);
+    const { thread } = (await threadRes.json()) as { thread: { id: string } };
+
+    const chatRes = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        threadId: thread.id,
+        agent: "auto",
+        prompt: "@grok-pm Prioritize signing rollout",
+        conversationId: "pm-hmac-rt-1"
+      })
+    });
+    expect(chatRes.status).toBe(200);
+    const chatBody = (await chatRes.json()) as {
+      route: { agentId: string; personaId?: string };
+      response: { webhookTriggered?: boolean; pending?: boolean; error?: string };
+    };
+    expect(chatBody.route.agentId).toBe("grok");
+    expect(chatBody.route.personaId).toBe("grok-pm");
+    expect(chatBody.response.webhookTriggered).toBe(true);
+    expect(chatBody.response.pending).toBe(true);
+    expect(chatBody.response.error).toBeUndefined();
+
+    expect(capturedUrl).toBe("https://example.invalid/grok-pm");
+    expect(capturedHeaders["Content-Type"]).toBe("application/json");
+    const expectedHex = createHmac("sha256", secret)
+      .update(Buffer.concat([Buffer.from("1796895700.", "utf8"), Buffer.from(capturedBody, "utf8")]))
+      .digest("hex");
+    expect(capturedHeaders["X-Hub-Webhook-Signature"]).toBe(`t=1796895700,v1=${expectedHex}`);
+    for (const [key, value] of Object.entries(capturedHeaders)) {
+      expect(key.toLowerCase()).not.toBe("x-webhook-secret");
+      expect(value).not.toContain(secret);
+    }
+
+    const pendingRes = await fetch(`${baseUrl}/api/agents/grok/pending?threadId=${encodeURIComponent(thread.id)}`);
+    expect(pendingRes.status).toBe(200);
+    const pendingBody = (await pendingRes.json()) as {
+      requests: Array<{ id: string; webhookTriggered?: boolean }>;
+    };
+    expect(pendingBody.requests).toHaveLength(1);
+    expect(pendingBody.requests[0].id).toBe("pm-hmac-rt-1");
+    expect(pendingBody.requests[0].webhookTriggered).toBe(true);
+
+    const replyRes = await fetch(`${baseUrl}/api/agents/grok/reply`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: "pm-hmac-rt-1",
+        reply: "1. Ship hmac_t_v1.\n2. Keep x-webhook-secret fallback."
+      })
+    });
+    expect(replyRes.status).toBe(200);
+    const replyBody = (await replyRes.json()) as {
+      request: { status: string };
+      message: { agent: string; content: string; metadata: { personaHandle?: string } };
+    };
+    expect(replyBody.request.status).toBe("replied");
+    expect(replyBody.message.agent).toBe("grok");
+    expect(replyBody.message.metadata.personaHandle).toBe("@grok-pm");
+    expect(replyBody.message.content).toContain("Ship hmac_t_v1.");
+
+    const inboxText = await fs.readFile(path.join(grokHubDir, ".hub/inbox/grok-pm-hmac-rt-1.md"), "utf8");
+    expect(inboxText).toContain("Ship hmac_t_v1.");
+
+    const afterPendingRes = await fetch(`${baseUrl}/api/agents/grok/pending?threadId=${encodeURIComponent(thread.id)}`);
+    const afterPendingBody = (await afterPendingRes.json()) as { requests: unknown[] };
+    expect(afterPendingBody.requests).toHaveLength(0);
+
+    const threadGetRes = await fetch(`${baseUrl}/api/threads/${thread.id}`);
+    expect(threadGetRes.status).toBe(200);
+    const threadGetBody = (await threadGetRes.json()) as {
+      messages: Array<{ role: string; agent?: string; content: string }>;
+    };
+    expect(
+      threadGetBody.messages.some(
+        (m) => m.role === "assistant" && m.agent === "grok" && m.content.includes("Ship hmac_t_v1.")
+      )
+    ).toBe(true);
   });
 
 });

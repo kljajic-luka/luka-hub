@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -728,6 +729,7 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
       hubDir,
       webhookUrl: "https://example.invalid/grok-routine",
       webhookSecret: "sec-123",
+      webhookAuthHeader: "",
       fetchFn: async (input, init) => {
         capturedUrl = String(input);
         capturedHeaders = (init?.headers as Record<string, string>) ?? {};
@@ -740,6 +742,99 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
     expect(capturedHeaders["x-webhook-secret"]).toBe("sec-123");
     expect(res.pending).toBe(true);
     expect(res.resultPath).toBe(".hub/inbox/grok-wh1.md");
+  });
+
+  it("signs GROK_BOT_WEBHOOK_URL with X-Hub-Webhook-Signature in hmac_t_v1 mode and never sends the secret", async () => {
+    const hubDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-grok-hmac-"));
+    tempDirs.push(hubDir);
+
+    let capturedUrl = "";
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody = "";
+    const secret = "whsec_test_secret_123";
+    const grok = new GrokBotAdapter({
+      hubDir,
+      webhookAuthHeader: "hmac_t_v1",
+      webhookSecret: secret,
+      personaWebhookUrls: {
+        "grok-pm": "https://example.invalid/grok-pm"
+      },
+      now: () => 1_796_895_300_987,
+      fetchFn: async (input, init) => {
+        capturedUrl = String(input);
+        capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+        capturedBody = typeof init?.body === "string" ? init.body : "";
+        return new Response(JSON.stringify({ ok: true }), { status: 202 });
+      }
+    });
+
+    const res = await grok.send({
+      prompt: "Ship signing čćžšđ → 🚀",
+      conversationId: "hmac1",
+      workspaceName: "luka-ai-hub",
+      context: "STATE: Live signing",
+      persona: {
+        id: "grok-pm",
+        handle: "@grok-pm",
+        name: "Product Manager",
+        role: "Product Manager",
+        content: "Prioritize scope."
+      }
+    });
+
+    expect(capturedUrl).toBe("https://example.invalid/grok-pm");
+    expect(capturedHeaders["Content-Type"]).toBe("application/json");
+    expect(typeof capturedBody).toBe("string");
+    expect(capturedBody.length).toBeGreaterThan(0);
+
+    const expectedHex = createHmac("sha256", secret)
+      .update(Buffer.concat([Buffer.from("1796895300.", "utf8"), Buffer.from(capturedBody, "utf8")]))
+      .digest("hex");
+    expect(capturedHeaders["X-Hub-Webhook-Signature"]).toBe(`t=1796895300,v1=${expectedHex}`);
+
+    for (const [key, value] of Object.entries(capturedHeaders)) {
+      expect(key.toLowerCase()).not.toBe("x-webhook-secret");
+      expect(value).not.toContain(secret);
+    }
+
+    const parsedBody = JSON.parse(capturedBody) as {
+      id: string;
+      prompt: string;
+      packedPrompt: string;
+      persona: { handle: string } | null;
+      resultPath: string;
+    };
+    expect(parsedBody.id).toBe("hmac1");
+    expect(parsedBody.prompt).toBe("Ship signing čćžšđ → 🚀");
+    expect(parsedBody.packedPrompt).toContain("Persona: @grok-pm");
+    expect(parsedBody.persona?.handle).toBe("@grok-pm");
+    expect(parsedBody.resultPath).toBe(".hub/inbox/grok-hmac1.md");
+    expect(res.webhookTriggered).toBe(true);
+    expect(res.pending).toBe(true);
+    expect(res.error).toBeUndefined();
+  });
+
+  it("fails closed in hmac_t_v1 mode when webhookSecret is missing", async () => {
+    const hubDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-grok-hmac-missing-"));
+    tempDirs.push(hubDir);
+
+    let fetchCalls = 0;
+    const grok = new GrokBotAdapter({
+      hubDir,
+      webhookUrl: "https://example.invalid/grok",
+      webhookAuthHeader: "hmac_t_v1",
+      webhookSecret: "",
+      fetchFn: async () => {
+        fetchCalls += 1;
+        return new Response("{}", { status: 202 });
+      }
+    });
+
+    const res = await grok.send({ prompt: "Should fail closed", conversationId: "hmac-missing" });
+    expect(fetchCalls).toBe(0);
+    expect(res.webhookTriggered).toBe(false);
+    expect(res.pending).toBe(true);
+    expect(res.error).toContain("GROK_BOT_WEBHOOK_SECRET");
   });
 
   it("supports multi-persona prompt packing and per-persona webhooks", async () => {

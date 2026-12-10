@@ -32,6 +32,7 @@ export interface ServerConfig {
   agyEditMode: string;
   grokBotWebhookUrl?: string;
   grokBotWebhookSecret?: string;
+  grokBotWebhookAuthHeader?: string;
   grokPersonaWebhookUrls: Record<string, string>;
   xaiApiKey?: string;
   expectedGithubUser: string;
@@ -172,6 +173,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     grokBotWebhookUrl:
       process.env.GROK_BOT_WEBHOOK_URL || process.env.GROK_WEBHOOK_URL || undefined,
     grokBotWebhookSecret: process.env.GROK_BOT_WEBHOOK_SECRET || undefined,
+    grokBotWebhookAuthHeader: process.env.GROK_BOT_WEBHOOK_AUTH_HEADER?.trim() || undefined,
     grokPersonaWebhookUrls,
     xaiApiKey: process.env.XAI_API_KEY || undefined,
     expectedGithubUser: process.env.EXPECTED_GITHUB_USER || "kljajic-luka",

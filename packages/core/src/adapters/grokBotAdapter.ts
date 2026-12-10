@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { atomicWriteFile, resolveSafePath } from "../store/repoHubStore.js";
@@ -19,12 +19,34 @@ import {
 } from "./spawnUtils.js";
 import { classifyUsageSignal } from "./usageParser.js";
 
+export const HUB_WEBHOOK_SIGNATURE_HEADER = "X-Hub-Webhook-Signature";
+
+/**
+ * Computes `t=<unix seconds>,v1=<hex HMAC-SHA256>` over `<t>.<rawBody>` keyed with `secret`.
+ */
+export function buildHmacTv1Signature(
+  secret: string,
+  rawBody: string | Uint8Array,
+  timestampSec = Math.floor(Date.now() / 1000)
+): string {
+  const hmac = createHmac("sha256", secret);
+  hmac.update(`${timestampSec}.`, "utf8");
+  if (typeof rawBody === "string") {
+    hmac.update(rawBody, "utf8");
+  } else {
+    hmac.update(rawBody);
+  }
+  return `t=${timestampSec},v1=${hmac.digest("hex")}`;
+}
+
 export interface GrokBotConfig {
   hubDir?: string;
   webhookUrl?: string;
   webhookSecret?: string;
+  webhookAuthHeader?: string;
   personaWebhookUrls?: Record<string, string>;
   fetchFn?: FetchLike;
+  now?: () => number;
 }
 
 /**
@@ -49,8 +71,10 @@ export class GrokBotAdapter implements AgentAdapter {
   private readonly hubDir: string;
   private readonly webhookUrl?: string;
   private readonly webhookSecret?: string;
+  private readonly webhookAuthHeader?: string;
   private readonly personaWebhookUrls: Record<string, string>;
   private readonly fetchFn: FetchLike;
+  private readonly now: () => number;
 
   constructor(config: GrokBotConfig = {}) {
     this.hubDir = path.resolve(config.hubDir || process.env.HUB_DIR || process.cwd());
@@ -59,8 +83,11 @@ export class GrokBotAdapter implements AgentAdapter {
       (process.env.GROK_BOT_WEBHOOK_URL || process.env.GROK_WEBHOOK_URL || undefined);
     this.webhookSecret =
       config.webhookSecret ?? (process.env.GROK_BOT_WEBHOOK_SECRET || undefined);
+    this.webhookAuthHeader =
+      (config.webhookAuthHeader ?? process.env.GROK_BOT_WEBHOOK_AUTH_HEADER)?.trim() || undefined;
     this.personaWebhookUrls = { ...(config.personaWebhookUrls ?? {}) };
     this.fetchFn = config.fetchFn ?? ((input, init) => fetch(input, init));
+    this.now = config.now ?? (() => Date.now());
   }
 
   async available(): Promise<boolean> {
@@ -120,24 +147,49 @@ export class GrokBotAdapter implements AgentAdapter {
 
     const targetWebhookUrl = this.getWebhookUrl(persona?.id);
     if (targetWebhookUrl) {
+      const rawBody = JSON.stringify({
+        id: safeId,
+        prompt: req.prompt,
+        packedPrompt,
+        context: req.context ?? "",
+        persona: persona ?? null,
+        workspaceName: req.workspaceName ?? null,
+        resultPath: inboxRel
+      });
       const headers: Record<string, string> = {
-        "content-type": "application/json"
+        "Content-Type": "application/json"
       };
-      if (this.webhookSecret) {
-        headers["x-webhook-secret"] = this.webhookSecret;
+      const authMode = this.webhookAuthHeader?.toLowerCase();
+      if (authMode === "hmac_t_v1") {
+        if (!this.webhookSecret) {
+          const error = `Grok Bot webhook requires GROK_BOT_WEBHOOK_SECRET when webhookAuthHeader is "hmac_t_v1"; prompt saved to ${outboxRel}`;
+          return {
+            agent: this.id,
+            conversationId: safeId,
+            resultPath: inboxRel,
+            pending: true,
+            text: "",
+            error,
+            packedPrompt,
+            persona,
+            webhookTriggered: false,
+            usage: classifyUsageSignal({ agentId: this.id, error })
+          };
+        }
+        const timestampSec = Math.floor(this.now() / 1000);
+        headers[HUB_WEBHOOK_SIGNATURE_HEADER] = buildHmacTv1Signature(
+          this.webhookSecret,
+          rawBody,
+          timestampSec
+        );
+      } else if (this.webhookSecret) {
+        const headerName = this.webhookAuthHeader || "x-webhook-secret";
+        headers[headerName] = this.webhookSecret;
       }
       const res = await this.fetchFn(targetWebhookUrl, {
         method: "POST",
         headers,
-        body: JSON.stringify({
-          id: safeId,
-          prompt: req.prompt,
-          packedPrompt,
-          context: req.context ?? "",
-          persona: persona ?? null,
-          workspaceName: req.workspaceName ?? null,
-          resultPath: inboxRel
-        }),
+        body: rawBody,
         signal: req.signal
       });
       if (!res.ok) {
