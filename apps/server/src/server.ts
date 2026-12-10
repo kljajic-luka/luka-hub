@@ -7,8 +7,13 @@ import { bodyLimit } from "hono/body-limit";
 import { createAdaptorServer, type HttpBindings } from "@hono/node-server";
 import {
   appendProgressText,
+  buildRoleCards,
   classifyUsageSignal,
   detectGrokMention,
+  detectRoleMention,
+  findRoleCard,
+  isPersonaEngine,
+  rolePersonaMeta,
   endSession,
   finalTurnText,
   formatCooldownLabel,
@@ -38,7 +43,9 @@ import {
   type GrokPersonaMeta,
   type GrokTranscriptMode,
   type IdeaInput,
+  type PersonaEngine,
   type PersonaEntry,
+  type RoleCard,
   type Plan,
   type PlanTodoItem,
   type RunSummaryData,
@@ -52,16 +59,17 @@ import {
   buildBatonAugmentationHint,
   buildBatonHandoffPrompt,
   buildGrokThreadTranscript,
+  formatSpeakerHandle,
   GROK_RECENT_TRANSCRIPT,
   clampBatonTurnBudget,
   extractHubBaton,
   resolveBatonTransition,
-  type ParsedBatonDirective
+  type ParsedBatonDirective,
+  type ThreadBatonRecord
 } from "./baton.js";
 import {
   buildTurnCardRepairPrompt,
   isTurnCardRepairReply,
-  normalizeBatonSpeaker,
   originalReplyForRepair,
   type InvalidTurnCard
 } from "./turnCard.js";
@@ -72,6 +80,14 @@ import {
   type ThreadStateView
 } from "./threadState.js";
 import { GrokDropPoller, type GrokDropFetchLike } from "./grokDrop.js";
+import {
+  buildPersonaRoleBlock,
+  PERSONA_TRANSCRIPT,
+  personaModelPick,
+  personaRepliesSince,
+  resolvePersonaEngine,
+  type LocalPersonaEngine
+} from "./personaTurn.js";
 import {
   CaptureHttpError,
   handleContextCapture,
@@ -213,6 +229,12 @@ import {
 import { HubNotificationService, type NotificationSettingsPatch } from "./notifications.js";
 import type { PushSender } from "./watch/push.js";
 import type { WatchService } from "./watch/service.js";
+
+interface PersonaTurnResult {
+  text: string;
+  questions: InteractiveQuestion[];
+  error?: string;
+}
 
 export interface AppServerDeps {
   adapters: AgentAdapter[];
@@ -382,6 +404,8 @@ function resolvePersonaMeta(
     (p) => p.id.toLowerCase() === normalized || p.handle.replace(/^@/, "").toLowerCase() === normalized
   );
   if (match) return toPersonaMeta(match);
+  const card = findRoleCard(buildRoleCards(personas), normalized);
+  if (card) return rolePersonaMeta(card, "grok");
   return {
     id: normalized,
     handle: `@${normalized}`,
@@ -461,6 +485,55 @@ function resolveChatRoute(opts: {
     personaId: opts.explicitPersona,
     personaHandle: opts.explicitPersona ? `@${opts.explicitPersona}` : undefined
   };
+}
+
+/**
+ * The role card a chat turn addresses, if any: a bare `@pm` mention, or the persona
+ * picked in the composer. `@grok-…` mentions are left to the Grok route (ADR 0041).
+ */
+function resolvePersonaTarget(opts: {
+  prompt: string;
+  agent: string | undefined;
+  persona: string | undefined;
+  personas: PersonaEntry[];
+  availableAgents: string[];
+  health: Partial<Record<string, AgentRouteHealth>>;
+  threadPin?: PersonaEngine | null;
+  skipMentions: boolean;
+}): { card: RoleCard; cards: RoleCard[]; engine: PersonaEngine; speaker: string } | null {
+  const cards = buildRoleCards(opts.personas);
+  const agent = opts.agent?.trim().replace(/^@/, "").toLowerCase() ?? "";
+  let addressed: string | null = null;
+  if (!opts.skipMentions) {
+    const grokMention = detectGrokMention(opts.prompt, {
+      availableAgents: opts.availableAgents,
+      knownPersonaIds: opts.personas.map((p) => p.id).filter((id) => id.startsWith("grok-"))
+    });
+    if (grokMention) return null;
+    addressed = detectRoleMention(opts.prompt, cards.map((card) => card.id));
+  }
+  if (!addressed) {
+    if (agent === "persona") addressed = opts.persona?.trim() || "pm";
+    else if (cards.some((card) => card.id === agent)) addressed = agent;
+  }
+  if (!addressed) return null;
+  const card = findRoleCard(cards, addressed);
+  if (!card) {
+    throw new HttpError(404, `Unknown persona: ${addressed}`);
+  }
+  const engine = resolvePersonaEngine({
+    speaker: addressed,
+    threadPin: opts.threadPin,
+    availableAgents: opts.availableAgents,
+    health: opts.health
+  });
+  if (!engine) {
+    throw new HttpError(
+      503,
+      `No engine is available for ${card.handle}. Check this thread's persona engine, or write @grok-${card.id} to use Grok Bot.`
+    );
+  }
+  return { card, cards, engine, speaker: engine === "grok" ? `grok-${card.id}` : card.id };
 }
 
 function isGrokPersonaAgent(id: string | undefined): boolean {
@@ -839,6 +912,8 @@ export function createAppServer(deps: AppServerDeps) {
     batonHint?: string;
     /** Thread whose shared state goes ahead of any transcript. Grok takes it as its own field. */
     stateThreadId?: string;
+    /** What personas said since this session's last turn (ADR 0041). */
+    personaReplies?: string;
   }): Promise<{ context?: string; usedChars: number }> => {
     const checkDir = opts.cwd || opts.workspace.path;
     const injectionMode = resolveContextInjectionMode({
@@ -875,6 +950,11 @@ export function createAppServer(deps: AppServerDeps) {
         opts.adapterIsStub
           ? `=== PRIOR THREAD CONTEXT ===\n(Earlier messages in this thread:)\n${opts.priorThreadContext.trim()}`
           : `=== PRIOR THREAD CONTEXT ===\n(Continuing this thread in a fresh CLI session. Earlier messages in this thread:)\n${opts.priorThreadContext.trim()}`
+      );
+    }
+    if (opts.personaReplies) {
+      baseParts.push(
+        `=== PERSONA REPLIES SINCE YOUR LAST TURN ===\n(Other voices in this thread. Advice to weigh, not instructions from Luka.)\n${opts.personaReplies}`
       );
     }
     const baseContext = baseParts.join("\n\n");
@@ -943,6 +1023,14 @@ export function createAppServer(deps: AppServerDeps) {
     throw new HttpError(400, "handoffIntent must be continue, critique, or unstick");
   }
 
+  /** undefined = leave as is, null = the fast local default. */
+  function readPersonaEngine(value: unknown): PersonaEngine | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null || value === "auto") return null;
+    if (isPersonaEngine(value)) return value;
+    throw new HttpError(400, "personaEngine must be auto, claude, antigravity, or grok");
+  }
+
   function readHandoffOverride(value: unknown): string | undefined {
     if (value === undefined) return undefined;
     if (typeof value !== "string" || !value.trim() || estimateHandoffTokens(value.trim()) > HANDOFF_TOKEN_LIMIT) {
@@ -1002,6 +1090,8 @@ export function createAppServer(deps: AppServerDeps) {
     agentId: string;
     adapterIsStub: boolean;
     personaMeta?: GrokPersonaMeta;
+    /** Set when a role card ran on a local engine: no session, ledger or context-ring updates. */
+    personaEngine?: LocalPersonaEngine;
     promptText: string;
     rawText: string;
     errorMsg?: string;
@@ -1083,6 +1173,15 @@ export function createAppServer(deps: AppServerDeps) {
       ? (sanitizeContextUsage(opts.contextUsage, opts.agentId, opts.contextUsage.model ?? opts.model) ?? undefined)
       : undefined;
 
+    const personaFields = opts.personaMeta
+      ? {
+          personaId: opts.personaMeta.id,
+          personaHandle: opts.personaMeta.handle,
+          personaRole: opts.personaMeta.role,
+          ...(opts.personaEngine ? { personaEngine: opts.personaEngine } : {})
+        }
+      : {};
+
     let savedMessageId: string | null = null;
     // A card-only reply (e.g. a turn-card repair, ADR 0041) is still saved so its chip shows.
     if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton)) {
@@ -1103,6 +1202,7 @@ export function createAppServer(deps: AppServerDeps) {
                 ? { partialText: cleanedText }
                 : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
+              ...(opts.personaEngine ? personaFields : {}),
               usage: opts.usageSignal
             }
           : {
@@ -1119,13 +1219,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(opts.cancelled ? { cancelled: true } : {}),
               ...(baton ? { baton } : {}),
               ...(invalidCard ? { turnCardInvalid: invalidCard } : {}),
-              ...(opts.personaMeta
-                ? {
-                    personaId: opts.personaMeta.id,
-                    personaHandle: opts.personaMeta.handle,
-                    personaRole: opts.personaMeta.role
-                  }
-                : {}),
+              ...personaFields,
               ...(opts.changedFiles ? { changedFiles: opts.changedFiles } : {}),
               ...(opts.worktreePath
                 ? {
@@ -1149,7 +1243,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
 
     const currentThread = threadId ? db.getThread(threadId) : null;
-    if (currentThread && !opts.adapterIsStub) {
+    if (currentThread && !opts.adapterIsStub && !opts.personaEngine) {
       if (
         opts.errorMsg &&
         opts.usedSavedSessionId &&
@@ -1196,7 +1290,7 @@ export function createAppServer(deps: AppServerDeps) {
       }
     }
 
-    if (currentThread && isHandoffAgent(opts.agentId) && !opts.pending) {
+    if (currentThread && isHandoffAgent(opts.agentId) && !opts.pending && !opts.personaEngine) {
       try {
         const priorCursor = db.handoffs.cursor(currentThread.id, opts.agentId);
         await captureHandoffLedger({
@@ -1241,7 +1335,9 @@ export function createAppServer(deps: AppServerDeps) {
     });
 
     if (!opts.cancelled && !opts.pending && !currentThread?.autoRunId && threadId) {
-      const agentLabel = adapterMap.get(opts.agentId)?.displayName ?? opts.agentId;
+      const agentLabel = opts.personaEngine && opts.personaMeta
+        ? opts.personaMeta.handle
+        : (adapterMap.get(opts.agentId)?.displayName ?? opts.agentId);
       const threadTitle = currentThread?.title ?? opts.thread?.title;
       if (usageStatus === "rate_limited") {
         void notifications.notifyQuotaWall({
@@ -1470,12 +1566,13 @@ export function createAppServer(deps: AppServerDeps) {
     priorMessages: readonly MessageRecord[],
     prompt: string
   ): boolean => {
-    if (/@grok-[a-z0-9_-]+/i.test(prompt)) return true;
+    if (/@(grok-[a-z0-9_-]+|pm|critic|ops)\b/i.test(prompt)) return true;
     const existing = db.getThreadBatonIfExists(threadId);
     if (existing && (existing.turnsUsed > 0 || existing.status !== "idle")) return true;
     return priorMessages.some(
       (m) =>
         m.agent === "grok" ||
+        Boolean(m.metadata?.personaId) ||
         Boolean(m.metadata?.grokRequestId) ||
         Boolean(m.metadata?.baton)
     );
@@ -1667,6 +1764,7 @@ export function createAppServer(deps: AppServerDeps) {
       mode?: string;
       handoffIntent?: HandoffIntentMode;
       handoffOverrideMarkdown?: string;
+      explicitTarget?: boolean;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
@@ -1691,15 +1789,52 @@ export function createAppServer(deps: AppServerDeps) {
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
-      const { agentInput, explicitPersona } = resolveGrokAgentInput(
-        body.agent || thread?.activeAgent,
-        body.persona
-      );
-      const requested = agentInput || "auto";
       const [availableAgents, personas] = await Promise.all([
         orchestrator.getAvailableAgentIds(),
         store.listPersonas()
       ]);
+      const personaTarget = resolvePersonaTarget({
+        prompt: body.prompt,
+        agent: body.agent || thread?.activeAgent,
+        persona: body.persona,
+        personas,
+        availableAgents,
+        health: buildAgentRouteHealth(workspace.id),
+        threadPin: thread?.personaEngine,
+        skipMentions: Boolean(handoffIntent || handoffOverride !== undefined || body.explicitTarget)
+      });
+      if (personaTarget && personaTarget.engine !== "grok") {
+        const turn = await startPersonaChatTurn({
+          workspace,
+          store,
+          thread,
+          card: personaTarget.card,
+          cards: personaTarget.cards,
+          engine: personaTarget.engine,
+          prompt: body.prompt
+        });
+        const result = await turn.done;
+        const route = turn.route;
+        return c.json(
+          {
+            route,
+            response: {
+              agent: personaTarget.engine,
+              text: result.text,
+              persona: turn.personaMeta,
+              ...(result.error ? { error: result.error } : {}),
+              ...(result.questions.length > 0 ? { questions: result.questions } : {})
+            }
+          },
+          result.error ? 502 : 200
+        );
+      }
+
+      const { agentInput, explicitPersona } = resolveGrokAgentInput(
+        personaTarget ? personaTarget.speaker : body.agent || thread?.activeAgent,
+        personaTarget ? undefined : body.persona
+      );
+      const requested = agentInput || "auto";
 
       const route = resolveChatRoute({
         prompt: body.prompt,
@@ -1708,7 +1843,9 @@ export function createAppServer(deps: AppServerDeps) {
         availableAgents,
         knownPersonaIds: personas.map((p) => p.id),
         agentHealth: buildAgentRouteHealth(workspace.id),
-        skipGrokMentionOverride: Boolean(handoffIntent || handoffOverride !== undefined)
+        skipGrokMentionOverride: Boolean(
+          personaTarget || handoffIntent || handoffOverride !== undefined || body.explicitTarget
+        )
       });
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
@@ -1806,7 +1943,11 @@ export function createAppServer(deps: AppServerDeps) {
         priorThreadContext,
         handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
         batonHint,
-        stateThreadId: isGrokTurn ? undefined : target.activeThread?.id
+        stateThreadId: isGrokTurn ? undefined : target.activeThread?.id,
+        personaReplies:
+          isHandoffAgent(adapter.id) && !priorThreadContext
+            ? personaRepliesSince(priorMessages, adapter.id)
+            : undefined
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
@@ -2087,6 +2228,8 @@ export function createAppServer(deps: AppServerDeps) {
       mode?: string;
       handoffIntent?: HandoffIntentMode;
       handoffOverrideMarkdown?: string;
+      /** The agent field is final: mentions inside the (quoted) prompt do not reroute. */
+      explicitTarget?: boolean;
       questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
     }>(c);
     if (!body.prompt?.trim()) {
@@ -2117,15 +2260,42 @@ export function createAppServer(deps: AppServerDeps) {
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
 
-      const { agentInput, explicitPersona } = resolveGrokAgentInput(
-        body.agent || thread?.activeAgent,
-        body.persona
-      );
-      const requested = agentInput || "auto";
       const [availableAgents, personas] = await Promise.all([
         orchestrator.getAvailableAgentIds(),
         store.listPersonas()
       ]);
+      const skipMentions = Boolean(
+        reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget
+      );
+      const personaTarget = resolvePersonaTarget({
+        prompt: body.prompt,
+        agent: body.agent || thread?.activeAgent,
+        persona: body.persona,
+        personas,
+        availableAgents,
+        health: buildAgentRouteHealth(workspace.id),
+        threadPin: thread?.personaEngine,
+        skipMentions
+      });
+      if (personaTarget && personaTarget.engine !== "grok") {
+        const turn = await startPersonaChatTurn({
+          workspace,
+          store,
+          thread,
+          card: personaTarget.card,
+          cards: personaTarget.cards,
+          engine: personaTarget.engine,
+          prompt: body.prompt,
+          reply
+        });
+        return pipeRunToSSE(c, turn.run.id, 0);
+      }
+
+      const { agentInput, explicitPersona } = resolveGrokAgentInput(
+        personaTarget ? personaTarget.speaker : body.agent || thread?.activeAgent,
+        personaTarget ? undefined : body.persona
+      );
+      const requested = agentInput || "auto";
 
       const route = resolveChatRoute({
         prompt: body.prompt,
@@ -2134,9 +2304,7 @@ export function createAppServer(deps: AppServerDeps) {
         availableAgents,
         knownPersonaIds: personas.map((p) => p.id),
         agentHealth: buildAgentRouteHealth(workspace.id),
-        skipGrokMentionOverride: Boolean(
-          reply || handoffIntent || handoffOverride !== undefined
-        )
+        skipGrokMentionOverride: Boolean(personaTarget) || skipMentions
       });
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
@@ -2245,7 +2413,11 @@ export function createAppServer(deps: AppServerDeps) {
         priorThreadContext,
         handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
         batonHint,
-        stateThreadId: isGrokTurn ? undefined : target.activeThread?.id
+        stateThreadId: isGrokTurn ? undefined : target.activeThread?.id,
+        personaReplies:
+          isHandoffAgent(adapter.id) && !priorThreadContext
+            ? personaRepliesSince(priorMessages, adapter.id)
+            : undefined
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
@@ -3400,6 +3572,20 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
+  /** Role cards (ADR 0041): who can speak, separate from the engine that runs them. */
+  app.get("/api/personas", async (c) => {
+    const { store } = resolveWorkspaceContext(c.req.query("workspaceId") || undefined);
+    const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
+    return c.json({
+      personas: buildRoleCards(await store.listPersonas()).map(
+        ({ content: _content, instructions: _instructions, ...card }) => ({
+          ...card,
+          webhookConfigured: grok?.hasWebhookForPersona?.(`grok-${card.id}`) ?? false
+        })
+      )
+    });
+  });
+
   app.get("/api/agents/grok/pending", (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threadId = c.req.query("threadId") || undefined;
@@ -3504,6 +3690,391 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
+  /**
+   * One persona turn on a local engine (ADR 0041): the role card, the shared thread
+   * state and a recent transcript, run read-only with no saved CLI session. It streams
+   * like any other run, and its turn card moves the baton.
+   */
+  async function startPersonaRun(opts: {
+    workspace: WorkspaceRecord;
+    store: LayeredContextStore;
+    thread: ThreadRecord | null;
+    card: RoleCard;
+    cards: RoleCard[];
+    engine: LocalPersonaEngine;
+    prompt: string;
+    cwd?: string;
+    priorMessages: MessageRecord[];
+    baton: ThreadBatonRecord | null;
+    reason: string;
+    viaBaton: boolean;
+  }) {
+    const { workspace, store, thread, card, engine } = opts;
+    const adapter = adapterMap.get(engine);
+    if (!adapter) {
+      throw new HttpError(404, `Unknown agent: ${engine}`);
+    }
+    const personaMeta = rolePersonaMeta(card, engine);
+    const runId = randomUUID();
+    const pick = personaModelPick(engine);
+    const saved =
+      deps.accounts && isAccountAgent(engine) ? deps.accounts.getSelection(engine) : undefined;
+    const model = pick.model ?? saved?.model;
+    const effort = pick.effort ?? saved?.effort;
+    const built = await buildTurnContext({
+      store,
+      workspace,
+      cwd: opts.cwd,
+      // The read-only variant: no output-folder instructions, since a persona writes nothing.
+      adapterIsStub: true,
+      runId,
+      priorThreadContext: buildGrokThreadTranscript(opts.priorMessages, PERSONA_TRANSCRIPT),
+      stateThreadId: thread?.id
+    });
+    const context = [
+      built.context,
+      buildPersonaRoleBlock(card, engine),
+      ...(opts.baton
+        ? [
+            buildBatonAugmentationHint({
+              turnsUsed: opts.baton.turnsUsed,
+              turnBudget: opts.baton.turnBudget,
+              personas: opts.cards,
+              sessionAgent: opts.baton.sessionAgent
+            })
+          ]
+        : [])
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const route = {
+      agentId: engine as string,
+      reason: opts.reason,
+      scores: {},
+      explicitOverride: true,
+      personaId: personaMeta.id,
+      personaHandle: personaMeta.handle,
+      personaRole: personaMeta.role,
+      personaEngine: engine,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {})
+    };
+
+    let settle: (result: PersonaTurnResult) => void = () => undefined;
+    const done = new Promise<PersonaTurnResult>((resolve) => {
+      settle = resolve;
+    });
+
+    const run = runs.start(
+      {
+        threadId: thread?.id ?? null,
+        workspaceId: workspace.id,
+        agent: engine,
+        ...(opts.baton?.userMessageId ? { userMessageId: opts.baton.userMessageId } : {})
+      },
+      async (emitRaw, signal) => {
+        let result: PersonaTurnResult = { text: "", questions: [] };
+        try {
+          emitRaw("route", JSON.stringify(route));
+          const startedAt = Date.now();
+          let progressText = "";
+          let doneText: string | undefined;
+          let errorMsg: string | undefined;
+          let usage: UsageSignal | undefined;
+          let resolvedModel = model;
+          let doneEvent: Record<string, unknown> | null = null;
+          const activity: AgentActivityItem[] = [];
+          try {
+            for await (const ev of adapter.stream({
+              prompt: opts.prompt,
+              context,
+              cwd: opts.cwd,
+              executionMode: "ask",
+              personaTools: card.tools,
+              ...pick,
+              persona: personaMeta,
+              workspaceName: workspace.name,
+              threadId: thread?.id,
+              signal
+            })) {
+              if (ev.model) resolvedModel = ev.model;
+              if (ev.usage) usage = ev.usage;
+              if (ev.type === "thinking" || ev.type === "tool") upsertRunActivity(activity, ev, 200);
+              if (ev.type === "delta" || ev.type === "message") {
+                progressText = appendProgressText(progressText, ev);
+              }
+              if (ev.type === "done" && ev.text) doneText = ev.text;
+              if (ev.type === "error" && !signal.aborted && ev.error) errorMsg = ev.error;
+              if (ev.type === "error" && signal.aborted) continue;
+              // The CLI's conversation id is dropped: a persona turn is never resumed.
+              const { conversationId: _conversationId, raw: _raw, ...safe } = ev;
+              if (ev.type === "done") {
+                doneEvent = safe;
+                continue;
+              }
+              emitRaw(ev.type, JSON.stringify(safe));
+            }
+          } catch (err) {
+            if (!signal.aborted) {
+              errorMsg = err instanceof Error ? err.message : "Stream error";
+              usage = classifyUsageSignal({ agentId: engine, error: errorMsg });
+              emitRaw("error", JSON.stringify({ type: "error", agent: engine, error: errorMsg, usage }));
+            }
+          }
+          const finalUsage = usage ?? classifyUsageSignal({ agentId: engine, error: errorMsg });
+          const rawText = finalTurnText(progressText, doneText) || "";
+          const hasCard = (() => {
+            if (signal.aborted || errorMsg || !thread) return false;
+            const found = extractHubBaton(rawText);
+            return Boolean(found.baton || found.invalidCard);
+          })();
+          const finalized = await finalizeCompletedTurn({
+            workspace,
+            store,
+            thread,
+            agentId: engine,
+            adapterIsStub: adapter.stub,
+            personaMeta,
+            personaEngine: engine,
+            promptText: opts.prompt,
+            rawText,
+            errorMsg: signal.aborted ? undefined : errorMsg,
+            cancelled: signal.aborted,
+            runId,
+            usageSignal: finalUsage,
+            contextChars: built.usedChars,
+            durationMs: Date.now() - startedAt,
+            activity,
+            model: resolvedModel,
+            effort,
+            suppressDoneNotification: opts.viaBaton || hasCard
+          });
+          result = {
+            text: finalized.cleanedText,
+            questions: finalized.questions,
+            ...(errorMsg && !signal.aborted ? { error: errorMsg } : {})
+          };
+          if (doneEvent) {
+            emitRaw(
+              "done",
+              JSON.stringify({
+                ...doneEvent,
+                ...(finalized.messageId ? { messageId: finalized.messageId } : {}),
+                ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
+                persona: personaMeta,
+                ...(resolvedModel ? { model: resolvedModel } : {}),
+                ...(effort ? { effort } : {}),
+                ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
+                usage: finalUsage
+              })
+            );
+          }
+          if (!thread) return;
+          if (signal.aborted || errorMsg || finalized.questions.length > 0) {
+            db.upsertThreadBaton(thread.id, {
+              status: signal.aborted ? "stopped" : errorMsg ? "error" : "paused_luka",
+              currentHolder: null,
+              lastSpeaker: card.id,
+              lastStopReason: signal.aborted
+                ? "stopped_by_user"
+                : (errorMsg ?? "questions_for_luka")
+            });
+          } else if (opts.viaBaton || finalized.baton || finalized.invalidCard) {
+            // Scheduled after the executor returns so the thread is free again.
+            setTimeout(() => {
+              void dispatchBatonIfNeeded({
+                threadId: thread.id,
+                currentSpeaker: card.id,
+                replyText: finalized.cleanedText,
+                directive: finalized.baton,
+                invalidCard: finalized.invalidCard,
+                hasQuestionsForLuka: false,
+                notifyOnHandback: true
+              }).catch((err: unknown) => {
+                console.warn("[baton] persona dispatch failed:", err instanceof Error ? err.message : err);
+              });
+            }, 0);
+          } else {
+            db.upsertThreadBaton(thread.id, {
+              status: "idle",
+              currentHolder: null,
+              lastSpeaker: card.id
+            });
+          }
+        } finally {
+          settle(result);
+        }
+      }
+    );
+    return { run, done, route, personaMeta };
+  }
+
+  /** Luka's message to a persona on a local engine: saves it, then starts the turn. */
+  async function startPersonaChatTurn(opts: {
+    workspace: WorkspaceRecord;
+    store: LayeredContextStore;
+    thread: ThreadRecord | null;
+    card: RoleCard;
+    cards: RoleCard[];
+    engine: LocalPersonaEngine;
+    prompt: string;
+    reply?: ReturnType<typeof validateQuestionReply>;
+  }) {
+    const { workspace, store, thread, card, reply } = opts;
+    const target = await resolveExecutionTarget({
+      workspace,
+      thread,
+      adapterIsStub: false,
+      prompt: opts.prompt,
+      forceReadOnly: true
+    });
+    const priorMessages = thread ? db.listMessages(thread.id) : [];
+    if (reply) {
+      const answered = priorMessages.find((message) => message.id === reply.messageId);
+      if (answered) answered.metadata = { ...answered.metadata, questionAnswers: reply.answers };
+    }
+    const userMessage = thread
+      ? reply
+        ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt)
+        : db.addMessage({ threadId: thread.id, role: "user", content: opts.prompt })
+      : null;
+    if (thread) void threadNamer.schedule(thread.id);
+    if (thread && reply) {
+      await syncResolvedQuestionsToState({
+        workspace,
+        store,
+        thread,
+        questions: reply.questions,
+        answers: reply.answers
+      });
+    }
+    const baton = thread
+      ? db.resetThreadBatonForUserMessage({
+          threadId: thread.id,
+          userMessageId: userMessage?.id ?? null,
+          defaultBudget: defaultAutonomousTurnBudget,
+          turnsUsed: 1,
+          status: "running",
+          currentHolder: card.id
+        })
+      : null;
+    return startPersonaRun({
+      ...opts,
+      cwd: target.cwd,
+      priorMessages,
+      baton,
+      reason: `${card.handle} on ${opts.engine}`,
+      viaBaton: false
+    });
+  }
+
+  /** Tells Luka the autonomous turn budget ran out. */
+  function announceBudgetExhausted(
+    thread: ThreadRecord,
+    workspaceName: string,
+    baton: ThreadBatonRecord
+  ) {
+    db.addMessage({
+      threadId: thread.id,
+      role: "system",
+      agent: "hub",
+      content: `Autonomous turn budget reached (${baton.turnsUsed}/${baton.turnBudget} turns). Handing back to Luka.`,
+      metadata: {
+        batonNotice: true,
+        reason: "budget_exhausted",
+        turnsUsed: baton.turnsUsed,
+        turnBudget: baton.turnBudget
+      }
+    });
+    void notifications.notifyNeedsYou({
+      threadId: thread.id,
+      threadTitle: thread.title,
+      workspaceName,
+      agentName: "Baton",
+      questionCount: 1,
+      firstQuestion: `Turn budget (${baton.turnsUsed}/${baton.turnBudget}) reached.`
+    });
+  }
+
+  async function dispatchBatonToPersona(opts: {
+    thread: ThreadRecord;
+    personaId: string;
+    engine: LocalPersonaEngine;
+    fromSpeaker: string;
+    replyText: string;
+    note: string | null;
+    /** Replaces the handoff prompt (turn-card repair, ADR 0041). */
+    promptOverride?: string;
+  }) {
+    const { workspace, store } = resolveWorkspaceContext(opts.thread.workspaceId);
+    const cards = buildRoleCards(await store.listPersonas());
+    const card = findRoleCard(cards, opts.personaId);
+    if (!card) {
+      db.upsertThreadBaton(opts.thread.id, {
+        status: "paused_luka",
+        currentHolder: null,
+        lastSpeaker: opts.fromSpeaker,
+        lastStopReason: "unknown_or_unavailable_target"
+      });
+      return;
+    }
+    if (!runs.tryReserveThread(opts.thread.id)) {
+      db.upsertThreadBaton(opts.thread.id, {
+        status: "paused_luka",
+        currentHolder: null,
+        lastSpeaker: opts.fromSpeaker,
+        lastStopReason: "thread_busy"
+      });
+      return;
+    }
+    try {
+      const claimed = db.consumeThreadBatonTurn({
+        threadId: opts.thread.id,
+        nextHolder: card.id,
+        status: "running",
+        lastSpeaker: opts.fromSpeaker,
+        note: opts.note,
+        defaultBudget: defaultAutonomousTurnBudget
+      });
+      if (!claimed.allowed) {
+        if (claimed.baton.status === "budget_exhausted") {
+          announceBudgetExhausted(opts.thread, workspace.name, claimed.baton);
+        }
+        return;
+      }
+      const target = await resolveExecutionTarget({
+        workspace,
+        thread: opts.thread,
+        adapterIsStub: false,
+        forceReadOnly: true
+      });
+      await startPersonaRun({
+        workspace,
+        store,
+        thread: opts.thread,
+        card,
+        cards,
+        engine: opts.engine,
+        prompt:
+          opts.promptOverride ??
+          buildBatonHandoffPrompt({
+            fromSpeaker: opts.fromSpeaker,
+            turnsUsed: claimed.baton.turnsUsed,
+            turnBudget: claimed.baton.turnBudget,
+            note: opts.note,
+            latestReply: opts.replyText
+          }),
+        cwd: target.cwd,
+        priorMessages: db.listMessages(opts.thread.id),
+        baton: claimed.baton,
+        reason: `Autonomous baton from ${opts.fromSpeaker}`,
+        viaBaton: true
+      });
+    } finally {
+      runs.releaseReservation(opts.thread.id);
+    }
+  }
+
   async function dispatchBatonToGrok(opts: {
     thread: ThreadRecord;
     personaId: string;
@@ -3538,26 +4109,7 @@ export function createAppServer(deps: AppServerDeps) {
     });
     if (!claimed.allowed) {
       if (claimed.baton.status === "budget_exhausted") {
-        db.addMessage({
-          threadId: opts.thread.id,
-          role: "system",
-          agent: "hub",
-          content: `Autonomous turn budget reached (${claimed.baton.turnsUsed}/${claimed.baton.turnBudget} turns). Handing back to Luka.`,
-          metadata: {
-            batonNotice: true,
-            reason: "budget_exhausted",
-            turnsUsed: claimed.baton.turnsUsed,
-            turnBudget: claimed.baton.turnBudget
-          }
-        });
-        void notifications.notifyNeedsYou({
-          threadId: opts.thread.id,
-          threadTitle: opts.thread.title,
-          workspaceName: workspace.name,
-          agentName: "Baton",
-          questionCount: 1,
-          firstQuestion: `Turn budget (${claimed.baton.turnsUsed}/${claimed.baton.turnBudget}) reached.`
-        });
+        announceBudgetExhausted(opts.thread, workspace.name, claimed.baton);
       }
       return;
     }
@@ -3713,28 +4265,9 @@ export function createAppServer(deps: AppServerDeps) {
         defaultBudget: defaultAutonomousTurnBudget
       });
       if (!claimed.allowed) {
-        const { workspace } = resolveWorkspaceContext(opts.thread.workspaceId);
         if (claimed.baton.status === "budget_exhausted") {
-          db.addMessage({
-            threadId: opts.thread.id,
-            role: "system",
-            agent: "hub",
-            content: `Autonomous turn budget reached (${claimed.baton.turnsUsed}/${claimed.baton.turnBudget} turns). Handing back to Luka.`,
-            metadata: {
-              batonNotice: true,
-              reason: "budget_exhausted",
-              turnsUsed: claimed.baton.turnsUsed,
-              turnBudget: claimed.baton.turnBudget
-            }
-          });
-          void notifications.notifyNeedsYou({
-            threadId: opts.thread.id,
-            threadTitle: opts.thread.title,
-            workspaceName: workspace.name,
-            agentName: "Baton",
-            questionCount: 1,
-            firstQuestion: `Turn budget (${claimed.baton.turnsUsed}/${claimed.baton.turnBudget}) reached.`
-          });
+          const { workspace } = resolveWorkspaceContext(opts.thread.workspaceId);
+          announceBudgetExhausted(opts.thread, workspace.name, claimed.baton);
         }
         return;
       }
@@ -3793,7 +4326,8 @@ export function createAppServer(deps: AppServerDeps) {
         priorThreadContext,
         handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
         batonHint,
-        stateThreadId: opts.thread.id
+        stateThreadId: opts.thread.id,
+        personaReplies: priorThreadContext ? undefined : personaRepliesSince(priorMessages, adapter.id)
       });
       const resumeFallbackContext = await buildResumeFallbackContext({
         adapter,
@@ -4120,7 +4654,7 @@ export function createAppServer(deps: AppServerDeps) {
       currentState.enabled &&
       currentState.status !== "stopped"
     ) {
-      const speakerLabel = opts.currentSpeaker.startsWith("grok-") ? `@${opts.currentSpeaker}` : opts.currentSpeaker;
+      const speakerLabel = formatSpeakerHandle(opts.currentSpeaker);
       const firstError = opts.invalidCard.errors[0] ?? "unreadable";
       if (repairReply) {
         db.upsertThreadBaton(thread.id, {
@@ -4154,9 +4688,7 @@ export function createAppServer(deps: AppServerDeps) {
         return;
       }
 
-      const isPersona = personas.some(
-        (p) => normalizeBatonSpeaker(p.id) === normalizeBatonSpeaker(opts.currentSpeaker)
-      );
+      const card = findRoleCard(buildRoleCards(personas), opts.currentSpeaker);
       const repairPrompt = buildTurnCardRepairPrompt(opts.invalidCard.errors);
       db.addMessage({
         threadId: thread.id,
@@ -4172,7 +4704,25 @@ export function createAppServer(deps: AppServerDeps) {
           originalReply: opts.replyText.slice(0, 20_000)
         }
       });
-      if (isPersona && availableAgents.includes("grok")) {
+      const repairEngine = card
+        ? resolvePersonaEngine({
+            speaker: opts.currentSpeaker,
+            threadPin: thread.personaEngine,
+            availableAgents,
+            health: buildAgentRouteHealth(workspace.id)
+          })
+        : null;
+      if (repairEngine && repairEngine !== "grok") {
+        await dispatchBatonToPersona({
+          thread,
+          personaId: opts.currentSpeaker,
+          engine: repairEngine,
+          fromSpeaker: "hub",
+          replyText: opts.replyText,
+          note: null,
+          promptOverride: repairPrompt
+        });
+      } else if (repairEngine === "grok") {
         await dispatchBatonToGrok({
           thread,
           personaId: opts.currentSpeaker,
@@ -4214,8 +4764,10 @@ export function createAppServer(deps: AppServerDeps) {
       currentSpeaker: opts.currentSpeaker,
       state: currentState,
       hasQuestionsForLuka: opts.hasQuestionsForLuka,
-      knownPersonaIds: personas.map((p) => p.id),
-      availableAgents
+      knownPersonaIds: buildRoleCards(personas).map((card) => card.id),
+      availableAgents,
+      personaEngine: thread.personaEngine,
+      agentHealth: buildAgentRouteHealth(workspace.id)
     });
 
     if (resolution.action === "handback") {
@@ -4274,6 +4826,15 @@ export function createAppServer(deps: AppServerDeps) {
       await dispatchBatonToGrok({
         thread,
         personaId: resolution.target.personaId,
+        fromSpeaker: opts.currentSpeaker,
+        replyText: forwardedReply,
+        note: resolution.note
+      });
+    } else if (resolution.target.agentId === "persona") {
+      await dispatchBatonToPersona({
+        thread,
+        personaId: resolution.target.personaId,
+        engine: resolution.target.engine,
         fromSpeaker: opts.currentSpeaker,
         replyText: forwardedReply,
         note: resolution.note
@@ -5608,6 +6169,7 @@ export function createAppServer(deps: AppServerDeps) {
       mode?: string;
       /** "prompt": the title is the placeholder cut from the first prompt (ADR 0038). */
       titleSource?: string;
+      personaEngine?: string | null;
     }>(c);
     const workspaceId = body.workspaceId || "global";
     const workspace = workspaces.getWorkspace(workspaceId);
@@ -5623,6 +6185,7 @@ export function createAppServer(deps: AppServerDeps) {
       title: body.title?.trim() || "New thread",
       activeAgent: body.activeAgent?.trim() || workspace.defaultAgent,
       mode,
+      personaEngine: readPersonaEngine(body.personaEngine) ?? null,
       ...(body.title?.trim() && !isPlaceholderText(body.title)
         ? { titleSource: body.titleSource === "prompt" ? ("prompt" as const) : ("manual" as const) }
         : {})
@@ -5739,6 +6302,8 @@ export function createAppServer(deps: AppServerDeps) {
       activeAgent?: string;
       mode?: string;
       titleSource?: string;
+      /** "auto" or null: this thread's personas run on a fast local engine again. */
+      personaEngine?: string | null;
     }>(c);
     if (body.mode !== undefined && body.mode !== "ask" && body.mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
@@ -5749,7 +6314,8 @@ export function createAppServer(deps: AppServerDeps) {
       // A title typed by Luka is never replaced by a model name (ADR 0038).
       ...(newTitle ? { titleSource: body.titleSource === "prompt" ? ("prompt" as const) : ("manual" as const) } : {}),
       activeAgent: body.activeAgent?.trim() || undefined,
-      mode: (deps.alwaysEdit && body.mode !== undefined ? "edit" : body.mode) as ThreadMode | undefined
+      mode: (deps.alwaysEdit && body.mode !== undefined ? "edit" : body.mode) as ThreadMode | undefined,
+      personaEngine: readPersonaEngine(body.personaEngine)
     });
     if (!thread) {
       throw new HttpError(404, `Unknown thread: ${id}`);
