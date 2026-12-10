@@ -57,6 +57,13 @@ import {
   resolveBatonTransition,
   type ParsedBatonDirective
 } from "./baton.js";
+import {
+  buildTurnCardRepairPrompt,
+  isTurnCardRepairReply,
+  normalizeBatonSpeaker,
+  originalReplyForRepair,
+  type InvalidTurnCard
+} from "./turnCard.js";
 import { GrokDropPoller, type GrokDropFetchLike } from "./grokDrop.js";
 import {
   CaptureHttpError,
@@ -987,6 +994,7 @@ export function createAppServer(deps: AppServerDeps) {
     cleanedText: string;
     questions: InteractiveQuestion[];
     baton: ParsedBatonDirective | null;
+    invalidCard: InvalidTurnCard | null;
     outputs: RunOutputRecord[];
     kickoffPlan: KickoffPlanMeta | null;
   }> => {
@@ -999,10 +1007,11 @@ export function createAppServer(deps: AppServerDeps) {
     const extractedBaton =
       !opts.errorMsg && !opts.pending && extractedQuestions.cleanedText
         ? extractHubBaton(extractedQuestions.cleanedText)
-        : { cleanedText: extractedQuestions.cleanedText, baton: null };
+        : { cleanedText: extractedQuestions.cleanedText, baton: null, invalidCard: null };
     const cleanedText = extractedBaton.cleanedText;
     const questions = opts.cancelled ? [] : extractedQuestions.questions;
     const baton = opts.cancelled ? null : extractedBaton.baton;
+    const invalidCard = opts.cancelled ? null : extractedBaton.invalidCard;
     const kickoffParsed =
       !opts.errorMsg &&
       !opts.cancelled &&
@@ -1031,7 +1040,8 @@ export function createAppServer(deps: AppServerDeps) {
       : undefined;
 
     let savedMessageId: string | null = null;
-    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled)) {
+    // A card-only reply (e.g. a turn-card repair, ADR 0041) is still saved so its chip shows.
+    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton)) {
       const errorContent =
         opts.errorMsg === "Aborted" && cleanedText.trim()
           ? `${cleanedText}\n\n_(Stopped)_`
@@ -1064,6 +1074,7 @@ export function createAppServer(deps: AppServerDeps) {
                 : {}),
               ...(opts.cancelled ? { cancelled: true } : {}),
               ...(baton ? { baton } : {}),
+              ...(invalidCard ? { turnCardInvalid: invalidCard } : {}),
               ...(opts.personaMeta
                 ? {
                     personaId: opts.personaMeta.id,
@@ -1244,7 +1255,7 @@ export function createAppServer(deps: AppServerDeps) {
       }
     }
 
-    return { messageId: savedMessageId, cleanedText, questions, baton, outputs, kickoffPlan };
+    return { messageId: savedMessageId, cleanedText, questions, baton, invalidCard, outputs, kickoffPlan };
   };
 
   async function persistWorkspaceState(opts: {
@@ -1870,13 +1881,11 @@ export function createAppServer(deps: AppServerDeps) {
           ) ?? undefined)
         : undefined;
 
-      const chatHasBaton = Boolean(
-        !rawResponse.error &&
-          !rawResponse.pending &&
-          !adapter.stub &&
-          target.activeThread &&
-          extractHubBaton(rawResponse.text).baton
-      );
+      const chatCard =
+        !rawResponse.error && !rawResponse.pending && !adapter.stub && target.activeThread
+          ? extractHubBaton(rawResponse.text)
+          : null;
+      const chatHasBaton = Boolean(chatCard?.baton || (batonEngaged && chatCard?.invalidCard));
 
       const finalized = await finalizeCompletedTurn({
         workspace,
@@ -1939,6 +1948,23 @@ export function createAppServer(deps: AppServerDeps) {
               notifyOnHandback: true
             }).catch((err: unknown) => {
               console.warn("[baton] post-chat dispatch failed:", err instanceof Error ? err.message : err);
+            });
+          };
+        } else if (finalized.invalidCard && batonEngaged) {
+          const activeThreadId = target.activeThread.id;
+          const invalidCard = finalized.invalidCard;
+          const replyText = finalized.cleanedText;
+          postChatBaton = () => {
+            void dispatchBatonIfNeeded({
+              threadId: activeThreadId,
+              currentSpeaker: adapter.id,
+              replyText,
+              directive: null,
+              invalidCard,
+              hasQuestionsForLuka: false,
+              notifyOnHandback: true
+            }).catch((err: unknown) => {
+              console.warn("[baton] post-chat repair failed:", err instanceof Error ? err.message : err);
             });
           };
         } else if (batonEngaged) {
@@ -2563,14 +2589,11 @@ export function createAppServer(deps: AppServerDeps) {
             ) ?? undefined;
         }
 
-        const streamHasBaton = Boolean(
-          !signal.aborted &&
-            !errorMsg &&
-            !pending &&
-            !adapter.stub &&
-            target.activeThread &&
-            extractHubBaton(fullText).baton
-        );
+        const streamCard =
+          !signal.aborted && !errorMsg && !pending && !adapter.stub && target.activeThread
+            ? extractHubBaton(fullText)
+            : null;
+        const streamHasBaton = Boolean(streamCard?.baton || (batonEngaged && streamCard?.invalidCard));
 
         const finalized = await finalizeCompletedTurn({
           workspace,
@@ -2715,6 +2738,23 @@ export function createAppServer(deps: AppServerDeps) {
                 notifyOnHandback: true
               }).catch((err: unknown) => {
                 console.warn("[baton] post-stream dispatch failed:", err instanceof Error ? err.message : err);
+              });
+            }, 0);
+          } else if (finalized.invalidCard && batonEngaged) {
+            const activeThreadId = target.activeThread.id;
+            const invalidCard = finalized.invalidCard;
+            const replyText = finalized.cleanedText;
+            setTimeout(() => {
+              void dispatchBatonIfNeeded({
+                threadId: activeThreadId,
+                currentSpeaker: adapter.id,
+                replyText,
+                directive: null,
+                invalidCard,
+                hasQuestionsForLuka: false,
+                notifyOnHandback: true
+              }).catch((err: unknown) => {
+                console.warn("[baton] post-stream repair failed:", err instanceof Error ? err.message : err);
               });
             }, 0);
           } else if (batonEngaged) {
@@ -3419,6 +3459,8 @@ export function createAppServer(deps: AppServerDeps) {
     fromSpeaker: string;
     replyText: string;
     note: string | null;
+    /** Replaces the handoff prompt (turn-card repair, ADR 0041). */
+    promptOverride?: string;
   }) {
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
     if (!grok) return;
@@ -3476,13 +3518,15 @@ export function createAppServer(deps: AppServerDeps) {
     const packedContext = [bundleResult.bundle, buildInteractiveQuestionsHint()]
       .filter(Boolean)
       .join("\n\n");
-    const handoffPrompt = buildBatonHandoffPrompt({
-      fromSpeaker: opts.fromSpeaker,
-      turnsUsed: baton.turnsUsed,
-      turnBudget: baton.turnBudget,
-      note: opts.note,
-      latestReply: opts.replyText
-    });
+    const handoffPrompt =
+      opts.promptOverride ??
+      buildBatonHandoffPrompt({
+        fromSpeaker: opts.fromSpeaker,
+        turnsUsed: baton.turnsUsed,
+        turnBudget: baton.turnBudget,
+        note: opts.note,
+        latestReply: opts.replyText
+      });
 
     const rawResponse = await grok
       .send({
@@ -3584,6 +3628,8 @@ export function createAppServer(deps: AppServerDeps) {
     fromSpeaker: string;
     replyText: string;
     note: string | null;
+    /** Replaces the handoff prompt (turn-card repair, ADR 0041). */
+    promptOverride?: string;
   }) {
     const adapter = adapterMap.get(opts.agentId);
     if (!adapter || adapter.stub) {
@@ -3676,13 +3722,15 @@ export function createAppServer(deps: AppServerDeps) {
         personas,
         sessionAgent: baton.sessionAgent
       });
-      const handoffPrompt = buildBatonHandoffPrompt({
-        fromSpeaker: opts.fromSpeaker,
-        turnsUsed: baton.turnsUsed,
-        turnBudget: baton.turnBudget,
-        note: opts.note,
-        latestReply: opts.replyText
-      });
+      const handoffPrompt =
+        opts.promptOverride ??
+        buildBatonHandoffPrompt({
+          fromSpeaker: opts.fromSpeaker,
+          turnsUsed: baton.turnsUsed,
+          turnBudget: baton.turnBudget,
+          note: opts.note,
+          latestReply: opts.replyText
+        });
       const { context, usedChars: contextChars } = await buildTurnContext({
         store,
         workspace,
@@ -3976,6 +4024,7 @@ export function createAppServer(deps: AppServerDeps) {
               currentSpeaker: adapter.id,
               replyText: finalized.cleanedText,
               directive: finalized.baton,
+              invalidCard: finalized.invalidCard,
               hasQuestionsForLuka: false,
               notifyOnHandback: true
             }).catch((err: unknown) => {
@@ -3994,6 +4043,8 @@ export function createAppServer(deps: AppServerDeps) {
     currentSpeaker: string;
     replyText: string;
     directive: ParsedBatonDirective | null;
+    /** A turn card was present but unreadable: repair once, then hand back (ADR 0041). */
+    invalidCard?: InvalidTurnCard | null;
     hasQuestionsForLuka: boolean;
     notifyOnHandback?: boolean;
   }) {
@@ -4007,6 +4058,105 @@ export function createAppServer(deps: AppServerDeps) {
     const currentState = db.getThreadBaton(thread.id, {
       turnBudget: defaultAutonomousTurnBudget
     });
+
+    const threadMessages = db.listMessages(thread.id);
+    const repairReply = isTurnCardRepairReply(threadMessages, opts.currentSpeaker);
+    if (
+      !opts.directive &&
+      opts.invalidCard &&
+      !opts.hasQuestionsForLuka &&
+      currentState.enabled &&
+      currentState.status !== "stopped"
+    ) {
+      const speakerLabel = opts.currentSpeaker.startsWith("grok-") ? `@${opts.currentSpeaker}` : opts.currentSpeaker;
+      const firstError = opts.invalidCard.errors[0] ?? "unreadable";
+      if (repairReply) {
+        db.upsertThreadBaton(thread.id, {
+          status: "paused_luka",
+          currentHolder: null,
+          lastSpeaker: opts.currentSpeaker,
+          lastNote: null,
+          lastStopReason: "invalid_turn_card",
+          pendingGrokRequestId: null
+        });
+        db.addMessage({
+          threadId: thread.id,
+          role: "system",
+          agent: "hub",
+          content: `Turn card from ${speakerLabel} is still unreadable after one repair (${firstError}). Handing back to Luka.`,
+          metadata: {
+            batonNotice: true,
+            reason: "invalid_turn_card",
+            speaker: opts.currentSpeaker,
+            errors: opts.invalidCard.errors
+          }
+        });
+        void notifications.notifyNeedsYou({
+          threadId: thread.id,
+          threadTitle: thread.title,
+          workspaceName: workspace.name,
+          agentName: speakerLabel,
+          questionCount: 1,
+          firstQuestion: `${speakerLabel}'s turn card is unreadable. Decide who goes next.`
+        });
+        return;
+      }
+
+      const isPersona = personas.some(
+        (p) => normalizeBatonSpeaker(p.id) === normalizeBatonSpeaker(opts.currentSpeaker)
+      );
+      const repairPrompt = buildTurnCardRepairPrompt(opts.invalidCard.errors);
+      db.addMessage({
+        threadId: thread.id,
+        role: "system",
+        agent: "hub",
+        content: `Turn card from ${speakerLabel} was unreadable (${firstError}). Asking ${speakerLabel} to fix it once.`,
+        metadata: {
+          batonNotice: true,
+          turnCardRepair: true,
+          reason: "turn_card_repair",
+          speaker: opts.currentSpeaker,
+          errors: opts.invalidCard.errors,
+          originalReply: opts.replyText.slice(0, 20_000)
+        }
+      });
+      if (isPersona && availableAgents.includes("grok")) {
+        await dispatchBatonToGrok({
+          thread,
+          personaId: opts.currentSpeaker,
+          fromSpeaker: "hub",
+          replyText: opts.replyText,
+          note: null,
+          promptOverride: repairPrompt
+        });
+      } else if (
+        (opts.currentSpeaker === "claude" || opts.currentSpeaker === "antigravity") &&
+        availableAgents.includes(opts.currentSpeaker)
+      ) {
+        await dispatchBatonToCodingAgent({
+          thread,
+          agentId: opts.currentSpeaker,
+          fromSpeaker: "hub",
+          replyText: opts.replyText,
+          note: null,
+          promptOverride: repairPrompt
+        });
+      } else {
+        db.upsertThreadBaton(thread.id, {
+          status: "paused_luka",
+          currentHolder: null,
+          lastSpeaker: opts.currentSpeaker,
+          lastStopReason: "invalid_turn_card"
+        });
+      }
+      return;
+    }
+
+    // A card-only repair reply forwards the original reply text to the next speaker.
+    const forwardedReply =
+      repairReply && !opts.replyText.trim()
+        ? (originalReplyForRepair(threadMessages, opts.currentSpeaker) ?? opts.replyText)
+        : opts.replyText;
     const resolution = resolveBatonTransition({
       directive: opts.directive,
       currentSpeaker: opts.currentSpeaker,
@@ -4073,7 +4223,7 @@ export function createAppServer(deps: AppServerDeps) {
         thread,
         personaId: resolution.target.personaId,
         fromSpeaker: opts.currentSpeaker,
-        replyText: opts.replyText,
+        replyText: forwardedReply,
         note: resolution.note
       });
     } else {
@@ -4081,7 +4231,7 @@ export function createAppServer(deps: AppServerDeps) {
         thread,
         agentId: resolution.target.agentId,
         fromSpeaker: opts.currentSpeaker,
-        replyText: opts.replyText,
+        replyText: forwardedReply,
         note: resolution.note
       });
     }
@@ -4096,6 +4246,7 @@ export function createAppServer(deps: AppServerDeps) {
     source?: "manual" | "hub-drop";
     filePath?: string;
     baton?: ParsedBatonDirective | null;
+    invalidCard?: InvalidTurnCard | null;
   }) {
     const grok = deps.grokBotAdapter ?? (adapterMap.get("grok") as GrokBotAdapter | undefined);
     const existingReq = db.getGrokRequest(params.id);
@@ -4115,6 +4266,7 @@ export function createAppServer(deps: AppServerDeps) {
     const parsedGrok = extractHubQuestions(params.reply);
     const extractedBaton = extractHubBaton(parsedGrok.cleanedText);
     const batonDirective = params.baton ?? extractedBaton.baton;
+    const invalidCard = batonDirective ? null : (params.invalidCard ?? extractedBaton.invalidCard);
     const grokCleanedReply = extractedBaton.cleanedText;
 
     const response =
@@ -4158,6 +4310,7 @@ export function createAppServer(deps: AppServerDeps) {
             source: params.source ?? "manual",
             ...(params.filePath ? { dropFilePath: params.filePath } : {}),
             ...(batonDirective ? { baton: batonDirective } : {}),
+            ...(invalidCard ? { turnCardInvalid: invalidCard } : {}),
             ...(parsedGrok.questions.length > 0 ? { questions: parsedGrok.questions } : {}),
             ...(grokKickoffPlan ? { kickoffPlan: grokKickoffPlan } : {})
           }
@@ -4199,6 +4352,7 @@ export function createAppServer(deps: AppServerDeps) {
         currentSpeaker: personaMeta?.id ?? existingReq?.personaId ?? "grok-pm",
         replyText: grokCleanedReply,
         directive: batonDirective,
+        invalidCard,
         hasQuestionsForLuka: parsedGrok.questions.length > 0 || Boolean(grokKickoffParsed),
         notifyOnHandback: params.source === "hub-drop"
       });
@@ -4225,7 +4379,8 @@ export function createAppServer(deps: AppServerDeps) {
             personaId: input.personaId,
             source: "hub-drop",
             filePath: input.filePath,
-            baton: input.baton
+            baton: input.baton,
+            invalidCard: input.invalidCard
           });
         }
       })

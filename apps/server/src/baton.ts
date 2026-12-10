@@ -1,4 +1,15 @@
 import type { MessageRecord } from "./db.js";
+import {
+  extractTurnCard,
+  normalizeBatonSpeaker,
+  STATE_OP_KINDS,
+  TURN_ACTS,
+  type InvalidTurnCard,
+  type ParsedBatonDirective,
+  type TurnCard
+} from "./turnCard.js";
+
+export { normalizeBatonSpeaker, type ParsedBatonDirective };
 
 export const DEFAULT_BATON_TURN_BUDGET = 8;
 export const MIN_BATON_TURN_BUDGET = 1;
@@ -27,12 +38,6 @@ export interface ThreadBatonRecord {
   userMessageId: string | null;
   pendingGrokRequestId: string | null;
   updatedAt: string;
-}
-
-export interface ParsedBatonDirective {
-  next: string;
-  turnsLeft: number | null;
-  note: string | null;
 }
 
 export type BatonTarget =
@@ -68,83 +73,19 @@ export function clampBatonTurnBudget(
   return Math.max(MIN_BATON_TURN_BUDGET, Math.min(MAX_BATON_TURN_BUDGET, Math.trunc(n)));
 }
 
-export function normalizeBatonSpeaker(raw: string | null | undefined): string {
-  const clean = (raw ?? "").trim().replace(/^@/, "").toLowerCase();
-  if (!clean) return "";
-  if (clean === "user" || clean === "human" || clean === "owner") return "luka";
-  if (clean === "stop" || clean === "done" || clean === "end") return "none";
-  if (clean === "claude-code") return "claude";
-  if (clean === "agy") return "antigravity";
-  return clean;
-}
-
 /**
- * Extracts and strips a trailing or inline fenced `hub-baton` JSON block from a reply.
- * Never throws on malformed JSON; invalid blocks are preserved verbatim.
+ * Extracts and strips a fenced `hub-baton` turn card (ADR 0041) from a reply.
+ * `baton` is the full card (a superset of the ADR 0040 directive); `invalidCard`
+ * is set when a block was present but could not be read. Never throws; broken
+ * blocks are preserved verbatim in the text.
  */
 export function extractHubBaton(text: string): {
   cleanedText: string;
-  baton: ParsedBatonDirective | null;
+  baton: TurnCard | null;
+  invalidCard: InvalidTurnCard | null;
 } {
-  if (!text) return { cleanedText: "", baton: null };
-
-  const blockRe = /```hub-baton\s*\n([\s\S]*?)\n```/gi;
-  let lastBaton: ParsedBatonDirective | null = null;
-  const validRanges: Array<{ start: number; end: number }> = [];
-
-  let match: RegExpExecArray | null;
-  while ((match = blockRe.exec(text)) !== null) {
-    const rawJson = match[1].trim();
-    if (!rawJson) {
-      validRanges.push({ start: match.index, end: match.index + match[0].length });
-      continue;
-    }
-    try {
-      const parsed: unknown = JSON.parse(rawJson);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-      const obj = parsed as Record<string, unknown>;
-      const rawNext = typeof obj.next === "string" ? normalizeBatonSpeaker(obj.next) : "";
-      if (!rawNext) continue;
-
-      const rawTurns = obj.turns_left ?? obj.turnsLeft;
-      const parsedTurns =
-        typeof rawTurns === "number" && Number.isFinite(rawTurns)
-          ? Math.max(0, Math.trunc(rawTurns))
-          : typeof rawTurns === "string" && /^\d+$/.test(rawTurns.trim())
-            ? Math.max(0, Number.parseInt(rawTurns.trim(), 10))
-            : null;
-      const rawNote =
-        typeof obj.note === "string"
-          ? obj.note.trim()
-          : typeof obj.handoff_note === "string"
-            ? obj.handoff_note.trim()
-            : "";
-
-      lastBaton = {
-        next: rawNext,
-        turnsLeft: parsedTurns,
-        note: rawNote || null
-      };
-      validRanges.push({ start: match.index, end: match.index + match[0].length });
-    } catch {
-      // Malformed JSON: preserve original text intact.
-    }
-  }
-
-  if (validRanges.length === 0) {
-    return { cleanedText: text, baton: null };
-  }
-
-  let cleaned = "";
-  let cursor = 0;
-  for (const range of validRanges) {
-    cleaned += text.slice(cursor, range.start);
-    cursor = range.end;
-  }
-  cleaned += text.slice(cursor);
-  cleaned = cleaned.replace(/\n{3,}/g, "\n\n").trim();
-
-  return { cleanedText: cleaned, baton: lastBaton };
+  const extracted = extractTurnCard(text);
+  return { cleanedText: extracted.cleanedText, baton: extracted.card, invalidCard: extracted.invalid };
 }
 
 export function buildBatonAugmentationHint(opts: {
@@ -158,11 +99,12 @@ export function buildBatonAugmentationHint(opts: {
   return [
     "=== HUB AUTONOMOUS BATON ===",
     `Autonomous turn ${opts.turnsUsed} of ${opts.turnBudget} (${remaining} turns remaining before returning to Luka; active session agent: ${opts.sessionAgent}).`,
-    "When another participant should respond automatically without waiting for Luka, end your reply with a fenced `hub-baton` JSON block:",
+    "When another participant should respond automatically without waiting for Luka, end your reply with a fenced `hub-baton` JSON turn card:",
     "```hub-baton",
-    `{ "next": "grok-pm", "turns_left": ${Math.max(0, remaining - 1)}, "note": "1-line handoff note" }`,
+    `{ "act": "propose", "confidence": 0.8, "artifacts": [], "next": "grok-pm", "turns_left": ${Math.max(0, remaining - 1)}, "note": "1-line handoff note", "state_ops": [] }`,
     "```",
-    `Allowed \`next\` values: ${personaList} | luka | none.`,
+    `Allowed \`next\` values: ${personaList} | luka | none. \`act\`: ${TURN_ACTS.join(" | ")}. \`confidence\`: 0 to 1. \`artifacts\`: files, PRs or links you produced.`,
+    `Optional \`state_ops\` record thread state: { "op": ${STATE_OP_KINDS.join(" | ")}, "text": "..." } (set_plan uses "steps": [...]). An unreadable card is sent back to you once to fix.`,
     "Rules: omit `hub-baton` (or set `next: \"luka\"`) whenever Luka should review or decide next; any `hub-baton` block is ignored if you also include `hub-questions`."
   ].join("\n");
 }

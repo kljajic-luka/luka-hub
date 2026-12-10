@@ -141,9 +141,14 @@ export function formatGrokDropRequestMarkdown(opts: {
     "next: session # session | grok-pm | grok-critic | grok-ops | luka | none",
     `turns_left: ${opts.baton ? Math.max(0, opts.baton.turnsLeft) : 0}`,
     "handoff_note: Brief 1-line note for the next speaker",
+    "act: propose # propose | critique | approve | ask_luka | handoff | done",
+    "confidence: 0.8 # 0 to 1",
+    "artifacts: [] # files, PRs or links you produced, comma-separated",
     "---",
     "```",
     "- Omit `next` (or set `next: luka` / `next: none` / `turns_left: 0`) whenever Luka should weigh in next.",
+    "- `act`, `confidence` and `artifacts` make this a turn card (ADR 0041). To record thread state, end the body with a fenced `hub-baton` JSON block holding `state_ops`, e.g. `[{ \"op\": \"add_decision\", \"text\": \"...\" }]`.",
+    "- If the hub cannot read your card, it asks you once to fix it; a second unreadable card hands the thread to Luka.",
     "- If you include a fenced `hub-questions` JSON block for Luka, the hub pauses and hands back to Luka automatically.",
     ""
   );

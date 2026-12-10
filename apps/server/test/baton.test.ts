@@ -55,16 +55,21 @@ describe("baton protocol helpers", () => {
     ].join("\n");
     const res = extractHubBaton(valid);
     expect(res.cleanedText).toBe("Here is the plan.");
-    expect(res.baton).toEqual({
+    // ADR 0041: the old block is read as a version-1 turn card with the same fields.
+    expect(res.baton).toMatchObject({
+      version: 1,
       next: "grok-critic",
       turnsLeft: 4,
-      note: "Check edge cases"
+      note: "Check edge cases",
+      act: null
     });
+    expect(res.invalidCard).toBeNull();
 
     const malformed = "Reply\n\n```hub-baton\n{bad json\n```";
     const badRes = extractHubBaton(malformed);
     expect(badRes.baton).toBeNull();
     expect(badRes.cleanedText).toBe(malformed);
+    expect(badRes.invalidCard?.errors[0]).toMatch(/not valid JSON/);
   });
 
   it("builds chronological transcript skipping pending placeholders and baton notices", () => {
