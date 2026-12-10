@@ -65,9 +65,23 @@ export interface GitIdentity {
   email: string;
 }
 
+export type GrokTranscriptMode = "drop_pointer" | "inline";
+
+export interface GrokBatonContext {
+  turnsUsed: number;
+  turnBudget: number;
+  turnsLeft: number;
+  sessionAgent: string;
+  handoffNote?: string;
+}
+
 export interface AgentRequest {
   prompt: string;
   context?: string;
+  /** Full chronological thread transcript for Grok drop-pointer requests (ADR 0040). */
+  transcript?: string;
+  /** Current autonomous baton budget/holder context (ADR 0040). */
+  baton?: GrokBatonContext;
   conversationId?: string;
   cwd?: string;
   executionMode?: ExecutionMode;
@@ -191,6 +205,8 @@ export interface AgentResponse {
   packedPrompt?: string;
   persona?: GrokPersonaMeta;
   webhookTriggered?: boolean;
+  requestPath?: string;
+  transcriptMode?: GrokTranscriptMode;
 }
 
 export type AgentEventType =
@@ -235,6 +251,8 @@ export interface AgentEvent {
   packedPrompt?: string;
   persona?: GrokPersonaMeta;
   webhookTriggered?: boolean;
+  requestPath?: string;
+  transcriptMode?: GrokTranscriptMode;
 }
 
 export interface HandoffPayload {
