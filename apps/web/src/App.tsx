@@ -52,7 +52,6 @@ import {
   registerWorkspace,
   updateWorkspaceRoles,
   resetThreadSession,
-  runHandoff,
   setSavedToken,
   stopThreadBaton,
   cancelRun,
@@ -186,9 +185,9 @@ import {
   type CapacityOption
 } from "./utils/capacity.ts";
 import { copyToClipboard, getAgentVisual, resolveThreadContextUsage } from "./utils/format.ts";
+import { handOffReply } from "./utils/handoff.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
 import {
-  PERSONA_AGENT,
   detectComposerPersona,
   isPersonaSelection,
   personaTargetOf,
@@ -2876,35 +2875,15 @@ export function App() {
         threadsRef.current.find((t) => t.id === activeThreadIdRef.current);
       if (!msg.content.trim() || !targetThread || runsByThreadRef.current[targetThread.id]) return;
       setThreadError(targetThread.id, null);
-      const source = msg.metadata?.personaHandle ?? msg.agent ?? "agent";
-      const turn = {
-        promptText: `Handed off from ${source}:\n\n${msg.content}`,
-        agent: targetAgent,
-        persona: targetPersona,
-        threadId: targetThread.id,
-        workspaceId: targetThread.workspaceId,
-        mode: targetThread.mode,
-        // The quoted answer may mention other agents; only the picked target runs.
-        explicitTarget: true
-      };
       try {
-        if (targetAgent === PERSONA_AGENT) {
-          await runStreamingTurn(turn);
-          return;
-        }
-        const res = await runHandoff({
-          from: msg.agent || "assistant",
-          to: targetAgent,
-          persona: targetPersona,
-          output: msg.content,
-          instruction: "Continue from previous agent output.",
-          workspaceId: targetThread.workspaceId,
-          threadId: targetThread.id,
-          mode: targetThread.mode
+        await handOffReply({
+          message: msg,
+          thread: targetThread,
+          targetAgent,
+          targetPersona,
+          runTurn: runStreamingTurn,
+          onHandedOff: (label) => showToast(`Handed off → ${label}`, "success")
         });
-        await runStreamingTurn(turn).catch(() => undefined);
-        if (res.error) setThreadError(targetThread.id, res.error);
-        showToast(`Handed off → ${targetPersona ? `@${targetPersona}` : targetAgent}`, "success");
       } catch (err) {
         setThreadError(targetThread.id, err instanceof Error ? err.message : "Handoff failed");
       }
