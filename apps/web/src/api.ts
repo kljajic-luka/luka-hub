@@ -54,7 +54,8 @@ import type {
   AutoRunOutcomeView,
   AutoRunState,
   OutcomeVerdict,
-  HubUpdateState
+  HubUpdateState,
+  ProjectCompany
 } from "./types.ts";
 
 const TOKEN_STORAGE_KEY = "luka_hub_token";
@@ -1366,6 +1367,18 @@ export async function checkHubUpdate(): Promise<HubUpdateState> {
 
 export async function applyHubUpdate(): Promise<HubUpdateState> {
   return apiJson<HubUpdateState>("/api/hub/update", { method: "POST" });
+}
+
+export async function fetchCompany(): Promise<{ enabled: boolean; projects: ProjectCompany[] }> {
+  return apiJson<{ enabled: boolean; projects: ProjectCompany[] }>("/api/company");
+}
+
+export async function decideProposal(project: string, id: number, decision: "go" | "later" | "never"): Promise<ProjectCompany> {
+  const res = await apiJson<{ project: ProjectCompany }>(`/api/company/${encodeURIComponent(project)}/findings/${id}/decision`, {
+    method: "POST",
+    body: JSON.stringify({ decision })
+  });
+  return res.project;
 }
 
 export async function rollbackHubUpdate(to: string): Promise<HubUpdateState> {
