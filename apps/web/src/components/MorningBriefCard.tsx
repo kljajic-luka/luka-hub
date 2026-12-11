@@ -216,24 +216,30 @@ export function MorningBriefCard({
       {expanded && mode === "idle" && (
         <div className="mt-2 space-y-2.5">
           {(editedText ? [] : sections).map((s) => (
-            <div key={s.id}>
+            <div key={s.projectId ?? s.id}>
               <div className="flex items-center gap-1.5 text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
                 <span className={`dot ${levelDotClass(s.level)}`} />
                 {s.title}
               </div>
-              <ul className="mt-1 space-y-0.5">
-                {s.lines.map((line, i) => {
-                  const lvl = lineLevel(line);
-                  return (
-                    <li
-                      key={i}
-                      className={`break-words leading-snug ${lvl === "fail" ? "text-[var(--status-err)]" : lvl === "warn" ? "text-[var(--text-primary)]" : ""}`}
-                    >
-                      {line}
-                    </li>
-                  );
-                })}
-              </ul>
+              <div className="mt-1 flex items-start gap-3">
+                <ul className="min-w-0 flex-1 space-y-0.5">
+                  {s.lines.map((line, i) => {
+                    const lvl = lineLevel(line);
+                    return (
+                      <li
+                        key={i}
+                        className={`break-words leading-snug ${lvl === "fail" ? "text-[var(--status-err)]" : lvl === "warn" ? "text-[var(--text-primary)]" : ""}`}
+                      >
+                        {line}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {/* A screenshot the hub took itself, served by the hub: no remote images. */}
+                {s.image?.startsWith("/api/company/") && (
+                  <img src={s.image} alt={`${s.title} screenshot`} loading="lazy" className="w-16 shrink-0 rounded-lg hairline sm:w-20" />
+                )}
+              </div>
             </div>
           ))}
           {editedText && (

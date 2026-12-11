@@ -1,5 +1,7 @@
 import type { QuotaWindow } from "@luka-ai-hub/core";
 import type { AutoRunCohortSummary, VerdictCandidate } from "../autoRun/outcomes.js";
+import type { ProjectDigest } from "../company/digest.js";
+import { shotUrl } from "../company/shots.js";
 import type { CiRunStatus, PrStatus } from "./github.js";
 import type { QuotaStatus } from "./quota.js";
 import type { DriftItem } from "./stateDrift.js";
@@ -33,6 +35,8 @@ export interface WatchSnapshot {
   pendingReviewItems: number | null;
   /** Autonomous runs of the last 24 hours (ADR 0027 decision 7); absent when off. */
   autoRuns?: AutoRunDigest | null;
+  /** The projects the hub improves (ADR 0046); absent where it sweeps none. */
+  projects?: ProjectDigest[];
   errors: CollectorError[];
 }
 
@@ -180,10 +184,13 @@ function autoRunLines(digest: AutoRunDigest): { lines: string[]; level: Observat
 }
 
 export interface BriefSection {
-  id: "dispatches" | "autoruns" | "prs" | "ci" | "shadow" | "quota" | "decisions" | "machine" | "errors";
+  id: "project" | "dispatches" | "autoruns" | "prs" | "ci" | "shadow" | "quota" | "decisions" | "machine" | "errors";
   title: string;
   level: ObservationStatus;
   lines: string[];
+  /** A `project` section's project, and the hub path of its screenshot. */
+  projectId?: string;
+  image?: string;
 }
 
 export interface MorningBrief {
@@ -194,6 +201,8 @@ export interface MorningBrief {
   markdown: string;
   /** Short lines for the phone push body. */
   pushLines: string[];
+  /** The project the push opens and shows, when one has proposals waiting. */
+  pushProject?: { id: string; name: string; imagePath?: string };
 }
 
 const MARK: Record<ObservationStatus, string> = { ok: "✓", info: "·", warn: "!", fail: "✗" };
@@ -262,9 +271,50 @@ function prLevel(pr: PrStatus): ObservationStatus {
   return pr.draft ? "info" : "warn";
 }
 
+/** "Mali Ritam: 2 new", or what is still waiting when nothing is new. */
+function projectHeadline(p: ProjectDigest): string | null {
+  if (p.newCount) return `${p.name}: ${p.newCount} new`;
+  return p.waiting ? `${p.name}: ${p.waiting} waiting` : null;
+}
+
+function projectSection(p: ProjectDigest, now: number): BriefSection {
+  const lines: string[] = [];
+  const levels: ObservationStatus[] = [];
+  if (p.waiting) {
+    levels.push("warn");
+    lines.push(`! ${p.newCount} new, ${p.waiting} waiting for Go, Later or Never.`);
+    for (const title of p.titles) lines.push(`· ${plain(title)}`);
+    if (p.waiting > p.titles.length) lines.push(`· and ${p.waiting - p.titles.length} more.`);
+  }
+  if (!p.sweep) {
+    levels.push("info");
+    lines.push("· No sweep has run yet.");
+  } else if (p.sweep.status === "failed") {
+    levels.push("fail");
+    lines.push(`✗ The last sweep failed ${ago(p.sweep.at, now)}: ${plain(p.sweep.reason ?? "no reason recorded").slice(0, 200)}`);
+  } else {
+    const on = p.sweep.sha ? ` of ${p.sweep.sha.slice(0, 7)}` : "";
+    if (p.sweep.status === "running") lines.push(`· A sweep${on} is running.`);
+    else lines.push(`${p.waiting ? "·" : "✓"} Swept main${on} ${ago(p.sweep.at, now)}${p.waiting ? "." : ": nothing to propose."}`);
+    levels.push(p.waiting ? "warn" : "ok");
+  }
+  return {
+    id: "project",
+    title: p.name,
+    level: worstLevel(levels),
+    lines,
+    projectId: p.id,
+    ...(p.shot ? { image: shotUrl(p.id, p.shot) } : {})
+  };
+}
+
 export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBrief {
   const now = Date.parse(snap.collectedAt);
   const sections: BriefSection[] = [];
+
+  // 0. The projects the hub improves (ADR 0046): what Luka can act on comes first.
+  const projects = snap.projects ?? [];
+  for (const p of projects) sections.push(projectSection(p, now));
 
   // 1. Overnight dispatches: none until Phase 4.
   sections.push({
@@ -347,6 +397,10 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
     decisionLines.push(`! ${pr.repo}#${pr.number} is green and ready: review and merge?`);
   }
   if (snap.pendingReviewItems) decisionLines.push(`! ${snap.pendingReviewItems} hub review item(s) (decisions, ideas, lessons) waiting.`);
+  const projectDecisions = projects
+    .filter((p) => p.waiting)
+    .map((p) => `! ${p.name}: ${p.waiting} proposal${p.waiting === 1 ? "" : "s"} waiting for Go, Later or Never.`);
+  decisionLines.push(...projectDecisions);
   if (decisionLines.length === 0) decisionLines.push("Nothing waiting.");
   sections.push({
     id: "decisions",
@@ -385,6 +439,7 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
   const waiting = sections.find((s) => s.id === "decisions")!;
   const waitingCount = waiting.lines[0] === "Nothing waiting." ? 0 : waiting.lines.length;
   const headlineParts = [
+    ...projects.filter((p) => p.newCount).map((p) => `${p.name}: ${p.newCount} new`),
     waitingCount ? `${waitingCount} thing${waitingCount === 1 ? "" : "s"} waiting on you` : "Nothing waiting on you",
     !snap.githubConfigured ? "GitHub not checked" : ciRed.length ? `CI red (${ciRed.length})` : "CI green",
     q.claude?.week ? `Claude week ${pct(q.claude.week)}` : "no Claude reading"
@@ -400,12 +455,22 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
   md.push(`_Collected ${snap.collectedAt} from ${snap.repos.join(", ") || "no repos"}. Scripts only, no LLM (ADR 0024 Phase 1)._`, "");
 
   const pushLines = [
+    ...projects.flatMap((p) => projectHeadline(p) ?? []),
     ...(auto?.summary ? [auto.summary] : []),
-    ...waiting.lines.filter((l) => l !== "Nothing waiting.").slice(0, 3),
+    ...waiting.lines.filter((l) => l !== "Nothing waiting." && !projectDecisions.includes(l)).slice(0, 3),
     ...(q.gate.open ? [] : [`Gate closed: ${q.gate.reasons[0]}`])
   ];
+  const news = projects.find((p) => p.newCount) ?? projects.find((p) => p.waiting);
 
-  return { date, headline, level, sections, markdown: md.join("\n"), pushLines };
+  return {
+    date,
+    headline,
+    level,
+    sections,
+    markdown: md.join("\n"),
+    pushLines,
+    ...(news ? { pushProject: { id: news.id, name: news.name, ...(news.shot ? { imagePath: shotUrl(news.id, news.shot) } : {}) } } : {})
+  };
 }
 
 /** The outbox copy, with Luka's verdict appended once he gives one. */

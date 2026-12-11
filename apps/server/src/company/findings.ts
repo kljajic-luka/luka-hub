@@ -58,6 +58,8 @@ export interface CompanyFinding {
   updatedAt: string;
   lastSeenAt: string;
   decidedAt: string | null;
+  /** When it last became a proposal: first seen, or came back after being resolved. */
+  proposedAt: string;
 }
 
 export interface CompanyObservation {
@@ -89,7 +91,8 @@ export const COMPANY_FINDINGS_SCHEMA = `
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
-    decided_at TEXT
+    decided_at TEXT,
+    proposed_at TEXT
   );
 
   CREATE UNIQUE INDEX IF NOT EXISTS idx_company_findings_key
@@ -130,6 +133,7 @@ interface Row {
   updated_at: string;
   last_seen_at: string;
   decided_at: string | null;
+  proposed_at: string | null;
 }
 
 function toFinding(r: Row): CompanyFinding {
@@ -152,7 +156,8 @@ function toFinding(r: Row): CompanyFinding {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     lastSeenAt: r.last_seen_at,
-    decidedAt: r.decided_at
+    decidedAt: r.decided_at,
+    proposedAt: r.proposed_at ?? r.created_at
   };
 }
 
@@ -214,8 +219,8 @@ export class CompanyFindingStore {
         const reopened = f.status === "resolved";
         if (reopened) {
           this.db
-            .prepare(`UPDATE company_findings SET status = 'proposed', outcome = ?, decided_at = NULL, frequency = ?, score = ?, updated_at = ?, last_seen_at = ? WHERE id = ?`)
-            .run("Seen again after it was resolved.", frequency, score, at, at, f.id);
+            .prepare(`UPDATE company_findings SET status = 'proposed', outcome = ?, decided_at = NULL, frequency = ?, score = ?, updated_at = ?, last_seen_at = ?, proposed_at = ? WHERE id = ?`)
+            .run("Seen again after it was resolved.", frequency, score, at, at, at, f.id);
         } else {
           this.db.prepare(`UPDATE company_findings SET frequency = ?, score = ?, updated_at = ?, last_seen_at = ? WHERE id = ?`).run(frequency, score, at, at, f.id);
         }
@@ -228,10 +233,10 @@ export class CompanyFindingStore {
       const score = findingScore({ impact, frequency: 1, confidence, effort });
       const res = this.db
         .prepare(
-          `INSERT INTO company_findings (project, journey, action, state_class, invariant, title, source, status, impact, frequency, confidence, effort, score, created_at, updated_at, last_seen_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, 1, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO company_findings (project, journey, action, state_class, invariant, title, source, status, impact, frequency, confidence, effort, score, created_at, updated_at, last_seen_at, proposed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, 1, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(project, input.journey, input.action, input.stateClass, input.invariant, clipWords(input.title, 160), input.source, impact, confidence, effort, score, at, at, at);
+        .run(project, input.journey, input.action, input.stateClass, input.invariant, clipWords(input.title, 160), input.source, impact, confidence, effort, score, at, at, at, at);
       const id = Number(res.lastInsertRowid);
       this.addObservation(id, input.source, at, evidence, sha);
       return { finding: this.get(id) as CompanyFinding, created: true, reopened: false };

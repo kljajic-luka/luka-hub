@@ -3795,7 +3795,7 @@ export function App() {
         const route = [parsed.host, parsed.pathname.replace(/^\/+/, "")].filter(Boolean).join("/");
         if (route === "auto-runs" || route === "autoruns") {
           setAutoRunSheetOpen(true);
-        } else if (route === "home" || route === "") {
+        } else if (route === "home" || route === "" || route.startsWith("project/")) {
           goHome();
         } else if (route.startsWith("brief/")) {
           const date = route.slice("brief/".length);

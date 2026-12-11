@@ -985,6 +985,7 @@ export class HubDatabase {
     this.db.exec(THREAD_STATE_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
+    this.ensureColumn("company_findings", "proposed_at", "TEXT");
     this.db.exec(OUTCOMES_SCHEMA);
     this.db.exec(LESSON_GOVERNANCE_SCHEMA);
     for (const col of [

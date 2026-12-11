@@ -26,6 +26,8 @@ export interface PushMessage {
   /** ntfy priority 1 (min) to 5 (max); 3 is default. */
   priority?: 1 | 2 | 3 | 4 | 5;
   tags?: string[];
+  /** An image the phone fetches itself (a screenshot on the hub's Tailscale URL). */
+  attachUrl?: string;
 }
 
 /**
@@ -35,13 +37,14 @@ export interface PushMessage {
  */
 export type PushOpen = "app" | "web";
 
-export type HubRoute = { brief: string } | { thread: string } | { autoRuns: true } | { home: true };
+export type HubRoute = { brief: string } | { thread: string } | { project: string } | { autoRuns: true } | { home: true };
 
 /** The Open link for a route, or undefined when the browser link has no public URL. */
 export function hubLink(route: HubRoute, o: { publicUrl?: string; open?: PushOpen }): string | undefined {
   if (o.open === "app") {
     if ("brief" in route) return `lukahub://brief/${route.brief}`;
     if ("thread" in route) return `lukahub://thread/${encodeURIComponent(route.thread)}`;
+    if ("project" in route) return `lukahub://project/${encodeURIComponent(route.project)}`;
     if ("autoRuns" in route) return "lukahub://auto-runs";
     return "lukahub://home";
   }
@@ -49,6 +52,7 @@ export function hubLink(route: HubRoute, o: { publicUrl?: string; open?: PushOpe
   if (!base) return undefined;
   if ("brief" in route) return `${base}/?brief=${route.brief}`;
   if ("thread" in route) return `${base}/?${new URLSearchParams({ thread: route.thread }).toString()}`;
+  if ("project" in route) return `${base}/?${new URLSearchParams({ project: route.project }).toString()}`;
   if ("autoRuns" in route) return `${base}/?autoRuns=1`;
   return base;
 }
@@ -90,6 +94,7 @@ export class NtfyPushSender implements PushSender {
       ...(message.priority ? { priority: message.priority } : {}),
       ...(message.tags?.length ? { tags: message.tags } : {}),
       ...(message.clickUrl ? { click: message.clickUrl } : {}),
+      ...(message.attachUrl ? { attach: message.attachUrl } : {}),
       ...(message.actions?.length ? { actions: message.actions.slice(0, 3) } : {})
     };
   }
@@ -110,7 +115,10 @@ export class NtfyPushSender implements PushSender {
   }
 }
 
-/** The brief's push: headline, up to three waiting items, and Open / Approve buttons. */
+/**
+ * The brief's push: headline, up to three waiting items, and Open / Approve buttons. With
+ * project news it carries the screenshot and tapping it opens that project's card (ADR 0046).
+ */
 export function morningBriefPush(input: {
   date: string;
   headline: string;
@@ -118,10 +126,15 @@ export function morningBriefPush(input: {
   level: "ok" | "info" | "warn" | "fail";
   publicUrl?: string;
   open?: PushOpen;
+  /** The project with news, and the hub path of its screenshot. */
+  project?: { id: string; name: string; imagePath?: string };
 }): PushMessage {
   const base = input.publicUrl?.replace(/\/+$/, "");
-  const openUrl = hubLink({ brief: input.date }, { publicUrl: input.publicUrl, open: input.open });
+  const link = { publicUrl: input.publicUrl, open: input.open };
+  const openUrl = hubLink({ brief: input.date }, link);
+  const projectUrl = input.project ? hubLink({ project: input.project.id }, link) : undefined;
   const actions: PushAction[] = [];
+  if (input.project && projectUrl) actions.push({ action: "view", label: input.project.name, url: projectUrl, clear: true });
   if (openUrl) actions.push({ action: "view", label: "Open brief", url: openUrl, clear: true });
   // Approve runs on the hub (an HTTP call through tailscale serve), so it always needs the public URL.
   if (base) {
@@ -138,7 +151,8 @@ export function morningBriefPush(input: {
   return {
     title: `Morning brief ${input.date}`,
     body: [input.headline, ...input.lines].join("\n").slice(0, 1000),
-    clickUrl: openUrl,
+    clickUrl: projectUrl ?? openUrl,
+    ...(base && input.project?.imagePath ? { attachUrl: `${base}${input.project.imagePath}` } : {}),
     actions,
     priority: input.level === "fail" ? 4 : 3,
     tags: [input.level === "fail" ? "rotating_light" : input.level === "warn" ? "warning" : "sunrise"]

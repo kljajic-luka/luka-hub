@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { buildMorningBrief, briefOutboxMarkdown, localDate, type AutoRunDigest, type CollectorError, type WatchSnapshot } from "./brief.js";
+import { buildMorningBrief, briefOutboxMarkdown, localDate, type AutoRunDigest, type CollectorError, type MorningBrief, type WatchSnapshot } from "./brief.js";
 import {
   GitHubClient,
   collectCi,
@@ -15,6 +15,7 @@ import { morningBriefPush, type PushOpen, type PushSender } from "./push.js";
 import { collectQuota, quotaObservations, type AgyQuotaReading } from "./quota.js";
 import { findMergedInFlight, parseInFlight, stateDriftObservation } from "./stateDrift.js";
 import { collectSystem, systemObservation, type CommandRunner } from "./system.js";
+import type { ProjectDigest } from "../company/digest.js";
 import type { BriefVerdictInput, MorningBriefRecord, WatchStore } from "./store.js";
 
 /**
@@ -64,6 +65,8 @@ export interface WatchServiceOptions {
   pendingReviewItems?: () => number;
   /** Autonomous runs of the last 24 hours for the brief (ADR 0027). */
   autoRuns?: () => AutoRunDigest | null;
+  /** The projects the hub improves, for their brief sections (ADR 0046). */
+  projects?: () => ProjectDigest[];
   push?: PushSender;
   /** The hub's Tailscale URL, for push links (HUB_PUBLIC_URL). */
   publicUrl?: string;
@@ -151,6 +154,15 @@ export class WatchService {
     }
     const fail = (collector: string, error: unknown) =>
       errors.push({ collector, message: error instanceof Error ? error.message : String(error) });
+
+    if (this.opts.projects) {
+      try {
+        const projects = this.opts.projects();
+        if (projects.length) snap.projects = projects;
+      } catch (error) {
+        fail("projects", error);
+      }
+    }
 
     const allMerged: PrStatus[] = [];
     let githubOk = false;
@@ -256,7 +268,7 @@ export class WatchService {
       headline: brief.headline,
       level: brief.level,
       markdown: brief.markdown,
-      data: { sections: brief.sections, pushLines: brief.pushLines, snapshot: snap }
+      data: { sections: brief.sections, pushLines: brief.pushLines, pushProject: brief.pushProject, snapshot: snap }
     });
     if (!inserted) return record;
 
@@ -274,9 +286,9 @@ export class WatchService {
       if (outboxPath) this.opts.store.setOutboxPath(date, outboxPath);
     }
     if (record.pushStatus === "pending") {
-      const data = record.data as { pushLines?: unknown } | null;
+      const data = record.data as { pushLines?: unknown; pushProject?: MorningBrief["pushProject"] } | null;
       const lines = Array.isArray(data?.pushLines) ? data.pushLines.filter((l): l is string => typeof l === "string") : [];
-      await this.pushBrief(date, record.headline, lines, record.level);
+      await this.pushBrief(date, record.headline, lines, record.level, data?.pushProject);
     }
     return this.opts.store.getBrief(date)!;
   }
@@ -293,7 +305,13 @@ export class WatchService {
     }
   }
 
-  private async pushBrief(date: string, headline: string, lines: string[], level: MorningBriefRecord["level"]): Promise<void> {
+  private async pushBrief(
+    date: string,
+    headline: string,
+    lines: string[],
+    level: MorningBriefRecord["level"],
+    project?: MorningBrief["pushProject"]
+  ): Promise<void> {
     const store = this.opts.store;
     if (!this.opts.push) {
       store.setPushResult(date, "skipped", "No push configured (HUB_PUSH_NTFY_URL / HUB_PUSH_NTFY_TOPIC).");
@@ -301,7 +319,7 @@ export class WatchService {
     }
     if (!store.claimPush(date)) return;
     try {
-      await this.opts.push.send(morningBriefPush({ date, headline, lines, level, publicUrl: this.opts.publicUrl, open: this.opts.pushOpen }));
+      await this.opts.push.send(morningBriefPush({ date, headline, lines, level, publicUrl: this.opts.publicUrl, open: this.opts.pushOpen, project }));
       store.setPushResult(date, "sent");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
