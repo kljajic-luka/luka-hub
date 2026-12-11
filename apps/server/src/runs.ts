@@ -88,7 +88,8 @@ export function upsertRunActivity(
     toolDurationMs?: number;
     toolOutput?: string;
   },
-  maxItems = 200
+  maxItems = 200,
+  now = Date.now()
 ): void {
   if (ev.type === "thinking" && ev.text) {
     const last = list[list.length - 1];
@@ -96,9 +97,11 @@ export function upsertRunActivity(
       if (last.title.length < 1600) {
         last.title = `${last.title}${ev.text}`.slice(0, 1600);
       }
+      // ADR 0048 C1: "Thought for Ns" is the span from the first to the last thinking chunk.
+      if (typeof last.startedAt === "number") last.durationMs = Math.max(0, now - last.startedAt);
       return;
     }
-    list.push({ kind: "thinking", title: ev.text.slice(0, 1600) });
+    list.push({ kind: "thinking", title: ev.text.slice(0, 1600), startedAt: now });
     if (list.length > maxItems) list.splice(0, list.length - maxItems);
     return;
   }

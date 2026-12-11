@@ -40,7 +40,7 @@
 | S29 | A design token contract that keeps agents on style | built | `docs/ui-spec.md#--color-…`, `ops/qa/craft/lint.mjs#export function lintTokens`. The token contract is OKLCH v2 (ADR 0048) and `npm run craft` fails CI on raw colours, ad-hoc radii and contrast failures. |
 | S30 | Push to the phone when a run finishes, fails or needs you | built | `apps/server/src/notifications.ts#export class HubNotificationService`, `apps/server/src/watch/push.ts#ntfy` (ADR 0024, ADR 0039). Pushes Needs you, Done, Error, Stalled, Quota wall, and PR ready/CI/merged with deep links, action buttons, presence suppression, and quiet hours. |
 | S31 | A command palette with prefixes, highlighted matches and recency ranking | partial | `apps/web/src/components/CommandPalette.tsx#group: "Navigation"`. Missing: prefixes, highlights and ranking. |
-| S32 | Queue follow-ups while a run is working, and collapse tool activity | built | `apps/web/src/App.tsx#queuedPrompts`, `apps/web/src/components/ThinkingActivityPanel.tsx#ThinkingActivityPanel` |
+| S32 | Queue follow-ups while a run is working, and collapse tool activity | built | `apps/web/src/App.tsx#queuedPrompts`, `apps/web/src/components/thread/TurnActivity.tsx#export function TurnActivity` |
 | S33 | Virtualize long streams and large diffs | open | |
 | S34 | Fit the phone screen: dynamic height and safe areas | built | `apps/web/src/styles.css#100dvh`, `apps/web/src/styles.css#env(safe-area-inset-bottom)` |
 | S35 | Add mascot states for blocked, rate limited and overnight | open | |

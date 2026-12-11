@@ -742,6 +742,8 @@ export interface AgentActivityItem {
   status?: "running" | "done" | "error";
   durationMs?: number;
   outputPreview?: string;
+  /** Thinking only: when the first chunk arrived (ms), so `durationMs` can say "Thought for Ns". */
+  startedAt?: number;
 }
 
 export interface MessageMetadata {
@@ -766,6 +768,8 @@ export interface MessageMetadata {
   activity?: AgentActivityItem[];
   lastEventAt?: number;
   activityDurationMs?: number;
+  /** Saved with the reply: how long the run took (ADR 0048 C1 run footer). */
+  durationMs?: number;
   error?: string;
   cancelled?: boolean;
   bridge?: string;

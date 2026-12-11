@@ -194,6 +194,8 @@ export interface AgentActivityItem {
   status?: "running" | "done" | "error";
   durationMs?: number;
   outputPreview?: string;
+  /** Thinking only: when the first chunk arrived (ms), so `durationMs` can say "Thought for Ns". */
+  startedAt?: number;
 }
 
 export interface AgentResponse {

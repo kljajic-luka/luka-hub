@@ -34,8 +34,8 @@ import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/form
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
+import { DEFAULT_DENSITY, type Density } from "../utils/turnAnatomy.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
-import { FinishedStamp } from "./FinishedStamp.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -43,11 +43,15 @@ import { OutputCard } from "./OutputCard.tsx";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
-import { ThinkingActivityPanel } from "./ThinkingActivityPanel.tsx";
+import { RunFooter } from "./thread/RunFooter.tsx";
+import { TurnActivity } from "./thread/TurnActivity.tsx";
+import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
 
 interface MessageListProps {
   messages: ThreadMessage[];
+  /** Summary / Normal / Verbose (ADR 0048 C1, ⌃O); prose is never folded in any of them. */
+  density?: Density;
   /** The last reply's footer was on screen for a second (ADR 0048 A5: clears Done–unreviewed). */
   onRunFooterSeen?: (threadId: string) => void;
   pendingGrokRequests: GrokRequestRecord[];
@@ -105,6 +109,7 @@ interface MessageListProps {
 
 interface MessageRowProps {
   msg: ThreadMessage;
+  density: Density;
   isStreamingThis: boolean;
   isSettled: boolean;
   preserveAnchorDuringToggle: MessageListProps["preserveAnchorDuringToggle"];
@@ -163,6 +168,7 @@ interface MessageRowProps {
 
 const MessageRow = memo(function MessageRow({
   msg,
+  density,
   isStreamingThis,
   isSettled,
   preserveAnchorDuringToggle,
@@ -218,6 +224,12 @@ const MessageRow = memo(function MessageRow({
   const activity = Array.isArray(meta.activity) ? meta.activity : [];
   const proposedLessonsCount =
     typeof meta.proposedLessonsCount === "number" ? meta.proposedLessonsCount : 0;
+  const turnFiles = useMemo(
+    () => isStreamingThis
+      ? (() => { const live = buildLiveFileChips(activity, gitFiles, 50); return live.visible; })()
+      : changedFiles,
+    [isStreamingThis, activity, gitFiles, changedFiles]
+  );
   const msgAdd = changedFiles.reduce((sum, f) => sum + (f.additions ?? 0), 0);
   const msgDel = changedFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
@@ -388,23 +400,22 @@ const MessageRow = memo(function MessageRow({
         )}
       </div>
 
-      {/* Live thinking & tool stream (or collapsible summary when done) */}
+      {/* Turn anatomy: thinking, one activity row, failed steps, edit chips (ADR 0048 C1) */}
       {(isStreamingThis ||
         activity.length > 0 ||
         Boolean(meta.todos?.length) ||
-        Boolean(meta.error || meta.interrupted || meta.lastEventAt) ||
+        turnFiles.length > 0 ||
         recentlyFinished) && (
-        <ThinkingActivityPanel
+        <TurnActivity
           activity={activity}
+          density={density}
           streaming={isStreamingThis}
           hasError={Boolean(meta.error || meta.interrupted)}
-          hasProse={Boolean(displayText.trim())}
           startedAt={msg.createdAt}
           lastEventAt={meta.lastEventAt}
-          activityDurationMs={meta.activityDurationMs}
           preserveAnchorDuringToggle={preserveAnchorDuringToggle}
           todos={meta.todos}
-          gitFiles={isStreamingThis ? gitFiles : changedFiles}
+          files={turnFiles}
           onOpenFileDiff={onOpenFileDiff}
           onOpenWorkspaceFile={onOpenWorkspaceFile}
         />
@@ -450,8 +461,8 @@ const MessageRow = memo(function MessageRow({
         />
       )}
 
-      {/* End-of-run plain-English summary & Distill wrap-up (replaced by KickoffPlanCard on kickoff turns) */}
-      {!isStreamingThis && !meta.error && !meta.interrupted && meta.runSummary && !(meta.kickoffPlan && changedFiles.length === 0) && (
+      {/* Verbose: the plain-English session summary card (Normal folds it into the run footer) */}
+      {density === "verbose" && !isStreamingThis && !meta.error && !meta.interrupted && meta.runSummary && !(meta.kickoffPlan && changedFiles.length === 0) && (
         <RunSummaryCard
           summary={meta.runSummary}
           alreadyDistilled={alreadyDistilled}
@@ -511,8 +522,8 @@ const MessageRow = memo(function MessageRow({
         </div>
       )}
 
-      {/* Changed files → Diff drawer */}
-      {changedFiles.length > 0 && (
+      {/* Verbose: every changed file → Diff drawer (Normal shows edit chips above the prose) */}
+      {density === "verbose" && changedFiles.length > 0 && (
         <div className="mt-4 overflow-hidden rounded-lg bg-surface-raised hairline">
           <div className="flex items-center justify-between gap-2 py-1.5 pl-3.5 pr-1.5">
             <span className="flex items-center gap-2 text-meta font-medium text-fg-2">
@@ -612,7 +623,22 @@ const MessageRow = memo(function MessageRow({
         </div>
       )}
 
-      {finishedAt !== null && <FinishedStamp atMs={finishedAt} kind={finishKind(meta)} />}
+      {finishedAt !== null && (
+        <RunFooter
+          kind={finishKind(meta)}
+          workedMs={meta.durationMs ?? meta.activityDurationMs}
+          finishedAtMs={finishedAt}
+          files={changedFiles}
+          checks={meta.runSummary?.checks}
+          onReviewChanges={() => onOpenFileDiff(null)}
+          onSaveWhatWeLearned={
+            density !== "verbose" && isLastAssistant && meta.runSummary && !alreadyDistilled
+              ? onSaveWhatWeLearned
+              : undefined
+          }
+          distilling={distilling}
+        />
+      )}
 
       {/* Actions: copy, hand off, and the rest behind ⋯ */}
       {showActions && (
@@ -747,6 +773,7 @@ const MessageRow = memo(function MessageRow({
 
 export function MessageList({
   messages,
+  density = DEFAULT_DENSITY,
   onRunFooterSeen,
   pendingGrokRequests,
   personas,
@@ -912,7 +939,7 @@ export function MessageList({
   }
 
   return (
-    <div data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
+    <div data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-[var(--turn-gap)] px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg, idx) => {
         const researchRunId = msg.role === "system" ? msg.metadata?.researchRun : undefined;
         if (researchRunId) {
@@ -942,6 +969,7 @@ export function MessageList({
           <MessageRow
             key={rowKey}
             msg={msg}
+            density={density}
             isStreamingThis={isStreamingThis}
             isSettled={idx < messages.length - 1 && !isStreamingThis}
             preserveAnchorDuringToggle={preserveAnchorDuringToggle}

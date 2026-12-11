@@ -1299,6 +1299,8 @@ export function createAppServer(deps: AppServerDeps) {
                 : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
               ...(opts.personaEngine ? personaFields : {}),
+              // ADR 0048 C1: the run footer's "Worked for" survives a reload.
+              ...(opts.durationMs > 0 ? { durationMs: opts.durationMs } : {}),
               usage: opts.usageSignal
             }
           : {
@@ -1332,6 +1334,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(safeContextUsage ? { contextUsage: safeContextUsage } : {}),
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
+              ...(opts.durationMs > 0 && !opts.pending ? { durationMs: opts.durationMs } : {}),
               ...(opts.extraMessageMetadata ?? {}),
               usage: opts.usageSignal
             }

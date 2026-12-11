@@ -134,6 +134,16 @@ Each empty surface follows NN/g: say what the thing is, then offer one primary a
 
 A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
 
+### Thread: turn anatomy and density (ADR 0048 C1, report 5.3)
+One agent turn always has the same shape (`apps/web/src/components/thread/`):
+- **Above the prose, folded:** "Thought for 12s" (thinking, timed from its first to its last chunk), then one activity row for every tool step: "Explored 8 files, 3 searches · Ran 3 commands · Edited 2 files". While the turn runs, the row adds the step running now. Rows are 13/16 `fg-3`, one line, opened by a click (a React collapsible, never `<details>`).
+- **Failed actions break out:** a failed command or edit gets its own red row ("Bash failed · npm test") that stays visible with the group folded, in every density; a failed read or search does not. More than two read "· N more failed" on the activity row.
+- **Edit chips:** "✎ ci.yml +12 −3" per changed file (r-lg, 44 px on touch); a click opens Changes on that file.
+- **Prose** is never folded, in any density. The agent's text arrives as deltas and only ever renders as prose.
+- **Run footer:** "Worked for 4m 12s · 11:42 · 2 files +52 −11 · tests ✓" (12/15, tabular) with **Review changes**, and on the last reply **Save what we learned** until the thread is distilled. Stopped and failed runs read "Stopped after…" / "Failed after…". The run's duration is saved with the reply (`durationMs`), so it survives a reload.
+- **Density** (header **▤ Normal ▾**, **⌃O** cycles): **Summary** hides the thinking and activity rows, **Normal** (default) folds them, **Verbose** opens every step and adds the session summary card and the full changed-files list. Remembered per thread (Luka, 2026-12-11); new threads start Normal.
+- Turns are `--turn-gap` (32 px) apart, with no dividers.
+
 ### Craft Lab (ADR 0048 A6)
 A hidden tuning panel for Luka: **⌥⌘⇧L** on the Mac, a **long press on the title** on iPhone (`apps/web/src/components/CraftLabPanel.tsx`).
 - **Colours:** any surface, text, accent or status token, as OKLCH L/C/H sliders for the current theme, with live contrast for the key pairs.
