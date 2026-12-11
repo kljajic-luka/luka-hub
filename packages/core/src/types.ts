@@ -288,6 +288,8 @@ export interface AgentAdapter {
   available(): Promise<boolean>;
   /** Optional human-readable reason why the adapter is unavailable or misconfigured. */
   diagnose?(): Promise<string | undefined>;
+  /** Optional one-line warning while the adapter still works (shown in Health). */
+  warning?(): string | undefined;
   send(req: AgentRequest): Promise<AgentResponse>;
   stream(req: AgentRequest): AsyncIterable<AgentEvent>;
   handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse>;
@@ -302,6 +304,8 @@ export interface AgentSummary {
   available: boolean;
   /** Why the agent is unavailable or misconfigured, when known. */
   unavailableReason?: string;
+  /** A problem to fix while the agent still works, e.g. the Claude bare-mode alarm. */
+  warning?: string;
 }
 
 export interface SessionSummary {

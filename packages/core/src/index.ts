@@ -8,6 +8,7 @@ export * from "./adapters/spawnUtils.js";
 export * from "./adapters/usageParser.js";
 export * from "./adapters/agentGuards.js";
 export * from "./adapters/claudeCodeAdapter.js";
+export * from "./adapters/claudeGuard.js";
 export * from "./adapters/antigravityAdapter.js";
 export * from "./adapters/antigravityAccount.js";
 export * from "./adapters/grokBotAdapter.js";
