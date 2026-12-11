@@ -38,8 +38,31 @@ Most of the self-improvement machinery already exists, but it only improves the 
 - Mali Ritam has its own PR flow and rules (`AGENTS.md` in that repo); the team follows them, and its lessons go to that repo's `docs/LESSONS.md`.
 - App Store Connect API access needs a key Luka creates himself; the hub never creates accounts or keys on his behalf.
 
+## Follow-up answers (2026-12-11, round 3)
+
+| # | Topic | Decision (Luka's answers) |
+|---|---|---|
+| 9 | Order | **Build slice 1 now** on the MacBook (tested with fixtures), and switch it on once the Mac mini cutover is done. |
+| 10 | When a Mali Ritam change counts as checked | **Tests plus a screenshot diff with main:** core and UI tests pass, and the screenshots the existing UI tests attach (`LittleRhythmVisualQATests`, `FullAppTourUITests`) are compared with main's, with the diff shown on the card. The accessibility audit runs in the nightly sweep, not on every change. |
+| 11 | PM cadence | **Weekly** pitches; QA proposals still come every day. |
+| 12 | Competitors | **The agent picks the top 5** baby trackers by App Store rank and reviews; Luka prunes the list later. |
+
+## Slice 1 as built
+
+- `apps/server/src/company/targets.ts`: the projects the hub improves (Mali Ritam first; its clone path is `HUB_MALIRITAM_DIR`, else `~/Desktop/MaliRitam`).
+- `apps/server/src/company/findings.ts`: the `company_findings` table, apart from the hub's auto-run queue so the hub's runner can never claim a project finding. Statuses `proposed`, `approved` (Go), `later`, `never` (a tombstone), `building`, `resolved`; a resolved finding seen again is proposed again as a regression.
+- `apps/server/src/company/iosSweep.ts`: the nightly sweep. On a fresh worktree of `origin/main` it runs XcodeGen, picks an available iPhone simulator, runs the visual QA matrix, the app tour and the standard-size accessibility audit, proposes failing tests (read from `xcresulttool get test-results summary`, as Mali Ritam's own CI does) and a main that does not build, and keeps the attached screenshots as that commit's baseline (`.hub/company/maliritam/baselines/<sha>/`, a week kept).
+- `npm run company -- sweep|list|status|targets` and `npm run setup:launchd -- --company --install` (every night at 02:37).
+
+Not verified yet: no Mac with Xcode and a Mali Ritam clone was available, so the `xcresulttool export attachments` manifest format comes from Xcode's documentation and the first real sweep on the mini checks it.
+
+To switch it on, on the Mac mini after the cutover:
+
+1. Clone `kljajic-luka/MaliRitam` to `~/Desktop/MaliRitam` (or set `HUB_MALIRITAM_DIR` in the hub's `.env`).
+2. `brew install xcodegen`, then `xcodebuild -downloadComponent MetalToolchain` once (Mali Ritam's Metal shader needs it).
+3. `npm run company -- sweep maliritam` once by hand, and check `npm run company -- list maliritam` and the screenshots in `.hub/company/maliritam/baselines/`.
+4. `npm run setup:launchd -- --company --install`, then load it as the command prints.
+
 ## Open questions
 
-- Which checks make a Mali Ritam run "verified": unit tests only, or also UI tests and simulator screenshots compared with the previous build?
-- Does the PM role run nightly with the QA sweep, or weekly?
-- Competitor scanning: which apps, and from which sources (App Store pages, review sites)?
+- Which 5 competitors the PM role starts with (it proposes them in slice 3).
