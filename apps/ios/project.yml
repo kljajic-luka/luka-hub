@@ -22,6 +22,9 @@ targets:
     sources:
       - path: LukaHub
       - path: Shared
+      # The app icon is an Icon Composer document shared with the Mac app (ADR 0048 E6).
+      - path: ../../design/icon/AppIcon.icon
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kljajicluka.lukahub
