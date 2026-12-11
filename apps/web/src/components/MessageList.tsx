@@ -32,6 +32,7 @@ import type {
   ThreadMode
 } from "../types.ts";
 import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
+import { loadCommandRuns } from "../utils/commandRuns.ts";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
@@ -47,6 +48,7 @@ import { OutputCard } from "./OutputCard.tsx";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
+import { RunCommandContext, type RunCommandScope } from "./thread/CommandRun.tsx";
 import { RunFooter } from "./thread/RunFooter.tsx";
 import { TurnActivity } from "./thread/TurnActivity.tsx";
 import { WaitingLine } from "./thread/WaitingLine.tsx";
@@ -110,9 +112,12 @@ interface MessageListProps {
   threadOutputs?: RunOutputRecord[];
   collectingResearchId?: string | null;
   onCollectResearchAgain?: (runId: string) => Promise<void>;
+  /** Set when this thread's code blocks can run (ADR 0054); gets output for the message box. */
+  onUseCommandOutput?: (text: string) => void;
 }
 
 interface MessageRowProps {
+  runCommands: RunCommandScope | null;
   msg: ThreadMessage;
   density: Density;
   isStreamingThis: boolean;
@@ -172,6 +177,7 @@ interface MessageRowProps {
 }
 
 const MessageRow = memo(function MessageRow({
+  runCommands,
   msg,
   density,
   isStreamingThis,
@@ -466,15 +472,17 @@ const MessageRow = memo(function MessageRow({
 
       {/* Body (suppress raw "Error: ..." when shown inside RunErrorCard) */}
       {displayText && !((meta.error || meta.interrupted) && /^Error:\s/i.test(displayText.trim())) ? (
-        <Markdown
-          turnId={msg.clientKey ?? msg.id}
-          isStreaming={isStreamingThis}
-          workspacePath={workspacePath}
-          worktreePath={worktreePath}
-          onOpenWorkspaceFile={onOpenWorkspaceFile}
-        >
-          {displayText}
-        </Markdown>
+        <RunCommandContext.Provider value={isStreamingThis ? null : runCommands}>
+          <Markdown
+            turnId={msg.clientKey ?? msg.id}
+            isStreaming={isStreamingThis}
+            workspacePath={workspacePath}
+            worktreePath={worktreePath}
+            onOpenWorkspaceFile={onOpenWorkspaceFile}
+          >
+            {displayText}
+          </Markdown>
+        </RunCommandContext.Provider>
       ) : null}
 
       {isStreamingThis && (
@@ -883,7 +891,8 @@ export function MessageList({
   researchWeeklyRuns = 0,
   threadOutputs,
   collectingResearchId,
-  onCollectResearchAgain
+  onCollectResearchAgain,
+  onUseCommandOutput
 }: MessageListProps) {
   const [grokReplyDrafts, setGrokReplyDrafts] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -905,6 +914,14 @@ export function MessageList({
   const stableSubmitGrokReply = useStable(onSubmitGrokReply)!;
   const stableOpenFileDiff = useStable(onOpenFileDiff)!;
   const stableOpenOutput = useStable(onOpenOutput)!;
+  const stableUseCommandOutput = useStable(onUseCommandOutput);
+  const runCommands = useMemo<RunCommandScope | null>(
+    () => (threadId && stableUseCommandOutput ? { threadId, onUseOutput: stableUseCommandOutput } : null),
+    [threadId, stableUseCommandOutput]
+  );
+  useEffect(() => {
+    if (runCommands) void loadCommandRuns(runCommands.threadId);
+  }, [runCommands]);
   const stableRunErrorAction = useStable(onRunErrorAction);
   const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
   const stableStartKickoffStep = useStable(onStartKickoffStep);
@@ -1053,6 +1070,7 @@ export function MessageList({
         return (
           <MessageRow
             key={rowKey}
+            runCommands={runCommands}
             msg={msg}
             density={density}
             isStreamingThis={isStreamingThis}

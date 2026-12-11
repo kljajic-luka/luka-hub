@@ -1008,6 +1008,67 @@
 .md-sm pre {
   font-size: var(--text-caption);
 }
+/* A command's run, under its code (ADR 0054). */
+.md .md-run {
+  border-top: 1px solid var(--color-hairline);
+  font-size: var(--text-caption);
+  color: var(--color-fg-3);
+}
+.md .md-run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 6px 0 12px;
+}
+.md .md-run-output {
+  max-height: 320px;
+  padding: 0 14px 12px;
+  overflow-y: auto;
+  font-size: var(--text-caption);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md .md-run-command {
+  padding: 0 14px 8px;
+  font-size: var(--text-caption);
+  color: var(--color-fg-3);
+}
+.md .md-run-note {
+  margin: 0;
+  padding: 0 14px 10px;
+  font-size: var(--text-caption);
+}
+.md .md-run-foot {
+  padding: 0 6px 6px;
+}
+.md .md-run-review {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--color-hairline);
+  font-size: var(--text-meta);
+}
+.md .md-run-review p {
+  margin: 0;
+}
+.md .md-run-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: max(16px, var(--text-meta));
+  line-height: 1.5;
+  resize: vertical;
+}
+@media (pointer: fine) {
+  .md .md-run-input {
+    font-size: var(--text-meta);
+  }
+}
 .md .md-table {
   margin: 0 0 1em;
   overflow-x: auto;

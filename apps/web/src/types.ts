@@ -1543,3 +1543,26 @@ export interface MorningBriefRecord {
   pushError: string | null;
   pushedAt: string | null;
 }
+
+/** A command Luka ran from a code block (ADR 0054). */
+export interface CommandRunRecord {
+  id: string;
+  threadId: string;
+  /** The code block it came from, word for word. */
+  source: string;
+  command: string;
+  folder: string;
+  branch: string | null;
+  status: "running" | "exited" | "stopped" | "failed";
+  exitCode: number | null;
+  error?: string;
+  startedAt: string;
+  endedAt: string | null;
+  dropped: number;
+}
+
+/** Why a command needs Luka's eye before it runs. */
+export interface CommandIssue {
+  kind: "placeholder" | "risky" | "terminal";
+  reason: string;
+}

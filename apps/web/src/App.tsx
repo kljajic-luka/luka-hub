@@ -1834,6 +1834,20 @@ export function App() {
   );
 
   // Dictated text is appended to whatever is already in the composer; never auto-sent.
+  const handleUseCommandOutput = useCallback(
+    (text: string) => {
+      setPrompt((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")}\n\n${text}` : text));
+      requestAnimationFrame(() => {
+        const el = composerRef.current;
+        if (!el) return;
+        el.focus();
+        // The top is where the request is; the output below can be long.
+        el.setSelectionRange(0, 0);
+        el.scrollTop = 0;
+      });
+    },
+    [setPrompt]
+  );
   // Subscription usage bars + model/thinking pickers (Claude Code, Antigravity; not Grok Bot).
   const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, thread: viewMode === "thread" ? activeThread : null, onError: showToast });
   const { waitForSelection } = accountsState;
@@ -4969,6 +4983,7 @@ export function App() {
                       canEdit={activeWorkspace.kind === "repo"}
                       examplePrompts={examplePrompts(activeWorkspace)}
                       onUseExample={handleEditResend}
+                      onUseCommandOutput={activeThread && !activeThread.autoRunId ? handleUseCommandOutput : undefined}
                       threadMode={activeThread?.mode ?? "ask"}
                       kickoffBuildAgentLabel={
                         isPersonaSelection(selectedAgent)
