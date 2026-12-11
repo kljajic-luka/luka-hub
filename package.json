@@ -25,6 +25,8 @@
     "verify:host": "node ops/verify-host.mjs",
     "qa:shots": "node ops/qa/shots.mjs",
     "qa:checks": "node ops/qa/checks.mjs",
+    "craft": "node ops/qa/craft.mjs",
+    "craft:gallery": "node ops/qa/gallery.mjs",
     "research": "node ops/research/research.mjs",
     "eval:handoff": "node ops/eval-handoff.mjs",
     "eval:tidy": "node ops/eval-tidy.mjs"
