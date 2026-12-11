@@ -368,7 +368,11 @@ export const Markdown = memo(function Markdown({
           // Streamdown's root becomes the `.md` element, so `.md > p` and friends still apply;
           // tailwind-merge swaps its own `space-y-4` for `space-y-0`.
           className={`md md-stream space-y-0 ${size === "sm" ? "md-sm" : ""} ${className ?? ""}`}
-          mode={isStreaming ? "streaming" : "static"}
+          // Always the block renderer: "static" is a different tree, so finishing a turn would
+          // remount every block and lose the reader's scroll anchor (C3). Healing is already
+          // limited to the open tail by splitBlocks; isAnimating carries the live state.
+          mode="streaming"
+          isAnimating={Boolean(isStreaming)}
           parseIncompleteMarkdown={false}
           parseMarkdownIntoBlocksFn={splitBlocks}
           skipHtml

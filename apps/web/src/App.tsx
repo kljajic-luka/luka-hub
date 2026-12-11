@@ -4762,7 +4762,7 @@ export function App() {
                 ref={mainScrollRef}
                 aria-label="Conversation"
                 tabIndex={0}
-                className="flex-1 overflow-y-auto outline-offset-[-2px] thin-scroll"
+                className="thread-scroller flex-1 overflow-y-auto outline-offset-[-2px] thin-scroll"
               >
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
                   {awaitingHistory ? (

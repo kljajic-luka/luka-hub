@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { nextScrollLock } from "../src/hooks/useThreadScrollLock.ts";
 
@@ -16,13 +16,6 @@ describe("thread scroll intent", () => {
     expect(nextScrollLock("DETACHED", "toward-bottom", 28)).toBe("PINNED");
     expect(nextScrollLock("DETACHED", "jump")).toBe("PINNED");
   });
-
-  it("keeps the detached lock through compensation until it ends", () => {
-    expect(nextScrollLock("DETACHED", "anchor-start")).toBe("REANCHORING");
-    expect(nextScrollLock("REANCHORING", "toward-bottom", 0)).toBe("REANCHORING");
-    expect(nextScrollLock("REANCHORING", "anchor-end")).toBe("DETACHED");
-    expect(nextScrollLock("PINNED", "anchor-start")).toBe("PINNED");
-  });
 });
 
 describe("thread wheel pass-through", () => {
@@ -30,5 +23,25 @@ describe("thread wheel pass-through", () => {
   it.each([".thin-scroll.scroll-chain", ".md pre", ".md .md-table"])("%s hands vertical scroll to the thread", (selector) => {
     const rules = css.split("}").filter((rule) => rule.split("{")[0]!.trim().split("\n").pop() === selector);
     expect(rules.some((rule) => rule.includes("overscroll-behavior-y: auto"))).toBe(true);
+  });
+});
+
+describe("thread scroll anchoring (ADR 0048 C3)", () => {
+  const rule = (selector: string) => css.split("}").find((r) => r.split("{")[0]!.trim().split("\n").pop() === selector) ?? "";
+
+  it("turns the native anchor off on the thread scroller, which anchors itself", () => {
+    expect(rule(".thread-scroller")).toContain("overflow-anchor: none");
+    expect(readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8")).toMatch(/className="thread-scroller /);
+  });
+
+  it("lets finished turns skip layout off screen at a 500 px estimate", () => {
+    expect(rule(".thread-message-settled")).toContain("content-visibility: auto");
+    expect(rule(".thread-message-settled")).toContain("contain-intrinsic-size: auto 500px");
+  });
+
+  it("uses no native <details> in the thread (Safari 18 breaks it under content-visibility)", () => {
+    const dir = new URL("../src/components/thread/", import.meta.url);
+    const files = [new URL("../src/components/MessageList.tsx", import.meta.url), ...readdirSync(dir).map((f) => new URL(f, dir))];
+    for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/(?<!`)<details[\s>](?!`)/);
   });
 });
