@@ -9,7 +9,7 @@ import {
   setActiveAgyAccount
 } from "../api.ts";
 import type { CapacityOption } from "../utils/capacity.ts";
-import { activeAgyAccount, pct } from "../utils/capacity.ts";
+import { activeAgyAccount, pct, quotaRefreshOnPick } from "../utils/capacity.ts";
 import { CapacityOptionIcon } from "./CapacitySwitcherBanner.tsx";
 import type {
   AccountAgentId,
@@ -132,6 +132,32 @@ export function useAccounts({
     }
     wasBusy.current = busy;
   }, [busy, load, replace]);
+
+  // Picking an agent refreshes its usage by itself (F1), so the strip is never the other
+  // agent's old reading. Quiet: a failed automatic check keeps the last numbers, no toast.
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const pickedAgent = useRef(selectedAgent);
+  useEffect(() => {
+    if (pickedAgent.current === selectedAgent) return;
+    pickedAgent.current = selectedAgent;
+    if (!isAccountAgent(selectedAgent)) return;
+    const plan = quotaRefreshOnPick({
+      agent: selectedAgent,
+      snapshot: accountsRef.current?.find((a) => a.agent === selectedAgent),
+      busy: busyRef.current
+    });
+    if (plan === "live") {
+      setRefreshing(selectedAgent);
+      refreshAccount(selectedAgent)
+        .then(replace, () => void load())
+        .finally(() => setRefreshing((cur) => (cur === selectedAgent ? null : cur)));
+    } else if (plan === "reload") {
+      void load();
+    }
+  }, [load, replace, selectedAgent]);
 
   const refresh = useCallback(
     async (agent: AccountAgentId) => {
