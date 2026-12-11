@@ -190,6 +190,14 @@ Thread replies render through **Streamdown** (ADR 0048 C2); STATE.md and other d
 - **Finished turns don't re-render** while the next one streams: rows get stable callbacks, and live data (git status, account state) only reaches the turn that uses it.
 - **Proof:** the craft gate's `stream-perf` check streams a fixture turn through the agy replay and fails on any main-thread task over 50 ms or any render of a finished turn (20 s in CI; `npm run craft -- --stream-seconds 120` for the full two minutes). `ops/qa/scripts/streaming.mjs` shoots a Markdown answer mid-stream for the gallery.
 
+### Scroll pinning (ADR 0048 C3, report 5.3 and P11)
+- **Following:** the thread follows a stream only while pinned to the bottom. Any upward intent stops it: a wheel or touch move of 1 px, ↑ / PageUp / Home, or dragging the scrollbar up (`useThreadScrollLock`). Scrolling back within 28 px of the bottom, End, or **Jump to latest** pins it again.
+- **Jump to latest:** a pill above the composer while not pinned ("Streaming…" during a run), committed within 100 ms of leaving the bottom.
+- **Anchoring of our own:** the thread scroller sets `overflow-anchor: none` and keeps the line at the top of the viewport still itself. WKWebView only gains native scroll anchoring in Safari 27, and one implementation everywhere is what the craft gate can prove. The anchor is the small element under the top edge, kept as its offset from the content's top. Any layout change that moves it (edit chips or the thought row appearing, the live header folding when the turn finishes, a fold row opening, an off-screen turn rendering) is taken out of `scrollTop` in a ResizeObserver, before the frame paints. This is the same approach as `use-stick-to-bottom`, without the dependency.
+- **Stable rows:** a finished turn keeps its DOM. Streamdown stays in its block renderer after the stream ends, and a stopped turn's reloaded row keeps its local key, so the anchor survives the finish.
+- **Old turns:** finished turns use `content-visibility: auto; contain-intrinsic-size: auto 500px`. The thread uses no native `<details>` (Safari 18 breaks it under `content-visibility`).
+- **Proof:** the craft gate's `stream-shift` check scrolls up 400 px during a fixture stream that keeps adding rows above the reader's line and fails on any move over half a pixel, including when the run is stopped. It also checks that a 1 px wheel stops following and that the pill comes within 100 ms. `thread-open` times a 500-turn thread from click to its newest turn painted (budget 500 ms).
+
 ### Frontend stack
 - React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).
 - iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.

@@ -1,4 +1,4 @@
-/* global document, window, getComputedStyle, performance, SVGElement, setTimeout, PerformanceObserver, requestAnimationFrame */
+/* global document, window, getComputedStyle, performance, SVGElement, setTimeout, PerformanceObserver, requestAnimationFrame, MutationObserver, ResizeObserver, fetch, Response */
 
 /**
  * In-page craft checks (ADR 0048). Each function runs inside the hub page through CDP
@@ -159,4 +159,135 @@ export async function streamPerfInPage(seconds, finishedIds) {
   const renders = Object.entries(window.__craftRenders).filter(([id]) => finishedIds.includes(id));
   delete window.__craftRenders;
   return { seconds, longTasks, fps: Math.round((frames / seconds) * 10) / 10, finishedRenders: Object.fromEntries(renders), grewBy: textAfter - textBefore };
+}
+
+/**
+ * Before a wheel up (ADR 0048 C3): notes when the wheel reached the thread and when the
+ * "Jump to latest" pill was committed. The pill must not be showing yet.
+ */
+export function pillTimerInPage() {
+  const main = document.querySelector('main[aria-label="Conversation"]');
+  if (!main) return { error: "no thread scroller" };
+  if (document.querySelector('button[aria-label="Jump to latest"]')) return { error: "the pill already shows before the wheel" };
+  const t = (window.__craftPill = { wheel: 0, pill: 0 });
+  main.addEventListener("wheel", () => (t.wheel ||= performance.now()), { capture: true, once: true });
+  const mo = new MutationObserver(() => {
+    if (t.wheel && !t.pill && document.querySelector('button[aria-label="Jump to latest"]')) {
+      t.pill = performance.now();
+      mo.disconnect();
+    }
+  });
+  mo.observe(document.body, { childList: true, subtree: true });
+  return { ok: true };
+}
+
+/** After a 1 px wheel up: the pill shows and the thread stops following for `ms`. */
+export async function detachedAfterWheelInPage(ms) {
+  const main = document.querySelector('main[aria-label="Conversation"]');
+  const top = main.scrollTop;
+  const height = main.scrollHeight;
+  await new Promise((r) => setTimeout(r, ms));
+  const t = window.__craftPill || {};
+  return {
+    pill: Boolean(document.querySelector('button[aria-label="Jump to latest"]')),
+    pillMs: t.wheel && t.pill ? Math.round(t.pill - t.wheel) : null,
+    followed: main.scrollTop - top,
+    grewPx: main.scrollHeight - height
+  };
+}
+
+/**
+ * While scrolled up: how far the first visible line moves for `seconds` of streaming. The
+ * line is sampled from a ResizeObserver made after the thread's own (observers run in
+ * creation order), so each sample is the layout that paints, plus on every scroll event.
+ * `aboveGrewPx` says how much the content above the line grew (what had to be absorbed).
+ */
+export async function streamShiftInPage(seconds) {
+  const main = document.querySelector('main[aria-label="Conversation"]');
+  const content = main.firstElementChild;
+  const box = main.getBoundingClientRect();
+  const column = content.getBoundingClientRect();
+  let line = null;
+  for (const dy of [6, 20, 40]) {
+    for (const f of [0.5, 0.3, 0.7]) {
+      const n = line ? null : document.elementFromPoint(column.left + column.width * f, box.top + dy);
+      if (n && main.contains(n) && n !== content && n.getBoundingClientRect().height < box.height / 2) line = n;
+    }
+  }
+  if (!line) return { error: "no line at the top of the thread" };
+  const top0 = line.getBoundingClientRect().top;
+  const offset0 = top0 - content.getBoundingClientRect().top;
+  const height0 = main.scrollHeight;
+  let maxShift = 0;
+  let samples = 0;
+  let followed = false;
+  const sample = () => {
+    if (!line.isConnected) return;
+    samples += 1;
+    maxShift = Math.max(maxShift, Math.abs(line.getBoundingClientRect().top - top0));
+    if (main.scrollHeight - main.clientHeight - main.scrollTop <= 28) followed = true;
+  };
+  const ro = new ResizeObserver(sample);
+  ro.observe(content);
+  main.addEventListener("scroll", sample, { passive: true });
+  await new Promise((r) => setTimeout(r, seconds * 1000));
+  sample();
+  ro.disconnect();
+  main.removeEventListener("scroll", sample);
+  const tag = `${line.tagName.toLowerCase()}${line.className && typeof line.className === "string" ? `.${line.className.split(" ")[0]}` : ""}`;
+  return {
+    seconds,
+    maxShift: Math.round(maxShift * 10) / 10,
+    samples,
+    replaced: !line.isConnected,
+    followed,
+    grewPx: main.scrollHeight - height0,
+    aboveGrewPx: line.isConnected ? Math.round(line.getBoundingClientRect().top - content.getBoundingClientRect().top - offset0) : null,
+    line: `${tag} "${(line.textContent || "").trim().slice(0, 40)}"`
+  };
+}
+
+/**
+ * Opens a thread whose history the page's fetch swaps for `turns` turns (the hub is not
+ * touched) and times click → the newest turn painted (ADR 0048 C3, report slice 12).
+ */
+export async function threadOpenInPage(turns, titleMatch) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const threads = (await (await fetch("/api/threads")).json()).threads;
+  const thread = threads.find((t) => t.title.includes(titleMatch));
+  if (!thread) return { error: `no "${titleMatch}" thread` };
+  const now = Date.now();
+  const messages = [];
+  for (let i = 0; i < turns; i += 1) {
+    const at = (k) => new Date(now - (turns - i) * 60_000 + k * 1000).toISOString();
+    messages.push({ id: `qa-u${i}`, threadId: thread.id, role: "user", content: `Step ${i}: tighten the cache key for job ${i}.`, createdAt: at(0) });
+    messages.push({
+      id: `qa-a${i}`, threadId: thread.id, role: "assistant", agent: "claude", createdAt: at(30),
+      content: `Changed the key for job ${i} to hash only the lockfile.\n\n- restore keys keep a partial hit\n- tests pass\n\n\`\`\`yaml\nkey: npm-\${{ hashFiles('package-lock.json') }}\n\`\`\`\n\nThe next run should restore in a few seconds.`,
+      metadata: { durationMs: 42_000, activity: [{ id: `t${i}a`, kind: "tool", title: "Read", detail: `ci/job-${i}.yml`, status: "done" }, { id: `t${i}b`, kind: "tool", title: "Edit", detail: `ci/job-${i}.yml`, status: "done" }] }
+    });
+  }
+  const orig = window.fetch;
+  window.fetch = async (url, init) => {
+    const res = await orig(url, init);
+    if (!new RegExp(`/api/threads/${thread.id}(\\?|$)`).test(String(url))) return res;
+    const body = await res.clone().json();
+    body.messages = messages;
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const row = [...document.querySelectorAll('aside [data-craft="sidebar-row"] button')].find((b) => b.textContent.includes(titleMatch));
+  if (!row) return { error: `no sidebar row for "${titleMatch}"` };
+  const last = `[data-message-id="qa-a${turns - 1}"]`;
+  const t0 = performance.now();
+  row.click();
+  while (!document.querySelector(last) && performance.now() - t0 < 10_000) await new Promise((r) => requestAnimationFrame(r));
+  if (!document.querySelector(last)) return { error: "the newest turn never rendered" };
+  // The frame that shows it has painted once the next task runs.
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  const ms = Math.round(performance.now() - t0);
+  const main = document.querySelector('main[aria-label="Conversation"]');
+  const atBottom = main.scrollHeight - main.clientHeight - main.scrollTop <= 28;
+  window.fetch = orig;
+  await sleep(0);
+  return { ms, turns, atBottom, rendered: document.querySelectorAll("article[data-message-id]").length };
 }

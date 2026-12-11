@@ -23,10 +23,23 @@ export function mergeFetchedMessagesWithLive(
   activeRun: ActiveThreadRun | undefined
 ): ThreadMessage[] {
   const existingById = new Map(current.map((m) => [m.id, m]));
-  const preservedFetched = fetched.map((m) => {
+  // A stopped turn never gets its server id (no `done` event), so its reloaded row would
+  // mount fresh, losing the reader's scroll anchor (ADR 0048 C3). The local assistant row
+  // that follows the same user message keeps its key instead.
+  const localReplyAfter = new Map<string, ThreadMessage>();
+  current.forEach((m, i) => {
+    const prev = current[i - 1];
+    if (m.role === "assistant" && m.id.startsWith("local-") && prev?.role === "user") localReplyAfter.set(prev.id, m);
+  });
+  const preservedFetched = fetched.map((m, i) => {
     const existing = existingById.get(m.id);
     if (existing?.clientKey) {
       return { ...m, clientKey: existing.clientKey };
+    }
+    const prev = fetched[i - 1];
+    const local = m.role === "assistant" && prev?.role === "user" && !existingById.has(m.id) ? localReplyAfter.get(prev.id) : undefined;
+    if (local && local.id !== activeRun?.streamingMessageId) {
+      return { ...m, clientKey: local.clientKey ?? local.id };
     }
     if (
       activeRun?.userMessageId &&

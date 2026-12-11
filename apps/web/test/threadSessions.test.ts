@@ -226,4 +226,17 @@ describe("threadSessions & context helpers", () => {
     expect(deduped).toHaveLength(2);
     expect(deduped.map((m) => m.id)).toEqual(["db-u-2", "db-a-2"]);
   });
+
+  it("keeps a stopped turn's row key when its reloaded row has a server id it never saw", () => {
+    const msg = (id: string, role: "user" | "assistant", extra: Partial<ThreadMessage> = {}): ThreadMessage => ({
+      id, threadId: "t1", role, agent: role === "user" ? "luka" : "claude", content: id, metadata: null, createdAt: "2026-12-11T18:00:00Z", ...extra
+    });
+    const current = [msg("db-u-3", "user", { clientKey: "local-u-3" }), msg("local-a-3", "assistant", { clientKey: "local-a-3" })];
+    const fetched = [msg("db-u-3", "user"), msg("db-a-3", "assistant")];
+    expect(mergeFetchedMessagesWithLive(fetched, current, undefined).map((m) => m.clientKey)).toEqual(["local-u-3", "local-a-3"]);
+    // While that turn still streams, its placeholder stays separate.
+    const running = { threadId: "t1", streamingMessageId: "local-a-3", userMessageId: "db-u-3" } as ActiveThreadRun;
+    expect(mergeFetchedMessagesWithLive(fetched, current, running)[1]?.clientKey).toBeUndefined();
+  });
 });
+

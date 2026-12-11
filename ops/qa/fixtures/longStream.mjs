@@ -12,9 +12,14 @@ const WORDS = (
   "Tests and lint pass after the change, and the next run should restore the cache in a few seconds. "
 ).split(" ").filter(Boolean);
 
-export function longStreamLines({ seconds = 120, wordsPerSecond = 30, chunkWords = 3, toolEvery = 40 } = {}) {
+/**
+ * `edits` makes every third tool an edit of a new file and every fifth a thinking step, so
+ * rows above the prose (edit chips, the thought row) keep growing: what `stream-shift` needs.
+ */
+export function longStreamLines({ seconds = 120, wordsPerSecond = 30, chunkWords = 3, toolEvery = 40, edits = false } = {}) {
   const conv = "conv-long-1";
   const lines = [
+    { replay: { everyTurn: true } },
     { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
     { event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } }
   ];
@@ -25,10 +30,16 @@ export function longStreamLines({ seconds = 120, wordsPerSecond = 30, chunkWords
   let text = "";
   for (let i = 0; i < chunks; i += 1) {
     if (i > 0 && i % toolEvery === 0) {
+      const n = i / toolEvery;
       step += 1;
-      const p = { Path: `src/module${i}.ts` };
-      lines.push({ event: "step_update", step_update: { conversation_id: conv, step_index: step, state: "ACTIVE", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: p } } });
-      lines.push({ event: "step_update", step_update: { conversation_id: conv, step_index: step, state: "DONE", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: p, output: "12 lines" }, duration_seconds: 0.1 } });
+      if (edits && n % 5 === 0) {
+        lines.push({ event: "step_update", step_update: { conversation_id: conv, step_index: step, state: "ACTIVE", step_type: "thinking", thinking_delta: `Checking module ${n} against the cache key before the next edit.` } });
+      } else {
+        const tool = edits && n % 3 === 0 ? "write_to_file" : "read_file";
+        const p = tool === "write_to_file" ? { TargetFile: `src/feature/module-${n}.ts` } : { Path: `src/module${i}.ts` };
+        lines.push({ event: "step_update", step_update: { conversation_id: conv, step_index: step, state: "ACTIVE", step_type: "tool", tool_name: tool, tool_info: { name: tool, parameters: p } } });
+        lines.push({ event: "step_update", step_update: { conversation_id: conv, step_index: step, state: "DONE", step_type: "tool", tool_name: tool, tool_info: { name: tool, parameters: p, output: "12 lines" }, duration_seconds: 0.1 } });
+      }
       step += 1;
     }
     let delta = "";

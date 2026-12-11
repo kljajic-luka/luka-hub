@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
-import { idleChromaInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, webfontsInPage } from "./craft/browser.mjs";
+import { detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
@@ -72,7 +72,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "sidebar-row-height", "stream-perf", "stream-shift"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "sidebar-row-height", "stream-perf", "stream-shift", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -193,11 +193,74 @@ async function runBrowser(chromeBin) {
         ];
         record("stream-perf", problems.length === 0, `${out.seconds} s: ${out.longTasks.length} task(s) > 50 ms, ${rerendered.length} finished turn(s) re-rendered, ${out.fps} fps, +${out.grewBy} chars`, problems.length ? problems.slice(0, 10) : undefined);
       }
+      await stopRun(page);
       await page.close();
     }
 
     if (CHECKS["stream-shift"].mode !== "skip") {
-      record("stream-shift", false, "not implemented yet (C3 adds it)");
+      // A faster stream that keeps adding edit chips and thought rows above the prose; the
+      // replay rereads its file on every turn.
+      writeLongStream(agyReplay, { seconds: streamSeconds + 45, wordsPerSecond: 60, toolEvery: 20, edits: true });
+      const page = await open("dark");
+      const res = await sendFixtureStream(page);
+      const tall = await page.evaluate(`(async () => {
+        const ids = ${JSON.stringify(res.finishedIds)};
+        const main = document.querySelector('main[aria-label="Conversation"]');
+        const end = Date.now() + 40000;
+        while (Date.now() < end) {
+          const turn = [...document.querySelectorAll("article[data-message-id]")].find((el) => !ids.includes(el.dataset.messageId));
+          if (turn && turn.getBoundingClientRect().height > main.clientHeight + 500) return true;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return false;
+      })()`);
+      const problems = [];
+      let summary = "";
+      const timer = tall ? await page.evaluate(fn(pillTimerInPage)) : { error: "the streaming turn never grew taller than the thread + 500 px" };
+      if (timer.error) problems.push(timer.error);
+      else {
+        const at = await page.evaluate(`(() => { const r = document.querySelector('main[aria-label="Conversation"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await page.wheel(at.x, at.y, -1);
+        const det = await page.evaluate(`(${detachedAfterWheelInPage.toString()})(1000)`);
+        if (!det.pill) problems.push("a 1 px wheel up did not show Jump to latest");
+        else if (det.pillMs === null || det.pillMs > 100) problems.push(`Jump to latest showed ${det.pillMs} ms after the wheel (max 100)`);
+        if (det.followed > 0) problems.push(`after a 1 px wheel up the thread still followed the stream (+${det.followed} px)`);
+        await page.wheel(at.x, at.y, -400);
+        await page.sleep(700);
+        const out = await page.evaluate(`(${streamShiftInPage.toString()})(${streamSeconds})`);
+        if (out.error) problems.push(out.error);
+        else {
+          if (out.maxShift > 0.5) problems.push(`the first visible line (${out.line}) moved ${out.maxShift} px`);
+          if (out.replaced) problems.push(`the first visible line (${out.line}) was replaced while streaming`);
+          if (out.followed) problems.push("the thread scrolled back to the bottom by itself");
+          if (out.grewPx <= 0) problems.push("the thread did not grow while measuring");
+          // Finishing the turn folds its live header above the reader's line: still 0 px.
+          const fin = await page.evaluate(`(async () => {
+            const measuring = (${streamShiftInPage.toString()})(2.5);
+            setTimeout(() => document.querySelector('button[aria-label="Stop generation"]')?.click(), 300);
+            return measuring;
+          })()`);
+          if (fin.error) problems.push(`at the finish: ${fin.error}`);
+          else {
+            if (fin.maxShift > 0.5) problems.push(`stopping the run moved the first visible line (${fin.line}) ${fin.maxShift} px`);
+            if (fin.replaced) problems.push(`stopping the run replaced the first visible line (${fin.line})`);
+          }
+          summary = `${out.seconds} s scrolled up: first line moved ${out.maxShift} px (${out.samples} samples, content above it grew ${out.aboveGrewPx} px); ${fin.maxShift ?? "?"} px when the turn finished (above it ${fin.aboveGrewPx ?? "?"} px); pill ${det.pillMs} ms after a 1 px wheel`;
+        }
+      }
+      record("stream-shift", problems.length === 0, summary || `${problems.length} problem(s)`, problems.length ? problems.slice(0, 10) : undefined);
+      await stopRun(page);
+      await page.close();
+    }
+    if (CHECKS["thread-open"].mode !== "skip") {
+      const page = await open("dark");
+      const out = await page.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist")`);
+      if (out.error) record("thread-open", false, out.error);
+      else {
+        const problems = [...(out.ms > 500 ? [`took ${out.ms} ms (max 500)`] : []), ...(out.atBottom ? [] : ["did not open at the newest turn"])];
+        record("thread-open", problems.length === 0, `${out.turns}-turn thread: newest turn painted ${out.ms} ms after the click (${out.rendered} turns in the DOM)`, problems.length ? problems : undefined);
+      }
+      await page.close();
     }
   } catch (err) {
     for (const id of browserIds) {
@@ -213,6 +276,13 @@ async function runBrowser(chromeBin) {
   }
 }
 
+/** Stops the thread's run, if one is going, so the next check's prompt doesn't queue. */
+async function stopRun(page) {
+  await page.evaluate(`(() => { document.querySelector('button[aria-label="Stop generation"]')?.click(); return true; })()`);
+  const end = Date.now() + 15_000;
+  while (Date.now() < end && (await page.evaluate(`Boolean(document.querySelector('button[aria-label^="Stop"]'))`))) await page.sleep(200);
+}
+
 /** Opens the antigravity thread and sends a prompt; the agy replay answers with the long stream. */
 async function sendFixtureStream(page) {
   await page.evaluate(`(() => {
@@ -222,6 +292,8 @@ async function sendFixtureStream(page) {
   })()`);
   await page.waitFor('textarea[aria-label="Message"]', 10_000);
   await page.waitFor("article[data-message-id]", 10_000);
+  const idleBy = Date.now() + 15_000;
+  while (Date.now() < idleBy && (await page.evaluate(`Boolean(document.querySelector('button[aria-label^="Stop"]'))`))) await page.sleep(200);
   const finishedIds = await page.evaluate(`[...document.querySelectorAll("[data-message-id]")].map((el) => el.dataset.messageId)`);
   await page.type('textarea[aria-label="Message"]', "Explain the streak helper in detail");
   await page.press("Enter");

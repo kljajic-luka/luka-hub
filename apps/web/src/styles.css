@@ -1562,9 +1562,16 @@
   scroll-margin-top: 16px;
 }
 
+/* Finished turns skip layout and paint off screen (ADR 0048 C3); `auto` remembers the real
+   height once rendered. The thread anchors scrolling itself (useThreadScrollLock), so the
+   native anchor, missing in WKWebView before Safari 27, is off everywhere. */
 .thread-message-settled {
   content-visibility: auto;
-  contain-intrinsic-size: auto 320px;
+  contain-intrinsic-size: auto 500px;
+}
+
+.thread-scroller {
+  overflow-anchor: none;
 }
 
 .activity-body {
