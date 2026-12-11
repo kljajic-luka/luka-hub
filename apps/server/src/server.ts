@@ -219,6 +219,7 @@ import { isPathWithinRoot, WorkspaceRegistry, WorkspaceSecurityError } from "./w
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
+import { CompanySweeps, type CompanySweepsOptions } from "./company/scheduler.js";
 import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
 import {
   getBranchPrStatus,
@@ -286,6 +287,8 @@ export interface AppServerDeps {
   autoRun?: Omit<AutoRunServiceOptions, "db" | "runs" | "ensureWorkspace" | "resolveGitIdentity" | "narratorAdapter" | "accounts">;
   /** One-tap update from main (ADR 0028); the server adds what would block a restart. */
   selfUpdate?: Omit<HubUpdaterOptions, "busy">;
+  /** Nightly project sweeps (ADR 0046); absent where the hub runs none. */
+  companySweeps?: Omit<CompanySweepsOptions, "store" | "hubFindings" | "holdOff">;
   /**
    * Background thread names (ADR 0038). Off unless set; index.ts turns it on. Tests pass
    * `adapter` to name with a fake model (stub adapters are always skipped).
@@ -7115,11 +7118,22 @@ export function createAppServer(deps: AppServerDeps) {
           const chats = runs.listActive().filter((r) => !(r.threadId && db.getThread(r.threadId)?.autoRunId)).length;
           if (live) out.push(`${live} auto-run${live === 1 ? " is" : "s are"} working. Update after ${live === 1 ? "it finishes" : "they finish"}, or stop ${live === 1 ? "it" : "them"} first.`);
           if (chats) out.push(`${chats} chat turn${chats === 1 ? " is" : "s are"} still running.`);
+          out.push(...(company?.busy() ?? []));
           return out;
         }
       })
     : undefined;
   registerUpdateRoutes(app, updater);
+
+  const company: CompanySweeps | undefined = deps.companySweeps
+    ? new CompanySweeps({
+        ...deps.companySweeps,
+        store: db.companyFindings,
+        hubFindings: db.findings,
+        // A sweep never starts while the checkout is being rebuilt under the hub.
+        holdOff: () => (updater?.isUpdating() ? "The hub is updating." : null)
+      })
+    : undefined;
 
   app.all("/api/*", (c) => {
     return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
@@ -7182,5 +7196,5 @@ export function createAppServer(deps: AppServerDeps) {
     clearInterval(stallTimer);
   });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, stopRetroScheduler, grokDropPoller };
+  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, company, stopRetroScheduler, grokDropPoller };
 }

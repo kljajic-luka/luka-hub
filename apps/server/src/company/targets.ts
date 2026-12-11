@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { scrubPersonalEnv } from "@luka-ai-hub/core";
 
 /**
  * Project company (ADR 0045): the repos the hub improves besides itself. Each target says
@@ -48,6 +49,19 @@ export const XCODE_DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer";
 export function xcodeEnv(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): NodeJS.ProcessEnv {
   if (env.DEVELOPER_DIR?.trim()) return env;
   return exists(XCODE_DEVELOPER_DIR) ? { ...env, DEVELOPER_DIR: XCODE_DEVELOPER_DIR } : env;
+}
+
+/** A project's build scripts and tests have no use for the hub's tokens, keys and webhooks. */
+const SECRET_ENV: readonly RegExp[] = [/TOKEN/i, /SECRET/i, /API_KEY/i, /PASSWORD/i, /WEBHOOK/i];
+
+/**
+ * The environment for a project's own commands: Xcode picked, the hub's secrets removed, and
+ * `USER` set (XcodeGen stops with "Couldn't find current username" without it).
+ */
+export function projectCommandEnv(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): NodeJS.ProcessEnv {
+  const clean = scrubPersonalEnv(env, SECRET_ENV);
+  clean.USER ||= os.userInfo().username;
+  return xcodeEnv(clean, exists);
 }
 
 export function companyTargets(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): CompanyTarget[] {
