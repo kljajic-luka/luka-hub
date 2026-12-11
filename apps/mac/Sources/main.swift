@@ -113,6 +113,23 @@ actor ServerSupervisor {
     }
   }
 
+  /// POST a JSON body with the hub token; returns the status (0 when unreachable) and body.
+  func postJSON(url: URL, body: [String: Any], timeout: TimeInterval) async -> (status: Int, data: Data?) {
+    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let token = authToken() {
+      req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
+    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    do {
+      let (data, resp) = try await session.data(for: req)
+      return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+    } catch {
+      return (0, nil)
+    }
+  }
+
   func isHealthy(timeout: TimeInterval = 0.6) async -> Bool {
     guard let data = await fetchData(url: hubHealthURL, timeout: timeout) else { return false }
     if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -301,7 +318,7 @@ final class WindowController: NSObject, NSWindowDelegate {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UNUserNotificationCenterDelegate {
   private var window: NSWindow!
   private var webView: WKWebView!
   private let windowController = WindowController()
@@ -447,16 +464,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   // MARK: - Menu Bar Status Item
 
   private func setupStatusBar() {
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     if let button = item.button {
       if let symbol = NSImage(systemSymbolName: "circle.inset.filled", accessibilityDescription: "Luka Hub") {
         symbol.isTemplate = true
         button.image = symbol
+        button.imagePosition = .imageLeading
       } else {
         button.title = "LH"
       }
     }
     let menu = NSMenu()
+    menu.delegate = self
+    item.menu = menu
+    statusItem = item
+    rebuildStatusMenu(menu)
+  }
+
+  // MARK: - Menu bar Needs you (ADR 0048 B3)
+
+  /// One waiting thread from `GET /api/needs-you`, oldest first.
+  private struct NeedsYouEntry {
+    let threadId: String
+    let title: String
+    let project: String
+    let line: String
+    let messageId: String?
+    let choices: [(id: String, label: String, recommended: Bool)]
+  }
+
+  private var needsYouItems: [NeedsYouEntry] = []
+  private var answeringThreads = Set<String>()
+
+  nonisolated func menuNeedsUpdate(_ menu: NSMenu) {
+    MainActor.assumeIsolated {
+      rebuildStatusMenu(menu)
+      refreshNeedsYou()
+    }
+  }
+
+  /// Needs you first: each waiting thread opens with one click, and short questions and plans
+  /// get their answers right under it (Luka's rule: plan approval, or one single-choice
+  /// question with two or three options). The app's own items follow.
+  private func rebuildStatusMenu(_ menu: NSMenu) {
+    menu.removeAllItems()
+    let header = NSMenuItem(title: needsYouItems.isEmpty ? "Nothing needs you" : "Needs you", action: nil, keyEquivalent: "")
+    header.isEnabled = false
+    menu.addItem(header)
+    for entry in needsYouItems {
+      let row = NSMenuItem(title: entry.title, action: #selector(openNeedsYouThread(_:)), keyEquivalent: "")
+      row.target = self
+      row.representedObject = entry.threadId
+      let detail = entry.project.isEmpty ? entry.line : "\(entry.project) · \(entry.line)"
+      row.toolTip = detail
+      if #available(macOS 14.4, *) {
+        row.subtitle = detail
+      }
+      if let dot = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: "Needs you") {
+        let tinted = dot.withSymbolConfiguration(.init(pointSize: 7, weight: .regular).applying(.init(paletteColors: [.systemOrange])))
+        row.image = tinted
+      }
+      menu.addItem(row)
+      if answeringThreads.contains(entry.threadId) {
+        let sending = NSMenuItem(title: "Sending…", action: nil, keyEquivalent: "")
+        sending.isEnabled = false
+        sending.indentationLevel = 1
+        menu.addItem(sending)
+        continue
+      }
+      for choice in entry.choices {
+        let answer = NSMenuItem(title: choice.recommended ? "\(choice.label) (recommended)" : choice.label, action: #selector(answerNeedsYou(_:)), keyEquivalent: "")
+        answer.target = self
+        answer.indentationLevel = 1
+        answer.representedObject = ["threadId": entry.threadId, "messageId": entry.messageId ?? "", "choice": choice.id, "title": entry.title]
+        menu.addItem(answer)
+      }
+    }
+    menu.addItem(.separator())
     menu.addItem(withTitle: "Show Luka Hub", action: #selector(showMainWindow(_:)), keyEquivalent: "")
     menu.addItem(withTitle: "Home Inbox", action: #selector(openHome(_:)), keyEquivalent: "")
     menu.addItem(withTitle: "Auto-runs", action: #selector(openAutoRuns(_:)), keyEquivalent: "")
@@ -464,8 +548,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     menu.addItem(withTitle: "Open Server Log…", action: #selector(openLogsFolder(_:)), keyEquivalent: "")
     menu.addItem(.separator())
     menu.addItem(withTitle: "Quit Luka Hub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    item.menu = menu
-    statusItem = item
+  }
+
+  @objc private func openNeedsYouThread(_ sender: NSMenuItem) {
+    guard let tid = sender.representedObject as? String else { return }
+    showMainWindow(nil)
+    dispatchDeepLink("lukahub://thread/\(tid)")
+  }
+
+  /// Sends the answer through the hub without opening the app; the hub starts the agent's turn.
+  @objc private func answerNeedsYou(_ sender: NSMenuItem) {
+    guard let info = sender.representedObject as? [String: String],
+          let tid = info["threadId"], let choice = info["choice"], let sup = supervisor else { return }
+    let url = hubBaseURL.appendingPathComponent("api/needs-you/\(tid)/answer")
+    answeringThreads.insert(tid)
+    Task { @MainActor [weak self] in
+      let (status, data) = await sup.postJSON(url: url, body: ["messageId": info["messageId"] ?? "", "choice": choice], timeout: 20)
+      guard let self else { return }
+      self.answeringThreads.remove(tid)
+      if (200..<300).contains(status) {
+        self.needsYouItems.removeAll { $0.threadId == tid }
+        self.setNeedsYouCount(self.needsYouItems.count)
+      } else {
+        let obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let reason = (obj?["error"] as? String) ?? "The hub did not answer."
+        self.postLocalNotification(title: "Couldn't answer “\(info["title"] ?? "the thread")”", body: "\(reason) Opened it in Luka Hub.", tag: "answer-\(tid)")
+        self.showMainWindow(nil)
+        self.dispatchDeepLink("lukahub://thread/\(tid)")
+      }
+      self.refreshNeedsYou()
+    }
+  }
+
+  private func postLocalNotification(title: String, body: String, tag: String) {
+    guard isBundledApp else { return }
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.userInfo = ["tag": tag]
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "luka-\(tag)", content: content, trigger: nil))
+  }
+
+  private func parseNeedsYou(_ raw: [[String: Any]]) -> [NeedsYouEntry] {
+    raw.compactMap { obj in
+      guard let tid = obj["threadId"] as? String else { return nil }
+      let choices = (obj["choices"] as? [[String: Any]] ?? []).compactMap { c -> (id: String, label: String, recommended: Bool)? in
+        guard let id = c["id"] as? String, let label = c["label"] as? String else { return nil }
+        return (id, label, (c["recommended"] as? Bool) ?? false)
+      }
+      return NeedsYouEntry(
+        threadId: tid,
+        title: (obj["title"] as? String) ?? "Thread",
+        project: (obj["workspaceName"] as? String) ?? "",
+        line: (obj["line"] as? String) ?? "",
+        messageId: obj["messageId"] as? String,
+        choices: choices
+      )
+    }
   }
 
   @objc private func showMainWindow(_ sender: Any?) {
@@ -536,7 +675,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let self else { return }
         if let t = nextTitle, !t.isEmpty {
           self.window.title = t
-          self.updateDockBadge(forTitle: t)
         }
       }
     }
@@ -618,17 +756,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     return light
   }
 
-  /// The tab-title prefix ("?", "!", "✓") still marks the menu bar item; the Dock badge is the
-  /// Needs-you count (ADR 0048 B2), set by `setNeedsYouCount`.
-  private func updateDockBadge(forTitle title: String) {
-    if title.hasPrefix("?") {
-      statusItem?.button?.title = "?"
-    } else if title.hasPrefix("!") {
-      statusItem?.button?.title = "!"
-    } else {
-      statusItem?.button?.title = ""
-    }
-  }
 
   // MARK: - Needs you (ADR 0048 B2): the Dock badge is the count of threads waiting on Luka.
 
@@ -653,15 +780,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     Task { @MainActor [weak self] in
       guard let data = await sup.fetchData(url: url, timeout: 4),
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let count = obj["count"] as? Int else { return }
-      self?.setNeedsYouCount(count)
+            let count = obj["count"] as? Int, let self else { return }
+      self.needsYouItems = self.parseNeedsYou(obj["items"] as? [[String: Any]] ?? [])
+      self.setNeedsYouCount(count)
+      if let menu = self.statusItem?.menu { self.rebuildStatusMenu(menu) }
     }
   }
 
   private func setNeedsYouCount(_ count: Int) {
     let n = max(0, count)
     needsYouCount = n
-    NSApp.dockTile.badgeLabel = n == 0 ? nil : (n > 99 ? "99+" : String(n))
+    let label = n == 0 ? nil : (n > 99 ? "99+" : String(n))
+    NSApp.dockTile.badgeLabel = label
+    // The same count sits next to the menu bar icon (ADR 0048 B3).
+    statusItem?.button?.title = label.map { " \($0)" } ?? ""
+    statusItem?.button?.setAccessibilityLabel(n == 0 ? "Luka Hub" : "Luka Hub, \(n) need you")
+    // The page's count can move before the poll does; fetch the list so the menu matches.
+    if n != needsYouItems.count { refreshNeedsYou() }
   }
 
   private func dispatchDeepLink(_ urlString: String) {
