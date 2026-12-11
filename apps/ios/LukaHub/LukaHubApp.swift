@@ -114,6 +114,8 @@ private struct ConnectingView: View {
 private struct SigningBanner: View {
   let message: String
   let dismiss: () -> Void
+  /// Native glass off under Reduce Transparency (ADR 0048 E2): a solid card instead.
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
     HStack(spacing: 10) {
@@ -133,7 +135,10 @@ private struct SigningBanner: View {
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 9)
-    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .background(
+      reduceTransparency ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground)) : AnyShapeStyle(.ultraThinMaterial),
+      in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+    )
     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.orange.opacity(0.35), lineWidth: 1))
   }
 }
