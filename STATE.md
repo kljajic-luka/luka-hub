@@ -1,8 +1,18 @@
 # State
 
-Updated: 2026-12-11T18:04:13.000Z
+Updated: 2026-12-11T19:40:00.000Z
 
 ## Done
+- **Premium craft redesign, Phase C built (ADR 0048, 2026-12-11, Claude Code, PRs #136, #138, #139, #143, #145 and `feat/craft-queue-steer-stop`):**
+  - *Luka's choices (ADR 0048 decision 14):* density (⌃O) per thread; notifications for Needs you and failed always, done only after 60 s, never while he is looking at the thread; ⌘⏎ while running stops, then sends.
+  - *C1, turn anatomy:* one activity group with a summary, edit chips, run footer, error breakout, Summary / Normal / Verbose. Prose is never folded.
+  - *C2, streaming:* Streamdown, whole-word reveal once per frame, memoized finished turns. `stream-perf` is enforced (120 s fixture: 0 tasks over 50 ms, 0 finished-turn re-renders).
+  - *C3, scroll pinning:* our own scroll anchoring (Safari 27 anchoring isn't on every OS we support), `content-visibility` on finished turns. `stream-shift` is enforced (0.1 px over 60 s, pill in under 10 ms).
+  - *C4, waiting:* one live status line per running turn on the report's 5.5 timeline (fixtures at 0.5/2/15/70 s within ±100 ms). Native notifications on the Mac and the iPhone (new `notify` bridge); a tap opens the thread.
+  - *C5, cards:* question and plan-approval cards with the amber Needs-you ring; keys 1–9, ⏎ and Esc; type to steer; height fixed until answered; "You chose: … · time". The menu bar's one-click answer is pinned to the card's reply text by a test.
+  - *C6, composer:* ⏎ queues an editable chip, ⌘⏎ steers, Esc stops (72 ms locally); every control keeps its x-position idle, running and dictating; `field-sizing: content`. The `composer` craft check is enforced.
+  - Galleries with recordings are on `chore/craft-gallery` (`qa-gallery/c1-…` to `c6-composer`) and in each PR. The phase gallery was not posted in a hub thread: this session was told not to touch the live hub.
+  - *Not verified:* notifications and the Needs-you jump inside the real Mac and iPhone apps (the iPhone app compiles); push to a closed iPhone app needs APNs.
 - **App icon and companion v2 "Soot" (ADR 0049, ADR 0048 E6 and the look half of E5, 2026-12-11, Claude Code, PRs #140, #141 and `feat/craft-companion-policy`):**
   - *Luka's picks:* character **Soot**, drawn on a 32 grid, ink body, lilac eyes that turn amber only on Needs you; app icon **Peek** (the head rising from the bottom of an iris field).
   - *E6, app icon (#140, merged):* `design/icon/build.mjs` writes the Icon Composer document `design/icon/AppIcon.icon`, the three layer SVGs and the web icons. The Mac build compiles it with `actool` (a flat `.icns` from a 512 px PNG if that fails); the iPhone project takes the same document. Checked: iPhone simulator build and the built Mac app both carry the new icon in all six appearances.
@@ -241,9 +251,9 @@ Updated: 2026-12-11T18:04:13.000Z
 - Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
 
 ## Next
-- **Companion behaviour (ADR 0048 E5, second half): waits for Phase C's C4 (waiting timeline).** When C4 is merged, paste the "Companion behaviour kickoff" at the end of `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session.
+- **Companion behaviour (ADR 0048 E5, second half): C4 is merged (#143), so it can start.** Paste the "Companion behaviour kickoff" at the end of `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session. It should also replace the companion's random spinner words ("Pondering…", "Whittling…") with real events.
 - **Voice (`feat/voice-instant-start`):** after the hub updates, Luka tries a few taps with AirPods in `/Applications/Luka Hub.app` (say something right before tapping; it should appear in the transcript). The iPhone part needs a new app build (`prepare`, record before the chime). Next model test: NVIDIA Parakeet TDT v3 on the same 17 notes (method and medium.en/turbo results in `docs/voice-input.md`); turbo is out unless its long-note drops are fixed.
-- **Premium craft redesign (ADR 0048), Phase C is next:** paste the "Phase C kickoff" at the end of `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session (thread turn anatomy, streaming, scroll pinning, waiting, cards, queue and stop). Before it: Luka can try the Phase B menu bar list and ⌘N in the real Mac app after **Update now**, and run the five-second empty-state test (U09) with three people.
+- **Premium craft redesign (ADR 0048), Phase D (inspector) is next:** paste the "Phase D kickoff" from `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session once the C6 PR (`feat/craft-queue-steer-stop`) is merged. Before it, Luka can try Phase C in the app: let a run go for over a minute in another thread (notification), answer a question card with 1 and ⏎, queue with ⏎ and steer with ⌘⏎.
 - **ADR 0044, Deep Research by the Gemini Grok Bot:** (1) Slices 1 and 2 are built (`feat/deep-research-runs` and `feat/deep-research-thread`). (2) Next is Luka's one-time setup in Grok only: paste `docs/grok/gemini-research-bot.md` into the Gemini Grok Bot's instructions, give it a webhook trigger and write access to `kljajic-luka/hub-drop`, put `GROK_BOT_WEBHOOK_URL_GROK_GEMINI` and `HUB_GROK_RESEARCH=on` in `.env`, then tap **Update now** / relaunch `/Applications/Luka Hub.app`. (2b) The first live run failed on placeholder text in `.env` (fixed in `fix/research-webhook-preflight`): Luka still has to paste the real webhook URL, add the `research-check` section to the bot, and run the connection check. (3) Slice 3: run the first real prompt through the bot, verify unedited plan start, whole report copy, claims parsing, and find out what `depth: max` maps to in the app. (4) Later: Venture Sprint (two parallel runs).
 - **Project company (ADR 0045, 0046): built and merged; the live hub still runs the build from 2026-12-10.** One **Update now** on Home switches it on, and the hub then removes the old `com.luka.company-sweep.maliritam` job and updates itself from the next night. After that, check the first morning: the brief's Mali Ritam section, the push with its picture, and the card. Next slice: 3, the PM role (TestFlight feedback and App Store reviews, competitors, voice notes, weekly pitches on the same card); it needs an App Store Connect API key Luka creates himself. The brief's PR and CI sections still say `HUB_GITHUB_READ_TOKEN` is not set. In Mali Ritam, the core test `Legacy pre-S4 excluded install clears isExcludedFromBackup…` fails about one run in eight (same commit): worth fixing there.
 - **Tidy up v2 (ADR 0047), slice 2 of 3 is next:** per-mode and per-target templates, a check that every mustKeep item and uncertainty from the card survived, and questions to Luka only in execute and debug modes. The copy-paste kickoff is under "Slice 2 kickoff" in `docs/ideas/2026-12-11-tidy-up-v2-research-and-kickoff.md`. Slice 3 (the pairwise judge eval) follows; `ops/eval-tidy.mjs` still runs without a card. After the hub updates, try the chip once in the app.
@@ -275,6 +285,18 @@ Updated: 2026-12-11T18:04:13.000Z
 - **Personal second brain, Slice 1:** paste `docs/ideas/2026-12-10-second-brain-slice-1-kickoff.md` into a fresh session.
 
 ## Open questions
+- Premium craft Phase C judgement calls Luka can override:
+  - The waiting line counts only the model's own events (thinking, steps, reply text), so "Still waiting on the model" can show while the hub's own events keep arriving.
+  - Run notifications are on by default inside the Mac and iPhone apps (off until opted in on the web).
+  - The question card keeps an always-visible "Or type your own answer" row in place of the report's "Answer in chat", so choosing it doesn't change the card's height. It also takes keyboard focus when it appears and nothing is being typed (not on touch screens).
+  - Esc stops a run from anywhere in the thread, unless a field, card, menu or dialog takes the key first.
+  - `thread-open` stays a report: 859 ms on the CI runner (228 ms locally). A windowed thread that keeps the prompt-rail indexes would fix it.
+- Phase C follow-ups (not done):
+  - the shots contrast check skips text whose colour computes to `oklch(…)`;
+  - a running turn's file chips include the worktree's earlier uncommitted files;
+  - the file card has no generating or missing state;
+  - the composer itself still lives in `App.tsx`;
+  - `researchSlice2.test.ts` times out at 5 s locally under load (it passes with more time and on CI).
 - Companion and icon judgement calls Luka can override (ADR 0049):
   - The rate limit is one quiet pill per 30 s and a run's "started" pill counts, so the first step of a run is not narrated. Needs you, Done and Failed always show at once.
   - The companion sits after 12 s of a run.
