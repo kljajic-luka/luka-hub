@@ -159,6 +159,12 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 - **Where it goes:** `POST /api/findings/craft-note` keeps the PNG in `.hub/craft-notes/` and files a finding with invariant `craft`. Craft notes are taste calls, so they wait for Luka (`needs-luka`) and never enter the auto-run queue.
 - **Reading them:** a design session reads `GET /api/findings?invariant=craft` first.
 
+### App icon (ADR 0048 E6, report 5.1)
+- **Motif:** the head of Soot, the companion, sitting on the bottom edge of an iris field with amber eyes (the "Peek" variant; Luka picked it from three on 2026-12-11). The amber is `attention`, the same colour as Needs you. No text, no outline ring, no sparkle.
+- **Source:** `node design/icon/build.mjs` draws the icon from the companion's own pixels (`design/mascot/v2/soot.js`) and writes `design/icon/AppIcon.icon`, an Icon Composer document with an iris gradient fill, a head layer (eyes cut out) and an amber-eye layer. In Dark the system draws its own dark field, so the head turns iris; in the tinted looks the head is white and the eyes drop out.
+- **Where it goes:** the iPhone target compiles `AppIcon.icon` directly (`apps/ios/project.yml`). `ops/build-mac-app.mjs` compiles it with Xcode's `actool` (layered `Assets.car` plus `AppIcon.icns`), and on a Mac without Xcode falls back to an `.icns` from `design/icon/AppIcon-mac-512.png`. The web icon, favicon and home-screen PNGs in `apps/web/public` are the same layers, flat.
+- **Review sheets:** `node design/icon/review.mjs` renders every appearance at 1024, 32 and 16 px and a Dock mock with Apple's `ictool`. To adjust the glass by hand, open `design/icon/AppIcon.icon` in Icon Composer; a later `build.mjs` run overwrites it.
+
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
 - Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).

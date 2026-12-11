@@ -29,90 +29,35 @@ function run(cmd, args, opts = {}) {
   execFileSync(cmd, args, { stdio: "inherit", ...opts });
 }
 
-function renderIconIcns(outIcnsPath) {
+/**
+ * App icon (ADR 0048 E6): Soot's head on an iris field, from the Icon Composer document
+ * `design/icon/AppIcon.icon` (rebuild it with `node design/icon/build.mjs`).
+ *
+ * Xcode's actool compiles it into Assets.car (the layered icon macOS 26 draws in every
+ * appearance) plus a plain AppIcon.icns. On a Mac without Xcode the build falls back to an
+ * .icns made from Apple's own render of the same icon, so the app always has an icon.
+ */
+function buildAppIcon(resourcesDir) {
+  const iconDir = path.join(repoRoot, "design", "icon");
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-icon-"));
   try {
+    try {
+      execFileSync(
+        "/usr/bin/xcrun",
+        ["actool", path.join(iconDir, "AppIcon.icon"), "--compile", resourcesDir, "--app-icon", "AppIcon", "--platform", "macosx", "--minimum-deployment-target", "26.0", "--output-partial-info-plist", path.join(tmpDir, "partial.plist")],
+        { stdio: ["ignore", "ignore", "pipe"] }
+      );
+      if (fs.existsSync(path.join(resourcesDir, "Assets.car")) && fs.existsSync(path.join(resourcesDir, "AppIcon.icns"))) return "layered";
+    } catch {
+      // No Xcode on this Mac: fall through to the flat icon.
+    }
     const iconsetDir = path.join(tmpDir, "AppIcon.iconset");
     fs.mkdirSync(iconsetDir, { recursive: true });
-    const iconScript = path.join(tmpDir, "gen-icon.swift");
-    fs.writeFileSync(
-      iconScript,
-      `import Cocoa
-
-let args = CommandLine.arguments
-let outDir = args[1]
-
-func drawIcon(px: Int, outPath: String) {
-  let s = CGFloat(px)
-  let rep = NSBitmapImageRep(
-    bitmapDataPlanes: nil,
-    pixelsWide: px,
-    pixelsHigh: px,
-    bitsPerSample: 8,
-    samplesPerPixel: 4,
-    hasAlpha: true,
-    isPlanar: false,
-    colorSpaceName: .deviceRGB,
-    bytesPerRow: 0,
-    bitsPerPixel: 0
-  )!
-  let ctx = NSGraphicsContext(bitmapImageRep: rep)!
-  NSGraphicsContext.saveGraphicsState()
-  NSGraphicsContext.current = ctx
-  let cg = ctx.cgContext
-
-  // Rounded dark tile matching apps/web/public/icon.svg (#0b0b0d, #ededef ring, #8b8cff dot)
-  let pad = s * 0.04
-  let tileRect = CGRect(x: pad, y: pad, width: s - pad * 2, height: s - pad * 2)
-  let radius = s * 0.21
-  let tilePath = CGPath(roundedRect: tileRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-  cg.addPath(tilePath)
-  cg.setFillColor(CGColor(srgbRed: 11.0 / 255.0, green: 11.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0))
-  cg.fillPath()
-
-  cg.addPath(tilePath)
-  cg.setStrokeColor(CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.12))
-  cg.setLineWidth(max(1.0, s * 0.015))
-  cg.strokePath()
-
-  let center = CGPoint(x: s / 2.0, y: s / 2.0)
-  let ringR = s * (118.0 / 512.0)
-  let ringW = max(1.5, s * (34.0 / 512.0))
-  cg.setStrokeColor(CGColor(srgbRed: 237.0 / 255.0, green: 237.0 / 255.0, blue: 239.0 / 255.0, alpha: 1.0))
-  cg.setLineWidth(ringW)
-  cg.addArc(center: center, radius: ringR, startAngle: 0, endAngle: .pi * 2, clockwise: false)
-  cg.strokePath()
-
-  let dotR = max(1.5, s * (40.0 / 512.0))
-  cg.setFillColor(CGColor(srgbRed: 139.0 / 255.0, green: 140.0 / 255.0, blue: 255.0 / 255.0, alpha: 1.0))
-  cg.addArc(center: center, radius: dotR, startAngle: 0, endAngle: .pi * 2, clockwise: false)
-  cg.fillPath()
-
-  NSGraphicsContext.restoreGraphicsState()
-  let png = rep.representation(using: .png, properties: [:])!
-  try! png.write(to: URL(fileURLWithPath: outPath))
-}
-
-let specs: [(String, Int)] = [
-  ("icon_16x16.png", 16),
-  ("icon_16x16@2x.png", 32),
-  ("icon_32x32.png", 32),
-  ("icon_32x32@2x.png", 64),
-  ("icon_128x128.png", 128),
-  ("icon_128x128@2x.png", 256),
-  ("icon_256x256.png", 256),
-  ("icon_256x256@2x.png", 512),
-  ("icon_512x512.png", 512),
-  ("icon_512x512@2x.png", 1024)
-]
-
-for (name, px) in specs {
-  drawIcon(px: px, outPath: outDir + "/" + name)
-}
-`
-    );
-    run("/usr/bin/swift", [iconScript, iconsetDir]);
-    run("/usr/bin/iconutil", ["-c", "icns", iconsetDir, "-o", outIcnsPath]);
+    const source = path.join(iconDir, "AppIcon-mac-512.png");
+    const specs = [["icon_16x16.png", 16], ["icon_16x16@2x.png", 32], ["icon_32x32.png", 32], ["icon_32x32@2x.png", 64], ["icon_128x128.png", 128], ["icon_128x128@2x.png", 256], ["icon_256x256.png", 256], ["icon_256x256@2x.png", 512], ["icon_512x512.png", 512]];
+    for (const [name, px] of specs) execFileSync("/usr/bin/sips", ["-z", String(px), String(px), source, "--out", path.join(iconsetDir, name)], { stdio: "ignore" });
+    run("/usr/bin/iconutil", ["-c", "icns", iconsetDir, "-o", path.join(resourcesDir, "AppIcon.icns")]);
+    return "flat";
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -187,8 +132,8 @@ function buildApp() {
       binaryOut
     ]);
 
-    console.log("Generating AppIcon.icns...");
-    renderIconIcns(path.join(resourcesDir, "AppIcon.icns"));
+    console.log("Building the app icon...");
+    console.log(`App icon: ${buildAppIcon(resourcesDir)}`);
 
     const version = readPackageVersion();
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -202,6 +147,8 @@ function buildApp() {
   <key>CFBundleExecutable</key>
   <string>LukaHub</string>
   <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIconName</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>dev.lukakljajic.lukahub</string>
