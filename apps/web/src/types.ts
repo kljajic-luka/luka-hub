@@ -891,6 +891,8 @@ export interface AgentSummary {
   mode: string;
   available: boolean;
   unavailableReason?: string;
+  /** A problem to fix while the agent still works (the Claude bare-mode alarm). */
+  warning?: string;
 }
 
 export interface AgentTelemetry extends AgentSummary {

@@ -73,7 +73,10 @@ import {
   markAutoRunsSeen,
   reportFindingExposure,
   reportNotificationPresence,
-  steerAutoRun
+  steerAutoRun,
+  fetchClaudeGuard,
+  decideClaudeRepoExtensions,
+  type ClaudeGuardState
 } from "./api.ts";
 import { AgentStatusBar } from "./components/AgentStatusBar.tsx";
 import {
@@ -85,6 +88,7 @@ import {
   useAccounts
 } from "./components/AccountControls.tsx";
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
+import { ClaudeGuardBanner } from "./components/ClaudeGuardBanner.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { BatonStrip } from "./components/BatonStrip.tsx";
@@ -281,6 +285,7 @@ const LAST_THREAD_KEY = "luka_last_thread_id";
 /** Voice notes this long get a Tidy-up offer (ADR 0021). */
 const VOICE_TIDY_MIN_WORDS = 25;
 const THEME_KEY = "luka_hub_theme";
+const CLAUDE_ALARMS_DISMISSED_KEY = "luka_hub_claude_alarms_dismissed";
 
 type QueuedPrompt = {
   id: string;
@@ -510,6 +515,16 @@ export function App() {
   const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
   const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
+  const [claudeGuard, setClaudeGuard] = useState<ClaudeGuardState | null>(null);
+  const [claudeGuardBusyRepo, setClaudeGuardBusyRepo] = useState<string | null>(null);
+  const [dismissedClaudeAlarms, setDismissedClaudeAlarms] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(CLAUDE_ALARMS_DISMISSED_KEY) ?? "[]") as unknown;
+      return Array.isArray(raw) ? raw.filter((k): k is string => typeof k === "string") : [];
+    } catch {
+      return [];
+    }
+  });
   const [dismissedNudgeKey, setDismissedNudgeKey] = useState<string | null>(null);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
   // Publish queue transitions before releasing the send guard so an older effect cannot resend an item.
@@ -3753,6 +3768,47 @@ export function App() {
       }),
     [accountsState.accounts, activeThread, messages, selectedAgent]
   );
+  // Claude guard (ADR 0051 A04): read at load, after every run and once a minute.
+  useEffect(() => {
+    if (busy) return;
+    let cancelled = false;
+    const load = () =>
+      void fetchClaudeGuard()
+        .then((g) => !cancelled && setClaudeGuard(g))
+        .catch(() => undefined);
+    load();
+    const timer = window.setInterval(load, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [busy]);
+  const decideClaudeRepo = useCallback(
+    async (repo: string, decision: "allow" | "block") => {
+      setClaudeGuardBusyRepo(repo);
+      try {
+        setClaudeGuard(await decideClaudeRepoExtensions(repo, decision));
+        showToast(decision === "allow" ? "Allowed: they run in the next Claude turn" : "Blocked: they stay off in hub turns", "success");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Could not save the choice", "error");
+      } finally {
+        setClaudeGuardBusyRepo(null);
+      }
+    },
+    [showToast]
+  );
+  const dismissClaudeAlarm = useCallback((key: string) => {
+    setDismissedClaudeAlarms((prev) => {
+      const next = [...prev.filter((k) => k !== key), key].slice(-20);
+      try {
+        localStorage.setItem(CLAUDE_ALARMS_DISMISSED_KEY, JSON.stringify(next));
+      } catch {
+        // Private mode: the alarm comes back on reload, which is fine.
+      }
+      return next;
+    });
+  }, []);
+
   const showCapacityBanner =
     capacityAlert !== null && !busy && !dismissedCapacityKeys.includes(capacityAlert.dismissKey);
 
@@ -5102,6 +5158,16 @@ export function App() {
                       </button>
                     </div>
                   )
+                )}
+
+                {claudeGuard && (
+                  <ClaudeGuardBanner
+                    state={claudeGuard}
+                    busyRepo={claudeGuardBusyRepo}
+                    dismissedAlarms={dismissedClaudeAlarms}
+                    onDecide={(repo, decision) => void decideClaudeRepo(repo, decision)}
+                    onDismissAlarm={dismissClaudeAlarm}
+                  />
                 )}
 
                 {showCapacityBanner && capacityAlert && (

@@ -15,6 +15,7 @@ import path from "node:path";
 import { AccountsService } from "./accounts.js";
 import { authStartupWarnings } from "./auth.js";
 import { createAppServer } from "./server.js";
+import { ClaudeRepoGuard } from "./claudeRepoGuard.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
 import { NtfyPushSender } from "./watch/push.js";
 import { WatchService, parseBriefTime } from "./watch/service.js";
@@ -48,6 +49,12 @@ async function main() {
   });
   // Late-bound so the adapters and the accounts service can reference each other.
   const late: { accounts?: AccountsService } = {};
+  // ADR 0051 A04: repo hooks and MCP servers run in hub turns only once Luka allowed them.
+  // The hub's own repo and MaliRitam start allowed.
+  const claudeRepoGuard = new ClaudeRepoGuard({
+    file: path.join(stateDir, "claude-repo-guard.json"),
+    trustedRepos: [config.hubDir, path.join(os.homedir(), "projects", "MaliRitam")]
+  });
 
   const claudeAdapter = new ClaudeCodeAdapter({
     bin: config.claudeBin,
@@ -59,7 +66,9 @@ async function main() {
     personalGhConfigDir,
     gitGuardHooksDir,
     getSelection: () => late.accounts?.getSelection("claude") ?? {},
-    onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot)
+    onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot),
+    repoGuard: (cwd, extensions) => claudeRepoGuard.decide(cwd, extensions),
+    onGuardAlarm: (alarm) => console.warn(`[claude-guard] ${alarm.line}. ${alarm.detail}`)
   });
 
   const antigravityAdapter = new AntigravityAdapter({
@@ -204,6 +213,7 @@ async function main() {
     webDistDir: config.webDistDir,
     transcriber,
     accounts,
+    claudeGuard: { alarms: () => claudeAdapter.guardAlarms(), repos: claudeRepoGuard },
     watch,
     push,
     publicUrl: config.publicUrl,

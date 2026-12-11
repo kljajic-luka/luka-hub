@@ -114,7 +114,8 @@ export interface HealthSummary {
 /**
  * Health is quiet when everything works (report 5.4): accounts and limits appear only when an
  * agent this thread uses is unavailable, a limit is active, the context is over 80% or a run
- * failed. Agents the thread doesn't use don't count as problems.
+ * failed. Agents the thread doesn't use don't count as problems, except a warning an agent
+ * raises itself (the Claude bare-mode alarm), which matters in every thread.
  */
 export function healthSummary(input: {
   agents: readonly AgentTelemetry[];
@@ -132,6 +133,9 @@ export function healthSummary(input: {
   const active = input.agents.find((a) => a.id === input.activeAgentId);
   if (active && !active.available) {
     problems.push({ tone: "warn", text: `${active.displayName} is unavailable${active.unavailableReason ? `: ${active.unavailableReason}` : ""}` });
+  }
+  for (const a of input.agents) {
+    if (a.available && a.warning) problems.push({ tone: "warn", text: `${a.displayName}: ${a.warning}` });
   }
   for (const a of input.agents) {
     const until = a.lastCooldownUntil ? Date.parse(a.lastCooldownUntil) : NaN;

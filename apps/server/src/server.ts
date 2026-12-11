@@ -55,6 +55,8 @@ import {
   type SessionSummary,
   type UsageSignal
 } from "@luka-ai-hub/core";
+import type { ClaudeGuardAlarm } from "@luka-ai-hub/core";
+import type { ClaudeRepoGuard } from "./claudeRepoGuard.js";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
@@ -309,6 +311,8 @@ export interface AppServerDeps {
   voiceRetentionMs?: number;
   /** Subscription usage + model/thinking pickers (Claude Code, Antigravity). */
   accounts?: AccountsService;
+  /** Claude sign-in alarms and the repo hook/MCP allowlist (ADR 0051 A04, ADR 0052 T05). */
+  claudeGuard?: { alarms: () => ClaudeGuardAlarm[]; repos: ClaudeRepoGuard };
   /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
   watch?: WatchService;
   /** Session retro idle scheduler (ADR 0025). Off unless set; index.ts turns it on. */
@@ -1702,6 +1706,7 @@ export function createAppServer(deps: AppServerDeps) {
         const unavailableReason = available
           ? undefined
           : await (a.diagnose?.() ?? Promise.resolve(undefined)).catch(() => undefined);
+        const warning = available ? a.warning?.() : undefined;
         return {
           id: a.id,
           displayName: a.displayName,
@@ -1709,7 +1714,8 @@ export function createAppServer(deps: AppServerDeps) {
           stub: a.stub,
           mode: a.mode,
           available,
-          ...(unavailableReason ? { unavailableReason } : {})
+          ...(unavailableReason ? { unavailableReason } : {}),
+          ...(warning ? { warning } : {})
         };
       })
     );
@@ -3235,6 +3241,24 @@ export function createAppServer(deps: AppServerDeps) {
   const lastAssistantMessage = (threadId: string) =>
     db.listMessages(threadId).findLast((m) => m.role === "assistant") ?? null;
 
+  // Claude guard (ADR 0051 A04, ADR 0052 T05): sign-in alarms and repo hooks/MCP servers
+  // that wait for Allow or Block. Read by the banner above the composer.
+  const claudeGuardView = () => ({
+    alarms: deps.claudeGuard?.alarms() ?? [],
+    pending: deps.claudeGuard?.repos.pending() ?? []
+  });
+  app.get("/api/claude-guard", (c) => c.json(claudeGuardView()));
+  app.post("/api/claude-guard/repo", async (c) => {
+    const body = await readJsonBody<{ repo?: string; decision?: string; ids?: string[] }>(c);
+    if (!deps.claudeGuard) throw new HttpError(404, "The Claude guard is off on this hub.");
+    if (!body.repo || (body.decision !== "allow" && body.decision !== "block")) {
+      throw new HttpError(400, "repo and decision (allow or block) are required");
+    }
+    const ids = Array.isArray(body.ids) ? body.ids.filter((id): id is string => typeof id === "string") : undefined;
+    const changed = deps.claudeGuard.repos.setDecision(body.repo, body.decision, ids);
+    return c.json({ changed, ...claudeGuardView() });
+  });
+
   app.get("/api/needs-you", (c) => {
     const workspaceList = db.listWorkspaces();
     const names = new Map(workspaceList.map((w) => [w.id, w.name]));
@@ -3248,7 +3272,17 @@ export function createAppServer(deps: AppServerDeps) {
       lastAssistant: lastAssistantMessage,
       isRepo: (id) => repos.has(id)
     });
-    return c.json({ count: items.length, items });
+    // Hub-level items (no thread): `count` stays the thread count the Mac badge compares with.
+    const guard = claudeGuardView();
+    const alerts = [
+      ...guard.alarms.map((a) => ({ id: `claude-${a.kind}`, line: a.line, detail: a.detail })),
+      ...guard.pending.map((p) => ({
+        id: `claude-repo-${p.repoName}`,
+        line: `${p.repoName}: ${p.items.length} Claude hook or MCP server waiting for Allow or Block`,
+        detail: p.items.map((i) => `${i.name}: ${i.detail}`).join("\n")
+      }))
+    ];
+    return c.json({ count: items.length, items, alerts });
   });
 
   // One-click answer from the Mac menu bar (ADR 0048 B3): a plan approval or a short

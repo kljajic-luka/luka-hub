@@ -1848,3 +1848,37 @@ export async function fetchMemoryJournal(workspaceId: string, since?: string | n
 export async function undoMemoryWrite(id: string): Promise<{ entry: MemoryJournalView }> {
   return apiJson(`/api/context/journal/${encodeURIComponent(id)}/undo`, { method: "POST" });
 }
+
+/** A Claude sign-in alarm (ADR 0052 T05). */
+export interface ClaudeGuardAlarm {
+  kind: "bare-default" | "sign-in-missing";
+  line: string;
+  detail: string;
+  keptSignIn: boolean;
+  at: string;
+}
+
+/** A hook or MCP server a repo defines for Claude Code (ADR 0051 A04). */
+export interface RepoExtension {
+  id: string;
+  kind: "hook" | "mcp";
+  name: string;
+  detail: string;
+  file: string;
+}
+
+export interface ClaudeGuardState {
+  alarms: ClaudeGuardAlarm[];
+  pending: { repo: string; repoName: string; items: RepoExtension[] }[];
+}
+
+export async function fetchClaudeGuard(): Promise<ClaudeGuardState> {
+  return apiJson<ClaudeGuardState>("/api/claude-guard");
+}
+
+export async function decideClaudeRepoExtensions(repo: string, decision: "allow" | "block"): Promise<ClaudeGuardState> {
+  return apiJson<ClaudeGuardState>("/api/claude-guard/repo", {
+    method: "POST",
+    body: JSON.stringify({ repo, decision })
+  });
+}
