@@ -81,7 +81,7 @@ enum SigningInfo {
       case .authorized, .provisional, .ephemeral:
         schedule()
       case .notDetermined:
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
           if granted { schedule() }
         }
       default:

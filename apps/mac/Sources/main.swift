@@ -360,6 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     setupWindowAndWebView()
     NSApp.activate(ignoringOtherApps: true)
     preventIdleSleep()
+    startNeedsYouPolling()
 
     let sup = supervisor!
     Task { [weak self] in
@@ -617,20 +618,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     return light
   }
 
+  /// The tab-title prefix ("?", "!", "✓") still marks the menu bar item; the Dock badge is the
+  /// Needs-you count (ADR 0048 B2), set by `setNeedsYouCount`.
   private func updateDockBadge(forTitle title: String) {
     if title.hasPrefix("?") {
-      NSApp.dockTile.badgeLabel = "?"
       statusItem?.button?.title = "?"
     } else if title.hasPrefix("!") {
-      NSApp.dockTile.badgeLabel = "!"
       statusItem?.button?.title = "!"
-    } else if title.hasPrefix("✓") {
-      NSApp.dockTile.badgeLabel = "✓"
-      statusItem?.button?.title = ""
     } else {
-      NSApp.dockTile.badgeLabel = nil
       statusItem?.button?.title = ""
     }
+  }
+
+  // MARK: - Needs you (ADR 0048 B2): the Dock badge is the count of threads waiting on Luka.
+
+  private var needsYouTimer: Timer?
+  private(set) var needsYouCount = 0
+
+  /// The page posts the count as soon as it changes; this poll keeps the badge right while the
+  /// window is closed or WebKit throttles the hidden page. Both read the hub's status store.
+  private func startNeedsYouPolling() {
+    needsYouTimer?.invalidate()
+    let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+      Task { @MainActor in self?.refreshNeedsYou() }
+    }
+    timer.tolerance = 3
+    RunLoop.main.add(timer, forMode: .common)
+    needsYouTimer = timer
+  }
+
+  func refreshNeedsYou() {
+    guard let sup = supervisor else { return }
+    let url = hubBaseURL.appendingPathComponent("api/needs-you")
+    Task { @MainActor [weak self] in
+      guard let data = await sup.fetchData(url: url, timeout: 4),
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let count = obj["count"] as? Int else { return }
+      self?.setNeedsYouCount(count)
+    }
+  }
+
+  private func setNeedsYouCount(_ count: Int) {
+    let n = max(0, count)
+    needsYouCount = n
+    NSApp.dockTile.badgeLabel = n == 0 ? nil : (n > 99 ? "99+" : String(n))
   }
 
   private func dispatchDeepLink(_ urlString: String) {
@@ -821,6 +852,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     if cmd == "theme", let theme = body["theme"] as? String {
       applyTheme(theme)
+    } else if cmd == "needsYou", let count = body["count"] as? Int {
+      setNeedsYouCount(count)
     } else if cmd == "notify", isBundledApp {
       let title = (body["title"] as? String) ?? "Luka Hub"
       let text = (body["body"] as? String) ?? ""
