@@ -11,7 +11,7 @@ import {
   type FetchLike,
   type PrStatus
 } from "./github.js";
-import { morningBriefPush, type PushSender } from "./push.js";
+import { morningBriefPush, type PushOpen, type PushSender } from "./push.js";
 import { collectQuota, quotaObservations, type AgyQuotaReading } from "./quota.js";
 import { findMergedInFlight, parseInFlight, stateDriftObservation } from "./stateDrift.js";
 import { collectSystem, systemObservation, type CommandRunner } from "./system.js";
@@ -67,6 +67,8 @@ export interface WatchServiceOptions {
   push?: PushSender;
   /** The hub's Tailscale URL, for push links (HUB_PUBLIC_URL). */
   publicUrl?: string;
+  /** Open links go to the LukaHub app or the browser (HUB_PUSH_OPEN). */
+  pushOpen?: PushOpen;
   briefTime?: BriefTime;
   intervalMs?: number;
   now?: () => Date;
@@ -299,7 +301,7 @@ export class WatchService {
     }
     if (!store.claimPush(date)) return;
     try {
-      await this.opts.push.send(morningBriefPush({ date, headline, lines, level, publicUrl: this.opts.publicUrl }));
+      await this.opts.push.send(morningBriefPush({ date, headline, lines, level, publicUrl: this.opts.publicUrl, open: this.opts.pushOpen }));
       store.setPushResult(date, "sent");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

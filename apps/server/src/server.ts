@@ -304,6 +304,8 @@ export interface AppServerDeps {
   push?: PushSender;
   /** Hub's Tailscale/public URL for push deep links and action buttons. */
   publicUrl?: string;
+  /** Push Open links go to the LukaHub app or the browser (HUB_PUSH_OPEN). */
+  pushOpen?: "app" | "web";
   /** Threshold (ms) after which an active run with no new events fires a stalled push. */
   stallThresholdMs?: number;
   /** Injectable command runner for PR publish/merge endpoints (tests). */
@@ -653,7 +655,8 @@ export function createAppServer(deps: AppServerDeps) {
   const notifications = new HubNotificationService({
     stateDir: notificationStateDir,
     push: deps.push,
-    publicUrl: deps.publicUrl
+    publicUrl: deps.publicUrl,
+    open: deps.pushOpen
   });
   const toolsMonitor =
     deps.toolsMonitor ??

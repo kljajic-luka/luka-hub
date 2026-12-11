@@ -78,6 +78,7 @@ ntfy's own docs say its server is **not supported on macOS** ("Only the ntfy CLI
    HUB_PUSH_NTFY_TOPIC=morning-brief
    HUB_PUSH_NTFY_TOKEN=tk_…
    HUB_PUBLIC_URL=https://<mac-mini>.<tailnet>.ts.net
+   HUB_PUSH_OPEN=app          # Open buttons open the LukaHub iPhone app, not Safari
    ```
 6. On the iPhone: install the ntfy app, add the server `https://<mac-mini>.<tailnet>.ts.net:8443`, sign in as `luka`, and subscribe to `morning-brief`. Tailscale must be on.
 
