@@ -4,7 +4,7 @@
 - Agent: Claude Code
 - Decisions: [ADR 0048](../adr/0048-premium-craft-redesign.md)
 - Report: [docs/research/2026-12-11-ux-premium-craft/](../research/2026-12-11-ux-premium-craft/ledger.md). Full text in `text.md`; slice N of its section 7 is ledger row `U` + N.
-- Status: Phase A built (PRs #120, #121, #122, #124, #125, #126, #127 and the A7 PR). Phase B ready to start; its kickoff is at the end.
+- Status: Phase A built (PRs #120, #121, #122, #124, #125, #126, #127 and the A7 PR). Phase B built (#130 B1, #131 iPhone theme fix, #132 B2, #133 B3, #134 B4, and the B5 PR). Phase C ready to start; its kickoff is at the end.
 
 ## How every phase session works
 
@@ -58,7 +58,7 @@ Kickoff: below, after the Phase A kickoff.
 | C5 | Question, approval, file and summary cards [14] |
 | C6 | Queue, steer, stop [15] |
 
-Kickoff: not written yet.
+Kickoff: below, after the Phase B kickoff.
 
 ### Phase D: inspector
 
@@ -174,3 +174,56 @@ You're starting Phase B (clarity) of the premium craft redesign of Luka Hub: the
 Then post the phase gallery in a hub thread, write the Phase C kickoff into the execution plan in this shape, update `STATE.md`, and finish with "Finalized" or the exact next moves.
 
 Ask Luka (interactive questions, recommended option first) only when a decision isn't covered by ADR 0048 or the report: for example, which approvals count as "simple" for one-click answers in B3.
+
+## Phase C kickoff (copy everything below the line into a new Claude Code session in this repo)
+
+---
+
+You're starting Phase C (thread and waiting) of the premium craft redesign of Luka Hub: the React web app in `apps/web`, wrapped by the Mac app in `apps/mac` and the iPhone app in `apps/ios`. Phases A and B are built. Use what they give you rather than rebuilding it.
+
+**Read first, in this order:**
+1. `AGENTS.md`, `docs/LESSONS.md` and `docs/adr/0048-premium-craft-redesign.md`.
+2. In `docs/ideas/2026-12-11-premium-craft-execution-plan.md`: the "How every phase session works" rules and the Phase C table.
+3. In `docs/research/2026-12-11-ux-premium-craft/text.md`: section 5.3 (thread: turn anatomy, thread states, density toggle, streaming mechanics), 5.5 (the waiting timeline table), and 7 Phase C, the acceptance checks for slices 10–15.
+4. `docs/ui-spec.md`, especially "Thread status: five states", "Needs you and Running", "Menu bar Needs you" and "First-run and empty states".
+5. **Luka's craft notes, before anything else you change.** With the hub running, open `GET /api/findings?invariant=craft`. Each note has a PNG under `.hub/craft-notes/`, the component name and his words. Act on the ones about the thread, the composer and the cards, and say in the PR which notes a slice settles. (At the end of Phase B there were none.)
+
+**What Phases A and B left you:**
+- **Thread status:** `threadStatuses` in `GET /api/runs/active` (`apps/server/src/threadStatus.ts`) is the only source of status. The sidebar, Home, ⌘⌥A, the Dock badge and the menu bar all read it, the last two through `GET /api/needs-you`. C4 and C5 change waits and cards, so keep a plan or question wait mapped to Needs you everywhere.
+- **One-click answers:** `POST /api/needs-you/:threadId/answer` (`apps/server/src/needsYou.ts`) answers a single 2–3-option question or approves a plan by sending the same turn the app sends. If C5 changes the question card's reply text or the Start building prompt, change `menuAnswerTurn` and `kickoffBuildPrompt` with it. A test pins the prompt to `apps/web/src/utils/dayOne.ts`.
+- **Craft gate:** `npm run craft` (`ops/qa/craft/config.mjs`). **Turn `stream-shift` on in C3** (it measures 0 px shift of the first visible line while a fixture streams). `sidebar-row-height` and `idle-chroma` are enforced; keep them green.
+- **Gallery:** `npm run craft:gallery -- --slice c1-turn-anatomy --route /thread --script FILE --publish`. Scripts in `ops/qa/scripts/` show the pattern: `sidebar-working.mjs` fakes a live run in the browser's fetch, and `sidebar-behaviours.mjs` drags, presses keys and resizes the viewport (`page.drag`, `page.press`, `page.setViewport`). The QA hub seeds a plan wait with `kickoffPlan`, a two-option question, an error, a done-unreviewed thread, a pinned and an archived thread (`ops/qa/fixtures.mjs`).
+- **Thread surfaces today:** `MessageList.tsx` (with the B5 empty state), `ThinkingActivityPanel.tsx`, `RunSummaryCard.tsx`, `InteractiveQuestionCard.tsx`, `KickoffPlanCard.tsx` and `TurnCardChip.tsx`. Markdown is `react-markdown`. `App.tsx` is about 5,500 lines: extract the thread view rather than growing it.
+- **Craft Lab** (⌥⌘⇧L) and **haptics** (`hapticFor(event)`, `apps/web/src/craft/haptics.json`): keep every new colour, size, duration and haptic on a token or a named event.
+- **Launch probe:** `node ops/qa/launch-probe.mjs --runs 10` after any change to `apps/mac`.
+
+**Lessons from Phase B:**
+- The iPhone app builds here (Mac mini, Xcode 27.2). Build it after any `apps/ios` change: `cd apps/ios && xcodegen generate && xcodebuild -project LukaHub.xcodeproj -scheme LukaHub -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build`. The simulator panel needs Luka to allow device access; without it, drive it headless with `xcrun simctl` (`install`, `launch`, `io booted screenshot`, `ui booted appearance dark`).
+- Stacked PRs and squash merges: when the lower PR merges, rebase the upper branch with `git rebase --onto origin/main <old-lower-branch> <upper-branch>`, or the upper PR conflicts. Auto-merge can't be turned on while a PR's base is another feature branch; turn it on after GitHub retargets it to `main`.
+- Never switch branches or rebase in the worktree while a background gallery or probe builds from it. Wait for it to finish.
+- A ledger row marked `partial` needs a "Missing: …" sentence, or `researchLibrary.test.ts` fails in CI. Run the whole `npm test` after any ledger edit.
+- A menu bar or Dock change can't be seen headless: opening an `NSStatusItem` menu needs full-screen control of Luka's Mac. Verify the endpoint it calls on a throwaway hub, and say in the PR that the native UI was not seen.
+- SQLite can't change a CHECK constraint in place. `widenWorkspaceKinds` in `apps/server/src/db.ts` shows the safe rebuild with a test on a real downgraded database.
+
+**Goal:** make a thread calm to read while an agent works, and make waiting, answering and steering feel instant on the Mac and the iPhone. Ship slices C1 to C6 as separate PRs, in this order:
+- **C1: turn anatomy and density.** "Thought for Ns", one activity group with a summary, edit chips, the run footer, the error breakout, and Summary / Normal / Verbose (⌃O), Normal by default. Prose between tool calls is never folded.
+- **C2: streaming pipeline.** Streamdown, a word buffer flushed once per animation frame with catch-up, memoized finished turns.
+- **C3: scroll pinning.** `use-stick-to-bottom`, a "Jump to latest" pill, `content-visibility: auto` on finished turns. Turn `stream-shift` on.
+- **C4: waiting timeline and notifications.** The 5.5 timing table, and native completion notifications only when the thread isn't visible and the run took over 60 s.
+- **C5: cards.** Question, approval, file and summary cards: keys 1–9, ⏎ and Esc; answered cards collapse to a record; reserved heights.
+- **C6: queue, steer, stop.** Enter queues an editable chip, ⌘Enter steers, Esc stops; `field-sizing: content`; controls never move.
+
+**Done means:**
+- A 40-tool-call fixture renders at most 3 collapsed rows above the reply, and no assistant paragraph is hidden in any density.
+- A 2-minute fixture stream has no main-thread task over 50 ms and no re-render of finished turns.
+- While scrolled up, the first visible line moves 0 px for 60 s of streaming, and `stream-shift` is enforced and passes.
+- The waiting fixtures (0.5, 2, 15 and 70 s) match the 5.5 table within ±100 ms.
+- The answer flow works keyboard-only, and a card's height doesn't change from first paint until it is answered.
+- Esc stops the agent within 300 ms, and every composer control keeps its x-position across idle, running and voice.
+- The menu bar's one-click answers still work against the new cards.
+- Every PR has before/after shots at 1440 and 390 px, dark and light, and a short recording where motion changes.
+- Ledger rows U10–U15 are updated, `docs/ui-spec.md` reflects the thread, and the craft notes a slice settles are marked resolved.
+
+Then post the phase gallery in a hub thread, write the Phase D kickoff into the execution plan in this shape, update `STATE.md`, and finish with "Finalized" or the exact next moves.
+
+Ask Luka (interactive questions, recommended option first) only when a decision isn't covered by ADR 0048 or the report. For example: whether ⌃O density is per thread or global, or which completion notifications the iPhone should get.
