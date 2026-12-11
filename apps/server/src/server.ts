@@ -176,9 +176,13 @@ import { MAX_TIDY_CHARS, buildVoiceTidyPrompt, cleanTidyOutput } from "./voiceTi
 import {
   MAX_PROMPT_TIDY_CHARS,
   TidyFailure,
+  applyTidyChip,
   assembleTidyContext,
+  coerceIntentCard,
+  extractIntentCard,
   listRepoFiles,
   runPromptTidy,
+  type IntentCard,
   type TidyAnswer,
   type TidyRunner
 } from "./promptTidy.js";
@@ -3328,10 +3332,20 @@ export function createAppServer(deps: AppServerDeps) {
       threadId?: string;
       answers?: unknown;
       skipQuestions?: boolean;
+      /** ADR 0047: the card from an earlier pass; sent back, pass 1 is skipped. */
+      card?: unknown;
+      /** The chip Luka changed: a new mode or ambition for the same card. */
+      chip?: { mode?: unknown; ambition?: unknown };
     }>(c);
     const text = typeof body.text === "string" ? body.text.trim() : "";
     if (!text) throw new HttpError(400, "text is required");
     if (text.length > MAX_PROMPT_TIDY_CHARS) throw new HttpError(413, "This prompt is too long to tidy.");
+    let givenCard: IntentCard | undefined;
+    if (body.card !== undefined && body.card !== null) {
+      const parsed = coerceIntentCard(body.card);
+      if (!parsed) throw new HttpError(400, "card is not a valid intent card");
+      givenCard = body.chip && typeof body.chip === "object" ? applyTidyChip(parsed, body.chip) : parsed;
+    }
     const answers: TidyAnswer[] | undefined = Array.isArray(body.answers)
       ? body.answers
           .filter((a): a is TidyAnswer => Boolean(a) && typeof a.question === "string" && typeof a.answer === "string")
@@ -3342,6 +3356,8 @@ export function createAppServer(deps: AppServerDeps) {
     const { workspace, store } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
 
     const runners: TidyRunner[] = [];
+    // Pass 1 (ADR 0047): Haiku at low effort writes the card; Antigravity's fast model if not.
+    const cardRunners: (TidyRunner & { model?: string })[] = [];
     for (const id of ["claude", "antigravity"]) {
       const adapter = adapterMap.get(id);
       if (!adapter || adapter.stub || !(await adapter.available().catch(() => false))) continue;
@@ -3349,6 +3365,26 @@ export function createAppServer(deps: AppServerDeps) {
         deps.accounts && isAccountAgent(adapter.id)
           ? await deps.accounts.modelCatalog(adapter.id).catch(() => undefined)
           : undefined;
+      const fast = resolveFastBtwModel(id, catalog);
+      cardRunners.push({
+        id,
+        name: id === "claude" ? `Claude ${fast.label ?? "Haiku"}` : fast.label ? `Antigravity (${fast.label})` : "Antigravity",
+        ...(fast.label ? { modelLabel: fast.label } : {}),
+        ...(fast.model ? { model: fast.model } : {}),
+        run: async (prompt, signal) => {
+          const res = await adapter.send({
+            prompt,
+            cwd: workspace.path,
+            executionMode: "ask",
+            workspaceName: workspace.name,
+            sideQuestion: true,
+            signal,
+            ...(fast.model ? { model: fast.model } : {}),
+            ...(fast.effort ? { effort: fast.effort } : {})
+          });
+          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}) };
+        }
+      });
       let model: string | undefined;
       let effort: EffortLevel | undefined;
       let modelLabel: string | undefined;
@@ -3403,8 +3439,30 @@ export function createAppServer(deps: AppServerDeps) {
     c.req.raw.signal?.addEventListener("abort", onClientGone, { once: true });
     const startedAt = Date.now();
     try {
+      const card =
+        givenCard ??
+        (
+          await extractIntentCard({
+            text,
+            ...(answers ? { answers } : {}),
+            runners: cardRunners,
+            signal: abort.signal,
+            onAttempt: (runner, result, durationMs) => {
+              db.recordAgentUsage({
+                agent: runner.id,
+                workspaceId: workspace.id,
+                threadId: thread?.id ?? null,
+                model: (runner as { model?: string }).model ?? null,
+                kind: "prompt_tidy_card",
+                response: { text: result.text, ...(result.error ? { error: result.error } : {}) },
+                durationMs
+              });
+            }
+          })
+        ).card;
       const outcome = await runPromptTidy({
         text,
+        card,
         context,
         repoFiles,
         ...(workspace.kind === "repo" ? { repoRoot: workspace.path } : {}),

@@ -6,12 +6,15 @@ import {
   formatTidyElapsed,
   isTidyShortcut,
   receiveTidy,
+  rerenderTidy,
   startTidy,
+  tidyChipLabel,
   tidyAnswersFrom,
   tidyShortcutLabel,
   tidyWorkingLine,
   toggleTidy,
-  undoTidy
+  undoTidy,
+  type IntentCard
 } from "../src/utils/promptTidy.ts";
 
 const result = { text: "Tidied prompt.", agentName: "Claude Sonnet 5.5", warnings: [] };
@@ -92,5 +95,53 @@ describe("Tidy up details", () => {
     expect(tidyWorkingLine("first", 1000)).toMatch(/Reading the rules/);
     expect(tidyWorkingLine("first", 9000)).toMatch(/Writing a clearer prompt/);
     expect(tidyWorkingLine("answers", 0)).toMatch(/with your answers/);
+  });
+});
+
+describe("Tidy up chip (ADR 0047)", () => {
+  const card: IntentCard = {
+    mode: "plan",
+    goal: "g",
+    ambition: "frontier",
+    stance: "advise",
+    uncertainties: ["maybe?"],
+    mustKeep: [],
+    tone: ""
+  };
+  const answers = [{ question: "Which?", answer: "Both" }];
+
+  it("names mode and ambition", () => {
+    expect(tidyChipLabel(card)).toBe("Plan · frontier");
+    expect(tidyChipLabel({ mode: "execute", ambition: "solid" })).toBe("Execute · solid");
+  });
+
+  it("renders again from the same card with the new chip and the earlier answers", () => {
+    const { state } = receiveTidy(startTidy("t1", "raw"), "raw", { ...result, card, answers });
+    expect(rerenderTidy(state, "Tidied prompt.", { mode: "plan", ambition: "frontier" })).toBeNull();
+    const next = rerenderTidy(state, "Tidied prompt.", { mode: "execute", ambition: "frontier" }, 5000)!;
+    expect(next.request).toEqual({ card, chip: { mode: "execute", ambition: "frontier" }, answers, skipQuestions: true });
+    expect(next.working).toMatchObject({ phase: "working", original: "raw", stage: "rerender", expect: "Tidied prompt.", startedAt: 5000 });
+    expect(tidyWorkingLine("rerender", 0, next.request.chip)).toBe("Rewriting it as Execute · frontier…");
+
+    // The new version replaces the tidied one; Original and Undo still mean the raw text.
+    const card2 = { ...card, mode: "execute" as const, stance: "act" as const };
+    const done = receiveTidy(next.working, "Tidied prompt.", { ...result, text: "Executed prompt.", card: card2 });
+    expect(done.prompt).toBe("Executed prompt.");
+    expect(done.state).toMatchObject({ phase: "done", showing: "tidied", original: "raw", other: "raw", editedMeanwhile: false });
+    expect(undoTidy(done.state).prompt).toBe("raw");
+  });
+
+  it("keeps edits made while it re-renders, and the original for Undo", () => {
+    const { state } = receiveTidy(startTidy("t1", "raw"), "raw", { ...result, card });
+    const next = rerenderTidy(state, "Tidied prompt.", { mode: "plan", ambition: "solid" })!;
+    const done = receiveTidy(next.working, "Tidied prompt, edited.", { ...result, text: "Solid prompt.", card });
+    expect(done.prompt).toBeUndefined();
+    expect(done.state).toMatchObject({ showing: "original", original: "raw", other: "Solid prompt.", editedMeanwhile: true });
+  });
+
+  it("does nothing without a card", () => {
+    const { state } = receiveTidy(startTidy("t1", "raw"), "raw", result);
+    expect(rerenderTidy(state, "Tidied prompt.", { mode: "plan", ambition: "solid" })).toBeNull();
+    expect(rerenderTidy(TIDY_IDLE, "", { mode: "plan", ambition: "solid" })).toBeNull();
   });
 });

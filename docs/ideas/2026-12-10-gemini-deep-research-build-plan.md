@@ -1,7 +1,7 @@
 # Gemini Deep Research from a thread: build plan (ADR 0044)
 
 - Date: 2026-12-10, rewritten 2026-12-11 for the Gemini Grok Bot route
-- Author: Claude Code, from Luka's 14 answers recorded in [ADR 0044](../adr/0044-gemini-deep-research-from-threads.md)
+- Author: Claude Code, from Luka's 16 answers recorded in [ADR 0044](../adr/0044-gemini-deep-research-from-threads.md)
 - Goal: when Luka says "send it", the thread's prompt goes to Deep Research in the Gemini app on the Gemini Grok Bot's computer. The report comes back into the same thread, its claims become ledger rows and decision cards, and the report reaches `main`. No manual steps, nothing set up on the Mac.
 
 ## Luka's one-time setup, in Grok only
@@ -10,7 +10,7 @@ Slice 1 is built and tested on recorded `hub-drop` files without this. It is nee
 
 1. In the Gemini Grok Bot's instructions in Grok, paste the bot instructions that slice 2 writes to `docs/grok/gemini-research-bot.md` (start and collect steps, file names, never edit the plan, copy the report as is).
 2. Give the bot a webhook trigger like the persona bots and write access to `kljajic-luka/hub-drop`.
-3. Put its webhook URL in the hub's `.env` as `GROK_BOT_WEBHOOK_URL_GROK_GEMINI`, then relaunch `/Applications/Luka Hub.app`.
+3. Put its webhook URL in the hub's `.env` as `GROK_BOT_WEBHOOK_URL_GROK_GEMINI`, add `HUB_GROK_RESEARCH=on`, then relaunch `/Applications/Luka Hub.app`.
 
 ## The `hub-research` block
 
@@ -40,7 +40,7 @@ Any agent (Claude Code or Antigravity) ends its reply with this block, and only 
   - `service.ts`: the run's life cycle. Wake A, then Wake B at +15 minutes and every 10 after. Timeouts: 10 minutes with nothing started, 90 minutes researching. On hub start it resumes every unfinished run, the way `GrokDropPoller` does.
   - `library.ts`: writes the ADR 0044 folder (`report.md` with frontmatter, `plan.md`, `prompt.md`, `sources.md`, `assets/`, `claims.json`, `run.json`) and drafts `ledger.md` from `claims.json`: one `open` row per claim, with a 1–2 letter prefix no other ledger in the repo uses.
 - **Storage:** a `research_runs` table in `db.ts`, in the same migration style. Columns: id, thread, workspace, sent by, depth, title, area, topic, parent, Gemini chat link, status, wake times, folder, error.
-- **Config (`config.ts`, `.env.example`):** the research switch (ADR 0044's open question: `HUB_GROK_RESEARCH` or `HUB_GROK_BOT`, off by default like #87), `GROK_BOT_WEBHOOK_URL_GROK_GEMINI`, `HUB_RESEARCH_COLLECT_FIRST_MINUTES` (default `15`), `HUB_RESEARCH_COLLECT_EVERY_MINUTES` (default `10`), `HUB_RESEARCH_TIMEOUT_MINUTES` (default `90`).
+- **Config (`config.ts`, `.env.example`):** `HUB_GROK_RESEARCH` (default off; ADR 0044 decision 13: when on, the drop poller runs and handles only `research/`, independent of `HUB_GROK_BOT`, with a test that personas stay off), `GROK_BOT_WEBHOOK_URL_GROK_GEMINI`, `HUB_RESEARCH_COLLECT_FIRST_MINUTES` (default `15`), `HUB_RESEARCH_COLLECT_EVERY_MINUTES` (default `10`), `HUB_RESEARCH_TIMEOUT_MINUTES` (default `90`).
 - **The brief:** when the repo's library has ledgers, `buildBrief` (from `ops/research/research.mjs`) goes under its own heading before the output contract. `prompt.md` records exactly what was sent.
 - **`ops/research/research.mjs`:**
   - Accept `report.md` without `text.md`, and `claims.json`.

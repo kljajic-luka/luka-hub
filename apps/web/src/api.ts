@@ -1,3 +1,4 @@
+import type { IntentCard, TidyChip } from "./utils/promptTidy.ts";
 import type {
   AccountAgentId,
   InteractiveQuestion,
@@ -1109,6 +1110,7 @@ export type PromptTidyResponse =
       agentName: string;
       modelLabel?: string;
       durationMs: number;
+      card?: IntentCard;
     }
   | {
       status: "done";
@@ -1118,6 +1120,7 @@ export type PromptTidyResponse =
       modelLabel?: string;
       warnings: string[];
       durationMs: number;
+      card?: IntentCard;
     };
 
 /** Tidy up any prompt (ADR 0038). Never sends anything to an agent. */
@@ -1128,6 +1131,9 @@ export async function tidyPrompt(
     threadId?: string;
     answers?: { question: string; answer: string }[];
     skipQuestions?: boolean;
+    /** ADR 0047: render again from this card (no new extraction), with this chip. */
+    card?: IntentCard;
+    chip?: TidyChip;
   },
   signal?: AbortSignal
 ): Promise<PromptTidyResponse> {
