@@ -1848,3 +1848,11 @@ export async function fetchMemoryJournal(workspaceId: string, since?: string | n
 export async function undoMemoryWrite(id: string): Promise<{ entry: MemoryJournalView }> {
   return apiJson(`/api/context/journal/${encodeURIComponent(id)}/undo`, { method: "POST" });
 }
+
+/** Allow or block one of a repo's hooks or MCP servers for Claude turns (ADR 0051 decision 4). */
+export async function decideRepoGuard(messageId: string, itemId: string, decision: "allow" | "block"): Promise<{ message: ThreadMessage }> {
+  return apiJson("/api/repo-guard/decide", {
+    method: "POST",
+    body: JSON.stringify({ messageId, itemId, decision })
+  });
+}

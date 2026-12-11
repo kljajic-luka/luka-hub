@@ -40,6 +40,7 @@ import { classifyStep, DEFAULT_DENSITY, stepPhrase, type Density } from "../util
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
+import { RepoGuardCard } from "./RepoGuardCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
@@ -321,6 +322,14 @@ const MessageRow = memo(function MessageRow({
           </span>
           <div className="h-px flex-1 bg-hairline" />
         </div>
+      </div>
+    );
+  }
+
+  if (msg.role === "system" && meta.repoGuard) {
+    return (
+      <div className={riseClass.trim() || undefined}>
+        <RepoGuardCard messageId={msg.id} text={msg.content} card={meta.repoGuard} decisions={meta.repoGuardDecisions} />
       </div>
     );
   }

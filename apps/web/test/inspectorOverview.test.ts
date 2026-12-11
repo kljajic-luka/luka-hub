@@ -119,4 +119,12 @@ describe("Session overview headlines (ADR 0048 D2)", () => {
     expect(h.problems.map((p) => p.tone)).toEqual(["error", "warn", "warn"]);
     expect(healthSummary({ agents: [limited], runningCount: 0, now: now + 3_600_000 }).tone).toBe("ok");
   });
+
+  it("Health shows a Claude guard alarm even in a thread on another agent (ADR 0051)", () => {
+    const alarmed = agent({
+      alerts: [{ id: "bare-default", level: "error", title: "Claude Code now runs -p in bare mode", line: "Turns are stopped.", since: "2026-12-11T10:00:00Z" }]
+    });
+    const h = healthSummary({ agents: [alarmed], runningCount: 0, activeAgentId: "antigravity" });
+    expect(h).toMatchObject({ tone: "error", line: "Claude Code now runs -p in bare mode. Turns are stopped." });
+  });
 });

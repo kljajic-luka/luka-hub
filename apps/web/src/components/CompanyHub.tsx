@@ -323,7 +323,7 @@ export function CompanyHub({
         </header>
 
         {statusQueues && onOpenThread && (
-          <HomeStatusLists queues={statusQueues} workspaces={workspaces} onOpenThread={onOpenThread} />
+          <HomeStatusLists queues={statusQueues} workspaces={workspaces} onOpenThread={onOpenThread} alerts={agents.flatMap((a) => a.alerts ?? [])} />
         )}
 
         {/* Day one: nothing to resume yet, so the first thing offered is turning an intention into work. */}

@@ -129,6 +129,10 @@ export function healthSummary(input: {
   const problems: HealthSummary["problems"] = [];
   if (input.threadError) problems.push({ tone: "error", text: `Last run failed: ${input.threadError}` });
   if (input.tools?.gh.status === "blocked") problems.push({ tone: "error", text: `${input.tools.gh.name}: ${input.tools.gh.detail || "blocked"}` });
+  // Guard alarms count for every agent, used here or not: they change how the hub signs in.
+  for (const a of input.agents) {
+    for (const alert of a.alerts ?? []) problems.push({ tone: alert.level, text: `${alert.title}. ${alert.line}` });
+  }
   const active = input.agents.find((a) => a.id === input.activeAgentId);
   if (active && !active.available) {
     problems.push({ tone: "warn", text: `${active.displayName} is unavailable${active.unavailableReason ? `: ${active.unavailableReason}` : ""}` });
