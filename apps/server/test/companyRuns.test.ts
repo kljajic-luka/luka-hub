@@ -60,6 +60,8 @@ interface Setup {
   /** What the agent writes in the run's tree. */
   edits?: Record<string, string>;
   result?: TreeTest;
+  /** One per test run, before falling back to `result`. */
+  firstResults?: TreeTest[];
   mainFails?: boolean;
   ci?: "pass" | "fail";
   options?: Partial<CompanyBuilderOptions>;
@@ -75,7 +77,14 @@ function setup(o: Setup = {}) {
   git(repoDir, "config", "user.name", "Test Owner");
   git(repoDir, "config", "user.email", "owner@example.com");
   fs.mkdirSync(path.join(repoDir, "scripts"));
-  fs.writeFileSync(path.join(repoDir, "scripts", "check.sh"), "test ! -e GATE_FAILS\n");
+  fs.writeFileSync(
+    path.join(repoDir, "scripts", "check.sh"),
+    [
+      "if [ -e GATE_FAILS ]; then echo '✘ Test \"backup flags\" recorded an issue'; echo 'Build complete!' >&2; exit 1; fi",
+      "if [ -e GATE_FLAKES ] && [ ! -e .seen ]; then touch .seen; echo '✘ Test \"clock\" recorded an issue'; exit 1; fi",
+      ""
+    ].join("\n")
+  );
   git(repoDir, "add", "-A");
   git(repoDir, "commit", "--quiet", "-m", "chore: start");
   git(repoDir, "push", "--quiet", "origin", "HEAD:main");
@@ -132,7 +141,7 @@ function setup(o: Setup = {}) {
     test: async (_target, t) => {
       fs.mkdirSync(t.attachments, { recursive: true });
       fs.writeFileSync(path.join(t.attachments, "a.png"), screen(WIDTH * 20, WIDTH * 24));
-      return o.result ?? passing;
+      return o.firstResults?.shift() ?? o.result ?? passing;
     },
     ...o.options
   });
@@ -198,11 +207,23 @@ describe("a Go", () => {
     expect(s.gh.some((a) => a[1] === "create")).toBe(false);
   });
 
-  it("stops at the project's own gate", async () => {
+  it("stops at the project's own gate, saying what broke rather than how the build ended", async () => {
     const s = setup({ edits: { GATE_FAILS: "yes\n" } });
     await s.go();
     expect(s.run().checks).toMatchObject({ gate: "failed", tests: "failed" });
-    expect(s.run().status).toBe("failed");
+    expect(s.run()).toMatchObject({ status: "failed", reason: 'scripts/check.sh failed twice: ✘ Test "backup flags" recorded an issue' });
+  });
+
+  it("gives a flaky gate or QA test a second try, and says so", async () => {
+    const gate = setup({ edits: { GATE_FLAKES: "yes\n", "ios/App/Home.swift": "let title = 1\n" } });
+    await gate.go();
+    expect(gate.run().status).toBe("ready");
+    expect(gate.run().checks?.retried).toBe('check.sh: ✘ Test "clock" recorded an issue');
+
+    const ui = setup({ firstResults: [{ ...passing, failures: [{ ...failing, action: "testOther()", title: "UI test fails: Other" }] }] });
+    await ui.go();
+    expect(ui.run().status).toBe("ready");
+    expect(ui.run().checks?.retried).toBe("QA tests: UI test fails: Other");
   });
 
   it("starts no agent for something main no longer does", async () => {

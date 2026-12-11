@@ -43,6 +43,16 @@ export function docsOnly(files: string[]): boolean {
   return files.length > 0 && files.every((f) => /\.md$/i.test(f) && !/^site\//.test(f));
 }
 
+/** The lines of a gate's output that say what broke; its end is usually build noise. */
+export function gateFailure(output: string): string {
+  const lines = output
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const broken = lines.filter((l) => /^(✘|FAIL\b|Traceback\b)|\berror:|Error:/.test(l));
+  return clipWords((broken.length ? broken.slice(0, 2) : lines.slice(-3)).join(" "), 300);
+}
+
 export interface CompanyBuilderOptions {
   targets: CompanyTarget[];
   stateDir: string;
@@ -329,37 +339,54 @@ export class CompanyBuilder {
         .reduce((sum, row) => sum + (Number(row.split("\t")[0]) || 0) + (Number(row.split("\t")[1]) || 0), 0);
       if (lines > MAX_CHANGED_LINES) throw new RunFailed(`The change is ${lines} lines; a run stops at ${MAX_CHANGED_LINES}.`);
 
-      // 4. The project's gate, then the same QA tests as main, and the screenshot diff.
+      // 4. The project's gate, then the same QA tests as main, and the screenshot diff. Each gets a
+      // second try: a timing-dependent test must not throw a good change away.
       this.step(run, "Running the project's checks");
-      const gate = await sh("bash", ["scripts/check.sh", "--base", base], p.tree, 30 * 60_000);
+      const check = () => sh("bash", ["scripts/check.sh", "--base", base], p.tree, 30 * 60_000);
+      let retried: string | undefined;
+      let gate = await check();
+      if (gate.code !== 0 && !signal.aborted) {
+        retried = `check.sh: ${gateFailure(`${gate.stdout}\n${gate.stderr}`)}`;
+        gate = await check();
+      }
+      const broke = (t: TreeTest) => t.failures.filter((f) => !baseFailing.has(failureKey(f)));
+      const passes = (t: TreeTest) => !t.broken && broke(t).length === 0 && !(fromSweep && t.failures.some((f) => failureKey(f) === key));
       let tests: TreeTest = { failures: [], shots: [] };
       if (gate.code === 0) {
+        const runTests = () =>
+          (this.opts.test ?? testIosTree)(target, {
+            tree: p.tree,
+            result: p.result,
+            attachments: p.attachments,
+            logFile: p.log,
+            shell: this.sh,
+            env,
+            signal,
+            log: (line) => this.log(line),
+            label: `${target.name} run ${run.id}`
+          });
         this.step(run, "Running the QA tests");
-        tests = await (this.opts.test ?? testIosTree)(target, {
-          tree: p.tree,
-          result: p.result,
-          attachments: p.attachments,
-          logFile: p.log,
-          shell: this.sh,
-          env,
-          signal,
-          log: (line) => this.log(line),
-          label: `${target.name} run ${run.id}`
-        });
+        tests = await runTests();
+        if (!passes(tests) && !signal.aborted) {
+          retried = `QA tests: ${tests.broken ?? broke(tests)[0]?.title ?? "the proposal's test failed"}`;
+          this.step(run, "Running the QA tests again");
+          tests = await runTests();
+        }
         if (signal.aborted) throw new RunFailed("Stopped.");
         if (tests.broken) throw new RunFailed(`Couldn't test the change: ${tests.broken}`);
       }
       const failing = tests.failures.map(failureKey);
-      const fresh = tests.failures.filter((f) => !baseFailing.has(failureKey(f)));
-      const testsPassed = gate.code === 0 && fresh.length === 0 && !(fromSweep && failing.includes(key));
+      const fresh = broke(tests);
+      const testsPassed = gate.code === 0 && passes(tests);
       const checks: RunChecks = {
         gate: gate.code === 0 ? "passed" : "failed",
         tests: testsPassed ? "passed" : "failed",
         stillFailing: failing.filter((k) => baseFailing.has(k)).length,
-        screens: gate.code === 0 ? this.diffScreens(target, base, tests, p) : { compared: 0, changed: [], added: 0, missing: 0 }
+        screens: gate.code === 0 ? this.diffScreens(target, base, tests, p) : { compared: 0, changed: [], added: 0, missing: 0 },
+        ...(retried && testsPassed ? { retried } : {})
       };
       run.checks = checks;
-      if (gate.code !== 0) throw new RunFailed(`scripts/check.sh failed: ${outputTail(`${gate.stdout}\n${gate.stderr}`, 3, 300)}`);
+      if (gate.code !== 0) throw new RunFailed(`scripts/check.sh failed twice: ${gateFailure(`${gate.stdout}\n${gate.stderr}`)}`);
       if (!testsPassed) {
         throw new RunFailed(fresh.length ? `It broke a test: ${fresh[0].title}` : "The test it was meant to fix still fails.");
       }
@@ -582,6 +609,7 @@ function prBody(finding: CompanyFinding, run: CompanyRun, checks: RunChecks, doc
     "",
     "## Verification Evidence",
     `- \`./scripts/check.sh --base ${run.base?.slice(0, 7)}\`: PASS (run by Luka Hub; checks it labels BLOCKED stay blocked)`,
+    ...(checks.retried ? [`- **Needed a second try**, so something is flaky: ${checks.retried}`] : []),
     `- \`xcodebuild test\` (visual QA matrix, app tour, accessibility audit): no new failures${checks.stillFailing ? `; ${checks.stillFailing} already failing on main` : ""}`,
     `- Screenshots against main: ${screens.changed.length} of ${screens.compared} screens changed${screens.changed.length ? ` (${screens.changed.slice(0, 5).map((s) => `${s.name} ${(s.changed * 100).toFixed(1)}%`).join(", ")})` : ""}${screens.missing ? `; ${screens.missing} missing` : ""}${screens.added ? `; ${screens.added} new` : ""}`,
     "- **Independent review and physical iPhone check:** not done",

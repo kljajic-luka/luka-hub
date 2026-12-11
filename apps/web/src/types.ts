@@ -1400,6 +1400,7 @@ export interface ProjectRun {
     gate: "passed" | "failed";
     tests: "passed" | "failed";
     stillFailing: number;
+    retried?: string;
     screens: {
       compared: number;
       added: number;

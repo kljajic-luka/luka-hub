@@ -46,6 +46,7 @@ export function checksLine(checks: NonNullable<ProjectRun["checks"]>): string {
   } else if (checks.gate === "passed") parts.push("no screens to compare");
   if (screens.missing) parts.push(`${screens.missing} missing`);
   if (checks.stillFailing) parts.push(`${checks.stillFailing} already failing on main`);
+  if (checks.retried) parts.push("a flaky check needed a second try");
   return parts.join(" · ");
 }
 

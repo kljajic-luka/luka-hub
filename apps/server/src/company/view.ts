@@ -29,6 +29,7 @@ export interface RunView extends Omit<CompanyRun, "checks" | "project" | "base">
     gate: "passed" | "failed";
     tests: "passed" | "failed";
     stillFailing: number;
+    retried?: string;
     screens: {
       compared: number;
       added: number;

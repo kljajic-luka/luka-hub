@@ -18,6 +18,8 @@ export interface RunChecks {
   /** Tests that fail on the branch and already failed on main. */
   stillFailing: number;
   screens: { compared: number; changed: ScreenChange[]; added: number; missing: number };
+  /** Passed only on a second try: what failed the first time. */
+  retried?: string;
 }
 
 export interface CompanyRun {
