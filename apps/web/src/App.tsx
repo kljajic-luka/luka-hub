@@ -25,6 +25,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import {
   ApiError,
   captureContext,
+  collectResearchRun,
   compactThreadSession,
   createProject,
   createThread,
@@ -41,6 +42,7 @@ import {
   fetchLessons,
   fetchMeWithPolicy,
   fetchOutputs,
+  fetchResearchRuns,
   fetchReviewItems,
   fetchTelemetry,
   fetchThread,
@@ -149,6 +151,7 @@ import type {
   KickoffPlanData,
   LessonRecord,
   PendingReviewSummary,
+  ResearchRunRecord,
   ReviewItemRecord,
   RoleSourceView,
   RunOutputRecord,
@@ -361,6 +364,14 @@ export function App() {
   batonByThreadRef.current = batonByThread;
   const [batonBusy, setBatonBusy] = useState(false);
   const [pollingDrop, setPollingDrop] = useState(false);
+  const [researchByThread, setResearchByThread] = useState<
+    Record<string, { runs: ResearchRunRecord[]; weeklyRuns: number }>
+  >({});
+  const researchByThreadRef = useRef<
+    Record<string, { runs: ResearchRunRecord[]; weeklyRuns: number }>
+  >({});
+  researchByThreadRef.current = researchByThread;
+  const [collectingResearchId, setCollectingResearchId] = useState<string | null>(null);
 
   const [selectedAgentByThread, setSelectedAgentByThread] = useState<Record<string, string>>({});
   const [selectedPersona, setSelectedPersona] = useState<string>("pm");
@@ -927,6 +938,21 @@ export function App() {
     async () => undefined
   );
 
+  const loadThreadResearch = useCallback(async (threadId: string) => {
+    try {
+      const res = await fetchResearchRuns(threadId);
+      setResearchByThread((prev) => ({
+        ...prev,
+        [threadId]: res.enabled
+          ? { runs: res.runs, weeklyRuns: res.weeklyRuns }
+          : { runs: [], weeklyRuns: 0 }
+      }));
+      return res;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const loadThreadMessages = useCallback(
     async (threadId: string, opts?: { syncSelectedAgent?: boolean }) => {
       const seq = (threadLoadSeqRef.current[threadId] ?? 0) + 1;
@@ -935,6 +961,7 @@ export function App() {
       try {
         const data = await fetchThread(threadId);
         if (threadLoadSeqRef.current[threadId] !== seq) return data.thread;
+        void loadThreadResearch(threadId);
 
         updateThreadMessages(threadId, (previous) => {
           const activityById = new Map(previous.map((message) => [message.id, message.metadata]));
@@ -991,7 +1018,7 @@ export function App() {
         throw err;
       }
     },
-    [setSelectedAgentForThread, updateThreadMessages]
+    [loadThreadResearch, setSelectedAgentForThread, updateThreadMessages]
   );
 
   const refreshAll = useCallback(
@@ -1340,6 +1367,62 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [hasPendingGrok, activeWorkspaceId, loadThreadMessages]);
+
+  const activeResearchRuns = activeThreadId ? (researchByThread[activeThreadId]?.runs ?? []) : [];
+  const activeResearchWeeklyRuns = activeThreadId
+    ? (researchByThread[activeThreadId]?.weeklyRuns ?? 0)
+    : 0;
+  const hasOpenResearch = activeResearchRuns.some(
+    (r) => r.status === "sent" || r.status === "researching" || (r.status === "ready" && !r.prStatus && !r.decisionMessageId)
+  );
+
+  useEffect(() => {
+    if (!hasOpenResearch || !activeThreadId || viewMode !== "thread") return;
+    const tid = activeThreadId;
+    const wsId = activeWorkspaceId;
+    let cancelled = false;
+    let polling = false;
+    async function pollResearch() {
+      if (cancelled || polling) return;
+      polling = true;
+      try {
+        const prevRuns = researchByThreadRef.current[tid]?.runs ?? [];
+        const res = await loadThreadResearch(tid);
+        if (cancelled || !res) return;
+        const settledNow = res.runs.some((next) => {
+          const prev = prevRuns.find((p) => p.id === next.id);
+          return (
+            !prev ||
+            prev.status !== next.status ||
+            prev.decisionMessageId !== next.decisionMessageId ||
+            prev.prStatus !== next.prStatus
+          );
+        });
+        if (settledNow) {
+          void loadThreadMessages(tid).catch(() => undefined);
+          if (wsId) {
+            void fetchOutputs({ workspaceId: wsId })
+              .then((outList) => setOutputs(outList))
+              .catch(() => undefined);
+          }
+        }
+      } finally {
+        polling = false;
+      }
+    }
+    const interval = window.setInterval(() => {
+      if (typeof document === "undefined" || !document.hidden) void pollResearch();
+    }, 5000);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) void pollResearch();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [hasOpenResearch, activeThreadId, activeWorkspaceId, viewMode, loadThreadResearch, loadThreadMessages]);
 
   useEffect(() => {
     if (booting || viewMode !== "thread" || !activeThreadId) return;
@@ -3105,6 +3188,48 @@ export function App() {
     }
   }, [loadThreadMessages, pollingDrop, setThreadError, showToast]);
 
+  const handleCollectResearchAgain = useCallback(
+    async (runId: string) => {
+      const tid = activeThreadIdRef.current;
+      const wsId = activeWorkspaceIdRef.current;
+      if (collectingResearchId) return;
+      setCollectingResearchId(runId);
+      try {
+        const res = await collectResearchRun(runId);
+        if (tid) {
+          setResearchByThread((prev) => {
+            const existing = prev[tid]?.runs ?? [];
+            const nextRuns = existing.some((r) => r.id === res.run.id)
+              ? existing.map((r) => (r.id === res.run.id ? res.run : r))
+              : [...existing, res.run];
+            return { ...prev, [tid]: { runs: nextRuns, weeklyRuns: res.weeklyRuns } };
+          });
+          if (res.run.status === "ready") {
+            await loadThreadMessages(tid);
+            if (wsId) {
+              void fetchOutputs({ workspaceId: wsId })
+                .then((outList) => setOutputs(outList))
+                .catch(() => undefined);
+            }
+          }
+        }
+        showToast(
+          res.run.status === "ready"
+            ? "Research report landed"
+            : "Woke the Gemini Grok Bot to collect",
+          "success"
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to collect research run";
+        setThreadError(tid, msg);
+        showToast(msg, "error");
+      } finally {
+        setCollectingResearchId(null);
+      }
+    },
+    [collectingResearchId, loadThreadMessages, setThreadError, showToast]
+  );
+
   // 2-Step Review Chain Execution (Always pauses between Step 1 and Step 2)
   async function handleStartChain(preset: TwoStepChainPreset, goalPrompt: string) {
     if (activeThread && runsByThreadRef.current[activeThread.id]) return;
@@ -4401,6 +4526,11 @@ export function App() {
                       onRunErrorAction={handleRunErrorAction}
                       onSaveWhatWeLearned={handleSaveWhatWeLearned}
                       onAnswerQuestions={handleAnswerQuestions}
+                      researchRuns={activeResearchRuns}
+                      researchWeeklyRuns={activeResearchWeeklyRuns}
+                      threadOutputs={outputs}
+                      collectingResearchId={collectingResearchId}
+                      onCollectResearchAgain={handleCollectResearchAgain}
                     />
                   )}
                 </div>

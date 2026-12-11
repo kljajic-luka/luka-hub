@@ -23,6 +23,7 @@ import type {
   PersonaInfo,
   GrokRequestRecord,
   KickoffPlanData,
+  ResearchRunRecord,
   RunOutputRecord,
   ThreadMessage,
   ThreadMode
@@ -36,6 +37,7 @@ import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
+import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { ThinkingActivityPanel } from "./ThinkingActivityPanel.tsx";
@@ -86,6 +88,11 @@ interface MessageListProps {
     answers: Record<string, string | string[]>,
     formattedReply: string
   ) => Promise<void>;
+  researchRuns?: ResearchRunRecord[];
+  researchWeeklyRuns?: number;
+  threadOutputs?: RunOutputRecord[];
+  collectingResearchId?: string | null;
+  onCollectResearchAgain?: (runId: string) => Promise<void>;
 }
 
 interface MessageRowProps {
@@ -139,6 +146,11 @@ interface MessageRowProps {
     answers: Record<string, string | string[]>,
     formattedReply: string
   ) => Promise<void>;
+  researchRuns?: ResearchRunRecord[];
+  researchWeeklyRuns?: number;
+  threadOutputs?: RunOutputRecord[];
+  collectingResearchId?: string | null;
+  onCollectResearchAgain?: (runId: string) => Promise<void>;
 }
 
 const MessageRow = memo(function MessageRow({
@@ -751,7 +763,12 @@ export function MessageList({
   distilling,
   onRunErrorAction,
   onSaveWhatWeLearned,
-  onAnswerQuestions
+  onAnswerQuestions,
+  researchRuns,
+  researchWeeklyRuns = 0,
+  threadOutputs,
+  collectingResearchId,
+  onCollectResearchAgain
 }: MessageListProps) {
   const [grokReplyDrafts, setGrokReplyDrafts] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -771,6 +788,29 @@ export function MessageList({
   const lastAssistantId = useMemo(
     () => [...messages].reverse().find((m) => m.role === "assistant")?.id,
     [messages]
+  );
+
+  const researchById = useMemo(
+    () => new Map((researchRuns ?? []).map((r) => [r.id, r])),
+    [researchRuns]
+  );
+  const outputById = useMemo(
+    () => new Map((threadOutputs ?? []).map((o) => [o.id, o])),
+    [threadOutputs]
+  );
+  const firstMessageByResearchRun = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of messages) {
+      const rid = m.role === "system" ? m.metadata?.researchRun : undefined;
+      if (rid && researchById.has(rid) && !map.has(rid)) {
+        map.set(rid, m.id);
+      }
+    }
+    return map;
+  }, [messages, researchById]);
+  const unanchoredResearchRuns = useMemo(
+    () => (researchRuns ?? []).filter((r) => !firstMessageByResearchRun.has(r.id)),
+    [researchRuns, firstMessageByResearchRun]
   );
 
   useEffect(() => {
@@ -842,6 +882,26 @@ export function MessageList({
   return (
     <div className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg, idx) => {
+        const researchRunId = msg.role === "system" ? msg.metadata?.researchRun : undefined;
+        if (researchRunId) {
+          const run = researchById.get(researchRunId);
+          if (run) {
+            if (firstMessageByResearchRun.get(researchRunId) !== msg.id) {
+              return null;
+            }
+            return (
+              <ResearchCard
+                key={`research-${run.id}`}
+                run={run}
+                weeklyRuns={researchWeeklyRuns}
+                linkedOutput={run.outputId ? outputById.get(run.outputId) : undefined}
+                collecting={collectingResearchId === run.id}
+                onOpenOutput={onOpenOutput}
+                onCollectAgain={onCollectResearchAgain}
+              />
+            );
+          }
+        }
         const isStreamingThis = streamingMessageId === msg.id;
         const grokReqId = msg.metadata?.grokRequestId;
         const pendingGrokRecord = grokReqId ? pendingById.get(grokReqId) : undefined;
@@ -897,6 +957,17 @@ export function MessageList({
           />
         );
       })}
+      {unanchoredResearchRuns.map((run) => (
+        <ResearchCard
+          key={`research-${run.id}`}
+          run={run}
+          weeklyRuns={researchWeeklyRuns}
+          linkedOutput={run.outputId ? outputById.get(run.outputId) : undefined}
+          collecting={collectingResearchId === run.id}
+          onOpenOutput={onOpenOutput}
+          onCollectAgain={onCollectResearchAgain}
+        />
+      ))}
     </div>
   );
 }
