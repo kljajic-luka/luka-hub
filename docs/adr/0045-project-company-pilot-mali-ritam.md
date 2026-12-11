@@ -54,7 +54,7 @@ Most of the self-improvement machinery already exists, but it only improves the 
 - `apps/server/src/company/iosSweep.ts`: the nightly sweep. On a fresh worktree of `origin/main` it runs XcodeGen, picks an available iPhone simulator, runs the visual QA matrix, the app tour and the standard-size accessibility audit, proposes failing tests (read from `xcresulttool get test-results summary`, as Mali Ritam's own CI does) and a main that does not build, and keeps the attached screenshots as that commit's baseline (`.hub/company/maliritam/baselines/<sha>/`, a week kept).
 - `npm run company -- sweep|list|status|targets` and `npm run setup:launchd -- --company --install` (every night at 02:37).
 
-Not verified yet: no Mac with Xcode and a Mali Ritam clone was available, so the `xcresulttool export attachments` manifest format comes from Xcode's documentation and the first real sweep on the mini checks it.
+First real sweep (2026-12-11, Mac mini, Xcode 27.2, iPhone 18 Pro simulator, Mali Ritam `3a83943`): 8 minutes, 54 screenshots kept, 2 proposals: the screenshot matrix test still waits for the old welcome line, so it captures none of its 11 scenarios, and the accessibility audit fails contrast on four welcome-screen elements (both privacy/terms links, the dot between them, and the CSV import line). The `xcresulttool` summary and attachment formats matched the parsers; the sweep log folder had to exist before the first command (fixed).
 
 To switch it on, on the Mac mini after the cutover:
 
