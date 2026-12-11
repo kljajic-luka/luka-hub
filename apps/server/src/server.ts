@@ -2,6 +2,7 @@ import { CraftLabError, saveCraftTokens, validateCraftSave } from "./craftLab.js
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
+import { MemoryConflictError, MemoryJournal, memoryJournalView, safeMemoryPath, type MemoryRoot, type MemoryWriteSource } from "./memoryJournal.js";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -769,6 +770,55 @@ export function createAppServer(deps: AppServerDeps) {
       defaultMaxChars
     });
     return { workspace, store };
+  };
+
+  // Memory journal (ADR 0048 D5): every hub write to a memory or instruction file, with the
+  // file's previous content, for the inspector's "Learned this session" and its Undo.
+  const memoryJournal = new MemoryJournal(path.join(hubDir, ".hub", "memory-journal.jsonl"));
+  const memoryRootsFor = (store: LayeredContextStore): MemoryRoot[] => {
+    const roots: MemoryRoot[] = [
+      { layer: "global", dir: store.brainDir, entries: ["PROFILE.md", "AGENTS.md", "STATE.md", "ideas", "adr", "decisions", "lessons"] }
+    ];
+    const ps = store.projectStore;
+    if (store.projectDir && ps) {
+      const entries = [
+        "AGENTS.md",
+        "CLAUDE.md",
+        ps.statePath,
+        ps.handoffPath,
+        ps.ideasDir,
+        ps.adrDir,
+        ps.decisionsFilePath ?? ps.decisionsDir,
+        ps.lessonsFilePath ?? ps.lessonsDir
+      ].filter((e): e is string => Boolean(e));
+      roots.push({ layer: "project", dir: store.projectDir, entries: [...new Set(entries)] });
+    }
+    return roots;
+  };
+  const journaled = async <T>(
+    store: LayeredContextStore,
+    workspaceId: string,
+    source: MemoryWriteSource,
+    threadId: string | null,
+    fn: () => Promise<T>
+  ): Promise<T> => {
+    const { result } = await memoryJournal.around({ workspaceId, threadId, source, roots: memoryRootsFor(store) }, fn);
+    return result;
+  };
+  /** The absolute path of an editable memory file, or a 403 when the path is not one. */
+  const memoryFilePath = (store: LayeredContextStore, layer: string, relPath: string): string => {
+    const root = memoryRootsFor(store).find((r) => r.layer === layer);
+    if (!root) throw new HttpError(404, `No ${layer} memory for this workspace`);
+    const clean = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+    const allowed =
+      /\.(md|markdown)$/i.test(clean) &&
+      root.entries.some((e) => clean === e || clean.startsWith(`${e}/`));
+    if (!allowed) throw new HttpError(403, `${relPath} is not a memory file`);
+    try {
+      return safeMemoryPath(root.dir, clean);
+    } catch {
+      throw new HttpError(403, `${relPath} is not a memory file`);
+    }
   };
 
   /**
@@ -5964,9 +6014,60 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
+  app.get("/api/context/memory-file", async (c) => {
+    const { workspace, store } = resolveWorkspaceContext(c.req.query("workspaceId") || undefined);
+    const layer = c.req.query("layer") ?? "";
+    const relPath = c.req.query("path") ?? "";
+    const abs = memoryFilePath(store, layer, relPath);
+    let content: string | null = null;
+    try {
+      content = await fs.readFile(abs, "utf8");
+    } catch {
+      content = null;
+    }
+    return c.json({ workspaceId: workspace.id, layer, path: relPath, exists: content !== null, content: content ?? "" });
+  });
+
+  app.put("/api/context/memory-file", async (c) => {
+    const body = await readJsonBody<{ workspaceId?: string; threadId?: string | null; layer?: string; path?: string; content?: string }>(c);
+    if (typeof body.content !== "string") throw new HttpError(400, "content is required");
+    const { workspace, store } = resolveWorkspaceContext(body.workspaceId);
+    const abs = memoryFilePath(store, body.layer ?? "", body.path ?? "");
+    const content = body.content;
+    const { entries } = await memoryJournal.around(
+      { workspaceId: workspace.id, threadId: body.threadId ?? null, source: "edit", roots: memoryRootsFor(store) },
+      async () => {
+        await fs.mkdir(path.dirname(abs), { recursive: true });
+        await fs.writeFile(abs, content);
+      }
+    );
+    return c.json({ workspaceId: workspace.id, entry: entries[0] ? memoryJournalView(entries[0]) : null });
+  });
+
+  app.get("/api/context/journal", async (c) => {
+    const { workspace } = resolveWorkspaceContext(c.req.query("workspaceId") || undefined);
+    const entries = await memoryJournal.list({ workspaceId: workspace.id, since: c.req.query("since") ?? null });
+    return c.json({ workspaceId: workspace.id, entries });
+  });
+
+  app.post("/api/context/journal/:id/undo", async (c) => {
+    const id = c.req.param("id");
+    const entry = await memoryJournal.get(id);
+    if (!entry) throw new HttpError(404, "That change is no longer in the journal.");
+    const { store } = resolveWorkspaceContext(entry.workspaceId);
+    const roots = memoryRootsFor(store);
+    try {
+      const undone = await memoryJournal.undo(id, (layer) => roots.find((r) => r.layer === layer)?.dir ?? null);
+      return c.json({ entry: memoryJournalView(undone) });
+    } catch (err) {
+      if (err instanceof MemoryConflictError) throw new HttpError(409, err.message);
+      throw err;
+    }
+  });
+
   app.post("/api/context/state", async (c) => {
     const body = await readJsonBody<
-      Partial<SessionSummary> & { adr?: AdrInput; workspaceId?: string }
+      Partial<SessionSummary> & { adr?: AdrInput; workspaceId?: string; threadId?: string }
     >(c);
     const workspaceId = body.workspaceId ?? c.req.query("workspaceId") ?? undefined;
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
@@ -5976,7 +6077,7 @@ export function createAppServer(deps: AppServerDeps) {
       next: Array.isArray(body.next) ? body.next : [],
       openQuestions: Array.isArray(body.openQuestions) ? body.openQuestions : []
     };
-    const result = await endSession(store, summary, body.adr);
+    const result = await journaled(store, workspace.id, "state", body.threadId ?? null, () => endSession(store, summary, body.adr));
     return c.json({
       workspaceId: workspace.id,
       ...result,
@@ -5991,11 +6092,11 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const workspaceId = body.workspaceId ?? c.req.query("workspaceId") ?? undefined;
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const created = await store.appendIdea({
+    const created = await journaled(store, workspace.id, "idea", null, () => store.appendIdea({
       agent: body.agent || "user",
-      title: body.title,
-      body: body.body
-    });
+      title: body.title!,
+      body: body.body!
+    }));
     return c.json({ workspaceId: workspace.id, ...created }, 201);
   });
 
@@ -6006,12 +6107,12 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const workspaceId = body.workspaceId ?? c.req.query("workspaceId") ?? undefined;
     const { workspace, store } = resolveWorkspaceContext(workspaceId);
-    const created = await store.addAdr({
-      title: body.title,
-      context: body.context,
-      decision: body.decision,
+    const created = await journaled(store, workspace.id, "adr", null, () => store.addAdr({
+      title: body.title!,
+      context: body.context!,
+      decision: body.decision!,
       consequences: body.consequences || "None noted."
-    });
+    }));
     return c.json({ workspaceId: workspace.id, ...created }, 201);
   });
 
@@ -6084,14 +6185,14 @@ export function createAppServer(deps: AppServerDeps) {
         `Decisions for ${workspace.name} live in ${decisionsSource.path}; edit that file in the repo.`
       );
     }
-    const result = await store.addDecision({
-      topic: body.topic,
-      decision: body.decision,
+    const result = await journaled(store, workspace.id, "decision", null, () => store.addDecision({
+      topic: body.topic!,
+      decision: body.decision!,
       why: body.why?.trim() || "Recorded in hub.",
       supersedes: body.supersedes ?? null,
       changeSummary: body.changeSummary ?? null,
       source: body.source ?? "luka"
-    });
+    }));
     return c.json(
       {
         workspaceId: workspace.id,
@@ -6138,12 +6239,12 @@ export function createAppServer(deps: AppServerDeps) {
         `Lessons for ${workspace.name} live in ${lessonsSource.path}; approve a drafted lesson from a thread so it's committed with the work.`
       );
     }
-    const record = await store.addLesson({
-      title: body.title,
-      lesson: body.lesson,
+    const record = await journaled(store, workspace.id, "lesson", null, () => store.addLesson({
+      title: body.title!,
+      lesson: body.lesson!,
       context: body.context ?? null,
       source: body.source ?? "luka"
-    });
+    }));
     return c.json(
       {
         workspaceId: workspace.id,
@@ -6279,13 +6380,13 @@ export function createAppServer(deps: AppServerDeps) {
       payload?: Record<string, unknown>;
     }>(c).catch(() => ({}));
     const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
-    const result = await approveReviewItem({
+    const result = await journaled(store, workspace.id, "review", existing.threadId ?? null, () => approveReviewItem({
       db,
       store,
       workspace,
       itemId,
       edits: body
-    });
+    }));
     return c.json(result);
   });
 
@@ -6315,13 +6416,13 @@ export function createAppServer(deps: AppServerDeps) {
       target: undefined
     }));
     const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
-    const result = await graduateReviewItem({
+    const result = await journaled(store, workspace.id, "review", existing.threadId ?? null, () => graduateReviewItem({
       db,
       store,
       workspace,
       itemId,
       target: body.target === "verify-check" ? "verify-check" : "agents-rule"
-    });
+    }));
     return c.json(result);
   });
 
@@ -6745,12 +6846,15 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.post("/api/context/capture", async (c) => {
     const body = await readJsonBody<CaptureRequestBody>(c);
-    const result = await handleContextCapture({
-      body,
-      db,
-      resolveWorkspaceContext,
-      adapterMap
-    });
+    const capture = resolveWorkspaceContext(body.workspaceId);
+    const result = await journaled(capture.store, capture.workspace.id, "capture", body.threadId ?? null, () =>
+      handleContextCapture({
+        body,
+        db,
+        resolveWorkspaceContext,
+        adapterMap
+      })
+    );
     return c.json(result.payload, result.status);
   });
 

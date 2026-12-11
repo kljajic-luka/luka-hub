@@ -4,7 +4,7 @@
 - Agent: Claude Code
 - Decisions: [ADR 0048](../adr/0048-premium-craft-redesign.md)
 - Report: [docs/research/2026-12-11-ux-premium-craft/](../research/2026-12-11-ux-premium-craft/ledger.md). Full text in `text.md`; slice N of its section 7 is ledger row `U` + N.
-- Status: Phase A built (PRs #120, #121, #122, #124, #125, #126, #127 and the A7 PR). Phase B built (#130 B1, #131 iPhone theme fix, #132 B2, #133 B3, #134 B4, and the B5 PR). Phase C ready to start; its kickoff is at the end.
+- Status: Phases A to D built. Phase D shipped D1 #148, D2 #150, D3 #151, D4 #152 and the D5 PR. Phase E proper (E2, accessibility bridge) is ready to start; its kickoff is after the Phase D kickoff. The feel session (E1, E3, E4) is not started.
 
 ## How every phase session works
 
@@ -93,7 +93,7 @@ Kickoff: below, after the Phase C kickoff.
 | E5 → identity session | Companion v2, On by default, event-only [24] |
 | E6 → identity session | App icon: 3 SVG layer variants, mock Dock render at 16/32/1024 in six appearances; Luka picks and drags layers into Icon Composer [25] |
 
-Kickoff: not written yet.
+Kickoff: below, after the Phase D kickoff. Phase E proper is E2 only; E1, E3 and E4 belong to the feel session, E5 and E6 to the identity session.
 
 ### Phase F: native
 
@@ -286,6 +286,54 @@ You're starting Phase D (inspector) of the premium craft redesign of Luka Hub: t
 Then post the phase gallery in a hub thread, write the Phase E kickoff into the execution plan in this shape (E1, E3–E6 run as focused sessions; Phase E proper is E2), update `STATE.md`, and finish with "Finalized" or the exact next moves.
 
 Ask Luka (interactive questions, recommended option first) only when a decision isn't covered by ADR 0048 or the report. For example: which scope Changes opens on, or whether per-hunk revert asks for confirmation.
+
+## Phase E kickoff: E2 accessibility bridge (copy everything below the line into a new Claude Code session in this repo)
+
+---
+
+You're building Phase E of the premium craft redesign of Luka Hub. Phase E proper is one slice, **E2: the accessibility bridge and the focus ring** (report slice 22, ledger U22). Other sessions own the rest of Phase E: the feel session has E1 (motion tokens), E3 (haptics) and E4 (sounds), and the identity session has E5 and E6, both already built. Phases A to D are built. Use what they left you rather than rebuilding it.
+
+**Read first, in this order:**
+1. `AGENTS.md`, `docs/LESSONS.md`, and `docs/adr/0048-premium-craft-redesign.md`. Decision 15 holds Luka's Phase D choices.
+2. In `docs/ideas/2026-12-11-premium-craft-execution-plan.md`: the "How every phase session works" rules, the focused-sessions table and the Phase E table.
+3. In `docs/research/2026-12-11-ux-premium-craft/text.md`: section 4.7 (Reduce Motion and other accessibility modes), the 4.1 colour tables (`accent-text` is the focus ring), and slice 22 in section 7 Phase E.
+4. `docs/ui-spec.md`, especially the inspector sections Phase D added: shell, overview, Changes review, Files and Context.
+5. **Luka's craft notes, before anything else you change.** With the hub running, open `GET /api/findings?invariant=craft`. Act on the ones about focus, contrast or accessibility, and say in the PR which notes the slice settles. At the end of Phase D there were none.
+
+**What exists today:**
+- **Reduce Motion:** CSS only. `@media (prefers-reduced-motion: reduce)` in `apps/web/src/styles.css` turns the transitions into cross-fades, and the inspector's spring stops (`.inspector-shell` under reduced motion). No native flag comes over the bridge.
+- **Increase Contrast:** a single `@media (prefers-contrast: more)` block in `styles.css`. No native flag.
+- **Reduce Transparency:** nothing yet. The CSS query doesn't work in Safari or WKWebView, so the Mac and iPhone shells have to send it. The Mac shell is `apps/mac/Sources/main.swift` (WKWebView; the page talks to it through `lukaMac`, which D1's inspector menu item uses). The iPhone shell is `apps/ios/LukaHub`, with the bridge in `AppBridge.swift`.
+- **Focus ring:** `:focus-visible` in `styles.css` draws 2 px `--color-accent` at a 2 px offset. The spec wants `accent-text` (`--color-accent-fg`), 9.4:1 on canvas. `.buddy-button` and `.buddy-menu-item` have their own focus styles: leave them to the identity session's owner unless they fail the check.
+- **Sticky UI that can hide focus (SC 2.4.11):** the composer, the 52 px inspector header, the Changes batch bar (`data-craft="comment-batch"`) and the toolbar.
+- **Craft gate:** `npm run craft` (`ops/qa/craft/config.mjs`). `inspector`, `inspector-overview`, `changes-review`, `review-comments` and `files-context` are enforced; keep them green. `keyboard-motion` is a report until E1.
+
+**Lessons from Phase D:**
+- A worktree's `node_modules` can go stale against `main`. Run `npm ci` and re-link `@luka-ai-hub/*` before trusting a typecheck error from a package you didn't touch.
+- Craft checks share one browser profile. Clear the `luka_hub_*` localStorage keys a check depends on at its start and at its end.
+- The QA hub's Claude CLI is unavailable, so Health reports it. Stub `/api/telemetry` with `page.addInitScript` when a check needs every agent available.
+- A click dispatched from page script has `detail: 0`, which looks like the keyboard. Send a `MouseEvent` with `detail: 1` when a check needs a pointer click.
+
+**Goal:** the app follows the system's accessibility settings on the Mac, the iPhone and the web, and keyboard focus is always visible. One PR, or two if the native half grows big:
+- **Flags:** `data-reduce-motion`, `data-reduce-transparency`, `data-increase-contrast` and (iPhone) `data-cross-fade` on `<html>`.
+  - On the web they come from the media queries.
+  - In the shells they come from the native settings: `NSWorkspace.accessibilityDisplayShould…` with its change notification on the Mac, `UIAccessibility` with its notifications on the iPhone.
+  - Each change reaches the page within 1 s, without a reload.
+- **Reduce Transparency:** no computed `backdrop-filter` anywhere, the sidebar on solid `surface-sidebar`, and native glass off.
+- **Increase Contrast:** rings switch to `text-tertiary` (≥ 3:1), dividers become visible, companion pills get a 1 px solid outline.
+- **Focus ring:** 2 px `accent-text` at a 2 px offset, ≥ 3:1 against every colour next to it, in dark and light. No focused element is ever fully hidden by sticky UI.
+- **Reduce Motion:** go beyond the CSS. Translate and scale go to 0, press shows a background change instead, and haptics stay. Spring curves belong to the feel session: if E1 hasn't merged, use the existing tokens and don't tune springs.
+
+**Done means:**
+- Attributes update within 1 s of a settings change on the Mac and the iPhone. Record it, or show the native setting flipping in a short recording.
+- With Reduce Transparency on, no element has a computed `backdrop-filter`. Make this a craft check that sets the attribute.
+- The focus ring measures 9.4:1 on canvas and ≥ 3:1 against adjacent colours in both themes. Add a craft check that tabs through the main surfaces and checks the ring is visible and not covered (SC 2.4.11).
+- Before/after shots at 1440 and 390 px, dark and light, with each flag on (`npm run craft:gallery`).
+- Ledger U22 is set to `built`, `docs/ui-spec.md` has an accessibility section, and the craft notes the slice settles are marked resolved.
+
+Then post the phase gallery in a hub thread, write the Phase F kickoff into this plan (F4 and F5 belong to the iPhone session; F1–F3 and F6 are Phase F proper), update `STATE.md`, and finish with "Finalized" or the exact next moves.
+
+Ask Luka (interactive questions, recommended option first) only about decisions ADR 0048 and the report don't cover. For example: whether Increase Contrast also thickens the focus ring, or whether the web build reads `prefers-reduced-transparency` where a browser supports it.
 
 ## Companion behaviour kickoff (done 2026-12-11 in #149; kept for the record)
 

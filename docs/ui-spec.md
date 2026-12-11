@@ -274,6 +274,23 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Comments (D4):** hovering a diff line shows a + at its edge. A comment is anchored to the new-side line, or to the old side for a removed line, and is kept per thread as a draft (`utils/reviewComments.ts`). A bar reads "N comments · Send to agent ⌘↩". Nothing is sent until ⌘↩, from anywhere in the review. Then every comment goes to the agent as **one** message, in file and line order, each with its quoted line. The message goes through the composer's queue, so it waits behind a running turn.
 - **Proof:** the craft gate's `changes-review` check (enforced). ⌘⇧D opens on Last turn showing only the last turn's file, All shows both fixture files, one Viewed reads "1 of 2 viewed", and split view appears at a 1100 px pane and not at a 720 px one. `review-comments` (enforced) drafts two comments and sees no chat turn start, then one turn carrying both after ⌘↩. `apps/server/test/gitHunk.test.ts` checks a hunk revert against real `git checkout -p` (answering y, n).
 
+### Files and Context drill-ins (ADR 0048 D5, report 5.4)
+- **Files** (⌥⌘2): outputs grouped by run, newest run first. Each group's header is the prompt that started the run, its time and its agent (`groupOutputsByRun` in `utils/contextBreakdown.ts`). The filter chips stay. A card opens the wide preview. **Send feedback on this** puts "Feedback on <title> (<path>): " in the composer after any draft and focuses it. On the phone it also closes the sheet.
+- **Context** (⌥⌘3) starts with three sections (`components/inspector/ContextDetail.tsx`):
+  - **Context window:** the composer meter's % and tokens over a bar of five categories, each with a legend row of tokens and %.
+    - **Instructions** and **Memory** are measured: the size of what the hub injects (rules, profile and personas, then state, ideas, ADRs, decisions and lessons), at 4 characters a token.
+    - **Tools** and **Files read** are estimates, marked ≈. Tools is a fixed size per agent for its own system prompt and tool definitions. Files read is 1.5K tokens for each distinct file a Read step opened, or more if the step shows more.
+    - **Conversation** is the rest.
+    - Categories fill in that order and never past what the agent reports. The whole-number %s use largest-remainder rounding, so they always add up to the meter (Luka, ADR 0048 decision 15).
+  - **Loaded now:** the files the hub put in the prompt, largest first, each with a badge (global, project, or auto for the hub's recent turns) and its size. A single Markdown file has **Edit**, an inline editor with Save (⌘↩) and Cancel (Esc). Saving offers **Undo** for 8 s.
+  - **Learned this session:** every memory write the hub made since the thread started, each with **Undo**: panel edits, STATE.md updates, ideas, ADRs, decisions, lessons, captures and approved review items.
+    - The server keeps a journal with each file's previous content (`apps/server/src/memoryJournal.ts`, `.hub/memory-journal.jsonl`): `GET /api/context/journal`, `POST /api/context/journal/:id/undo`, and `GET`/`PUT /api/context/memory-file`.
+    - Undo refuses (409) when the file changed after that write, so it never throws away later work. An undone write stays listed, struck through.
+  - Below these come the project-memory sections from before: Distill, STATE.md, Ideas, Decisions, Lessons and Global Brain sync.
+- **Proof:**
+  - The craft gate's `files-context` check (enforced) opens Context with ⌥⌘3 and wants the segments to add up to the meter's % (±1). It edits a loaded memory file, reads it back through the API, undoes it and reads the original back. On Files it wants the run titled by its prompt, holding both of its files, and Send feedback to pre-fill the composer.
+  - `apps/web/test/contextBreakdown.test.ts` and `apps/server/test/memoryJournal.test.ts` cover the maths and the journal.
+
 ### Frontend stack
 - React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).
 - iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.

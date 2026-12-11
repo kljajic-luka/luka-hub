@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { Buffer } from "node:buffer";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
@@ -62,6 +63,47 @@ export function seedProjectRepo(dir) {
   return dir;
 }
 
+/** Two run outputs on disk and in the database: a report and a sketch. */
+function seedRunOutputs(db, hubDir, ids) {
+  const files = [
+    {
+      runId: "qa-run-click-1",
+      kind: "report",
+      title: "Click sound comparison",
+      filename: "click-sounds.md",
+      mimeType: "text/markdown",
+      body: "# Click sounds\n\n| Sound | Feel in headphones |\n|---|---|\n| Woodblock | Soft, round |\n| Rimshot | Bright, cuts through |\n"
+    },
+    {
+      runId: "qa-run-click-1",
+      kind: "image",
+      title: "Waveform sketch",
+      filename: "waveform.svg",
+      mimeType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120" viewBox="0 0 320 120"><rect width="320" height="120" fill="#1d1d22"/><path d="M0 60 Q20 10 40 60 T80 60 T120 60 T160 60 T200 60 T240 60 T280 60 T320 60" stroke="#8b8cf5" stroke-width="3" fill="none"/></svg>'
+    }
+  ];
+  for (const f of files) {
+    const dir = path.join(hubDir, ".hub", "runs", f.runId, "outputs");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, f.filename), f.body);
+    db.addRunOutput({
+      runId: f.runId,
+      workspaceId: ids.workspaceId,
+      threadId: ids.threadId,
+      messageId: ids.messageId,
+      agent: "claude",
+      kind: f.kind,
+      title: f.title,
+      filename: f.filename,
+      relPath: f.filename,
+      mimeType: f.mimeType,
+      sizeBytes: Buffer.byteLength(f.body),
+      previewText: f.kind === "report" ? f.body.slice(0, 200) : null
+    });
+  }
+}
+
 /** Workspace and threads, written straight into the throwaway hub's database. */
 export async function seedDatabase(root, dbPath, repoDir) {
   const { HubDatabase } = await import(pathToFileURL(path.join(root, "apps", "server", "dist", "db.js")).href);
@@ -93,12 +135,16 @@ export async function seedDatabase(root, dbPath, repoDir) {
     // A thread waiting on Luka, so the sidebar's "Needs you" group shows (ADR 0038).
     const t3 = db.createThread({ workspaceId: ws.id, title: "Metronome click sound", activeAgent: "claude", mode: "edit", titleSource: "model" });
     db.addMessage({ threadId: t3.id, role: "user", content: "Give the metronome a softer click, it sounds harsh in headphones." });
-    db.addMessage({
+    const t3reply = db.addMessage({
       threadId: t3.id,
       role: "assistant",
       agent: "claude",
       content: "Two softer sounds are ready. Which one should the metronome use?",
       metadata: {
+        activity: [
+          { kind: "tool", title: "Read", detail: "src/metronome.ts", status: "done" },
+          { kind: "tool", title: "Read", detail: "STATE.md", status: "done" }
+        ],
         questions: [
           {
             id: "q1",
@@ -111,6 +157,11 @@ export async function seedDatabase(root, dbPath, repoDir) {
         ]
       }
     });
+    // A context reading and two files from the run, for the Context and Files drill-ins (ADR 0048 D5).
+    db.updateThread(t3.id, {
+      contextUsage: { usedTokens: 84_000, contextWindow: 200_000, agent: "claude", model: "opus", updatedAt: new Date().toISOString() }
+    });
+    seedRunOutputs(db, path.dirname(path.dirname(dbPath)), { workspaceId: ws.id, threadId: t3.id, messageId: t3reply.id });
     // Every thread state (ADR 0048 A5/B1), so the gallery and the craft gate see each glyph.
     const t4 = db.createThread({ workspaceId: ws.id, title: "Lesson plan for week two", activeAgent: "claude", mode: "edit", titleSource: "model" });
     db.addMessage({ threadId: t4.id, role: "user", content: "Plan week two of the beginner lessons." });

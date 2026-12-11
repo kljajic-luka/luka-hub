@@ -1,8 +1,29 @@
 # State
 
-Updated: 2026-12-11T18:43:07.000Z
+Updated: 2026-12-11T19:22:31.000Z
 
 ## Done
+- **Premium craft redesign, Phase D built: the inspector (ADR 0048, 2026-12-11, Claude Code, PRs #148, #150, #151, #152 and `feat/craft-files-context`):**
+  - *Luka's choices (ADR 0048 decision 15):*
+    - Changes opens on Last turn.
+    - Hunk Revert doesn't ask first; it offers Undo for 8 s.
+    - The Context bar measures what it can, marks the rest as estimates, and always adds up.
+    - "Learned this session" is a server journal of every hub memory write, with Undo.
+  - *D1, shell:* 340 px default (260–480 px drag, double-click resets). Width, open state and view are kept per project. It pushes at ≥ 1100 px, overlays at 1024–1099 px, and is a sheet below. ⌥⌘I is instant; the toolbar button springs in 0.3 s. ⌥⌘1–4 open a card, ⌘⇧D opens Changes, Esc goes back. The Mac app has View → Show Inspector.
+  - *D2, overview:* four cards (Changes `+a −d`, Files, Context %, Health in one line) replace the tabs and fit in 276 px.
+  - *D3, Changes review:* a wide pane. Scopes Last turn / All / Branch, files that fold, "N of M viewed", split view at ≥ 900 px. Edit chips, the run footer, the pill and ⌘K all land here; the old diff drawer is behind Commit….
+  - *D4:*
+    - Stage, Unstage or Revert per hunk through `POST /api/git/hunk`. Revert equals `git checkout -p`, and a test checks that.
+    - Hover-+ line comments are kept as drafts and sent to the agent as one message with ⌘↩.
+  - *D5:*
+    - Files are grouped by run under the prompt that started it. "Send feedback on this" pre-fills the composer.
+    - Context shows a five-part bar summing to the meter, and the loaded memory files, editable with Undo.
+    - "Learned this session" lists every hub memory write (`.hub/memory-journal.jsonl`), with Undo.
+  - Craft checks `inspector`, `inspector-overview`, `changes-review`, `review-comments` and `files-context` are enforced. Galleries for every slice are on `chore/craft-gallery` (`qa-gallery/d1-…` to `d5-files`) and in each PR. The phase gallery was not posted in a hub thread: this session was told not to touch the live hub. There were no craft notes to settle.
+  - *Not verified:*
+    - The Mac menu item clicked in the real app (the app compiles).
+    - The inspector in the iPhone app (the web sheet was shot at 390 px).
+    - Revert in the QA gallery, because QA threads have no worktree. The unit test covers it.
 - **Premium craft redesign, Phase C built (ADR 0048, 2026-12-11, Claude Code, PRs #136, #138, #139, #143, #145 and `feat/craft-queue-steer-stop`):**
   - *Luka's choices (ADR 0048 decision 14):* density (⌃O) per thread; notifications for Needs you and failed always, done only after 60 s, never while he is looking at the thread; ⌘⏎ while running stops, then sends.
   - *C1, turn anatomy:* one activity group with a summary, edit chips, run footer, error breakout, Summary / Normal / Verbose. Prose is never folded.
@@ -252,7 +273,9 @@ Updated: 2026-12-11T18:43:07.000Z
 
 ## Next
 - **Voice (`feat/voice-instant-start`):** after the hub updates, Luka tries a few taps with AirPods in `/Applications/Luka Hub.app` (say something right before tapping; it should appear in the transcript). The iPhone part needs a new app build (`prepare`, record before the chime). Next model test: NVIDIA Parakeet TDT v3 on the same 17 notes (method and medium.en/turbo results in `docs/voice-input.md`); turbo is out unless its long-note drops are fixed.
-- **Premium craft redesign (ADR 0048), Phase D (inspector) is next:** paste the "Phase D kickoff" from `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session once the C6 PR (`feat/craft-queue-steer-stop`) is merged. Before it, Luka can try Phase C in the app: let a run go for over a minute in another thread (notification), answer a question card with 1 and ⏎, queue with ⏎ and steer with ⌘⏎.
+- **Premium craft redesign (ADR 0048), Phase E proper (E2, accessibility bridge and focus ring) is next:** paste the "Phase E kickoff" from `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session once the D5 PR (`feat/craft-files-context`) is merged.
+  - The feel session (E1 motion tokens, E3 haptics, E4 sounds) has not started and can run alongside it. After that comes Phase F, and the iPhone session (F4, F5) once Phase D is merged.
+  - Before then, Luka can try the inspector in the app: ⌥⌘I, ⌘⇧D on a thread with changes, a hunk Revert and its Undo, two comments sent with ⌘↩, and an edit to AGENTS.md from Context undone from "Learned this session".
 - **ADR 0044, Deep Research by the Gemini Grok Bot:** (1) Slices 1 and 2 are built (`feat/deep-research-runs` and `feat/deep-research-thread`). (2) Next is Luka's one-time setup in Grok only: paste `docs/grok/gemini-research-bot.md` into the Gemini Grok Bot's instructions, give it a webhook trigger and write access to `kljajic-luka/hub-drop`, put `GROK_BOT_WEBHOOK_URL_GROK_GEMINI` and `HUB_GROK_RESEARCH=on` in `.env`, then tap **Update now** / relaunch `/Applications/Luka Hub.app`. (2b) The first live run failed on placeholder text in `.env` (fixed in `fix/research-webhook-preflight`): Luka still has to paste the real webhook URL, add the `research-check` section to the bot, and run the connection check. (3) Slice 3: run the first real prompt through the bot, verify unedited plan start, whole report copy, claims parsing, and find out what `depth: max` maps to in the app. (4) Later: Venture Sprint (two parallel runs).
 - **Project company (ADR 0045, 0046): built and merged; the live hub still runs the build from 2026-12-10.** One **Update now** on Home switches it on, and the hub then removes the old `com.luka.company-sweep.maliritam` job and updates itself from the next night. After that, check the first morning: the brief's Mali Ritam section, the push with its picture, and the card. Next slice: 3, the PM role (TestFlight feedback and App Store reviews, competitors, voice notes, weekly pitches on the same card); it needs an App Store Connect API key Luka creates himself. The brief's PR and CI sections still say `HUB_GITHUB_READ_TOKEN` is not set. In Mali Ritam, the core test `Legacy pre-S4 excluded install clears isExcludedFromBackup…` fails about one run in eight (same commit): worth fixing there.
 - **Tidy up v2 (ADR 0047), slice 2 of 3 is next:** per-mode and per-target templates, a check that every mustKeep item and uncertainty from the card survived, and questions to Luka only in execute and debug modes. The copy-paste kickoff is under "Slice 2 kickoff" in `docs/ideas/2026-12-11-tidy-up-v2-research-and-kickoff.md`. Slice 3 (the pairwise judge eval) follows; `ops/eval-tidy.mjs` still runs without a card. After the hub updates, try the chip once in the app.
@@ -284,6 +307,10 @@ Updated: 2026-12-11T18:43:07.000Z
 - **Personal second brain, Slice 1:** paste `docs/ideas/2026-12-10-second-brain-slice-1-kickoff.md` into a fresh session.
 
 ## Open questions
+- Premium craft Phase D judgement calls Luka can override:
+  - Context's estimates are fixed numbers. Tools is 16K tokens for Claude, 9K for Antigravity and 8K for any other agent. Files read is 1.5K tokens for each distinct file a Read step opened. These are in `apps/web/src/utils/contextBreakdown.ts`.
+  - The memory journal keeps the latest 500 writes. Undo refuses when the file changed after the write.
+  - Context keeps the older project-memory sections (Distill, STATE.md, Ideas, Decisions, Lessons, Brain sync) below the three new ones.
 - Premium craft Phase C judgement calls Luka can override:
   - The waiting line counts only the model's own events (thinking, steps, reply text), so "Still waiting on the model" can show while the hub's own events keep arriving.
   - Run notifications are on by default inside the Mac and iPhone apps (off until opted in on the web).

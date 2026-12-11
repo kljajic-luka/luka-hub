@@ -44,6 +44,8 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
 15. **Phase D decisions (Luka, 2026-12-11):**
     - **The Changes drill-in opens on Last turn**, or on All when the last turn left nothing still uncommitted.
     - **Per-hunk Revert doesn't ask first.** It reverts at once and offers Undo for about 8 s, which re-applies the hunk.
+    - **The Context bar measures what it can, estimates the rest, and always adds up.** The hub measures instructions and memory from the files it injects. Tools and files read are marked estimates (≈). Conversation is what remains, so the categories always sum to the meter's %.
+    - **"Learned this session" is a server journal of every hub memory write**, with each file's previous content. That covers panel edits, STATE.md, ideas, ADRs, decisions, lessons, captures and approved review items. Undo restores the previous content and refuses when the file changed since.
 
 ## Consequences
 

@@ -1798,3 +1798,52 @@ export async function collectResearchRun(
     { method: "POST" }
   );
 }
+
+// ---- Memory files and the memory journal (ADR 0048 D5) ----
+
+export type MemoryWriteSource = "edit" | "state" | "idea" | "adr" | "lesson" | "decision" | "capture" | "review";
+
+export interface MemoryJournalView {
+  id: string;
+  at: string;
+  threadId: string | null;
+  source: MemoryWriteSource;
+  layer: "global" | "project";
+  relPath: string;
+  created: boolean;
+  charsDelta: number;
+  undone: boolean;
+}
+
+export async function fetchMemoryFile(opts: {
+  workspaceId: string;
+  layer: "global" | "project";
+  path: string;
+}): Promise<{ exists: boolean; content: string }> {
+  const q = new URLSearchParams({ workspaceId: opts.workspaceId, layer: opts.layer, path: opts.path });
+  return apiJson(`/api/context/memory-file?${q.toString()}`);
+}
+
+export async function saveMemoryFile(payload: {
+  workspaceId: string;
+  threadId?: string | null;
+  layer: "global" | "project";
+  path: string;
+  content: string;
+}): Promise<{ entry: MemoryJournalView | null }> {
+  return apiJson("/api/context/memory-file", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchMemoryJournal(workspaceId: string, since?: string | null): Promise<{ entries: MemoryJournalView[] }> {
+  const q = new URLSearchParams({ workspaceId });
+  if (since) q.set("since", since);
+  return apiJson(`/api/context/journal?${q.toString()}`);
+}
+
+export async function undoMemoryWrite(id: string): Promise<{ entry: MemoryJournalView }> {
+  return apiJson(`/api/context/journal/${encodeURIComponent(id)}/undo`, { method: "POST" });
+}
