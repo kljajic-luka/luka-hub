@@ -238,7 +238,8 @@ export async function connect(wsUrl) {
       const bits = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
       const modifiers = parts.reduce((m, p) => m | (bits[p] ?? 0), 0);
       const letter = /^[a-z]$/i.test(key);
-      const [code, keyCode, text] = KEYS[key] ?? (letter ? [`Key${key.toUpperCase()}`, key.toUpperCase().charCodeAt(0), key] : [key, 0, key.length === 1 ? key : undefined]);
+      const digit = /^[0-9]$/.test(key);
+      const [code, keyCode, text] = KEYS[key] ?? (letter ? [`Key${key.toUpperCase()}`, key.toUpperCase().charCodeAt(0), key] : digit ? [`Digit${key}`, key.charCodeAt(0), key] : [key, 0, key.length === 1 ? key : undefined]);
       const typed = text && (modifiers & ~bits.Shift) === 0 ? text : undefined;
       const base = { key: key === "Space" ? " " : key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers };
       await call("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", ...base, ...(typed ? { text: typed, unmodifiedText: typed } : {}) });

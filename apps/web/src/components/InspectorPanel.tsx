@@ -33,10 +33,11 @@ import {
   writeNotificationsEnabled
 } from "../utils/notifications.ts";
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
+import type { InspectorDetailView } from "../utils/inspectorPrefs.ts";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
 
-export type InspectorTab = "brain" | "outputs" | "diff" | "usage";
+export type InspectorTab = InspectorDetailView;
 
 interface InspectorPanelProps {
   tab: InspectorTab;
@@ -238,10 +239,10 @@ export function InspectorPanel({
         <div className="segmented flex-1" role="tablist" aria-label="Inspector">
           {(
             [
-              { id: "brain", label: "Brain", count: 0 },
-              { id: "outputs", label: "Outputs", count: outputs.length },
-              { id: "diff", label: "Changes", count: changedCount },
-              { id: "usage", label: "Status", count: 0 }
+              { id: "changes", label: "Changes", count: changedCount },
+              { id: "files", label: "Files", count: outputs.length },
+              { id: "context", label: "Context", count: 0 },
+              { id: "health", label: "Health", count: 0 }
             ] as const
           ).map((item) => (
             <button
@@ -268,7 +269,7 @@ export function InspectorPanel({
       </div>
 
       <div className="safe-pb flex-1 space-y-6 overflow-y-auto thin-scroll px-4 pt-3">
-        {tab === "brain" && (
+        {tab === "context" && (
           <>
             <button
               type="button"
@@ -528,7 +529,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "outputs" && (
+        {tab === "files" && (
           <>
             <div className="flex flex-wrap gap-1.5">
               {(
@@ -568,7 +569,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "diff" && (
+        {tab === "changes" && (
           <>
             {contextData?.workspace.kind !== "repo" ? (
               <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
@@ -624,7 +625,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "usage" && (
+        {tab === "health" && (
           <>
             <Section title="Agents">
               <Group>

@@ -142,6 +142,9 @@
   --dur-bubble: 170ms;
   --dur-rail: 220ms;
   --dur-buddy-size: 280ms;
+  /* Inspector open/close from the toolbar (report 5.4: the 0.3 s spring); the feel session tunes it. */
+  --dur-inspector: 300ms;
+  --ease-inspector: var(--ease-sheet);
 }
 
 /* iPhone type scale (report 4.2): iOS Footnote/Subhead/Headline/Body. */
@@ -1874,5 +1877,18 @@
 @media (prefers-reduced-motion: reduce) {
   .mdfile-skeleton {
     animation: none;
+  }
+}
+
+/* Inspector shell (ADR 0048 D1): only a toolbar click animates; keys and drags are instant. */
+.inspector-shell[data-animate="spring"] {
+  transition: width var(--dur-inspector) var(--ease-inspector);
+}
+[data-resizing] .inspector-shell {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .inspector-shell[data-animate="spring"] {
+    transition: none;
   }
 }

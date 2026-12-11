@@ -240,6 +240,13 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Old turns:** finished turns use `content-visibility: auto; contain-intrinsic-size: auto 500px`. The thread uses no native `<details>` (Safari 18 breaks it under `content-visibility`).
 - **Proof:** the craft gate's `stream-shift` check scrolls up 400 px during a fixture stream that keeps adding rows above the reader's line and fails on any move over half a pixel, including when the run is stopped. It also checks that a 1 px wheel stops following and that the pill comes within 100 ms. `thread-open` times a 500-turn thread from click to its newest turn painted (budget 500 ms).
 
+### Inspector shell (ADR 0048 D1, report 5.4)
+- **Frame:** a right-edge panel, 340 px by default, 260–480 px with a 6 px drag handle on its leading edge (arrow keys nudge 8 px, double-click resets to 340). It pushes the thread when the window is at least 1100 px wide and overlays it (with the elevated shadow) from 1024 to 1099 px. Below 1024 px it stays a sheet (iPhone bottom sheet, iPad right sheet).
+- **Per project:** `{open, width, view}` is saved per project in `localStorage` under `luka_hub_inspector:<projectId>` (`utils/inspectorPrefs.ts`); the WKWebView keeps it across launches. It starts closed.
+- **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu's **Show Inspector / Hide Inspector** (⌥⌘I) does the same and its title follows the page.
+- **Motion:** only a pointer click on the toolbar button animates the width, with `--dur-inspector` (0.3 s) and `--ease-inspector`; keys, drags and Reduce Motion are instant. The feel session owns the curve.
+- **Proof:** the craft gate's `inspector` check (enforced): ⌥⌘I opens at 340 px with no running animation, the handle's arrow keys widen it, a reload keeps open and width for the project, ⌥⌘I closes with no animation, and a toolbar click runs the spring.
+
 ### Frontend stack
 - React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).
 - iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.
@@ -252,7 +259,7 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Laptop / Desktop (`>= 1024px`)**:
   - **Left Rail (`248px`)**: Home ("Company Hub") button, Workspace switcher (`Global Brain` + registered repos), `+ New Thread`, thread list, theme toggle, Tailscale identity/connection pill (`/api/me`).
   - **Center Canvas (`flex-1`, `max-w-3xl` stream)**: Active thread header (`workspace · branch/mode`) + unified multi-agent timeline + floating composer with Agent Status Bar.
-  - **Collapsible Right Inspector (`340px`)**: Three tabs:
+  - **Collapsible Right Inspector (`340px`, see "Inspector shell" above)**: Changes, Files, Context and Health (formerly):
     1. **Brain** (`STATE.md`, Ideas, ADRs, manual `Sync Brain` button)
     2. **Diff / Worktree** (changed files, unified hunks, `Discard`, `Local Commit`, `Merge worktree → main`)
     3. **Usage & Tools** (honest agent status, turn counts, context bundle sources, host tools `gh` & Cloudflare)
