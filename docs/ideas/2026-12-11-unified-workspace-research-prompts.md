@@ -2,8 +2,8 @@
 
 - Date: 2026-12-11
 - Agent: Claude Code
-- Status: Ready to send from a thread (`hub-research`, ADR 0044). Nothing is sent until Luka says so. Run 1 goes first; run 2 is sharpened with run 1's findings before it goes.
-- Decisions: [ADR 0050](../adr/0050-one-product-over-every-ai-subscription.md)
+- Status: Run 1 sent at Max depth and landed 2026-12-11 (`docs/research/2026-12-11-strategy-unified-ai-workspace/`, decisions in [ADR 0051](../adr/0051-unified-workspace-engineering-decisions.md)). Run 2 is sharpened with run 1's routes below and goes at Max when Luka says to send it.
+- Decisions: [ADR 0050](../adr/0050-one-product-over-every-ai-subscription.md), [ADR 0051](../adr/0051-unified-workspace-engineering-decisions.md)
 - Based on: Luka's brief (2026-12-11). The hub and the brain become one product that unifies the big AI products (Claude Code, Codex, Antigravity, Grok Bot, Claude's own apps) by combining every subscription a person has into one environment: any engine per thread or inside the same thread, shared data, one brain. He named Tidy up as the kind of feature no vendor has.
 - Luka's answers (brainstorm, 2026-12-11):
   - **Who it is for:** me first, built so others can install it later.
@@ -124,7 +124,7 @@ Inside the report format given below, make sure the findings contain:
 
 ## Run 2: market and terms (copy everything between the lines)
 
-Sharpen this with run 1's findings before sending: name the interfaces run 1 recommends per vendor in section 2, so the terms are checked against the real design.
+Sharpened with run 1's findings (2026-12-11): section 2 names the routes run 1 recommends and ADR 0051 adopted, and section 4 A asks about them by name.
 
 ---
 
@@ -142,17 +142,20 @@ I want to turn it into one product with one idea: **a single environment over ev
 
 I build it for myself first. Later, other people should be able to install it on their own machine and sign in with their own subscriptions. I will never pool, share or resell subscriptions, and the product never holds anyone's sign-in tokens.
 
-## 2. How it drives the subscriptions today
+## 2. How it drives the subscriptions, today and next
 
-- **Claude Code and Google Antigravity:** the vendor's unmodified official command-line tool, run in headless mode on my own Mac, signed in by me with my own subscription. My server starts the tool, reads its streamed events and shows them in my interface. No API keys.
-- **Up to three of my own Google AI accounts** for Antigravity. The workspace suggests a switch when one runs low and I confirm each switch; nothing rotates silently.
-- **Grok:** cloud bots with their own persistent computer, woken by a webhook, exchanging files through a private git repository. One of them operates Gemini's Deep Research in the Gemini web app, signed in with my Google account.
-- **Not yet built:** OpenAI Codex and ChatGPT. I want to know the allowed route before I build it.
-- **Content crosses vendors:** one engine's output is given to another engine as context, for review or to continue the work. A shared memory built from my conversations with all of them is given to each.
+An engineering study (December 2026) recommended these routes, and I adopted them. Check the terms against exactly these:
+
+- **Claude Code (Anthropic):** the unmodified `claude -p` command in headless mode with streamed JSON, on my own Mac, signed in with my own Claude subscription. It stays "non-bare" on purpose: as I understand it, the `--bare` mode skips the subscription sign-in and needs an API key, and Anthropic has said `--bare` will become the default for `-p`.
+- **Antigravity (Google):** the unmodified `agy` command (`agy -p` with streamed JSON, or `agy acp`, a JSON-RPC server over stdio), with usage read from `agy usage --json`. Up to three of my own Google AI accounts; the workspace suggests a switch when one runs low and I confirm each switch.
+- **Codex (OpenAI), next to build:** `codex app-server`, a JSON-RPC server over stdio started by my program, signed in with my own ChatGPT subscription, with usage read from Codex's local log files. The study says OpenAI documents this route for local and open-source apps and bars it for hosted services. I want the clause.
+- **Grok Build CLI (SpaceXSI), considered for later:** the open-source `grok-build` command in headless or ACP mode on a paid X subscription. Not built.
+- **Grok Bots:** cloud bots with their own persistent computer, woken by a webhook, exchanging files through a private git repository. One of them operates Gemini's Deep Research in the Gemini web app, signed in with my Google account.
+- **Content crosses vendors:** one engine's output is given to another engine as context, for review or to continue the work. A shared memory built from my conversations with all of them is compiled into each engine's own instruction files (`CLAUDE.md`, `AGENTS.md`, skills folders).
 
 ## 3. An earlier decision I am reopening
 
-The notes appended below this prompt may list "Add a Codex adapter" as rejected or as undecided. Treat it as open. They also list "multi-user accounts, a server database or shared subscriptions" as rejected. That stays rejected. What is new and open is a different thing: other people installing their own copy and using their own subscriptions.
+I have now decided to build a Codex adapter through `codex app-server`, provided OpenAI's terms allow it; the notes appended below may still list it as undecided. The notes also include claims from the engineering study about vendor terms and plans. Check each of those yourself against primary sources and say where they are wrong or out of date; don't repeat them as settled. The notes also list "multi-user accounts, a server database or shared subscriptions" as rejected. That stays rejected. What is new and open is a different thing: other people installing their own copy and using their own subscriptions.
 
 ## 4. What to research
 
@@ -161,7 +164,7 @@ The notes appended below this prompt may list "Add a Codex adapter" as rejected 
 ### A. What each vendor's terms allow
 For Anthropic, OpenAI, Google and Grok, on consumer and individual plans (and say where a team or business plan differs), give a verdict of allowed, unclear or prohibited, with the quoted clause, for each of these:
 
-1. Running the vendor's own unmodified tool from my own program, on my own machine, for my own use.
+1. Running the vendor's own unmodified tool from my own program, on my own machine, for my own use, through the exact routes in section 2 (`claude -p` non-bare, `agy -p` / `agy acp`, `codex app-server`, `grok-build`).
 2. Distributing a program that does the same for other people, where each person installs the vendor's tool and signs in themselves.
 3. Any design in which a third-party program handles the subscription sign-in or its tokens. I don't plan this; I want to know exactly where the line is.
 4. Unattended and scheduled use: background and overnight runs, several sessions in parallel.
@@ -172,6 +175,8 @@ For Anthropic, OpenAI, Google and Grok, on consumer and individual plans (and sa
 9. Charging money for a product that sits on top of a customer's own subscription.
 
 Also:
+- Anthropic specifically: whether `claude -p` with a subscription sign-in keeps drawing on the subscription, the status of separate billing for headless use, and when `--bare` becomes the default and what that means for subscription sign-ins.
+- OpenAI specifically: the clause on local apps using a ChatGPT sign-in through `codex app-server`, what counts as "hosted", and the December 2026 shared ChatGPT and Codex allowance (published limits, if any).
 - The record of 2025–2026: policy changes, statements and enforcement against third-party tools that used subscriptions instead of API keys. What happened, to whom, what the vendor said, and what they recommend instead.
 - The sanctioned alternatives each vendor offers to a builder like me: agent SDKs, partner or developer programs, API credits bundled with subscriptions, "sign in with" programs. What each costs and allows.
 - The training and data-use position for content that flows through each route, and the settings that change it.
