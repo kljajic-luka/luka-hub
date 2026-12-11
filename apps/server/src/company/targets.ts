@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -31,10 +32,22 @@ export interface CompanyTarget {
   ios: IosSweepConfig;
 }
 
-/** Where the Mali Ritam clone lives: `HUB_MALIRITAM_DIR`, else `~/Desktop/MaliRitam` (as `workspaceMap.ts`). */
+/** Where the Mali Ritam clone lives: `HUB_MALIRITAM_DIR`, else `~/projects/MaliRitam` (where the Mac mini move put it). */
 export function maliRitamDir(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   const fromEnv = env.HUB_MALIRITAM_DIR?.trim();
-  return fromEnv ? path.resolve(fromEnv) : path.join(home, "Desktop", "MaliRitam");
+  return fromEnv ? path.resolve(fromEnv) : path.join(home, "projects", "MaliRitam");
+}
+
+export const XCODE_DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer";
+
+/**
+ * The environment for `xcodebuild` and `xcrun`. `xcode-select` may point at the Command Line
+ * Tools (it does on the Mac mini), which have no `xcodebuild`; `DEVELOPER_DIR` picks Xcode.app
+ * for these commands only, with no `sudo xcode-select -s`. A `DEVELOPER_DIR` already set wins.
+ */
+export function xcodeEnv(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): NodeJS.ProcessEnv {
+  if (env.DEVELOPER_DIR?.trim()) return env;
+  return exists(XCODE_DEVELOPER_DIR) ? { ...env, DEVELOPER_DIR: XCODE_DEVELOPER_DIR } : env;
 }
 
 export function companyTargets(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): CompanyTarget[] {

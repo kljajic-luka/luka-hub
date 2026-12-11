@@ -29,7 +29,7 @@ This repository is the shared hub for Luka's personal AI agents (`Claude Code`, 
    - Agents and the hub have permission (ADR 0039) to push `<type>/<slug>` branches, open PRs (template in `.github/`), wait for checks/CI to pass, and squash-merge + delete the branch on personal `kljajic-luka` repos. Never push or force-push `main`.
    - Commit as Luka's personal git identity; `gh` signed in as `kljajic-luka`.
 8. **Personal Claude profile**
-   - Claude Code sessions in this repo and in `~/Desktop/MaliRitam` run with `CLAUDE_CONFIG_DIR=~/.claude-personal` (Luka's personal login, no company plugins). The work profile `~/.claude` is not used here.
+   - Claude Code sessions in this repo and in `~/projects/MaliRitam` run with `CLAUDE_CONFIG_DIR=~/.claude-personal` (Luka's personal login, no company plugins). The work profile `~/.claude` is not used here.
 9. **Lessons (`docs/LESSONS.md`)**
    - Dated one-line agent lessons (`- YYYY-MM-DD: <situation or mistake> → <rule>`), newest at the bottom. Read them at session start and follow them.
    - At session end, add a lesson when you were corrected or repeated a mistake. The session retro (ADR 0025) proposes lessons too; Luka accepts them in the hub.
