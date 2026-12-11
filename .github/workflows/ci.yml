@@ -45,3 +45,7 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Craft gate
+        run: npm run craft
+
