@@ -5,6 +5,7 @@ import "./styles.css";
 import { installBeepGuard } from "./utils/macKeys.ts";
 import { postFirstPaint } from "./utils/firstPaint.ts";
 import { installA11yFlags } from "./utils/a11yFlags.ts";
+import { installWindowDrag } from "./utils/windowDrag.ts";
 import { installFocusUnobscured } from "./utils/focusUnobscured.ts";
 import { installMotionGovernor } from "./motion/governor.ts";
 
@@ -18,6 +19,8 @@ installMotionGovernor();
 installA11yFlags();
 // Keyboard focus is never fully hidden behind sticky UI (SC 2.4.11).
 installFocusUnobscured();
+// In the Mac app, empty pixels in the title bar's height move the window (ADR 0048 F2).
+installWindowDrag();
 
 // Recover once if a freshly deployed build invalidated a lazy chunk URL.
 window.addEventListener("vite:preloadError", (event) => {

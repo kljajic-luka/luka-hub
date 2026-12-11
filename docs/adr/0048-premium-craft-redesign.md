@@ -52,6 +52,11 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **Reduce Motion keeps colour and opacity fades** (160 ms) and snaps size, position and scale, as report 4.7 says; a press shows `surface-selected` instead of shrinking.
     - **Focus is never fully hidden:** a small script scrolls a keyboard-focused element out from under sticky UI, rather than padding every scroller.
 
+17. **Phase F (F1, F2) choices (Claude Code, 2026-12-11; recorded as defaults for Luka to confirm):**
+    - **Menu bar:** File, Edit, View, Go, Agent, Window, Help. The menus own every ⌘ shortcut; the page keeps ⌃O, which macOS text editing would otherwise take in a field.
+    - **Title bar:** real traffic lights and two native glass buttons (sidebar, inspector); the page draws the rest of the 52 pt. The toolbar itself holds nothing: any item in it, a flexible space included, catches presses meant for the page.
+    - **Native toggle buttons animate, menu items and shortcuts are instant** (P3, P7).
+
 ## Consequences
 
 - Every phase is reviewable on its own and the app keeps working between PRs; no big-bang branch.

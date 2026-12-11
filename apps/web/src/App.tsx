@@ -261,8 +261,10 @@ import { hapticFor, hasNativeApp, prepareHaptic } from "./utils/haptics.ts";
 import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { useThreadDensity } from "./hooks/useThreadDensity.ts";
+import type { CommandSource } from "./commands/appCommands.ts";
 import { useAppCommands } from "./hooks/useAppCommands.ts";
 import { useMediaQuery } from "./hooks/useMediaQuery.ts";
+import { useTitlebarRow } from "./hooks/useTitlebarRow.ts";
 import { nextDensity } from "./utils/turnAnatomy.ts";
 import { CHAIN_PRESETS } from "./utils/format.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
@@ -424,6 +426,7 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   // The rail toggle springs the width (ADR 0048 E1); dragging the edge and key presses are instant.
   const sidebarRef = useRef<HTMLElement | null>(null);
+  const titlebarRow = useTitlebarRow();
   useSpringSize(sidebarRef, sidebarCollapsed ? 56 : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
   const inspector = useInspectorShell(activeWorkspaceId);
@@ -3672,9 +3675,9 @@ export function App() {
     [openInspector]
   );
 
-  const toggleInspectorFromKeyboard = useCallback(() => {
+  const toggleInspectorCommand = useCallback((via: CommandSource = "keyboard") => {
     if (inspectorLayoutMode === "sheet") setMobileInspectorOpen((v) => !v);
-    else inspector.toggle("keyboard");
+    else inspector.toggle(via);
   }, [inspector.toggle, inspectorLayoutMode]);
 
   const changedCount =
@@ -4220,7 +4223,7 @@ export function App() {
       },
       syncBrain: () => void handleSyncBrain("sync", false),
       openInspector: (view) => (view === "changes" ? openChanges(null) : openInspector(view)),
-      toggleInspector: toggleInspectorFromKeyboard,
+      toggleInspector: toggleInspectorCommand,
       // Below 900 px the sidebar is the drawer.
       toggleSidebar: () => (narrow ? setMobileNavOpen((v) => !v) : handleToggleSidebarRail()),
       cycleDensity: () => setDensity(nextDensity(density)),
@@ -4604,12 +4607,12 @@ export function App() {
       {/* Center canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header data-craft="thread-header" className="safe-pt shrink-0">
-          <div className="flex h-[52px] items-center gap-1 px-1.5 sm:px-3">
+          <div ref={titlebarRow} className="titlebar-row flex h-[var(--titlebar-h)] items-center gap-1 px-1.5 sm:px-3">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open projects and threads"
-              className="btn-icon min-[900px]:hidden"
+              className="btn-icon mac-native-toggle min-[900px]:hidden"
             >
               <PanelLeft className="h-[18px] w-[18px]" />
             </button>
@@ -4659,10 +4662,12 @@ export function App() {
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
               {!booting && <AutoRunPill state={autoRunState} onOpen={() => setAutoRunSheetOpen(true)} />}
               {!booting && (
-                <FrictionButton
-                  route={viewMode === "thread" ? "/thread" : "/"}
-                  view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
-                />
+                <span className="titlebar-mid contents">
+                  <FrictionButton
+                    route={viewMode === "thread" ? "/thread" : "/"}
+                    view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
+                  />
+                </span>
               )}
               {!booting && showAccountControls && (
                 <UsageHeaderPill
@@ -4679,7 +4684,7 @@ export function App() {
                 onClick={toggleSound}
                 aria-label={soundEnabled ? "Turn sounds off" : "Turn sounds on"}
                 title={soundEnabled ? "Sounds: On (sent, needs you, done)" : "Sounds: Off"}
-                className="btn-icon hidden sm:inline-flex"
+                className="btn-icon titlebar-low hidden sm:inline-flex"
               >
                 {soundEnabled ? (
                   <Volume2 className="h-[17px] w-[17px]" />
@@ -4689,7 +4694,9 @@ export function App() {
               </button>
 
               {viewMode === "thread" && activeThreadId && messages.length > 0 && (
-                <DensityToggle density={density} onChange={setDensity} />
+                <span className="titlebar-low contents">
+                  <DensityToggle density={density} onChange={setDensity} />
+                </span>
               )}
 
               {viewMode === "thread" && changedCount > 0 && (
@@ -4755,7 +4762,7 @@ export function App() {
                     ? `Inspector · ${reviewItems.length} to review`
                     : "Inspector"
                 }
-                className="btn-icon relative lg:hidden"
+                className="btn-icon mac-native-toggle relative lg:hidden"
               >
                 <PanelRight className="h-[18px] w-[18px]" />
                 {viewMode === "thread" && reviewItems.length > 0 && (
@@ -4784,7 +4791,7 @@ export function App() {
                       ? "Hide inspector"
                       : "Show inspector"
                 }
-                className={`btn-icon relative hidden lg:inline-flex ${desktopInspectorOpen ? "!text-fg" : ""}`}
+                className={`btn-icon mac-native-toggle relative hidden lg:inline-flex ${desktopInspectorOpen ? "!text-fg" : ""}`}
               >
                 <PanelRight className="h-[18px] w-[18px]" />
                 {viewMode === "thread" && reviewItems.length > 0 && !desktopInspectorOpen && (

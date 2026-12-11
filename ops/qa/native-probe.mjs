@@ -19,8 +19,10 @@ process.removeAllListeners("warning");
  * LUKA_HUB_NATIVE_PROBE set. The app presses every command shortcut as a real key event,
  * opens a thread's right-click menu and reports. Checked here: every palette command has a
  * menu item, each shortcut runs its command exactly once, and the right-click menu works.
+ * Then the window frame (F2): nothing in the page sits under the traffic lights or the
+ * toolbar buttons from 420 to 1440 px, and a double-click on the title bar acts.
  * The full report is qa-gallery/native-probe.json. It never touches the live hub. A window
- * shows for about fifteen seconds.
+ * shows for about forty seconds.
  */
 
 if (process.platform !== "darwin") {
@@ -46,7 +48,7 @@ try {
       env: { ...process.env, LUKA_HUB_PORT: new URL(hub.base).port, LUKA_HUB_NATIVE_PROBE: out, LUKA_HUB_ROOT: ROOT },
       stdio: "ignore"
     });
-    const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
     child.on("exit", () => {
       clearTimeout(timer);
       resolve();
@@ -73,6 +75,19 @@ try {
   check(p.presses.length >= 10, `${p.presses.length} shortcuts pressed`);
   check(p.contextMenu.some((i) => i.title === "Rename"), `a thread's right-click menu is native: ${p.contextMenu.filter((i) => !i.separator).map((i) => i.title).join(", ") || "none"}`);
   check(p.renaming === "true", "choosing Rename in it starts the rename in the page");
+  const c = p.chrome;
+  check(c.titlebarHeight === 52, `the title bar is ${c.titlebarHeight} pt high; insets ${Math.round(c.insetLeft)} left, ${Math.round(c.insetRight)} right`);
+  const covered = c.layouts.filter((l) => JSON.parse(l.overlaps).length);
+  check(covered.length === 0, `nothing sits under the native controls in ${c.layouts.length} layouts from 420 to 1440 px`);
+  for (const l of covered) console.log(`         ${l.width} px after ${l.after || "resize"}: ${JSON.parse(l.overlaps).join(", ")}`);
+  for (const m of c.moving) {
+    const g = JSON.parse(m.gap);
+    check(g.positions > 3 && g.left >= 0 && g.right >= 0, `clicking the ${m.button} button moves the row through ${g.positions} positions and never under a native control (closest ${Math.round(g.left)} left, ${Math.round(g.right)} right)`);
+  }
+  const deaf = c.clicks.filter((k) => !k.reached);
+  check(c.clicks.length > 2 && deaf.length === 0, `${c.clicks.length - deaf.length}/${c.clicks.length} page buttons in the title bar get a real click${deaf.length ? `; not ${deaf.map((k) => `${k.name} (${k.view})`).join(", ")}` : ""}`);
+  check(c.emptyPressReachedPage, `a press on the empty title bar reaches the page, which moves the window (${c.emptyView})`);
+  check(c.doubleClickMoved || c.doubleClickSetting === "None", `double-click on the empty title bar acts (System Settings: ${c.doubleClickSetting})`);
   console.log(problems.length ? `native-probe: ${problems.length} problem(s)` : "native-probe: passed");
   process.exitCode = problems.length ? 1 : 0;
 } catch (err) {

@@ -342,6 +342,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   var webView: WKWebView!
   /// Menu bar items for the page's commands (ADR 0048 F1).
   private let commandMenus = CommandMenus()
+  /// Toolbar, traffic-light insets and dragging (ADR 0048 F2).
+  private(set) var chrome: WindowChrome!
   /// QA only (`ops/qa/native-probe.mjs`): drives the real menus and writes what happened.
   private var nativeProbe: NativeProbe?
   private let windowController = WindowController()
@@ -681,8 +683,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     )
     window.title = "Luka AI Hub"
     window.minSize = NSSize(width: 420, height: 560)
-    window.titlebarAppearsTransparent = true
-    window.titlebarSeparatorStyle = .none
     window.center()
     window.setFrameAutosaveName("LukaHubMainWindow")
     window.delegate = windowController
@@ -695,6 +695,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     // WebKit pauses rendering in a window it thinks nobody can see, which includes the invisible
     // window below; switched back on at reveal so a covered window still saves power.
     webView.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+
+    chrome = WindowChrome(window: window, webView: webView) { [weak self] id in self?.runCommand(id, via: "pointer") }
+    chrome.insetsChanged = { [weak self] in self.map { $0.installUserScripts($0.webView.configuration.userContentController) } }
 
     applyTheme(UserDefaults.standard.string(forKey: "hubTheme") ?? "dark")
 
@@ -709,6 +712,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
 
     window.contentView?.addSubview(webView)
+    window.layoutIfNeeded()
+    chrome.publishInsets()
     // On screen but invisible: WebKit only runs requestAnimationFrame for a visible window, so the
     // page can paint (and send `firstPaint`) before anyone sees it.
     window.alphaValue = 0
@@ -955,6 +960,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     // Tells the page that the menu bar owns the shortcuts (ADR 0048 F1), so it leaves them alone.
     let probe = NativeProbe.path == nil ? "" : "window.__lukaCommandLog=[];"
     controller.addUserScript(WKUserScript(source: "window.__lukaMacMenus=true;\(probe)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    if let chrome {
+      controller.addUserScript(WKUserScript(source: chrome.script(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
     controller.addUserScript(WKUserScript(source: NativeA11y.script(NativeA11y.current()), injectionTime: .atDocumentStart, forMainFrameOnly: true))
   }
 
@@ -1039,11 +1047,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     } else if cmd == "needsYou", let count = body["count"] as? Int {
       setNeedsYouCount(count)
     } else if cmd == "commands", let raw = body["commands"] as? [[String: Any]] {
-      commandMenus.install(raw.compactMap(MenuCommand.init))
+      let commands = raw.compactMap(MenuCommand.init)
+      commandMenus.install(commands)
+      chrome.update(commands)
       if nativeProbe == nil, let path = NativeProbe.path {
         nativeProbe = NativeProbe(app: self, path: path)
         nativeProbe?.start()
       }
+    } else if cmd == "titlebarPress" {
+      chrome.titlebarPress(clicks: body["clicks"] as? Int ?? 1)
     } else if cmd == "contextMenu", let id = body["id"] as? Int,
               let x = body["x"] as? Double, let y = body["y"] as? Double,
               let items = body["items"] as? [[String: Any]] {
@@ -1300,9 +1312,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   }
 
   /// Runs one of the page's commands; the window comes back first if it was closed.
-  private func runCommand(_ id: String) {
+  private func runCommand(_ id: String, via: String = "keyboard") {
     if !window.isVisible { showMainWindow(nil) }
-    webView.evaluateJavaScript("window.__lukaRunCommand && window.__lukaRunCommand(\(jsLiteral(id)))")
+    webView.evaluateJavaScript("window.__lukaRunCommand && window.__lukaRunCommand(\(jsLiteral(id)), \(jsLiteral(via)))")
   }
 
   /// The page gives CSS px from its top left; the web view is flipped, so only the zoom differs.
@@ -1348,14 +1360,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
 
   @objc private func zoomIn(_ sender: Any?) {
     webView.pageZoom = min(2.0, webView.pageZoom + 0.1)
+    chrome.publishInsets()
   }
 
   @objc private func zoomOut(_ sender: Any?) {
     webView.pageZoom = max(0.6, webView.pageZoom - 0.1)
+    chrome.publishInsets()
   }
 
   @objc private func resetZoom(_ sender: Any?) {
     webView.pageZoom = 1.0
+    chrome.publishInsets()
   }
 
   private func setupMainMenu() {

@@ -4,6 +4,7 @@ import {
   commandForKey,
   formatShortcut,
   PALETTE_GROUPS,
+  pageKeyCommands,
   paletteCommands,
   type CommandActions,
   type CommandState
@@ -60,6 +61,15 @@ describe("app commands (ADR 0048 F1)", () => {
     expect(new Set(all).size).toBe(all.length);
     // The Mac menu bar's own keys (Quit, Hide, Close, Minimize, Edit, Find, Reload, Zoom) stay free.
     for (const taken of ["⌘Q", "⌘H", "⌘W", "⌘M", "⌘Z", "⌘X", "⌘C", "⌘V", "⌘A", "⌘F", "⌘R", "⌘0", "⌃⌘F"]) expect(all).not.toContain(taken);
+  });
+
+  it("leaves ⌘ shortcuts to the Mac menu bar and keeps the ones text editing would take", () => {
+    const { commands } = recorder();
+    expect(pageKeyCommands(commands, false)).toBe(commands);
+    const kept = pageKeyCommands(commands, true);
+    expect(kept.map((c) => c.id)).toEqual(["transcript-detail"]);
+    // ⌃K is "delete to the end of the line" in a Mac field, not search.
+    expect(commandForKey(kept, key("KeyK", { ctrlKey: true }))).toBeNull();
   });
 
   it("finds the command for a key press, exactly", () => {

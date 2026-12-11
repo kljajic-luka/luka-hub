@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { buildCommands, commandForKey, type AppCommand, type CommandActions, type CommandState } from "../commands/appCommands.ts";
+import { buildCommands, commandForKey, pageKeyCommands, type AppCommand, type CommandActions, type CommandSource, type CommandState } from "../commands/appCommands.ts";
 import { keepsWebKitMenu, macMenus, wireCommands, type NativeWindow } from "../commands/nativeMenus.ts";
 import { markKeyboardAction } from "../motion/governor.ts";
 
@@ -10,14 +10,14 @@ const OLD_SHELL_CALLS = {
 } as const;
 
 type ShellWindow = NativeWindow & { -readonly [K in keyof typeof OLD_SHELL_CALLS]?: () => void } & {
-  __lukaRunCommand?: (id: string) => boolean;
+  __lukaRunCommand?: (id: string, via?: CommandSource) => boolean;
   /** Set only by the QA probe, to count how often each command runs. */
   __lukaCommandLog?: string[];
 };
 
 /**
  * One list of commands for the palette, the keyboard and the Mac menu bar (ADR 0048 F1).
- * In the Mac app the menu bar owns the shortcuts: the page sees the key first, leaves it
+ * In the Mac app the menu bar owns the ⌘ shortcuts: the page sees the key first, leaves it
  * alone, WebKit hands it to the menu and the menu calls `__lukaRunCommand`.
  */
 export function useAppCommands(state: CommandState, actions: CommandActions): AppCommand[] {
@@ -31,23 +31,23 @@ export function useAppCommands(state: CommandState, actions: CommandActions): Ap
 
   useEffect(() => {
     const win = window as ShellWindow;
-    const run = (command: AppCommand | null | undefined): boolean => {
+    const run = (command: AppCommand | null | undefined, via: CommandSource = "keyboard"): boolean => {
       if (!command) return false;
       win.__lukaCommandLog?.push(command.id);
-      command.run();
+      command.run(via);
       return true;
     };
-    win.__lukaRunCommand = (id) => {
+    win.__lukaRunCommand = (id, via) => {
       // A menu command never reaches the page as a key press; its result is instant all the
-      // same (ADR 0048 E1, principle P7).
-      markKeyboardAction();
-      return run(commandsRef.current.find((c) => c.id === id));
+      // same (ADR 0048 E1, principle P7). Only a click on a native title bar button animates.
+      if (via !== "pointer") markKeyboardAction();
+      return run(commandsRef.current.find((c) => c.id === id), via);
     };
     // A Mac app built before F1 calls these by name from its fixed menu.
     for (const [name, id] of Object.entries(OLD_SHELL_CALLS)) win[name as keyof typeof OLD_SHELL_CALLS] = () => void win.__lukaRunCommand?.(id);
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || macMenus(win)) return;
-      const command = commandForKey(commandsRef.current, e);
+      if (e.isComposing) return;
+      const command = commandForKey(pageKeyCommands(commandsRef.current, Boolean(macMenus(win))), e);
       if (!command) return;
       e.preventDefault();
       run(command);

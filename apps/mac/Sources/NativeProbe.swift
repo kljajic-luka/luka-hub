@@ -38,10 +38,14 @@ final class NativeProbe {
       for item in shortcuts(in: NSApp.mainMenu) {
         guard let id = item.representedObject as? String else { continue }
         _ = await js("window.__lukaCommandLog.length = 0; document.querySelector('[data-craft=\"composer\"] textarea')?.focus()")
+        let start = ProcessInfo.processInfo.systemUptime
         press(item)
-        await pause(500)
+        // Until it ran (a panel may still be loading), then long enough to catch a second run.
+        while await js("String(window.__lukaCommandLog.length)") == "0", ProcessInfo.processInfo.systemUptime - start < 3 { await pause(50) }
+        let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+        await pause(400)
         let ran = await js("JSON.stringify(window.__lukaCommandLog)") ?? "[]"
-        presses.append(["id": id, "key": label(item), "ran": ran])
+        presses.append(["id": id, "key": label(item), "ran": ran, "ms": ms])
         // Put the app back: the palette closes, a new thread is fine.
         if id == "search" { _ = await js("window.__lukaRunCommand('search')") }
         await pause(150)
@@ -56,11 +60,136 @@ final class NativeProbe {
       out["contextMenu"] = contextMenu ?? []
       out["renaming"] = await js("String(Boolean(document.querySelector('input[aria-label=\"Thread name\"]')))") ?? "false"
 
+      out["chrome"] = await chromeReport()
+
       if let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]) {
         try? data.write(to: URL(fileURLWithPath: path))
       }
       exit(0)
     }
+  }
+
+  /// F2: at each width, with the sidebar and inspector open and closed, which page controls or
+  /// words sit under a native control; then a click, a press and a double-click on the empty
+  /// title bar.
+  private func chromeReport() async -> [String: Any] {
+    var layouts: [[String: Any]] = []
+    let window = app.window!
+    for width in [420.0, 700, 900, 1024, 1180, 1440] {
+      window.setFrame(NSRect(x: 60, y: 60, width: width, height: 800), display: true)
+      await pause(500)
+      for step in ["", "toggle-sidebar", "toggle-inspector", "toggle-sidebar", "toggle-inspector"] {
+        if !step.isEmpty {
+          _ = await js("window.__lukaRunCommand('\(step)')")
+          await pause(650)
+        }
+        let rects = app.chrome.controlRects().map { "[\($0.minX),\($0.minY),\($0.width),\($0.height)]" }.joined(separator: ",")
+        let hits = await js("""
+          (() => { const native = [\(rects)]; const out = [];
+            for (const el of document.querySelectorAll('body *')) {
+              const words = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+              if (!words && !el.matches('button, a, input, textarea, svg, img')) continue;
+              let r = el.getBoundingClientRect();
+              // What a scroller has scrolled away does not count.
+              for (let p = el.parentElement; p; p = p.parentElement) {
+                if (getComputedStyle(p).overflowY === 'visible') continue;
+                const c = p.getBoundingClientRect(), t = Math.max(r.top, c.top), b = Math.min(r.bottom, c.bottom);
+                r = { left: Math.max(r.left, c.left), right: Math.min(r.right, c.right), top: t, bottom: b, width: r.width, height: b - t };
+              }
+              if (r.width < 2 || r.height < 2 || r.top > 60 || r.bottom <= 0) continue;
+              const cx = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), cy = Math.max(0, r.top + r.height / 2);
+              const top = document.elementFromPoint(cx, cy);
+              if (!top || !(el.contains(top) || top.contains(el))) continue;
+              if (native.some(([x, y, w, h]) => r.left < x + w && r.right > x && r.top < y + h && r.bottom > y)) out.push((el.getAttribute('aria-label') || el.textContent || el.tagName).trim().slice(0, 40));
+            }
+            return JSON.stringify(out); })()
+          """) ?? "[]"
+        layouts.append(["width": width, "after": step, "overlaps": hits])
+      }
+    }
+
+    // Real clicks on the native toggles at 1180 px: in every frame while a panel moves, how
+    // far the title row's content stays from the native controls on each side.
+    window.setFrame(NSRect(x: 60, y: 60, width: 1180, height: 800), display: true)
+    await pause(800)
+    var moving: [[String: Any]] = []
+    for name in ["sidebar", "sidebar", "inspector", "inspector"] {
+      let (_, left, right) = app.chrome.insets()
+      _ = await js("""
+        (() => { const row = document.querySelector('.titlebar-row'); window.__gap = { frames: 0, left: 1e9, right: 1e9, rows: [] };
+          const end = performance.now() + 900; const step = () => { const s = getComputedStyle(row), r = row.getBoundingClientRect(); const g = window.__gap;
+            const l = r.left + parseFloat(s.paddingLeft), e = r.right - parseFloat(s.paddingRight);
+            g.frames++; g.left = Math.min(g.left, l - \(left)); g.right = Math.min(g.right, innerWidth - \(right) - e);
+            const at = Math.round(r.left) + '/' + Math.round(r.right); if (!g.rows.includes(at)) g.rows.push(at);
+            if (performance.now() < end) requestAnimationFrame(step); }; requestAnimationFrame(step); })()
+        """)
+      app.chrome.click(name)
+      await pause(1200)
+      let gap = await js("JSON.stringify({ frames: __gap.frames, left: __gap.left, right: __gap.right, positions: __gap.rows.length })") ?? "{}"
+      moving.append(["button": name, "gap": gap])
+    }
+
+    window.setFrame(NSRect(x: 60, y: 60, width: 1000, height: 700), display: true)
+    await pause(500)
+    let spot = NSPoint(x: 1000 * 0.55, y: 700 - 8)
+    // The widths above can leave a sheet open; its scrim would take every press.
+    app.webView.reload()
+    await pause(3000)
+    for id in ["toggle-inspector", "toggle-sidebar", "toggle-inspector"] where await js("String(Boolean(document.querySelector('.anim-overlay')))") == "true" {
+      _ = await js("window.__lukaRunCommand('\(id)')")
+      await pause(1200)
+    }
+
+    // Every page button in the title bar must get a real click: the native toolbar is on top.
+    _ = await js("""
+      window.__titlebarHits = []; addEventListener('mousedown', (e) => { const b = e.target.closest('button,a,input'); window.__titlebarHits.push(b ? (b.dataset.probe ?? '') : ''); if (b) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+      for (const t of ['mouseup', 'click', 'pointerdown', 'pointerup']) addEventListener(t, (e) => { if (t === 'click') e.preventDefault(); e.stopImmediatePropagation(); }, true);
+      """)
+    let targets = await js("""
+      JSON.stringify([...document.querySelectorAll('button, a, input')].map((b) => [b, b.getBoundingClientRect()]).filter(([b, r]) => r.width > 4 && r.top >= 0 && r.bottom <= 52 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)))
+        .map(([b, r], i) => { b.dataset.probe = String(i); return { name: b.getAttribute('aria-label') || b.textContent.trim().slice(0, 30), x: r.left + r.width / 2, y: r.top + r.height / 2 }; }))
+      """) ?? "[]"
+    var clicks: [[String: Any]] = []
+    let list = (try? JSONSerialization.jsonObject(with: Data(targets.utf8))) as? [[String: Any]] ?? []
+    for (i, t) in list.enumerated() {
+      guard let x = t["x"] as? Double, let y = t["y"] as? Double else { continue }
+      _ = await js("window.__titlebarHits.length = 0")
+      let at = NSPoint(x: x, y: 700 - y)
+      mouse(.leftMouseDown, at, clicks: 1)
+      mouse(.leftMouseUp, at, clicks: 1)
+      await pause(150)
+      let got = await js("window.__titlebarHits.join()") ?? ""
+      let view = window.contentView?.superview?.hitTest(at)
+      clicks.append(["name": t["name"] ?? "", "reached": got == String(i), "view": view.map { String(describing: type(of: $0)) } ?? "none"])
+    }
+    _ = await js("window.__titlebarHits.length = 0")
+    mouse(.leftMouseDown, spot, clicks: 1)
+    mouse(.leftMouseUp, spot, clicks: 1)
+    await pause(300)
+    let emptyPress = await js("String(window.__titlebarHits.length)") ?? "0"
+    let before = window.frame
+    mouse(.leftMouseDown, spot, clicks: 2)
+    mouse(.leftMouseUp, spot, clicks: 2)
+    await pause(900)
+    let insets = app.chrome.insets()
+    return [
+      "layouts": layouts, "moving": moving, "clicks": clicks, "emptyPressReachedPage": emptyPress == "1",
+      "emptyView": window.contentView?.superview?.hitTest(spot).map { String(describing: type(of: $0)) } ?? "none",
+      "titlebarHeight": insets.height, "insetLeft": insets.left, "insetRight": insets.right,
+      "doubleClickSetting": UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "default",
+      "doubleClickMoved": window.frame != before || window.isMiniaturized
+    ]
+  }
+
+  /// Straight to the view AppKit would pick: the probe's window is not active, and macOS spends
+  /// the first click on an inactive window on activating it.
+  private func mouse(_ type: NSEvent.EventType, _ at: NSPoint, clicks: Int) {
+    guard let event = NSEvent.mouseEvent(
+      with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: app.window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1
+    ) else { return }
+    let view = app.window.contentView?.superview?.hitTest(at)
+    if type == .leftMouseDown { view?.mouseDown(with: event) } else { view?.mouseUp(with: event) }
   }
 
   /// Called just before a right-click menu opens: record it, choose Rename, let it close.

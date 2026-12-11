@@ -373,6 +373,64 @@
 
 /* ---------- Shell & safe areas ---------- */
 
+/* The title bar row. In the Mac app (ADR 0048 F2) the shell sets `data-mac-chrome` and where
+   its own controls are, in CSS px: `--mac-titlebar-h`, `--mac-inset-left` (traffic lights and
+   the sidebar button) and `--mac-inset-right` (the inspector button). */
+:root {
+  --titlebar-h: 52px;
+}
+:root[data-mac-chrome] {
+  --titlebar-h: var(--mac-titlebar-h, 52px);
+}
+/* Native buttons replace these. */
+:root[data-mac-chrome] .mac-native-toggle {
+  display: none;
+}
+:root[data-mac-chrome] .sidebar-top,
+:root[data-mac-chrome] .sidebar-rail {
+  padding-top: var(--titlebar-h);
+}
+/* Whatever sits in the window's top corners clears the native controls. The thread header does
+   it by its measured distance from each side (`useTitlebarRow`), so it holds while a panel
+   springs or is dragged. */
+:root[data-mac-chrome] .titlebar-row {
+  padding-left: max(12px, calc(var(--mac-inset-left) - var(--row-left, 0px)));
+  padding-right: max(12px, calc(var(--mac-inset-right) - var(--row-right, 0px)));
+}
+:root[data-mac-chrome] [data-craft="inspector-shell"] .inspector-titlebar {
+  padding-right: var(--mac-inset-right);
+}
+/* A narrow Mac window has less room between the native controls: what the menus also offer
+   (sound, transcript detail) goes first. Widths are of the space between the insets. */
+:root[data-mac-chrome] .titlebar-row {
+  container: titlebar / inline-size;
+}
+@container titlebar (max-width: 540px) {
+  .titlebar-low {
+    display: none;
+  }
+}
+@container titlebar (max-width: 300px) {
+  .titlebar-mid {
+    display: none;
+  }
+}
+/* Sheets that fill the window's right edge, and full-window previews, start under the title bar. */
+@media (min-width: 768px) {
+  :root[data-mac-chrome] .anim-sheet.inset-x-0 {
+    top: var(--titlebar-h);
+  }
+}
+@media (max-width: 639.98px) {
+  :root[data-mac-chrome] .anim-dialog.inset-0 {
+    padding-top: var(--titlebar-h);
+  }
+}
+/* The full-window Changes review (below 1100 px) also reaches the left corner. */
+:root[data-mac-chrome] [data-craft="inspector-shell"][data-layout="overlay"][data-wide] .inspector-titlebar {
+  padding-left: var(--mac-inset-left);
+}
+
 .studio-shell {
   height: 100dvh;
   height: var(--app-vvh, 100dvh);
