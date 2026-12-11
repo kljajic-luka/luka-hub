@@ -56,8 +56,9 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **Menu bar:** File, Edit, View, Go, Agent, Window, Help. The menus own every ⌘ shortcut; the page keeps ⌃O, which macOS text editing would otherwise take in a field.
     - **Title bar:** real traffic lights and two native glass buttons (sidebar, inspector); the page draws the rest of the 52 pt. The toolbar itself holds nothing: any item in it, a flexible space included, catches presses meant for the page.
     - **Native toggle buttons animate, menu items and shortcuts are instant** (P3, P7).
-    - **Native sidebar (F3): one page, two windows.** The report planned a second web view kept in sync with the first. Instead the page opens the sidebar as a child window that the shell places inside the native sidebar item; React renders into it as a portal. Same process, same state, nothing to sync: 1 MB more memory and at most 6 ms apart, against limits of 150 MB and 50 ms. The page's own web view stays as wide as the window, under the sidebar, so its layout rules still read the window's width.
+    - **Native sidebar (F3): one page, two windows.** The report planned a second web view kept in sync with the first. Instead the page opens the sidebar as a child window that the shell places inside the native sidebar item; React renders into it as a portal. Same process, same state, nothing to sync: 1 to 11 MB more memory and at most 6 ms apart, against limits of 150 MB and 50 ms. The page's own web view stays as wide as the window, under the sidebar, so its layout rules still read the window's width.
     - **Material:** the standard `.sidebar` material behind the window, with 70 % of `surface-sidebar` over it, so grey text keeps 4.5:1 on light and dark wallpapers; solid under Reduce Transparency.
+    - **On by default** (Luka, 2026-12-12: yes if every check passes, and keep a way back): View → Use Native Sidebar. Collapsed, it is gone rather than a 56 px icon rail.
 
 ## Consequences
 

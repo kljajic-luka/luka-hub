@@ -50,7 +50,6 @@ final class WindowChrome: NSObject, NSToolbarDelegate {
       b.action = action
     }
 
-    window.styleMask.insert(.fullSizeContentView)
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.titlebarSeparatorStyle = .none

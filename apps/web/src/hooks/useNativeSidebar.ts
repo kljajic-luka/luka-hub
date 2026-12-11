@@ -35,6 +35,18 @@ export function useNativeSidebar(opts: {
     };
   }, [native]);
 
+  // What the sidebar covers of this page, for sheets and dialogs placed by the window's width.
+  useLayoutEffect(() => {
+    const html = document.documentElement;
+    if (!native) return;
+    html.dataset.nativeSidebar = "true";
+    html.style.setProperty("--content-left", `${opts.collapsed ? 0 : opts.width}px`);
+    return () => {
+      delete html.dataset.nativeSidebar;
+      html.style.removeProperty("--content-left");
+    };
+  }, [native, opts.collapsed, opts.width]);
+
   const shown = useRef<boolean | null>(null);
   useEffect(() => {
     if (!root) return;

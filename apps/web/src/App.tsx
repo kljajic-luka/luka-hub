@@ -4853,7 +4853,7 @@ export function App() {
           </div>
         )}
 
-        <div role="status" aria-atomic="true" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
+        <div role="status" aria-atomic="true" className="content-lane pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
           {toast && (
             <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-toast" data-motion="ambient">
               {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-success-fg" aria-hidden />

@@ -21,6 +21,7 @@ final class NativeProbe {
     Task { @MainActor in
       await pause(2500)
       var out: [String: Any] = [:]
+      out["launchFrame"] = [app.window.frame.width, app.window.frame.height]
       _ = await js("window.__side = () => (window.__lukaNativeSidebar ? window.open('', 'luka-sidebar') : window).document; 1")
       if ProcessInfo.processInfo.environment["LUKA_HUB_PROBE_PART"] == "sidebar" {
         write(await sidebarReport())
@@ -93,6 +94,7 @@ final class NativeProbe {
       await pause(1700)
       sync.append(await js("JSON.stringify(window.__sync)") ?? "{}")
     }
+    let look = app.sidebar == nil ? [:] : await sidebarLook()
     await pause(8000)
     var memory: [String: Int] = ["app": footprint(getpid())]
     for (name, key) in [("page", "_webProcessIdentifier"), ("gpu", "_gpuProcessIdentifier")] {
@@ -100,9 +102,57 @@ final class NativeProbe {
     }
     let child = app.sidebar?.child?.value(forKey: "_webProcessIdentifier") as? Int
     return [
-      "sync": sync, "memoryMB": memory,
+      "sync": sync, "memoryMB": memory, "look": look,
       "sameProcess": child.map { $0 == app.webView.value(forKey: "_webProcessIdentifier") as? Int } ?? false
     ]
+  }
+
+  /// The native sidebar's own behaviour: its collapse runs through many widths, dialogs stay
+  /// clear of it, and Reduce Transparency makes it solid.
+  private func sidebarLook() async -> [String: Any] {
+    guard let sidebar = app.sidebar, let window = app.window else { return [:] }
+    var collapse: [[Int]] = []
+    for _ in 0..<2 {
+      var widths: [Int] = []
+      app.chrome.click("sidebar")
+      let end = ProcessInfo.processInfo.systemUptime + 1.2
+      while ProcessInfo.processInfo.systemUptime < end {
+        let w = Int(sidebar.visibleWidth)
+        if widths.last != w { widths.append(w) }
+        await pause(6)
+      }
+      collapse.append(widths)
+    }
+    var dialogs: [[String: Any]] = []
+    for width in [900.0, 1024, 1440] {
+      window.setFrame(NSRect(x: 60, y: 60, width: width, height: 800), display: true)
+      await pause(900)
+      _ = await js("window.__lukaRunCommand('search')")
+      await pause(900)
+      let left = await js("String(document.querySelector('.anim-palette')?.getBoundingClientRect().left ?? -1)") ?? "-1"
+      let dimmed = await js("String(__side().documentElement.hasAttribute('data-page-modal'))") ?? ""
+      dialogs.append(["width": width, "left": Double(left) ?? -1, "sidebar": sidebar.current, "dimmed": dimmed])
+      _ = await js("window.__lukaRunCommand('search')")
+      await pause(600)
+    }
+    let body = "__side().defaultView.getComputedStyle(__side().body).backgroundColor"
+    let clear = await js(body) ?? ""
+    _ = await js("window.__lukaSetNativeA11y({ reduceTransparency: true })")
+    await pause(400)
+    let solid = await js(body) ?? ""
+    _ = await js("window.__lukaSetNativeA11y({ reduceTransparency: false })")
+    // A click on a row acts on the page, so typing goes there next.
+    var focus = "no row"
+    if let child = sidebar.child, let at = await js("(() => { const r = __side().querySelector('[data-craft=\"sidebar\"] [data-state] button').getBoundingClientRect(); return JSON.stringify([r.left + 40, r.top + 8]) })()"),
+      let xy = (try? JSONSerialization.jsonObject(with: Data(at.utf8))) as? [Double] {
+      window.makeFirstResponder(child)
+      let spot = child.convert(NSPoint(x: xy[0], y: xy[1]), to: nil)
+      mouse(.leftMouseDown, spot, clicks: 1)
+      mouse(.leftMouseUp, spot, clicks: 1)
+      await pause(500)
+      focus = window.firstResponder === app.webView ? "page" : String(describing: type(of: window.firstResponder))
+    }
+    return ["focusAfterClick": focus, "collapse": collapse, "dialogs": dialogs, "clear": clear, "solid": solid]
   }
 
   private func footprint(_ pid: pid_t) -> Int {

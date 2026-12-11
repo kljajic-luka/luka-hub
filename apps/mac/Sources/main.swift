@@ -678,7 +678,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     let initialFrame = NSRect(x: 0, y: 0, width: 1360, height: 860)
     window = NSWindow(
       contentRect: initialFrame,
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
@@ -697,6 +697,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     // window below; switched back on at reveal so a covered window still saves power.
     webView.setValue(false, forKey: "windowOcclusionDetectionEnabled")
 
+    // The toolbar below changes the frame macOS just restored; put it back, or the window would
+    // come out 32 pt shorter on every launch.
+    let restoredFrame = window.frame
     chrome = WindowChrome(window: window, webView: webView) { [weak self] id in self?.runCommand(id, via: "pointer") }
     chrome.insetsChanged = { [weak self] in self.map { $0.installUserScripts($0.webView.configuration.userContentController) } }
 
@@ -717,6 +720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     } else {
       window.contentView?.addSubview(webView)
     }
+    window.setFrame(restoredFrame, display: false)
     window.layoutIfNeeded()
     chrome.publishInsets()
     // On screen but invisible: WebKit only runs requestAnimationFrame for a visible window, so the
@@ -1327,6 +1331,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
   }
 
+  /// The way back to the sidebar the page draws itself (ADR 0048 F3).
+  @objc private func toggleNativeSidebar(_ sender: NSMenuItem) {
+    NativeSidebar.setting.toggle()
+    sender.state = NativeSidebar.setting ? .on : .off
+    let alert = NSAlert()
+    alert.messageText = NativeSidebar.setting ? "The native sidebar is on." : "The native sidebar is off."
+    alert.informativeText = "This takes effect the next time you open Luka Hub."
+    alert.addButton(withTitle: "OK")
+    alert.beginSheetModal(for: window) { _ in }
+  }
+
   /// Runs one of the page's commands; the window comes back first if it was closed.
   private func runCommand(_ id: String, via: String = "keyboard") {
     if !window.isVisible { showMainWindow(nil) }
@@ -1376,16 +1391,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
 
   @objc private func zoomIn(_ sender: Any?) {
     webView.pageZoom = min(2.0, webView.pageZoom + 0.1)
+    sidebar?.rezoom()
     chrome.publishInsets()
   }
 
   @objc private func zoomOut(_ sender: Any?) {
     webView.pageZoom = max(0.6, webView.pageZoom - 0.1)
+    sidebar?.rezoom()
     chrome.publishInsets()
   }
 
   @objc private func resetZoom(_ sender: Any?) {
     webView.pageZoom = 1.0
+    sidebar?.rezoom()
     chrome.publishInsets()
   }
 
@@ -1439,6 +1457,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
     viewMenu.addItem(withTitle: "Actual Size", action: #selector(resetZoom(_:)), keyEquivalent: "0")
     viewMenu.addItem(.separator())
+    let nativeSidebar = viewMenu.addItem(withTitle: "Use Native Sidebar", action: #selector(toggleNativeSidebar(_:)), keyEquivalent: "")
+    nativeSidebar.state = NativeSidebar.setting ? .on : .off
     let fs = viewMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     fs.keyEquivalentModifierMask = [.command, .control]
 

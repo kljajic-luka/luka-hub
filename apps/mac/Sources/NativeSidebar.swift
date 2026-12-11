@@ -12,10 +12,15 @@ import WebKit
 /// rules keep reading the window's width. It leaves the sidebar's width free on the left.
 @MainActor
 final class NativeSidebar: NSObject {
-  /// Off until the numbers are accepted: `defaults write <bundle id> nativeSidebar -bool true`.
-  static var enabled: Bool {
+  /// On unless Luka turned it off (View → Use Native Sidebar). Read once: the window is built for it.
+  static let enabled: Bool = {
     if let env = ProcessInfo.processInfo.environment["LUKA_HUB_NATIVE_SIDEBAR"] { return env == "1" }
-    return UserDefaults.standard.bool(forKey: "nativeSidebar")
+    return setting
+  }()
+  /// What the next launch uses.
+  static var setting: Bool {
+    get { UserDefaults.standard.object(forKey: "nativeSidebar") as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: "nativeSidebar") }
   }
   static let windowName = "luka-sidebar"
   static let widths: ClosedRange<CGFloat> = 220...360
@@ -27,10 +32,12 @@ final class NativeSidebar: NSObject {
   /// solid under Reduce Transparency; the page then paints `surface-sidebar` over it.
   private let host = NSVisualEffectView()
   private(set) var child: WKWebView?
+  /// In the page's CSS px, so it keeps its share of the page when the page is zoomed.
   private var width: CGFloat = 264
   private var collapseObservation: NSKeyValueObservation?
   /// What the page asked for; a collapse it did not ask for came from the divider.
   private var wantsCollapsed = true
+  private var draggedAt: TimeInterval = 0
 
   init(window: NSWindow, page: WKWebView) {
     self.page = page
@@ -93,15 +100,24 @@ final class NativeSidebar: NSObject {
 
   /// The page's `{cmd: "sidebar"}`: its remembered width and whether it shows.
   func apply(collapsed: Bool, width: CGFloat, animated: Bool) {
-    let zoom = page.pageZoom
-    self.width = min(max(width * zoom, Self.widths.lowerBound), Self.widths.upperBound)
+    self.width = min(max(width, Self.widths.lowerBound), Self.widths.upperBound)
     wantsCollapsed = collapsed
-    if !collapsed, item.isCollapsed || abs(current - self.width) > 1 {
-      if item.isCollapsed { setCollapsed(false, animated: animated) }
-      if !animated { split.splitView.setPosition(self.width, ofDividerAt: 0) }
-    } else if collapsed, !item.isCollapsed {
-      setCollapsed(true, animated: animated)
-    }
+    if collapsed != item.isCollapsed { setCollapsed(collapsed, animated: animated) }
+    // While the divider is dragged the page only repeats widths it was told, a moment late.
+    if !collapsed, !animated, ProcessInfo.processInfo.systemUptime - draggedAt > 0.5 { place() }
+  }
+
+  /// The page's zoom changed: the sidebar's text and width follow it.
+  func rezoom() {
+    child?.pageZoom = page.pageZoom
+    item.minimumThickness = Self.widths.lowerBound * page.pageZoom
+    item.maximumThickness = Self.widths.upperBound * page.pageZoom
+    if !item.isCollapsed { place() }
+  }
+
+  private func place() {
+    let points = width * page.pageZoom
+    if abs(current - points) > 1 { split.splitView.setPosition(points, ofDividerAt: 0) }
   }
 
   private func setCollapsed(_ collapsed: Bool, animated: Bool) {
@@ -115,9 +131,18 @@ final class NativeSidebar: NSObject {
   /// The sidebar's width in points as laid out now.
   var current: CGFloat { item.isCollapsed ? 0 : split.splitView.arrangedSubviews.first?.frame.width ?? 0 }
 
+  /// QA only: what shows of it in the middle of a collapse.
+  var visibleWidth: CGFloat {
+    guard let wrapper = split.splitView.arrangedSubviews.first, !wrapper.isHidden else { return 0 }
+    let frame = (wrapper.layer?.presentation() ?? wrapper.layer)?.frame ?? wrapper.frame
+    return max(0, frame.maxX)
+  }
+
   /// Only a drag of the divider carries its index; the page drives every other change.
   @objc private func resized(_ note: Notification) {
     guard note.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged, !item.isCollapsed else { return }
+    draggedAt = ProcessInfo.processInfo.systemUptime
+    width = current / page.pageZoom
     tell(collapsed: false)
   }
 

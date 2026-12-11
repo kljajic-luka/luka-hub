@@ -66,7 +66,17 @@ try {
   const added = median(results.native.map(total)) - median(results.web.map(total));
   const worst = Math.max(...gaps);
   const same = results.native.every((r) => r.sameProcess);
-  const ok = added <= 150 && worst < 50 && gaps.length >= runs * 6 && same;
+  const problems = [];
+  const check = (good, text) => {
+    console.log(`  ${good ? "ok  " : "FAIL"} ${text}`);
+    if (!good) problems.push(text);
+  };
+  const look = results.native.at(-1).look;
+  for (const [i, widths] of look.collapse.entries()) check(widths.length > 5, `${i ? "opening" : "closing"} it moves through ${widths.length} widths (${widths[0]} to ${widths.at(-1)} px)`);
+  for (const d of look.dialogs) check(d.left >= d.sidebar && d.dimmed === "true", `at ${d.width} px the palette starts at ${Math.round(d.left)} px, clear of the ${Math.round(d.sidebar)} px sidebar, which dims`);
+  check(/\/\s*0\.|, 0\./.test(look.clear) && !/\/\s*0\.|, 0\.\d+\)$/.test(look.solid), `Reduce Transparency makes it solid (${look.clear} to ${look.solid})`);
+  check(look.focusAfterClick === "page", `after a click on a row the page has the keyboard (${look.focusAfterClick})`);
+  const ok = problems.length === 0 && added <= 150 && worst < 50 && gaps.length >= runs * 6 && same;
   console.log(`  added memory: ${added} MB (limit 150); sidebar and page share one process: ${same ? "yes" : "no"}`);
   console.log(`  sync: ${gaps.length} changes, median ${median(gaps).toFixed(1)} ms, worst ${worst.toFixed(1)} ms between the two windows (limit 50)`);
   console.log(`sidebar-probe: ${ok ? "passed" : "FAILED"}`);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* global console, URL, setTimeout, clearTimeout */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -43,6 +43,8 @@ try {
   compileMacApp(ROOT, bin);
   hub = await bootHub(scratch, {});
   const out = path.join(scratch, "probe.json");
+  // The window must come back exactly as it was left (the bare binary keeps its own defaults).
+  execFileSync("/usr/bin/defaults", ["write", "LukaHub", "NSWindow Frame LukaHubMainWindow", "100 100 1180 760 0 0 1920 1050 "]);
   await new Promise((resolve) => {
     const child = spawn(bin, [], {
       env: { ...process.env, LUKA_HUB_PORT: new URL(hub.base).port, LUKA_HUB_NATIVE_PROBE: out, LUKA_HUB_ROOT: ROOT },
@@ -75,6 +77,7 @@ try {
   check(p.presses.length >= 10, `${p.presses.length} shortcuts pressed`);
   check(p.contextMenu.some((i) => i.title === "Rename"), `a thread's right-click menu is native: ${p.contextMenu.filter((i) => !i.separator).map((i) => i.title).join(", ") || "none"}`);
   check(p.renaming === "true", "choosing Rename in it starts the rename in the page");
+  check(p.launchFrame.join() === "1180,760", `the window reopens at the size it was left (${p.launchFrame.join(" × ")})`);
   const c = p.chrome;
   check(c.titlebarHeight === 52, `the title bar is ${c.titlebarHeight} pt high; insets ${Math.round(c.insetLeft)} left, ${Math.round(c.insetRight)} right`);
   const covered = c.layouts.filter((l) => JSON.parse(l.overlaps).length);

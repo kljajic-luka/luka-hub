@@ -94,14 +94,17 @@ The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Appl
 - **Never put an item in the `NSToolbar`.** It covers the bar and the page's buttons under it stop working. Add a title bar accessory instead.
 - **Proof:** `node ops/qa/native-probe.mjs` (overlaps at 420–1440 px, every frame of a panel's motion, a real click on every page button in the bar, the double-click). `node ops/qa/mac-app.mjs` opens a throwaway copy of the app to look at.
 
-### Native sidebar (ADR 0048 F3, report slice 28; off by default)
+### Native sidebar (ADR 0048 F3, report slice 28)
 
-- **Turn it on:** `defaults write dev.lukakljajic.lukahub nativeSidebar -bool true`, then reopen the app.
+- **On by default on the Mac.** View → Use Native Sidebar turns it off (from the next launch); the page then draws its own sidebar, rail included. A browser and the iPhone always use that one.
 - **What is native:** the container (`NSSplitViewController` sidebar item in `apps/mac/Sources/NativeSidebar.swift`), its material, divider and collapse motion. The list inside stays web.
 - **How the list gets there:** the page opens a child window (`utils/nativeSidebar.ts`), the shell puts that web view in the sidebar, and `WorkspaceSidebar` renders into it with `createPortal`. It is one React app in one process; never load a second copy of the app there.
 - **The child's document** has `data-surface="sidebar"` and copies every attribute of the page's `<html>` (theme, accessibility flags, title bar insets). It is narrow, so width rules take it for a phone: the `data-surface` block in `styles.css` sets the pointer sizes back.
 - **The page owns the state.** It posts `{cmd: "sidebar", collapsed, width, animated}`; the shell calls `__lukaNativeSidebarChanged` only when the divider was dragged. Below 900 px the native sidebar is closed and the web drawer is used.
-- **Proof:** `node ops/qa/sidebar-probe.mjs` (memory and sync); `node ops/qa/mac-app.mjs --native-sidebar` to look at it.
+- **It lies over the page.** `--content-left` on `<html>` is the width it covers: centred dialogs move by half of it, full-width sheets and toasts by all of it. While the page shows a dialog the sidebar dims and takes no clicks (`data-page-modal`).
+- **Collapsed means gone,** as in other Mac apps; there is no icon rail. A click on a row gives the keyboard back to the page.
+- **Colour:** 70 % of `surface-sidebar` over the system's `.sidebar` material; hover and selection tint it (6 % and 12 % of `fg`). Solid `surface-sidebar` under Reduce Transparency.
+- **Proof:** `node ops/qa/sidebar-probe.mjs` (memory, sync, collapse, dialogs, Reduce Transparency, keyboard); `node ops/qa/mac-app.mjs` to look at it, `--web-sidebar` for the other one.
 
 ### Launch without a flash (ADR 0048 A4, report 6 item 7)
 - **Background first:** `index.html` paints the canvas colour (#131316 dark, #fbfcfd light) in an inline style before any CSS loads; the Mac window, the iPhone `HubBackground` colour and the splash use the same values.
