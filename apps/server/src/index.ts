@@ -8,7 +8,7 @@ import {
   GrokModelAdapter,
   LayeredContextStore
 } from "@luka-ai-hub/core";
-import { loadConfig } from "./config.js";
+import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
 import path from "node:path";
 import { AccountsService } from "./accounts.js";
@@ -168,7 +168,12 @@ async function main() {
   const sweepTime = parseClock(config.sweepTime, DEFAULT_SWEEP_TIME);
   const updateTime = config.autoUpdate ? parseClock(config.updateTime, DEFAULT_UPDATE_TIME) : undefined;
   const targets = companyTargets();
-  const { server, db, autoRun, updater, company, builder, stopRetroScheduler, grokDropPoller } = createAppServer({
+  // HUB_GROK_BOT serves persona replies, HUB_GROK_RESEARCH research runs (ADR 0044 decision 13).
+  const dropMode = grokDropMode(config);
+  if (config.grokResearchEnabled && !dropMode) {
+    console.warn("[luka-ai-hub] HUB_GROK_RESEARCH is on, but HUB_DROP_REPO and HUB_DROP_GITHUB_TOKEN are not set: research runs are off");
+  }
+  const { server, db, autoRun, updater, company, builder, stopRetroScheduler, grokDropPoller, researchService } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
     contextStore,
     grokBotAdapter,
@@ -214,12 +219,26 @@ async function main() {
           }
         }
       : {}),
-    ...(config.grokBotEnabled && config.hubDropRepo && config.hubDropGithubToken
+    ...(dropMode && config.hubDropRepo && config.hubDropGithubToken
       ? {
           grokDrop: {
             repo: config.hubDropRepo,
             token: config.hubDropGithubToken,
+            replies: dropMode.personas,
             pollMs: config.hubDropPollSeconds * 1000,
+            log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
+          }
+        }
+      : {}),
+    ...(dropMode?.research
+      ? {
+          research: {
+            webhookUrl: config.grokGeminiWebhookUrl,
+            webhookSecret: config.grokBotWebhookSecret,
+            webhookAuthHeader: config.grokBotWebhookAuthHeader,
+            collectFirstMs: config.researchCollectFirstMinutes * 60_000,
+            collectEveryMs: config.researchCollectEveryMinutes * 60_000,
+            timeoutMs: config.researchTimeoutMinutes * 60_000,
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
           }
         }
@@ -307,10 +326,16 @@ async function main() {
         `[luka-ai-hub] watch loop on: ${config.watchRepos.join(", ")} every ${config.watchIntervalMinutes} min, brief at ${config.morningBriefTime}${config.githubReadToken ? "" : " (no GitHub token: CI/PR skipped)"}`
       );
     }
-    if (grokDropPoller) {
+    if (grokDropPoller?.handlesReplies) {
       grokDropPoller.start();
       console.log(
         `[luka-ai-hub] grok-drop polling ${config.hubDropRepo} every ${config.hubDropPollSeconds} s`
+      );
+    }
+    if (researchService) {
+      researchService.start();
+      console.log(
+        `[luka-ai-hub] Deep Research by the Gemini Grok Bot on${config.grokGeminiWebhookUrl ? "" : " (GROK_BOT_WEBHOOK_URL_GROK_GEMINI is not set: runs will fail)"}`
       );
     }
   });
@@ -326,6 +351,7 @@ async function main() {
     transcriber?.close();
     watch?.stop();
     grokDropPoller?.stop();
+    researchService?.stop();
     updater?.stop();
     stopRetroScheduler?.();
     // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
