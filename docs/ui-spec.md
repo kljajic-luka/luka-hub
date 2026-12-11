@@ -316,6 +316,16 @@ A running turn has **one live status line**, at its end (`WaitingLine`, logic in
 - **Notifications** (Luka's choice, 2026-12-11): **Needs you** and **failed** always notify, **done** only for runs over 60 s, and never while Luka is looking at that thread (window in front and focused, thread open). Inside the Mac and iPhone apps they are on unless switched off in Inspector Preferences. The Mac turns them into native notifications and the iPhone app now does too (`notify`). Tapping one opens the thread (`thread:<id>`). The iPhone only notifies while its page is alive; push for a closed app needs APNs (not built).
 - **Proof:** `ops/qa/scripts/waiting-timeline.mjs` replays fixtures that stay silent for 0.5, 2, 15 and 70 s and checks the line against the table within ±100 ms. Unit tests cover the same table.
 
+### Run Live Activity on the iPhone (ADR 0048 F6)
+A run shows on the Lock Screen and in the Dynamic Island: status mark, thread title, time, step, project. One activity at a time (`utils/runActivity.ts` picks the thread, `RunActivityController.swift` starts and ends it, `RunLiveActivity.swift` draws it).
+
+- **Which thread:** one that just stopped to ask beats a working one; otherwise the one on show stays until it is over. A question from before the app opened does not start one.
+- **Nothing private.** Never prompt text, code or the question. The step is the plan's current item when it is plain words, else the kind of work ("Reading files", "Searching", "Editing files", "Running a command", "Thinking", "Working"); the agent's own sentences stay off it. A thread without a name yet (its title is the start of the prompt) reads "New thread". A question reads "Waiting for you".
+- **Colour:** grey while it works, `attention` only on Needs you, `danger` on the mark of a failed run. The marks differ in shape too. Always the dark `surface-canvas`.
+- **Time** counts by itself from the run's start, or from the question. A finished run shows how long it took and leaves after 5 minutes.
+- **Tap** opens the thread (`lukahub://thread/<id>`).
+- **When it updates:** while the app is on screen, and for about 30 s after it leaves (the time iOS lends an app). Then it stands still until the app is opened again; it is marked out of date 90 s after the last update, and the step reads "Last seen: …" from iOS's next redraw (seen between 2:27 and 2:33 in a test where 2:10 was due). Updates from the hub itself need Apple's push service (APNs), which the hub does not have yet.
+
 ### Cards that wait for Luka (ADR 0048 C5, report 5.3 cards)
 A card that needs an answer looks the same everywhere: an amber `attention` 1 px ring and an `attention-tint` header strip (the colour Needs you uses in the sidebar).
 

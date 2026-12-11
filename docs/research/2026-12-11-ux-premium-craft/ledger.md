@@ -39,6 +39,7 @@
 | U28 | Native sidebar container with vibrancy hosting web content (slice 28) | built | `apps/mac/Sources/NativeSidebar.swift#final class NativeSidebar`, `apps/web/src/utils/nativeSidebar.ts#export function openNativeSidebar`, `ops/qa/sidebar-probe.mjs`. An `NSSplitViewController` sidebar item with the system material around a child window of the page, so React draws the sidebar as a portal in the same process. Measured on 2026-12-12: 1 to 11 MB more memory (limit 150), at most 6 ms between the two windows (limit 50), collapse through 25 widths, solid under Reduce Transparency. On by default; View → Use Native Sidebar turns it off. |
 | U29 | Native iPhone composer (slice 29) | open | Adopted in ADR 0048 (Phase F), not built. |
 | U30 | Native iPhone sheets with detents and Home root (slice 30) | partial | `apps/web/src/utils/sheetDrag.ts#export function shouldDismissSheet`. Web bottom sheets with swipe-to-close exist. Missing: native sheets with detents and the Home list root (ADR 0048, Phase F). |
+| U31 | iPhone Live Activity for a run: step, elapsed time, Needs you, tap to open (added in ADR 0048, slice F6; not in the report) | partial | `apps/web/src/utils/runActivity.ts#export function nextRunActivity`, `apps/ios/LukaHub/RunActivityController.swift#final class RunActivityController`, `apps/ios/LukaHubWidget/RunLiveActivity.swift#struct RunLiveActivity`. Local updates while the app is open and about 30 s after. Missing: updates from the hub while the app is closed, which need APNs (a push key from Luka's Apple account). |
 
 ## Facts that expire
 
