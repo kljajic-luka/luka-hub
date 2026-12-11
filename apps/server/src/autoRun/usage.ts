@@ -62,6 +62,21 @@ function readReported(result: Record<string, unknown>): ReportedUsage | null {
   };
 }
 
+/**
+ * Claude's counts in the same shape. `input` is everything that was not read from the cache,
+ * so tokens written to the cache count as input. Claude has no separate thinking count.
+ */
+function claudeTokensOf(raw: unknown): TokenCounts | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const u = raw as Record<string, unknown>;
+  return {
+    input: count(u.input_tokens) + count(u.cache_creation_input_tokens),
+    output: count(u.output_tokens),
+    thinking: 0,
+    cacheRead: count(u.cache_read_input_tokens)
+  };
+}
+
 const READ_TOOL = /read|view|cat|open|find|grep|search|list/i;
 
 /**
@@ -80,6 +95,9 @@ export class UsageMeter {
   private readonly byTool = new Map<string, number>();
   private readonly targets = new Map<string, number>();
   private last = "";
+  /** Claude: the highest counts seen for each model call, by message id. */
+  private readonly claudeCalls = new Map<string, TokenCounts>();
+  private claudeCall = "";
 
   observe(ev: AgentEvent): void {
     const raw = ev.raw;
@@ -110,6 +128,44 @@ export class UsageMeter {
         this.targets.set(key, (this.targets.get(key) ?? 0) + 1);
       }
     }
+  }
+
+  /**
+   * One stdout line of `claude -p --output-format stream-json --include-partial-messages`.
+   * A model call's usage arrives in pieces: `message_start` has its input, `message_delta` its
+   * growing output, and each finished block repeats the message with an early output count. So
+   * every call keeps the highest figure seen, and the turn is the sum of its calls. The final
+   * `result` covers this run of the CLI only, also on a resumed session.
+   */
+  observeClaudeLine(line: string): void {
+    if (!line.includes('"usage"')) return;
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (data.type === "result") {
+      const total = claudeTokensOf(data.usage);
+      if (total) this.reported = { ...total, ...(typeof data.num_turns === "number" ? { numTurns: data.num_turns } : {}) };
+      return;
+    }
+    const ev = (data.type === "stream_event" ? data.event : data) as Record<string, unknown> | undefined;
+    const message = ev?.message as Record<string, unknown> | undefined;
+    if (ev?.type === "message_start" && typeof message?.id === "string") this.claudeCall = message.id;
+    const id = typeof message?.id === "string" ? message.id : ev?.type === "message_delta" ? this.claudeCall : "";
+    const usage = claudeTokensOf(message?.usage ?? ev?.usage);
+    if (!id || !usage) return;
+    const seen = this.claudeCalls.get(id);
+    if (!seen) this.stepsWithUsage += 1;
+    const best = seen ?? { ...NO_TOKENS };
+    this.claudeCalls.set(id, {
+      input: Math.max(best.input, usage.input),
+      output: Math.max(best.output, usage.output),
+      thinking: 0,
+      cacheRead: Math.max(best.cacheRead, usage.cacheRead)
+    });
+    this.tokens = [...this.claudeCalls.values()].reduce(addTokens, { ...NO_TOKENS });
   }
 
   /**

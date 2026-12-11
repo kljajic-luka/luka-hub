@@ -3,6 +3,7 @@
 - Date: 2026-12-08
 - Status: Proposed (decisions taken, not built)
 - Deciders: Luka (4 interactive answers), Claude Code
+- Amended by: [ADR 0053](0053-claude-lane-and-a2-retired.md) (2026-12-12: lanes are A1, A3 and Claude Sonnet)
 - Amends: ADR 0013 ("no silent auto-switching", one active account), ADR 0015 (merging is Luka's decision), ADR 0024 (draft PR as the furthest point; manual switcher kept)
 
 ## Context

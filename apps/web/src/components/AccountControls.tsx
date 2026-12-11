@@ -524,7 +524,7 @@ export function AccountUsageList({
   );
 }
 
-/** Which Google account agy runs on (ADR 0013): A1, A2 or A3. */
+/** Which Google account agy runs on (ADR 0013): A1 or A3. */
 export function AgyAccountBadge({
   label,
   active = false,
@@ -550,7 +550,7 @@ export function AgyAccountBadge({
   );
 }
 
-/** One pool's 5-hour bar, small enough to put three accounts side by side. */
+/** One pool's 5-hour bar, small enough to put the accounts side by side. */
 function PoolBar({ name, w }: { name: string; w: QuotaWindow | undefined }) {
   const s = w ? meterState(w) : null;
   const used = s && !s.rolledOver ? s.pct : 0;

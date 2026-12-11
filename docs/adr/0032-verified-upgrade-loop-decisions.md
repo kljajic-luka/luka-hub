@@ -3,6 +3,7 @@
 - Date: 2026-12-09
 - Status: Accepted (decisions only; nothing is built; auto-runs stay paused)
 - Deciders: Luka (5 interactive answers), Claude Code
+- Amended by: [ADR 0053](0053-claude-lane-and-a2-retired.md) (2026-12-12: Opus reviews what the Claude lane writes)
 - Amends: ADR 0031 (decision 2, the size limit, now has a pilot number), ADR 0026 (merging now needs a proof and a complete review; the accounts decision is kept)
 - Plan: [docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md](../ideas/2026-12-09-verified-upgrade-loop-execution-plan.md)
 

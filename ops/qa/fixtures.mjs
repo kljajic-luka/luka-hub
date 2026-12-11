@@ -188,8 +188,8 @@ export async function seedDatabase(root, dbPath, repoDir) {
 
 /** Signed-in account folders for A1 to A3, before the hub starts (ADR 0013 layout). */
 export function seedAccounts(stateDir) {
-  for (const n of [1, 2, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
-  write(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { 1: "luka.a1@example.com", 2: "luka.a2@example.com", 3: "luka.a3@example.com" } }, null, 2));
+  for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+  write(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { 1: "luka.a1@example.com", 3: "luka.a3@example.com" } }, null, 2));
 }
 
 /**
@@ -283,8 +283,8 @@ export function seedAutoRunLedger(stateDir, { receiptShotsDir } = {}) {
       }
     },
     {
-      id: `a2-${today}-qa0002`,
-      slot: 2,
+      id: `claude-${today}-qa0002`,
+      slot: 9,
       lane: "coming-back",
       startedAt: iso(22),
       status: "running",

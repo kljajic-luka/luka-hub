@@ -33,6 +33,7 @@ import { StartProjectCard } from "./StartProjectCard.tsx";
 import type { ResumableThread, ResumeReason } from "../utils/resumableThreads.ts";
 import type { StatusQueues } from "../utils/needsYou.ts";
 import { HomeStatusLists } from "./HomeStatusLists.tsx";
+import { laneLabel } from "../utils/autoRunSupervisor.ts";
 
 interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
@@ -393,7 +394,7 @@ export function CompanyHub({
                     <li key={run.id} className="flex items-center justify-between gap-3 px-4 py-3">
                       <div className="min-w-0">
                         <div className="truncate text-ui font-medium text-fg">
-                          A{run.slot} · {run.title || run.finding?.title || run.claim?.topic || run.id}
+                          {laneLabel(run.slot)} · {run.title || run.finding?.title || run.claim?.topic || run.id}
                         </div>
                         <div className="truncate text-meta text-fg-3">
                           {run.now?.text || run.notice || run.status}

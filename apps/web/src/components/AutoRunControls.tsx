@@ -2,7 +2,7 @@ import { Bot, LoaderCircle, Square, X } from "lucide-react";
 import { useReducer, useRef, type ReactNode } from "react";
 import { stopAutoRun } from "../api.ts";
 import type { AutoRunState, AutoRunView } from "../types.ts";
-import { PHASES, actionReducer, elapsed, phaseIndex, pillSummary, statusWords, type PillTone } from "../utils/autoRunSupervisor.ts";
+import { PHASES, actionReducer, elapsed, laneLabel, phaseIndex, pillSummary, statusWords, type PillTone } from "../utils/autoRunSupervisor.ts";
 
 /**
  * The always-loaded half of the auto-run supervisor (ADR 0027): the header pill, the
@@ -143,7 +143,7 @@ export function AutoRunThreadBar({ run, onOpenSupervisor, onState }: { run: Auto
       <div className="flex items-center gap-2.5 rounded-lg bg-surface-raised py-1.5 pl-3 pr-1.5">
         <span className={`dot ${live ? "auto-breathe bg-accent" : STATUS_DOT[words.tone]}`} aria-hidden />
         <button type="button" onClick={onOpenSupervisor} className="min-w-0 flex-1 truncate py-1.5 text-left text-meta text-fg-2">
-          <span className="font-semibold text-fg">A{run.slot}</span>
+          <span className="font-semibold text-fg">{laneLabel(run.slot)}</span>
           {" · "}
           {live ? `${PHASES[phaseIndex(run.phase)]?.label ?? "Getting ready"} · ${elapsed(run.startedAt)}` : words.label}
           {live && run.now?.text ? <span className="hidden sm:inline">{` · ${run.now.text}`}</span> : null}
@@ -153,9 +153,9 @@ export function AutoRunThreadBar({ run, onOpenSupervisor, onState }: { run: Auto
             actions={actions}
             k={stopKey}
             variant="danger"
-            label={`Stop A${run.slot}`}
+            label={`Stop ${laneLabel(run.slot)}`}
             disabled={!run.canStop}
-            title={run.canStop ? `Stop A${run.slot}` : "Merging: Stop waits for the merge to finish"}
+            title={run.canStop ? `Stop ${laneLabel(run.slot)}` : "Merging: Stop waits for the merge to finish"}
             onClick={() => actions.run(stopKey, () => stopAutoRun(run.id))}
           >
             <Square className="h-3 w-3 fill-current" aria-hidden />

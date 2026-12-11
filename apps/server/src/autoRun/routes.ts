@@ -4,6 +4,7 @@ import { streamSSE } from "hono/streaming";
 import type { HubDatabase } from "../db.js";
 import { syncAutoRunOutcomeToRetro } from "../retro.js";
 import { FINDING_STATUSES, frictionFinding, type FindingStatus } from "./findings.js";
+import { parseLane } from "./lanes.js";
 import { OUTCOME_VERDICTS, type OutcomeVerdict } from "./outcomes.js";
 import { RunnerError } from "./runner.js";
 import { findingView, type AutoRunService, type AutoRunState } from "./service.js";
@@ -32,7 +33,7 @@ function fail(c: Context, err: unknown) {
 
 function slots(value: unknown): number[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const out = value.map((v) => Number(String(v).replace(/^a/i, ""))).filter((n) => [1, 2, 3].includes(n));
+  const out = value.map(parseLane).filter((n) => n !== undefined);
   return [...new Set(out)];
 }
 
@@ -118,7 +119,7 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     if (!service) return c.json(off, 404);
     const b = await body(c);
     try {
-      const account = service.pause(Number(c.req.param("slot").replace(/^a/i, "")), {
+      const account = service.pause(parseLane(c.req.param("slot")) ?? 0, {
         ...(typeof b.hours === "number" ? { hours: b.hours } : {}),
         resume: b.resume === true
       });

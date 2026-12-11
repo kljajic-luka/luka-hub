@@ -4,16 +4,17 @@ import { loadConfig } from "../config.js";
 import { HubDatabase } from "../db.js";
 import { assertPersonalGitIdentity } from "../git.js";
 import { DEFAULT_DAILY_CAP, type AutoRunRecord } from "./ledger.js";
+import { laneLabel, parseLane } from "./lanes.js";
 import { AutoRunner } from "./runner.js";
 
 /**
  * `npm run auto-run` (ADR 0026, ADR 0027). Asks the running hub to start one autonomous
- * improvement run per signed-in Google account, so the Mac and iPhone apps can watch and
- * steer them. When the hub can't be reached, it runs the batch in this process instead
+ * improvement run per lane, so the Mac and iPhone apps can watch and steer them. When the hub can't be reached, it runs the batch in this process instead
  * (the hub then shows those runs read-only from the ledger).
  *
  *   npm run auto-run                       ask the hub; all signed-in accounts
  *   npm run auto-run -- --accounts 1,3     only A1 and A3
+ *   npm run auto-run -- --accounts claude  only the Claude lane (needs the running hub)
  *   npm run auto-run -- --dry-run          stop before pushing (worktrees stay in .hub/auto-run)
  *   npm run auto-run -- --no-merge         open the PRs but leave merging to Luka
  *   npm run auto-run -- --wait             follow the batch until every run has finished
@@ -33,7 +34,7 @@ const stamp = () => `[auto-run ${new Date().toLocaleTimeString()}]`;
 
 function printRun(r: Pick<AutoRunRecord, "slot" | "status" | "title" | "prUrl" | "mergeCommit" | "reasons" | "phase">) {
   const what = r.status === "running" && r.phase ? `running (${r.phase})` : r.status;
-  console.log(`A${r.slot}: ${what}${r.title ? ` - ${r.title}` : ""}${r.prUrl ? ` ${r.prUrl}` : ""}${r.mergeCommit ? ` (${r.mergeCommit.slice(0, 7)})` : ""}`);
+  console.log(`${laneLabel(r.slot)}: ${what}${r.title ? ` - ${r.title}` : ""}${r.prUrl ? ` ${r.prUrl}` : ""}${r.mergeCommit ? ` (${r.mergeCommit.slice(0, 7)})` : ""}`);
   for (const why of r.reasons ?? []) console.log(`    ${why}`);
 }
 
@@ -77,7 +78,7 @@ async function followHub(base: string, token: string | undefined, ids: string[])
         const line = `${r.status}/${r.phase ?? ""}/${r.now?.text ?? ""}`;
         if (last.get(r.id) !== line) {
           last.set(r.id, line);
-          console.log(`${stamp()} A${r.slot} ${r.status === "running" ? `${r.phase ?? ""}: ${r.now?.text ?? ""}` : r.status}`);
+          console.log(`${stamp()} ${laneLabel(r.slot)} ${r.status === "running" ? `${r.phase ?? ""}: ${r.now?.text ?? ""}` : r.status}`);
         }
       }
       if (mine.length > 0 && mine.every((r) => r.status !== "running")) {
@@ -100,7 +101,7 @@ async function main() {
   const cap = Number.isInteger(capRaw) && capRaw >= 0 && capRaw <= 15 ? capRaw : DEFAULT_DAILY_CAP;
   const requested = arg("--accounts");
   const requestedSlots = requested
-    ? requested.split(",").map((s) => Number(s.trim().replace(/^a/i, ""))).filter((n) => [1, 2, 3].includes(n))
+    ? requested.split(",").map(parseLane).filter((n) => n !== undefined)
     : undefined;
   const dryRun = flags.has("--dry-run");
   const noMerge = flags.has("--no-merge");
@@ -133,7 +134,7 @@ async function main() {
         console.log("Nothing started.");
         return;
       }
-      console.log(`${stamp()} The hub started ${runs.map((r) => `A${r.slot}`).join(", ")}. Watch and steer them in the app (Auto-runs pill).`);
+      console.log(`${stamp()} The hub started ${runs.map((r) => `${laneLabel(r.slot)}`).join(", ")}. Watch and steer them in the app (Auto-runs pill).`);
       if (flags.has("--wait")) {
         const done = await followHub(base, config.hubToken, runs.map((r) => r.id));
         if (done.some((r) => r.status === "failed")) process.exitCode = 1;
@@ -174,7 +175,7 @@ async function main() {
         event: (ev) => {
           if (ev.type === "tool" && ev.toolStatus === "running" && ev.text) {
             const step = describeStep({ title: ev.text, detail: ev.toolDetail }, "running");
-            console.log(`${stamp()} A${run.slot}: ${step.verb}${step.target ? ` ${step.target}` : ""}`);
+            console.log(`${stamp()} ${laneLabel(run.slot)}: ${step.verb}${step.target ? ` ${step.target}` : ""}`);
           }
         },
         end: () => undefined

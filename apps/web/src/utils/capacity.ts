@@ -49,7 +49,7 @@ export interface CapacityTrigger {
   reason: "low" | "rate_limited";
   agent: AccountAgentId;
   groupName: string | null;
-  /** The active Google account's badge (A1..A3) for Antigravity; null on the host login. */
+  /** The active Google account's badge (A1 or A3) for Antigravity; null on the host login. */
   accountLabel: string | null;
   /** 5-hour remaining on the active pool, when known. */
   remaining: number | null;

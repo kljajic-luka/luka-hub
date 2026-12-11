@@ -336,10 +336,10 @@ describe("Google accounts (ADR 0013)", () => {
   });
 
   it("lists every account side by side, switches only on request and remembers the choice", async () => {
-    const { service, make, accountsDir, signedIn, stateDir, homes } = await setup({ signedIn: { 1: 0.1, 2: 0.9 } });
+    const { service, make, accountsDir, stateDir, homes } = await setup({ signedIn: { 1: 0.1, 3: 0.9 } });
     await service.addAgyAccount();
-    await service.addAgyAccount(2);
-    const logDir = path.join(accountsDir, "2", ".gemini", "antigravity-cli");
+    await service.addAgyAccount(3);
+    const logDir = path.join(accountsDir, "3", ".gemini", "antigravity-cli");
     await fs.mkdir(logDir, { recursive: true });
     await fs.writeFile(
       path.join(logDir, "cli.log"),
@@ -350,37 +350,36 @@ describe("Google accounts (ADR 0013)", () => {
     expect(snap.activeAccount).toBeNull();
     expect(snap.agyAccounts?.map((a) => [a.label, a.signedIn, a.active, a.email])).toEqual([
       ["A1", true, false, null],
-      ["A2", true, false, "luka.two@gmail.com"]
+      ["A3", true, false, "luka.two@gmail.com"]
     ]);
     expect(snap.agyAccounts?.[0]?.quota.groups[0]?.windows[0]?.usedFraction).toBeCloseTo(0.9);
     expect(snap.agyAccounts?.[1]?.quota.groups[0]?.windows[0]?.usedFraction).toBeCloseTo(0.1);
     // Nothing above switched on its own.
     expect(service.activeAgySlot()).toBeNull();
 
-    snap = await service.setActiveAgyAccount(2);
-    expect(snap.activeAccount).toBe(2);
+    snap = await service.setActiveAgyAccount(3);
+    expect(snap.activeAccount).toBe(3);
     expect(snap.quota.groups[0]?.windows[0]?.usedFraction).toBeCloseTo(0.1);
-    expect(snap.agyAccounts?.find((a) => a.active)?.slot).toBe(2);
-    expect(homes).toContain(path.join(accountsDir, "2"));
+    expect(snap.agyAccounts?.find((a) => a.active)?.slot).toBe(3);
+    expect(homes).toContain(path.join(accountsDir, "3"));
     expect(JSON.parse(await fs.readFile(path.join(stateDir, "agy-accounts.json"), "utf8"))).toEqual({
-      active: 2,
-      emails: { 2: "luka.two@gmail.com" }
+      active: 3,
+      emails: { 3: "luka.two@gmail.com" }
     });
-    expect(make().activeAgySlot()).toBe(2);
+    expect(make().activeAgySlot()).toBe(3);
     // agy rewrites its log on every run; the hub keeps the email it saw.
     await fs.writeFile(path.join(logDir, "cli.log"), "I1206 a run without a sign-in line\n");
     expect((await make().snapshot("antigravity")).agyAccounts?.[1]?.email).toBe("luka.two@gmail.com");
-    expect(service.prepareAgyTurn()).toBe(path.join(accountsDir, "2"));
+    expect(service.prepareAgyTurn()).toBe(path.join(accountsDir, "3"));
 
-    await expect(service.setActiveAgyAccount(4)).rejects.toThrow(/Unknown Google account slot/);
-    await expect(service.setActiveAgyAccount(3)).rejects.toThrow(/not set up/);
-    signedIn[3] = 1;
-    await service.addAgyAccount();
-    await expect(service.addAgyAccount()).rejects.toThrow(/All three/);
+    // A2 is retired (ADR 0053): it can't be picked or added again.
+    await expect(service.setActiveAgyAccount(2)).rejects.toThrow(/Unknown Google account slot/);
+    await expect(service.addAgyAccount(2)).rejects.toThrow(/Unknown Google account slot/);
+    await expect(service.addAgyAccount()).rejects.toThrow(/Both Google accounts/);
   });
 
   it("copies the newest local copy of a conversation into the active account before a turn", async () => {
-    const { service, accountsDir, realHome } = await setup({ signedIn: { 1: 1, 2: 1 } });
+    const { service, accountsDir, realHome } = await setup({ signedIn: { 1: 1, 3: 1 } });
     await service.addAgyAccount();
     await service.addAgyAccount();
     const id = "0b5e2c1e-1111-4000-8000-000000000000";
@@ -406,13 +405,13 @@ describe("Google accounts (ADR 0013)", () => {
     expect(await fs.readFile(path.join(cli(a1), "brain", id, "task.md"), "utf8")).toBe("host");
 
     // Continued on A2 later; switching back to A1 brings A2's newer copy.
-    const a2 = path.join(accountsDir, "2");
-    await write(a2, "a2", new Date("2026-12-06T12:00:00Z"));
+    const a3 = path.join(accountsDir, "3");
+    await write(a3, "a3", new Date("2026-12-06T12:00:00Z"));
     await fs.writeFile(path.join(cli(a1), "conversations", `${id}.db-wal`), "stale wal");
     service.prepareAgyTurn(id);
-    expect(await fs.readFile(path.join(cli(a1), "conversations", `${id}.db`), "utf8")).toBe("a2");
+    expect(await fs.readFile(path.join(cli(a1), "conversations", `${id}.db`), "utf8")).toBe("a3");
     await expect(fs.stat(path.join(cli(a1), "conversations", `${id}.db-wal`))).rejects.toThrow();
-    expect(await fs.readFile(path.join(cli(a1), "annotations", `${id}.pbtxt`), "utf8")).toBe("a2");
+    expect(await fs.readFile(path.join(cli(a1), "annotations", `${id}.pbtxt`), "utf8")).toBe("a3");
 
     // Path tricks never leave the folder.
     expect(() => service.prepareAgyTurn("../../etc")).not.toThrow();

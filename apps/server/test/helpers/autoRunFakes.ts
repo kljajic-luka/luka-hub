@@ -6,7 +6,7 @@ import type { FindingInput, FindingStore } from "../../src/autoRun/findings.js";
 import { HubDatabase } from "../../src/db.js";
 import type { QaShotsReport, VitestReport } from "../../src/autoRun/proof.js";
 import type { Reviewer, ReviewerReply } from "../../src/autoRun/review.js";
-import type { Shell, ShellOptions } from "../../src/autoRun/runner.js";
+import type { ClaudeLane, Shell, ShellOptions } from "../../src/autoRun/runner.js";
 
 /** Shared fakes for the auto-run tests: no real git remote, gh, npm or agy. */
 
@@ -309,4 +309,9 @@ export function seedFindings(n = 3, store?: FindingStore): FindingStore {
   const findings = store ?? new HubDatabase(":memory:").findings;
   for (let i = 1; i <= n; i += 1) findings.observe(findingInput(i), new Date());
   return findings;
+}
+
+/** The Claude lane with a fake engine and, by default, plenty of quota (ADR 0053). */
+export function claudeLane(turn: AgentTurn, over: Partial<ClaudeLane> = {}): ClaudeLane {
+  return { configured: () => true, available: async () => true, quota: () => null, turn, ...over };
 }

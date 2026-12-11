@@ -357,7 +357,7 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
     lines: ["None. The dispatcher arrives in Phase 2 (shadow) and Phase 4 (runs)."]
   });
 
-  // 1b. Autonomous runs (ADR 0027): what the three accounts did since yesterday.
+  // 1b. Autonomous runs (ADR 0027): what the lanes did since yesterday.
   const auto = snap.autoRuns ? autoRunLines(snap.autoRuns) : null;
   if (auto) sections.push({ id: "autoruns", title: "Auto-runs", level: auto.level, lines: auto.lines });
 

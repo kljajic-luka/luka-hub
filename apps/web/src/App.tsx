@@ -219,7 +219,7 @@ import {
 } from "./utils/personas.ts";
 import { projectFromSearch, requestProjectFocus } from "./utils/company.ts";
 import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts";
-import { seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
+import { laneLabel, seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import {
   TIDY_IDLE,
@@ -2776,14 +2776,14 @@ export function App() {
       return;
     }
     if (!run.canSteer) {
-      showToast(run.status === "merged" ? "This run merged. Revert it from the supervisor." : `A${run.slot} can't be steered right now.`, "error");
+      showToast(run.status === "merged" ? "This run merged. Revert it from the supervisor." : `${laneLabel(run.slot)} can't be steered right now.`, "error");
       return;
     }
     setPromptForKey(thread.id, "");
     try {
       const res = await steerAutoRun(run.id, text);
       if (res.state) setAutoRunState(res.state);
-      showToast(res.mode === "live" ? `A${run.slot} pauses and reads your steer` : `A${run.slot} picks up again`, "success");
+      showToast(res.mode === "live" ? `${laneLabel(run.slot)} pauses and reads your steer` : `${laneLabel(run.slot)} picks up again`, "success");
     } catch (err) {
       setPromptForKey(thread.id, text);
       showToast(err instanceof Error ? err.message : "Could not steer the run", "error");
@@ -5194,8 +5194,8 @@ export function App() {
                             : activeAutoRun.status === "merged"
                               ? "Merged. Revert it from the supervisor."
                               : activeAutoRun.status === "running"
-                                ? `A${activeAutoRun.slot} is publishing; Stop it to change course.`
-                                : `A${activeAutoRun.slot} is done; start a new run from the supervisor.`
+                                ? `${laneLabel(activeAutoRun.slot)} is publishing; Stop it to change course.`
+                                : `${laneLabel(activeAutoRun.slot)} is done; start a new run from the supervisor.`
                         : busy
                         ? "Queue a follow-up (⏎), send it now (⌘⏎), or Esc to stop…"
                         : isPersonaSelection(selectedAgent)

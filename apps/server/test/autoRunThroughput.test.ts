@@ -284,10 +284,10 @@ describe("AutoRunner live train timing capture (R10)", () => {
       path.join(repoDir, "ops", "prompts", "autonomous-improvement.md")
     );
     const stateDir = path.join(repoDir, ".hub");
-    for (const n of [1, 2]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+    for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
     fs.writeFileSync(
       path.join(stateDir, "agy-accounts.json"),
-      JSON.stringify({ emails: { "1": "a1@example.com", "2": "a2@example.com" } })
+      JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } })
     );
     const db = new HubDatabase(path.join(stateDir, "hub.sqlite"));
     dbs.push(db);
@@ -391,7 +391,7 @@ describe("AutoRunner live train timing capture (R10)", () => {
       }
     });
 
-    const records = await runner.runAll([1, 2], 5);
+    const records = await runner.runAll([1, 3], 5);
     expect(records).toHaveLength(2);
     expect(records.every((r) => r.status === "merged")).toBe(true);
 

@@ -3,6 +3,8 @@
 Updated: 2026-12-12T00:30:00.000Z
 
 ## Done
+- **Auto-runs: a Claude Sonnet lane, and A2 retired ([ADR 0053](docs/adr/0053-claude-lane-and-a2-retired.md), 2026-12-12, Claude Code, `feat/auto-run-claude-lane`):** the lanes are A1, A3 (Gemini 4 Hydrogen) and Claude (Sonnet, high, on Luka's personal login, stored as slot 9, `autoRun/lanes.ts`). Opus reviews what the Claude lane writes; Sonnet still reviews the Google lanes. The Claude lane starts only with 40% of the 5-hour window and 20% of the week left, and pauses until the reset when Claude's limit is hit. A2 can't be picked, added, started or steered; old runs still read "A2".
+  - *Verified:* all five checks, the supervisor at 390 and 1280 px in both themes, and one real Sonnet turn in a scratch folder (push refused, no MCP servers, token count equal to the CLI's own). *Not verified:* a whole auto-run on the Claude lane, because auto-runs stay paused (ADR 0031, 0032).
 - **Unified workspace slice 1: the Claude guard (ADR 0051 decision 4, ADR 0052 decisions 7 and 8; ledger A04, T04, T05; 2026-12-11, Claude Code, `feat/claude-guard-codex-adapter`):**
   - *`--bare` alarm:* the hub reads `claude --help` once at start (`probeCli`). If `-p` defaults to bare, it passes `--no-bare` when the CLI has it (warning), or stops Claude turns rather than look for an API key (error). A turn that can't find the sign-in raises the same kind of alarm. Alarms show on Home, in the Mac menu bar (counted on the Dock badge) and on the inspector's Health line.
   - *Repo preflight:* before each Claude turn the hub reads the repo's `.claude/settings.json` / `.claude/settings.local.json` hooks and `.mcp.json` servers. Anything not allowed is off for that turn (`--settings` with `disableAllHooks` / `disabledMcpjsonServers`). A card in the thread asks Allow / Block once per item, and a changed hook is asked again. Decisions are in `.hub/repo-guard.json` per main checkout. The hub repo, `~/projects/MaliRitam` and `HUB_TRUSTED_REPOS` start allowed.
@@ -330,7 +332,7 @@ Updated: 2026-12-12T00:30:00.000Z
 2. After merging: restart the hub, delete `~/luka-brain/STATE.md`, then a real Rhythm Edit session → Distill → approve a lesson; check it lands in the worktree's `docs/LESSONS.md` and is committed with the work
 3. **Check on 2026-12-20** (ADR 0014 step 6): lessons added, proposals approved, repeated mistakes in the friction log; improve what got used; decide on the state/handoff view
 4. Once Tailscale is up: `npm run setup:phone -- --check` all ✓ (its end-to-end line confirms the `*.ts.net` Host and `X-Forwarded-For` hop); then add to iPhone home screen per `docs/phone-access.md`. `HUB_TOKEN` no longer needed for the Mac app (ADR 0020)
-5. Sign in A1, A2, A3 with **Add Google account**, then try a real account switch mid-conversation
+5. With A1 and A3 signed in, try a real account switch mid-conversation
 6. **ADR 0024 Phase 1 (Mac mini), merged as #28:** the `mac-mini-phase-1` worktree that held the read-only PAT in its `.env` was already gone by 2026-12-08; if the PAT wasn't moved, make a new read-only one for the Mac mini's `.env`. Then on the Mac mini, following `docs/mac-mini.md`: pmset + SSH + FileVault off + auto-login + UPS, `setup:launchd -- --install`, a read-only PAT in `.env`, the statusLine in `~/.claude-personal/settings.json`, ntfy built from source + `setup:launchd -- --ntfy` + iPhone ntfy app, `HUB_MORNING_BRIEF=true`, then the unplug reboot test with `setup:mac-mini -- --check` all ✓. Watch a week of briefs, then the Phase 1 stop check.
 - Carried over: Safari Dock app; Rhythm simulator output cards; GitHub rulesets before cloud runs; triage the Dependabot majors
 - **ADR 0018 built & merged to `main` (PRs #17, #18, #19):** test one live Claude `TodoWrite` run once quota resets after `5:30pm`.
@@ -339,6 +341,7 @@ Updated: 2026-12-12T00:30:00.000Z
 - **Personal second brain, Slice 1:** paste `docs/ideas/2026-12-10-second-brain-slice-1-kickoff.md` into a fresh session.
 
 ## Open questions
+- Claude lane defaults Luka can override (ADR 0053): the 40% / 20% quota floor, and Opus as its reviewer (costs more Claude quota than Sonnet).
 - **Claude guard (slice 1), a trade-off Luka can override:** blocking a repo's MCP server (or leaving it undecided) also drops the claude.ai connectors for that repo's turns, a Claude Code limit. The card says so.
 - Premium craft feel (E1, E3, E4) judgement calls Luka can override:
   - Appear is 0.3 s, not the report's 0.35 s, so nothing but sheets, toasts, the pulse and the hop is above 300 ms.

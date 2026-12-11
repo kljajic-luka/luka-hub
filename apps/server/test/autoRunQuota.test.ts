@@ -112,15 +112,15 @@ afterEach(() => {
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-/** Three signed-in accounts, each answering `agy usage --json` for its own HOME. */
+/** Both signed-in accounts, each answering `agy usage --json` for its own HOME. */
 function setup(readings: Record<number, () => { code: number; stdout?: string } | undefined>, agent: AgentTurn, findings: FindingStore = seedFindings(3), log?: (line: string) => void) {
   const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-quota-"));
   tmpDirs.push(repoDir);
   fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
   fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
   const stateDir = path.join(repoDir, ".hub");
-  for (const n of [1, 2, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
-  fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "2": "a2@example.com", "3": "a3@example.com" } }));
+  for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } }));
   const usageCalls: number[] = [];
   const m = fakeShell({
     numstat: "12\t3\tapps/web/src/App.tsx\n",
@@ -153,34 +153,34 @@ function setup(readings: Record<number, () => { code: number; stdout?: string } 
 const ok = (week: number, fiveHour: number) => () => ({ code: 0, stdout: usage(week, fiveHour) });
 
 describe("the per-account headroom check", () => {
-  it("skips an account under 20% in its limiting window while the others still claim", async () => {
+  it("skips an account under 20% in its limiting window while the other still claims", async () => {
     const agent = fakeTurn(writes());
-    const { runner, findings, usageCalls } = setup({ 1: ok(0.8, 0.9), 2: ok(0.13, 0.9), 3: ok(0.9, 0.4) }, agent.turn);
-    const batch = await runner.startBatch([1, 2, 3], 3);
-    expect(batch.runs.map((r) => r.slot)).toEqual([1, 3]);
-    expect(batch.skipped).toEqual(["A2: the Gemini Models weekly window has 13% left (a run needs 20%), it resets 2026-12-13T10:00:00.000Z, so it did not start."]);
-    expect(usageCalls.slice(0, 3)).toEqual([1, 2, 3]);
+    const { runner, findings, usageCalls } = setup({ 1: ok(0.8, 0.4), 3: ok(0.13, 0.9) }, agent.turn);
+    const batch = await runner.startBatch([1, 3], 3);
+    expect(batch.runs.map((r) => r.slot)).toEqual([1]);
+    expect(batch.skipped).toEqual(["A3: the Gemini Models weekly window has 13% left (a run needs 20%), it resets 2026-12-13T10:00:00.000Z, so it did not start."]);
+    expect(usageCalls.slice(0, 2)).toEqual([1, 3]);
     await batch.done;
-    // Two findings were claimed, the third stays in the queue for the account that waits.
+    // One finding was claimed, the rest stay in the queue for the account that waits.
     expect(findings.counts().queued).toBeGreaterThanOrEqual(1);
-    expect(runner.lastQuota(2)?.headroom).toBeCloseTo(0.13);
+    expect(runner.lastQuota(3)?.headroom).toBeCloseTo(0.13);
   });
 
   it("looks at the 5-hour window too, and a slot with 20% exactly starts", async () => {
     const agent = fakeTurn(writes());
-    const { runner } = setup({ 1: ok(0.9, 0.1), 2: ok(0.2, 0.2), 3: ok(0.5, 0.5) }, agent.turn);
-    const batch = await runner.startBatch([1, 2, 3], 3);
-    expect(batch.runs.map((r) => r.slot)).toEqual([2, 3]);
+    const { runner } = setup({ 1: ok(0.9, 0.1), 3: ok(0.2, 0.2) }, agent.turn);
+    const batch = await runner.startBatch([1, 3], 3);
+    expect(batch.runs.map((r) => r.slot)).toEqual([3]);
     expect(batch.skipped[0]).toMatch(/^A1: the Gemini Models 5-hour window has 10% left/);
     await batch.done;
   });
 
   it("starts nothing and claims nothing when every account is low", async () => {
     const agent = fakeTurn(writes());
-    const { runner, findings } = setup({ 1: ok(0.05, 0.9), 2: ok(0.9, 0.05), 3: ok(0.1, 0.1) }, agent.turn);
-    const batch = await runner.startBatch([1, 2, 3], 3);
+    const { runner, findings } = setup({ 1: ok(0.05, 0.9), 3: ok(0.9, 0.05) }, agent.turn);
+    const batch = await runner.startBatch([1, 3], 3);
     expect(batch.runs).toEqual([]);
-    expect(batch.skipped).toHaveLength(3);
+    expect(batch.skipped).toHaveLength(2);
     expect(agent.inputs).toHaveLength(0);
     expect(findings.counts()).toMatchObject({ queued: 3, claimed: 0, building: 0 });
   });
@@ -188,21 +188,21 @@ describe("the per-account headroom check", () => {
   it("starts an account whose usage cannot be read (the pushback pause stays the backstop) and logs it", async () => {
     const agent = fakeTurn(writes());
     const logs: string[] = [];
-    const { runner } = setup({ 1: () => ({ code: 1, stdout: "" }), 2: () => ({ code: 0, stdout: "not json" }), 3: ok(0.9, 0.9) }, agent.turn, seedFindings(3), (l) => logs.push(l));
-    const batch = await runner.startBatch([1, 2, 3], 3);
-    expect(batch.runs.map((r) => r.slot)).toEqual([1, 2, 3]);
+    const { runner } = setup({ 1: () => ({ code: 1, stdout: "" }), 3: () => ({ code: 0, stdout: "not json" }) }, agent.turn, seedFindings(3), (l) => logs.push(l));
+    const batch = await runner.startBatch([1, 3], 3);
+    expect(batch.runs.map((r) => r.slot)).toEqual([1, 3]);
     expect(logs.filter((l) => /could not read its quota/.test(l))).toHaveLength(2);
     await batch.done;
   });
 
   it("does not read the quota of a paused account, and the pause still wins", async () => {
     const agent = fakeTurn(writes());
-    const { runner, usageCalls } = setup({ 1: ok(0.9, 0.9), 2: ok(0.9, 0.9), 3: ok(0.9, 0.9) }, agent.turn);
-    runner.ledger.pause(2, 24, "quota");
-    const batch = await runner.startBatch([1, 2, 3], 3);
-    expect(batch.runs.map((r) => r.slot)).toEqual([1, 3]);
-    expect(batch.skipped[0]).toMatch(/^A2 is paused until /);
-    expect(usageCalls.slice(0, 2)).toEqual([1, 3]);
+    const { runner, usageCalls } = setup({ 1: ok(0.9, 0.9), 3: ok(0.9, 0.9) }, agent.turn);
+    runner.ledger.pause(3, 24, "quota");
+    const batch = await runner.startBatch([1, 3], 3);
+    expect(batch.runs.map((r) => r.slot)).toEqual([1]);
+    expect(batch.skipped[0]).toMatch(/^A3 is paused until /);
+    expect(usageCalls.slice(0, 1)).toEqual([1]);
     await batch.done;
   });
 

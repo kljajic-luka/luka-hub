@@ -585,7 +585,7 @@ export interface AutoRunAccountView {
   pauseReason: "quota" | "luka" | null;
   liveRunId: string | null;
   /** The newest quota reading for the auto-run model: what is left in the limiting window. */
-  quota: { at: string; headroomPercent: number; limiting: "5h" | "week" | null; resetsAt: string | null; belowMinimum: boolean } | null;
+  quota: { at: string; headroomPercent: number; limiting: "5h" | "week" | null; resetsAt: string | null; belowMinimum: boolean; neededPercent?: number } | null;
 }
 
 export type FindingStatus = "queued" | "claimed" | "building" | "resolved" | "declined" | "reverted" | "needs-luka";
@@ -1352,7 +1352,7 @@ export interface AccountSnapshot {
 
 export interface AgyAccountInfo {
   slot: number;
-  /** A1, A2, A3. */
+  /** A1 or A3. */
   label: string;
   email: string | null;
   signedIn: boolean;

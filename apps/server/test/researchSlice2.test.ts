@@ -607,7 +607,8 @@ describe("ADR 0044 slice 2", () => {
     expect(mergedLedger).toMatch(/\| P02 \| .* \| parked \| Reopen when: motion polish sprint starts\./);
     expect(mergedLedger).toMatch(/\| P04 \| .* \| rejected \| Rejected \d{4}-\d{2}-\d{2}: Too invasive for the current hybrid shell\./);
     expect(checkLibrary(verifyClone2)).toEqual([]);
-  });
+    // About 5 s on a free machine, most of it real git: the default limit fails it under load.
+  }, 30_000);
 
   it("a report that lands while the thread is busy still gets its decision cards once the turn ends (2026-12-11 live run)", async () => {
     const rootDir = await mkTmp("luka-research-busy-");

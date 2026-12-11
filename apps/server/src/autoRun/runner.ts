@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { buildAntigravityChildEnv, type AgentEvent, type GitIdentity } from "@luka-ai-hub/core";
+import { buildAntigravityChildEnv, classifyUsageSignal, type AgentEvent, type GitIdentity } from "@luka-ai-hub/core";
+import { AGY_ACCOUNT_SLOTS } from "../agyAccounts.js";
 import { createAgyTurn, readLogTail, type AgentTurn, type AgentTurnResult } from "./agentTurn.js";
+import { AUTO_RUN_SLOTS, CLAUDE_SLOT, laneEngine, laneKey, laneLabel } from "./lanes.js";
 import { killStrays } from "./strays.js";
 import {
   AUTO_RUN_EFFORT,
@@ -40,7 +42,7 @@ import {
 } from "./ledger.js";
 import { extractCiExecutions, mergeCiExecutions } from "./throughput.js";
 import { TASK_CHAR_BUDGET, buildFixerPack, estimateTokens, type PackActiveLesson } from "./pack.js";
-import { quotaRoom, readingFromUsage, type QuotaReading } from "./quota.js";
+import { claudeRoom, quotaRoom, readingFromUsage, type QuotaReading } from "./quota.js";
 import { STAGE_BUDGETS, breachOf, canRepair, describeBreach, triageBreach, turnCeilings, type BudgetBreach } from "./budget.js";
 import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
 import type { BreachFacts } from "./budget.js";
@@ -67,8 +69,9 @@ import { findingLabel, findingOutcomeFor, shotsFindings, type Finding, type Find
 import type { OutcomeStore } from "./outcomes.js";
 
 /**
- * Runs autonomous improvement runs (ADR 0026): one agy run per Google account, all in
- * parallel, each in its own worktree. The agent edits and commits only (push and `gh` are
+ * Runs autonomous improvement runs (ADR 0026): one run per lane (each Google account on agy,
+ * and Luka's Claude on Claude Code, ADR 0053), all in parallel, each in its own worktree. The
+ * agent edits and commits only (push and `gh` are
  * blocked by the agent guards). This runner does the GitHub side one run at a time:
  * guardrails, local checks, rebase, push, PR, wait for CI, squash-merge, receipt.
  *
@@ -188,6 +191,17 @@ export interface RunnerHooks {
   onVerifiedFirstPass?: (run: AutoRunRecord) => void;
 }
 
+/** What the runner needs from the hub's Claude setup to run the Claude lane. */
+export interface ClaudeLane {
+  /** The personal config dir is set up (a cheap check, for the supervisor's card). */
+  configured(): boolean;
+  /** The CLI answers; checked before each run. */
+  available(): Promise<boolean>;
+  /** The newest reading of Claude's windows, or null before the first one. */
+  quota(): QuotaReading | null;
+  turn: AgentTurn;
+}
+
 export interface AutoRunnerOptions {
   repoDir: string;
   /** `.hub` of this hub: ledger, run folders, worktrees, account folders. */
@@ -200,6 +214,8 @@ export interface AutoRunnerOptions {
   /** One agy turn; defaults to the hub's AntigravityAdapter with stream-json. */
   agentTurn?: AgentTurn;
   hooks?: RunnerHooks;
+  /** Luka's Claude subscription as a lane of its own (ADR 0053). Without it only agy runs. */
+  claude?: ClaudeLane;
   /** Who drives the runs: the hub server or the CLI fallback. */
   owner?: "hub" | "cli";
   now?: () => Date;
@@ -316,7 +332,26 @@ export function outputTail(text: string, maxLines = 40, maxChars = 4000): string
   const lines = plain.split("\n").filter((l) => l.trim());
   return lines.slice(-maxLines).join("\n").slice(-maxChars);
 }
-const MUTATING_TOOL = /write|replace|edit|create|delete|remove|move|rename|patch|run_command|commit/i;
+const MUTATING_TOOL = /write|replace|edit|create|delete|remove|move|rename|patch|run_command|commit|^bash$/i;
+
+/**
+ * Claude Code loads the repo's CLAUDE.md and AGENTS.md by itself, and both are written for a
+ * session with Luka in it.
+ */
+const CLAUDE_LANE_NOTE = [
+  "",
+  "## Where this prompt wins over CLAUDE.md and AGENTS.md",
+  "",
+  "Nobody is here to answer: don't ask questions, don't wait, and don't start background work you won't finish. Skip their session-end steps (STATE.md, lessons, ledgers) and their push, PR and merge steps; the runner does GitHub.",
+  ""
+].join("\n");
+
+/** Claude says in its error, not in a log line, that a limit was hit. */
+function claudePushback(errors: readonly string[]): "quota" | "transient" | null {
+  const signal = errors.length ? classifyUsageSignal({ agentId: "claude", error: errors.join("\n") }) : null;
+  if (signal?.status !== "rate_limited") return null;
+  return signal.code === "quota_exceeded" ? "quota" : "transient";
+}
 
 export interface StartBatchOptions {
   dryRun?: boolean;
@@ -408,7 +443,7 @@ export function agyAccounts(stateDir: string): { slot: number; email: string | n
   } catch {
     emails = {};
   }
-  return [1, 2, 3].map((slot) => {
+  return AGY_ACCOUNT_SLOTS.map((slot) => {
     const email = emails[String(slot)] || null;
     return { slot, email, signedIn: Boolean(email) && fs.existsSync(path.join(stateDir, "agy-accounts", String(slot))) };
   });
@@ -441,7 +476,7 @@ export class AutoRunner {
   private boardTimer: NodeJS.Timeout | null = null;
   /**
    * Worktree add/remove and branch deletes in the main checkout run one at a time: parallel
-   * runs would otherwise collide on `.git/config.lock` and fail (seen with three accounts).
+   * runs would otherwise collide on `.git/config.lock` and fail (seen with three runs at once).
    */
   private repoLock: Promise<unknown> = Promise.resolve();
   /** One proof at a time across all runs (ADR 0032): three runs can arrive together. */
@@ -477,8 +512,10 @@ export class AutoRunner {
     return path.join(this.opts.stateDir, "agy-accounts", String(slot));
   }
 
+  /** Every lane: the Google accounts, then Claude when the hub has it. */
   accounts(): { slot: number; email: string | null; signedIn: boolean }[] {
-    return agyAccounts(this.opts.stateDir);
+    const claude = this.opts.claude;
+    return [...agyAccounts(this.opts.stateDir), ...(claude ? [{ slot: CLAUDE_SLOT, email: null, signedIn: claude.configured() }] : [])];
   }
 
   signedInSlots(): number[] {
@@ -545,7 +582,7 @@ export class AutoRunner {
     try {
       this.opts.outcomes.syncRun(rec, undefined, this.now());
     } catch (err) {
-      this.log(`A${rec.slot} ${rec.id}: could not record outcome: ${err instanceof Error ? err.message : String(err)}`);
+      this.log(`${laneLabel(rec.slot)} ${rec.id}: could not record outcome: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -571,7 +608,7 @@ export class AutoRunner {
       const outcome = findingOutcomeFor(rec);
       if (outcome) this.opts.findings.settle(f, rec.id, outcome, now);
     } catch (err) {
-      this.log(`A${rec.slot} ${rec.id}: could not update ${findingLabel(f.id)}: ${err instanceof Error ? err.message : String(err)}`);
+      this.log(`${laneLabel(rec.slot)} ${rec.id}: could not update ${findingLabel(f.id)}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -637,6 +674,7 @@ export class AutoRunner {
 
   /** Fails loudly when Hydrogen High is not on this account, instead of using another model. */
   async modelAvailable(slot: number, signal?: AbortSignal): Promise<boolean> {
+    if (slot === CLAUDE_SLOT) return (await this.opts.claude?.available().catch(() => false)) ?? false;
     const env = buildAntigravityChildEnv(process.env, { home: this.accountHome(slot) });
     const res = await this.sh(this.opts.agyBin, ["models"], { cwd: this.opts.repoDir, env, timeoutMs: 90_000, ...(signal ? { signal } : {}) });
     return res.code === 0 && new RegExp(`\\b${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT}\\b`).test(res.stdout);
@@ -647,6 +685,11 @@ export class AutoRunner {
    * own HOME (read-only: it spends no quota). Null when agy gave nothing usable.
    */
   async readQuota(slot: number, signal?: AbortSignal): Promise<QuotaReading | null> {
+    if (slot === CLAUDE_SLOT) {
+      const reading = this.opts.claude?.quota() ?? null;
+      if (reading) this.quotaSeen.set(slot, reading);
+      return reading;
+    }
     const env = buildAntigravityChildEnv(process.env, { home: this.accountHome(slot) });
     const res = await this.sh(this.opts.agyBin, ["usage", "--json"], { cwd: this.opts.repoDir, env, timeoutMs: 30_000, ...(signal ? { signal } : {}) });
     if (res.code !== 0) return null;
@@ -672,10 +715,10 @@ export class AutoRunner {
   private async quotaGate(slot: number): Promise<{ reading: QuotaReading | null; skip?: string }> {
     const reading = await this.readQuota(slot);
     if (!reading) {
-      this.log(`A${slot}: could not read its quota (agy usage gave nothing usable); starting without the headroom check.`);
+      this.log(`${laneLabel(slot)}: could not read its quota; starting without the headroom check.`);
       return { reading };
     }
-    const room = quotaRoom(reading);
+    const room = slot === CLAUDE_SLOT ? claudeRoom(reading, this.now()) : quotaRoom(reading);
     return room.ok ? { reading } : { reading, skip: `${room.reason}, so it did not start.` };
   }
 
@@ -709,21 +752,21 @@ export class AutoRunner {
     const readings = new Map<number, QuotaReading>();
     for (const slot of slots) {
       if (!accounts.find((a) => a.slot === slot)?.signedIn) {
-        skipped.push(`A${slot} is not signed in.`);
+        skipped.push(`${laneLabel(slot)} is not signed in.`);
         continue;
       }
       const paused = this.ledger.pausedUntil(slot);
       if (paused) {
-        skipped.push(`A${slot} is paused until ${paused.toISOString()}.`);
+        skipped.push(`${laneLabel(slot)} is paused until ${paused.toISOString()}.`);
         continue;
       }
       if (this.ledger.runs().some((r) => r.slot === slot && r.status === "running")) {
-        skipped.push(`A${slot} is already working.`);
+        skipped.push(`${laneLabel(slot)} is already working.`);
         continue;
       }
       const gate = await this.quotaGate(slot);
       if (gate.skip) {
-        skipped.push(`A${slot}: ${gate.skip}`);
+        skipped.push(`${laneLabel(slot)}: ${gate.skip}`);
         continue;
       }
       if (gate.reading) readings.set(slot, gate.reading);
@@ -731,7 +774,7 @@ export class AutoRunner {
     }
     const room = dryRun ? eligible.length : this.ledger.remainingToday(cap);
     const picked = eligible.slice(0, room);
-    for (const slot of eligible.slice(room)) skipped.push(`A${slot}: today's cap of ${cap} is used up.`);
+    for (const slot of eligible.slice(room)) skipped.push(`${laneLabel(slot)}: today's cap of ${cap} is used up.`);
     // A start while other runs still work joins their batch, so Luka gets one summary.
     const joined = [...this.batches.entries()].find(([, b]) => b.pending > 0)?.[0];
     const batchId = joined ?? `b-${crypto.randomBytes(3).toString("hex")}`;
@@ -751,7 +794,7 @@ export class AutoRunner {
         created.push(run);
         if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "started", runId: run.rec.id, at: this.now() });
       } else {
-        skipped.push(`A${slot}: no finding is queued, so it did not start.`);
+        skipped.push(`${laneLabel(slot)}: no finding is queued, so it did not start.`);
         if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "empty_queue", reason: "no finding is queued", at: this.now() });
       }
     }
@@ -796,7 +839,7 @@ export class AutoRunner {
   /** One run for one slot, start to finish (tests, and the CLI's single-account path). */
   async runOne(slot: number, context: string, o: StartBatchOptions = {}): Promise<AutoRunRecord> {
     const gate = await this.quotaGate(slot);
-    if (gate.skip) throw new RunnerError(409, `A${slot}: ${gate.skip}`);
+    if (gate.skip) throw new RunnerError(409, `${laneLabel(slot)}: ${gate.skip}`);
     const run = this.createRun(slot, `b-${crypto.randomBytes(3).toString("hex")}`, {
       dryRun: o.dryRun ?? this.opts.dryRun ?? false,
       noMerge: o.noMerge ?? this.opts.noMerge ?? false,
@@ -811,7 +854,7 @@ export class AutoRunner {
   /** Claims a finding for the slot and records the run; null when nothing is queued. */
   private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading }): { rec: AutoRunRecord; control: RunControl } | null {
     const startedAt = this.now();
-    const id = `a${slot}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
+    const id = `${laneKey(slot)}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
     const claimed = this.opts.findings.claim(id, slot, startedAt);
     if (!claimed) return null;
     this.renewedAt.set(id, startedAt.getTime());
@@ -819,8 +862,8 @@ export class AutoRunner {
       id,
       slot,
       finding: { id: claimed.id, fence: claimed.claim.fence, title: claimed.title, ...(claimed.route ? { route: claimed.route } : {}) },
-      model: AUTO_RUN_MODEL,
-      effort: AUTO_RUN_EFFORT,
+      model: laneEngine(slot).model,
+      effort: laneEngine(slot).effort,
       phase: "preparing",
       batchId,
       owner: { pid: process.pid, kind: this.opts.owner ?? "cli" },
@@ -841,7 +884,7 @@ export class AutoRunner {
 
   private finish(id: string, patch: Partial<AutoRunRecord>): AutoRunRecord {
     const rec = this.patch(id, patch) ?? (this.ledger.get(id) as AutoRunRecord);
-    this.log(`A${rec.slot} ${id}: ${rec.status}${rec.reasons?.length ? ` (${rec.reasons.join(" ")})` : ""}${rec.prUrl ? ` ${rec.prUrl}` : ""}`);
+    this.log(`${laneLabel(rec.slot)} ${id}: ${rec.status}${rec.reasons?.length ? ` (${rec.reasons.join(" ")})` : ""}${rec.prUrl ? ` ${rec.prUrl}` : ""}`);
     return rec;
   }
 
@@ -871,7 +914,7 @@ export class AutoRunner {
         const modelOk = await this.modelAvailable(slot, control.step(false));
         if (control.stopRequested) return (result = stopped("before the agent started"));
         if (!modelOk) {
-          return (result = this.finish(id, { status: "failed", reasons: [`${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT} is not in agy models for A${slot}.`] }));
+          return (result = this.finish(id, { status: "failed", reasons: [slot === CLAUDE_SLOT ? "Claude Code is not available on this Mac." : `${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT} is not in agy models for ${laneLabel(slot)}.`] }));
         }
         const context = await start.context;
         const wt = await this.git(["worktree", "add", "--quiet", "--no-track", "-b", `auto/${id}`, p.worktree, "origin/main"]);
@@ -886,7 +929,7 @@ export class AutoRunner {
         this.writeBoard(id);
         const template = readPromptTemplate(this.opts.repoDir);
         const vars = {
-          account: `A${slot}`,
+          account: laneLabel(slot),
           finding: this.promptFinding(rec),
           context,
           runDir: p.runDir,
@@ -905,6 +948,7 @@ export class AutoRunner {
           activeLessons: this.opts.activeLessons?.()
         });
         let prompt = fillAutoRunPrompt(template, { ...vars, pack: pack.text });
+        if (slot === CLAUDE_SLOT) prompt += CLAUDE_LANE_NOTE;
         const sizes = promptSizes(prompt);
         this.ledger.update(id, { pack: { taskTokens: estimateTokens(sizes.taskChars), staticTokens: estimateTokens(sizes.staticChars), ...pack.info } });
         if (control.steer) {
@@ -912,7 +956,7 @@ export class AutoRunner {
           control.steer = null;
         }
         fs.writeFileSync(p.promptFile, prompt, { mode: 0o600 });
-        this.log(`A${slot} ${id}: started (${label}, ${AUTO_RUN_MODEL} ${AUTO_RUN_EFFORT}, dependencies ${deps.how}).`);
+        this.log(`${laneLabel(slot)} ${id}: started (${label}, ${laneEngine(slot).model} ${laneEngine(slot).effort}, dependencies ${deps.how}).`);
         turn = { prompt };
       } else {
         turn = this.steerTurn(rec, p, start.steer);
@@ -946,13 +990,13 @@ export class AutoRunner {
           raw = undefined;
         }
         if (raw === undefined) {
-          const output = `${agent.errors.join("\n")}\n${readLogTail(p.logFile)}`;
-          const pushback = classifyPushback(output);
+          const pushback = slot === CLAUDE_SLOT ? claudePushback(agent.errors) : classifyPushback(`${agent.errors.join("\n")}\n${readLogTail(p.logFile)}`);
           if (pushback) {
-            const hours = pushback === "transient" ? 0.25 : 24;
+            const hours = pushback === "transient" ? 0.25 : slot === CLAUDE_SLOT ? this.claudeResetHours() : 24;
             const until = this.ledger.pause(slot, hours);
-            const detail = pushback === "transient" ? "Transient rate limit (429)" : "Google pushed back (quota or rate limit)";
-            return (result = this.finish(id, { status: "failed", reasons: [`${detail}. A${slot} paused until ${until.toISOString()}.`] }));
+            const who = slot === CLAUDE_SLOT ? "Claude's limit was reached" : "Google pushed back (quota or rate limit)";
+            const detail = pushback === "transient" ? "Transient rate limit (429)" : who;
+            return (result = this.finish(id, { status: "failed", reasons: [`${detail}. ${laneLabel(slot)} paused until ${until.toISOString()}.`] }));
           }
           const why = agent.timedOut
             ? "The agent timed out."
@@ -1054,7 +1098,7 @@ export class AutoRunner {
     const label = rec.finding ? findingLabel(rec.finding.id) : "The finding";
     const sentence = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
     const note = (triage: AutoRunBreach["triage"], why: string): AutoRunBreach => ({ ...b, triage, why, ...(autopsy ? { autopsy } : {}) });
-    this.log(`A${rec.slot} ${id}: ${describeBreach(b)}`);
+    this.log(`${laneLabel(rec.slot)} ${id}: ${describeBreach(b)}`);
     const settled = (kind: "released" | "held", why: string) => {
       this.patch(id, { breach: note(kind, why) });
       this.demoteFinding(id);
@@ -1122,7 +1166,7 @@ export class AutoRunner {
     try {
       this.opts.findings.demote(rec.finding, id, this.now());
     } catch (err) {
-      this.log(`A${rec.slot} ${id}: could not rank ${findingLabel(rec.finding.id)} lower: ${err instanceof Error ? err.message : String(err)}`);
+      this.log(`${laneLabel(rec.slot)} ${id}: could not rank ${findingLabel(rec.finding.id)} lower: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -1376,6 +1420,25 @@ export class AutoRunner {
     };
   }
 
+  /** Who wrote the change and which model reviews it: never the same one (ADR 0053). */
+  private reviewPair(id: string): { author: string; reviewModel: string } {
+    const slot = this.ledger.get(id)?.slot ?? AGY_ACCOUNT_SLOTS[0];
+    return { author: slot === CLAUDE_SLOT ? "Claude Sonnet" : "Gemini", reviewModel: laneEngine(slot).reviewModel };
+  }
+
+  private turnFor(slot: number): AgentTurn {
+    if (slot !== CLAUDE_SLOT) return this.agentTurn;
+    if (!this.opts.claude) throw new Error("The Claude lane is off on this hub.");
+    return this.opts.claude.turn;
+  }
+
+  /** Hours until the Claude window that is used up resets; 5 when no reading says so. */
+  private claudeResetHours(): number {
+    const now = this.now().getTime();
+    const full = (this.opts.claude?.quota()?.windows ?? []).filter((w) => w.usedFraction >= 0.99 && w.resetsAt && Date.parse(w.resetsAt) > now);
+    return full.length ? Math.max(...full.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : 5;
+  }
+
   /** The fail-closed review of one head (`review.ts`), recorded on the ledger. */
   private async review(id: string, worktree: string, head: string, result: AutoRunResult): Promise<ReviewOutcome> {
     const receipt: ProofReceipt | undefined = this.ledger.get(id)?.proof?.receipt;
@@ -1389,7 +1452,7 @@ export class AutoRunner {
       outcome =
         diff.code !== 0
           ? { status: "not-run", reason: "the runner could not read the diff" }
-          : await runReview({ id, worktree, title: result.title, body: result.body, base: receipt.base, head, diff: diff.stdout, receipt, redTests }, this.opts.reviewer, this.now);
+          : await runReview({ id, worktree, title: result.title, body: result.body, base: receipt.base, head, diff: diff.stdout, receipt, redTests, ...this.reviewPair(id) }, this.opts.reviewer, this.now);
     }
     this.patch(id, {
       ...(outcome.claudeQuota ? { claudeQuota: outcome.claudeQuota } : {}),
@@ -1438,7 +1501,7 @@ export class AutoRunner {
     }
     const summary = repairSummary(request);
     this.patch(id, { repairs: [...(rec.repairs ?? []), { at: this.now().toISOString(), kind: request.kind, summary }] });
-    this.log(`A${rec.slot} ${id}: repair ${used + 1} of ${MAX_REPAIRS}: ${summary}.`);
+    this.log(`${laneLabel(rec.slot)} ${id}: repair ${used + 1} of ${MAX_REPAIRS}: ${summary}.`);
     const original = readText(p.promptFile) ?? "";
     return {
       turn: {
@@ -1506,8 +1569,9 @@ export class AutoRunner {
     // The agent's first read of the board already shows this turn's ceilings.
     this.writeBoard(id);
     let lastLive = 0;
-    const res = await this.agentTurn({
-      home: this.accountHome(rec.slot),
+    const engine = laneEngine(rec.slot);
+    const res = await this.turnFor(rec.slot)({
+      ...(rec.slot === CLAUDE_SLOT ? {} : { home: this.accountHome(rec.slot) }),
       cwd: p.worktree,
       prompt: turn.prompt,
       ...(turn.conversationId ? { conversationId: turn.conversationId } : {}),
@@ -1516,8 +1580,8 @@ export class AutoRunner {
       addDirs: [p.runDir],
       logFile: p.logFile,
       gitIdentity: this.opts.gitIdentity,
-      model: AUTO_RUN_MODEL,
-      effort: AUTO_RUN_EFFORT,
+      model: engine.model,
+      effort: engine.effort,
       ...(this.opts.agyMode ? { mode: this.opts.agyMode } : {}),
       timeoutMs,
       ceilings: { inputTokens: ceilings.inputTokens, outputTokens: ceilings.outputTokens, toolCalls: ceilings.toolCalls },
@@ -1833,7 +1897,7 @@ export class AutoRunner {
 
       let branch = known?.branch;
       if (!branch) {
-        branch = autoRunBranchName(result, p.slot, p.startedAt);
+        branch = autoRunBranchName(result, laneKey(p.slot), p.startedAt);
         await this.git(["branch", "-m", branch], worktree);
         // Recorded before the push, so a crash between push and PR is recoverable.
         this.patch(id, { branch });
@@ -1862,7 +1926,7 @@ export class AutoRunner {
         const footer = [
           "",
           "---",
-          `Autonomous improvement run (ADR 0026): A${p.slot}${f ? `, ${findingLabel(f.id)}` : ""}, ${AUTO_RUN_MODEL} (${AUTO_RUN_EFFORT}). The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
+          `Autonomous improvement run (ADR 0026): ${laneLabel(p.slot)}${f ? `, ${findingLabel(f.id)}` : ""}, ${laneEngine(p.slot).model} (${laneEngine(p.slot).effort}). The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
         ].join("\n");
         const bodyFile = path.join(p.paths.runDir, "pr-body.md");
         fs.writeFileSync(bodyFile, `${result.body}${findingSection}\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none", reason: "The runner has no proof verdict." })}${footer}\n`, { mode: 0o600 });
@@ -1924,7 +1988,7 @@ export class AutoRunner {
       const merge = await this.gh(["pr", "merge", prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
       if (merge.code !== 0) {
         if (isBehindMain(merge.stderr) && attempt < MAX_PUBLISH_ATTEMPTS && !control.stopRequested) {
-          this.log(`A${p.slot} ${id}: main moved before the merge; rebasing and trying again (${attempt + 1} of ${MAX_PUBLISH_ATTEMPTS}).`);
+          this.log(`${laneLabel(p.slot)} ${id}: main moved before the merge; rebasing and trying again (${attempt + 1} of ${MAX_PUBLISH_ATTEMPTS}).`);
           this.setPhase(id, "publishing");
           continue;
         }
@@ -1934,7 +1998,7 @@ export class AutoRunner {
       const [state, mergeCommit] = view.stdout.trim().split("\t");
       if (state !== "MERGED") return leftForLuka(`GitHub reports the PR as ${state || "unknown"} after the merge call.`);
       const done = this.ledger.get(id)?.finding;
-      await this.comment(prUrl, `**Receipt (A${p.slot}${done ? `, ${findingLabel(done.id)}` : ""})**\n\n${result.notice}\n\nMerged into main as ${mergeCommit}. Revert with \`git revert ${mergeCommit}\` or GitHub's Revert button.`);
+      await this.comment(prUrl, `**Receipt (${laneLabel(p.slot)}${done ? `, ${findingLabel(done.id)}` : ""})**\n\n${result.notice}\n\nMerged into main as ${mergeCommit}. Revert with \`git revert ${mergeCommit}\` or GitHub's Revert button.`);
       await this.cleanup(worktree, branch);
       this.recordTiming(id, (t) => ({ ...t, mainCiExecutions: t.mainCiExecutions + 1 }));
       return finish({ status: "merged", mergeCommit, worktree: undefined });
@@ -2035,6 +2099,7 @@ export class AutoRunner {
     if (!["held", "stopped", "failed"].includes(rec.status)) {
       throw new RunnerError(409, rec.status === "running" ? "Another process drives this run; steer it there." : `A ${rec.status} run can't be steered.`);
     }
+    if (!AUTO_RUN_SLOTS.includes(rec.slot)) throw new RunnerError(409, `${laneLabel(rec.slot)} is retired. Discard this run and start a new one.`);
     if (!rec.conversationId) throw new RunnerError(409, "This run never reached the agent, so there is no conversation to resume. Start a new run instead.");
     if (!rec.worktree || !fs.existsSync(rec.worktree)) throw new RunnerError(409, "Its worktree is gone. Start a new run instead.");
     if (this.killSwitchOn) throw new RunnerError(409, "The kill switch is on.");
@@ -2083,7 +2148,7 @@ export class AutoRunner {
       this.patch(id, { revert: { status: prUrl ? "ready" : "failed", at: startedAt.toISOString(), reasons, ...(prUrl ? { prUrl } : {}) } }) as AutoRunRecord;
     return this.enqueuePublish(control, `revert-${id}`, async (): Promise<AutoRunRecord> => {
       const wt = path.join(this.autoRunDir, "worktrees", `revert-${id}`);
-      const branch = autoRunBranchName({ type: "fix", slug: `revert-${id}`.slice(0, 40) }, rec.slot, startedAt);
+      const branch = autoRunBranchName({ type: "fix", slug: `revert-${id}`.slice(0, 40) }, laneKey(rec.slot), startedAt);
       const fetch = await this.git(["fetch", "--quiet", "origin", "main"], this.opts.repoDir, { timeoutMs: 120_000 });
       if (fetch.code !== 0) return fail([`git fetch origin main failed: ${fetch.stderr.trim() || `exit ${fetch.code}`}`]);
       const add = await this.git(["worktree", "add", "--quiet", "--no-track", "-b", branch, wt, "origin/main"]);
