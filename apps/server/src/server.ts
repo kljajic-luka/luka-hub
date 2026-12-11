@@ -83,6 +83,8 @@ import {
 import { GrokDropPoller, type GrokDropFetchLike } from "./grokDrop.js";
 import { ResearchDrop, type WebhookFetch } from "./research/drop.js";
 import { handleResearchReply } from "./research/reply.js";
+import { buildResearchGuidanceHint } from "./research/guidance.js";
+import { LIBRARY } from "./research/library.js";
 import { ResearchService, type ResearchEvent } from "./research/service.js";
 import type { ResearchRunRecord } from "./research/store.js";
 import {
@@ -1014,7 +1016,16 @@ export function createAppServer(deps: AppServerDeps) {
     const outputDir = await ensureRunOutputsDir(hubDir, opts.runId);
     const isIosProject =
       opts.workspace.kind === "repo" ? await detectIosProject(opts.workspace.path) : false;
-    const augmentation = buildTurnAugmentation({ outputDir, isIosProject });
+    const researchHint = researchService
+      ? buildResearchGuidanceHint({
+          areas: researchService.areasFor(opts.workspace.id),
+          repoHasLibrary:
+            opts.workspace.kind === "repo" &&
+            fsSync.existsSync(path.join(opts.workspace.path, LIBRARY, "README.md")),
+          repoName: opts.workspace.name
+        })
+      : undefined;
+    const augmentation = buildTurnAugmentation({ outputDir, isIosProject, researchHint });
     const fullAugmentation = opts.batonHint ? `${augmentation}\n\n${opts.batonHint}` : augmentation;
     const combined = baseContext ? `${baseContext}\n\n${fullAugmentation}` : fullAugmentation;
     return { context: combined, usedChars: bundleResult?.usedChars ?? 0 };

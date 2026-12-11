@@ -80,6 +80,7 @@ export function buildInteractiveQuestionsHint(): string {
 export function buildTurnAugmentation(opts: {
   outputDir?: string;
   isIosProject?: boolean;
+  researchHint?: string;
 }): string {
   const parts: string[] = [];
 
@@ -98,6 +99,10 @@ export function buildTurnAugmentation(opts: {
   }
 
   parts.push(buildInteractiveQuestionsHint());
+
+  if (opts.researchHint?.trim()) {
+    parts.push(opts.researchHint.trim());
+  }
 
   return parts.join("\n\n");
 }
