@@ -1365,7 +1365,8 @@ export type MascotState =
   | "searching"
   | "waiting"
   | "celebrating"
-  | "dizzy";
+  | "dizzy"
+  | "sitting";
 
 export type BtwPreset = "doing" | "stuck" | "summary";
 export type BtwVerdict = "active" | "slow" | "idle" | "error";

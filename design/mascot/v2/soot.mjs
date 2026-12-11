@@ -4,9 +4,8 @@
 // explore/sprites.js, so nothing is ever scaled by a fraction. The app icon is built from this head
 // (design/icon/build.mjs).
 // Letters: b body · s shade · l light · E eye · e eye shade · W glint
-/* eslint-disable */
-const N = 32;
-function soot({ a = 12, b = 10.5, tufts = "up", hands = "low", eyes = "open", eyeDx = 0, eyeDy = 0, lift = 0, fuzz = true }) {
+export const N = 32;
+export function soot({ a = 12, b = 10.5, tufts = "up", hands = "low", eyes = "open", eyeDx = 0, eyeDy = 0, lift = 0, fuzz = true }) {
   const m = Array.from({ length: N }, () => Array(N).fill("."));
   const cy = 31.5 - b, cx = 16;
   const inside = (x, y) => {
@@ -52,14 +51,15 @@ function soot({ a = 12, b = 10.5, tufts = "up", hands = "low", eyes = "open", ey
     half: ["      ", "      ", "EEEEEE", "EEEEWE", "eEEEEE", " eeEE "],
     blink: ["      ", "      ", "      ", " EEEE ", "eeeeee", "      "],
     happy: ["      ", "  EE  ", " EEEE ", "EE  EE", "E    E", "      "],
-    flat: ["      ", "      ", "      ", "EEEEEE", " eeee ", "      "]
+    flat: ["      ", "      ", "      ", "EEEEEE", " eeee ", "      "],
+    none: []
   };
   put(lx, ey, EYES[eyes]); put(rx, ey, EYES[eyes]);
   let rows = g.map((r) => r.join(""));
   if (lift) rows = [...rows.slice(lift), ...Array(lift).fill(".".repeat(N))];
   return rows;
 }
-const SOOT32 = {
+export const SOOT32 = {
   idle: { g: soot({}), eye: "lilac" },
   blink: { g: soot({ eyes: "blink" }), eye: "lilac" },
   look: { g: soot({ eyeDx: -2 }), eye: "lilac" },
@@ -72,9 +72,9 @@ const SOOT32 = {
   done: { g: soot({ eyes: "happy", hands: "cheer", lift: 2 }), eye: "lilac" },
   failed: { g: soot({ a: 14, b: 7.5, tufts: "droop", eyes: "flat", hands: "rest" }), eye: "dim" }
 };
-const INK32 = { b: "#4b4b54", s: "#383840", l: "#62626c", W: "#ffffff",
+export const INK32 = { b: "#4b4b54", s: "#383840", l: "#62626c", W: "#ffffff",
   eyes: { lilac: ["#b3b1fc", "#8f8de6"], amber: ["#fdbe45", "#e09a1f"], dim: ["#97979e", "#77777e"] } };
-function drawSoot32(ctx, frame, x, y, scale) {
+export function drawSoot32(ctx, frame, x, y, scale) {
   frame.g.forEach((row, j) => row.split("").forEach((c, i) => {
     if (c === ".") return;
     const [E, e] = INK32.eyes[frame.eye];
@@ -82,4 +82,27 @@ function drawSoot32(ctx, frame, x, y, scale) {
     ctx.fillRect(x + i * scale, y + j * scale, scale, scale);
   }));
 }
-if (typeof module !== "undefined") module.exports = { SOOT32, INK32, soot };
+
+/** Body shapes the rig uses (arguments to soot()). */
+export const RIG_BODIES = {
+  core: {},
+  sit: { a: 13.5, b: 8.5 },
+  slump: { a: 14, b: 7.5, tufts: "droop" }
+};
+/**
+ * The rig's rest pose per state: which body, where the hands rest, which eye art, the eye
+ * colour and where the eyes look. build-rig.mjs cuts the parts from these; the web tests
+ * rebuild each pose from the parts and compare.
+ */
+export const RIG_POSES = {
+  idle: { body: "core", hands: "low", eyes: "open", eye: "lilac", blink: true },
+  thinking: { body: "core", hands: "low", eyes: "open", eye: "lilac", eyeDy: -1, blink: true },
+  typing: { body: "core", hands: "low", eyes: "open", eye: "lilac", eyeDy: 1, blink: true },
+  terminal: { body: "core", hands: "low", eyes: "open", eye: "lilac", eyeDx: 1, blink: true },
+  searching: { body: "core", hands: "step", eyes: "open", eye: "lilac", blink: true },
+  waiting: { body: "core", hands: "wave1", eyes: "open", eye: "amber", eyeDy: -1, blink: true },
+  celebrating: { body: "core", hands: "cheer", eyes: "happy", eye: "lilac" },
+  dizzy: { body: "slump", hands: "rest", eyes: "flat", eye: "dim" },
+  sitting: { body: "sit", hands: "rest", eyes: "half", eye: "lilac", sleepy: true }
+};
+
