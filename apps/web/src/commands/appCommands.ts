@@ -38,8 +38,11 @@ export interface AppCommand {
   checked?: boolean;
   /** In the menus only: the palette doesn't list "open the palette". */
   menuOnly?: boolean;
-  run: () => void;
+  run: (via?: CommandSource) => void;
 }
+
+/** Keyboard and menus act at once; a click on a toolbar button may animate. */
+export type CommandSource = "keyboard" | "pointer";
 
 export const PALETTE_GROUPS = ["Review chains", "Navigation", "Projects", "Agents", "Capture", "Git and brain", "View", "Preferences"] as const;
 export type PaletteGroup = (typeof PALETTE_GROUPS)[number];
@@ -74,7 +77,7 @@ export interface CommandActions {
   newDecision: () => void;
   syncBrain: () => void;
   openInspector: (view: "changes" | "files" | "context" | "health") => void;
-  toggleInspector: () => void;
+  toggleInspector: (via?: CommandSource) => void;
   toggleSidebar: () => void;
   cycleDensity: () => void;
   toggleTheme: () => void;
@@ -134,7 +137,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
           // ⌃⌘S is the Mac convention; ⌘B is what code editors use.
           { id: "toggle-sidebar", group: "View", label: s.sidebarCollapsed ? "Show sidebar" : "Hide sidebar", menuTitle: s.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar", menu: "view", section: 1, shortcut: cmd("KeyS", { ctrl: true }), aliases: [cmd("KeyB")], run: () => actions().toggleSidebar() } satisfies AppCommand
         ]),
-    { id: "toggle-inspector", group: "View", label: s.inspectorOpen ? "Hide inspector" : "Show inspector", menuTitle: s.inspectorOpen ? "Hide Inspector" : "Show Inspector", menu: "view", section: 1, shortcut: cmd("KeyI", { alt: true }), run: () => actions().toggleInspector() },
+    { id: "toggle-inspector", group: "View", label: s.inspectorOpen ? "Hide inspector" : "Show inspector", menuTitle: s.inspectorOpen ? "Hide Inspector" : "Show Inspector", menu: "view", section: 1, shortcut: cmd("KeyI", { alt: true }), run: (via) => actions().toggleInspector(via) },
     { id: "open-outputs", group: "View", label: "Show files", menuTitle: "Files", menu: "view", section: 2, shortcut: cmd("Digit2", { alt: true }), run: () => actions().openInspector("files") },
     { id: "open-context", group: "View", label: "Show context", menuTitle: "Context", menu: "view", section: 2, shortcut: cmd("Digit3", { alt: true }), run: () => actions().openInspector("context") },
     { id: "open-health", group: "View", label: "Show health", menuTitle: "Health", menu: "view", section: 2, shortcut: cmd("Digit4", { alt: true }), run: () => actions().openInspector("health") },
@@ -171,6 +174,15 @@ export function matchesShortcut(s: Shortcut, e: KeyLike): boolean {
 
 export function commandForKey(commands: readonly AppCommand[], e: KeyLike): AppCommand | null {
   return commands.find((c) => [c.shortcut, ...(c.aliases ?? [])].some((s) => s && matchesShortcut(s, e))) ?? null;
+}
+
+/**
+ * The commands whose keys the page handles. The Mac menu bar owns every ⌘ shortcut, but never
+ * gets one without ⌘: with the caret in a field macOS text editing takes it first (⌃O is
+ * "open line"), so the page keeps those and stops the event before the menu sees it.
+ */
+export function pageKeyCommands(commands: readonly AppCommand[], nativeMenus: boolean): readonly AppCommand[] {
+  return nativeMenus ? commands.filter((c) => c.shortcut && !c.shortcut.cmd) : commands;
 }
 
 /** The unshifted character a key code types: what AppKit wants as a key equivalent. */

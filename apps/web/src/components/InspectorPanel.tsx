@@ -282,7 +282,7 @@ export function InspectorPanel({
       }}
     >
       {/* Header: "Session" on the overview, "‹ Session  Changes" in a drill-in (Esc goes back). */}
-      <div className="flex h-[52px] shrink-0 items-center gap-1 px-3">
+      <div className="inspector-titlebar flex h-[var(--titlebar-h)] shrink-0 items-center gap-1 px-3">
         {view === "overview" ? (
           <h2 className="min-w-0 flex-1 truncate px-1 text-ui font-semibold text-fg">Session</h2>
         ) : (

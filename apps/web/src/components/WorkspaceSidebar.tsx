@@ -304,9 +304,9 @@ export function WorkspaceSidebar({
     const railLabel = (row: SidebarRow) => `${row.thread.title}: ${row.stateLabel}${row.line ? `. ${row.line}` : ""}`;
 
     return (
-      <div className="flex h-full w-[56px] flex-col items-center bg-surface-sidebar py-3">
-        {/* Expand + brand */}
-        <div className="group/rail relative flex flex-col items-center gap-1.5">
+      <div className="sidebar-rail flex h-full w-[56px] flex-col items-center bg-surface-sidebar py-3">
+        {/* Expand + brand; the Mac app has its own sidebar button beside the traffic lights. */}
+        <div className="mac-native-toggle group/rail relative flex flex-col items-center gap-1.5">
           {onToggleCollapse ? (
             <button
               type="button"
@@ -456,8 +456,8 @@ export function WorkspaceSidebar({
   return (
     <div data-craft="sidebar" className="flex h-full flex-col bg-surface-sidebar">
       {/* Brand + search */}
-      <div className="px-3 pb-2 pt-3">
-        <div className="flex h-9 items-center gap-2.5 pl-1.5">
+      <div className="sidebar-top px-3 pb-2 pt-3">
+        <div className="mac-native-toggle flex h-9 items-center gap-2.5 pl-1.5">
           <img src="/icon.svg" alt="" className="h-6 w-6 shrink-0 rounded-sm" />
           <span className="min-w-0 flex-1 truncate text-ui font-semibold tracking-[-0.01em] text-fg">
             Luka Hub
