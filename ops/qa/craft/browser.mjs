@@ -96,3 +96,27 @@ export function sidebarRowHeightsInPage() {
     .map((el) => Math.round(el.getBoundingClientRect().height * 10) / 10)
     .filter((h) => h > 0);
 }
+
+/** Buttons and other controls that show the pointing hand (report 6 item 1: the arrow everywhere). */
+export function pointerCursorsInPage() {
+  const out = [];
+  for (const el of document.querySelectorAll('button, [role="button"], [role="menuitem"], [role="tab"], summary, label, a')) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    const href = el.getAttribute("href") || "";
+    if (el.tagName === "A" && (/^https?:/.test(href) || el.getAttribute("target") === "_blank")) continue;
+    if (getComputedStyle(el).cursor === "pointer") out.push(`${el.tagName.toLowerCase()} "${(el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 30)}"`);
+  }
+  return out;
+}
+
+/** ⌘A over the whole page: the selected text, which should hold message content only. */
+export function selectAllTextInPage() {
+  document.activeElement?.blur?.();
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  document.execCommand("selectAll");
+  const text = sel.toString();
+  sel.removeAllRanges();
+  return text;
+}

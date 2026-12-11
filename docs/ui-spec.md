@@ -68,6 +68,13 @@ The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Appl
 - Radii, concentric (outer = inner + padding): `rounded-xs` 4 (badges, inline code), `-sm` 6 (selection, chips, small buttons), `-md` 8 (buttons, inputs, menu items), `-lg` 12 (cards, popovers), `-xl` 16 (composer, user message, palette), `-2xl` 20 (phone sheets), `rounded-full` for pills and the send button. Arbitrary `rounded-[…]` fails the gate. No `corner-shape: squircle` (not in stable Safari).
 - Two shadows: `--shadow-soft` (composer, cards on hover) and `--shadow-elevated` (popovers, dialogs, sheets); `--shadow-chip` and `--shadow-pill` for small raised controls.
 
+### Mac conventions in the web layer (ADR 0048 A3, report 6 items 1–4)
+- **Cursor:** the arrow everywhere; the pointing hand only for links that open a browser (`a[href^="http"]`, `target="_blank"`). `cursor-pointer` fails the craft lint.
+- **Selection:** chrome text cannot be selected (`html { user-select: none }`); message content (`[data-message-id]`, `.md`), code, diff lines, inputs and anything marked `data-selectable` can. ⌘A in a thread selects only message text. iPhone: no long-press callout on chrome.
+- **Hover:** filled buttons (`.btn`, `.btn-primary`, `.btn-danger-solid`) have no hover state, only a press; ghost and icon buttons, menu items and rows highlight. Every CSS hover sits in `@media (hover: hover)` (Tailwind's `hover:` already does), so touch never sticks.
+- **No beep:** `apps/web/src/utils/macKeys.ts` swallows printable keys and Backspace pressed outside an editable field (AppKit beeps for unhandled keys). Tab, Enter, Space, arrows, Escape and modifier shortcuts keep their default.
+- **Scroll:** `overscroll-behavior: none` on the page, `contain` on nested scrollers (`.thin-scroll`); one scroll container per pane.
+
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
 - Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).
