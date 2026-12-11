@@ -491,23 +491,17 @@ const MessageRow = memo(function MessageRow({
 
       {/* Interactive decision / brainstorm questions */}
       {questions.length > 0 && !isStreamingThis && (
-        <div
-          data-question-card={!meta.questionAnswers ? "true" : undefined}
-          tabIndex={meta.questionAnswers ? undefined : -1}
-          role={meta.questionAnswers ? undefined : "group"}
-          aria-label={meta.questionAnswers ? undefined : "Agent questions"}
-          className="scroll-mt-3"
-        >
-          <InteractiveQuestionCard
-            messageId={msg.id}
-            questions={questions}
-            savedAnswers={meta.questionAnswers}
-            busy={busy}
-            onSubmitAnswers={(messageId, answers, formattedReply) =>
-              onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
-            }
-          />
-        </div>
+        <InteractiveQuestionCard
+          messageId={msg.id}
+          questions={questions}
+          savedAnswers={meta.questionAnswers}
+          answeredAt={meta.questionAnsweredAt}
+          busy={busy}
+          threadCard
+          onSubmitAnswers={(messageId, answers, formattedReply) =>
+            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
+          }
+        />
       )}
 
       {/* Day one: structured kickoff plan + one-click Start building */}

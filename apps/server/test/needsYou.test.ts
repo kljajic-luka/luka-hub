@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildKickoffBuildPrompt } from "../../web/src/utils/dayOne.ts";
+import { formatAnswerReply } from "../../web/src/utils/questionCard.ts";
 import { kickoffBuildPrompt, listNeedsYou, menuAnswerTurn, quickChoices } from "../src/needsYou.js";
 import type { ThreadStatusView } from "../src/threadStatusStore.js";
 
@@ -56,6 +57,10 @@ describe("Needs-you list for the Mac Dock badge and menu bar (ADR 0048 B2)", () 
       expect(menuAnswerTurn(msg({ questions: [q(["Yes", "No"])] }), "No", { repo: false }))
         .toEqual({ kind: "question", prompt: 'My choice for "Which?": No', answers: { q1: "No" } });
       expect(menuAnswerTurn(msg({ questions: [q(["Yes", "No"])] }), "Maybe", { repo: false })).toBeNull();
+      // The question card (ADR 0048 C5) builds its reply in one place; the menu must match it.
+      const card = [q(["Yes", "No"])];
+      expect(menuAnswerTurn(msg({ questions: card }), "No", { repo: false })?.prompt)
+        .toBe(formatAnswerReply(card as never, { q1: "No" }));
       const planned = msg({ kickoffPlan: { v1Summary: "A drum trainer", startingStep: "Metronome", nextSteps: [] }, questions: [q(["Web", "iOS"])], questionAnswers: { q1: "iOS" } });
       expect(menuAnswerTurn(planned, "approve", { repo: true })).toEqual({
         kind: "plan",
