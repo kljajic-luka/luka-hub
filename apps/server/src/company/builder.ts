@@ -322,6 +322,8 @@ export class CompanyBuilder {
 
       // 2. The agent, on a fresh branch. It cannot push: the hub publishes after its own checks.
       const identity = await this.identity(target);
+      // Variables beat any config, so one inherited by the hub can't put another name on a commit.
+      Object.assign(env, { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email });
       const slug = deriveBranchSlug(finding.title.replace(/^[^:]+:\s*/, ""), { maxWords: 5, maxLength: 36 }) || "proposal";
       run.branch = `fix/${slug}-${finding.id}-${run.id.split("-").pop()}`;
       await must("git", ["worktree", "add", "--quiet", "-b", run.branch, p.tree, base], target.repoDir);
@@ -345,7 +347,7 @@ export class CompanyBuilder {
       // 3. What it changed, within bounds.
       await must("git", ["add", "-A"]);
       if ((await sh("git", ["diff", "--cached", "--quiet"])).code !== 0) {
-        await must("git", ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`, "commit", "--quiet", "-m", `fix: ${clipWords(finding.title, 60)}`]);
+        await must("git", ["commit", "--quiet", "-m", `fix: ${clipWords(finding.title, 60)}`]);
       }
       if ((await sh("git", ["merge-base", "--is-ancestor", base, "HEAD"])).code !== 0) throw new RunFailed("The agent's commits are no longer on top of main.");
       if (Number(await must("git", ["rev-list", "--count", `${base}..HEAD`])) === 0) {

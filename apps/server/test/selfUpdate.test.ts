@@ -11,7 +11,8 @@ import { readReceipt, readSkipped, updatePaths, writeJson } from "../src/updateR
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  // Git's own housekeeping may still be writing for a moment.
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function git(cwd: string, ...args: string[]) {
