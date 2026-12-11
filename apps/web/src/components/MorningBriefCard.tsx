@@ -12,6 +12,7 @@ import {
   writeDismissedBrief
 } from "../utils/morningBrief.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
+import { UpdateRollbackButton } from "./UpdateRollbackButton.tsx";
 import { VerdictButtons } from "./VerdictButtons.tsx";
 
 /**
@@ -240,6 +241,7 @@ export function MorningBriefCard({
                   <img src={s.image} alt={`${s.title} screenshot`} loading="lazy" className="w-16 shrink-0 rounded-lg hairline sm:w-20" />
                 )}
               </div>
+              {s.rollback && <UpdateRollbackButton to={s.rollback} />}
             </div>
           ))}
           {editedText && (
