@@ -21,7 +21,7 @@ import {
   type ThreadBatonRecord
 } from "./baton.js";
 import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
-import { RESEARCH_RUNS_SCHEMA, ResearchRunStore } from "./research/store.js";
+import { migrateResearchRunsSchema, RESEARCH_RUNS_SCHEMA, ResearchRunStore } from "./research/store.js";
 import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
@@ -997,6 +997,7 @@ export class HubDatabase {
     this.db.exec(OUTCOMES_SCHEMA);
     this.db.exec(LESSON_GOVERNANCE_SCHEMA);
     this.db.exec(RESEARCH_RUNS_SCHEMA);
+    migrateResearchRunsSchema(this.db);
     for (const col of [
       "fix_ms",
       "proof_ms",

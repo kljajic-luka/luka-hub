@@ -22,6 +22,7 @@ import {
   CLAUDE_DISALLOWED_TOOLS,
   CLAUDE_PR_DISALLOWED_TOOLS,
   editModeIdentityError,
+  ensurePersonalGhWrapper,
   ensureSafeGitPrePushHook
 } from "../src/adapters/agentGuards.js";
 import {
@@ -450,6 +451,74 @@ describe("agent guards", () => {
       })
     ).toThrow();
   });
+
+  it("ensurePersonalGhWrapper writes a gh shim that restores host HOME and GH_CONFIG_DIR and configures git credential helper", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "luka-gh-shim-"));
+    tempDirs.push(tmp);
+
+    const fakeBinDir = path.join(tmp, "real-bin");
+    const realGh = path.join(fakeBinDir, "gh");
+    const shimDir = path.join(tmp, "shim-bin");
+    const hostHome = path.join(tmp, "host-home");
+    const isolatedHome = path.join(tmp, "agy-1");
+    const ghConfigDir = path.join(hostHome, ".config", "gh");
+    await fs.mkdir(fakeBinDir, { recursive: true });
+    await fs.mkdir(isolatedHome, { recursive: true });
+    await fs.writeFile(
+      realGh,
+      '#!/bin/sh\nprintf "HOME=%s|GH=%s|ARGS=%s\\n" "$HOME" "$GH_CONFIG_DIR" "$*"\n',
+      { mode: 0o755 }
+    );
+
+    const shimPath = ensurePersonalGhWrapper(shimDir, {
+      hostHome,
+      personalGhConfigDir: ghConfigDir,
+      pathEnv: `${shimDir}${path.delimiter}${fakeBinDir}`
+    });
+    expect(shimPath).toBe(path.join(shimDir, "gh"));
+
+    const env = applyAgentGuards(
+      { PATH: `${fakeBinDir}:/usr/bin`, HOME: isolatedHome, GH_TOKEN: "ambient-leak" },
+      {
+        gitIdentity: PERSONAL_IDENTITY,
+        allowPrWorkflow: true,
+        personalGhConfigDir: ghConfigDir,
+        gitGuardHooksDir: path.join(tmp, "hooks"),
+        ghShimDir: shimDir
+      }
+    );
+
+    expect(env.GH_TOKEN).toBeUndefined();
+    expect(env.PATH?.split(path.delimiter)[0]).toBe(shimDir);
+
+    // Executing `gh` from the isolated HOME uses the shim and restores host HOME + GH_CONFIG_DIR.
+    const out = execFileSync("gh", ["auth", "status"], { env, encoding: "utf8" }).trim();
+    expect(out).toBe(`HOME=${hostHome}|GH=${ghConfigDir}|ARGS=auth status`);
+
+    // Real `git config` sees the reset ("") + shim credential helper alongside core.hooksPath.
+    const helpers = execFileSync("git", ["config", "--get-all", "credential.https://github.com.helper"], {
+      env,
+      encoding: "utf8"
+    })
+      .replace(/\r?\n$/, "")
+      .split(/\r?\n/);
+    expect(helpers).toEqual(["", `!'${shimPath}' auth git-credential`]);
+    expect(execFileSync("git", ["config", "core.hooksPath"], { env, encoding: "utf8" }).trim()).toBe(
+      path.join(tmp, "hooks")
+    );
+  });
+
+  it("ignores ghShimDir when allowPrWorkflow is false", () => {
+    const env = applyAgentGuards(
+      { PATH: "/usr/bin:/bin", HOME: "/hub/.hub/agy-accounts/1" },
+      { allowPrWorkflow: false, ghShimDir: "/hub/.hub/bin" }
+    );
+    expect(env.PATH).toBe("/usr/bin:/bin");
+    const keys = Object.entries(env)
+      .filter(([k]) => k.startsWith("GIT_CONFIG_KEY_"))
+      .map(([, v]) => v);
+    expect(keys).not.toContain("credential.https://github.com.helper");
+  });
 });
 
 describe("AntigravityAdapter", () => {
@@ -755,6 +824,32 @@ describe("AntigravityAdapter", () => {
     const res = await adapter.send({ prompt: "hi" });
     expect(res.error).toBeTruthy();
     expect(calls).toHaveLength(0);
+  });
+
+  it("passes ghShimDir to child env only on isolated-HOME turns with allowPrWorkflow", async () => {
+    const { spawnFn, calls } = createFakeSpawn(['{"type":"result","result":"ok"}\n']);
+    let resolvedHome: string | undefined = "/hub/.hub/agy-accounts/3";
+    const adapter = new AntigravityAdapter({
+      bin: "agy",
+      helpText: AGY_HELP,
+      spawnFn,
+      checkBinary: async () => true,
+      baseEnv: { PATH: "/usr/bin:/bin", HOME: "/Users/luka" },
+      allowPrWorkflow: true,
+      personalGhConfigDir: "/Users/luka/.config/gh",
+      gitGuardHooksDir: "/hub/.hub/git-hooks",
+      ghShimDir: "/hub/.hub/bin",
+      resolveAccountHome: () => resolvedHome
+    });
+
+    await adapter.send({ prompt: "push PR" });
+    expect(calls[0].env?.HOME).toBe("/hub/.hub/agy-accounts/3");
+    expect(calls[0].env?.PATH?.split(path.delimiter)[0]).toBe("/hub/.hub/bin");
+
+    resolvedHome = undefined;
+    await adapter.send({ prompt: "host turn" });
+    expect(calls[1].env?.HOME).toBe("/Users/luka");
+    expect(calls[1].env?.PATH).toBe("/usr/bin:/bin");
   });
 });
 

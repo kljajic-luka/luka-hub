@@ -5,7 +5,7 @@ import { DEFAULT_RESEARCH_AREAS, researchDay, type ResearchBlock } from "./block
 import { briefForPrompt, composeResearchPrompt } from "./contract.js";
 import type { ResearchDrop, ResearchWakeKind } from "./drop.js";
 import { hasLedgers, LIBRARY, ledgerPrefixesIn, pickLedgerPrefix, writeReportFolder } from "./library.js";
-import type { ResearchRunRecord, ResearchRunStore, ResearchWake } from "./store.js";
+import type { ResearchRunPatch, ResearchRunRecord, ResearchRunStore, ResearchWake } from "./store.js";
 
 /**
  * A research run's life cycle (ADR 0044, "How a run works"):
@@ -77,6 +77,66 @@ export class ResearchService {
 
   list(threadId: string): ResearchRunRecord[] {
     return this.opts.store.listForThread(threadId);
+  }
+
+  get(id: string): ResearchRunRecord | null {
+    return this.opts.store.get(id);
+  }
+
+  updateMeta(id: string, patch: ResearchRunPatch): ResearchRunRecord | null {
+    return this.opts.store.update(id, patch, iso(this.now()));
+  }
+
+  weeklyRunCount(): number {
+    return this.opts.store.countSince(startOfIsoWeekUtc(this.now()));
+  }
+
+  /**
+   * Re-checks `status.json` and, if not done yet, wakes the Gemini Grok Bot again
+   * (`research-collect` when a chat URL / researching state exists, else `research-start`).
+   */
+  async collectAgain(id: string): Promise<ResearchRunRecord> {
+    const existing = this.opts.store.get(id);
+    if (!existing) throw new Error(`Unknown research run: ${id}`);
+    if (existing.status === "ready") return existing;
+
+    const read = await this.opts.drop.readStatus(existing.id).catch(() => null);
+    const status = read?.ok && (!read.status.requestId || read.status.requestId === existing.id) ? read.status : null;
+    if (status?.state === "done") {
+      await this.land(existing, status.chatUrl, status.note);
+      const refreshed = this.opts.store.get(existing.id);
+      if (refreshed?.status === "ready") return refreshed;
+    }
+
+    const kind: ResearchWakeKind = existing.chatUrl || existing.researchSeenAt ? "research-collect" : "research-start";
+    const repo = this.opts.repoFor(existing.workspaceId);
+    const parentChatUrl = kind === "research-start" && existing.parent ? this.parentChatUrl(existing.parent, repo) : null;
+    const wake = await this.wake(kind, existing, { parentChatUrl });
+    const nowMs = this.now();
+    if (!wake.ok) {
+      return this.fail(
+        this.opts.store.update(existing.id, { wakes: [...existing.wakes, wake] }, iso(nowMs)) ?? existing,
+        `Couldn't wake the Gemini Grok Bot: ${wake.error}`
+      );
+    }
+    const nextStatus = kind === "research-collect" ? "researching" : "sent";
+    const nextCollectMs = kind === "research-collect" ? this.collectEveryMs : this.collectFirstMs;
+    const updated =
+      this.opts.store.update(
+        existing.id,
+        {
+          status: nextStatus,
+          error: null,
+          finishedAt: null,
+          retryAnchorAt: iso(nowMs),
+          startedAt: existing.startedAt ?? iso(nowMs),
+          nextCollectAt: iso(nowMs + nextCollectMs),
+          wakes: [...existing.wakes, wake]
+        },
+        iso(nowMs)
+      ) ?? existing;
+    this.opts.onChange?.(updated, nextStatus);
+    return updated;
   }
 
   /** Wake A: write the request, wake the bot. A failed wake fails the run visibly. */
@@ -195,11 +255,13 @@ export class ResearchService {
     } else if (status?.state === "researching") {
       const first = run.status === "sent";
       let planSeen = run.planSeen;
-      if (!planSeen) {
-        planSeen = await this.opts.drop
-          .readText(run.id, "plan.md")
-          .then((t) => Boolean(t?.trim()))
-          .catch(() => false);
+      let planText = run.planText;
+      if (!planSeen || !planText) {
+        const fetchedPlan = await this.opts.drop.readText(run.id, "plan.md").catch(() => null);
+        if (fetchedPlan?.trim()) {
+          planSeen = true;
+          planText = fetchedPlan.trim();
+        }
       }
       run =
         this.opts.store.update(
@@ -209,6 +271,7 @@ export class ResearchService {
             chatUrl: status.chatUrl ?? run.chatUrl,
             note: status.note ?? run.note,
             planSeen,
+            ...(planText ? { planText } : {}),
             researchSeenAt: run.researchSeenAt ?? iso(nowMs)
           },
           iso(nowMs)
@@ -216,7 +279,8 @@ export class ResearchService {
       if (first) this.opts.onChange?.(run, "researching");
     }
 
-    const sinceStart = nowMs - Date.parse(run.startedAt!);
+    const anchorMs = Date.parse(run.retryAnchorAt ?? run.startedAt!);
+    const sinceStart = nowMs - anchorMs;
     if (run.status === "sent" && sinceStart >= this.startTimeoutMs) {
       this.fail(run, `Nothing started ${Math.round(this.startTimeoutMs / MINUTE)} minutes after the Gemini Grok Bot was woken.`);
       return;
@@ -259,7 +323,17 @@ export class ResearchService {
 
     const nowMs = this.now();
     const finishedAt = iso(nowMs);
-    const current = this.opts.store.update(run.id, { chatUrl: chatUrl ?? run.chatUrl, note: note ?? run.note }, finishedAt) ?? run;
+    const planText = plan?.trim() ? plan.trim() : run.planText;
+    const current =
+      this.opts.store.update(
+        run.id,
+        {
+          chatUrl: chatUrl ?? run.chatUrl,
+          note: note ?? run.note,
+          ...(planText ? { planSeen: true, planText } : {})
+        },
+        finishedAt
+      ) ?? run;
     try {
       const repo = this.opts.repoFor(run.workspaceId);
       const taken = [...(repo ? ledgerPrefixesIn(repo.root) : []), ...this.opts.store.ledgerPrefixes()];
@@ -355,6 +429,12 @@ export function parseAreaTable(readme: string): string[] {
 
 function iso(ms: number): string {
   return new Date(ms).toISOString();
+}
+
+export function startOfIsoWeekUtc(nowMs: number): string {
+  const d = new Date(nowMs);
+  const diffToMonday = (d.getUTCDay() + 6) % 7;
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diffToMonday, 0, 0, 0, 0)).toISOString();
 }
 
 function message(err: unknown): string {

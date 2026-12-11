@@ -83,6 +83,16 @@ import {
 import { GrokDropPoller, type GrokDropFetchLike } from "./grokDrop.js";
 import { ResearchDrop, type WebhookFetch } from "./research/drop.js";
 import { handleResearchReply } from "./research/reply.js";
+import { buildResearchGuidanceHint } from "./research/guidance.js";
+import {
+  applyResearchDecisionsToLedger,
+  buildDecisionCardsPrompt,
+  extractResearchLandingBlocks,
+  populateFallbackLedgerRows,
+  topRecommendationsForDecision
+} from "./research/decisions.js";
+import { LIBRARY } from "./research/library.js";
+import { publishResearchDecisionPr, publishResearchDocsPr } from "./research/pr.js";
 import { ResearchService, type ResearchEvent } from "./research/service.js";
 import type { ResearchRunRecord } from "./research/store.js";
 import {
@@ -135,6 +145,7 @@ import {
 } from "./projects.js";
 import { runSessionRetro, startRetroScheduler } from "./retro.js";
 import {
+  classifyOutputFile,
   detectIosProject,
   ensureRunOutputsDir,
   indexRunOutputs,
@@ -338,6 +349,12 @@ export interface AppServerDeps {
     now?: () => number;
     /** Default: `buildBrief` from `ops/research/research.mjs` in the hub checkout. */
     buildBrief?: (repoRoot: string) => Promise<string>;
+    /** Injectable command runner for automatic docs PRs (tests). */
+    runPrCmd?: PrCommandRunner;
+    /** Open/merge docs PRs automatically on landing and decisions (default true). */
+    autoPr?: boolean;
+    /** Run the automatic decision-cards turn when a report lands (default true). */
+    autoDecisionTurn?: boolean;
     log?: (msg: string) => void;
   };
   /** Push notification sender (ntfy today, native APNs later; ADR 0039). */
@@ -1014,7 +1031,16 @@ export function createAppServer(deps: AppServerDeps) {
     const outputDir = await ensureRunOutputsDir(hubDir, opts.runId);
     const isIosProject =
       opts.workspace.kind === "repo" ? await detectIosProject(opts.workspace.path) : false;
-    const augmentation = buildTurnAugmentation({ outputDir, isIosProject });
+    const researchHint = researchService
+      ? buildResearchGuidanceHint({
+          areas: researchService.areasFor(opts.workspace.id),
+          repoHasLibrary:
+            opts.workspace.kind === "repo" &&
+            fsSync.existsSync(path.join(opts.workspace.path, LIBRARY, "README.md")),
+          repoName: opts.workspace.name
+        })
+      : undefined;
+    const augmentation = buildTurnAugmentation({ outputDir, isIosProject, researchHint });
     const fullAugmentation = opts.batonHint ? `${augmentation}\n\n${opts.batonHint}` : augmentation;
     const combined = baseContext ? `${baseContext}\n\n${fullAugmentation}` : fullAugmentation;
     return { context: combined, usedChars: bundleResult?.usedChars ?? 0 };
@@ -1166,6 +1192,7 @@ export function createAppServer(deps: AppServerDeps) {
     model?: string;
     effort?: string;
     suppressDoneNotification?: boolean;
+    extraMessageMetadata?: Record<string, unknown>;
   }): Promise<{
     messageId: string | null;
     cleanedText: string;
@@ -1174,6 +1201,8 @@ export function createAppServer(deps: AppServerDeps) {
     invalidCard: InvalidTurnCard | null;
     outputs: RunOutputRecord[];
     kickoffPlan: KickoffPlanMeta | null;
+    readmeMarkdown: string | null;
+    ledgerRowsMarkdown: string | null;
   }> => {
     const threadId = opts.thread?.id ?? null;
     const messageId = threadId ? randomUUID() : null;
@@ -1185,7 +1214,11 @@ export function createAppServer(deps: AppServerDeps) {
       !opts.errorMsg && !opts.pending && extractedQuestions.cleanedText
         ? extractHubBaton(extractedQuestions.cleanedText)
         : { cleanedText: extractedQuestions.cleanedText, baton: null, invalidCard: null };
-    const cleanedText = extractedBaton.cleanedText;
+    const extractedLanding =
+      !opts.errorMsg && !opts.pending && extractedBaton.cleanedText
+        ? extractResearchLandingBlocks(extractedBaton.cleanedText)
+        : { cleanedText: extractedBaton.cleanedText, readmeMarkdown: null, ledgerRowsMarkdown: null };
+    const cleanedText = extractedLanding.cleanedText;
     const questions = opts.cancelled ? [] : extractedQuestions.questions;
     const baton = opts.cancelled ? null : extractedBaton.baton;
     const invalidCard = opts.cancelled ? null : extractedBaton.invalidCard;
@@ -1279,6 +1312,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(safeContextUsage ? { contextUsage: safeContextUsage } : {}),
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
+              ...(opts.extraMessageMetadata ?? {}),
               usage: opts.usageSignal
             }
       });
@@ -1461,7 +1495,17 @@ export function createAppServer(deps: AppServerDeps) {
       }
     }
 
-    return { messageId: savedMessageId, cleanedText, questions, baton, invalidCard, outputs, kickoffPlan };
+    return {
+      messageId: savedMessageId,
+      cleanedText,
+      questions,
+      baton,
+      invalidCard,
+      outputs,
+      kickoffPlan,
+      readmeMarkdown: extractedLanding.readmeMarkdown,
+      ledgerRowsMarkdown: extractedLanding.ledgerRowsMarkdown
+    };
   };
 
   async function persistWorkspaceState(opts: {
@@ -2442,6 +2486,15 @@ export function createAppServer(deps: AppServerDeps) {
           thread: target.activeThread,
           questions: reply.questions,
           answers: reply.answers
+        });
+        void onResearchDecisionAnswered({
+          messageId: reply.messageId,
+          workspace,
+          thread: target.activeThread,
+          questions: reply.questions,
+          answers: reply.answers
+        }).catch((err: unknown) => {
+          console.warn("[research] decision update failed:", err instanceof Error ? err.message : err);
         });
       }
 
@@ -4360,46 +4413,82 @@ export function createAppServer(deps: AppServerDeps) {
     note: string | null;
     /** Replaces the handoff prompt (turn-card repair, ADR 0041). */
     promptOverride?: string;
-  }) {
+    /** Run one system-triggered turn without consuming the baton budget (ADR 0044 landing). */
+    bypassBatonBudget?: boolean;
+    skipBatonChaining?: boolean;
+    extraMessageMetadata?: Record<string, unknown>;
+    onFinalized?: (res: {
+      messageId: string | null;
+      cleanedText: string;
+      questions: InteractiveQuestion[];
+      readmeMarkdown: string | null;
+      ledgerRowsMarkdown: string | null;
+    }) => Promise<void> | void;
+  }): Promise<boolean> {
     const adapter = adapterMap.get(opts.agentId);
     if (!adapter || adapter.stub) {
-      db.upsertThreadBaton(opts.thread.id, {
-        status: "paused_luka",
-        currentHolder: null,
-        lastSpeaker: opts.fromSpeaker,
-        lastStopReason: "unknown_or_unavailable_target"
-      });
-      return;
+      if (!opts.bypassBatonBudget) {
+        db.upsertThreadBaton(opts.thread.id, {
+          status: "paused_luka",
+          currentHolder: null,
+          lastSpeaker: opts.fromSpeaker,
+          lastStopReason: "unknown_or_unavailable_target"
+        });
+      }
+      return false;
     }
 
-    if (!runs.tryReserveThread(opts.thread.id)) {
-      db.upsertThreadBaton(opts.thread.id, {
-        status: "paused_luka",
-        currentHolder: null,
-        lastSpeaker: opts.fromSpeaker,
-        lastStopReason: "thread_busy"
-      });
-      return;
+    let reserved = runs.tryReserveThread(opts.thread.id);
+    if (!reserved && opts.bypassBatonBudget) {
+      await new Promise((r) => setTimeout(r, 60));
+      reserved = runs.tryReserveThread(opts.thread.id);
+    }
+    if (!reserved) {
+      if (!opts.bypassBatonBudget) {
+        db.upsertThreadBaton(opts.thread.id, {
+          status: "paused_luka",
+          currentHolder: null,
+          lastSpeaker: opts.fromSpeaker,
+          lastStopReason: "thread_busy"
+        });
+      }
+      return false;
     }
 
     try {
-      const claimed = db.consumeThreadBatonTurn({
-        threadId: opts.thread.id,
-        nextHolder: opts.agentId,
-        status: "running",
-        lastSpeaker: opts.fromSpeaker,
-        note: opts.note,
-        defaultBudget: defaultAutonomousTurnBudget
-      });
-      if (!claimed.allowed) {
-        if (claimed.baton.status === "budget_exhausted") {
-          const { workspace } = resolveWorkspaceContext(opts.thread.workspaceId);
-          announceBudgetExhausted(opts.thread, workspace.name, claimed.baton);
+      let baton: {
+        turnsUsed: number;
+        turnBudget: number;
+        sessionAgent: string;
+        userMessageId: string | null;
+      };
+      if (opts.bypassBatonBudget) {
+        const existing = db.getThreadBaton(opts.thread.id);
+        baton = existing ?? {
+          turnsUsed: 0,
+          turnBudget: defaultAutonomousTurnBudget,
+          sessionAgent: opts.agentId,
+          userMessageId: null
+        };
+      } else {
+        const claimed = db.consumeThreadBatonTurn({
+          threadId: opts.thread.id,
+          nextHolder: opts.agentId,
+          status: "running",
+          lastSpeaker: opts.fromSpeaker,
+          note: opts.note,
+          defaultBudget: defaultAutonomousTurnBudget
+        });
+        if (!claimed.allowed) {
+          if (claimed.baton.status === "budget_exhausted") {
+            const { workspace } = resolveWorkspaceContext(opts.thread.workspaceId);
+            announceBudgetExhausted(opts.thread, workspace.name, claimed.baton);
+          }
+          return false;
         }
-        return;
+        baton = claimed.baton;
       }
 
-      const baton = claimed.baton;
       const { workspace, store } = resolveWorkspaceContext(opts.thread.workspaceId);
       const personas = await store.listPersonas();
       const target = await resolveExecutionTarget({
@@ -4427,13 +4516,15 @@ export function createAppServer(deps: AppServerDeps) {
         !handoff?.payload && !savedConversationId && target.activeThread && !target.activeThread.compactedSummary
           ? buildPriorThreadContext(priorMessages)
           : undefined;
-      const batonHint = buildBatonAugmentationHint({
-        turnsUsed: baton.turnsUsed,
-        turnBudget: baton.turnBudget,
-        personas,
-        grokAvailable: adapterMap.has("grok"),
-        sessionAgent: baton.sessionAgent
-      });
+      const batonHint = opts.bypassBatonBudget
+        ? undefined
+        : buildBatonAugmentationHint({
+            turnsUsed: baton.turnsUsed,
+            turnBudget: baton.turnBudget,
+            personas,
+            grokAvailable: adapterMap.has("grok"),
+            sessionAgent: baton.sessionAgent
+          });
       const handoffPrompt =
         opts.promptOverride ??
         buildBatonHandoffPrompt({
@@ -4671,7 +4762,8 @@ export function createAppServer(deps: AppServerDeps) {
             todos: latestTodos,
             model: resolvedModel,
             effort: resolvedEffort,
-            suppressDoneNotification: true
+            suppressDoneNotification: true,
+            extraMessageMetadata: opts.extraMessageMetadata
           });
 
           db.finishRunCheckpoint(
@@ -4706,6 +4798,16 @@ export function createAppServer(deps: AppServerDeps) {
             });
           }
 
+          if (opts.onFinalized && !signal.aborted && !errorMsg) {
+            await opts.onFinalized({
+              messageId: finalized.messageId,
+              cleanedText: finalized.cleanedText,
+              questions: finalized.questions,
+              readmeMarkdown: finalized.readmeMarkdown,
+              ledgerRowsMarkdown: finalized.ledgerRowsMarkdown
+            });
+          }
+
           if (signal.aborted) {
             db.upsertThreadBaton(opts.thread.id, {
               status: "stopped",
@@ -4731,6 +4833,9 @@ export function createAppServer(deps: AppServerDeps) {
             });
             return;
           }
+          if (opts.skipBatonChaining) {
+            return;
+          }
 
           setTimeout(() => {
             void dispatchBatonIfNeeded({
@@ -4747,6 +4852,7 @@ export function createAppServer(deps: AppServerDeps) {
           }, 0);
         }
       );
+      return true;
     } finally {
       runs.releaseReservation(opts.thread.id);
     }
@@ -5192,7 +5298,8 @@ export function createAppServer(deps: AppServerDeps) {
         })
       : undefined;
 
-  /** A short notice in the thread for each step of a run; slice 2 turns these into a card. */
+  const RESEARCH_ASSET_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:png|jpe?g|gif|webp|svg)$/i;
+
   function announceResearch(run: ResearchRunRecord, event: ResearchEvent) {
     if (!run.threadId || !db.getThread(run.threadId)) return;
     const text: Record<ResearchEvent, string> = {
@@ -5201,13 +5308,226 @@ export function createAppServer(deps: AppServerDeps) {
       ready: `Deep Research report ready: ${run.title}. Filed as \`${run.folder ?? "?"}\` with ${run.claimsCount ?? 0} claims${run.claimsError ? ` (${run.claimsError})` : ""}; it waits for its docs PR.`,
       failed: `Deep Research failed: ${run.title}. ${run.error ?? ""}`.trim()
     };
-    db.addMessage({
+    const msg = db.addMessage({
       threadId: run.threadId,
       role: "system",
       agent: "hub",
       content: text[event],
       metadata: { researchRun: run.id, researchEvent: event, researchStatus: run.status }
     });
+    if (event === "ready") {
+      void onResearchReady(run, msg.id).catch((err: unknown) => {
+        console.warn("[research] landing failed:", err instanceof Error ? err.message : err);
+      });
+    }
+  }
+
+  async function publishDocsPrForRun(current: ResearchRunRecord, readmeMarkdown?: string | null) {
+    if (!researchService || deps.research?.autoPr === false) return;
+    if (!current.stagedPath || current.prStatus) return;
+    const ws = workspaces.getWorkspace(current.workspaceId);
+    if (!ws || ws.kind !== "repo" || !(await isGitRepoWithHead(ws.path))) return;
+    try {
+      const pr = await publishResearchDocsPr({
+        repoRoot: ws.path,
+        stagedDir: current.stagedPath,
+        run: current,
+        worktreeParentDir: path.join(deps.research?.stagingDir ?? path.join(hubDir, ".hub", "research"), current.id),
+        expectedGithubUser,
+        readmeMarkdown,
+        areas: researchService.areasFor(current.workspaceId),
+        runCmd: deps.research?.runPrCmd ?? deps.prRunner
+      });
+      researchService.updateMeta(current.id, {
+        prBranch: pr.branch,
+        prNumber: pr.prNumber,
+        prUrl: pr.prUrl,
+        prStatus: pr.status,
+        prError: null
+      });
+    } catch (err) {
+      researchService.updateMeta(current.id, {
+        prStatus: "failed",
+        prError: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+
+  async function onResearchReady(run: ResearchRunRecord, readyMessageId: string) {
+    if (!researchService || !run.threadId) return;
+    let latest = researchService.get(run.id) ?? run;
+
+    // 1. Output card (saved once per run; opens in the hub's ArtifactViewer / preview modal).
+    if (!latest.outputId && latest.stagedPath) {
+      try {
+        const reportPath = path.join(latest.stagedPath, "report.md");
+        const rawReport = await fs.readFile(reportPath, "utf8");
+        const outputRunId = `research-${latest.id}`;
+        const outDir = await ensureRunOutputsDir(hubDir, outputRunId);
+        const filename = `${latest.folder ?? latest.id}.md`;
+        const previewMarkdown = rawReport.replace(
+          /\]\(assets\/([A-Za-z0-9_][A-Za-z0-9_.-]*)\)/g,
+          `](/api/research/runs/${encodeURIComponent(latest.id)}/assets/$1)`
+        );
+        await fs.writeFile(path.join(outDir, filename), previewMarkdown, "utf8");
+        const strippedBody = rawReport.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n+/, "").trim();
+        const previewText = strippedBody.length > 400 ? `${strippedBody.slice(0, 397)}...` : strippedBody;
+        const output = db.addRunOutput({
+          runId: outputRunId,
+          workspaceId: latest.workspaceId,
+          threadId: latest.threadId,
+          messageId: readyMessageId,
+          agent: "hub",
+          kind: "report",
+          title: latest.title,
+          filename,
+          relPath: filename,
+          mimeType: "text/markdown; charset=utf-8",
+          sizeBytes: Buffer.byteLength(previewMarkdown, "utf8"),
+          previewText
+        });
+        latest = researchService.updateMeta(latest.id, { outputId: output.id }) ?? latest;
+      } catch (err) {
+        console.warn("[research] output card creation failed:", err instanceof Error ? err.message : err);
+      }
+    }
+
+    // 2. ntfy push notification (ADR 0044 & ADR 0039).
+    void notifications.notifyResearchReady({
+      threadId: latest.threadId!,
+      title: latest.title,
+      claimsCount: latest.claimsCount ?? 0,
+      claimsError: latest.claimsError
+    });
+
+    // 3. Automatic decision-cards turn (Adopt / Park / Reject) + docs-only PR.
+    const thread = db.getThread(latest.threadId!);
+    const ws = workspaces.getWorkspace(latest.workspaceId);
+    if (deps.research?.autoDecisionTurn !== false && thread && !latest.decisionMessageId && latest.stagedPath) {
+      const agentId: "claude" | "antigravity" =
+        latest.sentBy === "claude" || latest.sentBy === "antigravity"
+          ? latest.sentBy
+          : thread.activeAgent === "claude" || thread.activeAgent === "antigravity"
+            ? thread.activeAgent
+            : "claude";
+      const needsRepoReadme =
+        ws?.kind === "repo" && !fsSync.existsSync(path.join(ws.path, LIBRARY, "README.md"));
+      const topRecs = topRecommendationsForDecision(latest.stagedPath);
+      const prompt = buildDecisionCardsPrompt({
+        run: latest,
+        stagedDir: latest.stagedPath,
+        needsRepoReadme,
+        repoName: ws?.name ?? "this repository",
+        topRecs
+      });
+      const started = await dispatchBatonToCodingAgent({
+        thread,
+        agentId,
+        fromSpeaker: "hub",
+        replyText: "",
+        note: "Deep Research report ready for decision cards",
+        promptOverride: prompt,
+        bypassBatonBudget: true,
+        skipBatonChaining: true,
+        extraMessageMetadata: { researchDecisionFor: latest.id },
+        onFinalized: async (res) => {
+          const current = researchService.get(latest.id) ?? latest;
+          if (res.ledgerRowsMarkdown && current.claimsError && current.stagedPath) {
+            try {
+              const ledgerFile = path.join(current.stagedPath, "ledger.md");
+              const oldLedger = await fs.readFile(ledgerFile, "utf8");
+              const updatedLedger = populateFallbackLedgerRows(oldLedger, res.ledgerRowsMarkdown);
+              if (updatedLedger !== oldLedger) {
+                await fs.writeFile(ledgerFile, updatedLedger, "utf8");
+              }
+            } catch {
+              // Keep the staged fallback ledger as-is if updating fails.
+            }
+          }
+          if (res.messageId) {
+            researchService.updateMeta(latest.id, { decisionMessageId: res.messageId });
+          }
+          await publishDocsPrForRun(researchService.get(latest.id) ?? current, res.readmeMarkdown);
+        }
+      });
+      if (started) return;
+    }
+
+    await publishDocsPrForRun(researchService.get(latest.id) ?? latest, null);
+  }
+
+  async function onResearchDecisionAnswered(opts: {
+    messageId: string;
+    workspace: WorkspaceRecord;
+    thread?: ThreadRecord | null;
+    questions: InteractiveQuestion[];
+    answers: Record<string, string | string[]>;
+  }) {
+    if (!researchService) return;
+    const run = db.researchRuns.findByDecisionMessageId(opts.messageId);
+    if (!run) return;
+
+    const stagedLedger = run.stagedPath ? path.join(run.stagedPath, "ledger.md") : null;
+    const repoLedger =
+      opts.workspace.kind === "repo" && run.folder
+        ? path.join(opts.workspace.path, LIBRARY, run.folder, "ledger.md")
+        : null;
+    let ledgerText: string | null = null;
+    if (stagedLedger && fsSync.existsSync(stagedLedger)) {
+      ledgerText = await fs.readFile(stagedLedger, "utf8");
+    } else if (repoLedger && fsSync.existsSync(repoLedger)) {
+      ledgerText = await fs.readFile(repoLedger, "utf8");
+    }
+    if (!ledgerText) return;
+
+    const { updatedText, changedIds } = applyResearchDecisionsToLedger(ledgerText, {
+      questions: opts.questions,
+      answers: opts.answers,
+      date: new Date().toISOString().slice(0, 10)
+    });
+    if (changedIds.length === 0) return;
+
+    if (stagedLedger && fsSync.existsSync(stagedLedger)) {
+      await fs.writeFile(stagedLedger, updatedText, "utf8");
+    }
+
+    if (
+      deps.research?.autoPr !== false &&
+      opts.workspace.kind === "repo" &&
+      run.folder &&
+      (await isGitRepoWithHead(opts.workspace.path))
+    ) {
+      try {
+        const pr = await publishResearchDecisionPr({
+          repoRoot: opts.workspace.path,
+          run,
+          updatedLedgerText: updatedText,
+          worktreeParentDir: path.join(deps.research?.stagingDir ?? path.join(hubDir, ".hub", "research"), run.id),
+          expectedGithubUser,
+          runCmd: deps.research?.runPrCmd ?? deps.prRunner
+        });
+        researchService.updateMeta(run.id, {
+          prBranch: pr.branch,
+          prNumber: pr.prNumber,
+          prUrl: pr.prUrl,
+          prStatus: pr.status,
+          prError: null
+        });
+        if (opts.thread) {
+          db.addMessage({
+            threadId: opts.thread.id,
+            role: "system",
+            agent: "hub",
+            content: `Updated ${changedIds.length} ledger row${changedIds.length === 1 ? "" : "s"} (${changedIds.join(", ")}) for \`${run.folder}\`${pr.prNumber ? ` in PR #${pr.prNumber}` : ""}.`,
+            metadata: { researchDecisionPr: pr.prNumber, researchRunId: run.id }
+          });
+        }
+      } catch (err) {
+        researchService.updateMeta(run.id, {
+          prError: err instanceof Error ? err.message : String(err)
+        });
+      }
+    }
   }
 
   async function onResearchReply(
@@ -5244,9 +5564,64 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.get("/api/research/runs", (c) => {
     const threadId = c.req.query("threadId")?.trim();
-    if (!researchService) return c.json({ enabled: false, runs: [] });
+    if (!researchService) return c.json({ enabled: false, runs: [], weeklyRuns: 0 });
     if (!threadId) throw new HttpError(400, "threadId is required");
-    return c.json({ enabled: true, runs: researchService.list(threadId) });
+    return c.json({
+      enabled: true,
+      runs: researchService.list(threadId),
+      weeklyRuns: researchService.weeklyRunCount()
+    });
+  });
+
+  app.post("/api/research/runs/:id/collect", async (c) => {
+    if (!researchService) {
+      throw new HttpError(404, "Deep Research is disabled");
+    }
+    const id = c.req.param("id");
+    const existing = researchService.get(id);
+    if (!existing) {
+      throw new HttpError(404, `Unknown research run: ${id}`);
+    }
+    const run = await researchService.collectAgain(id);
+    return c.json({ run, weeklyRuns: researchService.weeklyRunCount() });
+  });
+
+  app.get("/api/research/runs/:id/assets/:name", async (c) => {
+    if (!researchService) {
+      throw new HttpError(404, "Deep Research is disabled");
+    }
+    const id = c.req.param("id");
+    const name = c.req.param("name");
+    if (!RESEARCH_ASSET_NAME.test(name)) {
+      throw new HttpError(400, "Invalid research asset name");
+    }
+    const run = researchService.get(id);
+    if (!run || !run.stagedPath) {
+      throw new HttpError(404, "Research asset not found");
+    }
+    const absPath = resolveSafePath(path.join(run.stagedPath, "assets"), name);
+    let content: Buffer;
+    try {
+      const stat = await fs.lstat(absPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new HttpError(403, "Asset must be a regular file");
+      }
+      content = await fs.readFile(absPath);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(404, "Research asset file not found");
+    }
+    const { mimeType } = classifyOutputFile(name);
+    const headers: Record<string, string> = {
+      "content-type": mimeType,
+      "content-length": String(content.length),
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, max-age=3600"
+    };
+    if (mimeType.startsWith("image/svg+xml")) {
+      headers["content-security-policy"] = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;";
+    }
+    return new Response(new Uint8Array(content), { status: 200, headers });
   });
 
   app.post("/api/agents/grok/poll", async (c) => {
@@ -5310,6 +5685,13 @@ export function createAppServer(deps: AppServerDeps) {
         await syncResolvedQuestionsToState({
           workspace,
           store,
+          thread,
+          questions: msgQuestions,
+          answers: body.answers
+        });
+        await onResearchDecisionAnswered({
+          messageId: id,
+          workspace,
           thread,
           questions: msgQuestions,
           answers: body.answers

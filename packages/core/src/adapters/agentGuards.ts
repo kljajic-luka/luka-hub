@@ -99,6 +99,64 @@ export function ensureSafeGitPrePushHook(hooksDir: string, expectedGithubUser: s
   return hookPath;
 }
 
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function findExecutableOnPath(
+  name: string,
+  opts: { excludeDir?: string; pathEnv?: string } = {}
+): string | null {
+  const rawPath = opts.pathEnv ?? process.env.PATH ?? "";
+  const excluded = opts.excludeDir ? path.resolve(opts.excludeDir) : null;
+  for (const entry of rawPath.split(path.delimiter)) {
+    const dir = entry.trim();
+    if (!dir) continue;
+    if (excluded && path.resolve(dir) === excluded) continue;
+    const candidate = path.join(dir, name);
+    try {
+      const stat = fs.statSync(candidate);
+      if (!stat.isFile()) continue;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // Try next PATH entry.
+    }
+  }
+  return null;
+}
+
+/**
+ * Writes an executable `gh` wrapper that restores `HOME` and `GH_CONFIG_DIR` to Luka's
+ * host profile before execing the real `gh` binary. Needed for isolated `agy` turns
+ * (ADR 0013) whose `HOME` has no `Library/Keychains` for `gh` OAuth tokens.
+ */
+export function ensurePersonalGhWrapper(
+  binDir: string,
+  opts: {
+    hostHome: string;
+    personalGhConfigDir: string;
+    realGhBin?: string;
+    pathEnv?: string;
+  }
+): string | null {
+  const realGh = opts.realGhBin?.trim() || findExecutableOnPath("gh", { excludeDir: binDir, pathEnv: opts.pathEnv });
+  if (!realGh) return null;
+  fs.mkdirSync(binDir, { recursive: true });
+  const shimPath = path.join(binDir, "gh");
+  const script = [
+    "#!/bin/sh",
+    "set -eu",
+    `export HOME=${shellSingleQuote(opts.hostHome)}`,
+    `export GH_CONFIG_DIR=${shellSingleQuote(opts.personalGhConfigDir)}`,
+    `exec ${shellSingleQuote(realGh)} "$@"`,
+    ""
+  ].join("\n");
+  fs.writeFileSync(shimPath, script, { encoding: "utf8", mode: 0o755 });
+  fs.chmodSync(shimPath, 0o755);
+  return shimPath;
+}
+
 export interface AgentGuardOptions {
   gitIdentity?: GitIdentity;
   /**
@@ -109,6 +167,8 @@ export interface AgentGuardOptions {
   allowPrWorkflow?: boolean;
   personalGhConfigDir?: string;
   gitGuardHooksDir?: string;
+  /** Directory holding the `gh` wrapper for isolated-HOME PR turns (`ensurePersonalGhWrapper`). */
+  ghShimDir?: string;
 }
 
 /**
@@ -150,6 +210,21 @@ export function applyAgentGuards(
     if (opts.gitGuardHooksDir?.trim()) {
       guarded[`GIT_CONFIG_KEY_${index}`] = "core.hooksPath";
       guarded[`GIT_CONFIG_VALUE_${index}`] = opts.gitGuardHooksDir.trim();
+      index += 1;
+    }
+    if (opts.ghShimDir?.trim()) {
+      const shimDir = opts.ghShimDir.trim();
+      const shimBin = path.join(shimDir, "gh");
+      const currentPath = guarded.PATH ?? "";
+      const pathParts = currentPath ? currentPath.split(path.delimiter) : [];
+      if (pathParts[0] !== shimDir) {
+        guarded.PATH = [shimDir, ...pathParts.filter((p) => p !== shimDir)].join(path.delimiter);
+      }
+      guarded[`GIT_CONFIG_KEY_${index}`] = "credential.https://github.com.helper";
+      guarded[`GIT_CONFIG_VALUE_${index}`] = "";
+      index += 1;
+      guarded[`GIT_CONFIG_KEY_${index}`] = "credential.https://github.com.helper";
+      guarded[`GIT_CONFIG_VALUE_${index}`] = `!${shellSingleQuote(shimBin)} auth git-credential`;
       index += 1;
     }
     if (index > 0) guarded.GIT_CONFIG_COUNT = String(index);

@@ -24,8 +24,10 @@ export const RESEARCH_RUNS_SCHEMA = `
     note TEXT,
     chat_url TEXT,
     plan_seen INTEGER NOT NULL DEFAULT 0,
+    plan_text TEXT,
     wakes_json TEXT NOT NULL DEFAULT '[]',
     started_at TEXT,
+    retry_anchor_at TEXT,
     research_seen_at TEXT,
     next_collect_at TEXT,
     finished_at TEXT,
@@ -35,12 +37,43 @@ export const RESEARCH_RUNS_SCHEMA = `
     claims_count INTEGER,
     claims_error TEXT,
     error TEXT,
+    output_id TEXT,
+    decision_message_id TEXT,
+    pr_branch TEXT,
+    pr_number INTEGER,
+    pr_url TEXT,
+    pr_status TEXT,
+    pr_error TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_research_runs_status ON research_runs(status);
   CREATE INDEX IF NOT EXISTS idx_research_runs_thread ON research_runs(thread_id, created_at);
 `;
+
+const EXTRA_COLUMNS: ReadonlyArray<[string, string]> = [
+  ["plan_text", "TEXT"],
+  ["retry_anchor_at", "TEXT"],
+  ["output_id", "TEXT"],
+  ["decision_message_id", "TEXT"],
+  ["pr_branch", "TEXT"],
+  ["pr_number", "INTEGER"],
+  ["pr_url", "TEXT"],
+  ["pr_status", "TEXT"],
+  ["pr_error", "TEXT"]
+];
+
+/** Idempotent column migration for existing `research_runs` tables (slice 2). */
+export function migrateResearchRunsSchema(db: DatabaseSync): void {
+  const existing = new Set(
+    (db.prepare("PRAGMA table_info(research_runs)").all() as Array<{ name: string }>).map((r) => r.name)
+  );
+  for (const [name, ddl] of EXTRA_COLUMNS) {
+    if (!existing.has(name)) {
+      db.exec(`ALTER TABLE research_runs ADD COLUMN ${name} ${ddl}`);
+    }
+  }
+}
 
 /**
  * - `sent`: request written and the Grok Bot woken (Wake A); nothing started yet.
@@ -51,6 +84,9 @@ export const RESEARCH_RUNS_SCHEMA = `
 export const RESEARCH_STATUSES = ["sent", "researching", "ready", "failed"] as const;
 export type ResearchStatus = (typeof RESEARCH_STATUSES)[number];
 export const OPEN_RESEARCH_STATUSES: readonly ResearchStatus[] = ["sent", "researching"];
+
+export const RESEARCH_PR_STATUSES = ["pending", "open", "auto_merge", "merged", "failed"] as const;
+export type ResearchPrStatus = (typeof RESEARCH_PR_STATUSES)[number];
 
 export interface ResearchWake {
   kind: "research-start" | "research-collect";
@@ -81,9 +117,12 @@ export interface ResearchRunRecord {
   note: string | null;
   chatUrl: string | null;
   planSeen: boolean;
+  planText: string | null;
   wakes: ResearchWake[];
   /** Wake A. */
   startedAt: string | null;
+  /** Reset on "Collect again" so timeouts count from the retry. */
+  retryAnchorAt: string | null;
   /** When `status.json` first said `researching`. */
   researchSeenAt: string | null;
   nextCollectAt: string | null;
@@ -95,6 +134,13 @@ export interface ResearchRunRecord {
   claimsCount: number | null;
   claimsError: string | null;
   error: string | null;
+  outputId: string | null;
+  decisionMessageId: string | null;
+  prBranch: string | null;
+  prNumber: number | null;
+  prUrl: string | null;
+  prStatus: ResearchPrStatus | null;
+  prError: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -117,8 +163,10 @@ interface Row {
   note: string | null;
   chat_url: string | null;
   plan_seen: number;
+  plan_text: string | null;
   wakes_json: string;
   started_at: string | null;
+  retry_anchor_at: string | null;
   research_seen_at: string | null;
   next_collect_at: string | null;
   finished_at: string | null;
@@ -128,6 +176,13 @@ interface Row {
   claims_count: number | null;
   claims_error: string | null;
   error: string | null;
+  output_id: string | null;
+  decision_message_id: string | null;
+  pr_branch: string | null;
+  pr_number: number | null;
+  pr_url: string | null;
+  pr_status: string | null;
+  pr_error: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -151,8 +206,10 @@ function mapRow(row: Row): ResearchRunRecord {
     note: row.note,
     chatUrl: row.chat_url,
     planSeen: row.plan_seen === 1,
+    planText: row.plan_text,
     wakes: JSON.parse(row.wakes_json) as ResearchWake[],
     startedAt: row.started_at,
+    retryAnchorAt: row.retry_anchor_at,
     researchSeenAt: row.research_seen_at,
     nextCollectAt: row.next_collect_at,
     finishedAt: row.finished_at,
@@ -162,6 +219,13 @@ function mapRow(row: Row): ResearchRunRecord {
     claimsCount: row.claims_count === null ? null : Number(row.claims_count),
     claimsError: row.claims_error,
     error: row.error,
+    outputId: row.output_id,
+    decisionMessageId: row.decision_message_id,
+    prBranch: row.pr_branch,
+    prNumber: row.pr_number === null ? null : Number(row.pr_number),
+    prUrl: row.pr_url,
+    prStatus: row.pr_status as ResearchPrStatus | null,
+    prError: row.pr_error,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -179,8 +243,10 @@ export type ResearchRunPatch = Partial<
     | "note"
     | "chatUrl"
     | "planSeen"
+    | "planText"
     | "wakes"
     | "startedAt"
+    | "retryAnchorAt"
     | "researchSeenAt"
     | "nextCollectAt"
     | "finishedAt"
@@ -190,6 +256,13 @@ export type ResearchRunPatch = Partial<
     | "claimsCount"
     | "claimsError"
     | "error"
+    | "outputId"
+    | "decisionMessageId"
+    | "prBranch"
+    | "prNumber"
+    | "prUrl"
+    | "prStatus"
+    | "prError"
   >
 >;
 
@@ -198,8 +271,10 @@ const COLUMNS: Record<keyof ResearchRunPatch, string> = {
   note: "note",
   chatUrl: "chat_url",
   planSeen: "plan_seen",
+  planText: "plan_text",
   wakes: "wakes_json",
   startedAt: "started_at",
+  retryAnchorAt: "retry_anchor_at",
   researchSeenAt: "research_seen_at",
   nextCollectAt: "next_collect_at",
   finishedAt: "finished_at",
@@ -208,7 +283,14 @@ const COLUMNS: Record<keyof ResearchRunPatch, string> = {
   ledgerPrefix: "ledger_prefix",
   claimsCount: "claims_count",
   claimsError: "claims_error",
-  error: "error"
+  error: "error",
+  outputId: "output_id",
+  decisionMessageId: "decision_message_id",
+  prBranch: "pr_branch",
+  prNumber: "pr_number",
+  prUrl: "pr_url",
+  prStatus: "pr_status",
+  prError: "pr_error"
 };
 
 export class ResearchRunStore {
@@ -296,6 +378,22 @@ export class ResearchRunStore {
     const row = this.db
       .prepare(`SELECT * FROM research_runs WHERE folder = ? ORDER BY created_at DESC LIMIT 1`)
       .get(folder) as unknown as Row | undefined;
+    return row ? mapRow(row) : null;
+  }
+
+  /** Total runs started on or after `isoUtc`, across all threads/workspaces. */
+  countSince(isoUtc: string): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM research_runs WHERE COALESCE(started_at, created_at) >= ?`)
+      .get(isoUtc) as unknown as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  /** The run whose landing decision-cards message is `messageId`. */
+  findByDecisionMessageId(messageId: string): ResearchRunRecord | null {
+    const row = this.db
+      .prepare(`SELECT * FROM research_runs WHERE decision_message_id = ? LIMIT 1`)
+      .get(messageId) as unknown as Row | undefined;
     return row ? mapRow(row) : null;
   }
 }

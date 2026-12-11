@@ -25,6 +25,8 @@ import type {
   MorningBriefRecord,
   PendingReviewSummary,
   PersonalToolsSnapshot,
+  ResearchRunRecord,
+  ResearchRunsResponse,
   LessonEvaluation,
   LessonProvenance,
   LessonVersionRecord,
@@ -1676,4 +1678,17 @@ export async function reportNotificationPresence(threadId: string | null, visibl
   } catch {
     // Presence updates are best-effort.
   }
+}
+
+export async function fetchResearchRuns(threadId: string): Promise<ResearchRunsResponse> {
+  return apiJson<ResearchRunsResponse>(`/api/research/runs?threadId=${encodeURIComponent(threadId)}`);
+}
+
+export async function collectResearchRun(
+  runId: string
+): Promise<{ run: ResearchRunRecord; weeklyRuns: number }> {
+  return apiJson<{ run: ResearchRunRecord; weeklyRuns: number }>(
+    `/api/research/runs/${encodeURIComponent(runId)}/collect`,
+    { method: "POST" }
+  );
 }

@@ -85,6 +85,15 @@ Built as planned, with these choices for slice 2 to build on:
 - **First report in another repo:** the agent drafts that repo's `docs/research/README.md` with its own area list in the same PR.
 - **Proof:** screenshots at 1440 and 390 px, light and dark, for every card state, from a replayed fixture run.
 
+#### Slice 2 as built (2026-12-11, `feat/deep-research-thread`)
+
+Built as planned:
+
+- **Guidance & bot instructions:** `apps/server/src/research/guidance.ts` injects `=== HUB DEEP RESEARCH ===` into Claude and Antigravity turns only when `HUB_GROK_RESEARCH=on` (keeping Grok personas off). `docs/grok/gemini-research-bot.md` holds the copy-paste instructions for the Gemini Grok Bot.
+- **Thread card & recovery:** `apps/web/src/components/ResearchCard.tsx` renders all five states (`Sent`, `Plan started` with folded plan disclosure, `Researching`, `Report ready`, `Failed` with **Collect again** and **Copy prompt for the Gemini app**) and the weekly run count; `POST /api/research/runs/:id/collect` re-checks `status.json` or re-wakes the bot and resets the timeout anchor (`retry_anchor_at`).
+- **Landing, decisions & docs PR:** `onResearchReady` in `apps/server/src/server.ts` writes the Output card once (opening in `OutputPreviewModal`, the hub's current viewer for ADR 0043), serves chart assets at `/api/research/runs/:id/assets/:name`, sends `"Report ready: <title>"` through `PushSender`, runs one automatic decision turn for Adopt / Park / Reject `hub-questions` cards, and opens/auto-merges a docs-only PR via `apps/server/src/research/pr.ts` + `gitPr.ts` (drafting `docs/research/README.md` on a repo's first report). Answering the cards updates `ledger.md` via `decisions.ts` and updates the open PR or opens a small follow-up docs PR.
+- **Proof:** `ops/qa/research-shots.mjs` replays `apps/server/test/fixtures/research/` through the built hub and captures 1440px and 390px light/dark screenshots for all five states with zero console, HTTP, overflow, or contrast errors.
+
 ### Slice 3: the first real run
 
 - Luka does the Grok setup above. Run his next real prompt through the bot.
