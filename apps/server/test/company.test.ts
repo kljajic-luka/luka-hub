@@ -17,8 +17,6 @@ import {
   sweepPaths
 } from "../src/company/iosSweep.js";
 import { companyTargets, findTarget, maliRitamDir, xcodeEnv, XCODE_DEVELOPER_DIR, type CompanyTarget } from "../src/company/targets.js";
-// @ts-expect-error -- plain ESM script without types
-import { renderCompanySweepPlist } from "../../../ops/setup-launchd.mjs";
 
 /** ADR 0045, slice 1: project targets, the company proposal store and the iOS QA sweep. */
 
@@ -203,7 +201,7 @@ describe("iOS sweep parsers", () => {
 /** A fake machine: git, simctl, xcodebuild and xcresulttool answer from a script. */
 function fakeShell(o: {
   sha?: string;
-  test?: "pass" | "fail" | "no-build" | "no-bundle";
+  test?: "pass" | "fail" | "no-build" | "no-bundle" | "crash" | "timeout";
   calls: { cmd: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv }[];
 }): Shell {
   const sha = o.sha ?? "abc1234def";
@@ -227,7 +225,8 @@ function fakeShell(o: {
       if (o.test === "no-build") return { code: 65, stdout: "/x/A.swift:1:1: error: boom\n** TEST FAILED **", stderr: "" };
       if (o.test === "no-bundle") return { code: 70, stdout: "", stderr: "xcodebuild: simulator went away" };
       fs.mkdirSync(bundle, { recursive: true });
-      return { code: o.test === "fail" ? 65 : 0, stdout: "", stderr: "" };
+      if (o.test === "timeout") return { code: 143, stdout: "", stderr: "", timedOut: true };
+      return { code: o.test === "fail" || o.test === "crash" ? 65 : 0, stdout: "", stderr: "" };
     }
     if (cmd === "xcrun" && args[0] === "xcresulttool" && args[1] === "get") {
       const failures =
@@ -316,6 +315,16 @@ describe("iOS sweep", () => {
     expect(readSweepState(stateDir, "maliritam")?.status).toBe("failed");
   });
 
+  it("calls a run that broke without a failing test, or timed out, a machine failure and keeps no baseline", async () => {
+    const { stateDir, target, db } = setup();
+    const crash = await sweepIosTarget(target, { shell: fakeShell({ test: "crash", calls: [] }), stateDir, store: db.companyFindings, now: () => t0 });
+    expect(crash).toMatchObject({ status: "failed", reason: "xcodebuild exited 65 with no failing test in the summary." });
+    const slow = await sweepIosTarget(target, { shell: fakeShell({ test: "timeout", calls: [] }), stateDir, store: db.companyFindings, now: () => later(10) });
+    expect(slow).toMatchObject({ status: "failed", reason: "xcodebuild test timed out." });
+    expect(fs.existsSync(sweepPaths(stateDir, "maliritam").baselines)).toBe(false);
+    expect(db.companyFindings.list("maliritam")).toHaveLength(0);
+  });
+
   it("explains a missing clone, and lets only one sweep run at a time", async () => {
     const { stateDir, target, db } = setup();
     const missing = await sweepIosTarget({ ...target, repoDir: path.join(stateDir, "nope") }, { shell: fakeShell({ calls: [] }), stateDir, store: db.companyFindings, now: () => t0 });
@@ -326,7 +335,7 @@ describe("iOS sweep", () => {
     fs.writeFileSync(p.lockFile, String(process.ppid));
     const calls: { cmd: string; args: string[]; cwd: string }[] = [];
     const busy = await sweepIosTarget(target, { shell: fakeShell({ calls }), stateDir, store: db.companyFindings, now: () => t0 });
-    expect(busy.skipped).toBe(true);
+    expect(busy).toMatchObject({ skipped: true, locked: true });
     expect(calls).toHaveLength(0);
     fs.writeFileSync(p.lockFile, "999999999");
     const stale = await sweepIosTarget(target, { shell: fakeShell({ test: "pass", calls: [] }), stateDir, store: db.companyFindings, now: () => t0 });
@@ -344,14 +353,5 @@ describe("iOS sweep", () => {
     const kept = fs.readdirSync(sweepPaths(stateDir, "maliritam").baselines).sort();
     expect(kept).toHaveLength(BASELINES_KEPT);
     expect(kept).not.toContain("sha0");
-  });
-});
-
-describe("nightly launchd job", () => {
-  it("runs the sweep CLI for the project every night", () => {
-    const plist: string = renderCompanySweepPlist({ nodeBin: "/opt/node/bin/node", repoDir: "/Users/luka/projects/luka-ai-hub", home: "/Users/luka" });
-    expect(plist).toContain("<string>com.luka.company-sweep.maliritam</string>");
-    expect(plist).toContain("<string>/Users/luka/projects/luka-ai-hub/apps/server/dist/company/cli.js</string>\n      <string>sweep</string>\n      <string>maliritam</string>");
-    expect(plist).toMatch(/<key>Hour<\/key>\s*<integer>2<\/integer>\s*<key>Minute<\/key>\s*<integer>37<\/integer>/);
   });
 });

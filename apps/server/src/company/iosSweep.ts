@@ -5,7 +5,7 @@ import { clipWords } from "../autoRun/prompt.js";
 import { outputTail, type Shell } from "../autoRun/runner.js";
 import { killStrays } from "../autoRun/strays.js";
 import type { CompanyFindingInput, CompanyFindingStore } from "./findings.js";
-import { xcodeEnv, type CompanyTarget } from "./targets.js";
+import { projectCommandEnv, type CompanyTarget } from "./targets.js";
 
 /**
  * The nightly QA sweep of an iOS project's main (ADR 0045, slice 1). On a fresh worktree of
@@ -16,6 +16,9 @@ import { xcodeEnv, type CompanyTarget } from "./targets.js";
  *
  * Failures are read from `xcresulttool get test-results summary` (`testFailures[]`), the
  * same fields Mali Ritam's own CI reads in `codemagic.yaml`.
+ *
+ * A `failed` sweep means the machine, not the app, got in the way (no simulator, a timeout,
+ * a run that broke without a failing test): the nightly scheduler retries it (ADR 0046).
  */
 
 export interface IosSweepState {
@@ -43,9 +46,22 @@ export interface IosSweepOptions {
   force?: boolean;
   /** `xcodebuild test`'s limit (default 45 minutes). */
   testTimeoutMs?: number;
-  /** Environment for the commands (default: this process's, with Xcode.app picked by `xcodeEnv`). */
+  /** Environment for the commands (default: `projectCommandEnv`, with Xcode.app and no hub secrets). */
   env?: NodeJS.ProcessEnv;
+  /** Aborting kills the running command and ends the sweep (the hub is shutting down). */
+  signal?: AbortSignal;
 }
+
+/** What `sweepIosTarget` resolves with; `skipped` and `locked` are not written to the state file. */
+export type IosSweepResult = IosSweepState & {
+  /** Nothing ran: main was already swept, or another sweep holds the project. */
+  skipped?: boolean;
+  /** Another sweep of this project is running. */
+  locked?: boolean;
+};
+
+/** A sweep never runs this long, so an older lock was left by a process that died. */
+const STALE_LOCK_MS = 3 * 60 * 60_000;
 
 /** Baselines kept per target (one per swept commit). */
 export const BASELINES_KEPT = 7;
@@ -246,6 +262,21 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+function lockHolder(lockFile: string): number | null {
+  try {
+    if (Date.now() - fs.statSync(lockFile).mtimeMs > STALE_LOCK_MS) return null;
+    const pid = Number.parseInt(fs.readFileSync(lockFile, "utf8"), 10);
+    return Number.isInteger(pid) && pid > 0 && pidAlive(pid) ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True while a sweep of the project runs, in this process or another (the CLI). */
+export function sweepLockHeld(stateDir: string, targetId: string): boolean {
+  return lockHolder(sweepPaths(stateDir, targetId).lockFile) !== null;
+}
+
 /** One sweep per target at a time, across the hub and the CLI. Returns a release, or null when another sweep holds it. */
 function takeLock(lockFile: string): (() => void) | null {
   fs.mkdirSync(path.dirname(lockFile), { recursive: true, mode: 0o700 });
@@ -254,8 +285,8 @@ function takeLock(lockFile: string): (() => void) | null {
       fs.writeFileSync(lockFile, String(process.pid), { flag: "wx", mode: 0o600 });
       return () => fs.rmSync(lockFile, { force: true });
     } catch {
-      const holder = Number.parseInt(fs.readFileSync(lockFile, "utf8"), 10);
-      if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && pidAlive(holder)) return null;
+      const holder = lockHolder(lockFile);
+      if (holder !== null && holder !== process.pid) return null;
       fs.rmSync(lockFile, { force: true });
     }
   }
@@ -272,12 +303,16 @@ function pruneBaselines(dir: string, keep: number): void {
   for (const old of entries.slice(keep)) fs.rmSync(path.join(dir, old.name), { recursive: true, force: true });
 }
 
-export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions): Promise<IosSweepState & { skipped?: boolean }> {
+export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions): Promise<IosSweepResult> {
   const now = o.now ?? (() => new Date());
   const log = o.log ?? (() => undefined);
   const p = sweepPaths(o.stateDir, target.id);
-  const env = o.env ?? xcodeEnv();
-  const sh = (cmd: string, args: string[], cwd: string, timeoutMs = 10 * 60_000) => o.shell(cmd, args, { cwd, env, logFile: p.log, timeoutMs });
+  const env = o.env ?? projectCommandEnv();
+  const run = (cmd: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal) =>
+    o.shell(cmd, args, { cwd, env, logFile: p.log, timeoutMs, ...(signal ? { signal } : {}) });
+  const sh = (cmd: string, args: string[], cwd: string, timeoutMs = 10 * 60_000) => run(cmd, args, cwd, timeoutMs, o.signal);
+  // Cleanup runs even after an abort, so it never takes the signal.
+  const tidy = (args: string[]) => run("git", args, target.repoDir, 5 * 60_000);
 
   if (!fs.existsSync(path.join(target.repoDir, ".git"))) {
     const reason = `No clone of ${target.repo} at ${target.repoDir}. Clone it there, or set HUB_MALIRITAM_DIR.`;
@@ -286,7 +321,7 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
   const release = takeLock(p.lockFile);
   if (!release) {
     const last = readSweepState(o.stateDir, target.id);
-    return { ...(last ?? { status: "running", at: now().toISOString() }), skipped: true, reason: "Another sweep of this project is running." };
+    return { ...(last ?? { status: "running", at: now().toISOString() }), skipped: true, locked: true, reason: "Another sweep of this project is running." };
   }
   try {
     // Every command appends to the sweep log, so its folder must exist before the first one.
@@ -308,9 +343,9 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
     fs.rmSync(p.log, { force: true });
     fs.rmSync(p.result, { recursive: true, force: true });
     fs.rmSync(p.attachments, { recursive: true, force: true });
-    await sh("git", ["worktree", "remove", "--force", p.tree], target.repoDir);
+    await tidy(["worktree", "remove", "--force", p.tree]);
     fs.rmSync(p.tree, { recursive: true, force: true });
-    await sh("git", ["worktree", "prune"], target.repoDir);
+    await tidy(["worktree", "prune"]);
     const add = await sh("git", ["worktree", "add", "--quiet", "--detach", p.tree, sha], target.repoDir);
     if (add.code !== 0) return failed(`git worktree add failed: ${outputTail(add.stderr, 3, 300)}`);
     try {
@@ -345,6 +380,8 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
         p.tree,
         o.testTimeoutMs ?? 45 * 60_000
       );
+      if (o.signal?.aborted) return failed("Stopped: the hub shut down while the sweep ran.");
+      if (test.timedOut) return failed("xcodebuild test timed out.");
 
       const inputs: CompanyFindingInput[] = [];
       let screenshots = 0;
@@ -352,7 +389,6 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
       let note: string | undefined;
       if (!fs.existsSync(p.result)) {
         const tail = outputTail(`${test.stdout}\n${test.stderr}`, 30, 3000);
-        if (test.timedOut) return failed("xcodebuild test timed out before it wrote a result bundle.");
         if (!/BUILD FAILED|\berror:/.test(tail)) return failed(`xcodebuild test wrote no result bundle (exit ${test.code}): ${outputTail(tail, 3, 300)}`);
         inputs.push(buildFailureFinding(tail));
       } else {
@@ -365,7 +401,8 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
         }
         if (!parsed) return failed(`xcresulttool gave no summary (exit ${summary.code}): ${outputTail(summary.stderr, 3, 300)}`);
         inputs.push(...failureFindings(parsed));
-        if (test.code !== 0 && inputs.length === 0) note = `xcodebuild exited ${test.code} with no failing test in the summary.`;
+        // Nothing to blame in the app, yet the run broke: the machine, and no baseline from it.
+        if (test.code !== 0 && inputs.length === 0) return failed(`xcodebuild exited ${test.code} with no failing test in the summary.`);
 
         const exported = await sh("xcrun", ["xcresulttool", "export", "attachments", "--path", p.result, "--output-path", p.attachments], p.tree, 5 * 60_000);
         let manifest: unknown = null;
@@ -375,7 +412,7 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
           manifest = null;
         }
         if (exported.code !== 0 || !manifest) {
-          note = [note, `No screenshots exported (exit ${exported.code}).`].filter(Boolean).join(" ");
+          note = `No screenshots exported (exit ${exported.code}).`;
         } else {
           const shots = baselineShots(manifest).filter((s) => fs.existsSync(path.join(p.attachments, s.file)));
           if (shots.length) {
@@ -416,7 +453,7 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
       });
     } finally {
       await killStrays([p.tree]);
-      await sh("git", ["worktree", "remove", "--force", p.tree], target.repoDir);
+      await tidy(["worktree", "remove", "--force", p.tree]);
       fs.rmSync(p.tree, { recursive: true, force: true });
     }
   } finally {
