@@ -11,6 +11,7 @@ import WebKit
 /// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
 /// | needsYou | `count`                                                  | app icon badge (ADR 0048 B2)   |
 /// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
+/// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
 ///
 /// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
 /// web app needs no code for it. Unknown commands are ignored.
@@ -27,6 +28,30 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
   private let selection = UISelectionFeedbackGenerator()
   private let notification = UINotificationFeedbackGenerator()
+
+  /// The page's run notifications (`new Notification(...)`) become local iOS notifications:
+  /// WKWebView has no Web Notifications of its own.
+  static let notifyScript = WKUserScript(
+    source: """
+    (function () {
+      if (!window.webkit || !window.webkit.messageHandlers.lukaApp) return;
+      function LukaNotification(title, opts) {
+        window.webkit.messageHandlers.lukaApp.postMessage({
+          cmd: "notify",
+          title: String(title || "Luka Hub"),
+          body: opts && opts.body ? String(opts.body) : "",
+          tag: opts && opts.tag ? String(opts.tag) : ""
+        });
+      }
+      LukaNotification.prototype.close = function () {};
+      LukaNotification.permission = "granted";
+      LukaNotification.requestPermission = function () { return Promise.resolve("granted"); };
+      window.Notification = LukaNotification;
+    })();
+    """,
+    injectionTime: .atDocumentStart,
+    forMainFrameOnly: true
+  )
 
   /// Watches the page's theme attribute and reports it once at load and on every change.
   static let themeScript = WKUserScript(
@@ -73,8 +98,34 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       if let count = body["count"] as? Int { setBadge(count) }
     case "theme":
       if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
+    case "notify":
+      notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
     default:
       break
+    }
+  }
+
+  /// A run that needs Luka, failed, or finished after a minute (ADR 0048 C4). The page decides
+  /// when (`shouldFireDesktopNotification`); this only asks iOS once and posts it.
+  private func notify(title: String, body: String, tag: String) {
+    let center = UNUserNotificationCenter.current()
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.sound = .default
+    content.userInfo = ["tag": tag]
+    let request = UNNotificationRequest(identifier: "luka-\(tag.isEmpty ? UUID().uuidString : tag)", content: content, trigger: nil)
+    center.getNotificationSettings { settings in
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral:
+        center.add(request, withCompletionHandler: nil)
+      case .notDetermined:
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+          if granted { center.add(request, withCompletionHandler: nil) }
+        }
+      default:
+        break
+      }
     }
   }
 
@@ -109,6 +160,37 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     case "warning": notification.notificationOccurred(.warning)
     case "error": notification.notificationOccurred(.error)
     default: impactLight.impactOccurred()
+    }
+  }
+}
+
+/// Shows run notifications while the app is open too (Luka may be on another thread) and
+/// opens the thread a tapped one belongs to. Set as the center's delegate at launch, so a tap
+/// that starts the app still lands; the thread opens once the page can take the link.
+final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+  static let shared = NotificationRouter()
+
+  /// Opens `lukahub://thread/<id>`; set by the app once its model exists.
+  @MainActor var openThread: ((String) -> Void)? {
+    didSet {
+      if let tid = pendingThread, let openThread {
+        pendingThread = nil
+        openThread(tid)
+      }
+    }
+  }
+  @MainActor private var pendingThread: String?
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    [.banner, .list, .sound]
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    let tag = response.notification.request.content.userInfo["tag"] as? String ?? ""
+    guard tag.hasPrefix("thread:") else { return }
+    let tid = String(tag.dropFirst("thread:".count))
+    await MainActor.run {
+      if let openThread { openThread(tid) } else { pendingThread = tid }
     }
   }
 }

@@ -98,6 +98,25 @@ export function classifyStep(item: AgentActivityItem): StepKind {
   return "other";
 }
 
+/**
+ * The running step in user words for the waiting line (report 5.5 microcopy: plain verb +
+ * object): "Reading package.json", "Running npm test", "Editing src/cache.ts".
+ */
+export function stepPhrase(item: AgentActivityItem): string {
+  const detail = (item.detail ?? "").split("\n")[0]!.trim();
+  const short = detail.length > 48 ? `${detail.slice(0, 47)}…` : detail;
+  const file = detail.split(/\s+/)[0]?.split(/[\\/]/).filter(Boolean).slice(-2).join("/") ?? "";
+  switch (classifyStep(item)) {
+    case "read": return file ? `Reading ${file}` : "Reading files";
+    case "search": return short ? `Searching ${short}` : "Searching the code";
+    case "edit": return file ? `Editing ${file}` : "Editing files";
+    case "command": return short ? `Running ${short}` : "Running a command";
+    case "web": return "Searching the web";
+    case "plan": return "Updating the plan";
+    default: return short ? `${item.title} ${short}` : item.title;
+  }
+}
+
 export interface ActivitySummary {
   /** Tool steps, plan updates excluded. */
   toolCount: number;

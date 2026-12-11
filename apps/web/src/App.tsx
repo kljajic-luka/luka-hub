@@ -239,6 +239,7 @@ import {
 } from "./utils/distillOffer.ts";
 import {
   getNotificationPermission,
+  lookingAtThread,
   readNotificationsEnabled,
   shouldFireDesktopNotification,
   showRunNotification,
@@ -1333,7 +1334,7 @@ export function App() {
 
         const runningThreadIds = new Set(current.map((run) => run.threadId));
         const finishedInBackground: string[] = [];
-        for (const { threadId } of previous) {
+        for (const { threadId, startedAt } of previous) {
           if (!threadId || runningThreadIds.has(threadId) || runsByThreadRef.current[threadId]) continue;
 
           void loadThreadMessages(threadId).catch(() => undefined);
@@ -1344,8 +1345,9 @@ export function App() {
           if (shouldFireDesktopNotification({
             permission: getNotificationPermission(),
             enabled: readNotificationsEnabled(),
-            documentHidden: document.hidden,
-            moment: "done"
+            lookingAtThread: false,
+            moment: "done",
+            runMs: Date.now() - Date.parse(startedAt)
           })) {
             showRunNotification({
               title: `${threadTitle} finished`,
@@ -2482,8 +2484,9 @@ export function App() {
           !shouldFireDesktopNotification({
             permission: getNotificationPermission(),
             enabled: readNotificationsEnabled(),
-            documentHidden: document.hidden,
-            moment
+            lookingAtThread: lookingAtThread(opts.threadId, activeThreadIdRef.current, viewModeRef.current === "thread"),
+            moment,
+            runMs: Date.now() - Date.parse(userMsg.createdAt)
           })
         ) {
           return;

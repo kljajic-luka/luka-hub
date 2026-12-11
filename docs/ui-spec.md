@@ -190,6 +190,22 @@ Thread replies render through **Streamdown** (ADR 0048 C2); STATE.md and other d
 - **Finished turns don't re-render** while the next one streams: rows get stable callbacks, and live data (git status, account state) only reaches the turn that uses it.
 - **Proof:** the craft gate's `stream-perf` check streams a fixture turn through the agy replay and fails on any main-thread task over 50 ms or any render of a finished turn (20 s in CI; `npm run craft -- --stream-seconds 120` for the full two minutes). `ops/qa/scripts/streaming.mjs` shoots a Markdown answer mid-stream for the gallery.
 
+### Waiting timeline and run notifications (ADR 0048 C4, report 5.5 and P6)
+A running turn has **one live status line**, at its end (`WaitingLine`, logic in `utils/waitingTimeline.ts`). Its 18 px box is there from the send, so the line appearing never moves the reply. Time counts from the send. Only the model's own events count (thinking, a step, reply text). The hub's run, route and narration events don't, so a stalled model is named even while the hub is busy.
+
+| Since send | The line says |
+|---|---|
+| 0–1 s | nothing (your message and the empty turn are the feedback) |
+| 1 s, no model event yet | "Starting Claude Code…" (shimmer on the text); once shown it stays at least 0.5 s |
+| 1–10 s | the running step in plain words ("Reading package.json", "Running npm test"); nothing while thinking or reply text is visibly arriving, since that already shows progress |
+| over 10 s | `Working · 0:42 · Running npm test · 12 steps` (the clock only goes up; no ETA, no %) |
+| 60 s without a model event | "Still waiting on the model · 1m 02s" |
+
+- It re-renders only itself, exactly when the text changes, so thresholds land within a frame. Screen readers hear the starting line and a stall, not the clock.
+- The turn's rows are the record, not the status: while streaming, the activity row shows the step counts without the current step, and there is no phase track or "last event" heartbeat any more.
+- **Notifications** (Luka's choice, 2026-12-11): **Needs you** and **failed** always notify, **done** only for runs over 60 s, and never while Luka is looking at that thread (window in front and focused, thread open). Inside the Mac and iPhone apps they are on unless switched off in Inspector Preferences. The Mac turns them into native notifications and the iPhone app now does too (`notify`). Tapping one opens the thread (`thread:<id>`). The iPhone only notifies while its page is alive; push for a closed app needs APNs (not built).
+- **Proof:** `ops/qa/scripts/waiting-timeline.mjs` replays fixtures that stay silent for 0.5, 2, 15 and 70 s and checks the line against the table within ±100 ms. Unit tests cover the same table.
+
 ### Scroll pinning (ADR 0048 C3, report 5.3 and P11)
 - **Following:** the thread follows a stream only while pinned to the bottom. Any upward intent stops it: a wheel or touch move of 1 px, ↑ / PageUp / Home, or dragging the scrollbar up (`useThreadScrollLock`). Scrolling back within 28 px of the bottom, End, or **Jump to latest** pins it again.
 - **Jump to latest:** a pill above the composer while not pinned ("Streaming…" during a run), committed within 100 ms of leaving the bottom.

@@ -1,6 +1,7 @@
 // # REASON: no credentials in this file; it holds SwiftUI views and the hub's public address setting.
 import ActivityKit
 import SwiftUI
+import UserNotifications
 
 @main
 struct LukaHubApp: App {
@@ -8,6 +9,7 @@ struct LukaHubApp: App {
 
   init() {
     _ = VoiceRecorder.shared // registers the Live Activity Stop button handler early
+    UNUserNotificationCenter.current().delegate = NotificationRouter.shared
     // A Live Activity left over from a run the system ended can't stop anything any more.
     Task {
       for activity in Activity<RecordingActivityAttributes>.activities {
@@ -21,6 +23,11 @@ struct LukaHubApp: App {
       ContentView(model: model)
         .onOpenURL { url in
           model.handleDeepLink(url)
+        }
+        .onAppear {
+          NotificationRouter.shared.openThread = { tid in
+            if let url = URL(string: "lukahub://thread/\(tid)") { model.handleDeepLink(url) }
+          }
         }
     }
   }

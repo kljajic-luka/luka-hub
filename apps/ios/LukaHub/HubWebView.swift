@@ -37,6 +37,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: VoiceBridge.name)
     config.userContentController.add(appBridge, contentWorld: .page, name: AppBridge.name)
     config.userContentController.addUserScript(AppBridge.themeScript)
+    config.userContentController.addUserScript(AppBridge.notifyScript)
     webView = WKWebView(frame: .zero, configuration: config)
     super.init()
 

@@ -35,7 +35,7 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --wait SELECTOR      wait for this element before each screenshot
   --click SELECTOR     click it before each screenshot, repeatable, in order
   --click-text TEXT    click the first button or link containing TEXT, repeatable
-  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control, record }) => {}
+  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control, record, agyReplay }) => {}
                        page has goto, click, clickText, type, press, waitFor, evaluate, sleep, wheel, capture
   --record DIR         let the script's record(name, { seconds, fps, selector }) write an
                        animated PNG per width and theme to DIR (a no-op without --record)
@@ -374,7 +374,7 @@ async function main() {
                     console.log(`  recorded ${path.relative(process.cwd(), outFile)} (${info.frames} frames, ${Math.round(info.bytes / 1024)} KB)`);
                     return outFile;
                   };
-                  await script({ page, width, theme, route, base: hub.base, assert, control, record });
+                  await script({ page, width, theme, route, base: hub.base, assert, control, record, agyReplay: o.agyReplay });
                 } catch (err) {
                   if (!(err instanceof ControlFailure)) {
                     scriptFailures.push({

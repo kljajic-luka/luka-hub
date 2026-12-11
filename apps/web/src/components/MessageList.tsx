@@ -36,7 +36,7 @@ import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/form
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
-import { DEFAULT_DENSITY, type Density } from "../utils/turnAnatomy.ts";
+import { classifyStep, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
@@ -47,6 +47,7 @@ import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { RunFooter } from "./thread/RunFooter.tsx";
 import { TurnActivity } from "./thread/TurnActivity.tsx";
+import { WaitingLine } from "./thread/WaitingLine.tsx";
 import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
 
@@ -236,6 +237,8 @@ const MessageRow = memo(function MessageRow({
   const msgAdd = changedFiles.reduce((sum, f) => sum + (f.additions ?? 0), 0);
   const msgDel = changedFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
+  const liveStep = isStreamingThis ? activity.findLast((a) => a.kind === "tool" && a.status === "running") : undefined;
+
   // Streamed prose is released in whole words, once per frame (ADR 0048 C2).
   const streamedText = useSmoothText(msg.content, isStreamingThis);
   const { displayText, preparingQuestions } = useMemo(
@@ -415,9 +418,6 @@ const MessageRow = memo(function MessageRow({
           activity={activity}
           density={density}
           streaming={isStreamingThis}
-          hasError={Boolean(meta.error || meta.interrupted)}
-          startedAt={msg.createdAt}
-          lastEventAt={meta.lastEventAt}
           preserveAnchorDuringToggle={preserveAnchorDuringToggle}
           todos={meta.todos}
           files={turnFiles}
@@ -438,6 +438,18 @@ const MessageRow = memo(function MessageRow({
           {displayText}
         </Markdown>
       ) : null}
+
+      {isStreamingThis && (
+        <WaitingLine
+          sentAt={Date.parse(msg.createdAt)}
+          firstEventAt={meta.firstModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
+          lastEventAt={meta.lastModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
+          step={liveStep ? stepPhrase(liveStep) : null}
+          progressVisible={Boolean(msg.content) || (density !== "summary" && activity.at(-1)?.kind === "thinking")}
+          stepCount={activity.filter((a) => a.kind === "tool" && classifyStep(a) !== "plan").length}
+          agentName={msg.agent === "claude" ? "Claude Code" : visual.shortName}
+        />
+      )}
 
       {isStreamingThis && preparingQuestions && (
         <div data-questions-preparing className="mt-3 inline-flex h-12 items-center gap-2 rounded-lg bg-surface-raised px-3.5 text-meta font-medium text-fg-3 hairline">

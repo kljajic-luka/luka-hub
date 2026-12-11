@@ -11,10 +11,22 @@ export function getNotificationPermission(): NotificationPermission | "unsupport
   return Notification.permission;
 }
 
+/** Inside the Mac or iPhone app, which turn `Notification` into a native one. */
+export function inNativeApp(): boolean {
+  if (typeof window === "undefined") return false;
+  const handlers = (window as { webkit?: { messageHandlers?: Record<string, unknown> } }).webkit?.messageHandlers;
+  return Boolean(handlers?.lukaMac || handlers?.lukaApp);
+}
+
+/**
+ * Opted in from Inspector Preferences. The Mac and iPhone apps are on unless switched off
+ * there: Luka chose run notifications (ADR 0048 C4), and the app asks the OS itself.
+ */
 export function readNotificationsEnabled(): boolean {
   if (typeof window === "undefined") return false;
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "1";
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    return stored === "1" || (stored === null && inNativeApp());
   } catch {
     return false;
   }
@@ -29,19 +41,32 @@ export function writeNotificationsEnabled(enabled: boolean): void {
   }
 }
 
+/** A run shorter than this finishes while Luka is still around (report 5.5). */
+export const NOTIFY_DONE_AFTER_MS = 60_000;
+
 /**
- * Pure policy gate: notifications fire only when permission is granted, the user
- * opted in via Inspector Preferences, and the hub tab is currently hidden.
+ * Pure policy gate (ADR 0048 C4, Luka's choice 2026-12-11): needs you and failed always, done
+ * only for a run over 60 s, and never while Luka is looking at that thread (window in front,
+ * focused, thread open). Permission and the opt-in come first.
  */
 export function shouldFireDesktopNotification(opts: {
   permission: NotificationPermission | "unsupported";
   enabled: boolean;
-  documentHidden: boolean;
+  /** The thread is open in a visible, focused window. */
+  lookingAtThread: boolean;
   moment: NotificationMoment;
+  /** How long the run took; done needs this. */
+  runMs?: number | null;
 }): boolean {
-  if (!opts.enabled || !opts.documentHidden) return false;
-  if (opts.permission !== "granted") return false;
-  return opts.moment === "done" || opts.moment === "error" || opts.moment === "needs_you";
+  if (!opts.enabled || opts.permission !== "granted" || opts.lookingAtThread) return false;
+  if (opts.moment === "done") return typeof opts.runMs === "number" && opts.runMs > NOTIFY_DONE_AFTER_MS;
+  return opts.moment === "error" || opts.moment === "needs_you";
+}
+
+/** Whether Luka is looking at `threadId` right now. */
+export function lookingAtThread(threadId: string, activeThreadId: string | null, inThreadView: boolean): boolean {
+  if (typeof document === "undefined") return false;
+  return inThreadView && activeThreadId === threadId && !document.hidden && document.hasFocus();
 }
 
 /** Explicitly called only from the Inspector Preferences button, never on page load. */
@@ -68,7 +93,8 @@ export function showRunNotification(opts: {
   try {
     const note = new Notification(opts.title, {
       body: opts.body,
-      tag: opts.threadId ? `luka-hub-${opts.threadId}` : "luka-hub"
+      // The Mac app opens `thread:<id>` from the notification (lukahub://thread/<id>).
+      tag: opts.threadId ? `thread:${opts.threadId}` : "luka-hub"
     });
     note.onclick = () => {
       try {
