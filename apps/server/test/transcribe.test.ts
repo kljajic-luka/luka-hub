@@ -12,6 +12,7 @@ import {
   resolveSocketPath,
   type Transcriber
 } from "../src/transcribe.js";
+import { missedSpeechSeconds } from "../src/speechCoverage.js";
 import { VoiceRecordingStore, extensionForVoiceMime } from "../src/voiceStore.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -38,6 +39,17 @@ function makeWav(samples = 1600): Buffer {
   buf.write("data", 36, "ascii");
   buf.writeUInt32LE(data, 40);
   return buf;
+}
+
+/** A WAV that is "speech" (a 200 Hz tone) in the given [from, to] seconds and silent elsewhere. */
+function makeSpeechWav(seconds: number, speech: Array<[number, number]>): Buffer {
+  const wav = makeWav(seconds * 16000);
+  for (const [from, to] of speech) {
+    for (let i = from * 16000; i < to * 16000; i += 1) {
+      wav.writeInt16LE(Math.round(6000 * Math.sin((2 * Math.PI * 200 * i) / 16000)), 44 + i * 2);
+    }
+  }
+  return wav;
 }
 
 async function tmpDir(): Promise<string> {
@@ -89,12 +101,39 @@ describe("transcription helpers", () => {
     expect(isWav(Buffer.from("not audio at all, definitely not a wav file header"))).toBe(false);
     expect(cleanTranscript(" [BLANK_AUDIO]  Run the   tests.\n")).toBe("Run the tests.");
     expect(cleanTranscript("(silence)")).toBe("");
+    expect(cleanTranscript(" we should take it\n, improve it.\n")).toBe("we should take it, improve it.");
   });
 
   it("keeps socket paths under the macOS limit", () => {
     expect(resolveSocketPath("/short")).toBe("/short/whisper.sock");
     const long = resolveSocketPath(`/${"x".repeat(120)}`);
     expect(long.startsWith(os.tmpdir())).toBe(true);
+  });
+});
+
+describe("missedSpeechSeconds", () => {
+  const sentence = "there is a terminal command to run in the thread itself and it shows the output";
+
+  it("is zero when the words cover the speech, and ignores pauses", () => {
+    const wav = makeSpeechWav(30, [[0, 8], [20, 28]]);
+    const segments = [
+      { start: 0, end: 8, text: sentence },
+      { start: 20, end: 28, text: sentence }
+    ];
+    expect(missedSpeechSeconds(wav, segments)).toBe(0);
+    expect(missedSpeechSeconds(makeSpeechWav(10, []), [])).toBe(0);
+  });
+
+  it("finds speech after the last segment and segments with almost no words", () => {
+    const wav = makeSpeechWav(60, [[0, 25], [30, 55]]);
+    expect(missedSpeechSeconds(wav, [{ start: 0, end: 25, text: `${sentence} ${sentence}` }])).toBeGreaterThan(23);
+    // The 2026-12-11 note: "ideas" was all that came back for the first 30 s.
+    expect(
+      missedSpeechSeconds(wav, [
+        { start: 0, end: 30, text: "ideas" },
+        { start: 30, end: 55, text: `${sentence} ${sentence}` }
+      ])
+    ).toBeGreaterThan(23);
   });
 });
 
@@ -276,7 +315,72 @@ http.createServer((req, res) => {
 }).listen(sock);
 `;
 
+/** Skips most of the note on the first pass; the second (vad=false) pass returns `SECOND`. */
+const FAKE_SKIPPING_WHISPER = `
+const http = require("node:http");
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.writeFileSync(__dirname + "/args.json", JSON.stringify(args));
+http.createServer((req, res) => {
+  if (req.url !== "/inference") return res.end("ok");
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const second = /name="vad"\\r\\n\\r\\nfalse/.test(Buffer.concat(chunks).toString("latin1"));
+    const text = second ? fs.readFileSync(__dirname + "/second.txt", "utf8") : "ideas";
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ text, segments: [{ start: 0, end: 20, text }] }));
+  });
+}).listen(args[args.indexOf("--host") + 1]);
+`;
+
+async function skippingTranscriber(secondPass: string) {
+  const dir = await tmpDir();
+  const file = (name: string) => path.join(dir, name);
+  await fs.writeFile(file("fake.cjs"), FAKE_SKIPPING_WHISPER);
+  await fs.writeFile(file("second.txt"), secondPass);
+  await fs.writeFile(file("model.bin"), "fake");
+  await fs.writeFile(file("vad.bin"), "fake");
+  const t = new WhisperServerTranscriber({
+    bin: "whisper-server",
+    modelPath: file("model.bin"),
+    vadModelPath: file("vad.bin"),
+    prompt: "Hey, it's Luka.",
+    socketPath: file("w.sock"),
+    idleMs: 0,
+    startupTimeoutMs: 10_000,
+    spawnFn: ((_bin: string, args: string[], opts: object) =>
+      spawn(process.execPath, [file("fake.cjs"), ...args], opts)) as unknown as typeof spawn
+  });
+  cleanups.push(() => t.close());
+  return { t, args: async () => JSON.parse(await fs.readFile(file("args.json"), "utf8")) as string[] };
+}
+
 describe("WhisperServerTranscriber", () => {
+  it("keeps timestamps on, filters silence and carries the hint", async () => {
+    const { t, args } = await skippingTranscriber("unused");
+    await t.warm();
+    const used = await args();
+    expect(used).not.toContain("-nt");
+    expect(used).not.toContain("--no-timestamps");
+    expect(used).toEqual(expect.arrayContaining(["--vad", "-vm", "--prompt", "--carry-initial-prompt"]));
+  });
+
+  it("runs a second pass when speech is missing from the text", async () => {
+    const full = "ideas when there is a terminal command to run I would love a run button in the thread";
+    const { t } = await skippingTranscriber(full);
+    const result = await t.transcribe(makeSpeechWav(20, [[0, 20]]));
+    expect(result.text).toBe(full);
+    expect(result.missedSeconds).toBeUndefined();
+  });
+
+  it("says how much is missing when the second pass doesn't recover it", async () => {
+    const { t } = await skippingTranscriber("Thank you.");
+    const result = await t.transcribe(makeSpeechWav(20, [[0, 20]]));
+    expect(result.text).toBe("ideas");
+    expect(result.missedSeconds).toBeGreaterThan(15);
+  });
+
   it("starts the engine on a unix socket, transcribes and cleans up", async () => {
     const dir = await tmpDir();
     const script = path.join(dir, "fake-whisper.cjs");

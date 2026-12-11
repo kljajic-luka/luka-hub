@@ -68,6 +68,8 @@ export interface ServerConfig {
   /** Voice input (ADR 0007): whisper.cpp server binary and model. */
   whisperBin: string;
   whisperModel: string;
+  /** Silero VAD model; a missing file only turns silence skipping off. */
+  whisperVadModel: string;
   whisperLanguage: string;
   whisperPrompt: string;
   whisperIdleMs: number;
@@ -260,10 +262,18 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
           path.join(os.homedir(), ".local", "share", "whisper", "ggml-medium.en.bin")
       )
     ),
+    whisperVadModel: path.resolve(
+      expandHome(
+        process.env.WHISPER_VAD_MODEL ||
+          path.join(os.homedir(), ".local", "share", "whisper", "ggml-silero-v6.2.0.bin")
+      )
+    ),
     whisperLanguage: process.env.WHISPER_LANGUAGE || "en",
     whisperPrompt:
       process.env.WHISPER_PROMPT ??
-      "Luka's AI hub: Claude Code, Antigravity, agy, Grok, Gemini, Deep Research, Mali Ritam, TestFlight, worktree, diff, PR, ADR, PWA, Tailscale, TypeScript, npm.",
+      // Written as sentences on purpose: whisper copies the hint's style, and a bare list of
+      // names made it drop punctuation from whole notes.
+      "Hey, it's Luka. I'm building my AI hub with Claude Code, Sonnet, Opus, Codex, Antigravity, agy, Grok Bot, Gemini, and Deep Research. First, check the worktree, the diff, the PR, and the ADR. Then, run npm and TypeScript, and open Mali Ritam in TestFlight and the PWA over Tailscale.",
     whisperIdleMs: (() => {
       const v = Number.parseInt(process.env.WHISPER_IDLE_MINUTES || "15", 10);
       return Number.isFinite(v) && v >= 0 ? v * 60_000 : 15 * 60_000;

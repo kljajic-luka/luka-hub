@@ -1201,8 +1201,9 @@ export async function tidyPrompt(
   return apiJson("/api/prompt/tidy", { method: "POST", body: JSON.stringify(req), ...(signal ? { signal } : {}) });
 }
 
-export async function transcribeAudio(wav: Blob): Promise<{ text: string; ms: number }> {
-  return apiJson<{ text: string; ms: number }>("/api/transcribe", {
+/** `missedSeconds`: speech the engine heard but couldn't turn into words, even on a second pass. */
+export async function transcribeAudio(wav: Blob): Promise<{ text: string; ms: number; missedSeconds?: number }> {
+  return apiJson<{ text: string; ms: number; missedSeconds?: number }>("/api/transcribe", {
     method: "POST",
     headers: { "content-type": "audio/wav" },
     body: wav

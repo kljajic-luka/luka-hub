@@ -130,6 +130,7 @@ async function main() {
     ? new WhisperServerTranscriber({
         bin: config.whisperBin,
         modelPath: config.whisperModel,
+        vadModelPath: config.whisperVadModel,
         socketPath: resolveSocketPath(path.join(config.hubDir, ".hub")),
         language: config.whisperLanguage,
         prompt: config.whisperPrompt || undefined,

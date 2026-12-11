@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { countWords, missedSpeechSeconds, type TranscriptSegment } from "./speechCoverage.js";
 
 /**
  * Local speech-to-text for the hub's mic button (ADR 0007).
@@ -24,7 +25,14 @@ export interface TranscriberStatus {
 export interface TranscriptionResult {
   text: string;
   ms: number;
+  /** Set when this many seconds of speech still have no words after the second pass. */
+  missedSeconds?: number;
 }
+
+/** Speech without words worth a second pass; below this it is breath, noise or rough segment times. */
+export const MISSED_SPEECH_SECONDS = 4;
+/** The second pass must add at least this many words, so noise can't bring in an invented "Thank you." */
+const MIN_RECOVERED_WORDS = 5;
 
 export interface Transcriber {
   status(): TranscriberStatus;
@@ -39,6 +47,8 @@ export class TranscriberUnavailableError extends Error {}
 export interface WhisperTranscriberOptions {
   bin: string;
   modelPath: string;
+  /** Silero VAD model: skips silence, where whisper otherwise invents words. Missing file: no VAD. */
+  vadModelPath?: string;
   socketPath: string;
   language?: string;
   prompt?: string;
@@ -72,6 +82,8 @@ export function cleanTranscript(raw: string): string {
     .replace(/\[(BLANK_AUDIO|MUSIC|NOISE|SILENCE|INAUDIBLE)\]/gi, " ")
     .replace(/\((?:silence|music|noise|inaudible)\)/gi, " ")
     .replace(/\s+/g, " ")
+    // Segments are joined with a newline, sometimes right before a comma.
+    .replace(/ ([,.?!;:])(?= |$)/g, "$1")
     .trim();
 }
 
@@ -130,26 +142,56 @@ export class WhisperServerTranscriber implements Transcriber {
     await this.ensureStarted();
     this.touch();
     try {
-      const body = await this.postInference(wav);
-      let parsed: { text?: string; error?: string };
-      try {
-        parsed = JSON.parse(body) as { text?: string; error?: string };
-      } catch {
-        throw new Error(`Unexpected response from whisper-server: ${body.slice(0, 200)}`);
+      let best = await this.runPass(wav);
+      if (best.missed >= MISSED_SPEECH_SECONDS) {
+        // Different settings, because the same ones would skip the same words.
+        const second = await this.runPass(wav, { vad: "false", beam_size: "5" }).catch(() => undefined);
+        if (
+          second &&
+          second.missed < best.missed &&
+          countWords(second.text) >= countWords(best.text) + MIN_RECOVERED_WORDS
+        ) {
+          best = second;
+        }
       }
-      if (parsed.error) throw new Error(`whisper-server: ${parsed.error}`);
       this.lastError = undefined;
-      return { text: cleanTranscript(parsed.text ?? ""), ms: Date.now() - started };
+      return {
+        text: best.text,
+        ms: Date.now() - started,
+        // No words at all is reported as "no speech", not as a gap.
+        ...(best.text && best.missed >= MISSED_SPEECH_SECONDS ? { missedSeconds: best.missed } : {})
+      };
     } finally {
       this.touch();
     }
   }
 
-  private async postInference(wav: Buffer): Promise<string> {
+  private async runPass(wav: Buffer, fields: Record<string, string> = {}): Promise<{ text: string; missed: number }> {
+    const body = await this.postInference(wav, fields);
+    let parsed: { text?: string; error?: string; segments?: TranscriptSegment[] };
+    try {
+      parsed = JSON.parse(body) as typeof parsed;
+    } catch {
+      throw new Error(`Unexpected response from whisper-server: ${body.slice(0, 200)}`);
+    }
+    if (parsed.error) throw new Error(`whisper-server: ${parsed.error}`);
+    const segments = parsed.segments?.map((s) => ({ ...s, text: cleanTranscript(s.text ?? "") }));
+    return {
+      text: cleanTranscript(parsed.text ?? ""),
+      // Without segment times there is nothing to compare the audio with.
+      missed: segments?.every((s) => Number.isFinite(s.start) && Number.isFinite(s.end))
+        ? missedSpeechSeconds(wav, segments)
+        : 0
+    };
+  }
+
+  private async postInference(wav: Buffer, fields: Record<string, string>): Promise<string> {
     const form = new FormData();
     form.append("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "audio.wav");
-    form.append("response_format", "json");
+    form.append("response_format", "verbose_json");
+    form.append("no_language_probabilities", "true");
     form.append("temperature", "0.0");
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
     // Encode the multipart body with the platform's own encoder.
     const encoded = new Response(form);
     const contentType = encoded.headers.get("content-type") ?? "multipart/form-data";
@@ -208,17 +250,16 @@ export class WhisperServerTranscriber implements Transcriber {
     fs.mkdirSync(path.dirname(this.opts.socketPath), { recursive: true });
     fs.rmSync(this.opts.socketPath, { force: true });
 
-    const args = [
-      "-m",
-      this.opts.modelPath,
-      "--host",
-      this.opts.socketPath,
-      "-l",
-      this.language,
-      "-nt"
-    ];
+    // Never pass -nt (no timestamps): whisper.cpp then jumps a fixed 30 s after every
+    // decode, so whatever follows a pause inside that window is silently dropped.
+    const args = ["-m", this.opts.modelPath, "--host", this.opts.socketPath, "-l", this.language];
+    const vadModel = this.opts.vadModelPath;
+    if (vadModel && fs.existsSync(vadModel)) {
+      args.push("--vad", "-vm", vadModel, "-vp", "200", "-vsd", "500");
+    }
     if (this.opts.threads) args.push("-t", String(this.opts.threads));
-    if (this.opts.prompt) args.push("--prompt", this.opts.prompt);
+    // Carried into every 30 s window, so names late in a long note are spelled right too.
+    if (this.opts.prompt) args.push("--prompt", this.opts.prompt, "--carry-initial-prompt");
 
     const child = this.spawnFn(this.opts.bin, args, {
       stdio: ["ignore", "ignore", "pipe"],

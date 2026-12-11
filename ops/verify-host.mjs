@@ -209,11 +209,16 @@ async function main() {
     const whisperModel = path.resolve(
       expandHome(process.env.WHISPER_MODEL || path.join(os.homedir(), ".local/share/whisper/ggml-medium.en.bin"))
     );
+    const whisperVadModel = path.resolve(
+      expandHome(process.env.WHISPER_VAD_MODEL || path.join(os.homedir(), ".local/share/whisper/ggml-silero-v6.2.0.bin"))
+    );
     const whisperFound = whisperBin.includes("/") ? fs.existsSync(whisperBin) : tryExec("which", [whisperBin]).ok;
     if (!whisperFound) {
       logRow("WARN", "voice", `${whisperBin} not found — build whisper.cpp (see docs/voice-input.md) or set HUB_VOICE=false`);
     } else if (!fs.existsSync(whisperModel)) {
       logRow("WARN", "voice", `model missing at ${whisperModel} — set WHISPER_MODEL`);
+    } else if (!fs.existsSync(whisperVadModel)) {
+      logRow("WARN", "voice", `silence filter missing at ${whisperVadModel} — see docs/voice-input.md`);
     } else {
       logRow("PASS", "voice", `${whisperBin} + ${path.basename(whisperModel)}`);
     }
