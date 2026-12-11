@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { rubberBand, shouldDismissSheet } from "../utils/sheetDrag.ts";
 import { springValue, type SpringValue } from "../motion/spring.ts";
+import { hapticFor } from "../utils/haptics.ts";
 
 /** Where the sheet is right now, even mid-animation (px below its resting place). */
 function currentOffset(sheet: HTMLElement): number {
@@ -30,6 +31,9 @@ export function SheetGrabber({ className = "" }: { className?: string }) {
     lastT: number;
     velocity: number;
     dy: number;
+    height: number;
+    /** Past the distance that dismisses on release. */
+    past: boolean;
   } | null>(null);
   const spring = useRef<{ sheet: HTMLElement; y: SpringValue } | null>(null);
 
@@ -92,7 +96,7 @@ export function SheetGrabber({ className = "" }: { className?: string }) {
         const offset = currentOffset(sheet);
         for (const a of sheet.getAnimations?.() ?? []) if ("animationName" in a) a.cancel();
         y.set(offset);
-        drag.current = { sheet, startY: e.clientY, startOffset: offset, lastY: e.clientY, lastT: e.timeStamp, velocity: 0, dy: offset };
+        drag.current = { sheet, startY: e.clientY, startOffset: offset, lastY: e.clientY, lastT: e.timeStamp, velocity: 0, dy: offset, height: sheet.getBoundingClientRect().height, past: false };
       }}
       onPointerMove={(e) => {
         const d = drag.current;
@@ -104,6 +108,12 @@ export function SheetGrabber({ className = "" }: { className?: string }) {
         d.lastT = e.timeStamp;
         d.dy = d.startOffset + (e.clientY - d.startY);
         springFor(d.sheet).set(rubberBand(d.dy));
+        // One tick each time the drag crosses the distance that will dismiss (report 4.8).
+        const past = shouldDismissSheet(d.dy, 0, d.height);
+        if (past !== d.past) {
+          d.past = past;
+          hapticFor("sheet-detent");
+        }
       }}
       onLostPointerCapture={() => finishDrag()}
       onPointerUp={() => finishDrag()}

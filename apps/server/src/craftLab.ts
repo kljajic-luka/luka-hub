@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 export const STYLES_PATH = "apps/web/src/styles.css";
 export const HAPTICS_PATH = "apps/web/src/craft/haptics.json";
 
-export const HAPTIC_KINDS = ["light", "medium", "selection", "success", "warning", "error"] as const;
+export const HAPTIC_KINDS = ["light", "medium", "rigid", "soft", "selection", "success", "warning", "error"] as const;
 export type CraftHapticKind = (typeof HAPTIC_KINDS)[number];
 
 export interface CraftColorEdit {

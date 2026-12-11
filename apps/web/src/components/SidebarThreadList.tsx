@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { ThreadRecord } from "../types.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import { MotionList } from "../motion/MotionList.tsx";
+import { hapticFor } from "../utils/haptics.ts";
 import {
   agentShortName,
   formatElapsed,
@@ -557,6 +558,7 @@ export function SidebarThreadList({
                     setConfirmDeleteId(row.thread.id);
                   }}
                   onConfirmDelete={() => {
+                    hapticFor("destructive");
                     setConfirmDeleteId(null);
                     onDeleteThread(row.thread.id);
                   }}

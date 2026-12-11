@@ -1,12 +1,17 @@
 {
   "select": "selection",
+  "question-option": "selection",
+  "question-submit": "light",
   "send": "light",
+  "long-press": "medium",
+  "sheet-detent": "light",
   "tidy": "light",
-  "stop": "light",
+  "stop": "rigid",
+  "destructive": "medium",
   "commit": "success",
-  "discard": "warning",
-  "copy": "success",
+  "copy": "light",
   "copy-failed": "error",
   "run-done": "success",
-  "run-error": "warning"
+  "run-error": "error",
+  "run-warning": "warning"
 }
