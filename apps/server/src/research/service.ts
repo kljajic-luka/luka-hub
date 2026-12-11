@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_RESEARCH_AREAS, researchDay, type ResearchBlock } from "./block.js";
 import { briefForPrompt, composeResearchPrompt } from "./contract.js";
-import type { ResearchDrop, ResearchWakeKind } from "./drop.js";
+import type { ResearchDrop, ResearchStatusFile, ResearchWakeKind } from "./drop.js";
 import { hasLedgers, LIBRARY, ledgerPrefixesIn, pickLedgerPrefix, writeReportFolder } from "./library.js";
 import type { ResearchRunPatch, ResearchRunRecord, ResearchRunStore, ResearchWake } from "./store.js";
 
@@ -91,6 +91,35 @@ export class ResearchService {
     return this.opts.store.countSince(startOfIsoWeekUtc(this.now()));
   }
 
+  /** Why runs can't be sent right now (the webhook setting), or null when they can. */
+  get problem(): string | null {
+    return this.opts.drop.problem;
+  }
+
+  /**
+   * Wakes the bot with `research-check`: it reports whether it can commit to `hub-drop`
+   * and is signed in to Gemini, without starting any research. Read it with `readCheck`.
+   */
+  async startCheck(): Promise<{ id: string; ok: boolean; error: string | null }> {
+    const nowMs = this.now();
+    const id = `check-${researchDay(new Date(nowMs))}-${randomBytes(3).toString("hex")}`;
+    const problem = this.opts.drop.problem;
+    if (problem) return { id, ok: false, error: problem };
+    try {
+      await this.opts.drop.wakeCheck(id);
+      return { id, ok: true, error: null };
+    } catch (err) {
+      this.log(`connection check ${id}: wake failed: ${message(err)}`);
+      return { id, ok: false, error: message(err) };
+    }
+  }
+
+  /** The bot's answer to a check: null while it has written nothing. */
+  async readCheck(id: string): Promise<{ ok: true; status: ResearchStatusFile } | { ok: false; reason: string } | null> {
+    if (!/^check-[A-Za-z0-9-]+$/.test(id)) throw new Error(`Invalid connection check id: ${id}`);
+    return this.opts.drop.readStatus(id);
+  }
+
   /**
    * Re-checks `status.json` and, if not done yet, wakes the Gemini Grok Bot again
    * (`research-collect` when a chat URL / researching state exists, else `research-start`).
@@ -109,8 +138,18 @@ export class ResearchService {
     }
 
     const kind: ResearchWakeKind = existing.chatUrl || existing.researchSeenAt ? "research-collect" : "research-start";
+    const problem = this.opts.drop.problem;
+    if (problem) return this.fail(existing, notSent(problem));
     const repo = this.opts.repoFor(existing.workspaceId);
     const parentChatUrl = kind === "research-start" && existing.parent ? this.parentChatUrl(existing.parent, repo) : null;
+    if (kind === "research-start" && !existing.wakes.some((w) => w.ok)) {
+      // The bot was never reached (a preflight stop leaves no request.md): write it now.
+      try {
+        await this.opts.drop.writeRequest(existing, { workspaceName: repo?.name, parentChatUrl });
+      } catch (err) {
+        return this.fail(existing, `Couldn't write the request to hub-drop: ${message(err)}`);
+      }
+    }
     const wake = await this.wake(kind, existing, { parentChatUrl });
     const nowMs = this.now();
     if (!wake.ok) {
@@ -177,6 +216,8 @@ export class ResearchService {
       },
       iso(nowMs)
     );
+    const problem = this.opts.drop.problem;
+    if (problem) return this.fail(run, notSent(problem));
     const parentChatUrl = block.parent ? this.parentChatUrl(block.parent, repo) : null;
     try {
       await this.opts.drop.writeRequest(run, { workspaceName: repo?.name, parentChatUrl });
@@ -439,4 +480,9 @@ export function startOfIsoWeekUtc(nowMs: number): string {
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** A run stopped before anything left the hub: says so, and how to resend it. */
+function notSent(problem: string): string {
+  return `Not sent: ${problem}. Nothing was written to hub-drop and no Gemini usage was spent. Fix .env, relaunch Luka Hub, then tap Collect again to send this run.`;
 }

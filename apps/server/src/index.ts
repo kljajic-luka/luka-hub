@@ -241,8 +241,8 @@ async function main() {
       ? {
           research: {
             webhookUrl: config.grokGeminiWebhookUrl,
-            webhookSecret: config.grokBotWebhookSecret,
-            webhookAuthHeader: config.grokBotWebhookAuthHeader,
+            webhookSecret: config.grokGeminiWebhookSecret ?? config.grokBotWebhookSecret,
+            webhookAuthHeader: config.grokGeminiWebhookAuthHeader ?? config.grokBotWebhookAuthHeader,
             collectFirstMs: config.researchCollectFirstMinutes * 60_000,
             collectEveryMs: config.researchCollectEveryMinutes * 60_000,
             timeoutMs: config.researchTimeoutMinutes * 60_000,
@@ -342,7 +342,7 @@ async function main() {
     if (researchService) {
       researchService.start();
       console.log(
-        `[luka-ai-hub] Deep Research by the Gemini Grok Bot on${config.grokGeminiWebhookUrl ? "" : " (GROK_BOT_WEBHOOK_URL_GROK_GEMINI is not set: runs will fail)"}`
+        `[luka-ai-hub] Deep Research by the Gemini Grok Bot on${researchService.problem ? ` (${researchService.problem}: runs stop before sending)` : ""}`
       );
     }
   });

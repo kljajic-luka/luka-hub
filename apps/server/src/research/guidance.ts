@@ -7,6 +7,8 @@ export function buildResearchGuidanceHint(opts: {
   areas: readonly string[];
   repoHasLibrary: boolean;
   repoName?: string;
+  /** Why runs can't be sent right now (bad webhook setting); the agent tells Luka first. */
+  problem?: string | null;
 }): string {
   const areaList = opts.areas.join(", ");
   const repoLabel = opts.repoName ? `\`${opts.repoName}\`` : "this repository";
@@ -17,6 +19,11 @@ export function buildResearchGuidanceHint(opts: {
   return [
     "=== HUB DEEP RESEARCH ===",
     "When Luka asks to draft or run Gemini Deep Research, help him refine the prompt from the thread state (goal, decisions, open questions) and thread outputs.",
+    ...(opts.problem
+      ? [
+          `NOT READY: ${opts.problem}. A \`hub-research\` block would stop before anything is sent. Tell Luka this one fix first; don't emit the block until it is done.`
+        ]
+      : []),
     "ONLY when Luka explicitly tells you to send it (for example \"send it\", \"run it\", or \"start the research\"), end your reply with a single four-backtick `hub-research` block:",
     "````hub-research",
     '{ "title": "<Subject>: <the question it answers>", "area": "<area>", "topic": "<2-4 lowercase kebab-case words>", "depth": "standard", "parent": null }',

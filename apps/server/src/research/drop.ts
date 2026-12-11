@@ -23,6 +23,43 @@ export type WebhookFetch = (
 
 export type ResearchWakeKind = "research-start" | "research-collect";
 
+/** The setting that holds the Gemini Grok Bot's webhook, named in every setup message. */
+export const GEMINI_WEBHOOK_ENV = "GROK_BOT_WEBHOOK_URL_GROK_GEMINI";
+
+/**
+ * Why the Gemini Grok Bot can't be woken with this webhook setting, or null when it can.
+ * Checked before anything is written to `hub-drop`, so a bad setting costs no Gemini run.
+ */
+export function webhookUrlProblem(value: string | undefined): string | null {
+  const raw = value?.trim();
+  if (!raw) return `${GEMINI_WEBHOOK_ENV} is not set in .env`;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    const hint = /^<.*>$/.test(raw) || /\s/.test(raw) ? " (it still holds placeholder text)" : "";
+    return `${GEMINI_WEBHOOK_ENV} in .env is not a URL${hint}: paste the webhook URL from the Gemini automation's trigger settings`;
+  }
+  if (url.protocol !== "https:") return `${GEMINI_WEBHOOK_ENV} in .env must be an https:// URL`;
+  return null;
+}
+
+/**
+ * A webhook URL carries its secret in the path, so errors show only the host
+ * (`https://api2.cursor.sh/…`). Anything else that looks like the URL is cut too.
+ */
+export function redactWebhookUrl(text: string, url: string | undefined): string {
+  const raw = url?.trim();
+  if (!raw) return text;
+  let shown = "<webhook URL>";
+  try {
+    shown = `${new URL(raw).origin}/…`;
+  } catch {
+    /* not a URL: the placeholder label stands in */
+  }
+  return text.split(raw).join(shown);
+}
+
 export const STATUS_STATES = ["researching", "done", "failed"] as const;
 export type StatusState = (typeof STATUS_STATES)[number];
 
@@ -180,6 +217,11 @@ export class ResearchDrop {
     return this.opts.files.repo;
   }
 
+  /** Why the bot can't be woken (bad or missing webhook setting), or null. */
+  get problem(): string | null {
+    return webhookUrlProblem(this.opts.webhookUrl);
+  }
+
   async writeRequest(run: ResearchRunRecord, opts: { workspaceName?: string; parentChatUrl?: string | null }): Promise<string> {
     const markdown = formatResearchRequest(run, { ...opts, createdAt: new Date(this.now()).toISOString() });
     const { requestPath } = await this.opts.files.writeResearchRequest({ id: run.id, markdown, title: run.title });
@@ -188,10 +230,8 @@ export class ResearchDrop {
 
   /** Fires the Gemini Grok Bot's webhook with a slim, routing-first body (as in ADR 0040). */
   async wake(kind: ResearchWakeKind, run: ResearchRunRecord, extra: { parentChatUrl?: string | null } = {}): Promise<void> {
-    const url = this.opts.webhookUrl?.trim();
-    if (!url) throw new Error("GROK_BOT_WEBHOOK_URL_GROK_GEMINI is not set");
     const p = researchPaths(run.id);
-    const rawBody = JSON.stringify({
+    await this.post(JSON.stringify({
       kind,
       id: run.id,
       request_id: run.id,
@@ -202,7 +242,32 @@ export class ResearchDrop {
       depth: run.depth,
       title: run.title,
       ...(kind === "research-start" ? { parent_chat_url: extra.parentChatUrl ?? null } : { chat_url: run.chatUrl })
-    });
+    }));
+  }
+
+  /**
+   * A connection check: the bot confirms it got the wake, can commit to `hub-drop` and is
+   * signed in to Gemini with Deep Research offered, then writes `status.json`. It never
+   * submits a prompt, so no Deep Research usage is spent.
+   */
+  async wakeCheck(id: string): Promise<void> {
+    const p = researchPaths(id);
+    await this.post(
+      JSON.stringify({
+        kind: "research-check",
+        id,
+        request_id: id,
+        drop_repo: this.repo,
+        status_path: p.status,
+        title: "Connection check (no research)"
+      })
+    );
+  }
+
+  private async post(rawBody: string): Promise<void> {
+    const problem = this.problem;
+    if (problem) throw new Error(problem);
+    const url = this.opts.webhookUrl!.trim();
     const signed = grokWebhookHeaders({
       rawBody,
       secret: this.opts.webhookSecret,
@@ -210,13 +275,23 @@ export class ResearchDrop {
       nowMs: this.now()
     });
     if (signed.error !== undefined) throw new Error(signed.error);
-    const res = await this.fetchImpl(url, {
-      method: "POST",
-      headers: signed.headers,
-      body: rawBody,
-      signal: AbortSignal.timeout(this.opts.timeoutMs ?? 20_000)
-    });
-    if (!res.ok) throw new Error(`the Gemini Grok Bot webhook answered ${res.status} ${res.statusText}`.trim());
+    let res: Awaited<ReturnType<WebhookFetch>>;
+    try {
+      res = await this.fetchImpl(url, {
+        method: "POST",
+        headers: signed.headers,
+        body: rawBody,
+        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 20_000)
+      });
+    } catch (err) {
+      throw new Error(redactWebhookUrl(err instanceof Error ? err.message : String(err), url));
+    }
+    if (res.ok) return;
+    const auth =
+      res.status === 401 || res.status === 403
+        ? ": the webhook refused the hub's signature. Set GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI (and GROK_BOT_WEBHOOK_AUTH_HEADER_GROK_GEMINI) to this automation's own webhook key"
+        : "";
+    throw new Error(`the Gemini Grok Bot webhook answered ${res.status} ${res.statusText}`.trim() + auth);
   }
 
   /** null while the bot has written nothing yet. */

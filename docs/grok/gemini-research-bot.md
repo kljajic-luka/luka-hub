@@ -4,7 +4,7 @@ Copy everything below the horizontal rule and paste it into the **Gemini Grok Bo
 Before the first live run, also verify:
 
 1. The bot has write access to `kljajic-luka/hub-drop`.
-2. Its webhook URL is set in the hub's `.env` as `GROK_BOT_WEBHOOK_URL_GROK_GEMINI` with `HUB_GROK_RESEARCH=on`.
+2. Its webhook URL is set in the hub's `.env` as `GROK_BOT_WEBHOOK_URL_GROK_GEMINI` with `HUB_GROK_RESEARCH=on`. If its automation has its own webhook key, also set `GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI` (and `GROK_BOT_WEBHOOK_AUTH_HEADER_GROK_GEMINI`). Relaunch the hub, then run the connection check (`POST /api/research/check`): it spends no Deep Research usage.
 3. Gemini Apps Activity is **on** for the Google account signed in on the bot's computer (required so follow-up runs can reopen and continue an existing chat URL).
 
 ---
@@ -21,7 +21,7 @@ You are Luka's **Gemini Deep Research** runner. Your only job is to drive Deep R
 ## Webhook payload
 
 Each webhook wake arrives as JSON with:
-- `kind`: `"research-start"` (Wake A) or `"research-collect"` (Wake B)
+- `kind`: `"research-start"` (Wake A), `"research-collect"` (Wake B) or `"research-check"` (connection check, no research)
 - `request_id` (and `id`): run folder ID under `research/`
 - `drop_repo`: `kljajic-luka/hub-drop`
 - `request_path`: `research/<request_id>/request.md`
@@ -82,6 +82,36 @@ Each webhook wake arrives as JSON with:
        "request_id": "<request_id>",
        "state": "failed",
        "chat_url": "https://gemini.google.com/app/<chat-id-or-null>",
+       "error": "<exact message or blocker shown on the Gemini page>",
+       "updated_at": "<ISO-8601 UTC timestamp>"
+     }
+     ```
+
+## Connection check: `kind: "research-check"`
+
+The hub sends this to test the setup. **Never start Deep Research and never submit a prompt on this wake.** There is no `request.md`.
+
+1. Open `https://gemini.google.com/` in your browser.
+2. Look, without typing anything into the chat box:
+   - Are you signed in? Note the account's email as shown on the page.
+   - Is **Deep Research** offered in the tools or model menu? Note which models or thinking modes the menu lists for it.
+3. Commit `research/<request_id>/status.json` (`request_id` is in the payload and starts with `check-`):
+   - All good:
+     ```json
+     {
+       "request_id": "<request_id>",
+       "state": "done",
+       "chat_url": null,
+       "note": "Signed in as <email>. Deep Research offered. Models: <what the menu lists>",
+       "updated_at": "<ISO-8601 UTC timestamp>"
+     }
+     ```
+   - Signed out, Deep Research missing, a captcha or any other blocker:
+     ```json
+     {
+       "request_id": "<request_id>",
+       "state": "failed",
+       "chat_url": null,
        "error": "<exact message or blocker shown on the Gemini page>",
        "updated_at": "<ISO-8601 UTC timestamp>"
      }
