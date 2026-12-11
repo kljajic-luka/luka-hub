@@ -8,7 +8,7 @@
 
 | ID | Recommendation | Status | Evidence / why |
 |---|---|---|---|
-| A01 | Add OpenAI Codex first via codex app-server (JSON-RPC 2.0 over stdio) and tail local JSONL logs alongside /status13. | open | Adopted 2026-12-11, not built. Report C01: recommendation, high confidence, sources 18, 21, 23, 49, 57. Not checked against the code yet. |
+| A01 | Add OpenAI Codex first via codex app-server (JSON-RPC 2.0 over stdio) and tail local JSONL logs alongside /status13. | open | Adopted 2026-12-11, not built. Terms confirmed by the second report (T01, ADR 0052); read quota through `account/rateLimits/read` and `account/usage/read` in place of the log files. Report C01: recommendation, high confidence, sources 18, 21, 23, 49, 57. Not checked against the code yet. |
 | A02 | Add SpaceXSI Grok Build CLI (grok-build) second as your fourth local adapter while keeping Grok Bot restricted to async web/research jobs8. | parked | Reopen when: the Codex adapter is live and run 2 clears Grok's terms. Report C02: recommendation, medium confidence, sources 44, 47, 96, 98, 101. Not checked against the code yet. |
 | A03 | Keep thin per-vendor adapters shaped around an internal canonical Thread/Turn/Item model instead of waiting on ACP alone28. | open | Adopted 2026-12-11, not built. Report C03: recommendation, high confidence, sources 2, 33, 35, 49, 93. Not checked against the code yet. |
 | A04 | Run claude \-p non-bare with repo hook/MCP preflight checks, \--permission-mode dontAsk, CLAUDE\_CODE\_DISABLE\_AUTO\_MEMORY=1, and a \--bare-default probe alarm4. | open | Adopted 2026-12-11, not built. Report C04: recommendation, high confidence, sources 1, 3, 5, 76. Not checked against the code yet. |
