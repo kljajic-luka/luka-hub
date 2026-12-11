@@ -94,6 +94,15 @@ The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Appl
 - **Never put an item in the `NSToolbar`.** It covers the bar and the page's buttons under it stop working. Add a title bar accessory instead.
 - **Proof:** `node ops/qa/native-probe.mjs` (overlaps at 420–1440 px, every frame of a panel's motion, a real click on every page button in the bar, the double-click). `node ops/qa/mac-app.mjs` opens a throwaway copy of the app to look at.
 
+### Native sidebar (ADR 0048 F3, report slice 28; off by default)
+
+- **Turn it on:** `defaults write dev.lukakljajic.lukahub nativeSidebar -bool true`, then reopen the app.
+- **What is native:** the container (`NSSplitViewController` sidebar item in `apps/mac/Sources/NativeSidebar.swift`), its material, divider and collapse motion. The list inside stays web.
+- **How the list gets there:** the page opens a child window (`utils/nativeSidebar.ts`), the shell puts that web view in the sidebar, and `WorkspaceSidebar` renders into it with `createPortal`. It is one React app in one process; never load a second copy of the app there.
+- **The child's document** has `data-surface="sidebar"` and copies every attribute of the page's `<html>` (theme, accessibility flags, title bar insets). It is narrow, so width rules take it for a phone: the `data-surface` block in `styles.css` sets the pointer sizes back.
+- **The page owns the state.** It posts `{cmd: "sidebar", collapsed, width, animated}`; the shell calls `__lukaNativeSidebarChanged` only when the divider was dragged. Below 900 px the native sidebar is closed and the web drawer is used.
+- **Proof:** `node ops/qa/sidebar-probe.mjs` (memory and sync); `node ops/qa/mac-app.mjs --native-sidebar` to look at it.
+
 ### Launch without a flash (ADR 0048 A4, report 6 item 7)
 - **Background first:** `index.html` paints the canvas colour (#131316 dark, #fbfcfd light) in an inline style before any CSS loads; the Mac window, the iPhone `HubBackground` colour and the splash use the same values.
 - **Reveal on paint:** the page posts `{cmd: "firstPaint"}` two animation frames after the first render (`apps/web/src/utils/firstPaint.ts`) to `lukaMac` or `lukaApp`. The Mac window waits on screen at alpha 0 with WebKit's occlusion detection off (otherwise WebKit pauses rendering and the message never comes), then appears; a 1.5 s timeout is the fallback. The iPhone web view stays at opacity 0 until the same message, with an 800 ms fallback after load; the "Connecting" view appears only if that takes over 1 s.
