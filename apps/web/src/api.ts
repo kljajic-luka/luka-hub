@@ -298,6 +298,10 @@ export async function updateThread(
     mode?: ThreadMode;
     titleSource?: "prompt";
     personaEngine?: PersonaEngine | "auto";
+    /** ADR 0048 B4. */
+    pinned?: boolean;
+    archived?: boolean;
+    workspaceId?: string;
   }
 ): Promise<ThreadRecord> {
   const data = await apiJson<{ thread: ThreadRecord }>(`/api/threads/${encodeURIComponent(id)}`, {

@@ -22,7 +22,8 @@ export function statusQueues(threads: readonly ThreadRecord[], s: SidebarSignals
   const needsYou: SidebarRow[] = [];
   const running: SidebarRow[] = [];
   for (const thread of threads) {
-    if (thread.autoRunId) continue;
+    // Archived threads leave every list, as on the hub's badge (ADR 0048 B4).
+    if (thread.autoRunId || thread.archivedAt) continue;
     const row = classifySidebarRow(thread, s);
     if (row.state === "needs-you") needsYou.push(row);
     else if (row.state === "working") running.push(row);

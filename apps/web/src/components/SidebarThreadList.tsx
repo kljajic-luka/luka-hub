@@ -1,4 +1,5 @@
-import { ChevronDown, MoreHorizontal, X } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { Archive, ArchiveRestore, ChevronDown, FolderInput, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadRecord } from "../types.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
@@ -74,6 +75,7 @@ export function rowTooltip(row: SidebarRow): string {
   if (agent) parts.push(agent.name);
   if (row.diff) parts.push(`+${row.diff.additions} −${row.diff.deletions}`);
   if (row.readOnly) parts.push("Read-only");
+  if (row.thread.archivedAt) parts.push("Archived");
   return `${row.thread.title}\n${parts.filter(Boolean).join(" · ")}`;
 }
 
@@ -97,6 +99,103 @@ interface RowProps {
   onAskDelete: () => void;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
+  /** ADR 0048 B4 row actions; each shows only when its handler is given. */
+  onTogglePin?: () => void;
+  onToggleArchive?: () => void;
+  moveTargets?: ReadonlyArray<{ id: string; name: string }>;
+  onMove?: (workspaceId: string) => void;
+}
+
+/** The ⋯ menu (report 5.2): Pin, Rename, Move to project, Archive, Delete. */
+function ThreadMenu({
+  thread,
+  open,
+  onOpenChange,
+  onStartRename,
+  onAskDelete,
+  onTogglePin,
+  onToggleArchive,
+  moveTargets,
+  onMove
+}: {
+  thread: ThreadRecord;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onStartRename: () => void;
+  onAskDelete: () => void;
+  onTogglePin?: () => void;
+  onToggleArchive?: () => void;
+  moveTargets?: ReadonlyArray<{ id: string; name: string }>;
+  onMove?: (workspaceId: string) => void;
+}) {
+  const [moving, setMoving] = useState(false);
+  useEffect(() => {
+    if (!open) setMoving(false);
+  }, [open]);
+  const targets = (moveTargets ?? []).filter((w) => w.id !== thread.workspaceId);
+  const act = (fn: () => void) => () => {
+    onOpenChange(false);
+    fn();
+  };
+  return (
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label={`Actions for thread ${thread.title}`}
+          title="Thread actions"
+          className={`btn-icon btn-icon-sm absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
+            open ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="right" align="start" sideOffset={6} collisionPadding={12} className="menu anim-pop w-56 p-1">
+          {moving ? (
+            <>
+              <div className="menu-label">Move to project</div>
+              {targets.map((w) => (
+                <button key={w.id} type="button" className="menu-item" onClick={act(() => onMove?.(w.id))}>
+                  <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                </button>
+              ))}
+            </>
+          ) : (
+            <>
+              {onTogglePin && !thread.archivedAt && (
+                <button type="button" className="menu-item" onClick={act(onTogglePin)}>
+                  {thread.pinnedAt ? <PinOff aria-hidden className="h-4 w-4 text-fg-3" /> : <Pin aria-hidden className="h-4 w-4 text-fg-3" />}
+                  {thread.pinnedAt ? "Unpin" : "Pin"}
+                </button>
+              )}
+              <button type="button" className="menu-item" aria-keyshortcuts="F2" onClick={act(onStartRename)}>
+                <Pencil aria-hidden className="h-4 w-4 text-fg-3" />
+                Rename
+              </button>
+              {onMove && targets.length > 0 && (
+                <button type="button" className="menu-item" onClick={() => setMoving(true)}>
+                  <FolderInput aria-hidden className="h-4 w-4 text-fg-3" />
+                  Move to project…
+                </button>
+              )}
+              {onToggleArchive && (
+                <button type="button" className="menu-item" onClick={act(onToggleArchive)}>
+                  {thread.archivedAt ? <ArchiveRestore aria-hidden className="h-4 w-4 text-fg-3" /> : <Archive aria-hidden className="h-4 w-4 text-fg-3" />}
+                  {thread.archivedAt ? "Restore" : "Archive"}
+                </button>
+              )}
+              <button type="button" className="menu-item !text-danger-fg" onClick={act(onAskDelete)}>
+                <Trash2 aria-hidden className="h-4 w-4" />
+                Delete
+              </button>
+            </>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }
 
 /** One 28 px row on the Mac (44 px on touch): [status slot] [title] [meta or ⋯]. */
@@ -113,7 +212,11 @@ function ThreadRow({
   onFinishRename,
   onAskDelete,
   onConfirmDelete,
-  onCancelDelete
+  onCancelDelete,
+  onTogglePin,
+  onToggleArchive,
+  moveTargets,
+  onMove
 }: RowProps) {
   const t = row.thread;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -226,45 +329,21 @@ function ThreadRow({
         </div>
       )}
 
-      {!renaming && !confirmingDelete && menuOpen && (
-        <div className="absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-surface-overlay pl-1 shadow-[var(--shadow-elevated)]">
-          <button
-            type="button"
-            onClick={onStartRename}
-            className="h-6 rounded-sm px-2 text-meta font-medium text-fg hover:bg-surface-selected [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
-          >
-            Rename
-          </button>
-          <button
-            type="button"
-            onClick={onAskDelete}
-            className="h-6 rounded-sm px-2 text-meta font-medium text-danger-fg hover:bg-surface-selected [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
-          >
-            Delete
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMenu}
-            aria-label="Close thread actions"
-            className="btn-icon btn-icon-sm !h-6 !w-6 [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {!renaming && !confirmingDelete && !menuOpen && (
+      {!renaming && !confirmingDelete && (
         // Hover (or focus) swaps the meta for one ⋯ button; on touch it is always there.
-        <button
-          type="button"
-          onClick={onToggleMenu}
-          aria-label={`Actions for thread ${t.title}`}
-          aria-expanded={false}
-          title="Rename or delete"
-          className="btn-icon btn-icon-sm pointer-events-none absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 opacity-0 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
+        <ThreadMenu
+          thread={t}
+          open={menuOpen}
+          onOpenChange={(open) => {
+            if (open !== menuOpen) onToggleMenu();
+          }}
+          onStartRename={onStartRename}
+          onAskDelete={onAskDelete}
+          onTogglePin={onTogglePin}
+          onToggleArchive={onToggleArchive}
+          moveTargets={moveTargets}
+          onMove={onMove}
+        />
       )}
     </div>
   );
@@ -277,6 +356,11 @@ interface SidebarThreadListProps {
   onSelectThread: (thread: ThreadRecord) => void;
   onDeleteThread: (threadId: string) => void;
   onRenameThread?: (threadId: string, title: string) => void;
+  /** ADR 0048 B4 row actions. */
+  onPinThread?: (threadId: string, pinned: boolean) => void;
+  onArchiveThread?: (threadId: string, archived: boolean) => void;
+  onMoveThread?: (threadId: string, workspaceId: string) => void;
+  moveTargets?: ReadonlyArray<{ id: string; name: string }>;
   /** A project's own list under its row: no group heading, no folding. */
   headerless?: boolean;
   /** Rows beyond this many hide behind "Show N more" (newest first). */
@@ -293,6 +377,10 @@ export function SidebarThreadList({
   onSelectThread,
   onDeleteThread,
   onRenameThread,
+  onPinThread,
+  onArchiveThread,
+  onMoveThread,
+  moveTargets,
   headerless = false,
   limit
 }: SidebarThreadListProps) {
@@ -444,6 +532,10 @@ export function SidebarThreadList({
                     onDeleteThread(row.thread.id);
                   }}
                   onCancelDelete={() => setConfirmDeleteId(null)}
+                  onTogglePin={onPinThread ? () => onPinThread(row.thread.id, !row.thread.pinnedAt) : undefined}
+                  onToggleArchive={onArchiveThread ? () => onArchiveThread(row.thread.id, !row.thread.archivedAt) : undefined}
+                  moveTargets={moveTargets}
+                  onMove={onMoveThread ? (ws) => onMoveThread(row.thread.id, ws) : undefined}
                 />
               ))}
               {hiddenCount > 0 && (
