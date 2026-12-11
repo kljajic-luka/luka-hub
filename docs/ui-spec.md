@@ -79,10 +79,20 @@ The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Appl
 
 - **One list:** `apps/web/src/commands/appCommands.ts` holds every command once: palette text, shortcut, menu and section. The ⌘K palette, the keyboard and the Mac menu bar all read it. Add a command there and nowhere else.
 - **Mac menu bar:** the page sends the list over the bridge (`{cmd: "commands"}`) and `apps/mac/Sources/NativeMenus.swift` builds the items: **File** (New Thread, capture, sync), **View** (search, sidebar, inspector and its views, appearance), **Go** (Home, next thread that needs you, projects), **Agent** (switch, ask, review chains). **Help** has the macOS command search. An open menu never changes under the pointer; updates wait until it closes.
-- **Who owns the keys:** the Mac shell sets `__lukaMacMenus` before the page loads. Then the menu bar owns every command shortcut and the page leaves the keys alone, so a command runs once. In a browser the page handles them.
+- **Who owns the keys:** the Mac shell sets `__lukaMacMenus` before the page loads. Then the menu bar owns every ⌘ shortcut and the page leaves those keys alone, so a command runs once. ⌃O stays with the page: in a field macOS text editing takes a ⌃ key before the menu sees it. In a browser the page handles them all.
 - **Shortcuts:** ⌘N new thread · ⌘K search · ⌃⌘S or ⌘B sidebar · ⌥⌘I inspector · ⇧⌘D or ⌥⌘1 changes · ⌥⌘2 files · ⌥⌘3 context · ⌥⌘4 health · ⌃O transcript detail · ⌥⌘A next thread that needs you. The palette shows them on the right. Composer keys (⏎, ⌘⏎, ⇧⌘U, ⇧⌘Space) stay with the composer.
 - **Right-click:** thread rows, project rows, replies and the companion open an `NSMenu` (`showNativeMenu` in `commands/nativeMenus.ts`); the ⋯ and Hand off buttons open the same one. On text, links, images and fields WebKit's own menu stays (Copy, Look Up). In a browser, thread and project rows open the web menu instead.
 - **Proof:** `apps/web/test/appCommands.test.ts` (menus equal palette, no shared shortcut) and `node ops/qa/native-probe.mjs`, which presses every shortcut in the real app and counts the runs.
+
+### Mac window frame (ADR 0048 F2, report slice 27)
+
+- **One title bar, 52 pt.** The traffic lights, a glass sidebar button beside them and a glass inspector button at the right edge are native (`apps/mac/Sources/WindowChrome.swift`). Everything between is the page, right up to the window's edge. In a browser and on the iPhone nothing changes: the page shows its own two toggles.
+- **Insets:** the shell sets `data-mac-chrome` on `<html>` with `--mac-titlebar-h`, `--mac-inset-left` and `--mac-inset-right` in CSS px, before the first paint and again on resize, zoom and full screen. Anything that can reach a top corner of the window uses them.
+- **The thread header** measures its distance from both sides (`useTitlebarRow`) and pads only what is missing, so it also clears the native buttons while a panel springs or is dragged.
+- **Narrow windows:** when the space between the native controls is under 540 px, sound and transcript detail leave the header (both are in the View menu); under 300 px the note flag leaves too.
+- **Dragging:** a press on any empty pixel of the title bar moves the window; a double-click follows System Settings → Desktop & Dock. Buttons, fields and message text keep their own clicks (`isDragSpot` in `utils/windowDrag.ts`; `data-no-drag` opts an element out). An inactive window moves too.
+- **Never put an item in the `NSToolbar`.** It covers the bar and the page's buttons under it stop working. Add a title bar accessory instead.
+- **Proof:** `node ops/qa/native-probe.mjs` (overlaps at 420–1440 px, every frame of a panel's motion, a real click on every page button in the bar, the double-click). `node ops/qa/mac-app.mjs` opens a throwaway copy of the app to look at.
 
 ### Launch without a flash (ADR 0048 A4, report 6 item 7)
 - **Background first:** `index.html` paints the canvas colour (#131316 dark, #fbfcfd light) in an inline style before any CSS loads; the Mac window, the iPhone `HubBackground` colour and the splash use the same values.
@@ -323,13 +333,8 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 ### Inspector shell (ADR 0048 D1, report 5.4)
 - **Frame:** a right-edge panel, 340 px by default, 260–480 px with a 6 px drag handle on its leading edge (arrow keys nudge 8 px, double-click resets to 340). It pushes the thread when the window is at least 1100 px wide and overlays it (with the elevated shadow) from 1024 to 1099 px. Below 1024 px it stays a sheet (iPhone bottom sheet, iPad right sheet).
 - **Per project:** `{open, width, view}` is saved per project in `localStorage` under `luka_hub_inspector:<projectId>` (`utils/inspectorPrefs.ts`); the WKWebView keeps it across launches. It starts closed.
-<<<<<<< HEAD
 - **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu has the same commands.
-- **Motion:** only a pointer click on the toolbar button animates the width, with `--dur-inspector` (0.3 s) and `--ease-inspector`; keys, drags and Reduce Motion are instant. The feel session owns the curve.
-=======
-- **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu's **Show Inspector / Hide Inspector** (⌥⌘I) does the same and its title follows the page.
 - **Motion:** only a pointer click on the toolbar button animates the width, on the `slide` spring (0.3 s, bounce 0, `motion/useSpringSize.ts`); a second click mid-flight turns it around. Keys, drags and Reduce Motion are instant.
->>>>>>> c275bb3 (feat(web): finish motion tokens v2: list motion, header transition, Craft Lab springs, enforced gate checks)
 - **Proof:** the craft gate's `inspector` check (enforced): ⌥⌘I opens at 340 px with no running animation, the handle's arrow keys widen it, a reload keeps open and width for the project, ⌥⌘I closes with no animation, and a toolbar click runs the spring.
 
 ### Session overview (ADR 0048 D2, report 5.4)
