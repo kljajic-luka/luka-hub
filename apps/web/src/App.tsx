@@ -93,6 +93,8 @@ import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
+import { withHeaderTransition } from "./motion/viewTransition.ts";
+import { useSpringSize } from "./motion/useSpringSize.ts";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
 import type { InspectorView } from "./utils/inspectorPrefs.ts";
 import { changesSummary, contextSummary, healthSummary, lastTurnChangedFiles } from "./utils/inspectorOverview.ts";
@@ -425,6 +427,9 @@ export function App() {
   // Adaptive Layout Drawers & Modals
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
+  // The rail toggle springs the width (ADR 0048 E1); dragging the edge and key presses are instant.
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  useSpringSize(sidebarRef, sidebarCollapsed ? 56 : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
   const inspector = useInspectorShell(activeWorkspaceId);
   const inspectorLayoutMode = useInspectorLayout();
@@ -1566,19 +1571,22 @@ export function App() {
       activeWorkspaceIdRef.current = thread.workspaceId;
       activeThreadIdRef.current = thread.id;
       viewModeRef.current = "thread";
-      setActiveWorkspaceId(thread.workspaceId);
-      setActiveThreadId(thread.id);
-      setSelectedAgentForThread(
-        thread.id,
-        selectedAgentByThreadRef.current[thread.id] ?? thread.activeAgent ?? "claude"
-      );
-      setViewMode("thread");
-      setMobileNavOpen(false);
-      setErrorThreadIds((prev) => {
-        if (!prev.has(thread.id)) return prev;
-        const next = new Set(prev);
-        next.delete(thread.id);
-        return next;
+      // A click on another thread: the header title settles over 250 ms (report 4.6).
+      withHeaderTransition(() => {
+        setActiveWorkspaceId(thread.workspaceId);
+        setActiveThreadId(thread.id);
+        setSelectedAgentForThread(
+          thread.id,
+          selectedAgentByThreadRef.current[thread.id] ?? thread.activeAgent ?? "claude"
+        );
+        setViewMode("thread");
+        setMobileNavOpen(false);
+        setErrorThreadIds((prev) => {
+          if (!prev.has(thread.id)) return prev;
+          const next = new Set(prev);
+          next.delete(thread.id);
+          return next;
+        });
       });
       saveLastThreadId(thread.id);
       if (prevWs !== thread.workspaceId) {
@@ -4582,8 +4590,8 @@ export function App() {
     <div className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
       {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
-        style={{ width: sidebarCollapsed ? 56 : sidebarWidth }}
-        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] min-[900px]:flex [[data-resizing]_&]:transition-none"
+        ref={sidebarRef}
+        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r min-[900px]:flex"
       >
         {renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
         {!sidebarCollapsed && (
@@ -4623,7 +4631,7 @@ export function App() {
                 }
                 setCommandOpen(true);
               }}
-              className="hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-surface-hover sm:flex-initial sm:px-2"
+              className="thread-header-vt hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-surface-hover sm:flex-initial sm:px-2"
             >
               {booting ? (
                 <span className="truncate text-ui font-semibold text-fg-3">
@@ -4829,7 +4837,7 @@ export function App() {
 
         <div role="status" aria-atomic="true" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
           {toast && (
-            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-rise">
+            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-toast" data-motion="ambient">
               {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-success-fg" aria-hidden />
                 : toast.tone === "error" ? <AlertTriangle className="h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
                 : <Info className="h-4 w-4 shrink-0 text-fg-3" aria-hidden />}
@@ -5044,6 +5052,7 @@ export function App() {
                 )}
 
                 <QueueChips
+                  threadId={activeThreadId}
                   items={threadQueue}
                   sendingId={activeThreadId ? sendingQueue.get(activeThreadId) : undefined}
                   busy={busy}
@@ -5314,7 +5323,7 @@ export function App() {
                           aria-label={stopping ? "Stopping generation" : "Stop generation"}
                           title={stopping ? "Stopping…" : "Stop (Esc)"}
                           aria-keyshortcuts="Escape"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3"
                         >
                           {stopping ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Square className="h-3 w-3 fill-current" aria-hidden />}
                         </button>
@@ -5323,7 +5332,7 @@ export function App() {
                           type="submit"
                           disabled={!prompt.trim() || awaitingHistory}
                           aria-label="Send message"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>

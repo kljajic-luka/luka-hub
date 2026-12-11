@@ -392,7 +392,7 @@ function Meter({ w, size = "md" }: { w: QuotaWindow | undefined; size?: "md" | "
         className={`mt-1 w-full overflow-hidden rounded-full bg-surface-selected ${size === "md" ? "h-[7px]" : "h-[5px]"}`}
       >
         <div
-          className="h-full rounded-full transition-[width] duration-500 ease-out"
+          className="h-full rounded-full transition-[width] duration-[var(--dur-meter)] ease-[var(--ease-out)]"
           style={{ width: `${Math.max(s.pct, s.pct > 0 ? 2 : 0)}%`, background: fillColor(s.pct) }}
         />
       </div>
@@ -564,7 +564,7 @@ function PoolBar({ name, w }: { name: string; w: QuotaWindow | undefined }) {
       </span>
       <span className="mt-0.5 block h-[4px] overflow-hidden rounded-full bg-surface-selected">
         <span
-          className="block h-full rounded-full transition-[width] duration-500 ease-out"
+          className="block h-full rounded-full transition-[width] duration-[var(--dur-meter)] ease-[var(--ease-out)]"
           style={{ width: `${Math.max(used, used > 0 ? 4 : 0)}%`, background: fillColor(used) }}
         />
       </span>
@@ -780,7 +780,7 @@ export function UsageHeaderPill({
                   <span className="hidden text-caption text-fg-3 sm:inline">5h</span>
                   <span className="h-[4px] w-5 overflow-hidden rounded-full bg-surface-selected sm:w-7">
                     <span
-                      className="block h-full rounded-full transition-[width] duration-500 ease-out"
+                      className="block h-full rounded-full transition-[width] duration-[var(--dur-meter)] ease-[var(--ease-out)]"
                       style={{
                         width: `${Math.max(fiveState.pct, fiveState.pct > 0 ? 6 : 0)}%`,
                         background: fillColor(fiveState.pct)
@@ -803,7 +803,7 @@ export function UsageHeaderPill({
                   <span className="text-caption text-fg-3">W</span>
                   <span className="h-[4px] w-7 overflow-hidden rounded-full bg-surface-selected">
                     <span
-                      className="block h-full rounded-full transition-[width] duration-500 ease-out"
+                      className="block h-full rounded-full transition-[width] duration-[var(--dur-meter)] ease-[var(--ease-out)]"
                       style={{
                         width: `${Math.max(weekState.pct, weekState.pct > 0 ? 6 : 0)}%`,
                         background: fillColor(weekState.pct)

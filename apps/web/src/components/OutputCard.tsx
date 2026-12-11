@@ -78,7 +78,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
               src={url}
               alt={output.title}
               loading="lazy"
-              className="h-full w-full object-contain transition-transform duration-200 group-hover:scale-[1.02]"
+              className="h-full w-full object-contain transition-transform duration-[var(--dur-select)] ease-[var(--ease-out)] group-hover:scale-[1.02]"
             />
           </div>
         )}

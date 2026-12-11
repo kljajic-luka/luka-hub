@@ -135,3 +135,45 @@ describe("craft token lint", () => {
     expect(compareToBaseline(hits, { "hex apps/web/src/A.tsx": 1 }).over.map((o) => o.key)).toEqual(["hex apps/web/src/A.tsx"]);
   });
 });
+
+describe("craft gate: motion ceiling (ADR 0048 E1)", () => {
+  type Ceiling = { file: string; line: number; text: string };
+  type MotionMod = {
+    ceilingInCss(text: string, file?: string): Ceiling[];
+    ceilingInScript(text: string, file: string): Ceiling[];
+    motionCeiling(root: string): Ceiling[];
+  };
+  const motion = () => import(pathToFileURL(path.join(QA, "motion.mjs")).href) as Promise<MotionMod>;
+
+  it("flags a UI token or literal above 300 ms, not sheets, toasts, moments or loops", async () => {
+    const { ceilingInCss } = await motion();
+    const css = [
+      ":root {",
+      "  --dur-appear: 350ms;",
+      "  --dur-slide: 0.3s;",
+      "  --dur-sheet: 500ms;",
+      "  --dur-sheet-out: 350ms;",
+      "  --dur-toast: 400ms;",
+      "  --moment-pulse: 600ms;",
+      "  --loop-spin: 1.2s;",
+      "}",
+      ".a { transition: opacity 120ms ease, width 0.5s ease; }",
+      ".b { animation: spin 1.2s linear infinite; }",
+      ".c { animation: rise 200ms ease 400ms; }",
+      "/* craft-allow: a deliberate slow drift */",
+      ".d { transition: left 2s linear; }"
+    ].join("\n");
+    expect(ceilingInCss(css).map((h) => h.line)).toEqual([2, 10]);
+  });
+
+  it("flags literal durations in components", async () => {
+    const { ceilingInScript } = await motion();
+    const tsx = ['<div className="transition-[width] duration-500" />', '<div className="duration-200 duration-[2000ms]" />', 'style={{ transition: "stroke-dashoffset 400ms ease-out" }}', 'style={{ transition: "width var(--dur-meter) var(--ease-out)" }}'].join("\n");
+    expect(ceilingInScript(tsx, "x.tsx").map((h) => `${h.line} ${h.text}`)).toEqual(["1 duration-500", "2 duration-[2000ms]", expect.stringMatching(/^3 /)]);
+  });
+
+  it("the app is under the ceiling", async () => {
+    const { motionCeiling } = await motion();
+    expect(motionCeiling(path.resolve(import.meta.dirname, "../../.."))).toEqual([]);
+  });
+});

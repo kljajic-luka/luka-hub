@@ -35,7 +35,7 @@ export function PhaseTrack({
             {idx > 0 && (
               <span
                 aria-hidden
-                className={`h-px transition-colors duration-200 motion-reduce:transition-none ${
+                className={`h-px transition-colors duration-[var(--dur-status)] ${
                   compact ? "w-2" : "w-3"
                 } ${
                   isStepDone || isCurrent
@@ -45,7 +45,7 @@ export function PhaseTrack({
               />
             )}
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium transition-colors duration-200 motion-reduce:transition-none ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium transition-colors duration-[var(--dur-status)] ${
                 isCurrent
                   ? "bg-accent-tint text-accent-fg"
                   : isStepDone

@@ -151,7 +151,7 @@ export function ContextRing({
               strokeLinecap="round"
               strokeDasharray={circumference}
               strokeDashoffset={dashOffset}
-              style={{ transition: "stroke-dashoffset 400ms ease-out" }}
+              style={{ transition: "stroke-dashoffset var(--dur-meter) var(--ease-out)" }}
             />
           </svg>
           {pctLabel && <span className="hidden tabular-nums sm:inline">{pctLabel}</span>}
@@ -184,7 +184,7 @@ export function ContextRing({
             </div>
             <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-surface-selected">
               <div
-                className="h-full rounded-full transition-[width] duration-300"
+                className="h-full rounded-full transition-[width] duration-[var(--dur-meter)] ease-[var(--ease-out)]"
                 style={{
                   width: `${Math.max(Math.round(fraction * 100), fraction > 0 ? 2 : 0)}%`,
                   background: strokeColor

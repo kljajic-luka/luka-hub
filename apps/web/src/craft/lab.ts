@@ -5,6 +5,7 @@
  */
 import type { HapticEvent, HapticKind } from "../utils/haptics.ts";
 import { springEasing } from "./spring.ts";
+import { SPRING_VARS, type SpringName } from "../motion/tokens.ts";
 
 export type LabTheme = "dark" | "light";
 
@@ -35,11 +36,26 @@ export interface Oklch {
   alpha?: string;
 }
 
-export interface LabMotion {
-  pressScale: number;
-  appearMs: number;
+export interface LabSpring {
+  ms: number;
   bounce: number;
 }
+
+/** Press scale plus the springs that were moved (motion tokens v2, ADR 0048 E1). */
+export interface LabMotion {
+  pressScale: number;
+  springs: Partial<Record<SpringName, LabSpring>>;
+}
+
+/** The longest a spring may be tuned to: 300 ms for UI springs, more for the hop (a moment). */
+export const LAB_SPRING_MAX_MS: Record<SpringName, number> = {
+  release: 300,
+  select: 300,
+  appear: 300,
+  slide: 300,
+  header: 300,
+  hop: 600
+};
 
 export interface LabState {
   colors: Record<LabTheme, Partial<Record<LabColor, Oklch>>>;
@@ -62,12 +78,17 @@ export function formatOklch(v: Oklch): string {
 }
 
 export function labMotionCss(m: LabMotion): Record<string, string> {
-  return {
-    "--press-scale": round(m.pressScale, 3),
-    "--dur-appear": `${Math.round(m.appearMs)}ms`,
-    "--spring-bounce": round(m.bounce, 2),
-    "--spring-soft": springEasing(m.bounce)
-  };
+  const out: Record<string, string> = { "--press-scale": round(m.pressScale, 3) };
+  for (const [name, spring] of Object.entries(m.springs) as Array<[SpringName, LabSpring]>) {
+    const vars = SPRING_VARS[name];
+    const ms = Math.min(LAB_SPRING_MAX_MS[name], Math.max(50, Math.round(spring.ms)));
+    const bounce = Math.min(0.4, Math.max(0, spring.bounce));
+    // One spring, three tokens: script reads the pair, CSS uses the same spring as an easing.
+    out[vars.dur] = `${ms}ms`;
+    out[vars.bounce] = round(bounce, 2);
+    out[vars.easing] = springEasing(bounce);
+  }
+  return out;
 }
 
 function decls(vars: Record<string, string>): string {

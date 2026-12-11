@@ -10,6 +10,7 @@ import {
   type RefObject
 } from "react";
 import { usePrefersReducedMotion } from "../mascot/PixelBuddyCanvas.tsx";
+import { durationToken, hopsForRun } from "../motion/tokens.ts";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type {
   AgentActivityItem,
@@ -530,22 +531,40 @@ export function LivingBuddy({
     if (walkRef.current.x > maxX) setWalk((w) => ({ ...w, x: maxX, ms: 0 }));
   }, [maxX]);
 
-  // ---- Hop on done (a single moment, Web Animations so the rig never remounts) -------
+  // ---- Hop on done (report 4.6): one moment, only after a run of over a minute -------
+  // Web Animations so the rig never remounts. Up on ease-out, down on the hop spring
+  // (`--moment-hop`, `--bounce-hop`): the landing overshoots a little, which reads as a squash.
 
   const bodyRef = useRef<HTMLSpanElement | null>(null);
+  const runStartRef = useRef<number | null>(null);
+  const lastRunMsRef = useRef(0);
+  useEffect(() => {
+    if (streaming) {
+      if (runStartRef.current === null) {
+        const started = startedAt ? Date.parse(startedAt) : Number.NaN;
+        runStartRef.current = Number.isFinite(started) ? started : Date.now();
+      }
+      return;
+    }
+    if (runStartRef.current !== null) {
+      lastRunMsRef.current = Date.now() - runStartRef.current;
+      runStartRef.current = null;
+    }
+  }, [streaming, startedAt]);
   useEffect(() => {
     if (!finishActive || reducedMotion) return;
+    if (!hopsForRun(lastRunMsRef.current)) return;
     const el = bodyRef.current;
     if (!el || typeof el.animate !== "function") return;
+    const css = getComputedStyle(document.documentElement);
+    const landing = css.getPropertyValue("--spring-hop").trim() || "ease-out";
     const anim = el.animate(
       [
-        { transform: "none", offset: 0 },
-        { transform: "scale(1.06, 0.9)", offset: 0.16 },
-        { transform: "translateY(-9px) scale(0.97, 1.04)", offset: 0.44 },
-        { transform: "translateY(0) scale(1.04, 0.95)", offset: 0.7 },
+        { transform: "none", offset: 0, easing: css.getPropertyValue("--ease-out").trim() || "ease-out" },
+        { transform: "translateY(-9px) scale(0.97, 1.04)", offset: 0.3, easing: landing },
         { transform: "none", offset: 1 }
       ],
-      { duration: 620, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", delay: 120 }
+      { duration: durationToken("--moment-hop", 400) * 1000, delay: 120 }
     );
     return () => anim.cancel();
   }, [finishActive, reducedMotion]);
@@ -708,7 +727,7 @@ export function LivingBuddy({
   if (!shown) return null;
 
   return (
-    <div ref={laneRef} className="buddy-lane pointer-events-none" data-step={step} data-companion={prefs.mode} data-rig={rigState}>
+    <div ref={laneRef} className="buddy-lane pointer-events-none" data-motion="ambient" data-step={step} data-companion={prefs.mode} data-rig={rigState}>
       {/* One polite live region: needs you, done and failed only. */}
       <span className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}

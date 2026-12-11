@@ -658,7 +658,7 @@ export function WorkspaceSidebar({
                     aria-label={isOpen ? `Close ${ws.name}` : `Open ${ws.name}`}
                     className="flex h-full w-6 shrink-0 items-center justify-center rounded-sm pl-1 text-fg-3 hover:text-fg"
                   >
-                    <ChevronRight aria-hidden className={`h-3 w-3 transition-transform duration-150 motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`} />
+                    <ChevronRight aria-hidden className={`h-3 w-3 transition-transform duration-[var(--dur-hover)] ${isOpen ? "rotate-90" : ""}`} />
                   </button>
                   <button
                     type="button"

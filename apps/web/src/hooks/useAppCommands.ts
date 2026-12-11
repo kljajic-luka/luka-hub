@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { buildCommands, commandForKey, type AppCommand, type CommandActions, type CommandState } from "../commands/appCommands.ts";
 import { keepsWebKitMenu, macMenus, wireCommands, type NativeWindow } from "../commands/nativeMenus.ts";
+import { markKeyboardAction } from "../motion/governor.ts";
 
 const OLD_SHELL_CALLS = {
   __lukaNewThread: "new-thread",
@@ -36,7 +37,12 @@ export function useAppCommands(state: CommandState, actions: CommandActions): Ap
       command.run();
       return true;
     };
-    win.__lukaRunCommand = (id) => run(commandsRef.current.find((c) => c.id === id));
+    win.__lukaRunCommand = (id) => {
+      // A menu command never reaches the page as a key press; its result is instant all the
+      // same (ADR 0048 E1, principle P7).
+      markKeyboardAction();
+      return run(commandsRef.current.find((c) => c.id === id));
+    };
     // A Mac app built before F1 calls these by name from its fixed menu.
     for (const [name, id] of Object.entries(OLD_SHELL_CALLS)) win[name as keyof typeof OLD_SHELL_CALLS] = () => void win.__lukaRunCommand?.(id);
     const onKey = (e: KeyboardEvent) => {

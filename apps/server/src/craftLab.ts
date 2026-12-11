@@ -25,7 +25,7 @@ export interface CraftColorEdit {
 
 export interface CraftSave {
   colors?: CraftColorEdit[];
-  /** Motion tokens: `--press-scale`, `--dur-*`, `--spring-soft`, `--spring-bounce`. */
+  /** Motion tokens: `--press-scale`, `--dur-x`, `--bounce-x`, `--spring-x` (and the hop's `--moment-hop`). */
   motion?: Record<string, string>;
   haptics?: Record<string, string>;
   note?: string;
@@ -42,15 +42,27 @@ export class CraftLabError extends Error {
 
 const OKLCH_STRICT =
   /^oklch\(\s*\d{1,3}(?:\.\d+)?%\s+(?:0|0?\.\d+)\s+\d{1,3}(?:\.\d+)?(?:\s*\/\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\)$/;
+const MS = /^\d{1,3}ms$/;
+const BOUNCE = /^(?:0|0?\.\d{1,3})$/;
+const EASING = /^linear\([\d.,%\s]{3,2000}\)$/;
+/** Motion tokens v2 (ADR 0048 E1): each spring is a duration, a bounce and the same spring as an easing. */
 const MOTION_RULES: Record<string, RegExp> = {
   "--press-scale": /^(?:0\.(?:8[5-9]|9\d?)\d*|1(?:\.0+)?)$/,
-  "--spring-bounce": /^(?:0|0?\.\d{1,3})$/,
-  "--spring-soft": /^(?:linear\([\d.,%\s]{3,2000}\)|cubic-bezier\(\s*-?[\d.]+\s*,\s*-?[\d.]+\s*,\s*-?[\d.]+\s*,\s*-?[\d.]+\s*\))$/,
-  "--dur-press": /^\d{1,4}ms$/,
-  "--dur-select": /^\d{1,4}ms$/,
-  "--dur-appear": /^\d{1,4}ms$/,
-  "--dur-exit": /^\d{1,4}ms$/
+  "--dur-press": MS,
+  "--dur-exit": MS,
+  ...Object.fromEntries(
+    ["release", "select", "appear", "slide", "header"].flatMap((name) => [
+      [`--dur-${name}`, MS],
+      [`--bounce-${name}`, BOUNCE],
+      [`--spring-${name}`, EASING]
+    ])
+  ),
+  "--moment-hop": MS,
+  "--bounce-hop": BOUNCE,
+  "--spring-hop": EASING
 };
+/** No UI motion token above 300 ms; the hop is a moment and may run longer (principle P7 table). */
+const MOTION_MAX_MS: Record<string, number> = { "--moment-hop": 600 };
 
 export function validateCraftSave(body: unknown): CraftSave {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new CraftLabError(400, "Expected a JSON object");
@@ -76,6 +88,9 @@ export function validateCraftSave(body: unknown): CraftSave {
       const rule = MOTION_RULES[name];
       if (!rule) throw new CraftLabError(400, `Not a motion token: ${name}`);
       if (typeof value !== "string" || !rule.test(value.trim())) throw new CraftLabError(400, `${name}: bad value`);
+      if (rule === MS && Number.parseInt(value, 10) > (MOTION_MAX_MS[name] ?? 300)) {
+        throw new CraftLabError(400, `${name}: at most ${MOTION_MAX_MS[name] ?? 300}ms`);
+      }
       save.motion[name] = value.trim();
     }
   }
