@@ -20,12 +20,11 @@ struct RunLiveActivity: Widget {
         DynamicIslandExpandedRegion(.trailing) {
           RunClock(state: state).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).padding(.trailing, 4)
         }
-        DynamicIslandExpandedRegion(.center) {
-          Text(state.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-        }
         DynamicIslandExpandedRegion(.bottom) {
           VStack(alignment: .leading, spacing: 2) {
+            Text(state.title).font(.subheadline.weight(.semibold)).lineLimit(1)
             StepText(state: state, stale: context.isStale).font(.subheadline).lineLimit(2)
+              .foregroundStyle(state.phase == .needsYou ? RunStyle.attention : .primary)
             SourceText(state: state).font(.caption).foregroundStyle(.secondary).lineLimit(1)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -108,8 +107,6 @@ private struct StepText: View {
     // iOS has paused the app, so the step may have moved on (no push updates yet).
     if stale, state.phase == .working {
       Text("Last seen: \(state.step)").foregroundStyle(.secondary)
-    } else if state.phase == .needsYou {
-      Text(state.step.isEmpty ? "Waiting for your answer" : state.step)
     } else {
       Text(state.step)
     }
@@ -120,7 +117,7 @@ private struct SourceText: View {
   let state: RunActivityAttributes.ContentState
 
   var body: some View {
-    Text([state.phase == .needsYou ? "Needs you" : "", state.agent, state.project, state.others > 0 ? "\(state.others) more" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+    Text(state.project)
   }
 }
 
@@ -132,8 +129,12 @@ private struct RunClock: View {
     if let worked = state.worked {
       Text(Duration.seconds(Int(worked)), format: .time(pattern: worked >= 3600 ? .hourMinuteSecond : .minuteSecond))
     } else if state.phase == .working || state.phase == .needsYou {
-      Text(timerInterval: state.since...state.since.addingTimeInterval(12 * 3600), countsDown: false)
-        .multilineTextAlignment(.trailing)
+      // A running clock asks for all the width there is; this keeps it to what "0:00:00" needs.
+      Text("0:00:00").hidden().overlay(alignment: .trailing) {
+        Text(timerInterval: state.since...state.since.addingTimeInterval(12 * 3600), countsDown: false)
+          .multilineTextAlignment(.trailing)
+          .lineLimit(1)
+      }
     }
   }
 }

@@ -104,6 +104,8 @@ import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
+import { useRunActivity } from "./hooks/useRunActivity.ts";
+import { POLL_RUNS_EVENT } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { QueueChips } from "./components/composer/QueueChips.tsx";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
@@ -336,6 +338,9 @@ function deriveThreadTitle(prompt: string): string {
   return clean.length > 48 ? `${clean.slice(0, 45)}...` : clean;
 }
 
+/** Before the first poll: not the same as "no thread has a status". */
+const NO_STATUSES: ReadonlyMap<string, ThreadStatusView> = new Map();
+
 export function App() {
   useMobileViewport();
   const canAutoReloadRef = useRef(true);
@@ -546,7 +551,7 @@ export function App() {
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
   const [unseenUpdates, setUnseenUpdates] = useState<UnseenThreadUpdate[]>([]);
   /** The hub's five-state thread status (ADR 0048 A5); absent = idle. */
-  const [threadStatuses, setThreadStatuses] = useState<ReadonlyMap<string, ThreadStatusView>>(() => new Map());
+  const [threadStatuses, setThreadStatuses] = useState<ReadonlyMap<string, ThreadStatusView>>(NO_STATUSES);
   const [pendingReviewItems, setPendingReviewItems] = useState<PendingReviewSummary[]>([]);
   const pendingReviewRef = useRef(new Set<string>());
   const pendingJumpMessageRef = useRef<{ threadId: string; messageId: string } | null>(null);
@@ -1386,10 +1391,14 @@ export function App() {
       if (typeof document !== "undefined" && !document.hidden) void poll();
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // The iPhone app asks while it is off screen with a run on the Lock Screen (ADR 0048 F6).
+    const onAsked = () => void poll();
+    window.addEventListener(POLL_RUNS_EVENT, onAsked);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener(POLL_RUNS_EVENT, onAsked);
     };
   }, [anyRunBusy, viewMode, loadThreadMessages]);
 
@@ -4001,6 +4010,9 @@ export function App() {
   useEffect(() => {
     postNeedsYouBadge(statusQueue.needsYou.length);
   }, [statusQueue.needsYou.length]);
+
+  // The iPhone's run Live Activity (ADR 0048 F6), once the threads and the first poll are in.
+  useRunActivity({ ready: !booting && threadStatuses !== NO_STATUSES, queues: statusQueue, runs: combinedActiveRuns, statuses: threadStatuses, workspaces });
 
   const worktreesByThread = useMemo(() => {
     const map: Record<string, ThreadWorktreeSummary> = {};

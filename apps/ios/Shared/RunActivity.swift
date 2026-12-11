@@ -13,16 +13,14 @@ struct RunActivityAttributes: ActivityAttributes {
     var threadId: String
     var title: String
     var project: String
-    var agent: String
-    /// The live step, the question, or how it ended.
+    /// The kind of work or the plan's item, or how it ended. The page keeps prompt text, code
+    /// and questions out of it (`apps/web/src/utils/runActivity.ts`).
     var step: String
     var phase: Phase
     /// When this phase began: the run's start, or when the question was asked.
     var since: Date
     /// How long the run took, once it is over.
     var worked: TimeInterval?
-    /// Other threads running or waiting.
-    var others: Int
 
     var threadURL: URL? { URL(string: "lukahub://thread/\(threadId)") }
   }

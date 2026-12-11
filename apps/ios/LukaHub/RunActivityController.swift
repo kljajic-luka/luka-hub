@@ -22,10 +22,49 @@ final class RunActivityController {
   private var heartbeat: Timer?
   /// Updates run one after another, so an older one can't land last.
   private var queue: Task<Void, Never>?
+  /// Asks the page for the runs now; off screen it does not poll by itself.
+  var askPage: (() -> Void)?
+  private var asking: Timer?
+  private var borrowed = UIBackgroundTaskIdentifier.invalid
+  private var observers: [NSObjectProtocol] = []
 
   init() {
     // One left over from the last launch: take it over, the page corrects it once it has loaded.
     activity = Activity<RunActivityAttributes>.activities.first { $0.activityState == .active || $0.activityState == .stale }
+    let center = NotificationCenter.default
+    observers = [
+      center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.borrowTime() }
+      },
+      center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.returnTime() }
+      }
+    ]
+  }
+
+  deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+  /// iOS lends an app about half a minute after it leaves the screen. With a run on show the
+  /// page keeps asking the hub for that long, so a run that ends or asks right then still shows.
+  private func borrowTime() {
+    guard heartbeat != nil, borrowed == .invalid else { return }
+    borrowed = UIApplication.shared.beginBackgroundTask(withName: "Run Live Activity") { [weak self] in
+      MainActor.assumeIsolated { self?.returnTime() }
+    }
+    asking = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        if self.heartbeat == nil { self.returnTime() } else { self.askPage?() }
+      }
+    }
+  }
+
+  private func returnTime() {
+    asking?.invalidate()
+    asking = nil
+    guard borrowed != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(borrowed)
+    borrowed = .invalid
   }
 
   func receive(_ raw: [String: Any]?) {
@@ -54,12 +93,10 @@ final class RunActivityController {
       threadId: threadId,
       title: raw["title"] as? String ?? "",
       project: raw["project"] as? String ?? "",
-      agent: raw["agent"] as? String ?? "",
       step: raw["step"] as? String ?? "",
       phase: phase,
       since: Date(timeIntervalSince1970: since / 1000),
-      worked: (raw["workedMs"] as? Double).map { $0 / 1000 },
-      others: raw["others"] as? Int ?? 0
+      worked: (raw["workedMs"] as? Double).map { $0 / 1000 }
     )
   }
 

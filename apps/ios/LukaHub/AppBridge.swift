@@ -143,6 +143,9 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     case "needsYou":
       if let count = body["count"] as? Int { setBadge(count) }
     case "runActivity":
+      runActivity.askPage = { [weak webView = message.webView] in
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('luka-poll-runs'))")
+      }
       runActivity.receive(body["activity"] as? [String: Any])
     case "theme":
       if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
