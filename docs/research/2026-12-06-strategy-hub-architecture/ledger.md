@@ -37,7 +37,7 @@
 | S26 | Show pull requests and CI failures in the attention inbox | partial | `apps/server/src/watch/github.ts#If-None-Match`, `apps/web/src/components/CompanyHub.tsx#inboxFilter`. Missing: they appear in the Morning Brief only, not as inbox rows. |
 | S27 | Shape Up style pitches with appetite and no-gos | open | |
 | S28 | A weekly shipping digest and a deterministic "what next" | open | |
-| S29 | A design token contract that keeps agents on style | partial | `docs/ui-spec.md#--bg-canvas`. Missing: a check that fails on off-spec values. |
+| S29 | A design token contract that keeps agents on style | built | `docs/ui-spec.md#--color-…`, `ops/qa/craft/lint.mjs#export function lintTokens`. The token contract is OKLCH v2 (ADR 0048) and `npm run craft` fails CI on raw colours, ad-hoc radii and contrast failures. |
 | S30 | Push to the phone when a run finishes, fails or needs you | built | `apps/server/src/notifications.ts#export class HubNotificationService`, `apps/server/src/watch/push.ts#ntfy` (ADR 0024, ADR 0039). Pushes Needs you, Done, Error, Stalled, Quota wall, and PR ready/CI/merged with deep links, action buttons, presence suppression, and quiet hours. |
 | S31 | A command palette with prefixes, highlighted matches and recency ranking | partial | `apps/web/src/components/CommandPalette.tsx#group: "Navigation"`. Missing: prefixes, highlights and ranking. |
 | S32 | Queue follow-ups while a run is working, and collapse tool activity | built | `apps/web/src/App.tsx#queuedPrompts`, `apps/web/src/components/ThinkingActivityPanel.tsx#ThinkingActivityPanel` |
