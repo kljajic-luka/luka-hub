@@ -225,6 +225,13 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Not built yet:** "generating" and "missing" states on the file card (outputs only arrive when a run ends), and number keys on the approval card.
 - **Proof:** `ops/qa/scripts/question-card.mjs` answers a two-question card with the keyboard alone and checks that the height holds, the record line, Esc and type-to-steer, and the 44 pt rows at 390.
 
+### Composer: queue, steer, stop (ADR 0048 C6, report 5.5)
+- **While an agent runs:** ⏎ queues the message as a chip above the composer. ⌘⏎ (Ctrl+⏎) stops the run and sends the message at once (Luka's choice). Esc stops the run, from the composer or anywhere in the thread unless a field, card, menu or dialog takes the key. The placeholder says all three. Idle: ⏎ and ⌘⏎ send, ⇧⏎ is a new line, and ↑ in an empty composer brings back the last prompt. `utils/composerKeys.ts` holds the mapping.
+- **Queued chips** (`components/composer/QueueChips.tsx`) sit above the composer, accent-tinted, with Stop & send, ✎ and ✕. ✎ moves the text back into the composer. They go out in order when the run ends.
+- **Controls stay put:** one primary slot (Send, Stop or Sending) and no extra Queue button. The mic keeps its 32 px slot while dictating, with the timer and transcription progress floating above it. Recent recordings sit at the start of the right-hand group, so appearing there moves nothing.
+- The field grows with `field-sizing: content` up to 200 px; there's no JS autosize.
+- **Proof:** the craft gate's `composer` check (enforced) records every control's x position while idle, running and dictating (Chrome's fake microphone), and requires them to be equal. It also checks that ⏎ queues an editable chip, that ⌘⏎ steers, and that Esc stops the agent within 300 ms of the keypress (72 ms locally).
+
 ### Scroll pinning (ADR 0048 C3, report 5.3 and P11)
 - **Following:** the thread follows a stream only while pinned to the bottom. Any upward intent stops it: a wheel or touch move of 1 px, ↑ / PageUp / Home, or dragging the scrollbar up (`useThreadScrollLock`). Scrolling back within 28 px of the bottom, End, or **Jump to latest** pins it again.
 - **Jump to latest:** a pill above the composer while not pinned ("Streaming…" during a run), committed within 100 ms of leaving the bottom.

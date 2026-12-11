@@ -36,6 +36,11 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
 
 13. **Focused sessions (added 2026-12-11):** the icon and mascot (E5, E6), motion/haptics/sound (E1, E3, E4) and iPhone typing and sheets (F4, F5) are built in their own sessions on Fable 5.2, not inside the phase sessions. Phases still run one at a time. See "Focused sessions" in the execution plan.
 
+14. **Phase C decisions (Luka, 2026-12-11):**
+    - **Density (⌃O) is per thread.** Each thread remembers Summary, Normal or Verbose; new threads start Normal.
+    - **iPhone and Mac notifications:** Needs you and failed always notify. Done notifies only for runs over 60 s. Nothing notifies while Luka is looking at that thread.
+    - **⌘⏎ while an agent runs** stops it, then sends the message at once (⏎ alone queues it).
+
 ## Consequences
 
 - Every phase is reviewable on its own and the app keeps working between PRs; no big-bang branch.

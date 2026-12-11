@@ -80,7 +80,7 @@ Kickoff: below, after the Phase B kickoff.
 | D4 | Changes drill-in part 2 [19] |
 | D5 | Files and Context drill-ins [20] |
 
-Kickoff: not written yet.
+Kickoff: below, after the Phase C kickoff.
 
 ### Phase E: feel, accessibility, identity
 
@@ -237,6 +237,55 @@ You're starting Phase C (thread and waiting) of the premium craft redesign of Lu
 Then post the phase gallery in a hub thread, write the Phase D kickoff into the execution plan in this shape, update `STATE.md`, and finish with "Finalized" or the exact next moves.
 
 Ask Luka (interactive questions, recommended option first) only when a decision isn't covered by ADR 0048 or the report. For example: whether ⌃O density is per thread or global, or which completion notifications the iPhone should get.
+
+## Phase D kickoff (copy everything below the line into a new Claude Code session in this repo)
+
+---
+
+You're starting Phase D (inspector) of the premium craft redesign of Luka Hub: the React web app in `apps/web`, wrapped by the Mac app in `apps/mac` and the iPhone app in `apps/ios`. Phases A, B and C are built. Use what they give you rather than rebuilding it.
+
+**Read first, in this order:**
+1. `AGENTS.md`, `docs/LESSONS.md` and `docs/adr/0048-premium-craft-redesign.md` (decision 14 holds Luka's Phase C choices).
+2. In `docs/ideas/2026-12-11-premium-craft-execution-plan.md`: the "How every phase session works" rules and the Phase D table.
+3. In `docs/research/2026-12-11-ux-premium-craft/text.md`: section 5.4 (inspector: a session overview of four cards, then drill in) and 7 Phase D, the acceptance checks for slices 16–20.
+4. `docs/ui-spec.md`, especially the Phase C thread sections: turn anatomy, streaming, scroll pinning, waiting timeline, cards and composer.
+5. **Luka's craft notes, before anything else you change.** With the hub running, open `GET /api/findings?invariant=craft`. Each note has a PNG under `.hub/craft-notes/`, the component name and his words. Act on the ones about the inspector, Changes and Files, and say in the PR which notes a slice settles. (At the end of Phase C there were none.)
+
+**What Phases A to C left you:**
+- **Inspector today:** `InspectorPanel.tsx` (340 px aside at ≥ 1024 px, a sheet below), `DiffDrawer.tsx` (the worktree diff), `ContextRing.tsx` (context budget in the composer) and `MarkdownFileSheet.tsx`. `App.tsx` is still about 5,500 lines: extract the inspector rather than growing it. C1–C6 moved thread parts out to `components/thread/` and `components/composer/`; follow that.
+- **Per-turn data:** every finished turn carries `changedFiles` and `durationMs`. Live turns build file chips from `activity` plus the worktree's git status (`buildLiveFileChips`). "Last turn" scope can start from the latest turn's `changedFiles`.
+- **Edit chips and the run footer** (C1) already link to a file's diff (`onOpenFileDiff`). The Changes drill-in should be where they land.
+- **Craft gate:** `npm run craft` (`ops/qa/craft/config.mjs`). `stream-perf`, `stream-shift` and `composer` are enforced; keep them green. `thread-open` is a report (859 ms on the CI runner, 228 ms locally) until a windowed thread. Add a check for "⌥⌘I runs no animation" (`keyboard-motion` is a report until E1).
+- **QA kit:** `ops/qa/shots.mjs --script` scripts get `{ page, width, theme, route, base, assert, control, record, agyReplay }`. `--record` (and `craft:gallery --record`) makes an APNG recording. `page.addInitScript(source)` stubs a fetch before the page loads. `ops/qa/scripts/*.mjs` from Phase C show how to drive a real replayed run (`agy-replay` with `{"replay":{"everyTurn":true}}` and `{"replay":{"sleep":ms}}`).
+- **Notifications:** web `Notification` → native on the Mac and the iPhone (`notify` in `AppBridge.swift`), tag `thread:<id>` opens the thread.
+
+**Lessons from Phase C:**
+- The gallery's "before" build runs main's QA kit, which may not pass the arguments a new script expects. Write any fixture file before the gallery starts (each Phase C script has `node ops/qa/scripts/NAME.mjs FILE`).
+- CI's runner is 3–4× slower than the Mac mini for page work: read a new timing check's number from the PR's `verify` log before enforcing it.
+- React can reuse a card's root element for its answered state: a ResizeObserver on "the card" keeps measuring the record unless it checks the card is still pending.
+- Moving focus inside a keydown doesn't carry the typed letter under CDP: insert it (`document.execCommand("insertText")`), which also keeps undo.
+- The shots contrast check skips text whose computed colour is `oklch(…)` (it only parses rgb and `color(srgb …)`); background-clipped text is judged by its gradient now. Fixing the parser may surface new contrast notes.
+- Start long checks with the tool's background option, not a bare `&`.
+
+**Goal:** make the right-hand inspector a calm session overview that answers "what changed, what's loaded, is anything wrong" at a glance, and let Luka review and steer changes without leaving the thread. Ship slices D1 to D5 as separate PRs, in this order:
+- **D1: inspector shell.** 340 px default, 260–480 px with a drag handle (double-click resets), width and open state per project, push at ≥ 1100 px and overlay below, ⌥⌘I, ⌥⌘1–4, Esc back, a "Show Inspector" menu item on the Mac.
+- **D2: session overview cards.** Changes, Files, Context and Health, each with a live headline.
+- **D3: Changes drill-in, part 1.** Scope selector (Last turn / All / Branch), unified diff with per-file collapse, "N of M viewed".
+- **D4: Changes drill-in, part 2.** Revert or stage per hunk through the backend, and hover-+ comments batched and sent with ⌘↩.
+- **D5: Files and Context drill-ins.** Files grouped by run with a wide preview. Context meter with a category bar, loaded memory files (editable, with undo) and "learned this session".
+
+**Done means:**
+- Width and open state persist per project, ⌥⌘I runs no animation, and the toolbar toggle animates with the 0.3 s spring.
+- Changes counts equal `git diff --numstat` on a fixture repo, Health is one line when everything is OK, and all four cards fit in 600 px of height.
+- "Last turn" shows only files touched in the latest turn, and split view appears only at a pane width of 900 px or more.
+- A hunk revert matches `git checkout -p` on the fixture, no comment is sent before ⌘↩, and the agent receives the comments as one message.
+- Context category segments sum to the meter's % (±1), memory edits can be undone, and "Send feedback on this" pre-fills the composer.
+- Every PR has before/after shots at 1440 and 390 px, dark and light, and a recording where motion changes.
+- Ledger rows U16–U20 are updated, `docs/ui-spec.md` reflects the inspector, and the craft notes a slice settles are marked resolved.
+
+Then post the phase gallery in a hub thread, write the Phase E kickoff into the execution plan in this shape (E1, E3–E6 run as focused sessions; Phase E proper is E2), update `STATE.md`, and finish with "Finalized" or the exact next moves.
+
+Ask Luka (interactive questions, recommended option first) only when a decision isn't covered by ADR 0048 or the report. For example: which scope Changes opens on, or whether per-hunk revert asks for confirmation.
 
 ## Companion behaviour kickoff (copy everything below the line into a new Claude Code session in this repo, after C4 is merged)
 

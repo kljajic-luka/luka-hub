@@ -13,7 +13,6 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
-  Send,
   Square,
   SquarePen,
   Sparkles,
@@ -98,6 +97,8 @@ import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
 import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
+import { composerKeyAction } from "./utils/composerKeys.ts";
+import { QueueChips } from "./components/composer/QueueChips.tsx";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
 import { CopyFieldButton } from "./components/CopyFieldButton.tsx";
@@ -836,14 +837,6 @@ export function App() {
       // Ignore storage errors
     }
   }, [desktopInspectorOpen]);
-
-  // Auto-grow the composer up to its max height
-  useEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [prompt, viewMode]);
 
   const { prompts, activePrompt, jumpToPrompt } = usePromptJump({
     scrollRef: mainScrollRef,
@@ -2861,6 +2854,24 @@ export function App() {
     });
   }
 
+  // Esc stops the running agent from anywhere in the thread (ADR 0048 C6), unless a field, a
+  // card, a menu or a dialog takes it first. The composer handles its own Esc.
+  const stopGenerationRef = useRef(stopGeneration);
+  stopGenerationRef.current = stopGeneration;
+  const escStopsRun = busy && !activeThread?.autoRunId && viewMode === "thread";
+  useEffect(() => {
+    if (!escStopsRun) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper]')) return;
+      stopGenerationRef.current(activeThreadIdRef.current);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [escStopsRun]);
+
   const executePromptInThread = useCallback(
     async (opts: {
       promptText: string;
@@ -2961,7 +2972,7 @@ export function App() {
     window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
   }
 
-  async function handleSend(e?: FormEvent) {
+  async function handleSend(e?: FormEvent, opts: { steer?: boolean } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
@@ -2993,7 +3004,9 @@ export function App() {
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
       clearHandoffDraft();
-      showToast("Follow-up queued");
+      // ⌘⏎ steers (ADR 0048 C6, Luka's choice): stop the run, then send this one first.
+      if (opts.steer) stopGeneration(currentThread.id, queuedItem.id);
+      else showToast("Follow-up queued");
       return;
     }
 
@@ -4879,73 +4892,31 @@ export function App() {
                   />
                 )}
 
-                {threadQueue.length > 0 && (
-                  <div className="mb-2 max-h-[25dvh] space-y-1.5 overflow-y-auto thin-scroll" aria-label="Follow-up queue" role="region">
-                    {queueWaitingForDecision && (
-                      <div className="flex items-center justify-between gap-2 rounded-lg bg-accent-tint px-3 text-meta text-accent-fg">
-                        <span role="status">Follow-ups are waiting for your decision.</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (pendingQuestionCount(messages)) jumpToQuestion(true);
-                            else if (activeThread) void handleSelectThread(activeThread, { focus: true });
-                          }}
-                          className="btn btn-ghost btn-sm min-h-[44px] shrink-0 sm:min-h-8"
-                        >
-                          View decision
-                        </button>
-                      </div>
-                    )}
-                    {threadQueue.map((item, idx) => {
-                      const sendingItem = sendingQueue.get(item.threadId) === item.id;
-                      return (
-                        <div
-                          key={item.id}
-                          className="flex items-center gap-2 rounded-lg bg-surface-raised px-3 py-1.5 text-meta hairline anim-rise"
-                        >
-                          <span className="shrink-0 rounded-full bg-accent-tint px-2 py-0.5 text-caption font-medium text-accent-fg">
-                            {sendingItem ? "Sending…" : item.unconfirmed ? "Unconfirmed" : item.paused ? "Paused" : threadQueue.length > 1 ? `Queued #${idx + 1}` : "Queued"}
-                          </span>
-                          <span className="min-w-0 flex-1 text-fg-2">
-                            <span className="block truncate" title={item.text}>{item.text}</span>
-                            {item.unconfirmed && !sendingItem && (
-                              <span className="block text-caption text-fg-3" role="status">
-                                Check the thread before retrying.
-                              </span>
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={queueWaitingForDecision || queueWaitingForRemoteRun || stopping ||
-                              (busy ? !activeRunId : sendingQueue.has(item.threadId))}
-                            onClick={() => {
-                              if (runsByThreadRef.current[item.threadId]) {
-                                stopGeneration(item.threadId, item.id);
-                              } else {
-                                void sendQueuedPrompt(item);
-                              }
-                            }}
-                            className="btn btn-ghost btn-sm min-h-[44px] shrink-0 !px-2 !text-caption text-accent-fg sm:min-h-8"
-                          >
-                            <Send aria-hidden className="h-3 w-3" />
-                            {busy && !sendingItem ? "Stop & send" : item.unconfirmed ? "Retry" : "Send now"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={sendingItem}
-                            aria-label="Remove queued message"
-                            onClick={() =>
-                              updateQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
-                            }
-                            className="btn-icon !h-11 !w-11 shrink-0 sm:!h-8 sm:!w-8"
-                          >
-                            <X aria-hidden className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <QueueChips
+                  items={threadQueue}
+                  sendingId={activeThreadId ? sendingQueue.get(activeThreadId) : undefined}
+                  busy={busy}
+                  stopping={stopping}
+                  canStop={Boolean(activeRunId)}
+                  waitingForDecision={queueWaitingForDecision}
+                  waitingForRemoteRun={queueWaitingForRemoteRun}
+                  onViewDecision={() => {
+                    if (pendingQuestionCount(messages)) jumpToQuestion(true);
+                    else if (activeThread) void handleSelectThread(activeThread, { focus: true });
+                  }}
+                  onSendNow={(chip) => {
+                    const item = threadQueue.find((q) => q.id === chip.id);
+                    if (!item) return;
+                    if (runsByThreadRef.current[item.threadId]) stopGeneration(item.threadId, item.id);
+                    else void sendQueuedPrompt(item);
+                  }}
+                  onEdit={(chip) => {
+                    updateQueuedPrompts((prev) => prev.filter((q) => q.id !== chip.id));
+                    setPromptForKey(chip.threadId, (current) => (current.trim() ? `${chip.text}\n${current}` : chip.text));
+                    window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+                  }}
+                  onRemove={(chip) => updateQueuedPrompts((prev) => prev.filter((q) => q.id !== chip.id))}
+                />
 
                 <p className="sr-only" aria-live="polite">
                   {tidyAnnouncement}
@@ -5063,6 +5034,8 @@ export function App() {
                               : activeAutoRun.status === "running"
                                 ? `A${activeAutoRun.slot} is publishing; Stop it to change course.`
                                 : `A${activeAutoRun.slot} is done; start a new run from the supervisor.`
+                        : busy
+                        ? "Queue a follow-up (⏎), send it now (⌘⏎), or Esc to stop…"
                         : isPersonaSelection(selectedAgent)
                         ? `Message ${agentDisplayName}…`
                         : isEditMode
@@ -5072,15 +5045,26 @@ export function App() {
                     value={prompt}
                     onChange={(e) => handlePromptChange(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      const action = composerKeyAction(
+                        { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing },
+                        { running: busy && !activeThread?.autoRunId, hasText: Boolean(prompt.trim()) }
+                      );
+                      if (!action) return;
+                      if (action === "restore-last") {
+                        const last = [...messages].reverse().find((m) => m.role === "user")?.content;
+                        if (!last || prompt) return;
                         e.preventDefault();
-                        void handleSend();
+                        handlePromptChange(last);
+                        return;
                       }
+                      e.preventDefault();
+                      if (action === "stop") stopGeneration(activeThreadId);
+                      else void handleSend(undefined, { steer: action === "steer" });
                     }}
-                    className="block max-h-[200px] min-h-[48px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-input leading-[1.5] text-fg placeholder:text-fg-3 focus:outline-none sm:text-title"
+                    className="block max-h-[200px] min-h-[48px] w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-input leading-[1.5] text-fg [field-sizing:content] placeholder:text-fg-3 focus:outline-none sm:text-title"
                   />
 
-                  <div className="flex items-center gap-1 px-2 pb-2">
+                  <div data-composer-controls className="flex items-center gap-1 px-2 pb-2">
                     <button
                       type="button"
                       onClick={() => setCommandOpen(true)}
@@ -5162,16 +5146,6 @@ export function App() {
                         workspaceId={activeWorkspaceId}
                         threadId={activeThreadId}
                       />
-                      {busy && !sending && !stopping && prompt.trim() && (
-                        <button
-                          type="submit"
-                          aria-label="Queue follow-up message"
-                          title="Queue follow-up"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-fg transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)]"
-                        >
-                          <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
-                        </button>
-                      )}
                       {sending ? (
                         <button
                           type="button"
@@ -5187,7 +5161,8 @@ export function App() {
                           disabled={!activeRunId || stopping}
                           onClick={() => stopGeneration(activeThreadId)}
                           aria-label={stopping ? "Stopping generation" : "Stop generation"}
-                          title={stopping ? "Stopping…" : "Stop"}
+                          title={stopping ? "Stopping…" : "Stop (Esc)"}
+                          aria-keyshortcuts="Escape"
                           className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3"
                         >
                           {stopping ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Square className="h-3 w-3 fill-current" aria-hidden />}

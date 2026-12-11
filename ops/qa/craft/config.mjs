@@ -15,5 +15,6 @@ export const CHECKS = {
   "sidebar-row-height": { mode: "enforce", title: "Sidebar thread and project rows are 28 px" },
   "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
   "thread-open": { mode: "report", until: "a windowed thread (CI runner: 859 ms; local 228 ms)", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
+  "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },
   "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms" }
 };
