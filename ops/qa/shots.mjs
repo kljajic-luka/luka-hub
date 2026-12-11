@@ -113,6 +113,17 @@ function auditPageDOM() {
     return null;
   };
 
+  // Any CSS colour (oklch too) as sRGB, by painting one pixel with it.
+  const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const viaCanvas = (str) => {
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = "#000";
+    pixel.fillStyle = str;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+    return { r, g, b, a: a / 255 };
+  };
+
   const blendOver = (fg, bg) => {
     const a = Math.max(0, Math.min(1, fg.a));
     return {
@@ -185,8 +196,13 @@ function auditPageDOM() {
     if (hidden) continue;
 
     const elStyle = chain[0].st;
-    const fgRaw = parseColor(elStyle.color);
-    if (!fgRaw) continue;
+    // Text painted through its background (`background-clip: text`, the shimmer) has a
+    // transparent colour: judge it by the weakest colour of its gradient instead.
+    const clippedStops = elStyle.backgroundClip === "text" || elStyle.webkitBackgroundClip === "text"
+      ? (elStyle.backgroundImage.match(/(?:rgba?|color|oklch|oklab)\([^)]*\)/g) ?? []).map(viaCanvas).filter(Boolean)
+      : [];
+    const fgCandidates = clippedStops.length ? clippedStops : [parseColor(elStyle.color)];
+    if (!fgCandidates[0]) continue;
 
     let bg = baseFallback;
     for (let i = chain.length - 1; i >= 0; i -= 1) {
@@ -194,8 +210,13 @@ function auditPageDOM() {
       if (layer && layer.a > 0) bg = blendOver(layer, bg);
     }
 
-    const fg = blendOver({ ...fgRaw, a: fgRaw.a * opacityProduct }, bg);
-    const ratio = contrastRatio(fg, bg);
+    let fg = null;
+    let ratio = Infinity;
+    for (const fgRaw of fgCandidates) {
+      const candidate = blendOver({ ...fgRaw, a: fgRaw.a * opacityProduct }, bg);
+      const r = contrastRatio(candidate, bg);
+      if (r < ratio) [fg, ratio] = [candidate, r];
+    }
     const fontSize = parseFloat(elStyle.fontSize) || 14;
     const fontWeight = parseInt(elStyle.fontWeight, 10) || 400;
     const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
