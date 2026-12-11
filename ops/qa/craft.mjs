@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
-import { idleChromaInPage, runningAnimationsInPage, sidebarRowHeightsInPage, webfontsInPage } from "./craft/browser.mjs";
+import { idleChromaInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, webfontsInPage } from "./craft/browser.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
 import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
@@ -69,7 +69,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "keyboard-motion", "sidebar-row-height", "stream-shift"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "sidebar-row-height", "stream-shift"];
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
   const chromeBin = findChrome();
@@ -125,6 +125,23 @@ async function runBrowser(chromeBin) {
       const page = await open("dark");
       const { requests, faces } = await page.evaluate(fn(webfontsInPage));
       record("webfonts", requests.length === 0, `${requests.length} webfont request(s)`, requests.length || faces.length ? [...requests, ...faces.map((f) => `face ${f}`)] : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["mac-conventions"].mode !== "skip") {
+      const page = await open("dark");
+      const problems = [];
+      for (const p of await page.evaluate(fn(pointerCursorsInPage))) problems.push(`pointer cursor on ${p}`);
+      await page.evaluate(`(() => { document.activeElement?.blur?.(); window.__craftKey = null; window.addEventListener("keydown", (e) => { setTimeout(() => { window.__craftKey = e.defaultPrevented; }, 0); }, { once: true }); return true; })()`);
+      await page.press("x");
+      if ((await page.evaluate("window.__craftKey")) !== true) problems.push("a stray key press outside a field is not swallowed (macOS beeps)");
+      await page.clickText("Rhythm");
+      await page.waitFor('textarea[aria-label="Message"]', 10_000);
+      await page.sleep(500);
+      const selected = await page.evaluate(fn(selectAllTextInPage));
+      for (const chrome of ["Search or jump to", "Hand off", "Send answer", "Luka Hub"]) if (selected.includes(chrome)) problems.push(`⌘A selects chrome text "${chrome}"`);
+      if (!/softer click/.test(selected)) problems.push("⌘A does not select the message text");
+      record("mac-conventions", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "arrow cursor, no beep, ⌘A selects messages only", problems.length ? problems.slice(0, 10) : undefined);
       await page.close();
     }
 

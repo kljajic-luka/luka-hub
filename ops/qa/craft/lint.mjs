@@ -9,6 +9,7 @@ import path from "node:path";
  *   color-fn  an `rgb()`, `rgba()`, `hsl()` or `oklch()` literal in a .ts/.tsx file
  *   radius    an arbitrary Tailwind radius (`rounded-[10px]`) or an inline `borderRadius`
  *   type      an arbitrary font size (`text-[12.5px]`) or an inline `fontSize`: use text-caption/meta/ui/…
+ *   cursor    `cursor-pointer`: Mac apps use the arrow; only links that open a browser get the hand
  *   weight-shift a font weight that changes on hover, focus or selection (it shifts layout)
  *   css-color a raw colour in styles.css outside the token blocks
  *   css-radius a raw `border-radius` in styles.css that is not a token, 0, 50% or 9999px
@@ -29,6 +30,7 @@ const TS_RULES = [
   { id: "color-fn", re: /\b(?:rgba?|hsla?|oklch|oklab)\(/g },
   { id: "radius", re: /\brounded(?:-[a-z]{1,2})?-\[(?!inherit\])[^\]]+\]|\bborderRadius\s*:/g },
   { id: "type", re: /(?<![\w-])text-\[\d[\d.]*(?:px|rem)\]|\bfontSize\s*:\s*["'\d]/g },
+  { id: "cursor", re: /(?<![\w-])cursor-pointer\b|\bcursor\s*:\s*["']pointer/g },
   { id: "weight-shift", re: /(?:hover|focus|focus-visible|active|aria-[a-z]+|data-\[[^\]]+\]|group-hover|group-data-\[[^\]]+\]):font-(?:normal|medium|semibold|bold)\b/g }
 ];
 

@@ -10,6 +10,7 @@ export const CHECKS = {
   "token-lint": { mode: "enforce", title: "No raw colours or ad-hoc radii beyond the baseline" },
   "idle-chroma": { mode: "enforce", title: "No saturated colour at rest except the focus ring and Needs you" },
   "webfonts": { mode: "enforce", title: "0 webfont requests" },
+  "mac-conventions": { mode: "enforce", title: "Arrow cursor on controls, no beep on stray keys, ⌘A selects message text only" },
   "keyboard-motion": { mode: "report", until: "E1", title: "No running animations after ⌘K, ↑/↓ and ⌥⌘I" },
   "sidebar-row-height": { mode: "skip", until: "B1", title: "Sidebar rows are 28 px" },
   "stream-shift": { mode: "skip", until: "C3", title: "0 px shift of the first visible line while streaming" }
