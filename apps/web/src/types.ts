@@ -1366,6 +1366,9 @@ export interface MorningBriefSection {
   title: string;
   level: BriefLevel;
   lines: string[];
+  /** A project's section (ADR 0046): which project, and the hub path of its screenshot. */
+  projectId?: string;
+  image?: string;
 }
 
 export interface MorningBriefRecord {
