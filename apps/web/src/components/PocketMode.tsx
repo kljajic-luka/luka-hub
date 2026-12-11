@@ -77,7 +77,9 @@ export function PocketMode({
       onTouchMove={(e) => e.preventDefault()}
     >
       <div
+        // craft-allow: burn-in drift on a black screen in a pocket, deliberately slow, not UI motion
         className="absolute -translate-x-1/2 -translate-y-1/2 text-center text-ui tabular-nums text-[#3a3a3a] transition-all duration-[2000ms]"
+        data-motion="ambient"
         style={{ left: `${drift.x}%`, top: `${drift.y}%` }}
       >
         <div className="flex items-center justify-center gap-2">

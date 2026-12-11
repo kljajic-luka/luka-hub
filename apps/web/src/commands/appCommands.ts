@@ -144,7 +144,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       : []),
 
     { id: "toggle-theme", group: "Preferences", label: s.theme === "dark" ? "Light appearance" : "Dark appearance", menuTitle: s.theme === "dark" ? "Use Light Appearance" : "Use Dark Appearance", menu: "view", section: 3, run: () => actions().toggleTheme() },
-    { id: "toggle-sound", group: "Preferences", label: s.soundEnabled ? "Mute companion sounds" : "Enable companion sounds", menuTitle: s.soundEnabled ? "Mute Companion Sounds" : "Enable Companion Sounds", menu: "view", section: 3, run: () => actions().toggleSound() },
+    { id: "toggle-sound", group: "Preferences", label: s.soundEnabled ? "Turn sounds off" : "Turn sounds on", hint: "Sent, needs you, done", menuTitle: s.soundEnabled ? "Turn Sounds Off" : "Turn Sounds On", menu: "view", section: 3, run: () => actions().toggleSound() },
     ...(s.mascotLab
       ? [{ id: "mascot-lab", group: "Preferences", label: "Open Mascot Lab", hint: "Pixel rig & motion", menu: "view", section: 3, run: () => actions().openMascotLab() } satisfies AppCommand]
       : [])

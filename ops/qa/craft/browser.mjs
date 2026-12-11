@@ -82,7 +82,7 @@ export function runningAnimationsInPage() {
     .filter((a) => {
       const t = a.effect && a.effect.target;
       const timing = a.effect && a.effect.getTiming ? a.effect.getTiming() : {};
-      return timing.iterations !== Infinity && !(t && t.closest && t.closest("[data-craft-allow-motion]"));
+      return timing.iterations !== Infinity && !(t && t.closest && t.closest('[data-craft-allow-motion], [data-motion="ambient"], .status-dot-needs'));
     })
     .map((a) => {
       const t = a.effect && a.effect.target;

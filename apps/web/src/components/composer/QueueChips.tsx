@@ -1,4 +1,5 @@
 import { Pencil, Send, X } from "lucide-react";
+import { MotionList } from "../../motion/MotionList.tsx";
 
 export interface QueueChip {
   id: string;
@@ -17,6 +18,8 @@ interface QueueChipsProps {
   canStop: boolean;
   waitingForDecision: boolean;
   waitingForRemoteRun: boolean;
+  /** The thread the queue belongs to: switching threads swaps the chips without motion. */
+  threadId?: string | null;
   onViewDecision: () => void;
   /** Running: stop, then send this one. Idle: send it. */
   onSendNow: (item: QueueChip) => void;
@@ -38,29 +41,30 @@ export function QueueChips({
   canStop,
   waitingForDecision,
   waitingForRemoteRun,
+  threadId,
   onViewDecision,
   onSendNow,
   onEdit,
   onRemove
 }: QueueChipsProps) {
-  if (items.length === 0) return null;
+  // Always mounted, so the first chip grows in and the last one collapses out (ADR 0048 E1).
   return (
-    <div className="mb-2 max-h-[25dvh] space-y-1.5 overflow-y-auto thin-scroll" aria-label="Follow-up queue" role="region">
-      {waitingForDecision && (
-        <div className="flex items-center justify-between gap-2 rounded-lg bg-accent-tint px-3 text-meta text-accent-fg">
+    <div className="max-h-[25dvh] overflow-y-auto thin-scroll empty:hidden [&:not(:empty)]:mb-0.5" aria-label="Follow-up queue" role="region">
+      {waitingForDecision && items.length > 0 && (
+        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-lg bg-accent-tint px-3 text-meta text-accent-fg">
           <span role="status">Follow-ups are waiting for your decision.</span>
           <button type="button" onClick={onViewDecision} className="btn btn-ghost btn-sm min-h-[44px] shrink-0 sm:min-h-8">
             View decision
           </button>
         </div>
       )}
-      {items.map((item, idx) => {
+      <MotionList items={items} keyOf={(item) => item.id} itemClassName="pb-1.5" resetKey={threadId}>
+        {(item, idx) => {
         const sending = sendingId === item.id;
         return (
           <div
-            key={item.id}
             data-queued-chip
-            className="flex items-center gap-2 rounded-lg bg-accent-tint px-3 py-1.5 text-meta anim-rise"
+            className="flex items-center gap-2 rounded-lg bg-accent-tint px-3 py-1.5 text-meta"
           >
             <span className="shrink-0 text-caption font-medium text-accent-fg">
               {sending ? "Sending…" : item.unconfirmed ? "Unconfirmed" : item.paused ? "Paused" : items.length > 1 ? `Queued #${idx + 1}` : "Queued"}
@@ -104,7 +108,8 @@ export function QueueChips({
             </button>
           </div>
         );
-      })}
+        }}
+      </MotionList>
     </div>
   );
 }

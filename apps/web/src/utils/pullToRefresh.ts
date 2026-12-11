@@ -4,7 +4,7 @@
  * growing resistance and refreshes once the pull passes the threshold.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { haptic } from "./haptics.ts";
+import { hapticFor } from "./haptics.ts";
 
 export const PULL_THRESHOLD = 64;
 export const PULL_MAX = 96;
@@ -71,7 +71,7 @@ export function usePullToRefresh(
       }
       if (e.cancelable) e.preventDefault();
       const nowArmed = pullTriggers(dy);
-      if (nowArmed && !armed) haptic("light");
+      if (nowArmed && !armed) hapticFor("sheet-detent");
       armed = nowArmed;
       setState({ offset: pullOffset(dy), armed, refreshing: false, dragging: true });
     };

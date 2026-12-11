@@ -247,6 +247,20 @@ export async function connect(wsUrl) {
       await sleep(150);
     };
 
+    const keyParts = (key) => {
+      const [code, keyCode] = KEYS[key] ?? [key, 0];
+      return { key: key === "Space" ? " " : key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode };
+    };
+    /** Half a key press, for what happens while a key is held. */
+    const keyDown = (key) => call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...keyParts(key) });
+    const keyUp = (key) => call("Input.dispatchKeyEvent", { type: "keyUp", ...keyParts(key) });
+    /** Half a click, for what happens while the button is held. */
+    const mouseDown = async (x, y) => {
+      await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+      await call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    };
+    const mouseUp = (x, y) => call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+
     /** A real mouse drag in steps (pointer capture and pointermove fire as for a person). */
     const drag = async (from, to, steps = 8) => {
       const mouse = (type, x, y, buttons) =>
@@ -269,6 +283,10 @@ export async function connect(wsUrl) {
       clickText,
       type,
       press,
+      keyDown,
+      keyUp,
+      mouseDown,
+      mouseUp,
       drag,
       sleep,
       async setViewport({ width, height, mobile, scale }) {

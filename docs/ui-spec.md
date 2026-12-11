@@ -12,7 +12,7 @@ This specification defines the single unified PWA frontend (`apps/web`) served o
 Supersedes the original "Monochrome Studio" tokens and the per-agent accent colours. The aim is a calm, premium tool: monochrome surfaces, one accent, almost no borders, readable type. Tokens live in `apps/web/src/styles.css`; the palette below is v2 (ADR 0048).
 
 ### Proof: the craft gate (ADR 0048)
-`npm run craft` checks the design system on every PR (CI step "Craft gate"): the contrast matrix of every text token on every surface it is used on (text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light), a token lint against raw colours and ad-hoc radii in `apps/web/src` (`ops/qa/craft/baseline.json` holds old violations and only shrinks), saturated colour at rest, webfont requests, running animations after keyboard actions, sidebar row height and first-line shift while streaming. Which checks fail the gate is in `ops/qa/craft/config.mjs`; a check for a surface not built yet stays `skip` or `report` until its slice. `npm run craft:gallery -- --slice <name> --publish` takes before/after shots (1440 and 390 px, dark and light) and writes a PR-ready table whose images live on the never-merged `chore/craft-gallery` branch. With `--record`, a script's `record(...)` call adds an animated PNG of the after build for slices that change motion (`ops/qa/apng.mjs` joins CDP frames, no ffmpeg needed); `--agy-replay FILE` lets the Antigravity agent stream a fixture.
+`npm run craft` checks the design system on every PR (CI step "Craft gate"): the contrast matrix of every text token on every surface it is used on (text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light), a token lint against raw colours and ad-hoc radii in `apps/web/src` (`ops/qa/craft/baseline.json` holds old violations and only shrinks), saturated colour at rest, webfont requests, running animations after keyboard actions, the press scale, the 300 ms motion ceiling, sidebar row height and first-line shift while streaming. Which checks fail the gate is in `ops/qa/craft/config.mjs`; a check for a surface not built yet stays `skip` or `report` until its slice. `npm run craft:gallery -- --slice <name> --publish` takes before/after shots (1440 and 390 px, dark and light) and writes a PR-ready table whose images live on the never-merged `chore/craft-gallery` branch. With `--record`, a script's `record(...)` call adds an animated PNG of the after build for slices that change motion (`ops/qa/apng.mjs` joins CDP frames, no ffmpeg needed); `--agy-replay FILE` lets the Antigravity agent stream a fixture.
 
 ### Palette v2: OKLCH, cool iris-tinted greys (ADR 0048 A1, report 4.1)
 Tokens are Tailwind v4 `@theme static` variables in `apps/web/src/styles.css`, dark in `@theme`, light overrides in `[data-theme="light"]`. Components use the utilities (`bg-surface-canvas`, `text-fg-2`, `border-hairline`, `bg-accent`, `text-attention`), never raw values; the default Tailwind palette is switched off (`--color-*: initial`), so `text-red-500` does not exist.
@@ -156,7 +156,7 @@ One agent turn always has the same shape (`apps/web/src/components/thread/`):
 ### Craft Lab (ADR 0048 A6)
 A hidden tuning panel for Luka: **⌥⌘⇧L** on the Mac, a **long press on the title** on iPhone (`apps/web/src/components/CraftLabPanel.tsx`).
 - **Colours:** any surface, text, accent or status token, as OKLCH L/C/H sliders for the current theme, with live contrast for the key pairs.
-- **Motion:** press scale (`--press-scale`, used by every press), appear duration (`--dur-appear`) and spring bounce (`--spring-bounce`, turned into a `linear()` easing in `--spring-soft`).
+- **Motion:** press scale (`--press-scale`) and every spring (release, select, appear, slide, header, hop) as a duration and a bounce. A slider writes the spring's three tokens (`--dur-x`, `--bounce-x`, `--spring-x`) into the live stylesheet, so CSS and script springs change on the next interaction; Save writes the same three. UI springs stop at 300 ms.
 - **Haptics:** the kind for each named event (`apps/web/src/craft/haptics.json`; call sites use `hapticFor(event)`). Changing one plays it.
 - **Live only:** edits go into one injected stylesheet and an in-memory haptic map. Closing the Lab removes both.
 - **Save:** `POST /api/craft/save`. The hub writes the values into `styles.css` and `haptics.json` in a throwaway worktree from `origin/main`, commits on `style/craft-lab-<time>` and opens a PR on Luka's personal GitHub. The craft gate checks contrast in CI. The live checkout never changes.
@@ -190,9 +190,73 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 - **Review sheets:** `node design/icon/review.mjs` renders every appearance at 1024, 32 and 16 px and a Dock mock with Apple's `ictool`. To adjust the glass by hand, open `design/icon/AppIcon.icon` in Icon Composer; a later `build.mjs` run overwrites it.
 
 ### Motion
-- 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
-- Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).
-- Reduce Motion (`data-reduce-motion`, see Accessibility modes) turns the slides into 160 ms cross-fades; colour and opacity still fade.
+Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The tokens live in `:root` in `apps/web/src/styles.css`.
+
+- **A spring is a duration and a bounce**, never stiffness and damping. Each spring has three tokens: `--dur-x`, `--bounce-x` and `--spring-x`, the same spring as a CSS `linear()` easing (`apps/web/src/craft/spring.ts#springEasing`; a test keeps the three in step). Script springs read the pair through `apps/web/src/motion/tokens.ts#springToken` and hand Motion (`motion` package) `{ type: "spring", visualDuration, bounce }`.
+
+| Token | Value | Used for |
+|---|---|---|
+| `--press-scale`, `--dur-press` | 0.97, 100 ms ease-out | Press in (`.btn`, `.btn-icon`, `.press`, the companion's buttons). Rows and menu items highlight instead |
+| `release` | 0.2 s, bounce 0 | The press springing back |
+| `select` | 0.2 s, bounce 0 | Pointer selection, toggles, a phone sheet springing back after a drag |
+| `appear` | 0.3 s, bounce 0.1 | Dialogs, cards and messages arriving: from scale 0.97, opacity 0, 6 px lower. Wide inline cards rise without the scale |
+| `--dur-exit` | 180 ms ease-out | Every exit. Shorter than the entry, never ease-in, no bounce |
+| `slide` | 0.3 s, bounce 0 | Sidebar and inspector width from a toolbar click |
+| `header` | 0.25 s, bounce 0 | The thread title when a click switches threads (View Transition; nothing else is captured) |
+| `--dur-menu-in`, `--dur-menu-out`, `--menu-scale` | 160 ms, 120 ms, 0.96 | Popovers and menus, growing from the control that opened them (Radix transform origin) |
+| `--dur-list`, `--stagger-list` | 220 ms, 40 ms | A row growing in or collapsing out (`motion/MotionList.tsx`: sidebar threads, queue chips); only the first five rows that arrive together are staggered |
+| `--dur-hover`, `--dur-status`, `--dur-meter` | 120, 200, 300 ms | Hover and colour, status changes, meter fills |
+| `--dur-sheet`, `--dur-sheet-out`, `--dur-toast` | 500, 350, 400 ms | Phone sheets and the toast: the only UI motion above 300 ms |
+| `--moment-pulse` | 600 ms, once | The amber Needs-you dot, 1 → 1.3 → 1 |
+| `--moment-hop`, `--bounce-hop` | 0.4 s, bounce 0.3 | Soot's hop when a run of over 60 s finishes |
+| `--loop-spin` | 1.2 s | The Working ring |
+
+- **Ceiling:** no token and no literal duration is above 300 ms except sheets, toasts, the two moments and endless loops. The craft check `motion-ceiling` enforces it; the Craft Lab and its Save refuse more.
+- **Nothing animates when a key press caused it** (principle P7). `apps/web/src/motion/governor.ts` stamps every command key (a shortcut, an arrow, ⏎, Esc; not typing in a field) and for 300 ms finishes any CSS animation or transition as it starts; script springs jump to their target; `<html data-input="keyboard">` drops the press scale for Space and ⏎. The Mac's menu commands count as key presses. The command palette never animates on the Mac (on a phone it is a sheet). Motion that no key caused opts out with `data-motion="ambient"` (the toast, the companion, the Needs-you pulse).
+- **Interruptible and velocity-keeping** (principle P8): script springs are Motion values (`motion/spring.ts`), so a second click turns a sliding panel around from where it is, at the speed it has. A phone sheet can be caught while it is still sliding in; on release it springs from the finger's speed, back into place or off the screen (25 % of its height or a flick dismisses it).
+- Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (inline cards and new messages), `anim-toast`, `anim-palette`.
+- **Reduce Motion** (`data-reduce-motion`, see Accessibility modes): springs lose their bounce and script springs arrive at once, slides and list rows become 160 ms cross-fades, a press changes fill instead of size, the hop is skipped. Haptics stay.
+- **Proof:** craft checks `keyboard-motion` (no running animation or script spring after ⌘K, ↑/↓, ⏎ and ⌥⌘I), `press` (0.97 on mouse down with a release spring, nothing from Space), `motion-ceiling` and `inspector` (toolbar click springs, ⌥⌘I is instant), all enforced; `apps/web/test/motion.test.ts`.
+
+### Haptics
+Haptic map v2 (ADR 0048 E3, report 4.8). iPhone app only, through the `lukaApp` bridge; the Haptics switch in the app's Settings turns all of it off. The Mac gets none: clicks and sends have no trackpad haptic, and there is no drag-reorder yet for the one documented Mac case (`.alignment` on a snap).
+
+Each system pattern is used for its documented meaning and nothing else. Events map to kinds in `apps/web/src/craft/haptics.json`; call sites use `hapticFor(event)` (`apps/web/src/utils/haptics.ts`).
+
+| Moment | Event | Haptic |
+|---|---|---|
+| Send a message | `send` | Impact light at 0.7, on commit. `prepareHaptic("send")` runs at touch-down on the send button so it lands on time |
+| A long press opens something (the companion's card, the Craft Lab) | `long-press` | Impact medium, at the moment it opens |
+| A run you were waiting for finishes | `run-done` | Success, only when the app is in front and the run took over 5 s; once per run |
+| A run or action fails | `run-error`, `copy-failed` | Error |
+| A state you can recover from (rate limit, quota, full context, overload, a pause) | `run-warning` | Warning |
+| Moving through a question card's options; picking a menu item, option or tab | `question-option`, `select` | Selection |
+| Sending a question card's answers | `question-submit` | Impact light |
+| A dragged sheet crosses the distance that dismisses it (either way); pull-to-refresh arms | `sheet-detent` | Impact light, once per crossing |
+| Stop a run | `stop` | Impact rigid |
+| Confirm something destructive (delete a thread, discard changes) | `destructive` | Impact medium, never success |
+| A commit, merge or PR goes through | `commit` | Success |
+| Copy, prompt tidy applied | `copy`, `tidy` | Impact light |
+| Streaming, typing, scrolling, hover, anything in the background | — | None |
+
+- **Rate limit:** at most one non-selection haptic per 100 ms (`allowHaptic`), so one action never buzzes twice. Selection ticks are not limited and do not block an impact.
+- **Kinds the bridge plays:** light, medium, rigid, soft, selection, success, warning, error, with an optional `intensity` for impacts; `hapticPrepare` wakes the Taptic Engine (`apps/ios/LukaHub/AppBridge.swift`). `soft` is reserved for a drag-reorder snap.
+- **Reduce Motion** does not turn haptics off.
+- **Proof:** `apps/web/test/haptics.test.ts`.
+
+### Sounds
+Three optional sounds (ADR 0048 E4), **off by default**. They replace the old companion tones, which were on by default.
+
+| Sound | Plays when |
+|---|---|
+| `sent` | A message is sent (with the send haptic) |
+| `needs-you` | The run in the open thread ends with a question for Luka, while the app is in front |
+| `done` | The run in the open thread finishes, while the app is in front and only if it took over 5 s |
+
+- **Same rules as the haptics:** the same moments, nothing in the background (the notification speaks there), no sound for a failure, at most one sound per 100 ms (`apps/web/src/utils/sounds.ts`).
+- **The switch:** the speaker button in the header and "Turn sounds on" in the command palette on the web; the same command in the Mac's View menu; Settings → Sounds in the iPhone app, which is the setting that counts there (`window.__lukaNativeSounds`, `__lukaSetNativeSounds`). Turning it on plays `sent` once.
+- **The files:** `apps/web/public/sounds/{sent,needs-you,done}.wav`, 176 KB together, 16-bit mono. `design/sounds/build.mjs` synthesizes them (set B "Felt", a soft mallet; Luka picked it from three on 2026-12-11). Nothing is fetched while Sounds is off; with it on, the files decode at the first touch or key press. They play at half volume through Web Audio.
+- **Proof:** `apps/web/test/sounds.test.ts`.
 
 ### Iconography
 - lucide-react only, 16px (`h-4 w-4`) in chrome and 14px in dense rows, stroke default, colour `--text-muted` until hover.
@@ -259,8 +323,13 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 ### Inspector shell (ADR 0048 D1, report 5.4)
 - **Frame:** a right-edge panel, 340 px by default, 260–480 px with a 6 px drag handle on its leading edge (arrow keys nudge 8 px, double-click resets to 340). It pushes the thread when the window is at least 1100 px wide and overlays it (with the elevated shadow) from 1024 to 1099 px. Below 1024 px it stays a sheet (iPhone bottom sheet, iPad right sheet).
 - **Per project:** `{open, width, view}` is saved per project in `localStorage` under `luka_hub_inspector:<projectId>` (`utils/inspectorPrefs.ts`); the WKWebView keeps it across launches. It starts closed.
+<<<<<<< HEAD
 - **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu has the same commands.
 - **Motion:** only a pointer click on the toolbar button animates the width, with `--dur-inspector` (0.3 s) and `--ease-inspector`; keys, drags and Reduce Motion are instant. The feel session owns the curve.
+=======
+- **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu's **Show Inspector / Hide Inspector** (⌥⌘I) does the same and its title follows the page.
+- **Motion:** only a pointer click on the toolbar button animates the width, on the `slide` spring (0.3 s, bounce 0, `motion/useSpringSize.ts`); a second click mid-flight turns it around. Keys, drags and Reduce Motion are instant.
+>>>>>>> c275bb3 (feat(web): finish motion tokens v2: list motion, header transition, Craft Lab springs, enforced gate checks)
 - **Proof:** the craft gate's `inspector` check (enforced): ⌥⌘I opens at 340 px with no running animation, the handle's arrow keys widen it, a reload keeps open and width for the project, ⌥⌘I closes with no animation, and a toolbar click runs the spring.
 
 ### Session overview (ADR 0048 D2, report 5.4)

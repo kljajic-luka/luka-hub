@@ -286,7 +286,7 @@ const MessageRow = memo(function MessageRow({
               onClick={() => void onCopyText(msg.id, msg.content)}
               aria-label={isCopied ? "Copied" : "Copy message"}
               title={isCopied ? "Copied" : "Copy"}
-              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg active:scale-[var(--press-scale)] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
+              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 press hover:bg-surface-hover hover:text-fg [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
             >
               {isCopied ? (
                 <Check className="h-3.5 w-3.5 text-success-fg" />
@@ -300,7 +300,7 @@ const MessageRow = memo(function MessageRow({
                 onClick={() => onEditResend(msg.content)}
                 aria-label="Edit and resend"
                 title="Edit and resend"
-                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg active:scale-[var(--press-scale)] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
+                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 press hover:bg-surface-hover hover:text-fg [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>

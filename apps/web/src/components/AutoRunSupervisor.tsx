@@ -213,7 +213,7 @@ function DiffMeter({ run, limits }: { run: AutoRunView; limits?: AutoRunLimits }
         aria-valuetext={budget.label}
         className="mt-1 h-1 overflow-hidden rounded-full bg-surface-raised"
       >
-        <div className={`h-full rounded-full ${bar} transition-[width] duration-500`} style={{ width: `${Math.max(2, budget.ratio * 100)}%` }} />
+        <div className={`h-full rounded-full ${bar} transition-[width] duration-[var(--dur-meter)] ease-[var(--ease-out)]`} style={{ width: `${Math.max(2, budget.ratio * 100)}%` }} />
       </div>
     </div>
   );
@@ -243,7 +243,7 @@ function BudgetMeter({ run }: { run: AutoRunView }) {
         aria-valuetext={use.label}
         className="relative mt-1 h-1 overflow-hidden rounded-full bg-surface-raised"
       >
-        <div className={`h-full rounded-full ${bar} transition-[width] duration-500`} style={{ width: `${Math.max(2, use.ratio * 100)}%` }} />
+        <div className={`h-full rounded-full ${bar} transition-[width] duration-[var(--dur-meter)] ease-[var(--ease-out)]`} style={{ width: `${Math.max(2, use.ratio * 100)}%` }} />
         <span aria-hidden className="absolute inset-y-0 w-px bg-fg-3 opacity-60" style={{ left: `${use.targetAt * 100}%` }} />
       </div>
       {use.pastTarget && <p className="mt-1 text-caption text-fg-3">Past the usual size of a fix (the tick). The runner only stops it at the ceiling.</p>}

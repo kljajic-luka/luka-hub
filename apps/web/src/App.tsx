@@ -97,6 +97,8 @@ import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
+import { withHeaderTransition } from "./motion/viewTransition.ts";
+import { useSpringSize } from "./motion/useSpringSize.ts";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
 import type { InspectorView } from "./utils/inspectorPrefs.ts";
 import { changesSummary, contextSummary, healthSummary, lastTurnChangedFiles } from "./utils/inspectorOverview.ts";
@@ -200,12 +202,7 @@ import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
 } from "./utils/dayOne.ts";
-import {
-  isSoundEnabled,
-  playSound,
-  setSoundEnabled as persistSoundEnabled,
-  triggerHaptic
-} from "./utils/feedback.ts";
+import { installSoundsBridge, playSound, setSoundsEnabled, soundsEnabled } from "./utils/sounds.ts";
 import {
   capacityTrigger,
   loadDismissedCapacityKeys,
@@ -260,11 +257,11 @@ import {
   showRunNotification,
   type NotificationMoment
 } from "./utils/notifications.ts";
-import { type RunErrorAction } from "./utils/runErrors.ts";
+import { isRecoverableRunError, type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, readSidebarWidth, toggleSidebarCollapsed, writeSidebarWidth } from "./utils/sidebarRail.ts";
 import { SidebarResizeHandle } from "./components/SidebarResizeHandle.tsx";
 import { examplePrompts, sampleTask } from "./utils/firstRun.ts";
-import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
+import { hapticFor, hasNativeApp, prepareHaptic } from "./utils/haptics.ts";
 import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { useThreadDensity } from "./hooks/useThreadDensity.ts";
@@ -430,6 +427,9 @@ export function App() {
   // Adaptive Layout Drawers & Modals
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
+  // The rail toggle springs the width (ADR 0048 E1); dragging the edge and key presses are instant.
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  useSpringSize(sidebarRef, sidebarCollapsed ? 56 : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
   const inspector = useInspectorShell(activeWorkspaceId);
   const inspectorLayoutMode = useInspectorLayout();
@@ -491,7 +491,7 @@ export function App() {
         titleLongPressFired.current = false;
         titleLongPressTimer.current = window.setTimeout(() => {
           titleLongPressFired.current = true;
-          hapticFor("select");
+          hapticFor("long-press");
           setCraftLabOpen(true);
         }, 650);
       },
@@ -511,7 +511,9 @@ export function App() {
       return false;
     }
   });
-  const [soundEnabled, setSoundEnabledState] = useState<boolean>(isSoundEnabled);
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => soundsEnabled());
+  // The iPhone app's Settings → Sounds switch, and this page's own switch, in one state.
+  useEffect(() => installSoundsBridge(setSoundEnabledState), []);
   const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
   const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
@@ -797,11 +799,10 @@ export function App() {
   );
 
   const toggleSound = useCallback(() => {
-    setSoundEnabledState((prev) => {
-      const next = !prev;
-      persistSoundEnabled(next);
-      return next;
-    });
+    const next = !soundsEnabled();
+    setSoundsEnabled(next);
+    // Turning them on plays one, so the switch says what it does.
+    if (next) playSound("sent", { force: true });
   }, []);
 
   const showToast = useCallback((message: string, tone: "success" | "info" | "error" = "info") => {
@@ -1352,8 +1353,6 @@ export function App() {
         }
         if (finishedInBackground.length > 0) {
           setUnreadDoneThreadIds((previousUnread) => new Set([...previousUnread, ...finishedInBackground]));
-          playSound("success");
-          triggerHaptic("success");
           void fetchWorkspaces(false)
             .then(({ workspaces: wsList }) => {
               if (!cancelled) setWorkspaces(wsList);
@@ -1581,19 +1580,22 @@ export function App() {
       activeWorkspaceIdRef.current = thread.workspaceId;
       activeThreadIdRef.current = thread.id;
       viewModeRef.current = "thread";
-      setActiveWorkspaceId(thread.workspaceId);
-      setActiveThreadId(thread.id);
-      setSelectedAgentForThread(
-        thread.id,
-        selectedAgentByThreadRef.current[thread.id] ?? thread.activeAgent ?? "claude"
-      );
-      setViewMode("thread");
-      setMobileNavOpen(false);
-      setErrorThreadIds((prev) => {
-        if (!prev.has(thread.id)) return prev;
-        const next = new Set(prev);
-        next.delete(thread.id);
-        return next;
+      // A click on another thread: the header title settles over 250 ms (report 4.6).
+      withHeaderTransition(() => {
+        setActiveWorkspaceId(thread.workspaceId);
+        setActiveThreadId(thread.id);
+        setSelectedAgentForThread(
+          thread.id,
+          selectedAgentByThreadRef.current[thread.id] ?? thread.activeAgent ?? "claude"
+        );
+        setViewMode("thread");
+        setMobileNavOpen(false);
+        setErrorThreadIds((prev) => {
+          if (!prev.has(thread.id)) return prev;
+          const next = new Set(prev);
+          next.delete(thread.id);
+          return next;
+        });
       });
       saveLastThreadId(thread.id);
       if (prevWs !== thread.workspaceId) {
@@ -2509,17 +2511,11 @@ export function App() {
           next.add(opts.threadId);
           return next;
         });
-        playSound("error");
-        triggerHaptic("error");
         notifyRunMoment("error", streamErr.slice(0, 140));
       } else if (!ac.signal.aborted) {
         if (hasPendingQuestions) {
-          playSound("attention");
-          triggerHaptic("medium");
           notifyRunMoment("needs_you", "Please answer the pending questions to continue.");
         } else {
-          playSound("success");
-          triggerHaptic("success");
           notifyRunMoment("done", "Finished and ready for review.");
         }
         setRecentlyFinishedThreadId(opts.threadId);
@@ -2982,6 +2978,7 @@ export function App() {
       setTidy(TIDY_IDLE);
     }
     hapticFor("send");
+    playSound("sent");
     jumpToLatest();
     if (activeThread?.autoRunId) {
       await steerFromComposer(trimmed);
@@ -4380,6 +4377,11 @@ export function App() {
         partialText={contextMsg?.content}
         startedAt={streamingMsg?.createdAt ?? contextMsg?.createdAt}
         hasError={Boolean(error || (!streamingMsg && lastAssistant?.metadata?.error))}
+        errorRecoverable={
+          !error && typeof lastAssistant?.metadata?.error === "string"
+            ? isRecoverableRunError(lastAssistant.metadata.error, { agent: lastAssistant.agent, interrupted: Boolean(lastAssistant.metadata.interrupted) })
+            : false
+        }
         recentlyFinished={isRecentlyFinished}
         isPendingGrok={isPendingGrok}
         pendingQuestionsCount={pendingQuestionsCount}
@@ -4516,6 +4518,7 @@ export function App() {
       }
     ]);
     hapticFor("send");
+    playSound("sent");
     showToast(running ? "Comments queued for after this turn" : "Comments sent to the agent");
   };
 
@@ -4638,8 +4641,8 @@ export function App() {
     <div className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
       {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
-        style={{ width: sidebarCollapsed ? 56 : sidebarWidth }}
-        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] min-[900px]:flex [[data-resizing]_&]:transition-none"
+        ref={sidebarRef}
+        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r min-[900px]:flex"
       >
         {renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
         {!sidebarCollapsed && (
@@ -4679,7 +4682,7 @@ export function App() {
                 }
                 setCommandOpen(true);
               }}
-              className="hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-surface-hover sm:flex-initial sm:px-2"
+              className="thread-header-vt hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-surface-hover sm:flex-initial sm:px-2"
             >
               {booting ? (
                 <span className="truncate text-ui font-semibold text-fg-3">
@@ -4730,8 +4733,8 @@ export function App() {
               <button
                 type="button"
                 onClick={toggleSound}
-                aria-label={soundEnabled ? "Mute companion sounds" : "Enable companion sounds"}
-                title={soundEnabled ? "Companion sounds: On" : "Companion sounds: Muted"}
+                aria-label={soundEnabled ? "Turn sounds off" : "Turn sounds on"}
+                title={soundEnabled ? "Sounds: On (sent, needs you, done)" : "Sounds: Off"}
                 className="btn-icon hidden sm:inline-flex"
               >
                 {soundEnabled ? (
@@ -4885,7 +4888,7 @@ export function App() {
 
         <div role="status" aria-atomic="true" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
           {toast && (
-            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-rise">
+            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-toast" data-motion="ambient">
               {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-success-fg" aria-hidden />
                 : toast.tone === "error" ? <AlertTriangle className="h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
                 : <Info className="h-4 w-4 shrink-0 text-fg-3" aria-hidden />}
@@ -5100,6 +5103,7 @@ export function App() {
                 )}
 
                 <QueueChips
+                  threadId={activeThreadId}
                   items={threadQueue}
                   sendingId={activeThreadId ? sendingQueue.get(activeThreadId) : undefined}
                   busy={busy}
@@ -5380,7 +5384,7 @@ export function App() {
                           aria-label={stopping ? "Stopping generation" : "Stop generation"}
                           title={stopping ? "Stopping…" : "Stop (Esc)"}
                           aria-keyshortcuts="Escape"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3"
                         >
                           {stopping ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Square className="h-3 w-3 fill-current" aria-hidden />}
                         </button>
@@ -5389,7 +5393,9 @@ export function App() {
                           type="submit"
                           disabled={!prompt.trim() || awaitingHistory}
                           aria-label="Send message"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
+                          // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
+                          onPointerDown={() => prepareHaptic("send")}
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>

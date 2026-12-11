@@ -13,12 +13,15 @@ import {
   labSaveBody,
   parseOklch,
   type LabColor,
+  LAB_SPRING_MAX_MS,
   type LabMotion,
+  type LabSpring,
   type LabState,
   type LabTheme,
   type Oklch
 } from "../craft/lab.ts";
-import { haptic, HAPTIC_EVENTS, hapticKindFor, setHapticOverrides, type HapticKind } from "../utils/haptics.ts";
+import { SPRING_VARS, springToken, type SpringName } from "../motion/tokens.ts";
+import { haptic, HAPTIC_EVENTS, HAPTIC_KINDS, hapticKindFor, setHapticOverrides, type HapticKind } from "../utils/haptics.ts";
 
 /**
  * Craft Lab (ADR 0048 A6): a hidden panel for tuning tokens live. ⌥⌘⇧L on the Mac, a long
@@ -27,8 +30,15 @@ import { haptic, HAPTIC_EVENTS, hapticKindFor, setHapticOverrides, type HapticKi
  */
 
 const STYLE_ID = "craft-lab-live";
-const KINDS: HapticKind[] = ["light", "medium", "selection", "success", "warning", "error"];
-const DEFAULT_MOTION: LabMotion = { pressScale: 0.97, appearMs: 350, bounce: 0.16 };
+const DEFAULT_MOTION: LabMotion = { pressScale: 0.97, springs: {} };
+const SPRINGS: Array<{ name: SpringName; label: string; used: string }> = [
+  { name: "release", label: "Release", used: "A button springing back after a press." },
+  { name: "select", label: "Select", used: "Selection, toggles and the sheet springing back." },
+  { name: "appear", label: "Appear", used: "Dialogs, sheets, cards and messages arriving." },
+  { name: "slide", label: "Slide", used: "The inspector and the sidebar opening from a click." },
+  { name: "header", label: "Header", used: "The thread title when you switch threads." },
+  { name: "hop", label: "Hop", used: "Soot's hop when a long run finishes." }
+];
 
 function readVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -50,16 +60,15 @@ function toRgb(color: string): [number, number, number] | null {
   return [r, g, b];
 }
 
-function readMotion(): LabMotion {
-  const num = (name: string, fallback: number) => {
-    const v = Number.parseFloat(readVar(name));
-    return Number.isFinite(v) ? v : fallback;
-  };
-  return {
-    pressScale: num("--press-scale", DEFAULT_MOTION.pressScale),
-    appearMs: num("--dur-appear", DEFAULT_MOTION.appearMs),
-    bounce: num("--spring-bounce", DEFAULT_MOTION.bounce)
-  };
+function readPressScale(): number {
+  const v = Number.parseFloat(readVar("--press-scale"));
+  return Number.isFinite(v) ? v : DEFAULT_MOTION.pressScale;
+}
+
+/** The spring as it is right now: the Lab's edit, else the token in the page. */
+function readSpring(name: SpringName): LabSpring {
+  const t = springToken(name);
+  return { ms: Math.round(t.visualDuration * 1000), bounce: t.bounce };
 }
 
 function Slider(props: { label: string; value: number; min: number; max: number; step: number; format?: (v: number) => string; onChange: (v: number) => void }) {
@@ -88,6 +97,8 @@ export function CraftLabPanel({ open, onClose }: { open: boolean; onClose: () =>
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string; url?: string | null } | null>(null);
   const [tick, setTick] = useState(0);
+  const [springName, setSpringName] = useState<SpringName>("appear");
+  const [replay, setReplay] = useState(0);
 
   // Apply live; remove everything when the Lab closes.
   useEffect(() => {
@@ -146,7 +157,9 @@ export function CraftLabPanel({ open, onClose }: { open: boolean; onClose: () =>
     });
   }, [open, tick, theme]);
 
-  const motion = state.motion ?? (open ? readMotion() : DEFAULT_MOTION);
+  const motion: LabMotion = state.motion ?? { pressScale: open ? readPressScale() : DEFAULT_MOTION.pressScale, springs: {} };
+  // `tick` moves after the live stylesheet is written, so this reads the value now in force.
+  const spring = useMemo(() => (open ? (motion.springs[springName] ?? readSpring(springName)) : { ms: 300, bounce: 0 }), [open, motion, springName, tick]);
 
   if (!open) return null;
 
@@ -155,6 +168,10 @@ export function CraftLabPanel({ open, onClose }: { open: boolean; onClose: () =>
     setState((s) => ({ ...s, colors: { ...s.colors, [theme]: { ...s.colors[theme], [selected]: { ...value, ...patch } } } }));
   };
   const setMotion = (patch: Partial<LabMotion>) => setState((s) => ({ ...s, motion: { ...motion, ...patch } }));
+  const setSpring = (patch: Partial<LabSpring>) => {
+    setMotion({ springs: { ...motion.springs, [springName]: { ...spring, ...patch } } });
+    setReplay((n) => n + 1);
+  };
 
   const save = async () => {
     setSaving(true);
@@ -248,23 +265,32 @@ export function CraftLabPanel({ open, onClose }: { open: boolean; onClose: () =>
           <div className="flex flex-col gap-3">
             <Slider label="⇣" value={motion.pressScale} min={0.85} max={1} step={0.005} onChange={(pressScale) => setMotion({ pressScale })} />
             <p className="-mt-2 text-caption text-fg-3">Press scale. Press any button to feel it.</p>
-            <Slider label="ms" value={motion.appearMs} min={150} max={700} step={10} onChange={(appearMs) => setMotion({ appearMs })} />
-            <Slider label="↝" value={motion.bounce} min={0} max={0.4} step={0.01} onChange={(bounce) => setMotion({ bounce })} />
-            <p className="-mt-2 text-caption text-fg-3">Spring duration and bounce for things that appear.</p>
-            <button
-              type="button"
-              className="btn btn-sm self-start"
-              onClick={(e) => {
-                const el = e.currentTarget.nextElementSibling as HTMLElement | null;
-                el?.classList.remove("anim-rise");
-                void el?.offsetWidth;
-                el?.classList.add("anim-rise");
-              }}
+            <select
+              value={springName}
+              onChange={(e) => setSpringName(e.target.value as SpringName)}
+              aria-label="Spring"
+              className="rounded-sm border border-hairline bg-surface-raised px-2 py-1 text-meta text-fg"
             >
+              {SPRINGS.map((sp) => (
+                <option key={sp.name} value={sp.name}>
+                  {motion.springs[sp.name] ? "• " : ""}
+                  {sp.label}
+                </option>
+              ))}
+            </select>
+            <Slider label="ms" value={spring.ms} min={80} max={LAB_SPRING_MAX_MS[springName]} step={10} onChange={(ms) => setSpring({ ms })} />
+            <Slider label="↝" value={spring.bounce} min={0} max={0.4} step={0.01} onChange={(bounce) => setSpring({ bounce })} />
+            <p className="-mt-2 text-caption text-fg-3">{SPRINGS.find((sp) => sp.name === springName)?.used} Duration and bounce; live everywhere.</p>
+            <button type="button" className="btn btn-sm self-start" onClick={() => setReplay((n) => n + 1)}>
               Replay
             </button>
-            <div className="anim-rise rounded-md border border-hairline bg-surface-raised px-3 py-2 text-meta text-fg-2" style={{ animationTimingFunction: "var(--spring-soft)", animationDuration: "var(--dur-appear)" }}>
-              A new message rises in.
+            <div
+              key={replay}
+              data-motion="ambient"
+              className="rounded-md border border-hairline bg-surface-raised px-3 py-2 text-meta text-fg-2"
+              style={{ animation: `appear-in var(${SPRING_VARS[springName].dur}) var(${SPRING_VARS[springName].easing}) both` }}
+            >
+              Moves on the {springName} spring.
             </div>
           </div>
         )}
@@ -283,7 +309,7 @@ export function CraftLabPanel({ open, onClose }: { open: boolean; onClose: () =>
                   }}
                   className="rounded-sm border border-hairline bg-surface-raised px-1.5 py-0.5 text-meta text-fg"
                 >
-                  {KINDS.map((k) => (
+                  {HAPTIC_KINDS.map((k) => (
                     <option key={k} value={k}>
                       {k}
                     </option>
