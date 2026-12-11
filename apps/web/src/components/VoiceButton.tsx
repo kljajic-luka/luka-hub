@@ -302,11 +302,13 @@ export function VoiceButton({
         }
 
         const parts: string[] = [];
+        let missed = 0;
         setProgress({ done: 0, total: segments.length });
         try {
           for (let i = 0; i < segments.length; i += 1) {
-            const { text } = await transcribeAudio(segments[i]);
+            const { text, missedSeconds } = await transcribeAudio(segments[i]);
             parts.push(text);
+            missed += missedSeconds ?? 0;
             setProgress({ done: i + 1, total: segments.length });
           }
         } catch (err) {
@@ -341,6 +343,9 @@ export function VoiceButton({
           transcribedAt: new Date().toISOString()
         }).catch(() => undefined);
         onTranscript(text);
+        if (missed > 0) {
+          onError(`About ${Math.round(missed)} s of speech may be missing from this text. The audio is in Recent recordings.`);
+        }
         return true;
       } finally {
         setPhase("idle");
