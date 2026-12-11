@@ -67,10 +67,13 @@ To switch it on, on the Mac mini after the cutover:
 - Home has one card per project: up to three proposals (new ones first) with the failing test's screenshot and **Go / Later / Never**, then what each Go became. Never takes a second tap. A push or `lukahub://project/<id>` lands on it.
 - `apps/server/src/company/builder.ts`: one run at a time, at most 3 a day. It sweeps `main` if it moved; a proposal that no longer fails is closed without an agent. Otherwise an agy turn (the auto-runs' model, an account with quota) works on a fresh branch. It cannot push or use `gh`.
 - A change is checked when the repo's `scripts/check.sh` passes, the QA tests have no failure `main` does not have, and the proposal's own test passes. Files an agent may not touch (`legacy-web/`, CI, signing, secrets) and changes over 800 lines stop the run.
-- The screenshots are compared with `main`'s baseline below the status bar; the card shows main, new and changed side by side. This includes the accessibility audit's screens, since a run uses the same tests as the sweep.
+- The screenshots are compared with `main`'s baseline below the status bar; the card shows main, new and changed side by side. This includes the accessibility audit's screens, since a run uses the same tests as the sweep. Scroll steps stop a few points apart each time, so they are lined up first and the strip scrolled into view is not compared; the animated mascot can still show as about 0.1% on the welcome screen.
+- The gate and the QA tests get a second try, and the pull request says when one was needed: a Mali Ritam core test (the legacy backup-exclusion flags) fails about one run in eight.
 - Then the hub pushes the branch, opens the pull request from the repo's template and waits for its checks. **It merges only docs.** Mali Ritam's rules give the merge of app code to the Product Owner, so those wait for Luka on GitHub; the card follows the pull request until it is merged or closed.
 - A failed run puts the proposal back with the reason. **Later** returns after a week if the sweep still sees it.
 - The auto-run kill switch also stops these runs, and a run blocks **Update now** and the nightly sweep while it works.
+
+Rehearsed on the Mac mini (2026-12-11) with the real simulator and agent against a local copy of Mali Ritam, GitHub faked. The first run showed the flaky test; the second fixed the screenshot matrix test (it still waited for the old welcome line), passed the gate and the QA tests, brought back 14 screens and ended ready to merge in 12 minutes. A Go that reaches the real GitHub is still to come.
 
 ## Open questions
 
