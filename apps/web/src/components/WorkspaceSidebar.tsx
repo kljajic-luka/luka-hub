@@ -44,6 +44,7 @@ import {
   type SidebarRowState
 } from "../utils/sidebarGroups.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
+import { showNativeMenu } from "../commands/nativeMenus.ts";
 import { SidebarThreadList, StateGlyph } from "./SidebarThreadList.tsx";
 
 interface WorkspaceSidebarProps {
@@ -625,6 +626,27 @@ export function WorkspaceSidebar({
                 <div key={ws.id}>
                 <div
                   data-craft="sidebar-row"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    const native = showNativeMenu({ x: e.clientX, y: e.clientY }, [
+                      { label: "New Thread", run: () => onNewThread(ws.id) },
+                      { label: isOpen ? "Close Project" : "Open Project", run: () => toggleProject(ws.id) },
+                      ...(onSetProjectColor
+                        ? [
+                            "separator" as const,
+                            {
+                              label: "Colour",
+                              items: [
+                                ...PROJECT_COLORS.map((color) => ({ label: color[0]!.toUpperCase() + color.slice(1), checked: ws.color === color, run: () => onSetProjectColor(ws.id, color) })),
+                                "separator" as const,
+                                { label: "None", checked: !ws.color, run: () => onSetProjectColor(ws.id, null) }
+                              ]
+                            }
+                          ]
+                        : [])
+                    ]);
+                    if (!native && onSetProjectColor) setColorMenuFor(ws.id);
+                  }}
                   className={`group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors lg:h-[var(--row-h)] ${
                     active ? "bg-surface-selected" : "hover:bg-surface-hover"
                   }`}

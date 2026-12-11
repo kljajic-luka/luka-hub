@@ -94,7 +94,7 @@ import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
-import { inspectorShortcut, type InspectorView } from "./utils/inspectorPrefs.ts";
+import type { InspectorView } from "./utils/inspectorPrefs.ts";
 import { changesSummary, contextSummary, healthSummary, lastTurnChangedFiles } from "./utils/inspectorOverview.ts";
 import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } from "./utils/contextBreakdown.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
@@ -264,6 +264,9 @@ import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
 import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { useThreadDensity } from "./hooks/useThreadDensity.ts";
+import { useAppCommands } from "./hooks/useAppCommands.ts";
+import { nextDensity } from "./utils/turnAnatomy.ts";
+import { CHAIN_PRESETS } from "./utils/format.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
@@ -431,6 +434,8 @@ export function App() {
   const [handoffDrafts, setHandoffDrafts] = useState<Record<string, { intent: HandoffIntentMode; brief?: string }>>({});
   const [diffInitialFile, setDiffInitialFile] = useState<string | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
+  /** The review chain the palette asks a goal for; null = the command list. */
+  const [commandChain, setCommandChain] = useState<string | null>(null);
   const [captureModalOpen, setCaptureModalOpen] = useState(false);
   const [captureDraft, setCaptureDraft] = useState<CaptureDraft | null>(null);
   const [decisionModalOpen, setDecisionModalOpen] = useState(false);
@@ -839,24 +844,6 @@ export function App() {
     navigateToHistory,
     jumpToLatest
   });
-
-  // Global Cmd+K / Ctrl+K Command Palette and Cmd+B / Ctrl+B sidebar rail shortcut
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      const key = e.key.toLowerCase();
-      if (key === "k") {
-        e.preventDefault();
-        setCommandOpen((v) => !v);
-      } else if (key === "b" || (e.code === "KeyS" && e.metaKey && e.ctrlKey)) {
-        // ⌘B, and ⌃⌘S as in Mac apps (ADR 0048 B4).
-        e.preventDefault();
-        handleToggleSidebarRail();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleToggleSidebarRail]);
 
   const activeWorkspace = useMemo(
     () =>
@@ -3692,26 +3679,6 @@ export function App() {
     else inspector.toggle("keyboard");
   }, [inspector.toggle, inspectorLayoutMode]);
 
-  // ⌥⌘I shows or hides the inspector, instantly; ⌥⌘1–4 open Changes, Files, Context, Health.
-  // On the Mac the View menu's Show Inspector takes ⌥⌘I first and calls __lukaToggleInspector.
-  useEffect(() => {
-    const win = window as Window & { __lukaToggleInspector?: () => void };
-    win.__lukaToggleInspector = () => toggleInspectorFromKeyboard();
-    const onKey = (e: KeyboardEvent) => {
-      const shortcut = inspectorShortcut(e);
-      if (!shortcut) return;
-      e.preventDefault();
-      if (shortcut.kind === "toggle") toggleInspectorFromKeyboard();
-      else if (shortcut.kind === "changes") openChanges(null);
-      else openInspector(shortcut.view);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      delete win.__lukaToggleInspector;
-    };
-  }, [toggleInspectorFromKeyboard, openInspector, openChanges]);
-
   const changedCount =
     activeWorkspace.kind === "repo" ? (gitStatus?.changedCount ?? 0) : 0;
   const aheadCommits =
@@ -3993,22 +3960,12 @@ export function App() {
   }, [combinedActiveRuns, visibleThreads, threadStatuses, threadQuestions]);
 
   // ⌘⌥A (Codex's binding): the next thread that needs Luka, oldest wait first, wrapping.
-  const statusQueueRef = useRef(statusQueue);
-  const handleSelectThreadRef = useRef(handleSelectThread);
-  handleSelectThreadRef.current = handleSelectThread;
-  statusQueueRef.current = statusQueue;
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.code !== "KeyA" || !e.altKey || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
-      e.preventDefault();
-      const current = viewModeRef.current === "thread" ? activeThreadIdRef.current : null;
-      const next = nextNeedsYou(statusQueueRef.current.needsYou, current);
-      if (next) void handleSelectThreadRef.current(next);
-      else showToast(statusQueueRef.current.needsYou.length ? "This is the only thread that needs you" : "Nothing needs you right now");
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showToast]);
+  const openNextNeedsYou = () => {
+    const current = viewMode === "thread" ? activeThreadId : null;
+    const next = nextNeedsYou(statusQueue.needsYou, current);
+    if (next) void handleSelectThread(next);
+    else showToast(statusQueue.needsYou.length ? "This is the only thread that needs you" : "Nothing needs you right now");
+  };
 
   // The Dock (Mac) and app icon (iPhone) badge: the Needs-you count, nothing else.
   useEffect(() => {
@@ -4207,37 +4164,70 @@ export function App() {
       .catch(() => undefined);
   }, [saveCurrentScrollState]);
 
-  // ⌘N starts a thread (ADR 0048 B5: "Start one with ⌘N"): in the open project, else the
-  // first repo. The Mac File menu calls the same function, since its menu sees ⌘N first.
-  const newThreadHereRef = useRef<() => void>(() => undefined);
-  newThreadHereRef.current = () => {
+  // ⌘N (ADR 0048 B5: "Start one with ⌘N"): in the open project, else the first repo.
+  const newThreadHere = () => {
     const wsId =
       viewMode === "thread" ? activeWorkspaceId : (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId);
     if (wsId) void handleNewThread(wsId);
   };
-  useEffect(() => {
-    const win = window as Window & { __lukaNewThread?: () => void };
-    win.__lukaNewThread = () => newThreadHereRef.current();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "KeyN" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      e.preventDefault();
-      newThreadHereRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      delete win.__lukaNewThread;
-    };
-  }, []);
 
-  // The Mac View menu's Toggle Sidebar (⌃⌘S) calls this; the menu takes the keystroke first.
-  useEffect(() => {
-    const win = window as Window & { __lukaToggleSidebar?: () => void };
-    win.__lukaToggleSidebar = () => handleToggleSidebarRail();
-    return () => {
-      delete win.__lukaToggleSidebar;
-    };
-  }, [handleToggleSidebarRail]);
+  // Every command once: the palette, the shortcuts and the Mac menu bar (ADR 0048 F1).
+  const commands = useAppCommands(
+    {
+      workspaces,
+      personas,
+      chains: CHAIN_PRESETS,
+      theme,
+      soundEnabled,
+      pendingReviewCount: viewMode === "hub" ? pendingReviewItems.length : reviewItems.length,
+      inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
+      sidebarCollapsed,
+      inThread: viewMode === "thread",
+      activeWorkspaceId,
+      compact: inspectorLayoutMode === "sheet",
+      mascotLab: mascotLabAllowed
+    },
+    {
+      openPalette: () => setCommandOpen((v) => !v),
+      openChain: (id) => {
+        setCommandChain(id);
+        setCommandOpen(true);
+      },
+      goHome,
+      newThread: newThreadHere,
+      nextNeedsYou: openNextNeedsYou,
+      selectWorkspace: (wsId) => void handleOpenWorkspace(wsId),
+      selectAgent: (agentId, personaId) => void handleSelectAgent(agentId, personaId),
+      capture: (kind) => {
+        setCaptureDraft({ kind });
+        setCaptureModalOpen(true);
+      },
+      distillReview: () => {
+        if (viewMode === "hub" && pendingReviewItems.length > 0) {
+          const first = pendingReviewItems[0]!;
+          const sameWs = pendingReviewItems.filter((i) => i.workspaceId === first.workspaceId);
+          const singleThread =
+            first.threadId && sameWs.every((i) => i.threadId === first.threadId) ? first.threadId : null;
+          void openReviewForScope({ workspaceId: first.workspaceId, threadId: singleThread });
+          return;
+        }
+        setReviewSheetTarget(null);
+        setDistillSheetOpen(true);
+      },
+      newDecision: () => {
+        setDecisionModalTopic(null);
+        setDecisionModalOpen(true);
+      },
+      syncBrain: () => void handleSyncBrain("sync", false),
+      openInspector: (view) => (view === "changes" ? openChanges(null) : openInspector(view)),
+      toggleInspector: toggleInspectorFromKeyboard,
+      toggleSidebar: handleToggleSidebarRail,
+      cycleDensity: () => setDensity(nextDensity(density)),
+      toggleTheme,
+      toggleSound,
+      openMascotLab: () => setMascotLabOpen(true)
+    }
+  );
 
   useEffect(() => {
     const win = window as Window & { __lukaDeepLink?: (rawUrl: string) => void };
@@ -5424,46 +5414,12 @@ export function App() {
           <LazyCommandPalette
             open={commandOpen}
             onOpenChange={setCommandOpen}
+            commands={commands}
             workspaces={workspaces}
             threads={visibleThreads}
-            personas={personas}
-            theme={theme}
-            activeWorkspaceKind={activeWorkspace.kind}
-            onGoHome={goHome}
-            onSelectWorkspace={(wsId) => void handleOpenWorkspace(wsId)}
+            chainId={commandChain}
+            onChainId={setCommandChain}
             onSelectThread={(thread) => void handleSelectThread(thread)}
-            onNewThread={() => void handleNewThread(activeWorkspaceId)}
-            onSelectAgent={(agentId, personaId) => void handleSelectAgent(agentId, personaId)}
-            onOpenCapture={(kind) => {
-              setCaptureDraft({ kind });
-              setCaptureModalOpen(true);
-            }}
-            onOpenDistillReview={() => {
-              if (viewMode === "hub" && pendingReviewItems.length > 0) {
-                const first = pendingReviewItems[0]!;
-                const sameWs = pendingReviewItems.filter((i) => i.workspaceId === first.workspaceId);
-                const singleThread =
-                  first.threadId && sameWs.every((i) => i.threadId === first.threadId)
-                    ? first.threadId
-                    : null;
-                void openReviewForScope({ workspaceId: first.workspaceId, threadId: singleThread });
-                return;
-              }
-              setReviewSheetTarget(null);
-              setDistillSheetOpen(true);
-            }}
-            onNewDecision={() => {
-              setDecisionModalTopic(null);
-              setDecisionModalOpen(true);
-            }}
-            onOpenOutputs={() => openInspector("files")}
-            pendingReviewCount={viewMode === "hub" ? pendingReviewItems.length : reviewItems.length}
-            onOpenDiffDrawer={() => openChanges(null)}
-            onSyncBrain={() => void handleSyncBrain("sync", false)}
-            onToggleTheme={toggleTheme}
-            soundEnabled={soundEnabled}
-            onToggleSound={toggleSound}
-            onOpenMascotLab={mascotLabAllowed ? () => setMascotLabOpen(true) : undefined}
             onStartChain={(preset, goal) => void handleStartChain(preset, goal)}
           />
         )}

@@ -14,6 +14,7 @@ import {
   type SidebarRow,
   type SidebarRowState
 } from "../utils/sidebarGroups.ts";
+import { showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { readFoldedGroups, toggleFolded, writeFoldedGroups } from "../utils/sidebarFold.ts";
 
 /** One clock for every row: a second while something is live, half a minute otherwise. */
@@ -106,6 +107,23 @@ interface RowProps {
   onMove?: (workspaceId: string) => void;
 }
 
+function otherProjects(moveTargets: RowProps["moveTargets"], thread: ThreadRecord) {
+  return (moveTargets ?? []).filter((w) => w.id !== thread.workspaceId);
+}
+
+/** The same actions as a native Mac menu (ADR 0048 F1), for a right-click and for ⋯. */
+function threadMenuEntries(p: Pick<RowProps, "onTogglePin" | "onToggleArchive" | "moveTargets" | "onMove" | "onStartRename" | "onAskDelete">, thread: ThreadRecord): MenuEntry[] {
+  const targets = otherProjects(p.moveTargets, thread);
+  return [
+    p.onTogglePin && !thread.archivedAt && { label: thread.pinnedAt ? "Unpin" : "Pin", run: p.onTogglePin },
+    { label: "Rename", run: p.onStartRename },
+    p.onMove && targets.length > 0 && { label: "Move to Project", items: targets.map((w) => ({ label: w.name, run: () => p.onMove?.(w.id) })) },
+    "separator",
+    p.onToggleArchive && { label: thread.archivedAt ? "Restore" : "Archive", run: p.onToggleArchive },
+    { label: "Delete…", run: p.onAskDelete }
+  ];
+}
+
 /** The ⋯ menu (report 5.2): Pin, Rename, Move to project, Archive, Delete. */
 function ThreadMenu({
   thread,
@@ -132,7 +150,7 @@ function ThreadMenu({
   useEffect(() => {
     if (!open) setMoving(false);
   }, [open]);
-  const targets = (moveTargets ?? []).filter((w) => w.id !== thread.workspaceId);
+  const targets = otherProjects(moveTargets, thread);
   const act = (fn: () => void) => () => {
     onOpenChange(false);
     fn();
@@ -143,7 +161,12 @@ function ThreadMenu({
         <button
           type="button"
           aria-label={`Actions for thread ${thread.title}`}
+          aria-haspopup="menu"
           title="Thread actions"
+          onClick={(e) => {
+            // In the Mac app ⋯ opens the native menu; preventDefault keeps the popover closed.
+            if (showNativeMenuFrom(e.currentTarget, threadMenuEntries({ onTogglePin, onToggleArchive, moveTargets, onMove, onStartRename, onAskDelete }, thread))) e.preventDefault();
+          }}
           className={`btn-icon btn-icon-sm absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
             open ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
           }`}
@@ -252,6 +275,11 @@ function ThreadRow({
     <div
       data-craft="sidebar-row"
       data-state={row.state}
+      onContextMenu={(e) => {
+        if (renaming) return;
+        e.preventDefault();
+        if (!showNativeMenu({ x: e.clientX, y: e.clientY }, threadMenuEntries({ onTogglePin, onToggleArchive, moveTargets, onMove, onStartRename, onAskDelete }, t)) && !menuOpen) onToggleMenu();
+      }}
       className={`group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors lg:h-[var(--row-h)] ${
         active ? "bg-surface-selected" : "hover:bg-surface-hover"
       }`}

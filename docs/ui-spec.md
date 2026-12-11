@@ -75,6 +75,15 @@ The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Appl
 - **No beep:** `apps/web/src/utils/macKeys.ts` swallows printable keys and Backspace pressed outside an editable field (AppKit beeps for unhandled keys). Tab, Enter, Space, arrows, Escape and modifier shortcuts keep their default.
 - **Scroll:** `overscroll-behavior: none` on the page, `contain` on nested scrollers (`.thin-scroll`); one scroll container per pane.
 
+### Commands and native menus (ADR 0048 F1, report 6 item 5, slice 26)
+
+- **One list:** `apps/web/src/commands/appCommands.ts` holds every command once: palette text, shortcut, menu and section. The ⌘K palette, the keyboard and the Mac menu bar all read it. Add a command there and nowhere else.
+- **Mac menu bar:** the page sends the list over the bridge (`{cmd: "commands"}`) and `apps/mac/Sources/NativeMenus.swift` builds the items: **File** (New Thread, capture, sync), **View** (search, sidebar, inspector and its views, appearance), **Go** (Home, next thread that needs you, projects), **Agent** (switch, ask, review chains). **Help** has the macOS command search. An open menu never changes under the pointer; updates wait until it closes.
+- **Who owns the keys:** the Mac shell sets `__lukaMacMenus` before the page loads. Then the menu bar owns every command shortcut and the page leaves the keys alone, so a command runs once. In a browser the page handles them.
+- **Shortcuts:** ⌘N new thread · ⌘K search · ⌃⌘S or ⌘B sidebar · ⌥⌘I inspector · ⇧⌘D or ⌥⌘1 changes · ⌥⌘2 files · ⌥⌘3 context · ⌥⌘4 health · ⌃O transcript detail · ⌥⌘A next thread that needs you. The palette shows them on the right. Composer keys (⏎, ⌘⏎, ⇧⌘U, ⇧⌘Space) stay with the composer.
+- **Right-click:** thread rows, project rows, replies and the companion open an `NSMenu` (`showNativeMenu` in `commands/nativeMenus.ts`); the ⋯ and Hand off buttons open the same one. On text, links, images and fields WebKit's own menu stays (Copy, Look Up). In a browser, thread and project rows open the web menu instead.
+- **Proof:** `apps/web/test/appCommands.test.ts` (menus equal palette, no shared shortcut) and `node ops/qa/native-probe.mjs`, which presses every shortcut in the real app and counts the runs.
+
 ### Launch without a flash (ADR 0048 A4, report 6 item 7)
 - **Background first:** `index.html` paints the canvas colour (#131316 dark, #fbfcfd light) in an inline style before any CSS loads; the Mac window, the iPhone `HubBackground` colour and the splash use the same values.
 - **Reveal on paint:** the page posts `{cmd: "firstPaint"}` two animation frames after the first render (`apps/web/src/utils/firstPaint.ts`) to `lukaMac` or `lukaApp`. The Mac window waits on screen at alpha 0 with WebKit's occlusion detection off (otherwise WebKit pauses rendering and the message never comes), then appears; a 1.5 s timeout is the fallback. The iPhone web view stays at opacity 0 until the same message, with an 800 ms fallback after load; the "Connecting" view appears only if that takes over 1 s.
@@ -250,7 +259,7 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 ### Inspector shell (ADR 0048 D1, report 5.4)
 - **Frame:** a right-edge panel, 340 px by default, 260–480 px with a 6 px drag handle on its leading edge (arrow keys nudge 8 px, double-click resets to 340). It pushes the thread when the window is at least 1100 px wide and overlays it (with the elevated shadow) from 1024 to 1099 px. Below 1024 px it stays a sheet (iPhone bottom sheet, iPad right sheet).
 - **Per project:** `{open, width, view}` is saved per project in `localStorage` under `luka_hub_inspector:<projectId>` (`utils/inspectorPrefs.ts`); the WKWebView keeps it across launches. It starts closed.
-- **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu's **Show Inspector / Hide Inspector** (⌥⌘I) does the same and its title follows the page.
+- **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu has the same commands.
 - **Motion:** only a pointer click on the toolbar button animates the width, with `--dur-inspector` (0.3 s) and `--ease-inspector`; keys, drags and Reduce Motion are instant. The feel session owns the curve.
 - **Proof:** the craft gate's `inspector` check (enforced): ⌥⌘I opens at 340 px with no running animation, the handle's arrow keys widen it, a reload keeps open and width for the project, ⌥⌘I closes with no animation, and a toolbar click runs the spring.
 

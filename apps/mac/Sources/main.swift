@@ -338,8 +338,12 @@ final class WindowController: NSObject, NSWindowDelegate {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UNUserNotificationCenterDelegate {
-  private var window: NSWindow!
-  private var webView: WKWebView!
+  var window: NSWindow!
+  var webView: WKWebView!
+  /// Menu bar items for the page's commands (ADR 0048 F1).
+  private let commandMenus = CommandMenus()
+  /// QA only (`ops/qa/native-probe.mjs`): drives the real menus and writes what happened.
+  private var nativeProbe: NativeProbe?
   private let windowController = WindowController()
   private var titleObservation: NSKeyValueObservation?
   private var statusItem: NSStatusItem?
@@ -513,8 +517,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   }
 
   private var needsYouItems: [NeedsYouEntry] = []
-  /// View → Show/Hide Inspector (ADR 0048 D1); its title follows the page's `inspector` message.
-  private var inspectorMenuItem: NSMenuItem?
   private var answeringThreads = Set<String>()
 
   nonisolated func menuNeedsUpdate(_ menu: NSMenu) {
@@ -950,6 +952,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   private func installUserScripts(_ controller: WKUserContentController) {
     controller.removeAllUserScripts()
     controller.addUserScript(bridgeScript)
+    // Tells the page that the menu bar owns the shortcuts (ADR 0048 F1), so it leaves them alone.
+    let probe = NativeProbe.path == nil ? "" : "window.__lukaCommandLog=[];"
+    controller.addUserScript(WKUserScript(source: "window.__lukaMacMenus=true;\(probe)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     controller.addUserScript(WKUserScript(source: NativeA11y.script(NativeA11y.current()), injectionTime: .atDocumentStart, forMainFrameOnly: true))
   }
 
@@ -1033,8 +1038,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
       applyTheme(theme)
     } else if cmd == "needsYou", let count = body["count"] as? Int {
       setNeedsYouCount(count)
-    } else if cmd == "inspector", let open = body["open"] as? Bool {
-      inspectorMenuItem?.title = open ? "Hide Inspector" : "Show Inspector"
+    } else if cmd == "commands", let raw = body["commands"] as? [[String: Any]] {
+      commandMenus.install(raw.compactMap(MenuCommand.init))
+      if nativeProbe == nil, let path = NativeProbe.path {
+        nativeProbe = NativeProbe(app: self, path: path)
+        nativeProbe?.start()
+      }
+    } else if cmd == "contextMenu", let id = body["id"] as? Int,
+              let x = body["x"] as? Double, let y = body["y"] as? Double,
+              let items = body["items"] as? [[String: Any]] {
+      openContextMenu(id: id, x: x, y: y, items: items)
     } else if cmd == "notify", isBundledApp {
       let title = (body["title"] as? String) ?? "Luka Hub"
       let text = (body["body"] as? String) ?? ""
@@ -1286,17 +1299,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
   }
 
-  @objc private func newThread(_ sender: Any?) {
-    showMainWindow(nil)
-    webView?.evaluateJavaScript("window.__lukaNewThread && window.__lukaNewThread();")
+  /// Runs one of the page's commands; the window comes back first if it was closed.
+  private func runCommand(_ id: String) {
+    if !window.isVisible { showMainWindow(nil) }
+    webView.evaluateJavaScript("window.__lukaRunCommand && window.__lukaRunCommand(\(jsLiteral(id)))")
   }
 
-  @objc private func toggleInspector(_ sender: Any?) {
-    webView?.evaluateJavaScript("window.__lukaToggleInspector && window.__lukaToggleInspector();")
-  }
-
-  @objc private func toggleSidebar(_ sender: Any?) {
-    webView?.evaluateJavaScript("window.__lukaToggleSidebar && window.__lukaToggleSidebar();")
+  /// The page gives CSS px from its top left; the web view is flipped, so only the zoom differs.
+  private func openContextMenu(id: Int, x: Double, y: Double, items: [[String: Any]]) {
+    let menu = ContextMenu(items: items)
+    let zoom = webView.pageZoom
+    // Out of WebKit's message callback first: the menu runs its own event loop until it closes.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.nativeProbe?.contextMenuWillOpen(menu.menu)
+      menu.popUp(at: NSPoint(x: x * zoom, y: y * zoom), in: self.webView) { choice in
+        self.webView.evaluateJavaScript("window.__lukaContextMenu && window.__lukaContextMenu(\(id), \(jsLiteral(choice)))")
+      }
+    }
   }
 
   @objc private func reloadPage(_ sender: Any?) {
@@ -1356,12 +1376,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "Quit Luka Hub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
-    let fileItem = NSMenuItem()
-    mainMenu.addItem(fileItem)
-    let fileMenu = NSMenu(title: "File")
-    fileItem.submenu = fileMenu
-    // ⌘N starts a thread (ADR 0048 B5); the page does the rest.
-    fileMenu.addItem(withTitle: "New Thread", action: #selector(newThread(_:)), keyEquivalent: "n")
+    // File, View, Go and Agent also hold the page's commands, above the items added here.
+    commandMenus.run = { [weak self] id in self?.runCommand(id) }
+    let fileMenu = commandMenus.addMenu(id: "file", title: "File", to: mainMenu)
+    fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
     let editItem = NSMenuItem()
     mainMenu.addItem(editItem)
@@ -1378,10 +1396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     editMenu.addItem(.separator())
     editMenu.addItem(withTitle: "Find…", action: #selector(findInPage(_:)), keyEquivalent: "f")
 
-    let viewItem = NSMenuItem()
-    mainMenu.addItem(viewItem)
-    let viewMenu = NSMenu(title: "View")
-    viewItem.submenu = viewMenu
+    let viewMenu = commandMenus.addMenu(id: "view", title: "View", to: mainMenu)
     viewMenu.addItem(withTitle: "Reload", action: #selector(reloadPage(_:)), keyEquivalent: "r")
     let hardReload = viewMenu.addItem(withTitle: "Reload Ignoring Cache", action: #selector(reloadFromOrigin(_:)), keyEquivalent: "R")
     hardReload.keyEquivalentModifierMask = [.command, .shift]
@@ -1389,27 +1404,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "=")
     let zoomPlus = viewMenu.addItem(withTitle: "Zoom In (+)", action: #selector(zoomIn(_:)), keyEquivalent: "+")
     zoomPlus.isHidden = true
+    zoomPlus.allowsKeyEquivalentWhenHidden = true
     viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
     viewMenu.addItem(withTitle: "Actual Size", action: #selector(resetZoom(_:)), keyEquivalent: "0")
     viewMenu.addItem(.separator())
-    // ⌃⌘S, the Mac convention for the sidebar (ADR 0048 B4).
-    let sidebarItem = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar(_:)), keyEquivalent: "s")
-    sidebarItem.keyEquivalentModifierMask = [.command, .control]
-    // ⌥⌘I, Apple's Show Inspector (ADR 0048 D1, report 5.4). Instant, like every keyboard toggle.
-    let inspectorItem = viewMenu.addItem(withTitle: "Show Inspector", action: #selector(toggleInspector(_:)), keyEquivalent: "i")
-    inspectorItem.keyEquivalentModifierMask = [.command, .option]
-    inspectorMenuItem = inspectorItem
     let fs = viewMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     fs.keyEquivalentModifierMask = [.command, .control]
+
+    _ = commandMenus.addMenu(id: "go", title: "Go", to: mainMenu)
+    _ = commandMenus.addMenu(id: "agent", title: "Agent", to: mainMenu)
 
     let winItem = NSMenuItem()
     mainMenu.addItem(winItem)
     let winMenu = NSMenu(title: "Window")
     winItem.submenu = winMenu
-    winMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     winMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     winMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
     NSApp.windowsMenu = winMenu
+
+    // macOS puts its search field at the top of this menu; it finds every command above.
+    let helpItem = NSMenuItem()
+    mainMenu.addItem(helpItem)
+    let helpMenu = NSMenu(title: "Help")
+    helpItem.submenu = helpMenu
+    helpMenu.addItem(withTitle: "Open Logs Folder", action: #selector(openLogsFolder(_:)), keyEquivalent: "")
+    NSApp.helpMenu = helpMenu
+
+    commandMenus.start(main: mainMenu)
   }
 
   private func escapeHTML(_ text: String) -> String {

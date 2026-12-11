@@ -1,34 +1,34 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import {
+  Activity,
+  BellDot,
   BookmarkPlus,
   Brain,
   FileCode2,
   FileText,
   FlaskConical,
   FolderGit2,
+  Gauge,
   Home,
   Image as ImageIcon,
   Layers,
+  ListCollapse,
   MessageSquare,
   MessageSquarePlus,
   Moon,
+  PanelLeft,
+  PanelRight,
   Play,
   RefreshCw,
   Search,
   Sparkles,
   Sun,
   Volume2,
-  VolumeX,
   X
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type {
-  PersonaInfo,
-  ThreadRecord,
-  TwoStepChainPreset,
-  WorkspaceWithMeta,
-  WorkspaceKind
-} from "../types.ts";
+import { formatShortcut, paletteCommands, type AppCommand } from "../commands/appCommands.ts";
+import type { ThreadRecord, TwoStepChainPreset, WorkspaceWithMeta } from "../types.ts";
 import { CHAIN_PRESETS } from "../utils/format.ts";
 import { searchThreads } from "../utils/threadSearch.ts";
 import { CopyFieldButton, FieldWithCopy } from "./CopyFieldButton.tsx";
@@ -37,58 +37,72 @@ import { SheetGrabber } from "./SheetGrabber.tsx";
 interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Every command, the same list the Mac menu bar shows (ADR 0048 F1). */
+  commands: readonly AppCommand[];
   workspaces: WorkspaceWithMeta[];
   threads: ThreadRecord[];
-  personas: PersonaInfo[];
-  theme: "dark" | "light";
-  activeWorkspaceKind: WorkspaceKind;
-  onGoHome: () => void;
-  onSelectWorkspace: (workspaceId: string) => void;
+  /** The review chain being started; the palette then asks for its goal. */
+  chainId: string | null;
+  onChainId: (id: string | null) => void;
   onSelectThread: (thread: ThreadRecord) => void;
-  onNewThread: () => void;
-  onSelectAgent: (agentId: string, personaId?: string) => void;
-  onOpenCapture: (kind: "idea" | "adr" | "state") => void;
-  onOpenDistillReview: () => void;
-  onNewDecision: () => void;
-  onOpenOutputs: () => void;
-  pendingReviewCount: number;
-  onOpenDiffDrawer: () => void;
-  onSyncBrain: () => void;
-  onToggleTheme: () => void;
-  soundEnabled: boolean;
-  onToggleSound: () => void;
-  onOpenMascotLab?: () => void;
   onStartChain: (preset: TwoStepChainPreset, prompt: string) => void;
+}
+
+/** Icons by command id, then by id prefix for the lists (projects, agents, chains). */
+const ICONS: Record<string, typeof Home> = {
+  home: Home,
+  "new-thread": MessageSquarePlus,
+  "next-needs-you": BellDot,
+  "agent-claude": Brain,
+  "agent-agy": FileCode2,
+  "cap-idea": BookmarkPlus,
+  "cap-adr": FileText,
+  "cap-state": Layers,
+  "distill-review": Sparkles,
+  "new-decision": FileText,
+  "open-outputs": ImageIcon,
+  "open-context": Gauge,
+  "open-health": Activity,
+  "toggle-sidebar": PanelLeft,
+  "toggle-inspector": PanelRight,
+  "transcript-detail": ListCollapse,
+  "diff-drawer": FileCode2,
+  "sync-brain": RefreshCw,
+  "toggle-sound": Volume2,
+  "mascot-lab": FlaskConical,
+  chain: Play,
+  persona: Brain,
+  ws: FolderGit2
+};
+
+function iconFor(command: AppCommand): typeof Home {
+  if (command.id === "toggle-theme") return command.label.startsWith("Light") ? Sun : Moon;
+  return ICONS[command.id] ?? ICONS[command.id.split("-")[0]!] ?? Search;
+}
+
+interface PaletteItem {
+  id: string;
+  group: string;
+  label: string;
+  hint?: string;
+  shortcut?: string;
+  icon: typeof Home;
+  run: () => void;
 }
 
 export function CommandPalette({
   open,
   onOpenChange,
+  commands,
   workspaces,
   threads,
-  personas,
-  theme,
-  activeWorkspaceKind,
-  onGoHome,
-  onSelectWorkspace,
+  chainId,
+  onChainId,
   onSelectThread,
-  onNewThread,
-  onSelectAgent,
-  onOpenCapture,
-  onOpenDistillReview,
-  onNewDecision,
-  onOpenOutputs,
-  pendingReviewCount,
-  onOpenDiffDrawer,
-  onSyncBrain,
-  onToggleTheme,
-  soundEnabled,
-  onToggleSound,
-  onOpenMascotLab,
   onStartChain
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
-  const [selectedChain, setSelectedChain] = useState<TwoStepChainPreset | null>(null);
+  const selectedChain = CHAIN_PRESETS.find((p) => p.id === chainId) ?? null;
   const [chainPrompt, setChainPrompt] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -104,212 +118,26 @@ export function CommandPalette({
 
   function closeAndReset() {
     setQuery("");
-    setSelectedChain(null);
+    onChainId(null);
     setChainPrompt("");
     setActiveIndex(0);
     onOpenChange(false);
   }
 
   const actions = useMemo(() => {
-    const items: Array<{
-      id: string;
-      group: string;
-      label: string;
-      hint?: string;
-      icon: typeof Home;
-      run: () => void;
-    }> = [
-      {
-        id: "home",
-        group: "Navigation",
-        label: "Go home",
-        
-        icon: Home,
-        run: () => {
-          onGoHome();
-          closeAndReset();
-        }
-      },
-      {
-        id: "new-thread",
-        group: "Navigation",
-        label: "New thread",
-        icon: MessageSquarePlus,
-        run: () => {
-          onNewThread();
-          closeAndReset();
-        }
-      },
-      {
-        id: "agent-claude",
-        group: "Agents",
-        label: "Switch to Claude",
-        
-        icon: Brain,
-        run: () => {
-          onSelectAgent("claude");
-          closeAndReset();
-        }
-      },
-      {
-        id: "agent-agy",
-        group: "Agents",
-        label: "Switch to Antigravity",
-        
-        icon: FileCode2,
-        run: () => {
-          onSelectAgent("antigravity");
-          closeAndReset();
-        }
-      },
-      ...personas.map((p) => ({
-        id: `persona-${p.id}`,
-        group: "Agents",
-        label: `Ask ${p.handle}`,
-        hint: p.role,
-        icon: Brain,
-        run: () => {
-          onSelectAgent("persona", p.id);
-          closeAndReset();
-        }
-      })),
-      {
-        id: "cap-idea",
-        group: "Capture",
-        label: "Capture idea",
-        icon: BookmarkPlus,
-        run: () => {
-          closeAndReset();
-          onOpenCapture("idea");
-        }
-      },
-      {
-        id: "cap-adr",
-        group: "Capture",
-        label: "Draft ADR",
-        icon: FileText,
-        run: () => {
-          closeAndReset();
-          onOpenCapture("adr");
-        }
-      },
-      {
-        id: "cap-state",
-        group: "Capture",
-        label: "Update STATE.md",
-        icon: Layers,
-        run: () => {
-          closeAndReset();
-          onOpenCapture("state");
-        }
-      },
-      {
-        id: "distill-review",
-        group: "Capture",
-        label:
-          pendingReviewCount > 0
-            ? `Distill & review (${pendingReviewCount} pending)`
-            : "Distill thread & review",
-        icon: Sparkles,
-        run: () => {
-          closeAndReset();
-          onOpenDistillReview();
-        }
-      },
-      {
-        id: "new-decision",
-        group: "Capture",
-        label: "Record decision",
-        icon: FileText,
-        run: () => {
-          closeAndReset();
-          onNewDecision();
-        }
-      },
-      {
-        id: "open-outputs",
-        group: "Navigation",
-        label: "Open Outputs panel",
-        icon: ImageIcon,
-        run: () => {
-          closeAndReset();
-          onOpenOutputs();
-        }
-      },
-      ...(activeWorkspaceKind === "repo"
-        ? [
-            {
-              id: "diff-drawer",
-              group: "Git and brain",
-              label: "Review changes",
-              icon: FileCode2,
-              run: () => {
-                closeAndReset();
-                onOpenDiffDrawer();
-              }
-            }
-          ]
-        : []),
-      {
-        id: "sync-brain",
-        group: "Git and brain",
-        label: "Sync Global Brain",
-        icon: RefreshCw,
-        run: () => {
-          closeAndReset();
-          onSyncBrain();
-        }
-      },
-      {
-        id: "toggle-theme",
-        group: "Preferences",
-        label: theme === "dark" ? "Light appearance" : "Dark appearance",
-        icon: theme === "dark" ? Sun : Moon,
-        run: () => {
-          onToggleTheme();
-          closeAndReset();
-        }
-      },
-      {
-        id: "toggle-sound",
-        group: "Preferences",
-        label: soundEnabled ? "Mute companion sounds" : "Enable companion sounds",
-        icon: soundEnabled ? VolumeX : Volume2,
-        run: () => {
-          onToggleSound();
-          closeAndReset();
-        }
-      },
-      ...(onOpenMascotLab
-        ? [
-            {
-              id: "mascot-lab",
-              group: "Preferences",
-              label: "Open Mascot Lab",
-              hint: "Pixel rig & motion",
-              icon: FlaskConical,
-              run: () => {
-                closeAndReset();
-                onOpenMascotLab();
-              }
-            }
-          ]
-        : []),
-      ...workspaces.map((ws) => ({
-        id: `ws-${ws.id}`,
-        group: "Projects",
-        label: ws.name,
-        hint: ws.kind === "brain" ? "~/luka-brain" : ws.kind === "scratch" ? "Brainstorms, read-only" : ws.path,
-        icon: ws.kind === "brain" ? Brain : FolderGit2,
-        run: () => {
-          onSelectWorkspace(ws.id);
-          closeAndReset();
-        }
-      }))
-    ];
-
-    const order = ["Navigation", "Projects", "Agents", "Capture", "Git and brain", "Preferences"];
-    items.sort((x, y) => order.indexOf(x.group) - order.indexOf(y.group));
+    const items = paletteCommands(commands).map((c): PaletteItem => ({
+      id: c.id,
+      group: c.group,
+      label: c.label,
+      hint: c.hint,
+      shortcut: c.shortcut && formatShortcut(c.shortcut),
+      icon: iconFor(c),
+      // A review chain asks for its goal here; everything else closes the palette first.
+      run: () => {
+        if (c.group !== "Review chains") closeAndReset();
+        c.run();
+      }
+    }));
 
     const q = query.trim().toLowerCase();
     if (!q) return items;
@@ -320,7 +148,7 @@ export function CommandPalette({
         (i.hint?.toLowerCase().includes(q) ?? false)
     );
     const workspaceNames = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]));
-    const matchingThreads = searchThreads(threads, workspaceNames, query).map((thread) => ({
+    const matchingThreads = searchThreads(threads, workspaceNames, query).map((thread): PaletteItem => ({
       id: `thread-${thread.id}`,
       group: "Threads",
       label: thread.title,
@@ -332,42 +160,15 @@ export function CommandPalette({
       }
     }));
     return [...matchingThreads, ...matchingActions];
-  }, [
-    query,
-    workspaces,
-    threads,
-    personas,
-    theme,
-    activeWorkspaceKind,
-    onGoHome,
-    onSelectWorkspace,
-    onSelectThread,
-    onNewThread,
-    onSelectAgent,
-    onOpenCapture,
-    onOpenDistillReview,
-    onNewDecision,
-    onOpenOutputs,
-    pendingReviewCount,
-    onOpenDiffDrawer,
-    onSyncBrain,
-    onToggleTheme,
-    soundEnabled,
-    onToggleSound,
-    onOpenMascotLab
-  ]);
+  }, [query, commands, workspaces, threads, onSelectThread]);
 
-  const showChains = !query.trim();
   const groups = actions.reduce<Array<{ group: string; items: typeof actions }>>((acc, item) => {
     const last = acc[acc.length - 1];
     if (last && last.group === item.group) last.items.push(item);
     else acc.push({ group: item.group, items: [item] });
     return acc;
   }, []);
-  const flat = [
-    ...(showChains ? CHAIN_PRESETS.map((p) => ({ id: `chain-${p.id}`, run: () => setSelectedChain(p) })) : []),
-    ...actions.map((a) => ({ id: a.id, run: a.run }))
-  ];
+  const flat = actions;
   const clampedIndex = Math.min(activeIndex, Math.max(flat.length - 1, 0));
   const activeId = flat[clampedIndex]?.id;
   const optionId = (id: string) => `${listId}-${id}`;
@@ -477,7 +278,7 @@ export function CommandPalette({
               </FieldWithCopy>
               <div className="flex items-center justify-between gap-2">
                 <button type="button" onClick={() => {
-                  setSelectedChain(null);
+                  onChainId(null);
                   window.requestAnimationFrame(() => inputRef.current?.focus());
                 }} className="btn btn-ghost">
                   Back
@@ -490,37 +291,6 @@ export function CommandPalette({
             </form>
           ) : (
             <div id={listId} ref={listRef} className="safe-pb flex-1 overflow-y-auto thin-scroll p-2" role="listbox" aria-label="Search results">
-              {showChains && (
-                <div className="pb-1" role="group" aria-label="Review chains">
-                  <div className="menu-label" aria-hidden="true">Review chains</div>
-                  {CHAIN_PRESETS.map((preset) => {
-                    const id = `chain-${preset.id}`;
-                    return (
-                      <button
-                        key={preset.id}
-                        id={optionId(id)}
-                        type="button"
-                        role="option"
-                        tabIndex={-1}
-                        aria-selected={activeId === id}
-                        data-active={activeId === id ? "true" : undefined}
-                        onMouseMove={() => setActiveIndex(flat.findIndex((f) => f.id === id))}
-                        onClick={() => setSelectedChain(preset)}
-                        className="menu-item menu-item-roving"
-                      >
-                        <Play className="h-4 w-4 shrink-0" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate">{preset.label}</span>
-                          <span className="block truncate text-meta text-fg-3">
-                            {preset.description}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
               {groups.map(({ group, items }) => (
                 <div key={group} className="pb-1" role="group" aria-label={group}>
                   <div className="menu-label" aria-hidden="true">{group}</div>
@@ -532,6 +302,7 @@ export function CommandPalette({
                         id={optionId(item.id)}
                         type="button"
                         role="option"
+                        data-command={item.id}
                         tabIndex={-1}
                         aria-selected={activeId === item.id}
                         data-active={activeId === item.id ? "true" : undefined}
@@ -540,11 +311,19 @@ export function CommandPalette({
                         className="menu-item menu-item-roving"
                       >
                         <Icon className="h-4 w-4 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                        {item.hint && (
-                          <span className="max-w-[40%] shrink-0 truncate font-mono text-caption text-fg-3">
-                            {item.hint}
+                        {group === "Review chains" ? (
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate">{item.label}</span>
+                            <span className="block truncate text-meta text-fg-3">{item.hint}</span>
                           </span>
+                        ) : (
+                          <>
+                            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                            {item.hint && (
+                              <span className="max-w-[40%] shrink-0 truncate font-mono text-caption text-fg-3">{item.hint}</span>
+                            )}
+                            {item.shortcut && <kbd className="kbd hidden shrink-0 !bg-transparent lg:inline-flex">{item.shortcut}</kbd>}
+                          </>
                         )}
                       </button>
                     );

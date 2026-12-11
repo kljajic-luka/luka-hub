@@ -58,18 +58,6 @@ export function useInspectorShell(projectId: string) {
     []
   );
 
-  // The Mac View menu says Show or Hide Inspector to match.
-  useEffect(() => {
-    const handlers = (window as Window & {
-      webkit?: { messageHandlers?: Record<string, { postMessage: (m: unknown) => unknown } | undefined> };
-    }).webkit?.messageHandlers;
-    try {
-      void handlers?.lukaMac?.postMessage({ cmd: "inspector", open: prefs.open });
-    } catch {
-      // A shell without this command ignores it.
-    }
-  }, [prefs.open]);
-
   const setView = useCallback((view: InspectorView) => update({ view }), [update]);
 
   const resize = useCallback((px: number) => setLiveWidth(px), []);

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { compileMacApp } from "./mac-compile.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -115,22 +116,8 @@ function buildApp() {
     fs.mkdirSync(resourcesDir, { recursive: true });
 
     const binaryOut = path.join(macOsDir, "LukaHub");
-    const swiftSrc = path.join(repoRoot, "apps/mac/Sources/main.swift");
     console.log("Compiling native Swift wrapper...");
-    run("/usr/bin/swiftc", [
-      "-O",
-      "-framework",
-      "Cocoa",
-      "-framework",
-      "WebKit",
-      "-framework",
-      "IOKit",
-      "-framework",
-      "UserNotifications",
-      swiftSrc,
-      "-o",
-      binaryOut
-    ]);
+    compileMacApp(repoRoot, binaryOut);
 
     console.log("Building the app icon...");
     console.log(`App icon: ${buildAppIcon(resourcesDir)}`);

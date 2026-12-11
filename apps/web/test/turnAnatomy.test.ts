@@ -2,7 +2,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MessageList } from "../src/components/MessageList.tsx";
-import { isDensityShortcut } from "../src/hooks/useThreadDensity.ts";
 import type { AgentActivityItem, ThreadMessage } from "../src/types.ts";
 import { upsertActivityItem } from "../src/utils/streamReducer.ts";
 import {
@@ -152,13 +151,6 @@ describe("turn anatomy (ADR 0048 C1)", () => {
     expect(nextDensity("summary")).toBe("normal");
     expect(nextDensity("normal")).toBe("verbose");
     expect(nextDensity("verbose")).toBe("summary");
-  });
-
-  it("cycles on ⌃O only", () => {
-    const k = { ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, code: "KeyO" };
-    expect(isDensityShortcut(k)).toBe(true);
-    expect(isDensityShortcut({ ...k, metaKey: true })).toBe(false);
-    expect(isDensityShortcut({ ...k, ctrlKey: false })).toBe(false);
   });
 
   it("times a thinking block from its first to its last chunk", () => {

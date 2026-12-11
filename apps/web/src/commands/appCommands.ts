@@ -1,0 +1,184 @@
+/**
+ * Every command the app has, once (ADR 0048 F1, report 6 item 5). The ⌘K palette lists them,
+ * the keyboard shortcuts come from them, and the Mac app builds its menu bar from them: the
+ * page sends the list over the bridge (`nativeMenus.ts`), so the menus can't drift from the
+ * palette. Add a command here and it appears in all three.
+ */
+import type { PersonaInfo, TwoStepChainPreset, WorkspaceWithMeta } from "../types.ts";
+
+export interface Shortcut {
+  /** `KeyboardEvent.code`: ⌥ and ⇧ change `key` on a Mac keyboard, never `code`. */
+  code: string;
+  cmd?: boolean;
+  alt?: boolean;
+  shift?: boolean;
+  /** A real ⌃. Elsewhere ⌃ only stands in for ⌘ off a Mac. */
+  ctrl?: boolean;
+}
+
+export type MenuId = "file" | "view" | "go" | "agent";
+
+export interface AppCommand {
+  id: string;
+  /** Palette heading. */
+  group: PaletteGroup;
+  /** Palette text. */
+  label: string;
+  hint?: string;
+  shortcut?: Shortcut;
+  /** More key combinations for the same command. */
+  aliases?: Shortcut[];
+  menu: MenuId;
+  /** Menu text when it differs from the label; "…" means it asks for more first. */
+  menuTitle?: string;
+  /** Commands with another section number are split by a divider. */
+  section: number;
+  /** Collected under one submenu with this title. */
+  submenu?: string;
+  checked?: boolean;
+  /** In the menus only: the palette doesn't list "open the palette". */
+  menuOnly?: boolean;
+  run: () => void;
+}
+
+export const PALETTE_GROUPS = ["Review chains", "Navigation", "Projects", "Agents", "Capture", "Git and brain", "View", "Preferences"] as const;
+export type PaletteGroup = (typeof PALETTE_GROUPS)[number];
+
+export interface CommandState {
+  workspaces: ReadonlyArray<Pick<WorkspaceWithMeta, "id" | "name" | "kind" | "path">>;
+  personas: ReadonlyArray<Pick<PersonaInfo, "id" | "handle" | "role">>;
+  chains: ReadonlyArray<TwoStepChainPreset>;
+  theme: "dark" | "light";
+  soundEnabled: boolean;
+  pendingReviewCount: number;
+  inspectorOpen: boolean;
+  sidebarCollapsed: boolean;
+  /** A thread is open, so commands about it make sense. */
+  inThread: boolean;
+  activeWorkspaceId: string | null;
+  /** Phone width: there is no desktop sidebar to show or hide. */
+  compact: boolean;
+  mascotLab: boolean;
+}
+
+export interface CommandActions {
+  openPalette: () => void;
+  openChain: (chainId: string) => void;
+  goHome: () => void;
+  newThread: () => void;
+  nextNeedsYou: () => void;
+  selectWorkspace: (workspaceId: string) => void;
+  selectAgent: (agentId: string, personaId?: string) => void;
+  capture: (kind: "idea" | "adr" | "state") => void;
+  distillReview: () => void;
+  newDecision: () => void;
+  syncBrain: () => void;
+  openInspector: (view: "changes" | "files" | "context" | "health") => void;
+  toggleInspector: () => void;
+  toggleSidebar: () => void;
+  cycleDensity: () => void;
+  toggleTheme: () => void;
+  toggleSound: () => void;
+  openMascotLab: () => void;
+}
+
+const cmd = (code: string, mods: Omit<Shortcut, "code" | "cmd"> = {}): Shortcut => ({ code, cmd: true, ...mods });
+
+/** `actions` is a getter so the list only changes when what it shows changes. */
+export function buildCommands(s: CommandState, actions: () => CommandActions): AppCommand[] {
+  const list: AppCommand[] = [
+    { id: "search", group: "Navigation", label: "Search or jump to", menuTitle: "Search or Jump To…", menu: "view", section: 0, shortcut: cmd("KeyK"), menuOnly: true, run: () => actions().openPalette() },
+
+    ...s.chains.map((c): AppCommand => ({ id: `chain-${c.id}`, group: "Review chains", label: c.label, hint: c.description, menuTitle: `${c.label}…`, menu: "agent", section: 2, submenu: "Review Chains", run: () => actions().openChain(c.id) })),
+
+    { id: "home", group: "Navigation", label: "Go home", menuTitle: "Home", menu: "go", section: 0, run: () => actions().goHome() },
+    { id: "new-thread", group: "Navigation", label: "New thread", menuTitle: "New Thread", menu: "file", section: 0, shortcut: cmd("KeyN"), run: () => actions().newThread() },
+    { id: "next-needs-you", group: "Navigation", label: "Next thread that needs you", menuTitle: "Next Thread That Needs You", menu: "go", section: 0, shortcut: cmd("KeyA", { alt: true }), run: () => actions().nextNeedsYou() },
+
+    ...s.workspaces.map((w): AppCommand => ({
+      id: `ws-${w.id}`,
+      group: "Projects",
+      label: w.name,
+      hint: w.kind === "brain" ? "~/luka-brain" : w.kind === "scratch" ? "Brainstorms, read-only" : w.path,
+      menu: "go",
+      section: 1,
+      checked: s.inThread && w.id === s.activeWorkspaceId,
+      run: () => actions().selectWorkspace(w.id)
+    })),
+
+    { id: "agent-claude", group: "Agents", label: "Switch to Claude", menu: "agent", section: 0, run: () => actions().selectAgent("claude") },
+    { id: "agent-agy", group: "Agents", label: "Switch to Antigravity", menu: "agent", section: 0, run: () => actions().selectAgent("antigravity") },
+    ...s.personas.map((p): AppCommand => ({ id: `persona-${p.id}`, group: "Agents", label: `Ask ${p.handle}`, hint: p.role, menu: "agent", section: 1, run: () => actions().selectAgent("persona", p.id) })),
+
+    { id: "cap-idea", group: "Capture", label: "Capture idea", menuTitle: "Capture Idea…", menu: "file", section: 1, run: () => actions().capture("idea") },
+    { id: "cap-adr", group: "Capture", label: "Draft ADR", menuTitle: "Draft ADR…", menu: "file", section: 1, run: () => actions().capture("adr") },
+    { id: "cap-state", group: "Capture", label: "Update STATE.md", menuTitle: "Update STATE.md…", menu: "file", section: 1, run: () => actions().capture("state") },
+    {
+      id: "distill-review",
+      group: "Capture",
+      label: s.pendingReviewCount > 0 ? `Distill & review (${s.pendingReviewCount} pending)` : "Distill thread & review",
+      menuTitle: s.pendingReviewCount > 0 ? `Distill & Review (${s.pendingReviewCount} Pending)…` : "Distill Thread & Review…",
+      menu: "file",
+      section: 1,
+      run: () => actions().distillReview()
+    },
+    { id: "new-decision", group: "Capture", label: "Record decision", menuTitle: "Record Decision…", menu: "file", section: 1, run: () => actions().newDecision() },
+
+    { id: "sync-brain", group: "Git and brain", label: "Sync Global Brain", menu: "file", section: 2, run: () => actions().syncBrain() },
+    // ⇧⌘D as in Claude Code desktop; ⌥⌘1–4 are the inspector's four views (report 5.4).
+    { id: "diff-drawer", group: "Git and brain", label: "Review changes", menuTitle: "Review Changes", menu: "view", section: 2, shortcut: cmd("KeyD", { shift: true }), aliases: [cmd("Digit1", { alt: true })], run: () => actions().openInspector("changes") },
+
+    ...(s.compact
+      ? []
+      : [
+          // ⌃⌘S is the Mac convention; ⌘B is what code editors use.
+          { id: "toggle-sidebar", group: "View", label: s.sidebarCollapsed ? "Show sidebar" : "Hide sidebar", menuTitle: s.sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar", menu: "view", section: 1, shortcut: cmd("KeyS", { ctrl: true }), aliases: [cmd("KeyB")], run: () => actions().toggleSidebar() } satisfies AppCommand
+        ]),
+    { id: "toggle-inspector", group: "View", label: s.inspectorOpen ? "Hide inspector" : "Show inspector", menuTitle: s.inspectorOpen ? "Hide Inspector" : "Show Inspector", menu: "view", section: 1, shortcut: cmd("KeyI", { alt: true }), run: () => actions().toggleInspector() },
+    { id: "open-outputs", group: "View", label: "Show files", menuTitle: "Files", menu: "view", section: 2, shortcut: cmd("Digit2", { alt: true }), run: () => actions().openInspector("files") },
+    { id: "open-context", group: "View", label: "Show context", menuTitle: "Context", menu: "view", section: 2, shortcut: cmd("Digit3", { alt: true }), run: () => actions().openInspector("context") },
+    { id: "open-health", group: "View", label: "Show health", menuTitle: "Health", menu: "view", section: 2, shortcut: cmd("Digit4", { alt: true }), run: () => actions().openInspector("health") },
+    // ⌃O, as in Claude Code desktop. Not ⌘O: that is Open in Mac apps.
+    ...(s.inThread
+      ? [{ id: "transcript-detail", group: "View", label: "Change transcript detail", menuTitle: "Change Transcript Detail", menu: "view", section: 2, shortcut: { code: "KeyO", ctrl: true }, run: () => actions().cycleDensity() } satisfies AppCommand]
+      : []),
+
+    { id: "toggle-theme", group: "Preferences", label: s.theme === "dark" ? "Light appearance" : "Dark appearance", menuTitle: s.theme === "dark" ? "Use Light Appearance" : "Use Dark Appearance", menu: "view", section: 3, run: () => actions().toggleTheme() },
+    { id: "toggle-sound", group: "Preferences", label: s.soundEnabled ? "Mute companion sounds" : "Enable companion sounds", menuTitle: s.soundEnabled ? "Mute Companion Sounds" : "Enable Companion Sounds", menu: "view", section: 3, run: () => actions().toggleSound() },
+    ...(s.mascotLab
+      ? [{ id: "mascot-lab", group: "Preferences", label: "Open Mascot Lab", hint: "Pixel rig & motion", menu: "view", section: 3, run: () => actions().openMascotLab() } satisfies AppCommand]
+      : [])
+  ];
+  return list;
+}
+
+/** What the palette lists, in its order. */
+export function paletteCommands(commands: readonly AppCommand[]): AppCommand[] {
+  return commands
+    .filter((c) => !c.menuOnly)
+    .sort((a, b) => PALETTE_GROUPS.indexOf(a.group) - PALETTE_GROUPS.indexOf(b.group));
+}
+
+type KeyLike = Pick<KeyboardEvent, "code" | "altKey" | "metaKey" | "ctrlKey" | "shiftKey">;
+
+export function matchesShortcut(s: Shortcut, e: KeyLike): boolean {
+  if (e.code !== s.code || e.altKey !== Boolean(s.alt) || e.shiftKey !== Boolean(s.shift)) return false;
+  if (s.cmd && s.ctrl) return e.metaKey && e.ctrlKey;
+  if (s.ctrl) return e.ctrlKey && !e.metaKey;
+  // ⌃ stands in for ⌘ off a Mac.
+  return s.cmd ? e.metaKey !== e.ctrlKey : !e.metaKey && !e.ctrlKey;
+}
+
+export function commandForKey(commands: readonly AppCommand[], e: KeyLike): AppCommand | null {
+  return commands.find((c) => [c.shortcut, ...(c.aliases ?? [])].some((s) => s && matchesShortcut(s, e))) ?? null;
+}
+
+/** The unshifted character a key code types: what AppKit wants as a key equivalent. */
+export function shortcutKey(s: Shortcut): string {
+  return s.code.replace(/^(Key|Digit)/, "").toLowerCase();
+}
+
+/** ⌃⌥⇧⌘ in Apple's order, then the key. */
+export function formatShortcut(s: Shortcut): string {
+  return `${s.ctrl ? "⌃" : ""}${s.alt ? "⌥" : ""}${s.shift ? "⇧" : ""}${s.cmd ? "⌘" : ""}${shortcutKey(s).toUpperCase()}`;
+}

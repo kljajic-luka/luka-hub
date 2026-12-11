@@ -47,6 +47,7 @@ import {
 import { haptic, hapticFor } from "../utils/haptics.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { createNarratorHoldState, stepNarratorHold } from "../utils/narrator.ts";
+import { showNativeMenu } from "../commands/nativeMenus.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 import { WhatsHappeningCard } from "./WhatsHappeningCard.tsx";
 
@@ -681,7 +682,12 @@ export function LivingBuddy({
         // A long press on iPhone opens the card; the menu is for right-click.
         if (touchRef.current) return;
         setCardOpen(false);
-        setMenuOpen(true);
+        const native = showNativeMenu({ x: e.clientX, y: e.clientY }, [
+          ...COMPANION_MODES.map((m) => ({ label: COMPANION_MODE_LABELS[m], checked: prefs.mode === m, run: () => writeCompanionMode(m) })),
+          "separator",
+          { label: "Hide for This Session", run: hideCompanionForSession }
+        ]);
+        if (!native) setMenuOpen(true);
       }}
       className="buddy-button hit-44 pointer-events-auto"
       style={{ width: BUDDY_BOX_W }}
