@@ -31,7 +31,7 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
 11. **Native scope (Phase F) as the report says:** Mac native menus and context menus, window chrome and drag region, sidebar container with vibrancy; iPhone native composer, native sheets with detents, Home root. Thread, inspector content and diffs stay web.
 12. **Beyond the report:**
     - **Menu bar "Needs you":** the existing Mac menu bar item shows the Needs-you count and a dropdown of waiting threads with Open and one-click answers for simple approvals (Phase B, after the status model).
-    - **iPhone Live Activity:** a long run shows its current step and elapsed time on the Lock Screen and Dynamic Island, and a Needs-you state with tap to open (Phase F). Remote updates need APNs; until the app has them, it updates while the app runs.
+    - **iPhone Live Activity:** a long run shows its current step and elapsed time on the Lock Screen and Dynamic Island, and a Needs-you state with tap to open (Phase F). Remote updates need APNs; until the app has them, it updates while the app runs and for about 30 s after it leaves the screen. Luka, 2026-12-12: the Lock Screen may show the thread title, project, step and time, never prompt text, code or the question itself.
     - **Sound design:** three tiny optional sounds (sent, needs you, done), off by default, on the same events as haptics (Phase E).
 
 13. **Focused sessions (added 2026-12-11):** the icon and mascot (E5, E6), motion/haptics/sound (E1, E3, E4) and iPhone typing and sheets (F4, F5) are built in their own sessions on Fable 5.2, not inside the phase sessions. Phases still run one at a time. See "Focused sessions" in the execution plan.

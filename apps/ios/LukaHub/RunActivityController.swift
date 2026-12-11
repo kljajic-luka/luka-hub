@@ -37,7 +37,11 @@ final class RunActivityController {
         MainActor.assumeIsolated { self?.borrowTime() }
       },
       center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.returnTime() }
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.returnTime()
+          if let last = self.last, last.phase == .working || last.phase == .needsYou { self.startHeartbeat() }
+        }
       }
     ]
   }
@@ -49,7 +53,11 @@ final class RunActivityController {
   private func borrowTime() {
     guard heartbeat != nil, borrowed == .invalid else { return }
     borrowed = UIApplication.shared.beginBackgroundTask(withName: "Run Live Activity") { [weak self] in
-      MainActor.assumeIsolated { self?.returnTime() }
+      MainActor.assumeIsolated {
+        // Nobody asks the hub from here on, so the card must be allowed to go stale.
+        self?.stopHeartbeat()
+        self?.returnTime()
+      }
     }
     asking = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated {
@@ -130,7 +138,7 @@ final class RunActivityController {
     }
   }
 
-  /// Nothing new from the page is not the same as out of date: say so while the app runs.
+  /// Nothing new from the page is not the same as out of date: say so while the page asks the hub.
   private func startHeartbeat() {
     guard heartbeat == nil else { return }
     heartbeat = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
