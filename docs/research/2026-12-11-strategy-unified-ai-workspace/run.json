@@ -1,0 +1,49 @@
+{
+  "id": "2026-12-11-unified-ai-workspace-cbc8dc",
+  "request_id": "2026-12-11-unified-ai-workspace-cbc8dc",
+  "title": "Unified AI workspace: how to build one thread and one brain over every AI subscription",
+  "area": "strategy",
+  "topic": "unified-ai-workspace",
+  "depth": "max",
+  "parent": null,
+  "sent_by": "claude",
+  "thread_id": "19be9a7e-829a-4870-b941-1f08e35619c2",
+  "workspace_id": "hub",
+  "chat_url": "https://gemini.google.com/u/3/app/1d7b16eca1b5ebe0",
+  "drop_repo": "kljajic-luka/hub-drop",
+  "request_path": "research/2026-12-11-unified-ai-workspace-cbc8dc/request.md",
+  "wakes": [
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T19:42:08.450Z",
+      "ok": true
+    },
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T19:55:54.620Z",
+      "ok": true
+    },
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T20:02:54.387Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-11T20:18:00.894Z",
+      "ok": true
+    }
+  ],
+  "brief_included": true,
+  "started_at": "2026-12-11T19:42:09.238Z",
+  "research_seen_at": "2026-12-11T20:03:00.535Z",
+  "finished_at": "2026-12-11T20:21:02.443Z",
+  "ledger_prefix": "A",
+  "claims": {
+    "count": 28,
+    "recommendations": 0,
+    "skipped": []
+  },
+  "assets_skipped": [],
+  "secrets_removed": 0
+}

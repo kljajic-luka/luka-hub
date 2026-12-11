@@ -1,0 +1,322 @@
+{
+  "claims": [
+    {
+      "id": "C01",
+      "text": "Add OpenAI Codex first via codex app-server (JSON-RPC 2.0 over stdio) and tail local JSONL logs alongside /status13.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        18,
+        21,
+        23,
+        49,
+        57
+      ]
+    },
+    {
+      "id": "C02",
+      "text": "Add SpaceXSI Grok Build CLI (grok-build) second as your fourth local adapter while keeping Grok Bot restricted to async web/research jobs8.",
+      "kind": "recommendation",
+      "confidence": "medium",
+      "sources": [
+        44,
+        47,
+        96,
+        98,
+        101
+      ]
+    },
+    {
+      "id": "C03",
+      "text": "Keep thin per-vendor adapters shaped around an internal canonical Thread/Turn/Item model instead of waiting on ACP alone28.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        2,
+        33,
+        35,
+        49,
+        93
+      ]
+    },
+    {
+      "id": "C04",
+      "text": "Run claude \\-p non-bare with repo hook/MCP preflight checks, \\--permission-mode dontAsk, CLAUDE\\_CODE\\_DISABLE\\_AUTO\\_MEMORY=1, and a \\--bare-default probe alarm4.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        1,
+        3,
+        5,
+        76
+      ]
+    },
+    {
+      "id": "C05",
+      "text": "Build deterministic brain compile from Markdown-in-git to native per-engine files plus derived FTS5 and keep vector DBs and graphs rejected1.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        25,
+        26,
+        27,
+        30,
+        62
+      ]
+    },
+    {
+      "id": "C06",
+      "text": "Standardize portable skills in .agents/skills/ with minimal frontmatter (name, description, when\\_to\\_use) and enforce security in hub/CLI permissions rather than hooks11.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        62,
+        63,
+        64,
+        74
+      ]
+    },
+    {
+      "id": "C07",
+      "text": "Route all in-turn memory writes through a sanitized staging inbox with source\\_trust gating and BELIEFMEM weekly review10.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        26,
+        31,
+        83,
+        85
+      ]
+    },
+    {
+      "id": "C08",
+      "text": "Enforce asymmetric cross-vendor verification—non-author vendor on specs/plans/brain diffs, and same-model fresh or Low-effort merge-blocker scan on code diffs14.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        39,
+        41,
+        43,
+        102
+      ]
+    },
+    {
+      "id": "C09",
+      "text": "Keep trained routers rejected and route deterministically by mode, live quota, effort escalation, and an OutcomeStore Wilson scoreboard3.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        21,
+        51,
+        68,
+        72,
+        102
+      ]
+    },
+    {
+      "id": "C10",
+      "text": "Deterministically harvest expiring 5-hour quota windows above a 25% interactive reserve using p90 mode-burn ceilings13.",
+      "kind": "recommendation",
+      "confidence": "medium",
+      "sources": [
+        21,
+        80,
+        93
+      ]
+    },
+    {
+      "id": "C11",
+      "text": "Build Pass 2 dialect compilation \\+ legacy-habit linting over Pass 1 Intent Cards, paired with universal strict JSON Schemas and 3-stage deterministic repair16.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        102,
+        103,
+        104,
+        106
+      ]
+    },
+    {
+      "id": "C12",
+      "text": "Implement ContextLedger write-time output masking (\\>4 KB file handles) and tail-only handoff placement instead of retroactive transcript editing21.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        79,
+        80,
+        81,
+        91
+      ]
+    },
+    {
+      "id": "C13",
+      "text": "Add startup doctor probes (probe\\_ok), a hot-reloadable models.json role catalog, numbered SQLite migrations, and zero-custody XDG config separation24.",
+      "kind": "recommendation",
+      "confidence": "high",
+      "sources": [
+        16,
+        40,
+        53,
+        57,
+        94
+      ]
+    },
+    {
+      "id": "C14",
+      "text": "OpenAI documents codex app-server OAuth token sharing as permitted for local and open-source apps while barring hosted or commercial services7.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        23,
+        57
+      ]
+    },
+    {
+      "id": "C15",
+      "text": "Anthropic's \\--bare flag speeds first-API-request startup by \\~14% (secondary report) and is slated to become \\-p's default, but skips OAuth/keychain auth and hooks4.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        1,
+        2,
+        3,
+        5
+      ]
+    },
+    {
+      "id": "C16",
+      "text": "SpaceXSI acquired Cursor in August 2026, consolidated Grok Build and Grok Bot into The X Subscription in October, and renamed Cursor to Grok Build on November 30, 20268.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        44,
+        47,
+        100
+      ]
+    },
+    {
+      "id": "C17",
+      "text": "Wokey's Sept–Dec 2026 coding-terminal telemetry reports 86.2K avg tokens (224.6K Claude Code), 99.0%–99.5% input share, 91%–95% cache hit, and 5.0s–9.7s P50 TTFT ≥128K49.",
+      "kind": "fact",
+      "confidence": "medium",
+      "sources": [
+        58
+      ]
+    },
+    {
+      "id": "C18",
+      "text": "Editing an earlier system prompt or message destroys exact-prefix KV cache and can trigger HTTP 400 errors on Claude Fable 5.2 preserved\\_thinking calls22.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        80,
+        81,
+        82
+      ]
+    },
+    {
+      "id": "C19",
+      "text": "On 150 planted defects (arXiv:2610.01471v1), cross-model review beat same-model review on documents (30.1%–42.1% vs 17.4%–24.5% F1) and raised 2-pass union recall from 42.7% to 56.7% (*p* \\= 0.006)15.",
+      "kind": "fact",
+      "confidence": "medium",
+      "sources": [
+        41,
+        43
+      ]
+    },
+    {
+      "id": "C20",
+      "text": "In KDD '26 evaluation on LiveCodeBench, Claude Opus 4.7 reviewing Codex GPT-5.5 improved correctness while GPT-5.5 self-review left its 91.4% baseline unchanged14.",
+      "kind": "fact",
+      "confidence": "medium",
+      "sources": [
+        39
+      ]
+    },
+    {
+      "id": "C21",
+      "text": "When two models both err, 60% of both-wrong pairs produce the same wrong answer (ICML 2025), while agreement correlates weakly with correctness (Spearman ρ \\= 0.20–0.59)94.",
+      "kind": "fact",
+      "confidence": "medium",
+      "sources": [
+        42
+      ]
+    },
+    {
+      "id": "C22",
+      "text": "Letta migrated its agent memory into git-versioned Markdown in February 2026, and Hindsight's AMB Manifesto notes 1M-token windows reduce LoCoMo/LongMemEval discrimination1.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        25,
+        30
+      ]
+    },
+    {
+      "id": "C23",
+      "text": "Cross-agent tests across 6 coding CLIs found 8 of 10 SKILL.md skills worked cleanly via .agents/skills/, while hook-based workflows degraded without native hooks11.",
+      "kind": "fact",
+      "confidence": "high",
+      "sources": [
+        62,
+        63,
+        64
+      ]
+    },
+    {
+      "id": "C24",
+      "text": "ContextLedger write-time file-handle masking achieved a 44.0% reversible reduction in tool-output tokens on OpenCode21.",
+      "kind": "fact",
+      "confidence": "medium",
+      "sources": [
+        91
+      ]
+    },
+    {
+      "id": "C25",
+      "text": "Destyling untrusted text cut prompt-injection attack success from 61% to 10% (ICML 2026), while 2026 security audits found flaws in 17.3% of skills and 86% of sampled agent repos12.",
+      "kind": "fact",
+      "confidence": "medium",
+      "sources": [
+        84,
+        85
+      ]
+    },
+    {
+      "id": "C26",
+      "text": "OpenAI merged ChatGPT Thinking and Codex into a shared token allowance in December 2026, and Plus logs show large cached sessions (238K median) or Astra runs rapidly exhaust 5-hour windows13.",
+      "kind": "risk",
+      "confidence": "high",
+      "sources": [
+        18,
+        20,
+        21,
+        22
+      ]
+    },
+    {
+      "id": "C27",
+      "text": "Rapid CLI and model turnover (GPT-5.5 retired Oct 14, Jules ending Dec 31, claude \\-p \\--bare transition, Grok rebrand) risks adapter breakage without capability probes4.",
+      "kind": "risk",
+      "confidence": "high",
+      "sources": [
+        1,
+        47,
+        51,
+        59
+      ]
+    },
+    {
+      "id": "C28",
+      "text": "Unaudited third-party MCP servers (25 of 129 audited servers publishing no source) and OWASP ASI06 memory poisoning risk silent long-term hijacking without source\\_trust gating89.",
+      "kind": "risk",
+      "confidence": "high",
+      "sources": [
+        60,
+        83
+      ]
+    }
+  ],
+  "recommendations": [],
+  "skipped": []
+}
