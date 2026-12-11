@@ -5312,6 +5312,15 @@ export function createAppServer(deps: AppServerDeps) {
         })
       : undefined;
 
+  // A restart drops the in-memory wait for a busy thread (waitThenStartResearchDecisionTurn):
+  // pick up the last week's landed reports that still have no decision cards and no docs PR.
+  if (researchService && deps.research?.autoDecisionTurn !== false) {
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60_000).toISOString();
+    for (const stranded of db.researchRuns.listLandedWithoutDecision(since)) {
+      waitThenStartResearchDecisionTurn(stranded.id, Date.now());
+    }
+  }
+
   const RESEARCH_ASSET_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:png|jpe?g|gif|webp|svg)$/i;
 
   function announceResearch(run: ResearchRunRecord, event: ResearchEvent) {

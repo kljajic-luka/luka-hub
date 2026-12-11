@@ -18,6 +18,7 @@ import type { PrCommandRunner } from "../src/gitPr.js";
 import type { GitHubDirEntry, GrokDropFetchLike } from "../src/grokDrop.js";
 import type { WebhookFetch } from "../src/research/drop.js";
 import { applyResearchDecisionsToLedger } from "../src/research/decisions.js";
+import { HubDatabase } from "../src/db.js";
 import { createAppServer } from "../src/server.js";
 import { PersonalToolsMonitor } from "../src/tools.js";
 import type { PushMessage, PushSender } from "../src/watch/push.js";
@@ -693,6 +694,97 @@ describe("ADR 0044 slice 2", () => {
     });
     expect(db.getMessage(decided.decisionMessageId!)?.content).toContain("Here is the summary");
     expect(claude.requests[2]?.prompt).toContain(run.title);
+  });
+
+  it("a hub restart while the cards wait for a busy thread doesn't lose them", async () => {
+    const rootDir = await mkTmp("luka-research-restart-");
+    const hubDir = path.join(rootDir, "hub");
+    await fsp.mkdir(hubDir, { recursive: true });
+    const { bareDir, repoDir } = createRepoWithBareRemote(rootDir, { withResearchReadme: true });
+    const store = new RepoHubStore(hubDir);
+    await store.writeState({ done: [], inFlight: [], next: [], openQuestions: [] });
+    const drop = new InMemoryDropServer();
+    const { runCmd } = createLocalPrRunner(bareDir, repoDir);
+    const db = new HubDatabase(":memory:");
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let turn = 0;
+    class GatedAdapter extends RecordingAdapter {
+      override async *stream(req: AgentRequest): AsyncIterable<AgentEvent> {
+        turn += 1;
+        if (turn === 2) await gate;
+        yield* super.stream(req);
+      }
+    }
+    const boot = (adapter: AgentAdapter, decisionRetryMs: number) =>
+      createAppServer({
+        db,
+        adapters: [adapter],
+        contextStore: store,
+        toolsMonitor: new PersonalToolsMonitor(async () => ({ code: 0, stdout: "", stderr: "" })),
+        hubDir,
+        brainDir: path.join(rootDir, "brain"),
+        projectsRoot: rootDir,
+        grokDrop: { repo: "kljajic-luka/hub-drop", token: "github_pat_fake", replies: false, fetch: drop.fetch },
+        research: {
+          webhookUrl: "https://example.invalid/grok-gemini",
+          fetch: async () => ({ ok: true, status: 202, statusText: "Accepted" }),
+          buildBrief: async () => "",
+          runPrCmd: runCmd,
+          decisionRetryMs
+        }
+      });
+    const listen = async (app: ReturnType<typeof createAppServer>) => {
+      await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
+      return `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+    };
+    const shut = async (app: ReturnType<typeof createAppServer>) => {
+      app.researchService?.stop();
+      await new Promise<void>((r) => app.server.close(() => r()));
+    };
+
+    // Hub 1: the report lands during a long turn; its wait (10 min) dies with it.
+    const first = boot(new GatedAdapter("claude", "Claude Code", (_req, i) => (i === 1 ? SEND_BLOCK : "Watching.")), 600_000);
+    const base = await listen(first);
+    cleanups.push(() => release());
+    const ws = db.upsertWorkspace({ id: "ws-restart", name: "test-repo", path: repoDir, kind: "repo" });
+    const { thread } = (await (await fetch(`${base}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: ws.id, title: "Restart" })
+    })).json()) as { thread: { id: string } };
+    const chat = (prompt: string) =>
+      fetch(`${base}/api/chat/stream`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt })
+      }).then((r) => r.text());
+    await chat("send it");
+    const run = await waitFor(() => db.researchRuns.listForThread(thread.id)[0]);
+    const busyTurn = chat("watch the run");
+    await waitFor(() => (turn >= 2 ? true : null));
+    drop.seedBotFixture(run.id, "status.json", "status-done.json");
+    drop.seedBotFixture(run.id, "report.md");
+    drop.seedBotFixture(run.id, "sources.md");
+    await first.researchService!.tick();
+    await waitFor(() => (db.researchRuns.get(run.id)?.status === "ready" ? true : null));
+    release();
+    await busyTurn;
+    await shut(first);
+    expect(db.researchRuns.get(run.id)).toMatchObject({ decisionMessageId: null, prStatus: null });
+
+    // Hub 2 on the same database: it finds the stranded report and runs its cards.
+    const second = boot(new RecordingAdapter("claude", "Claude Code", () => DECISION_REPLY), 25);
+    cleanups.push(async () => {
+      await shut(second);
+      db.close();
+    });
+    const decided = await waitFor(() => {
+      const r = db.researchRuns.get(run.id);
+      return r?.decisionMessageId && r.prStatus === "merged" ? r : null;
+    });
+    expect(db.getMessage(decided.decisionMessageId!)?.content).toContain("Here is the summary");
   });
 
   it("drafts docs/research/README.md for the first report in another repo inside the same PR", async () => {
