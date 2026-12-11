@@ -21,7 +21,7 @@ import {
   type Oklch
 } from "../craft/lab.ts";
 import { SPRING_VARS, springToken, type SpringName } from "../motion/tokens.ts";
-import { haptic, HAPTIC_EVENTS, hapticKindFor, setHapticOverrides, type HapticKind } from "../utils/haptics.ts";
+import { haptic, HAPTIC_EVENTS, HAPTIC_KINDS, hapticKindFor, setHapticOverrides, type HapticKind } from "../utils/haptics.ts";
 
 /**
  * Craft Lab (ADR 0048 A6): a hidden panel for tuning tokens live. ⌥⌘⇧L on the Mac, a long
@@ -30,7 +30,6 @@ import { haptic, HAPTIC_EVENTS, hapticKindFor, setHapticOverrides, type HapticKi
  */
 
 const STYLE_ID = "craft-lab-live";
-const KINDS: HapticKind[] = ["light", "medium", "selection", "success", "warning", "error"];
 const DEFAULT_MOTION: LabMotion = { pressScale: 0.97, springs: {} };
 const SPRINGS: Array<{ name: SpringName; label: string; used: string }> = [
   { name: "release", label: "Release", used: "A button springing back after a press." },
@@ -310,7 +309,7 @@ export function CraftLabPanel({ open, onClose }: { open: boolean; onClose: () =>
                   }}
                   className="rounded-sm border border-hairline bg-surface-raised px-1.5 py-0.5 text-meta text-fg"
                 >
-                  {KINDS.map((k) => (
+                  {HAPTIC_KINDS.map((k) => (
                     <option key={k} value={k}>
                       {k}
                     </option>

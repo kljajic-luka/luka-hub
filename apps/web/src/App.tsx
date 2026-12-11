@@ -258,11 +258,11 @@ import {
   showRunNotification,
   type NotificationMoment
 } from "./utils/notifications.ts";
-import { type RunErrorAction } from "./utils/runErrors.ts";
+import { isRecoverableRunError, type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, readSidebarWidth, toggleSidebarCollapsed, writeSidebarWidth } from "./utils/sidebarRail.ts";
 import { SidebarResizeHandle } from "./components/SidebarResizeHandle.tsx";
 import { examplePrompts, sampleTask } from "./utils/firstRun.ts";
-import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
+import { hapticFor, hasNativeApp, prepareHaptic } from "./utils/haptics.ts";
 import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { useThreadDensity } from "./hooks/useThreadDensity.ts";
@@ -491,7 +491,7 @@ export function App() {
         titleLongPressFired.current = false;
         titleLongPressTimer.current = window.setTimeout(() => {
           titleLongPressFired.current = true;
-          hapticFor("select");
+          hapticFor("long-press");
           setCraftLabOpen(true);
         }, 650);
       },
@@ -4332,6 +4332,11 @@ export function App() {
         partialText={contextMsg?.content}
         startedAt={streamingMsg?.createdAt ?? contextMsg?.createdAt}
         hasError={Boolean(error || (!streamingMsg && lastAssistant?.metadata?.error))}
+        errorRecoverable={
+          !error && typeof lastAssistant?.metadata?.error === "string"
+            ? isRecoverableRunError(lastAssistant.metadata.error, { agent: lastAssistant.agent, interrupted: Boolean(lastAssistant.metadata.interrupted) })
+            : false
+        }
         recentlyFinished={isRecentlyFinished}
         isPendingGrok={isPendingGrok}
         pendingQuestionsCount={pendingQuestionsCount}
@@ -5332,6 +5337,8 @@ export function App() {
                           type="submit"
                           disabled={!prompt.trim() || awaitingHistory}
                           aria-label="Send message"
+                          // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
+                          onPointerDown={() => prepareHaptic("send")}
                           className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas press hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />

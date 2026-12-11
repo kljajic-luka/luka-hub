@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
 import { answerRecord, formatAnswerReply, OTHER_KEY } from "../utils/questionCard.ts";
+import { hapticFor } from "../utils/haptics.ts";
 
 interface InteractiveQuestionCardProps {
   messageId: string;
@@ -103,6 +104,8 @@ export function InteractiveQuestionCard({
   }
 
   function pick(q: InteractiveQuestion, value: string) {
+    // A value is changing: the selection tick (report 4.8).
+    hapticFor("question-option");
     updateDraft((prev) => {
       const current = prev.selected[q.id] ?? [];
       const nextList = q.multiSelect
@@ -151,6 +154,7 @@ export function InteractiveQuestionCard({
     }
     setSubmitting(true);
     setSubmitError(null);
+    hapticFor("question-submit");
     try {
       await onSubmitAnswers(messageId, answers, formatAnswerReply(questions, answers));
     } catch (err) {

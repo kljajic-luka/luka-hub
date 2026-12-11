@@ -218,6 +218,32 @@ Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 tokens). The to
 - **Reduce Motion** (`data-reduce-motion`, see Accessibility modes): springs lose their bounce and script springs arrive at once, slides and list rows become 160 ms cross-fades, a press changes fill instead of size, the hop is skipped. Haptics stay.
 - **Proof:** craft checks `keyboard-motion` (no running animation or script spring after ⌘K, ↑/↓, ⏎ and ⌥⌘I), `press` (0.97 on mouse down with a release spring, nothing from Space), `motion-ceiling` and `inspector` (toolbar click springs, ⌥⌘I is instant), all enforced; `apps/web/test/motion.test.ts`.
 
+### Haptics
+Haptic map v2 (ADR 0048 E3, report 4.8). iPhone app only, through the `lukaApp` bridge; the Haptics switch in the app's Settings turns all of it off. The Mac gets none: clicks and sends have no trackpad haptic, and there is no drag-reorder yet for the one documented Mac case (`.alignment` on a snap).
+
+Each system pattern is used for its documented meaning and nothing else. Events map to kinds in `apps/web/src/craft/haptics.json`; call sites use `hapticFor(event)` (`apps/web/src/utils/haptics.ts`).
+
+| Moment | Event | Haptic |
+|---|---|---|
+| Send a message | `send` | Impact light at 0.7, on commit. `prepareHaptic("send")` runs at touch-down on the send button so it lands on time |
+| A long press opens something (the companion's card, the Craft Lab) | `long-press` | Impact medium, at the moment it opens |
+| A run you were waiting for finishes | `run-done` | Success, only when the app is in front and the run took over 5 s; once per run |
+| A run or action fails | `run-error`, `copy-failed` | Error |
+| A state you can recover from (rate limit, quota, full context, overload, a pause) | `run-warning` | Warning |
+| Moving through a question card's options; picking a menu item, option or tab | `question-option`, `select` | Selection |
+| Sending a question card's answers | `question-submit` | Impact light |
+| A dragged sheet crosses the distance that dismisses it (either way); pull-to-refresh arms | `sheet-detent` | Impact light, once per crossing |
+| Stop a run | `stop` | Impact rigid |
+| Confirm something destructive (delete a thread, discard changes) | `destructive` | Impact medium, never success |
+| A commit, merge or PR goes through | `commit` | Success |
+| Copy, prompt tidy applied | `copy`, `tidy` | Impact light |
+| Streaming, typing, scrolling, hover, anything in the background | — | None |
+
+- **Rate limit:** at most one non-selection haptic per 100 ms (`allowHaptic`), so one action never buzzes twice. Selection ticks are not limited and do not block an impact.
+- **Kinds the bridge plays:** light, medium, rigid, soft, selection, success, warning, error, with an optional `intensity` for impacts; `hapticPrepare` wakes the Taptic Engine (`apps/ios/LukaHub/AppBridge.swift`). `soft` is reserved for a drag-reorder snap.
+- **Reduce Motion** does not turn haptics off.
+- **Proof:** `apps/web/test/haptics.test.ts`.
+
 ### Iconography
 - lucide-react only, 16px (`h-4 w-4`) in chrome and 14px in dense rows, stroke default, colour `--text-muted` until hover.
 - Icon-only buttons always have `aria-label` and are 32–36px hit targets (40px+ on touch for primary actions).

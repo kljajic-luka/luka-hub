@@ -162,7 +162,7 @@ export function DiffDrawer({
       });
       setConfirmDiscard(false);
       setNotice(selectedFile ? `Discarded ${selectedFile}` : "Discarded working changes");
-      hapticFor("discard");
+      hapticFor("destructive");
       await loadGit(null);
       setSelectedFile(null);
       await onAfterMutate();
@@ -234,7 +234,7 @@ export function DiffDrawer({
       setNotice(
         `Merged ${res.sourceBranch} → ${res.targetBranch} (${res.mergeSha}) locally. Push remains manual.`
       );
-      haptic("success");
+      hapticFor("commit");
       await loadGit(null);
       await onAfterMutate();
     } catch (err) {
@@ -257,7 +257,7 @@ export function DiffDrawer({
       });
       setPrInfo(res.pr);
       setNotice(res.created ? `Opened PR #${res.pr.number}` : `Pushed updates to PR #${res.pr.number}`);
-      haptic("success");
+      hapticFor("commit");
       await loadGit(selectedFile);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open pull request");
@@ -280,7 +280,7 @@ export function DiffDrawer({
       });
       setPrInfo(res.pr);
       setNotice(res.message);
-      haptic("success");
+      hapticFor("commit");
       await loadGit(null);
       await onAfterMutate();
     } catch (err) {

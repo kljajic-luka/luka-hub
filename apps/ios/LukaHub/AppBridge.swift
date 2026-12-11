@@ -6,7 +6,8 @@ import WebKit
 ///
 /// | cmd    | args                                                         | effect                         |
 /// |--------|--------------------------------------------------------------|--------------------------------|
-/// | haptic | `kind`: light, medium, selection, success, warning, error    | plays it if Haptics is on      |
+/// | haptic | `kind`: light, medium, rigid, soft, selection, success, warning, error; `intensity` 0–1 for impacts | plays it if Haptics is on (ADR 0048 E3) |
+/// | hapticPrepare | `kind`                                                | wakes the Taptic Engine for that kind (call at touch-down) |
 /// | theme  | `theme`: light, dark or system (no saved choice)             | status bar and app background  |
 /// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
 /// | needsYou | `count`                                                  | app icon badge (ADR 0048 B2)   |
@@ -29,6 +30,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
 
   private let impactLight = UIImpactFeedbackGenerator(style: .light)
   private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
+  private let impactRigid = UIImpactFeedbackGenerator(style: .rigid)
+  private let impactSoft = UIImpactFeedbackGenerator(style: .soft)
   private let selection = UISelectionFeedbackGenerator()
   private let notification = UINotificationFeedbackGenerator()
 
@@ -118,7 +121,9 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
     switch cmd {
     case "haptic":
-      play(body["kind"] as? String ?? "light")
+      play(body["kind"] as? String ?? "light", intensity: (body["intensity"] as? NSNumber)?.doubleValue)
+    case "hapticPrepare":
+      prepare(body["kind"] as? String ?? "light")
     case "firstPaint":
       onFirstPaint?()
     case "craftSnapshot":
@@ -180,15 +185,41 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     }
   }
 
-  private func play(_ kind: String) {
+  /// The generator for an impact kind, nil for selection and the notification kinds.
+  private func impact(_ kind: String) -> UIImpactFeedbackGenerator? {
+    switch kind {
+    case "light": return impactLight
+    case "medium": return impactMedium
+    case "rigid": return impactRigid
+    case "soft": return impactSoft
+    default: return nil
+    }
+  }
+
+  /// Haptic map v2 (ADR 0048 E3, report 4.8): system patterns in their documented meanings.
+  /// The page rate-limits (one non-selection haptic per 100 ms) and decides when one is earned.
+  private func play(_ kind: String, intensity: Double?) {
     guard HubSettings.hapticsEnabled else { return }
     switch kind {
-    case "medium": impactMedium.impactOccurred()
     case "selection": selection.selectionChanged()
     case "success": notification.notificationOccurred(.success)
     case "warning": notification.notificationOccurred(.warning)
     case "error": notification.notificationOccurred(.error)
-    default: impactLight.impactOccurred()
+    default:
+      let generator = impact(kind) ?? impactLight
+      if let intensity { generator.impactOccurred(intensity: CGFloat(min(1, max(0, intensity)))) }
+      else { generator.impactOccurred() }
+    }
+  }
+
+  /// `prepare()` at touch-down keeps the Taptic Engine awake for a second or two, so the
+  /// haptic that follows lands with the visual instead of after the bridge's delay.
+  private func prepare(_ kind: String) {
+    guard HubSettings.hapticsEnabled else { return }
+    switch kind {
+    case "selection": selection.prepare()
+    case "success", "warning", "error": notification.prepare()
+    default: (impact(kind) ?? impactLight).prepare()
     }
   }
 }

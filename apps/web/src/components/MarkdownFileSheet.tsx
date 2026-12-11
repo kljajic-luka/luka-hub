@@ -14,7 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchGitFile } from "../api.ts";
 import { copyToClipboard } from "../utils/format.ts";
-import { haptic } from "../utils/haptics.ts";
+import { haptic, hapticFor } from "../utils/haptics.ts";
 import {
   composeFromFile,
   extractOutline,
@@ -130,7 +130,7 @@ export function MarkdownFileSheet({
   const flashCopied = useCallback((key: string) => {
     if (copiedTimer.current) clearTimeout(copiedTimer.current);
     setCopied(key);
-    haptic("success");
+    hapticFor("copy");
     copiedTimer.current = setTimeout(() => setCopied(null), COPIED_MS);
   }, []);
 

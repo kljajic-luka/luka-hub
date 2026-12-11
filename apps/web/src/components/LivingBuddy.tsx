@@ -45,7 +45,7 @@ import {
   setCompanionMode,
   type CompanionPill
 } from "../utils/companionPolicy.ts";
-import { haptic, hapticFor } from "../utils/haptics.ts";
+import { haptic, hapticFor, runEndHaptic } from "../utils/haptics.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { createNarratorHoldState, stepNarratorHold } from "../utils/narrator.ts";
 import { showNativeMenu } from "../commands/nativeMenus.ts";
@@ -69,6 +69,8 @@ interface LivingBuddyProps {
   partialText?: string;
   startedAt?: string;
   hasError?: boolean;
+  /** The error is a state Luka can recover from (rate limit, quota, full context): a warning, not a failure. */
+  errorRecoverable?: boolean;
   recentlyFinished?: boolean;
   isPendingGrok?: boolean;
   pendingQuestionsCount?: number;
@@ -155,6 +157,7 @@ export function LivingBuddy({
   partialText,
   startedAt,
   hasError,
+  errorRecoverable,
   recentlyFinished,
   isPendingGrok,
   pendingQuestionsCount = 0,
@@ -377,8 +380,17 @@ export function LivingBuddy({
     for (const event of events) {
       // A new run: the last run's pill is old news, whatever the mode.
       if (event.kind === "started") setPill(null);
-      if (event.kind === "done") hapticFor("run-done");
-      if (event.kind === "failed") hapticFor("run-error");
+      if (event.kind === "done" || event.kind === "failed") {
+        // Once per run, and only when Luka was waiting for it in the foreground (report 4.8).
+        const started = policyRef.current.runStartedAt;
+        const ended = runEndHaptic({
+          outcome: event.kind,
+          runMs: started === null ? 0 : now - started,
+          foreground: document.visibilityState === "visible" && document.hasFocus(),
+          recoverable: errorRecoverable
+        });
+        if (ended) hapticFor(ended);
+      }
       const res = offerCompanionEvent(policyRef.current, event, policyCtx());
       policyRef.current = res.policy;
       present(res.pill);
@@ -689,7 +701,7 @@ export function LivingBuddy({
         clearPress();
         pressTimerRef.current = window.setTimeout(() => {
           longPressedRef.current = true;
-          haptic("selection");
+          hapticFor("long-press");
           setCardOpen(true);
         }, LONG_PRESS_MS);
       }}

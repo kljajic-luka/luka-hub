@@ -226,3 +226,10 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
     rawDetail
   };
 }
+
+/** States Luka can recover from by waiting or switching: they warn, they are not failures (report 4.8). */
+const RECOVERABLE: ReadonlySet<RunErrorKind> = new Set(["quota", "rate_limit", "context_full", "overloaded", "interrupted"]);
+
+export function isRecoverableRunError(rawError: string, ctx: RunErrorContext = {}): boolean {
+  return RECOVERABLE.has(classifyRunError(rawError, ctx).kind);
+}
