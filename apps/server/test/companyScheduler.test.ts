@@ -204,6 +204,8 @@ describe("a project command's environment", () => {
       { PATH: "/bin", HOME: "/Users/x", HUB_PUSH_NTFY_TOKEN: "t", HUB_TOKEN: "t", XAI_API_KEY: "k", GROK_BOT_WEBHOOK_URL: "u", HUB_MALIRITAM_DIR: "/m" },
       () => false
     );
-    expect(Object.keys(env).sort()).toEqual(["HOME", "HUB_MALIRITAM_DIR", "PATH"]);
+    expect(Object.keys(env).sort()).toEqual(["HOME", "HUB_MALIRITAM_DIR", "PATH", "USER"]);
+    expect(env.USER).toBe(os.userInfo().username);
+    expect(projectCommandEnv({ USER: "luka" }, () => false).USER).toBe("luka");
   });
 });

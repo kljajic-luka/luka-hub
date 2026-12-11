@@ -54,9 +54,14 @@ export function xcodeEnv(env: NodeJS.ProcessEnv = process.env, exists: (p: strin
 /** A project's build scripts and tests have no use for the hub's tokens, keys and webhooks. */
 const SECRET_ENV: readonly RegExp[] = [/TOKEN/i, /SECRET/i, /API_KEY/i, /PASSWORD/i, /WEBHOOK/i];
 
-/** The environment for a project's own commands: Xcode picked, the hub's secrets removed. */
+/**
+ * The environment for a project's own commands: Xcode picked, the hub's secrets removed, and
+ * `USER` set (XcodeGen stops with "Couldn't find current username" without it).
+ */
 export function projectCommandEnv(env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = fs.existsSync): NodeJS.ProcessEnv {
-  return xcodeEnv(scrubPersonalEnv(env, SECRET_ENV), exists);
+  const clean = scrubPersonalEnv(env, SECRET_ENV);
+  clean.USER ||= os.userInfo().username;
+  return xcodeEnv(clean, exists);
 }
 
 export function companyTargets(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): CompanyTarget[] {
