@@ -110,7 +110,7 @@ import {
   type CaptureRequestBody,
   type ResolvedWorkspaceContext
 } from "./capture.js";
-import { listNeedsYou } from "./needsYou.js";
+import { listNeedsYou, menuAnswerTurn } from "./needsYou.js";
 import {
   HubDatabase,
   isProjectColor,
@@ -3161,16 +3161,74 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   // What waits on Luka, oldest first, for the Mac Dock badge and menu bar (ADR 0048 B2/B3).
+  const lastAssistantMessage = (threadId: string) =>
+    db.listMessages(threadId).findLast((m) => m.role === "assistant") ?? null;
+
   app.get("/api/needs-you", (c) => {
-    const names = new Map(db.listWorkspaces().map((w) => [w.id, w.name]));
+    const workspaceList = db.listWorkspaces();
+    const names = new Map(workspaceList.map((w) => [w.id, w.name]));
+    const repos = new Set(workspaceList.filter((w) => w.kind === "repo").map((w) => w.id));
     const questions = new Map(db.listThreadQuestionPreviews().map((q) => [q.threadId, q.question]));
     const items = listNeedsYou({
       statuses: db.threadStatus.list(),
       thread: (id) => db.getThread(id),
       workspaceName: (id) => names.get(id),
-      questions
+      questions,
+      lastAssistant: lastAssistantMessage,
+      isRepo: (id) => repos.has(id)
     });
     return c.json({ count: items.length, items });
+  });
+
+  // One-click answer from the Mac menu bar (ADR 0048 B3): a plan approval or a short
+  // single-choice question, sent as the same turn the app would send, without opening it.
+  app.post("/api/needs-you/:threadId/answer", async (c) => {
+    const threadId = c.req.param("threadId");
+    const body = await readJsonBody<{ messageId?: string; choice?: string }>(c);
+    const thread = db.getThread(threadId);
+    if (!thread) throw new HttpError(404, `Unknown thread: ${threadId}`);
+    refuseAutoRunThread(thread.id, "a menu bar answer");
+    const message = lastAssistantMessage(thread.id);
+    if (!message || message.id !== body.messageId) {
+      throw new HttpError(409, "This thread has moved on. Open it to see the latest reply.");
+    }
+    const workspace = db.listWorkspaces().find((w) => w.id === thread.workspaceId);
+    const repo = workspace?.kind === "repo";
+    const turn = typeof body.choice === "string" ? menuAnswerTurn(message, body.choice, { repo }) : null;
+    if (!turn) throw new HttpError(400, "Answer this one in the app.");
+
+    let agent: string = thread.activeAgent;
+    if (turn.kind === "plan" && agent !== "claude" && agent !== "antigravity") {
+      // Building needs a coding agent, as "Start building" picks in the app.
+      const available = await orchestrator.getAvailableAgentIds();
+      const coder = available.find((id) => id === "antigravity" || id === "claude");
+      if (!coder) throw new HttpError(409, "Sign in to Antigravity or Claude first to edit code.");
+      agent = coder;
+    }
+    const payload = {
+      prompt: turn.prompt,
+      threadId: thread.id,
+      workspaceId: thread.workspaceId,
+      agent,
+      mode: turn.kind === "plan" ? "edit" : thread.mode,
+      explicitTarget: true,
+      ...(turn.kind === "question" ? { questionReply: { messageId: message.id, answers: turn.answers } } : {})
+    };
+    const headers = new Headers(c.req.raw.headers);
+    headers.set("content-type", "application/json");
+    headers.delete("content-length");
+    const res = await app.request(
+      "/api/chat/stream",
+      { method: "POST", headers, body: JSON.stringify(payload) },
+      c.env
+    );
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new HttpError(res.status, err.error ?? "Could not send the answer");
+    }
+    // The run lives on in the hub; closing the stream only stops watching it.
+    await res.body?.cancel().catch(() => undefined);
+    return c.json({ ok: true, threadId: thread.id });
   });
 
   app.get("/api/runs/active", (c) => {
