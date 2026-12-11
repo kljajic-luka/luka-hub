@@ -45,3 +45,21 @@ Not in this slice: per-target templates, verification against the card, the narr
 
 Work on a feat/<slug> branch; run typecheck, lint, test and build; open a PR.
 ```
+
+## Slice 2 kickoff (copy-paste)
+
+Slice 1 is built: `extractIntentCard`, `parseIntentCard`, `intentCardRenderLines`, `STANCE_LINES` and `AMBITION_LINES` in `apps/server/src/promptTidy.ts`, the card and chip in `POST /api/prompt/tidy`, and the `IntentChip` in `apps/web/src/components/TidyPanel.tsx`.
+
+```text
+Build slice 2 of ADR 0047 (Tidy up v2 intent compiler) in luka-ai-hub. Read AGENTS.md, docs/LESSONS.md, docs/adr/0047-tidy-up-intent-compiler.md and this note (docs/ideas/2026-12-11-tidy-up-v2-research-and-kickoff.md, the mode skeletons) first, then apps/server/src/promptTidy.ts (intent card, STANCE_LINES, AMBITION_LINES, intentCardRenderLines, runPromptTidy) and the /api/prompt/tidy route in apps/server/src/server.ts.
+
+Scope for this PR:
+- Templates per mode and per target, kept as small deltas over one base: the six mode skeletons from this note; XML-tagged sections for Claude Code, a terser outcome-first shape with inline verification steps for Antigravity/Gemini. The target is the thread's active agent. No reasoning instructions in the text.
+- Verification against the card: deterministically check that every mustKeep item and every uncertainty survived the render (allow light normalisation), next to today's invented-file and dropped-token check, with the same single repair pass and warnings.
+- The narrower asking rule (decision 9): Tidy up asks Luka questions only in execute and debug modes, and only for a choice that would change what gets built; in plan, brainstorm and research the uncertainty goes to the agent.
+- Tests for each mode/target template, the card verification and its repair, and the asking rule.
+
+Not in this slice: the pairwise eval (slice 3; ops/eval-tidy.mjs still calls runPromptTidy without a card).
+
+Work on a feat/<slug> branch; run typecheck, lint, build, then test; open a PR with the .github template.
+```
