@@ -128,6 +128,9 @@ const LazyDistillReviewSheet = lazy(() =>
 const LazyInspectorPanel = lazy(() =>
   import("./components/InspectorPanel.tsx").then((m) => ({ default: m.InspectorPanel }))
 );
+const LazyCraftLabPanel = lazy(() =>
+  import("./components/CraftLabPanel.tsx").then((m) => ({ default: m.CraftLabPanel }))
+);
 const LazyMascotLabModal = lazy(() =>
   import("./components/MascotLabModal.tsx").then((m) => ({ default: m.MascotLabModal }))
 );
@@ -239,7 +242,7 @@ import {
 } from "./utils/notifications.ts";
 import { type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
-import { haptic, hasNativeApp } from "./utils/haptics.ts";
+import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
@@ -437,6 +440,44 @@ export function App() {
       return import.meta.env.DEV;
     }
   }, []);
+  /** Craft Lab (ADR 0048 A6): hidden; ⌥⌘⇧L on the Mac, a long press on the title on iPhone. */
+  const [craftLabOpen, setCraftLabOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === "KeyL" && e.altKey && e.metaKey && e.shiftKey && !e.ctrlKey) {
+        e.preventDefault();
+        setCraftLabOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const titleLongPressFired = useRef(false);
+  const titleLongPressTimer = useRef<number | null>(null);
+  const titleLongPress = useMemo(() => {
+    const cancel = () => {
+      if (titleLongPressTimer.current !== null) window.clearTimeout(titleLongPressTimer.current);
+      titleLongPressTimer.current = null;
+    };
+    return {
+      onPointerDown: (e: React.PointerEvent) => {
+        if (e.pointerType !== "touch") return;
+        cancel();
+        titleLongPressFired.current = false;
+        titleLongPressTimer.current = window.setTimeout(() => {
+          titleLongPressFired.current = true;
+          hapticFor("select");
+          setCraftLabOpen(true);
+        }, 650);
+      },
+      onPointerUp: cancel,
+      onPointerLeave: cancel,
+      onPointerCancel: cancel,
+      onContextMenu: (e: React.MouseEvent) => {
+        if (titleLongPressTimer.current !== null || titleLongPressFired.current) e.preventDefault();
+      }
+    };
+  }, []);
   const [mascotLabOpen, setMascotLabOpen] = useState(() => {
     try {
       const qs = new URLSearchParams(window.location.search);
@@ -506,7 +547,7 @@ export function App() {
     if (!hasNativeApp()) return;
     const onClick = (e: MouseEvent) => {
       const el = e.target instanceof Element ? e.target.closest('[role^="menuitem"], [role="option"], [role="tab"]') : null;
-      if (el && el.getAttribute("aria-disabled") !== "true") haptic("selection");
+      if (el && el.getAttribute("aria-disabled") !== "true") hapticFor("select");
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
@@ -1845,7 +1886,7 @@ export function App() {
       showToast("Write or dictate something first, then Tidy up.");
       return;
     }
-    haptic("light");
+    hapticFor("tidy");
     void runTidy(startTidy(draftKey, text), {});
   }, [draftKey, runTidy, showToast]);
   const handleStartTidyRef = useRef(handleStartTidy);
@@ -1887,7 +1928,7 @@ export function App() {
       if (cur.phase !== "done") return;
       const next = rerenderTidy(cur, draftsByThreadRef.current[cur.key] ?? "", chip);
       if (!next) return;
-      haptic("light");
+      hapticFor("tidy");
       void runTidy(next.working, next.request);
     },
     [runTidy]
@@ -2726,7 +2767,7 @@ export function App() {
     if (!runId || stoppingRuns.has(targetThreadId)) return;
     stoppingRuns.set(targetThreadId, runId);
     setStoppingThreads(new Set(stoppingRuns.keys()));
-    haptic("light");
+    hapticFor("stop");
 
     if (nextQueuedId) {
       updateQueuedPrompts((prev) => {
@@ -2855,7 +2896,7 @@ export function App() {
       tidyAbortRef.current = null;
       setTidy(TIDY_IDLE);
     }
-    haptic("light");
+    hapticFor("send");
     jumpToLatest();
     if (activeThread?.autoRunId) {
       await steerFromComposer(trimmed);
@@ -4215,10 +4256,18 @@ export function App() {
               <PanelLeft className="h-[18px] w-[18px]" />
             </button>
 
-            {/* Title: tap to jump anywhere (command palette) */}
+            {/* Title: tap to jump anywhere (command palette); a long press on iPhone opens the Craft Lab */}
             <button
               type="button"
-              onClick={() => setCommandOpen(true)}
+              {...titleLongPress}
+              onClick={(e) => {
+                if (titleLongPressFired.current) {
+                  titleLongPressFired.current = false;
+                  e.preventDefault();
+                  return;
+                }
+                setCommandOpen(true);
+              }}
               className="hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-surface-hover sm:flex-initial sm:px-2"
             >
               {booting ? (
@@ -4914,7 +4963,7 @@ export function App() {
                           type="submit"
                           aria-label="Queue follow-up message"
                           title="Queue follow-up"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-fg transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-fg transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)]"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -4935,7 +4984,7 @@ export function App() {
                           onClick={() => stopGeneration(activeThreadId)}
                           aria-label={stopping ? "Stopping generation" : "Stop generation"}
                           title={stopping ? "Stopping…" : "Stop"}
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-surface-selected disabled:text-fg-3"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3"
                         >
                           {stopping ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Square className="h-3 w-3 fill-current" aria-hidden />}
                         </button>
@@ -4944,7 +4993,7 @@ export function App() {
                           type="submit"
                           disabled={!prompt.trim() || awaitingHistory}
                           aria-label="Send message"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -5074,6 +5123,8 @@ export function App() {
             onStartChain={(preset, goal) => void handleStartChain(preset, goal)}
           />
         )}
+
+        {craftLabOpen && <LazyCraftLabPanel open={craftLabOpen} onClose={() => setCraftLabOpen(false)} />}
 
         {mascotLabAllowed && mascotLabOpen && (
           <LazyMascotLabModal

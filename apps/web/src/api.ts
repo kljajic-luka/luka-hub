@@ -1338,6 +1338,15 @@ export async function postThreadStatus(threadId: string, event: "reviewed" | "di
   });
 }
 
+/** Craft Lab Save (ADR 0048 A6): the hub commits the tokens on a branch and opens a PR. */
+export async function saveCraftLab(body: unknown): Promise<{ branch: string; url: string | null; changes: string[] }> {
+  return apiJson("/api/craft/save", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+}
+
 export async function fetchRunActivity() {
   return apiJson<{
     runs: RunSnapshot[];
