@@ -63,14 +63,24 @@ function ProjectCard({ project, onChanged, onStale }: { project: ProjectCompany;
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let timers: number[] = [];
+    // A touch or a scroll of Luka's own ends the re-scrolling.
+    const letGo = () => timers.forEach((t) => window.clearTimeout(t));
     const focus = () => {
       if (!takeProjectFocus(project.id)) return;
-      ref.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+      const show = () => ref.current?.scrollIntoView({ block: "start" });
+      show();
       ref.current?.focus({ preventScroll: true });
+      // The brief above loads on its own and would push the card back down.
+      timers = [300, 900, 1800].map((ms) => window.setTimeout(show, ms));
+      for (const event of ["pointerdown", "wheel", "touchstart"]) window.addEventListener(event, letGo, { once: true, passive: true });
     };
     focus();
     window.addEventListener("luka:project-focus", focus);
-    return () => window.removeEventListener("luka:project-focus", focus);
+    return () => {
+      letGo();
+      window.removeEventListener("luka:project-focus", focus);
+    };
   }, [project.id]);
 
   const decide = async (id: number, decision: Decision) => {
