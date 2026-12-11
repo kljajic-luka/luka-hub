@@ -20,10 +20,19 @@
 //   - S3's lit keyboard keys (violet pixels on the keyboard rows) become two
 //     overlay parts, left and right paw; under them the body shows the
 //     keyboard's outline colour, which reads as a pressed key.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync as writeFile } from "node:fs";
 import { dirname, join } from "node:path";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { createImage, encodePng } from "./png.mjs";
+
+// The app's rig art is Soot v2 now (design/mascot/v2/build-rig.mjs, ADR 0049). This v1 tool
+// only touches apps/web/src/mascot/rig when asked to with --write-rig.
+const WRITE_RIG = process.argv.includes("--write-rig");
+const writeFileSync = (file, data) => {
+  if (!WRITE_RIG && String(file).includes(join("apps", "web", "src", "mascot", "rig"))) return;
+  writeFile(file, data);
+};
 import {
   alphaAt,
   blit,

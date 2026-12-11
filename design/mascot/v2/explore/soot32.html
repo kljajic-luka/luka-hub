@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8" /><style>html,body{margin:0;background:#0d0d10}canvas{display:block}</style>
-<canvas id="c"></canvas><script src="sprites.js"></script><script src="../soot.js"></script>
-<script>
+<canvas id="c"></canvas><script src="sprites.js"></script><script type="module">
+import { SOOT32, drawSoot32 } from "../soot.mjs";
 const W=1600,H=1120,DPR=2,cv=document.getElementById("c");cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+"px";cv.style.height=H+"px";
 const ctx=cv.getContext("2d");ctx.scale(DPR,DPR);ctx.imageSmoothingEnabled=false;const T=TOKENS;
 const text=(s,x,y,px=13,c=T.textSecondary,w=400)=>{ctx.font=`${w} ${px}px -apple-system,"SF Pro Text",sans-serif`;ctx.fillStyle=c;ctx.fillText(s,x,y)};

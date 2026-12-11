@@ -8,7 +8,7 @@
 // image-rendering: pixelated. Nothing runs between key frames: after each
 // draw it sets one timer for the next frame where the pose changes, so an
 // idle buddy redraws a few times a second at most and not at all while
-// hidden or off-screen.
+// hidden, off-screen or in a window that is not focused.
 import atlasUrl from "./atlas.png";
 import {
   createLifeDirector,
@@ -88,6 +88,7 @@ export class PixelBuddy implements PixelBuddyControls {
   private mode: BuddyMode;
   private onScreen = true;
   private pageVisible = true;
+  private windowFocused = true;
   private disposed = false;
   private hostGaze: Gaze | null = null;
   private drawCount = 0;
@@ -241,6 +242,12 @@ export class PixelBuddy implements PixelBuddyControls {
     this.updateRunning();
   }
 
+  /** The window is no longer key (or the app is in the background): hold the pose. */
+  setWindowFocused(focused: boolean): void {
+    this.windowFocused = focused;
+    this.updateRunning();
+  }
+
   dispose(): void {
     this.disposed = true;
     this.clearTimer();
@@ -262,7 +269,7 @@ export class PixelBuddy implements PixelBuddyControls {
   }
 
   private updateRunning(): void {
-    const shouldRun = this.onScreen && this.pageVisible && !this.disposed;
+    const shouldRun = this.onScreen && this.pageVisible && this.windowFocused && !this.disposed;
     if (shouldRun && this.runningSince === null) {
       this.runningSince = this.now();
       this.render();

@@ -2,7 +2,7 @@
 /* global console */
 // Builds the Luka Hub app icon variants (ADR 0048 decision 10, slice E6) as Icon Composer
 // documents: an iris gradient fill, a head layer and an amber-eye layer, drawn from the
-// companion's own pixels (design/mascot/v2/soot.js). Then renders every
+// companion's own pixels (design/mascot/v2/soot.mjs). Then renders every
 // appearance with Apple's ictool, so the previews are what the system will draw.
 //
 // Luka picked "peek" on 2026-12-11. The script also writes that one where the apps read it:
@@ -18,13 +18,12 @@ import path from "node:path";
 import os from "node:os";
 import process from "node:process";
 import { findChrome } from "../../ops/qa/cdp.mjs";
+import { soot } from "../mascot/v2/soot.mjs";
 
 const here = import.meta.dirname;
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
 const OUT = path.resolve(arg("--out", path.join(here, "out")));
 const ICTOOL = "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool";
-const src = fs.readFileSync(path.join(here, "..", "mascot", "v2", "soot.js"), "utf8");
-const { soot } = new Function(`${src}; return { soot };`)();
 
 // ── colour: OKLCH (the craft tokens' space) to sRGB
 function oklch(L, C, H) {

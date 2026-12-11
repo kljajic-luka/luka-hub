@@ -159,9 +159,17 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 - **Where it goes:** `POST /api/findings/craft-note` keeps the PNG in `.hub/craft-notes/` and files a finding with invariant `craft`. Craft notes are taste calls, so they wait for Luka (`needs-luka`) and never enter the auto-run queue.
 - **Reading them:** a design session reads `GET /api/findings?invariant=craft` first.
 
+### Companion v2 "Soot" (ADR 0049, ADR 0048 E5, report 5.5)
+- **Character:** Soot, a round soot ball with two tufts, two big eyes and mitten hands, drawn on a 32 grid. Ink body (three UI greys) on both themes; eyes in `accent-text` lilac. No sparkles and no props.
+- **Amber means Needs you:** the eyes turn `attention` amber only in the `waiting` state. Failed eyes are flat and dim (`text-tertiary`).
+- **Expressions:** idle; working (eyes on the work: up for thinking, down for editing with tapping mittens, aside for the terminal, scanning for search); long run (`sitting`: one slow breath every six seconds, slow blinks); needs you (amber eyes, looks up, raised hand); done (happy eyes, hands up, one hop); failed (slumped, dim eyes).
+- **Rendering:** 32 pt on the composer edge, whole multiples of 32 px only, `image-rendering: pixelated`. The rig redraws only when a pose changes and not at all while hidden, off-screen or in a window that is not focused. Reduce Motion: one still pose per state.
+- **Source:** `design/mascot/v2/soot.mjs` is the art; `node design/mascot/v2/build-rig.mjs` writes the rig's `atlas.png` and `parts.ts`. The motion spec is `apps/web/src/mascot/rig/motion.ts`. Try every state in the Mascot Lab (`⌘K → Open Mascot Lab`).
+- **Not built yet:** event-only pills, the rate limit, sitting on long runs and On / Quiet / Off (after Phase C's C4).
+
 ### App icon (ADR 0048 E6, report 5.1)
 - **Motif:** the head of Soot, the companion, sitting on the bottom edge of an iris field with amber eyes (the "Peek" variant; Luka picked it from three on 2026-12-11). The amber is `attention`, the same colour as Needs you. No text, no outline ring, no sparkle.
-- **Source:** `node design/icon/build.mjs` draws the icon from the companion's own pixels (`design/mascot/v2/soot.js`) and writes `design/icon/AppIcon.icon`, an Icon Composer document with an iris gradient fill, a head layer (eyes cut out) and an amber-eye layer. In Dark the system draws its own dark field, so the head turns iris; in the tinted looks the head is white and the eyes drop out.
+- **Source:** `node design/icon/build.mjs` draws the icon from the companion's own pixels (`design/mascot/v2/soot.mjs`) and writes `design/icon/AppIcon.icon`, an Icon Composer document with an iris gradient fill, a head layer (eyes cut out) and an amber-eye layer. In Dark the system draws its own dark field, so the head turns iris; in the tinted looks the head is white and the eyes drop out.
 - **Where it goes:** the iPhone target compiles `AppIcon.icon` directly (`apps/ios/project.yml`). `ops/build-mac-app.mjs` compiles it with Xcode's `actool` (layered `Assets.car` plus `AppIcon.icns`), and on a Mac without Xcode falls back to an `.icns` from `design/icon/AppIcon-mac-512.png`. The web icon, favicon and home-screen PNGs in `apps/web/public` are the same layers, flat.
 - **Review sheets:** `node design/icon/review.mjs` renders every appearance at 1024, 32 and 16 px and a Dock mock with Apple's `ictool`. To adjust the glass by hand, open `design/icon/AppIcon.icon` in Icon Composer; a later `build.mjs` run overwrites it.
 

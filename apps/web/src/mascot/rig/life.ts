@@ -29,6 +29,8 @@ export const ALL_IDLE_BEHAVIOURS: readonly IdleBehaviour[] = [
 /** Idle behaviour sets by state: states with custom eyes/hands omit conflicting behaviours. */
 export function behavioursForState(state: RigState): readonly IdleBehaviour[] {
   if (state === "celebrating" || state === "dizzy") return [];
+  // Sitting through a long run: slow blinks only, no looking around.
+  if (state === "sitting") return ["slow_blink"];
   if (state === "searching") {
     return ["blink", "double_blink", "slow_blink", "sigh", "settle"];
   }

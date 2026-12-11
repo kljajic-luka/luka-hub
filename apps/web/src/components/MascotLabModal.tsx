@@ -32,7 +32,8 @@ const SAMPLE_LINES: Record<MascotState, string> = {
   terminal: "I'm checking what changed in git before I go on.",
   waiting: "The tests take a while. I'm waiting for them to finish.",
   celebrating: "Done! The sidebar now folds into a slim rail.",
-  dizzy: "A build step failed. I'm reading the error to fix it."
+  dizzy: "A build step failed. I'm reading the error to fix it.",
+  sitting: "Still running the tests · 4:12"
 };
 
 interface MascotLabModalProps {
@@ -228,7 +229,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                       <span className="font-semibold">{MASCOT_STATE_LABELS[activeState]}</span>
                       <span>·</span>
                       <span>
-                        {renderer === "rig" ? "Pixel rig · TS renderer, Rive-ready" : "Built-in SVG"}
+                        {renderer === "rig" ? "Pixel rig · Soot v2" : "Built-in SVG"}
                       </span>
                     </div>
                     <span className="mt-1 text-caption opacity-55">
@@ -387,7 +388,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                 {/* 8-state grid */}
                 <div>
                   <h3 className="mb-2 text-meta font-semibold uppercase tracking-wider text-fg-3">
-                    All 8 companion states
+                    All {MASCOT_STATES.length} companion states
                   </h3>
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                     {MASCOT_STATES.map((st) => {

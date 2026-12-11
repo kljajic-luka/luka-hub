@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   BLINK_CLIPS,
   BLINK_SLOW_CLIP,
@@ -25,9 +25,13 @@ import {
   rigInputsFromMood,
   stepRigDriver
 } from "../src/utils/mascotRig.ts";
+import { PixelBuddy } from "../src/mascot/rig/renderer.ts";
 // Dependency-free PNG codec from the art tools.
 // @ts-expect-error plain JS module without types
 import { decodePng } from "../../../design/mascot/rive/tools/png.mjs";
+// The companion's art source (Soot v2, ADR 0049).
+// @ts-expect-error plain JS module without types
+import { INK32, RIG_BODIES, RIG_POSES, soot } from "../../../design/mascot/v2/soot.mjs";
 
 interface Raster {
   width: number;
@@ -37,10 +41,42 @@ interface Raster {
 
 const repo = (rel: string) => fileURLToPath(new URL(`../../../${rel}`, import.meta.url));
 const atlas: Raster = decodePng(readFileSync(repo("apps/web/src/mascot/rig/atlas.png")));
-const packManifest = JSON.parse(readFileSync(repo("design/mascot/pixel-pack/manifest.json"), "utf8")) as {
-  states: { key: string; composite: string }[];
-  palette: Record<string, string>;
-};
+
+interface SootPose {
+  body: string;
+  hands: string;
+  eyes: string;
+  eye: "lilac" | "amber" | "dim";
+  eyeDx?: number;
+  eyeDy?: number;
+}
+const ink = INK32 as { b: string; s: string; l: string; W: string; eyes: Record<SootPose["eye"], [string, string]> };
+const poses = RIG_POSES as Record<string, SootPose>;
+const AMBER = ink.eyes.amber[0].toLowerCase();
+const artPalette = new Set([ink.b, ink.s, ink.l, ink.W, ...Object.values(ink.eyes).flat()].map((h) => h.toLowerCase()));
+
+/** The state's rest pose straight from the art source: 32 grid at 2x, feet on the rig's ground line. */
+function sootComposite(state: string): Raster {
+  const pose = poses[state]!;
+  const grid = soot({ ...(RIG_BODIES as Record<string, object>)[pose.body], hands: pose.hands, eyes: pose.eyes, eyeDx: pose.eyeDx ?? 0, eyeDy: pose.eyeDy ?? 0 }) as string[];
+  const out: Raster = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4) };
+  const dy = RIG_ART.baselineY - 64;
+  const [eye, eyeShade] = ink.eyes[pose.eye];
+  grid.forEach((row, y) =>
+    row.split("").forEach((c, x) => {
+      if (c === ".") return;
+      const hex = c === "E" ? eye : c === "e" ? eyeShade : ink[c as "b" | "s" | "l" | "W"];
+      const px = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+        const ty = y * 2 + j + dy;
+        if (ty >= 0) out.data.set([...px, 255], (ty * 64 + x * 2 + i) * 4);
+      }
+    })
+  );
+  return out;
+}
+
+const hexAt = (img: Raster, i: number) => `#${[0, 1, 2].map((c) => img.data[i + c]!.toString(16).padStart(2, "0")).join("")}`;
 
 function raster(ops: ReturnType<typeof drawOps>): Raster {
   const out: Raster = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4) };
@@ -229,24 +265,33 @@ describe("pixel rig motion spec", () => {
 });
 
 describe("pixel rig poses", () => {
-  it("rebuilds each pack composite from the layered parts at rest", () => {
-    // Differences are the documented derivations: S4, S6, S7 and S8 stand on
-    // the S1 body (ADR 0016); the other states match the pack pixel for pixel.
-    const expected: Record<string, number> = {
-      idle: 0,
-      thinking: 0,
-      typing: 0,
-      terminal: 73,
-      searching: 0,
-      waiting: 31,
-      celebrating: 300,
-      dizzy: 240
-    };
-    for (const s of packManifest.states) {
-      const composite: Raster = decodePng(readFileSync(repo(`design/mascot/pixel-pack/${s.composite}`)));
-      const still = raster(drawOps(timeline(s.key as RigTimeline["state"], { reducedMotion: true })));
-      expect(diffCount(still, composite), s.key).toBe(expected[s.key]);
+  it("rebuilds each state's Soot v2 art from the layered parts at rest", () => {
+    for (const s of RIG_STATES) {
+      const still = raster(drawOps(timeline(s, { reducedMotion: true })));
+      expect(diffCount(still, sootComposite(s)), s).toBe(0);
     }
+  });
+
+  it("has no sparkles or other effect pieces", () => {
+    for (const s of RIG_STATES) {
+      expect(RIG_ART.states[s].fx, s).toEqual([]);
+      expect(RIG_ART.states[s].keys, s).toBeNull();
+    }
+  });
+
+  it("keeps amber for the eyes of the state that needs you", () => {
+    for (const s of RIG_STATES) {
+      const img = raster(drawOps(timeline(s, { reducedMotion: true })));
+      let amber = 0;
+      for (let i = 0; i < img.data.length; i += 4) if (img.data[i + 3] && hexAt(img, i) === AMBER) amber++;
+      if (s === "waiting") expect(amber, s).toBeGreaterThan(0);
+      else expect(amber, s).toBe(0);
+    }
+  });
+
+  it("sits still on a long run: one slow breath, no hand or gaze motion", () => {
+    expect(Object.keys(LOOPS.sitting.tracks).sort()).toEqual(["body.squash", "face.y"]);
+    expect(LOOPS.sitting.duration).toBeGreaterThanOrEqual(300);
   });
 
   it("holds a static pose with reduced motion", () => {
@@ -258,7 +303,7 @@ describe("pixel rig poses", () => {
   });
 
   it("places every part on whole pixels and never off the art palette", () => {
-    const palette = new Set(Object.values(packManifest.palette).map((h) => h.toLowerCase()));
+    const palette = artPalette;
     const problems: string[] = [];
     for (const s of RIG_STATES) {
       let t = timeline(s, { entered: true });
@@ -270,7 +315,7 @@ describe("pixel rig poses", () => {
         const img = raster(ops);
         for (let i = 0; i < img.data.length; i += 4) {
           if (!img.data[i + 3]) continue;
-          const hex = `#${[0, 1, 2].map((c) => img.data[i + c]!.toString(16).padStart(2, "0")).join("")}`;
+          const hex = hexAt(img, i);
           if (!palette.has(hex)) problems.push(`${s}@${t.frame} ${hex}`);
         }
         const next = nextChange(t);
@@ -281,26 +326,32 @@ describe("pixel rig poses", () => {
     expect(problems).toEqual([]);
   });
 
-  it("presses typing keys by showing the keyboard outline under them", () => {
-    const keys = RIG_ART.states.typing.keys!;
-    const lit = raster(drawOps(timeline("typing", { reducedMotion: true })));
-    const left = RIG_ART.parts[keys.l]!;
-    // Find a frame of the typing loop with the left keys pressed.
-    let t = timeline("typing");
-    while (drawOps(t).some((op) => op.part === keys.l)) t = { ...t, frame: nextChange(t)! };
-    const pressed = raster(drawOps(t));
-    const outline = packManifest.palette.outline!.toLowerCase();
-    let changed = 0;
-    for (let y = left.y; y < left.y + left.h; y++) {
-      for (let x = left.x; x < left.x + left.w; x++) {
-        const i = (y * 64 + x) * 4;
-        if (lit.data.subarray(i, i + 4).join() === pressed.data.subarray(i, i + 4).join()) continue;
-        changed++;
-        const hex = `#${[0, 1, 2].map((c) => pressed.data[i + c]!.toString(16).padStart(2, "0")).join("")}`;
-        expect(hex).toBe(outline);
-      }
+  it("stops redrawing while the window is not focused and picks up again after", () => {
+    vi.useFakeTimers();
+    try {
+      let now = 0;
+      const ctx = { clearRect() {}, drawImage() {}, imageSmoothingEnabled: true } as unknown as CanvasRenderingContext2D;
+      const buddy = new PixelBuddy(ctx, {} as CanvasImageSource, { state: "idle", reducedMotion: false, now: () => now, random: () => 0.5 });
+      const advance = (ms: number) => {
+        for (let step = 0; step < ms; step += 50) {
+          now += 50;
+          vi.advanceTimersByTime(50);
+        }
+      };
+      advance(4000);
+      const moving = buddy.draws;
+      expect(moving).toBeGreaterThan(1);
+      buddy.setWindowFocused(false);
+      advance(8000);
+      expect(buddy.draws).toBe(moving);
+      expect(vi.getTimerCount()).toBe(0);
+      buddy.setWindowFocused(true);
+      advance(4000);
+      expect(buddy.draws).toBeGreaterThan(moving);
+      buddy.dispose();
+    } finally {
+      vi.useRealTimers();
     }
-    expect(changed).toBeGreaterThan(0);
   });
 
   it("schedules the next change strictly in the future", () => {

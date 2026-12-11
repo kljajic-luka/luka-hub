@@ -18,7 +18,7 @@ for (const [name, [w, h]] of Object.entries(sheets)) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "buddy-sheet-"));
   const file = path.join(out, `companion-${name}.png`);
   execFileSync(chrome, [
-    "--headless=new", "--use-mock-keychain", "--password-store=basic", "--no-first-run", "--disable-gpu", "--hide-scrollbars",
+    "--headless=new", "--use-mock-keychain", "--password-store=basic", "--no-first-run", "--disable-gpu", "--hide-scrollbars", "--allow-file-access-from-files",
     `--user-data-dir=${profile}`, `--window-size=${w},${h}`, "--force-device-scale-factor=2", `--screenshot=${file}`,
     name === "soot32" ? `file://${path.join(here, "soot32.html")}` : `file://${path.join(here, "sheet.html")}?sheet=${name}`
   ], { stdio: "ignore" });

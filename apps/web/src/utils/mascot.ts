@@ -19,7 +19,8 @@ export const MASCOT_STATES: MascotState[] = [
   "searching",
   "waiting",
   "celebrating",
-  "dizzy"
+  "dizzy",
+  "sitting"
 ];
 
 export const MASCOT_STATE_LABELS: Record<MascotState, string> = {
@@ -30,7 +31,8 @@ export const MASCOT_STATE_LABELS: Record<MascotState, string> = {
   searching: "Searching",
   waiting: "Waiting",
   celebrating: "Celebrating",
-  dizzy: "Hit a Snag"
+  dizzy: "Hit a Snag",
+  sitting: "Long run"
 };
 
 export interface MascotMood {

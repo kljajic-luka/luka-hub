@@ -4,6 +4,9 @@
 // Erasable TypeScript only (no enums, namespaces or parameter properties):
 // Node imports this file directly with type stripping.
 //
+// The art is Soot v2 (design/mascot/v2, ADR 0049), drawn on a 32 grid and placed
+// at 2x, so one art pixel is 2 x 2 rig pixels.
+//
 // Units: frames at 60 fps and whole pixels on the 64 x 64 art grid. Every key
 // is a hold key: a value lasts until the next key, so nothing is resampled
 // between frames and the art never lands on a half pixel.
@@ -16,7 +19,9 @@ export const RIG_STATES = [
   "searching",
   "waiting",
   "celebrating",
-  "dizzy"
+  "dizzy",
+  // A long run: it sits down and only blinks (ADR 0048 decision 7).
+  "sitting"
 ] as const;
 export type RigState = (typeof RIG_STATES)[number];
 
@@ -126,8 +131,9 @@ export const LOOPS: Record<RigState, Clip> = {
     loop: true,
     tracks: {
       ...breathe(48, 30),
-      "keys.l": [[0, 1], [6, 0], [11, 1], [30, 0], [34, 1], [60, 0], [65, 1], [80, 0], [84, 1]],
-      "keys.r": [[0, 1], [16, 0], [21, 1], [42, 0], [47, 1], [70, 0], [74, 1], [88, 0], [92, 1]]
+      // The mittens tap in turn, a pixel down and back.
+      "handL.y": [[0, 0], [6, 1], [11, 0], [30, 1], [34, 0], [60, 1], [65, 0], [80, 1], [84, 0]],
+      "handR.y": [[0, 0], [16, 1], [21, 0], [42, 1], [47, 0], [70, 1], [74, 0], [88, 1], [92, 0]]
     },
     fx: { kind: "still" }
   },
@@ -179,6 +185,13 @@ export const LOOPS: Record<RigState, Clip> = {
       "handR.y": [[0, 0], [68, 1], [92, 0]]
     },
     fx: { kind: "chase", step: 12, off: 8 }
+  },
+  sitting: {
+    // One slow breath every six seconds and nothing else: progress lives in the status text.
+    duration: 360,
+    loop: true,
+    tracks: breathe(150, 70),
+    fx: { kind: "still" }
   }
 };
 
