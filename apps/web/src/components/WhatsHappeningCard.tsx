@@ -804,7 +804,7 @@ function WhatsHappeningBody({
               key={preset}
               type="button"
               onClick={() => ask({ label, preset })}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-caption font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg active:scale-[0.97]"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-caption font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg active:scale-[var(--press-scale)]"
             >
               <Icon className="h-3 w-3 text-fg-3" />
               {label}

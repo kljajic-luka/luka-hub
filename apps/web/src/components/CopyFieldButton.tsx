@@ -1,7 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyToClipboard } from "../utils/format.ts";
-import { haptic } from "../utils/haptics.ts";
+import { hapticFor } from "../utils/haptics.ts";
 
 interface CopyFieldButtonProps {
   value: string;
@@ -37,7 +37,7 @@ export function CopyFieldButton({
       timerRef.current = null;
     }
     const ok = await copyToClipboard(value);
-    haptic(ok ? "success" : "error");
+    hapticFor(ok ? "copy" : "copy-failed");
     setStatus(ok ? "copied" : "error");
     timerRef.current = setTimeout(() => {
       setStatus("idle");

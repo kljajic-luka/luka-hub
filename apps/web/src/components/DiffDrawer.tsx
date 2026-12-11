@@ -39,7 +39,7 @@ import {
   writeDiffWrapPref
 } from "../utils/diffReview.ts";
 import { copyToClipboard } from "../utils/format.ts";
-import { haptic } from "../utils/haptics.ts";
+import { haptic, hapticFor } from "../utils/haptics.ts";
 import { copyOutputToClipboard, resolveDiffCopyMarkdownPath } from "../utils/outputCopy.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -162,7 +162,7 @@ export function DiffDrawer({
       });
       setConfirmDiscard(false);
       setNotice(selectedFile ? `Discarded ${selectedFile}` : "Discarded working changes");
-      haptic("warning");
+      hapticFor("discard");
       await loadGit(null);
       setSelectedFile(null);
       await onAfterMutate();
@@ -187,7 +187,7 @@ export function DiffDrawer({
       });
       setCommitMsg("");
       setNotice(`Committed locally on ${res.branch} (${res.sha}) — not pushed.`);
-      haptic("success");
+      hapticFor("commit");
       await loadGit(null);
       setSelectedFile(null);
       await onAfterMutate();

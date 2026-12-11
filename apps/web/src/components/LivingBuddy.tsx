@@ -28,7 +28,7 @@ import {
   stepGroup,
   type BuddyStepKind
 } from "../utils/buddyVerbs.ts";
-import { haptic } from "../utils/haptics.ts";
+import { haptic, hapticFor } from "../utils/haptics.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { createNarratorHoldState, stepNarratorHold } from "../utils/narrator.ts";
 import { deriveRunPhaseState, RUN_PHASES } from "../utils/runPhases.ts";
@@ -309,8 +309,8 @@ export function LivingBuddy({
     popVerb(step, hold);
     if (isMomentStep(step)) {
       setAnnouncement(BUDDY_STEP_ANNOUNCEMENTS[step]);
-      if (step === "done" && wasStreaming) haptic("success");
-      if (step === "error") haptic("warning");
+      if (step === "done" && wasStreaming) hapticFor("run-done");
+      if (step === "error") hapticFor("run-error");
       if (step === "done") rigControlsRef.current?.boop();
     }
     // Depends on the group only: verbs change on real changes, not every activity tick.

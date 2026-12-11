@@ -1,3 +1,4 @@
+import { CraftLabError, saveCraftTokens, validateCraftSave } from "./craftLab.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
@@ -280,6 +281,8 @@ export interface AppServerDeps {
    */
   alwaysEdit?: boolean;
   hubDir?: string;
+  /** Tests replace the Craft Lab's git and PR work (ADR 0048 A6). */
+  craftLabSave?: typeof saveCraftTokens;
   db?: HubDatabase;
   dbPath?: string;
   brainDir?: string;
@@ -6993,6 +6996,32 @@ export function createAppServer(deps: AppServerDeps) {
       { turnBudget: defaultAutonomousTurnBudget }
     );
     return c.json({ baton, cancelledRun });
+  });
+
+  /** Craft Lab Save (ADR 0048 A6): token edits become a PR from a throwaway worktree. */
+  app.post("/api/craft/save", async (c) => {
+    let save;
+    try {
+      save = validateCraftSave(await readJsonBody<unknown>(c));
+    } catch (err) {
+      if (err instanceof CraftLabError) throw new HttpError(err.status, err.message);
+      throw err;
+    }
+    try {
+      const result = await (deps.craftLabSave ?? saveCraftTokens)({
+        repoDir: hubDir,
+        save,
+        publish: async (cwd, title, body) => {
+          const res = await publishBranchPr(cwd, { expectedUser: expectedGithubUser, title, body });
+          return { url: res.pr?.url ?? null };
+        }
+      });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof CraftLabError) throw new HttpError(err.status, err.message);
+      if (err instanceof GitError) throw new HttpError(err.status, err.message);
+      throw err;
+    }
   });
 
   /** Thread status events from the client (ADR 0048 A5): the run footer was seen, or Luka dismissed it. */

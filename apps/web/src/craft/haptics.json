@@ -1,0 +1,12 @@
+{
+  "select": "selection",
+  "send": "light",
+  "tidy": "light",
+  "stop": "light",
+  "commit": "success",
+  "discard": "warning",
+  "copy": "success",
+  "copy-failed": "error",
+  "run-done": "success",
+  "run-error": "warning"
+}

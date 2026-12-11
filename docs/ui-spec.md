@@ -94,6 +94,14 @@ Every thread is in exactly one state, decided by the hub (`apps/server/src/threa
 
 A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
 
+### Craft Lab (ADR 0048 A6)
+A hidden tuning panel for Luka: **⌥⌘⇧L** on the Mac, a **long press on the title** on iPhone (`apps/web/src/components/CraftLabPanel.tsx`).
+- **Colours:** any surface, text, accent or status token, as OKLCH L/C/H sliders for the current theme, with live contrast for the key pairs.
+- **Motion:** press scale (`--press-scale`, used by every press), appear duration (`--dur-appear`) and spring bounce (`--spring-bounce`, turned into a `linear()` easing in `--spring-soft`).
+- **Haptics:** the kind for each named event (`apps/web/src/craft/haptics.json`; call sites use `hapticFor(event)`). Changing one plays it.
+- **Live only:** edits go into one injected stylesheet and an in-memory haptic map. Closing the Lab removes both.
+- **Save:** `POST /api/craft/save`. The hub writes the values into `styles.css` and `haptics.json` in a throwaway worktree from `origin/main`, commits on `style/craft-lab-<time>` and opens a PR on Luka's personal GitHub. The craft gate checks contrast in CI. The live checkout never changes.
+
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
 - Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).
