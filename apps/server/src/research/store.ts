@@ -240,6 +240,8 @@ export type ResearchRunPatch = Partial<
   Pick<
     ResearchRunRecord,
     | "status"
+    | "sentPrompt"
+    | "briefIncluded"
     | "note"
     | "chatUrl"
     | "planSeen"
@@ -268,6 +270,8 @@ export type ResearchRunPatch = Partial<
 
 const COLUMNS: Record<keyof ResearchRunPatch, string> = {
   status: "status",
+  sentPrompt: "sent_prompt",
+  briefIncluded: "brief_included",
   note: "note",
   chatUrl: "chat_url",
   planSeen: "plan_seen",

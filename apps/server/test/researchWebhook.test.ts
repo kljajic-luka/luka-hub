@@ -51,7 +51,9 @@ class FakeDrop implements ResearchDropFiles {
 
 type Answer = { status: number } | { throws: (url: string) => Error };
 
-function setup(initialUrl: string | undefined) {
+const ROOT = path.resolve(import.meta.dirname, "../../..");
+
+function setup(initialUrl: string | undefined, opts: { brief?: { text: string } } = {}) {
   const db = new HubDatabase(":memory:");
   cleanups.push(() => db.close());
   db.upsertWorkspace({ id: "ws1", name: "luka-ai-hub", path: "/tmp/ws1", kind: "repo" });
@@ -72,7 +74,8 @@ function setup(initialUrl: string | undefined) {
       store: db.researchRuns,
       drop: new ResearchDrop({ files, webhookUrl: env.url, webhookSecret: "shh", webhookAuthHeader: "hmac_t_v1", fetch: fetchImpl, now: () => clock.now }),
       stagingDir: fs.mkdtempSync(path.join(os.tmpdir(), "research-webhook-")),
-      repoFor: () => null,
+      repoFor: () => (opts.brief ? { root: ROOT, name: "luka-ai-hub" } : null),
+      ...(opts.brief ? { buildBrief: async () => opts.brief!.text } : {}),
       now: () => clock.now
     });
   const parsed = parseResearchBlock(
@@ -128,6 +131,24 @@ describe("the Gemini bot's webhook setting", () => {
     expect(s.calls).toHaveLength(1);
     expect(s.calls[0]).toMatchObject({ url: REAL, body: { kind: "research-start", request_id: run.id } });
     expect(fixed.weeklyRunCount()).toBe(1);
+  });
+
+  it("a run the bot never got is resent with today's brief, not the one stored when it stopped", async () => {
+    const brief = { text: "# Research brief\n\n## What to research\n\nThe next improvements.\n\n## The system\n\nOld system line.\n" };
+    const s = setup(PLACEHOLDER, { brief });
+    const run = await s.submit(s.make());
+    expect(run.sentPrompt).toContain("Old system line.");
+
+    brief.text = "# Research brief\n\n## What to research\n\nThe next improvements.\n\n## The system\n\nNew system line.\n";
+    s.env.url = REAL;
+    const resent = await s.make().collectAgain(run.id);
+    expect(resent.status).toBe("sent");
+    expect(resent.sentPrompt).toContain("New system line.");
+    expect(resent.sentPrompt).not.toContain("Old system line.");
+    expect(resent.sentPrompt).not.toContain("What to research");
+    expect(resent.sentPrompt.startsWith(run.agentPrompt)).toBe(true);
+    const request = s.files.files.get(`research/${run.id}/request.md`)!.toString("utf8");
+    expect(request).toContain("New system line.");
   });
 
   it("Collect again with the setting still broken fails the same clear way", async () => {

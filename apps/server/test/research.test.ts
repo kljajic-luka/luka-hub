@@ -199,6 +199,11 @@ describe("output contract and claims", () => {
   it("puts the brief under its own heading before the contract", async () => {
     const brief = briefForPrompt((await loadResearchScript()).buildBrief(ROOT, { today: "2026-12-14" }));
     expect(brief).not.toContain("How to report back");
+    // The approved prompt is the only question Gemini gets (2026-12-11 live run).
+    expect(brief).not.toContain("What to research");
+    expect(brief).not.toContain("next improvements worth making");
+    expect(brief.startsWith("### The system")).toBe(true);
+    expect(brief).toContain("### Already built (do not recommend these again)");
     const sent = composeResearchPrompt("Research motion.", brief);
     expect(sent.indexOf(`## ${BRIEF_HEADING}`)).toBeGreaterThan(0);
     expect(sent.indexOf(`## ${CONTRACT_HEADING}`)).toBeGreaterThan(sent.indexOf(`## ${BRIEF_HEADING}`));

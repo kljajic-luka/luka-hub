@@ -142,15 +142,23 @@ export class ResearchService {
     if (problem) return this.fail(existing, notSent(problem));
     const repo = this.opts.repoFor(existing.workspaceId);
     const parentChatUrl = kind === "research-start" && existing.parent ? this.parentChatUrl(existing.parent, repo) : null;
+    let current = existing;
     if (kind === "research-start" && !existing.wakes.some((w) => w.ok)) {
-      // The bot was never reached (a preflight stop leaves no request.md): write it now.
+      // The bot never got this run: rebuild the prompt with today's brief and (re)write request.md.
+      const brief = await this.briefFor(repo);
+      current =
+        this.opts.store.update(
+          existing.id,
+          { sentPrompt: composeResearchPrompt(existing.agentPrompt, brief), briefIncluded: Boolean(brief) },
+          iso(this.now())
+        ) ?? existing;
       try {
-        await this.opts.drop.writeRequest(existing, { workspaceName: repo?.name, parentChatUrl });
+        await this.opts.drop.writeRequest(current, { workspaceName: repo?.name, parentChatUrl });
       } catch (err) {
-        return this.fail(existing, `Couldn't write the request to hub-drop: ${message(err)}`);
+        return this.fail(current, `Couldn't write the request to hub-drop: ${message(err)}`);
       }
     }
-    const wake = await this.wake(kind, existing, { parentChatUrl });
+    const wake = await this.wake(kind, current, { parentChatUrl });
     const nowMs = this.now();
     if (!wake.ok) {
       return this.fail(
@@ -188,14 +196,7 @@ export class ResearchService {
   }): Promise<ResearchRunRecord> {
     const { block } = input;
     const repo = this.opts.repoFor(input.workspaceId);
-    let brief: string | null = null;
-    if (repo && this.opts.buildBrief && hasLedgers(repo.root)) {
-      try {
-        brief = briefForPrompt(await this.opts.buildBrief(repo.root));
-      } catch (err) {
-        this.log(`brief for ${repo.name} failed, sending without it: ${message(err)}`);
-      }
-    }
+    const brief = await this.briefFor(repo);
     const nowMs = this.now();
     const id = `${researchDay(new Date(nowMs))}-${block.topic.slice(0, 40)}-${randomBytes(3).toString("hex")}`;
     let run = this.opts.store.create(
@@ -410,6 +411,17 @@ export class ResearchService {
       this.fail(current, `The report came back but could not be filed: ${message(err)}`);
     }
     return true;
+  }
+
+  /** The repo's library brief for the prompt, or null (no ledgers, or it failed to build). */
+  private async briefFor(repo: ResearchRepo | null): Promise<string | null> {
+    if (!repo || !this.opts.buildBrief || !hasLedgers(repo.root)) return null;
+    try {
+      return briefForPrompt(await this.opts.buildBrief(repo.root));
+    } catch (err) {
+      this.log(`brief for ${repo.name} failed, sending without it: ${message(err)}`);
+      return null;
+    }
   }
 
   private async wake(kind: ResearchWakeKind, run: ResearchRunRecord, extra: { parentChatUrl?: string | null } = {}): Promise<ResearchWake> {
