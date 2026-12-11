@@ -400,6 +400,39 @@
 :root[data-mac-chrome] [data-craft="inspector-shell"] .inspector-titlebar {
   padding-right: var(--mac-inset-right);
 }
+/* The native sidebar's own document (ADR 0048 F3). macOS draws its material, so it is clear
+   except under Reduce Transparency. It is 220-360 px wide, which the width rules take for a
+   phone, but always on a Mac: rows and type keep their pointer sizes. */
+:root[data-surface="sidebar"] {
+  --tap-min: var(--row-h);
+  --text-caption: 11px;
+  --text-meta: 12px;
+  --text-ui: 13px;
+  background: transparent;
+}
+:root[data-surface="sidebar"] :is(#root, [data-craft="sidebar"]) {
+  background: transparent;
+}
+/* Enough of the sidebar colour over the material that grey text keeps 4.5:1 on any wallpaper. */
+:root[data-surface="sidebar"] body {
+  background: color-mix(in srgb, var(--color-surface-sidebar) 70%, transparent);
+}
+:root[data-surface="sidebar"] :is(body, #root) {
+  height: 100%;
+}
+:root[data-surface="sidebar"] .min-h-\[44px\] {
+  min-height: var(--row-h);
+}
+:root[data-surface="sidebar"] .kbd {
+  display: inline-flex;
+}
+:root[data-surface="sidebar"][data-reduce-transparency] body {
+  background: var(--color-surface-sidebar);
+}
+:root[data-surface="sidebar"][data-page-modal] #root {
+  opacity: 0.5;
+  pointer-events: none;
+}
 /* A narrow Mac window has less room between the native controls: what the menus also offer
    (sound, transcript detail) goes first. Widths are of the space between the insets. */
 :root[data-mac-chrome] .titlebar-row {

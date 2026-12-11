@@ -21,7 +21,12 @@ final class NativeProbe {
     Task { @MainActor in
       await pause(2500)
       var out: [String: Any] = [:]
-      _ = await js("document.querySelector('[data-craft=\"sidebar\"] [data-state] button')?.click()")
+      _ = await js("window.__side = () => (window.__lukaNativeSidebar ? window.open('', 'luka-sidebar') : window).document; 1")
+      if ProcessInfo.processInfo.environment["LUKA_HUB_PROBE_PART"] == "sidebar" {
+        write(await sidebarReport())
+        exit(0)
+      }
+      _ = await js("__side().querySelector('[data-craft=\"sidebar\"] [data-state] button')?.click()")
       await pause(1200)
       app.window.makeFirstResponder(app.webView)
       out["menus"] = NSApp.mainMenu.map(dump) ?? []
@@ -53,20 +58,59 @@ final class NativeProbe {
       out["presses"] = presses
 
       _ = await js("""
-        (() => { const row = document.querySelector('[data-craft="sidebar"] [data-state]'); if (!row) return; const r = row.getBoundingClientRect();
+        (() => { const row = __side().querySelector('[data-craft="sidebar"] [data-state]'); if (!row) return; const r = row.getBoundingClientRect();
           row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()
         """)
       await pause(1200)
       out["contextMenu"] = contextMenu ?? []
-      out["renaming"] = await js("String(Boolean(document.querySelector('input[aria-label=\"Thread name\"]')))") ?? "false"
+      out["renaming"] = await js("String(Boolean(__side().querySelector('input[aria-label=\"Thread name\"]')))") ?? "false"
 
       out["chrome"] = await chromeReport()
 
-      if let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]) {
-        try? data.write(to: URL(fileURLWithPath: path))
-      }
+      write(out)
       exit(0)
     }
+  }
+
+  private func write(_ out: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]) else { return }
+    try? data.write(to: URL(fileURLWithPath: path))
+  }
+
+  /// F3 (`ops/qa/sidebar-probe.mjs`): memory of every process the window needs, and how long a
+  /// change takes to show in the page and in the sidebar, each timed in its own window's frames.
+  private func sidebarReport() async -> [String: Any] {
+    await pause(6000)
+    var sync: [String] = []
+    for i in 0..<12 {
+      _ = await js("""
+        (() => { const seen = new Set(), rows = [...__side().querySelectorAll('[data-craft="sidebar"] [data-state]')].map((r) => r.querySelector('button')).filter((b) => b && !seen.has(b.title) && seen.add(b.title)); const row = rows[\(i) % rows.length];
+          const main = () => document.querySelector('.titlebar-row').textContent, side = () => [...__side().querySelectorAll('.bg-surface-selected')].map((e) => e.textContent).join('|');
+          const m0 = main(), s0 = side(), t0 = performance.now(); window.__sync = { main: null, side: null };
+          const watch = (win, read, was, key) => { const step = () => { if (read() !== was) window.__sync[key] = performance.now() - t0; else if (performance.now() - t0 < 1500) win.requestAnimationFrame(step); }; win.requestAnimationFrame(step); };
+          watch(window, main, m0, 'main'); watch(__side().defaultView, side, s0, 'side'); row.click(); })()
+        """)
+      await pause(1700)
+      sync.append(await js("JSON.stringify(window.__sync)") ?? "{}")
+    }
+    await pause(8000)
+    var memory: [String: Int] = ["app": footprint(getpid())]
+    for (name, key) in [("page", "_webProcessIdentifier"), ("gpu", "_gpuProcessIdentifier")] {
+      if let pid = app.webView.value(forKey: key) as? Int, pid > 0 { memory[name] = footprint(pid_t(pid)) }
+    }
+    let child = app.sidebar?.child?.value(forKey: "_webProcessIdentifier") as? Int
+    return [
+      "sync": sync, "memoryMB": memory,
+      "sameProcess": child.map { $0 == app.webView.value(forKey: "_webProcessIdentifier") as? Int } ?? false
+    ]
+  }
+
+  private func footprint(_ pid: pid_t) -> Int {
+    var info = rusage_info_v4()
+    let ok = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+    }
+    return ok == 0 ? Int(info.ri_phys_footprint / 1_048_576) : 0
   }
 
   /// F2: at each width, with the sidebar and inspector open and closed, which page controls or

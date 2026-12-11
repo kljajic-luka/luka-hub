@@ -12,7 +12,7 @@ process.removeAllListeners("warning");
 /**
  * A second Mac app to look at, beside the installed one (ADR 0048 F2).
  *
- *   node ops/qa/mac-app.mjs
+ *   node ops/qa/mac-app.mjs [--native-sidebar]
  *
  * Builds this checkout's app as "Luka Hub QA.app" with its own bundle id (so it shares no
  * settings with Luka Hub.app) into a temp folder, opens it against the QA kit's throwaway hub
@@ -35,7 +35,7 @@ execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app], { s
 
 const hub = await bootHub(scratch, {});
 const port = new URL(hub.base).port;
-execFileSync("/usr/bin/open", ["-n", "--env", `LUKA_HUB_PORT=${port}`, "--env", `LUKA_HUB_ROOT=${ROOT}`, app]);
+execFileSync("/usr/bin/open", ["-n", "--env", `LUKA_HUB_PORT=${port}`, "--env", `LUKA_HUB_ROOT=${ROOT}`, "--env", `LUKA_HUB_NATIVE_SIDEBAR=${process.argv.includes("--native-sidebar") ? 1 : 0}`, app]);
 console.log(`Luka Hub QA is open on ${hub.base}. Ctrl-C stops it.`);
 
 const stop = () => {
