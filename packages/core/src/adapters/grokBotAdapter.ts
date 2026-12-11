@@ -221,6 +221,34 @@ export function buildHmacTv1Signature(
   return `t=${timestampSec},v1=${hmac.digest("hex")}`;
 }
 
+/**
+ * Headers for a Grok Bot webhook POST: `hmac_t_v1` signs the body
+ * (`X-Hub-Webhook-Signature`), any other auth header carries the secret as is.
+ * Returns an error when signing is asked for without a secret.
+ */
+export function grokWebhookHeaders(opts: {
+  rawBody: string;
+  secret?: string;
+  authHeader?: string;
+  nowMs: number;
+}): { headers: Record<string, string>; error?: undefined } | { headers?: undefined; error: string } {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const authMode = opts.authHeader?.trim().toLowerCase();
+  if (authMode === "hmac_t_v1") {
+    if (!opts.secret) {
+      return { error: 'Grok Bot webhook requires GROK_BOT_WEBHOOK_SECRET when webhookAuthHeader is "hmac_t_v1"' };
+    }
+    headers[HUB_WEBHOOK_SIGNATURE_HEADER] = buildHmacTv1Signature(
+      opts.secret,
+      opts.rawBody,
+      Math.floor(opts.nowMs / 1000)
+    );
+  } else if (opts.secret) {
+    headers[opts.authHeader?.trim() || "x-webhook-secret"] = opts.secret;
+  }
+  return { headers };
+}
+
 export interface GrokBotConfig {
   hubDir?: string;
   webhookUrl?: string;
@@ -443,38 +471,30 @@ export class GrokBotAdapter implements AgentAdapter {
               packedPrompt
             };
       const rawBody = JSON.stringify(webhookPayload);
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json"
-      };
-      const authMode = this.webhookAuthHeader?.toLowerCase();
-      if (authMode === "hmac_t_v1") {
-        if (!this.webhookSecret) {
-          const error = `Grok Bot webhook requires GROK_BOT_WEBHOOK_SECRET when webhookAuthHeader is "hmac_t_v1"; prompt saved to ${outboxRel}`;
-          return {
-            agent: this.id,
-            conversationId: safeId,
-            resultPath: inboxRel,
-            requestPath: dropResult?.requestPath,
-            transcriptMode,
-            pending: true,
-            text: "",
-            error,
-            packedPrompt,
-            persona,
-            webhookTriggered: false,
-            usage: classifyUsageSignal({ agentId: this.id, error })
-          };
-        }
-        const timestampSec = Math.floor(this.now() / 1000);
-        headers[HUB_WEBHOOK_SIGNATURE_HEADER] = buildHmacTv1Signature(
-          this.webhookSecret,
-          rawBody,
-          timestampSec
-        );
-      } else if (this.webhookSecret) {
-        const headerName = this.webhookAuthHeader || "x-webhook-secret";
-        headers[headerName] = this.webhookSecret;
+      const signed = grokWebhookHeaders({
+        rawBody,
+        secret: this.webhookSecret,
+        authHeader: this.webhookAuthHeader,
+        nowMs: this.now()
+      });
+      if (signed.error !== undefined) {
+        const error = `${signed.error}; prompt saved to ${outboxRel}`;
+        return {
+          agent: this.id,
+          conversationId: safeId,
+          resultPath: inboxRel,
+          requestPath: dropResult?.requestPath,
+          transcriptMode,
+          pending: true,
+          text: "",
+          error,
+          packedPrompt,
+          persona,
+          webhookTriggered: false,
+          usage: classifyUsageSignal({ agentId: this.id, error })
+        };
       }
+      const headers = signed.headers;
       const res = await this.fetchFn(targetWebhookUrl, {
         method: "POST",
         headers,
