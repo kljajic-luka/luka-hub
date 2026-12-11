@@ -58,6 +58,8 @@ import type {
   AutoRunFindingView,
   AutoRunOutcomeView,
   AutoRunState,
+  CommandIssue,
+  CommandRunRecord,
   OutcomeVerdict,
   HubUpdateState,
   ProjectCompany
@@ -206,6 +208,27 @@ export async function updateWorkspaceColor(id: string, color: ProjectColor | nul
     body: JSON.stringify({ color })
   });
   return data.workspace;
+}
+
+/** Commands Luka runs from a thread's code blocks (ADR 0054). */
+export async function fetchCommandRuns(threadId: string): Promise<CommandRunRecord[]> {
+  return (await apiJson<{ runs: CommandRunRecord[] }>(`/api/threads/${encodeURIComponent(threadId)}/commands`)).runs;
+}
+
+export async function startCommandRun(
+  threadId: string,
+  payload: { source: string; command: string; confirmed: boolean }
+): Promise<{ run: CommandRunRecord } | { needs: CommandIssue }> {
+  return apiJson(`/api/threads/${encodeURIComponent(threadId)}/commands`, { method: "POST", body: JSON.stringify(payload) });
+}
+
+/** Answers when there is output after `after`, when the run ended, or after about 20 s. */
+export async function fetchCommandOutput(id: string, after: number): Promise<{ run: CommandRunRecord; text: string; next: number }> {
+  return apiJson(`/api/commands/${encodeURIComponent(id)}/output?after=${after}`);
+}
+
+export async function stopCommandRun(id: string): Promise<void> {
+  await apiJson(`/api/commands/${encodeURIComponent(id)}/stop`, { method: "POST" });
 }
 
 export async function removeWorkspace(id: string): Promise<void> {

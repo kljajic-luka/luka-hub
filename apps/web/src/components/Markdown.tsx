@@ -15,11 +15,13 @@ import remend from "remend";
 import remarkGfm from "remark-gfm";
 import { Streamdown } from "streamdown";
 import { copyToClipboard } from "../utils/format.ts";
+import { runnableCommand } from "../utils/runCommand.ts";
 import {
   isRelativeMarkdownHref,
   looksLikeMarkdownFilePath,
   stripLineSuffix
 } from "../utils/markdownFile.ts";
+import { CommandPanel, RunButton, RunCommandContext, useCommandRun } from "./thread/CommandRun.tsx";
 
 /** Set inside fenced code so the inline-code path chip never fires there. */
 const InPreContext = createContext(false);
@@ -42,11 +44,15 @@ function CodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) {
       : "";
   const language = /language-([\w+-]+)/.exec(className)?.[1] ?? "";
   const code = textOf(children).replace(/\n$/, "");
+  const scope = useContext(RunCommandContext);
+  const command = scope ? runnableCommand(language, code) : null;
+  const commandRun = useCommandRun(command ? scope : null, code);
 
   return (
     <div className="md-pre">
       <div className="md-pre-head">
-        <span className="font-mono">{language || "code"}</span>
+        <span className="mr-auto font-mono">{language || "code"}</span>
+        {command ? <RunButton command={command} state={commandRun} /> : null}
         <button
           type="button"
           className="btn-icon btn-icon-sm"
@@ -64,6 +70,7 @@ function CodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) {
       <pre className="thin-scroll" {...rest}>
         <InPreContext.Provider value={true}>{children}</InPreContext.Provider>
       </pre>
+      {command && scope ? <CommandPanel scope={scope} source={code} state={commandRun} /> : null}
     </div>
   );
 }

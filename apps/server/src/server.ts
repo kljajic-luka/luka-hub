@@ -249,6 +249,8 @@ import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.j
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
 import { CompanySweeps, type CompanySweepsOptions } from "./company/scheduler.js";
 import { registerCompanyRoutes } from "./company/routes.js";
+import { registerCommandRoutes } from "./commandRoutes.js";
+import { CommandRunner, type CommandRunnerOptions } from "./commandRuns.js";
 import { CompanyBuilder, type CompanyBuilderOptions } from "./company/builder.js";
 import { craftNoteFinding } from "./autoRun/findings.js";
 import { AutoRunService, findingView, type AutoRunServiceOptions } from "./autoRun/service.js";
@@ -273,6 +275,8 @@ export interface AppServerDeps {
   adapters: AgentAdapter[];
   /** The Claude repo preflight's allowlist (ADR 0051 decision 4). */
   repoGuard?: RepoGuardStore;
+  /** Settings for commands Luka runs from a thread (ADR 0054). */
+  commands?: CommandRunnerOptions;
   contextStore?: ContextStore;
   grokBotAdapter?: GrokBotAdapter;
   toolsMonitor?: PersonalToolsMonitor;
@@ -1840,6 +1844,10 @@ export function createAppServer(deps: AppServerDeps) {
     }
   };
   const heartbeatMs = deps.sseHeartbeatMs ?? 15_000;
+  const commands = new CommandRunner({
+    ...(deps.personalGitName && deps.personalGitEmail ? { gitIdentity: { name: deps.personalGitName, email: deps.personalGitEmail } } : {}),
+    ...deps.commands
+  });
 
   /**
    * Streams a detached run to one client: replays events after `afterSeq`, then live
@@ -7425,6 +7433,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!deleted) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
+    void commands.stopThread(id);
     return c.json({ ok: true });
   });
 
@@ -8275,6 +8284,15 @@ export function createAppServer(deps: AppServerDeps) {
       : undefined;
   registerCompanyRoutes(app, deps.companySweeps ? { targets: deps.companySweeps.targets, stateDir: deps.companySweeps.stateDir, store: db.companyFindings, builder: () => builder } : undefined);
   registerAutoRunRoutes(app, autoRun, { heartbeatMs });
+  registerCommandRoutes(app, commands, async (threadId) => {
+    const thread = db.getThread(threadId);
+    if (!thread) throw new HttpError(404, `Unknown thread: ${threadId}`);
+    refuseAutoRunThread(thread.id, "running a command");
+    const { workspace } = resolveWorkspaceContext(thread.workspaceId);
+    const worktree = thread.worktreePath ? await fs.stat(thread.worktreePath).then((s) => s.isDirectory(), () => false) : false;
+    const cwd = worktree ? thread.worktreePath! : workspace.path;
+    return { cwd, folder: workspace.name, branch: workspace.kind === "repo" ? await getHeadBranch(cwd).catch(() => null) : null };
+  });
   registerFindingRoutes(app, db, autoRun);
 
   // A restart for an update must not cut off a chat turn or an auto-run (ADR 0028).
@@ -8375,6 +8393,7 @@ export function createAppServer(deps: AppServerDeps) {
     runs,
     autoRun,
     updater,
+    commands,
     company,
     builder,
     stopRetroScheduler,

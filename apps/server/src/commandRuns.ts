@@ -1,0 +1,284 @@
+import { spawn as nodeSpawn } from "node:child_process";
+import crypto from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
+import { applyAgentGuards, type GitIdentity, type SpawnLike } from "@luka-ai-hub/core";
+import { killProcessGroup } from "./autoRun/agentTurn.js";
+
+/**
+ * Commands Luka runs from a code block in a thread (ADR 0054). A run starts only from his
+ * click, in the thread's own folder, with a clean Terminal-like environment. Runs live in
+ * memory: they survive a reload and a locked phone, not a hub restart.
+ */
+
+export const MAX_COMMAND_CHARS = 8_000;
+/** The newest output kept per run; older text is dropped and the view says so. */
+export const MAX_OUTPUT_CHARS = 512 * 1024;
+export const MAX_RUNNING = 6;
+const MAX_KEPT = 60;
+
+export type CommandRunStatus = "running" | "exited" | "stopped" | "failed";
+
+export interface CommandRunView {
+  id: string;
+  threadId: string;
+  /** The code block as the agent wrote it, so a reloaded page finds its output again. */
+  source: string;
+  command: string;
+  folder: string;
+  branch: string | null;
+  status: CommandRunStatus;
+  exitCode: number | null;
+  error?: string;
+  startedAt: string;
+  endedAt: string | null;
+  /** Characters dropped from the start of the output. */
+  dropped: number;
+}
+
+export interface CommandOutput {
+  run: CommandRunView;
+  /** Output from `from` on; `from` is later than asked when older text was dropped. */
+  from: number;
+  text: string;
+  next: number;
+}
+
+export interface CommandIssue {
+  kind: "placeholder" | "risky" | "terminal";
+  reason: string;
+}
+
+const START = String.raw`(?:^|[\n;&|(]\s*|\b(?:xargs|env|time|nohup|exec)\s+)`;
+const at = (body: string) => new RegExp(START + body, "m");
+
+const TERMINAL: readonly [RegExp, string][] = [
+  [at(String.raw`sudo\b`), "sudo asks for a password, which only a real terminal can take. Copy it to Terminal instead."],
+  [at(String.raw`(?:vim?|nano|emacs|less|more|top|htop|tmux|screen)\b`), "This opens a full-screen program, which needs a real terminal. Copy it to Terminal instead."],
+  [at(String.raw`(?:gh\s+auth\s+login|npm\s+(?:login|adduser)|passwd)\b`), "This asks questions as it goes, which needs a real terminal. Copy it to Terminal instead."]
+];
+
+const RISKY: readonly [RegExp, string][] = [
+  [at(String.raw`(?:\S*/)?rm\s+(?:\S+\s+)*-{1,2}\w*(?:r|f)`), "Deletes files for good."],
+  [/\bfind\b[^\n]*\s-delete\b/, "Deletes files for good."],
+  [/\bgit\s+(?:\S+\s+)*?push\b/, "Pushes to a remote."],
+  [/\bgit\s+(?:\S+\s+)*?reset\s+[^\n]*--hard\b/, "Throws away uncommitted work."],
+  [/\bgit\s+(?:\S+\s+)*?clean\s+[^\n]*-\w*f/, "Deletes untracked files."],
+  [/\bgit\s+(?:\S+\s+)*?(?:checkout|restore)\s+(?:--\s+)?\.(?:\s|$)/m, "Throws away uncommitted work."],
+  [/\bgit\s+(?:\S+\s+)*?stash\s+(?:drop|clear)\b/, "Deletes stashed work."],
+  [/\bgit\s+(?:\S+\s+)*?branch\s+[^\n]*-D\b/, "Deletes a branch, merged or not."],
+  [/\bgh\s+(?:pr\s+(?:create|merge|close)|release|repo\s+(?:create|delete|edit)|api\b[^\n]*(?:-X|--method))/, "Changes something on GitHub."],
+  [/\b(?:npm|pnpm|yarn)\s+publish\b/, "Publishes a package."],
+  [/\bwrangler\s+[^\n]*(?:deploy|publish|delete)\b/, "Changes something that is live."],
+  [/\b(?:curl|wget)\b[^\n]*\|\s*(?:ba|z)?sh\b/, "Runs a script straight from the internet."],
+  [at(String.raw`(?:kill|pkill|killall)\b`), "Stops other programs."],
+  [at(String.raw`(?:launchctl|shutdown|reboot|diskutil|dd|mkfs\S*|crontab|defaults\s+(?:write|delete))\b`), "Changes this Mac itself."],
+  [/\b(?:chmod|chown)\s+-R\b/, "Changes permissions on a whole folder."],
+  [/\b(?:drop\s+(?:table|database)|truncate\s+table|delete\s+from)\b/i, "Deletes data."]
+];
+
+/** What needs Luka's eye before this command runs; null when it can just start. */
+export function commandIssue(command: string): CommandIssue | null {
+  // Whole-line comments are notes to the reader, not something that runs.
+  const code = command.replace(/^\s*#.*$/gm, "");
+  for (const [re, reason] of TERMINAL) if (re.test(code)) return { kind: "terminal", reason };
+  const placeholder = /<[a-z][\w .-]*>|\bYOUR_[A-Z_]+\b|\/path\/to\//.exec(code);
+  if (placeholder) return { kind: "placeholder", reason: `Fill in ${placeholder[0]} first.` };
+  const reasons = [...new Set(RISKY.filter(([re]) => re.test(code)).map(([, reason]) => reason))];
+  return reasons.length ? { kind: "risky", reason: reasons.join(" ") } : null;
+}
+
+export interface CommandEnvOptions {
+  gitIdentity?: GitIdentity;
+  gitGuardHooksDir?: string;
+  personalGhConfigDir?: string;
+  claudeConfigDir?: string;
+}
+
+const KEEP_ENV = /^(?:HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSH_AUTH_SOCK|DEVELOPER_DIR)$/;
+
+/**
+ * What a fresh Terminal window has, and nothing of the hub's own: its tokens, port and
+ * settings would leak into the output or change what the command does.
+ */
+export function commandEnv(base: NodeJS.ProcessEnv, command: string, opts: CommandEnvOptions = {}): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(base)) if (value !== undefined && KEEP_ENV.test(key)) clean[key] = value;
+  // The push guard (never `main`, only personal remotes) works through git settings in the
+  // environment, which a project's own git tests can trip over, so only git and gh get it.
+  const guarded = applyAgentGuards(clean, {
+    allowPrWorkflow: true,
+    personalGhConfigDir: opts.personalGhConfigDir,
+    ...(/\b(?:git|gh)\b/.test(command) ? { gitGuardHooksDir: opts.gitGuardHooksDir } : {}),
+    gitIdentity: opts.gitIdentity
+  });
+  if (!opts.personalGhConfigDir) delete guarded.GH_CONFIG_DIR;
+  return {
+    ...guarded,
+    ...(opts.claudeConfigDir ? { CLAUDE_CONFIG_DIR: opts.claudeConfigDir } : {}),
+    TERM: "xterm-256color",
+    FORCE_COLOR: "1",
+    CLICOLOR_FORCE: "1",
+    PAGER: "cat",
+    GIT_PAGER: "cat",
+    GIT_TERMINAL_PROMPT: "0"
+  };
+}
+
+interface Entry {
+  view: CommandRunView;
+  output: string;
+  pgid: number | null;
+  stopping: boolean;
+  waiters: Set<() => void>;
+  done: Promise<void>;
+}
+
+export interface CommandRunnerOptions extends CommandEnvOptions {
+  baseEnv?: NodeJS.ProcessEnv;
+  spawnFn?: SpawnLike;
+  killGraceMs?: number;
+  now?: () => Date;
+}
+
+export class CommandRunner {
+  private readonly runs = new Map<string, Entry>();
+
+  constructor(private readonly opts: CommandRunnerOptions = {}) {}
+
+  get running(): number {
+    return [...this.runs.values()].filter((e) => e.view.status === "running").length;
+  }
+
+  start(input: { threadId: string; source: string; command: string; cwd: string; folder: string; branch: string | null }): CommandRunView {
+    const now = this.opts.now ?? (() => new Date());
+    const env = commandEnv(this.opts.baseEnv ?? process.env, input.command, this.opts);
+    const view: CommandRunView = {
+      id: crypto.randomUUID(),
+      threadId: input.threadId,
+      source: input.source,
+      command: input.command,
+      folder: input.folder,
+      branch: input.branch,
+      status: "running",
+      exitCode: null,
+      startedAt: now().toISOString(),
+      endedAt: null,
+      dropped: 0
+    };
+    const entry: Entry = { view, output: "", pgid: null, stopping: false, waiters: new Set(), done: Promise.resolve() };
+    this.runs.set(view.id, entry);
+    this.prune();
+
+    const spawnFn = this.opts.spawnFn ?? (nodeSpawn as unknown as SpawnLike);
+    // A login shell, so the command finds what it finds in Terminal. No stdin: a command that
+    // asks a question ends instead of waiting forever. Its own group, so Stop gets all of it.
+    const child = spawnFn(env.SHELL || "/bin/zsh", ["-lc", input.command], { cwd: input.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    entry.pgid = child.pid ?? null;
+    for (const stream of [child.stdout, child.stderr]) {
+      const decoder = new StringDecoder("utf8");
+      stream?.on("data", (d: Buffer) => this.append(entry, decoder.write(d)));
+    }
+    entry.done = new Promise((resolve) => {
+      let settled = false;
+      const settle = async (patch: Partial<CommandRunView>) => {
+        if (settled) return;
+        settled = true;
+        // Whatever the command left in the background goes with it: nothing runs unseen.
+        if (entry.pgid) await killProcessGroup(entry.pgid, this.opts.killGraceMs);
+        entry.pgid = null;
+        Object.assign(view, patch, { endedAt: now().toISOString() });
+        this.wake(entry);
+        resolve();
+      };
+      const exited = (code: number | null) => void settle({ status: entry.stopping ? "stopped" : "exited", exitCode: code });
+      child.on("error", (err) => void settle({ status: "failed", error: err.message }));
+      child.on("close", (code) => exited(code));
+      // A background child can hold the pipes open after the shell ended, so `close` never comes.
+      (child as unknown as NodeJS.EventEmitter).on("exit", (code: number | null) => setTimeout(() => exited(code), 400));
+    });
+    return { ...view };
+  }
+
+  get(id: string): CommandRunView | null {
+    const e = this.runs.get(id);
+    return e ? { ...e.view } : null;
+  }
+
+  /** A thread's runs, oldest first. */
+  list(threadId: string): CommandRunView[] {
+    return [...this.runs.values()].filter((e) => e.view.threadId === threadId).map((e) => ({ ...e.view }));
+  }
+
+  read(id: string, after = 0): CommandOutput | null {
+    const e = this.runs.get(id);
+    if (!e) return null;
+    const next = e.view.dropped + e.output.length;
+    const from = Math.min(Math.max(after, e.view.dropped), next);
+    return { run: { ...e.view }, from, text: e.output.slice(from - e.view.dropped), next };
+  }
+
+  /** Like `read`, but waits until there is something new, the run ends, or the time is up. */
+  async follow(id: string, after: number, waitMs: number, signal?: AbortSignal): Promise<CommandOutput | null> {
+    const e = this.runs.get(id);
+    if (!e) return null;
+    const until = Date.now() + waitMs;
+    while (e.view.status === "running" && e.view.dropped + e.output.length <= after && !signal?.aborted) {
+      const left = until - Date.now();
+      if (left <= 0) break;
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          e.waiters.delete(finish);
+          signal?.removeEventListener("abort", finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, left);
+        e.waiters.add(finish);
+        signal?.addEventListener("abort", finish, { once: true });
+      });
+    }
+    return this.read(id, after);
+  }
+
+  async stop(id: string): Promise<CommandRunView | null> {
+    const e = this.runs.get(id);
+    if (!e) return null;
+    if (e.view.status === "running") {
+      e.stopping = true;
+      if (e.pgid) await killProcessGroup(e.pgid, this.opts.killGraceMs);
+      await e.done;
+    }
+    return { ...e.view };
+  }
+
+  async stopThread(threadId: string): Promise<void> {
+    await Promise.all(this.list(threadId).map((r) => this.stop(r.id)));
+    for (const [id, e] of this.runs) if (e.view.threadId === threadId) this.runs.delete(id);
+  }
+
+  async shutdown(): Promise<void> {
+    await Promise.all([...this.runs.keys()].map((id) => this.stop(id)));
+  }
+
+  private append(entry: Entry, text: string): void {
+    if (!text) return;
+    entry.output += text;
+    const over = entry.output.length - MAX_OUTPUT_CHARS;
+    if (over > 0) {
+      entry.output = entry.output.slice(over);
+      entry.view.dropped += over;
+    }
+    this.wake(entry);
+  }
+
+  private wake(entry: Entry): void {
+    for (const w of [...entry.waiters]) w();
+  }
+
+  private prune(): void {
+    for (const [id, e] of this.runs) {
+      if (this.runs.size <= MAX_KEPT) return;
+      if (e.view.status !== "running") this.runs.delete(id);
+    }
+  }
+}

@@ -3,6 +3,8 @@
 Updated: 2026-12-12T00:30:00.000Z
 
 ## Done
+- **Run a command from its code block, in the thread ([ADR 0054](docs/adr/0054-run-commands-in-the-thread.md), 2026-12-12, Claude Code, `feat/run-commands-in-thread`):** shell blocks in finished replies have Run next to Copy. The command runs in the thread's worktree (or project folder) with live coloured output, time, exit code, Stop and Run again; "Ask for a fix" or "Add to message" puts the result in the message box. Commands that delete, push, publish or stop programs wait for "Run anyway", placeholders must be filled in, and `sudo` is refused with the reason. Server: `commandRuns.ts`, `commandRoutes.ts`; web: `components/thread/CommandRun.tsx`.
+  - *Verified:* all five checks, and a throwaway hub in the browser at desktop and 375 px (live, failed, risky and placeholder commands, and a reload). *Not verified:* inside the Mac and iPhone apps.
 - **Auto-runs: a Claude Sonnet lane, and A2 retired ([ADR 0053](docs/adr/0053-claude-lane-and-a2-retired.md), 2026-12-12, Claude Code, `feat/auto-run-claude-lane`):** the lanes are A1, A3 (Gemini 4 Hydrogen) and Claude (Sonnet, high, on Luka's personal login, stored as slot 9, `autoRun/lanes.ts`). Opus reviews what the Claude lane writes; Sonnet still reviews the Google lanes. The Claude lane starts only with 40% of the 5-hour window and 20% of the week left, and pauses until the reset when Claude's limit is hit. A2 can't be picked, added, started or steered; old runs still read "A2".
   - *Verified:* all five checks, the supervisor at 390 and 1280 px in both themes, and one real Sonnet turn in a scratch folder (push refused, no MCP servers, token count equal to the CLI's own). *Not verified:* a whole auto-run on the Claude lane, because auto-runs stay paused (ADR 0031, 0032).
 - **Unified workspace slice 1: the Claude guard (ADR 0051 decision 4, ADR 0052 decisions 7 and 8; ledger A04, T04, T05; 2026-12-11, Claude Code, `feat/claude-guard-codex-adapter`):**
@@ -341,6 +343,7 @@ Updated: 2026-12-12T00:30:00.000Z
 - **Personal second brain, Slice 1:** paste `docs/ideas/2026-12-10-second-brain-slice-1-kickoff.md` into a fresh session.
 
 ## Open questions
+- Run button defaults Luka can override (ADR 0054): which commands ask first, what a finished command left in the background is stopped, and a hub update stops running commands.
 - Claude lane defaults Luka can override (ADR 0053): the 40% / 20% quota floor, and Opus as its reviewer (costs more Claude quota than Sonnet).
 - **Claude guard (slice 1), a trade-off Luka can override:** blocking a repo's MCP server (or leaving it undecided) also drops the claude.ai connectors for that repo's turns, a Claude Code limit. The card says so.
 - Premium craft feel (E1, E3, E4) judgement calls Luka can override:

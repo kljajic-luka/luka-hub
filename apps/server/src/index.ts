@@ -194,10 +194,11 @@ async function main() {
   if (config.grokResearchEnabled && !dropMode) {
     console.warn("[luka-ai-hub] HUB_GROK_RESEARCH is on, but HUB_DROP_REPO and HUB_DROP_GITHUB_TOKEN are not set: research runs are off");
   }
-  const { server, db, autoRun, updater, company, builder, stopRetroScheduler, grokDropPoller, researchService } = createAppServer({
+  const { server, db, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
     repoGuard,
     contextStore,
+    commands: { personalGhConfigDir, gitGuardHooksDir, claudeConfigDir: config.claudeConfigDir },
     grokBotAdapter,
     expectedGithubUser: config.expectedGithubUser,
     personalGitName: config.personalGitName,
@@ -392,7 +393,7 @@ async function main() {
     updater?.stop();
     stopRetroScheduler?.();
     // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
-    void Promise.allSettled([autoRun?.shutdown(8_000), company?.stop(8_000), builder?.stop(8_000)]).finally(() => {
+    void Promise.allSettled([autoRun?.shutdown(8_000), company?.stop(8_000), builder?.stop(8_000), commands.shutdown()]).finally(() => {
       // Open SSE streams would keep close() waiting; the exit can't wait for them.
       server.close(() => undefined);
       (server as { closeAllConnections?: () => void }).closeAllConnections?.();
