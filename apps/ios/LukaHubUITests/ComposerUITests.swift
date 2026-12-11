@@ -128,6 +128,25 @@ final class ComposerUITests: HubUITestCase {
     clearField()
   }
 
+  /// The way back, and what an older app does: without the flag the page keeps its own composer.
+  func test06_thePageKeepsItsOwnComposerWhenTheBarIsOff() {
+    launch(["-webComposer", "YES"])
+    let drawer = app.webViews.buttons["Open projects and threads"]
+    XCTAssertTrue(drawer.waitForExistence(timeout: 20))
+    drawer.tap()
+    app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", ": Release checklist")).firstMatch.tap()
+    let webField = app.webViews.textViews["Message"]
+    XCTAssertTrue(webField.waitForExistence(timeout: 15), "the page's own composer is missing")
+    XCTAssertFalse(field.exists, "the native bar must stay away")
+    shot("web-composer-idle")
+    webField.tap()
+    webField.typeText("Still the web composer")
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    shot("web-composer-typing")
+    app.webViews.buttons["Send message"].tap()
+    wait("the page's composer to send and empty") { !((webField.value as? String) ?? "").contains("Still the web") }
+  }
+
   /// The probe needs a moment after the keyboard animation ends.
   private func settle() {
     RunLoop.current.run(until: Date().addingTimeInterval(0.9))

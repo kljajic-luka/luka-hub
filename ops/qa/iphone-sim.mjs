@@ -6,7 +6,7 @@
  *   node ops/qa/iphone-sim.mjs                       every UI test
  *   node ops/qa/iphone-sim.mjs --only ComposerUITests/test04_twentyKeyboardCyclesKeepTheThreadOnTheBar
  *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
- *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots
+ *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
  *
  * What it does: builds the web app if stale, boots this checkout's hub on a free port with
  * sample data and a replayed Antigravity stream (no real agent runs), builds the app for
@@ -35,6 +35,7 @@ function parseArgs(argv) {
     else if (a === "--device") o.device = next();
     else if (a === "--out") o.out = path.resolve(next());
     else if (a === "--derived") o.derived = path.resolve(next());
+    else if (a === "--appearance") o.appearance = next();
     else if (a === "--help" || a === "-h") o.help = true;
     else throw new Error(`Unknown option ${a}`);
   }
@@ -104,6 +105,7 @@ async function main() {
     patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"));
     spawnSync("xcrun", ["simctl", "boot", udid]);
     sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
+    spawnSync("xcrun", ["simctl", "ui", udid, "appearance", o.appearance === "dark" ? "dark" : "light"]);
     // A clean app each run: no drafts or last thread from an earlier run.
     spawnSync("xcrun", ["simctl", "uninstall", udid, BUNDLE_ID]);
     env.TEST_RUNNER_QA_HUB_URL = hub.base;

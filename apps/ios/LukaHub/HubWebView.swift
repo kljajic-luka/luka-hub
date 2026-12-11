@@ -102,7 +102,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     controller.removeAllUserScripts()
     controller.addUserScript(AppBridge.themeScript)
     controller.addUserScript(AppBridge.notifyScript)
-    controller.addUserScript(ComposerModel.capabilityScript)
+    // The way back: `defaults write com.kljajicluka.lukahub webComposer -bool YES` keeps the page's own composer.
+    if !UserDefaults.standard.bool(forKey: "webComposer") { controller.addUserScript(ComposerModel.capabilityScript) }
     controller.addUserScript(WKUserScript(
       source: AppBridge.accessibilitySource(AppBridge.accessibilityFlags()),
       injectionTime: .atDocumentStart,
