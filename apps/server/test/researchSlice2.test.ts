@@ -50,7 +50,7 @@ afterEach(async () => {
 
 async function mkTmp(prefix: string): Promise<string> {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), prefix));
-  cleanups.push(() => fsp.rm(dir, { recursive: true, force: true }));
+  cleanups.push(() => fsp.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 }));
   return dir;
 }
 
@@ -592,7 +592,11 @@ describe("ADR 0044 slice 2", () => {
     });
     await ansStream.text();
 
-    await waitFor(() => (prs.length >= 2 && prs[1].merged ? prs[1] : null));
+    await waitFor(() =>
+      db.listMessages(threadId).find((m) => m.metadata?.researchDecisionPr === 2)
+    );
+    expect(prs).toHaveLength(2);
+    expect(prs[1].merged).toBe(true);
     expect(prs[1].head).toContain("decisions");
 
     const verifyClone2 = path.join(rootDir, "verify-2");
