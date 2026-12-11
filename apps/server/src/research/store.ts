@@ -354,6 +354,21 @@ export class ResearchRunStore {
     return this.get(id);
   }
 
+  /**
+   * Landed reports that never got their decision cards or docs PR: a hub restart dropped
+   * the wait for a busy thread. Runs that already opened a PR are done, with or without cards.
+   */
+  listLandedWithoutDecision(sinceIso: string): ResearchRunRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM research_runs WHERE status = 'ready' AND staged_path IS NOT NULL
+           AND decision_message_id IS NULL AND pr_status IS NULL AND COALESCE(finished_at, updated_at) >= ?
+         ORDER BY created_at ASC`
+      )
+      .all(sinceIso) as unknown as Row[];
+    return rows.map(mapRow);
+  }
+
   listOpen(): ResearchRunRecord[] {
     const marks = OPEN_RESEARCH_STATUSES.map(() => "?").join(", ");
     const rows = this.db
