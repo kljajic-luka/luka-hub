@@ -4,7 +4,7 @@
 - Agent: Claude Code
 - Decisions: [ADR 0048](../adr/0048-premium-craft-redesign.md)
 - Report: [docs/research/2026-12-11-ux-premium-craft/](../research/2026-12-11-ux-premium-craft/ledger.md). Full text in `text.md`; slice N of its section 7 is ledger row `U` + N.
-- Status: Phase A ready to start. Nothing built.
+- Status: Phase A built (PRs #120, #121, #122, #124, #125, #126, #127 and the A7 PR). Phase B ready to start; its kickoff is at the end.
 
 ## How every phase session works
 
@@ -45,7 +45,7 @@ Kickoff: below.
 | B4 | Sidebar behaviours: pinned, aging, archive, filter, width, auto-hide; Scratch project [8] |
 | B5 | First-run and empty states, "A thread is one task for an agent" [9] |
 
-Kickoff: not written yet (Phase A writes it).
+Kickoff: below, after the Phase A kickoff.
 
 ### Phase C: thread and waiting
 
@@ -120,3 +120,57 @@ Done means:
 Then write the Phase B kickoff into the execution plan (same shape as this one, with what you learned), update `STATE.md`, and finish with "Finalized" or the exact next moves.
 
 Ask Luka (interactive questions, recommended option first) only if a decision isn't covered by ADR 0048 or the report. Where a report value looks wrong on the real screen, adjust it and say why in the PR.
+
+## Phase B kickoff (copy everything below the line into a new Claude Code session in this repo)
+
+---
+
+You're starting Phase B (clarity) of the premium craft redesign of Luka Hub: the React web app in `apps/web`, wrapped by the Mac app in `apps/mac` and the iPhone app in `apps/ios`. Phase A is built. Use what it gives you rather than rebuilding it.
+
+**Read first, in this order:**
+1. `AGENTS.md`, `docs/LESSONS.md` and `docs/adr/0048-premium-craft-redesign.md`.
+2. In `docs/ideas/2026-12-11-premium-craft-execution-plan.md`: the "How every phase session works" rules and the Phase B table.
+3. In `docs/research/2026-12-11-ux-premium-craft/text.md`: sections 5.2 (sidebar, the status table and row anatomy), 5.6 (iPhone Home list), 6 (native-feel checklist, Mac menu bar and Dock badge), and 7 Phase B, the acceptance checks for slices 6–9.
+4. `docs/ui-spec.md`, especially "Thread status: five states", "Craft Lab" and "Point-and-note".
+5. **Luka's craft notes, before anything else you change.** With the hub running, open `GET /api/findings?invariant=craft`. Each note has a PNG under `.hub/craft-notes/`, the component name and his words. Act on the ones about the sidebar, and say in the PR which notes a slice settles.
+
+**What Phase A left you:**
+- **Thread status:** `threadStatuses` comes from `GET /api/runs/active` (`apps/server/src/threadStatus.ts`, stored in `thread_status`).
+  - The five states are working, needs-you (reason `question` or `plan`), done-unreviewed, error and idle.
+  - Use it for every glyph, count and badge in Phase B. Don't derive status in the client again.
+  - `apps/web/src/utils/sidebarGroups.ts` already reads it first, and keeps older client signals as a fallback for threads with no stored status.
+  - "Reviewed" fires when the last reply's footer has been visible for 1 s (`apps/web/src/utils/seenFor.ts`).
+- **Craft gate:** `npm run craft`, configured in `ops/qa/craft/config.mjs`. **Turn `sidebar-row-height` to `enforce` in B1.** It measures `[data-craft="sidebar-row"]`, so put that attribute on every thread and project row. The token lint baseline is empty; keep it that way.
+- **Gallery:** `npm run craft:gallery -- --slice b1-sidebar-rows --publish` makes the before/after table for the PR body.
+  - Images live on the `chore/craft-gallery` branch, which is never merged.
+  - Use `--script FILE` to open a state first, for example a hover, or the Craft Lab with `page.press("Alt+Meta+Shift+l")`.
+  - The QA sample hub has no thread in the new states (error, plan wait, done-unreviewed). Seed them in the QA kit's sample data in B1, so the gallery and the craft gate can see every glyph.
+- **Craft Lab** (⌥⌘⇧L): tune colours, press scale, springs and haptics live. Save opens a token PR. Luka will tune Phase B there, so keep every new colour, size and duration on a token.
+- **Haptics:** call `hapticFor(event)` with named events in `apps/web/src/craft/haptics.json`. Add new events there; don't call `haptic(kind)` directly.
+- **Launch probe:** `node ops/qa/launch-probe.mjs --runs 10` cold-launches the Mac app against a throwaway hub. Run it after any change to `apps/mac`.
+
+**Lessons from Phase A:**
+- WebKit doesn't run `requestAnimationFrame` in a window it thinks nobody can see, including a window at alpha 0. The Mac shell turns occlusion detection off until reveal. Anything native that waits on the page must be measured, not assumed.
+- There's no Xcode on this MacBook (Command Line Tools only), so the iPhone changes from A4 and A7 were never compiled. Before B2 touches `apps/ios`, build the iPhone app on the Mac mini or in a simulator, and fix whatever A4 and A7 broke, in its own PR.
+- File-rewriting code needs a test against the real file. The Craft Lab writer passed on a toy stylesheet and failed on `:root,\n[data-theme="dark"] {`. Run one real end-to-end before calling a slice done.
+- The gallery's sample hub shows the "Done" group only after its async worktree poll. If before and after differ there, it's timing, not your change.
+- Locally, `apps/server/test/researchSlice2.test.ts` sometimes times out under load. It passes on its own and in CI.
+
+**Goal:** make "what needs me, what's running, what changed" readable at a glance on the Mac and the iPhone. Ship slices B1 to B5 as separate PRs, in this order:
+- **B1: sidebar rows v2.** 28 px rows with a 12 px status slot showing the glyphs from report 5.2: ring spinner, amber dot, white dot, `!`, none. Title weight 600 for Needs you and Done–unreviewed. No per-project icons. An optional 6 px colour dot per project.
+- **B2: Needs you and Running rows.** Pinned at the top. Status bubbles up to collapsed projects. ⌘⌥A jumps to the next thread that needs you. The Mac Dock badge shows the Needs-you count from `threadStatuses`.
+- **B3: menu bar "Needs you".** The count on the existing `NSStatusItem`, and a dropdown of waiting threads with Open and one-click answers for simple approvals.
+- **B4: sidebar behaviours.** Pinned, aging, archive, filter, width, auto-hide, and a Scratch project.
+- **B5: first-run and empty states.** "A thread is one task for an agent."
+
+**Done means:**
+- `sidebar-row-height` is enforced and passes.
+- Every row's status comes from `threadStatuses`, and a plan wait shows Needs you everywhere: sidebar, Dock badge and menu bar.
+- At rest in dark mode, amber is the only saturated colour, and only where something needs Luka. The `idle-chroma` check passes with the seeded states.
+- ⌘⌥A cycles through Needs-you threads. The menu bar list opens a thread in one click and answers a yes/no approval without opening the app.
+- The iPhone app builds, and Home on the iPhone shows Needs you and Running at the top.
+- Every PR has before/after shots at 1440 and 390 px, dark and light. Ledger rows U06–U09 are updated, `docs/ui-spec.md` reflects the new rows, and the craft notes a slice settles are marked resolved.
+
+Then post the phase gallery in a hub thread, write the Phase C kickoff into the execution plan in this shape, update `STATE.md`, and finish with "Finalized" or the exact next moves.
+
+Ask Luka (interactive questions, recommended option first) only when a decision isn't covered by ADR 0048 or the report: for example, which approvals count as "simple" for one-click answers in B3.

@@ -102,6 +102,13 @@ A hidden tuning panel for Luka: **⌥⌘⇧L** on the Mac, a **long press on the
 - **Live only:** edits go into one injected stylesheet and an in-memory haptic map. Closing the Lab removes both.
 - **Save:** `POST /api/craft/save`. The hub writes the values into `styles.css` and `haptics.json` in a throwaway worktree from `origin/main`, commits on `style/craft-lab-<time>` and opens a PR on Luka's personal GitHub. The craft gate checks contrast in CI. The live checkout never changes.
 
+### Point-and-note (ADR 0048 A7)
+Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Holding ⌥ outlines the element under the pointer in the accent colour.
+- **What it captures:** a PNG of the element's area, its component name and Luka's note. The Mac and iPhone shells take the PNG with WebKit's `takeSnapshot` (`craftSnapshot` bridge command); a browser draws the element through an SVG `foreignObject`.
+- **Component names:** the name comes from the nearest `data-craft` surface plus what was clicked, for example `composer > button "Send"`. Named surfaces: `sidebar`, `thread-header`, `message-list`, `composer`, `inspector`, `home`, `run-summary`, `question-card`, `kickoff-plan`, `craft-lab`. New major surfaces get a `data-craft` name.
+- **Where it goes:** `POST /api/findings/craft-note` keeps the PNG in `.hub/craft-notes/` and files a finding with invariant `craft`. Craft notes are taste calls, so they wait for Luka (`needs-luka`) and never enter the auto-run queue.
+- **Reading them:** a design session reads `GET /api/findings?invariant=craft` first.
+
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
 - Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).
