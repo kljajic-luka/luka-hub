@@ -203,11 +203,14 @@ import {
   failTidy,
   isTidyShortcut,
   receiveTidy,
+  rerenderTidy,
   startTidy,
   tidyAnswersFrom,
   tidyShortcutLabel,
   toggleTidy,
   undoTidy,
+  type IntentCard,
+  type TidyChip,
   type TidyState
 } from "./utils/promptTidy.ts";
 import { applyThreadNameUpdates } from "./utils/threadNames.ts";
@@ -1672,7 +1675,12 @@ export function App() {
   const runTidy = useCallback(
     async (
       working: Extract<TidyState, { phase: "working" }>,
-      extra: { answers?: { question: string; answer: string }[]; skipQuestions?: boolean }
+      extra: {
+        answers?: { question: string; answer: string }[];
+        skipQuestions?: boolean;
+        card?: IntentCard;
+        chip?: TidyChip;
+      }
     ) => {
       tidyAbortRef.current?.abort();
       const abort = new AbortController();
@@ -1696,7 +1704,8 @@ export function App() {
             original: working.original,
             questions: res.questions,
             agentName: res.agentName,
-            token: String(working.startedAt)
+            token: String(working.startedAt),
+            ...(res.card ? { card: res.card } : {})
           });
           return;
         }
@@ -1706,7 +1715,9 @@ export function App() {
           agentName: res.agentName,
           ...(res.modelLabel ? { modelLabel: res.modelLabel } : {}),
           warnings: res.warnings ?? [],
-          durationMs: Date.now() - working.startedAt
+          durationMs: Date.now() - working.startedAt,
+          ...(res.card ? { card: res.card } : {}),
+          ...(extra.answers?.length ? { answers: extra.answers } : {})
         });
         setTidy(next.state);
         if (next.prompt !== undefined) setPromptForKey(working.key, next.prompt);
@@ -1748,7 +1759,7 @@ export function App() {
       clearQuestionDraft(`tidy-${cur.token}`);
       await runTidy(
         { phase: "working", key: cur.key, original: tidySourceText(cur), startedAt: Date.now(), stage: "answers" },
-        { answers: tidyAnswersFrom(questions, answers) }
+        { answers: tidyAnswersFrom(questions, answers), ...(cur.card ? { card: cur.card } : {}) }
       );
     },
     [runTidy]
@@ -1760,9 +1771,22 @@ export function App() {
     clearQuestionDraft(`tidy-${cur.token}`);
     void runTidy(
       { phase: "working", key: cur.key, original: tidySourceText(cur), startedAt: Date.now(), stage: "answers" },
-      { skipQuestions: true }
+      { skipQuestions: true, ...(cur.card ? { card: cur.card } : {}) }
     );
   }, [runTidy]);
+
+  // ADR 0047: a new mode or ambition on the chip renders again from the same card.
+  const handleTidyChip = useCallback(
+    (chip: TidyChip) => {
+      const cur = tidyRef.current;
+      if (cur.phase !== "done") return;
+      const next = rerenderTidy(cur, draftsByThreadRef.current[cur.key] ?? "", chip);
+      if (!next) return;
+      haptic("light");
+      void runTidy(next.working, next.request);
+    },
+    [runTidy]
+  );
 
   const handleCancelTidy = useCallback(() => {
     tidyAbortRef.current?.abort();
@@ -4502,6 +4526,7 @@ export function App() {
                     onUndo={handleUndoTidy}
                     onAnswer={handleTidyAnswer}
                     onSkipQuestions={handleSkipTidyQuestions}
+                    onChip={handleTidyChip}
                   />
                 ) : (
                   voiceNote && (
