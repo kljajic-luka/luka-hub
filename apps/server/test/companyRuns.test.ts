@@ -254,6 +254,17 @@ describe("a Go", () => {
     void s.builder.stop();
   });
 
+  it("does not start what was cancelled while it was checking the account", async () => {
+    const s = setup();
+    s.db.companyFindings.decide(s.finding.id, "approved", new Date());
+    const tick = s.builder.tick();
+    s.db.companyFindings.decide(s.finding.id, "later", new Date());
+    await tick;
+    await s.builder.settled();
+    expect(s.run()).toBeUndefined();
+    expect(s.current().status).toBe("later");
+  });
+
   it("never opens a second pull request after a restart", () => {
     const s = setup();
     s.db.companyFindings.mark(s.finding.id, "building", "", new Date());

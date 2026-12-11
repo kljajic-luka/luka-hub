@@ -75,6 +75,7 @@ export class CompanyBuilder {
   private active: { run: CompanyRun; abort: AbortController; done: Promise<void> } | null = null;
   private ticking: Promise<void> | null = null;
   private lastPrPoll = 0;
+  private stopped = false;
   private waitUntil = 0;
   /** Why an approved proposal has not started, for the card. */
   private waiting: string | null = null;
@@ -87,6 +88,7 @@ export class CompanyBuilder {
   }
 
   start(): void {
+    this.stopped = false;
     this.recover();
     this.timer = setInterval(() => void this.tick(), 60_000);
     this.timer.unref?.();
@@ -94,6 +96,7 @@ export class CompanyBuilder {
   }
 
   async stop(maxWaitMs = 8_000): Promise<void> {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     const active = this.active;
@@ -195,6 +198,8 @@ export class CompanyBuilder {
       return;
     }
     this.waiting = null;
+    // The checks above take seconds: Cancel, a sweep, an update or a shutdown may have come first.
+    if (this.stopped || this.opts.holdOff?.() || this.opts.store.get(next.finding.id)?.status !== "approved") return;
     this.begin(next.target, next.finding, slot);
   }
 
