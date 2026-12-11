@@ -190,3 +190,28 @@ describe("applying background names", () => {
     expect(applyThreadNameUpdates(threads, [])).toBe(threads);
   });
 });
+
+describe("hub thread status in the sidebar (ADR 0048 A5)", () => {
+  const status = (threadId: string, s: "needs-you" | "done-unreviewed" | "error" | "working", reason: string | null = null) =>
+    new Map([[threadId, { threadId, status: s, reason, since: "2026-12-10T11:30:00.000Z" }]]);
+
+  it("a plan waiting for approval is Needs you, never Done", () => {
+    const row = classifySidebarRow(thread("p"), signals({ statuses: status("p", "needs-you", "plan") }));
+    expect(row).toMatchObject({ group: "needs", state: "asks", line: "Plan waiting for your approval" });
+  });
+
+  it("an error shows its reason under Needs you", () => {
+    const row = classifySidebarRow(thread("e"), signals({ statuses: status("e", "error", "Rate limited") }));
+    expect(row).toMatchObject({ group: "needs", state: "stopped", stateLabel: "Error", line: "Rate limited" });
+  });
+
+  it("done-unreviewed is Done even before the client saw the run finish", () => {
+    const row = classifySidebarRow(thread("d"), signals({ statuses: status("d", "done-unreviewed") }));
+    expect(row).toMatchObject({ group: "done", state: "finished", since: "2026-12-10T11:30:00.000Z" });
+  });
+
+  it("a live run still wins over a stored status", () => {
+    const row = classifySidebarRow(thread("w"), signals({ running: new Map([["w", run("w")]]), statuses: status("w", "error", "x") }));
+    expect(row.group).toBe("working");
+  });
+});
