@@ -1,8 +1,13 @@
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Env, Hono } from "hono";
 import { realShell, type Shell } from "./autoRun/runner.js";
+import { nightWindow, type ClockTime } from "./clock.js";
+import { pendingSince, readReceipt, readSkipped, updatePaths, writeJson, type UpdateChange, type UpdateReceipt } from "./updateReceipt.js";
+
+export type { UpdateChange, UpdateReceipt } from "./updateReceipt.js";
 
 /**
  * One-tap update for the hub itself (ADR 0028). Auto-runs merge improvements into main
@@ -12,6 +17,10 @@ import { realShell, type Shell } from "./autoRun/runner.js";
  * pulls (fast-forward only), installs when the lockfile changed, builds, and exits with
  * `RESTART_EXIT_CODE`. Its supervisor starts it again: the Mac app (ADR 0019) or launchd
  * (KeepAlive). Clients see a new boot id and reload.
+ *
+ * On the Mac mini it also does this by itself in a quiet hour, before the nightly sweeps
+ * (ADR 0046). Every restart is checked by `ops/update-watchdog.mjs`, which goes back to the
+ * previous commit when the new build does not answer, and leaves a receipt for the brief.
  *
  * It refuses when a restart would cut work off (live auto-runs or chat turns), when the
  * checkout is not a clean `main`, or when nothing would start the hub again.
@@ -24,11 +33,11 @@ export const BOOT_ID = crypto.randomBytes(6).toString("hex");
 
 export type UpdateStatus = "idle" | "updating" | "restarting" | "failed";
 
-export interface UpdateChange {
-  sha: string;
-  subject: string;
-  pr?: number;
-}
+export const DEFAULT_UPDATE_TIME: ClockTime = { hour: 1, minute: 30 };
+/** The quiet hour closes before the 02:30 sweeps. */
+export const AUTO_UPDATE_WINDOW_MS = 45 * 60_000;
+/** A self-check that has not finished after this long is considered gone. */
+const CHECK_STALE_MS = 15 * 60_000;
 
 export interface HubUpdateState {
   enabled: true;
@@ -51,6 +60,8 @@ export interface HubUpdateState {
   status: UpdateStatus;
   step?: string;
   error?: string;
+  /** What the last update or rollback did. */
+  last?: UpdateReceipt;
 }
 
 export interface HubUpdaterOptions {
@@ -67,6 +78,14 @@ export interface HubUpdaterOptions {
   intervalMs?: number;
   /** How often to look again while work started during the build finishes (default 5 s). */
   waitMs?: number;
+  /** Where `.hub/update/` lives (default `<repoDir>/.hub`). */
+  stateDir?: string;
+  /** The port the hub answers on; without it a restart is not checked. */
+  port?: number;
+  /** Update by itself from this time of day, when main moved and nothing runs. */
+  autoTime?: ClockTime;
+  /** Starts the detached self-check (tests replace it). */
+  startCheck?: (script: string, pendingFile: string, logFile: string) => void;
 }
 
 /** Work started while the update built gets this long to finish before the restart. */
@@ -87,6 +106,29 @@ export function detectSupervisor(env: NodeJS.ProcessEnv): "mac-app" | "launchd" 
   // Plists written before ADR 0028 don't name it; launchd sets the job label.
   if (env.XPC_SERVICE_NAME === "com.luka.ai-hub") return "launchd";
   return null;
+}
+
+/** Starts the self-check in its own process group, so it outlives the hub's exit and launchd's cleanup. */
+function startDetachedCheck(script: string, pendingFile: string, logFile: string): void {
+  const log = fs.openSync(logFile, "a");
+  spawn(process.execPath, [script, pendingFile], { cwd: path.dirname(pendingFile), env: process.env, stdio: ["ignore", log, log], detached: true }).unref();
+  fs.closeSync(log);
+}
+
+/** The job to restart after a rollback: launchd names it in `XPC_SERVICE_NAME`. */
+export function launchdLabel(env: NodeJS.ProcessEnv): string {
+  const name = env.XPC_SERVICE_NAME;
+  return name && name !== "0" ? name : "com.luka.ai-hub";
+}
+
+/** One switch of the checkout: forward to main, or back to the commit before an update. */
+interface SwitchJob {
+  kind: "update" | "rollback";
+  auto: boolean;
+  /** The commit a rollback goes to. */
+  target?: string;
+  changes: UpdateChange[];
+  native: { mac: boolean; ios: boolean };
 }
 
 /** "Unclip 320 px headers (#40)" → { subject: "Unclip 320 px headers", pr: 40 } */
@@ -111,13 +153,25 @@ export class HubUpdater {
   private step?: string;
   private error?: string;
   private timer: NodeJS.Timeout | null = null;
+  private autoTimer: NodeJS.Timeout | null = null;
+  /** `<night> <sha>` of the last automatic try, so a failing build is tried once a night. */
+  private autoTried: string | null = null;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly stateDir: string;
   private refreshing: Promise<void> | null = null;
   private readonly listeners = new Set<(s: HubUpdateState) => void>();
 
   constructor(private readonly opts: HubUpdaterOptions) {
     this.sh = opts.shell ?? realShell;
     this.now = opts.now ?? (() => new Date());
-    this.supervisor = detectSupervisor(opts.env ?? process.env);
+    this.env = opts.env ?? process.env;
+    this.supervisor = detectSupervisor(this.env);
+    this.stateDir = opts.stateDir ?? path.join(opts.repoDir, ".hub");
+  }
+
+  /** The full commit this server was started from. */
+  get runningCommit(): string | null {
+    return this.running;
   }
 
   private git(args: string[], timeoutMs = 60_000) {
@@ -131,11 +185,39 @@ export class HubUpdater {
     void this.refresh(true);
     this.timer = setInterval(() => void this.refresh(true), this.opts.intervalMs ?? 15 * 60_000);
     this.timer.unref?.();
+    if (this.opts.autoTime) {
+      this.autoTimer = setInterval(() => void this.autoTick(), 60_000);
+      this.autoTimer.unref?.();
+    }
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.autoTimer) clearInterval(this.autoTimer);
     this.timer = null;
+    this.autoTimer = null;
+  }
+
+  /**
+   * The quiet hour (ADR 0046): update when main moved and nothing runs. Only under launchd,
+   * which can restart the hub again if the new build has to be taken back. Work in progress
+   * is waited for while the window lasts.
+   */
+  async autoTick(): Promise<void> {
+    try {
+      const time = this.opts.autoTime;
+      if (!time || this.supervisor !== "launchd" || this.isUpdating()) return;
+      const night = nightWindow(this.now(), time, AUTO_UPDATE_WINDOW_MS);
+      if (!night) return;
+      await this.refresh(true);
+      if (!this.latest || this.behind === 0 || readSkipped(this.stateDir) === this.latest) return;
+      const key = `${night} ${this.latest}`;
+      if (this.autoTried === key || this.blockers().length) return;
+      this.autoTried = key;
+      await this.apply({ auto: true });
+    } catch (err) {
+      this.opts.log?.(`[update] automatic update did not start: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   subscribe(fn: (s: HubUpdateState) => void): () => void {
@@ -194,12 +276,15 @@ export class HubUpdater {
     if (!this.supervisor) out.push("This hub was started by hand, so it can't restart itself. Pull, build and restart it from the terminal.");
     if (this.branch && this.branch !== "main") out.push(`The checkout is on ${this.branch}, not main.`);
     if (this.dirty) out.push("The checkout has uncommitted changes.");
+    const checking = pendingSince(this.stateDir);
+    if (checking && this.now().getTime() - checking < CHECK_STALE_MS) out.push("The last update is still being checked. Try again in a minute.");
     out.push(...(this.opts.busy?.() ?? []));
     return out;
   }
 
   state(): HubUpdateState {
     const blockers = this.blockers();
+    const last = readReceipt(this.stateDir);
     const short = (sha: string | null) => (sha ? sha.slice(0, 7) : null);
     return {
       enabled: true,
@@ -215,7 +300,8 @@ export class HubUpdater {
       canApply: this.status !== "updating" && this.status !== "restarting" && this.behind > 0 && blockers.length === 0,
       status: this.status,
       ...(this.step ? { step: this.step } : {}),
-      ...(this.error ? { error: this.error } : {})
+      ...(this.error ? { error: this.error } : {}),
+      ...(last ? { last } : {})
     };
   }
 
@@ -224,7 +310,7 @@ export class HubUpdater {
   }
 
   /** Starts the update and answers at once; progress shows in `state()`. */
-  async apply(): Promise<HubUpdateState> {
+  async apply(o: { auto?: boolean } = {}): Promise<HubUpdateState> {
     if (this.status === "updating" || this.status === "restarting") throw new UpdateError(409, "The update is already running.");
     await this.refresh(true);
     const blockers = this.blockers();
@@ -233,7 +319,26 @@ export class HubUpdater {
     this.status = "updating";
     this.error = undefined;
     this.setStep(`Pulling ${this.behind} change${this.behind === 1 ? "" : "s"} from main`);
-    void this.run();
+    void this.run({ kind: "update", auto: o.auto ?? false, changes: this.changes, native: this.native });
+    return this.state();
+  }
+
+  /** One tap in the brief: goes back to the commit that ran before the last update. */
+  async rollback(expected?: string): Promise<HubUpdateState> {
+    if (this.isUpdating()) throw new UpdateError(409, "The update is already running.");
+    await this.refresh(false);
+    const last = readReceipt(this.stateDir);
+    if (!last || last.kind !== "update" || last.status !== "ok" || last.to !== this.running || (expected && !last.to.startsWith(expected))) {
+      throw new UpdateError(409, "That update is no longer the one running.");
+    }
+    const blockers = this.blockers();
+    if (blockers.length) throw new UpdateError(409, blockers[0]);
+    // Main still holds the commit Luka just left: the quiet hour must not bring it back.
+    writeJson(updatePaths(this.stateDir).skip, { sha: this.latest ?? last.to, at: this.now().toISOString(), reason: "Rolled back by hand." });
+    this.status = "updating";
+    this.error = undefined;
+    this.setStep(`Going back to ${last.from.slice(0, 7)}`);
+    void this.run({ kind: "rollback", auto: false, target: last.from, changes: last.changes, native: last.native });
     return this.state();
   }
 
@@ -243,21 +348,62 @@ export class HubUpdater {
     this.emit();
   }
 
-  private async run(): Promise<void> {
+  /** Copies the self-check out of the checkout while it is still the build that works. */
+  private keepCheck(): void {
+    const script = path.join(this.opts.repoDir, "ops", "update-watchdog.mjs");
+    const paths = updatePaths(this.stateDir);
+    fs.mkdirSync(paths.dir, { recursive: true });
+    fs.rmSync(paths.watchdog, { force: true });
+    if (fs.existsSync(script)) fs.copyFileSync(script, paths.watchdog);
+  }
+
+  private startCheck(job: SwitchJob, from: string, to: string, lockChanged: boolean): void {
+    const paths = updatePaths(this.stateDir);
+    if (!this.opts.port || !fs.existsSync(paths.watchdog)) return;
+    writeJson(paths.pending, {
+      kind: job.kind,
+      auto: job.auto,
+      from,
+      to,
+      changes: job.changes,
+      native: job.native,
+      lockChanged,
+      repoDir: this.opts.repoDir,
+      port: this.opts.port,
+      oldBoot: BOOT_ID,
+      supervisor: this.supervisor,
+      label: launchdLabel(this.env),
+      startedAt: this.now().toISOString()
+    });
+    (this.opts.startCheck ?? startDetachedCheck)(paths.watchdog, paths.pending, paths.watchdogLog);
+  }
+
+  private async run(job: SwitchJob): Promise<void> {
     const repo = this.opts.repoDir;
-    const logFile = path.join(repo, ".hub", "update.log");
+    const logFile = path.join(this.stateDir, "update.log");
     const npm = (args: string[], timeoutMs: number) => this.sh("npm", args, { cwd: repo, logFile, timeoutMs });
+    const lockDiffers = async (since: string) => (await this.git(["diff", "--quiet", since, "HEAD", "--", "package-lock.json"])).code !== 0;
     let before = "";
-    let pulled = false;
+    let to = job.target ?? this.latest ?? "";
+    let switched = false;
     let lockChanged = false;
     try {
       fs.mkdirSync(path.dirname(logFile), { recursive: true });
-      fs.writeFileSync(logFile, `Update started ${this.now().toISOString()} from ${this.running}\n`);
+      fs.writeFileSync(logFile, `${job.kind === "update" ? "Update" : "Rollback"} started ${this.now().toISOString()} from ${this.running}\n`);
       before = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
-      const pull = await this.sh("git", ["pull", "--ff-only", "--quiet", "origin", "main"], { cwd: repo, logFile, timeoutMs: 120_000 });
-      if (pull.code !== 0) throw new Error(`git pull failed: ${pull.stderr.trim().split("\n").pop() ?? ""}`);
-      pulled = true;
-      lockChanged = (await this.git(["diff", "--quiet", before, "HEAD", "--", "package-lock.json"])).code !== 0;
+      this.keepCheck();
+      if (job.kind === "update") {
+        const pull = await this.sh("git", ["pull", "--ff-only", "--quiet", "origin", "main"], { cwd: repo, logFile, timeoutMs: 120_000 });
+        if (pull.code !== 0) throw new Error(`git pull failed: ${pull.stderr.trim().split("\n").pop() ?? ""}`);
+      } else {
+        const reset = await this.git(["reset", "--hard", "--quiet", job.target!]);
+        if (reset.code !== 0) throw new Error(`git reset failed: ${reset.stderr.trim().split("\n").pop() ?? ""}`);
+      }
+      switched = true;
+      to = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
+      // What the self-check goes back to: the commit this server is running, which works.
+      const from = this.running ?? before;
+      lockChanged = await lockDiffers(from);
       if (lockChanged || !fs.existsSync(path.join(repo, "node_modules", ".package-lock.json"))) {
         this.setStep("Installing dependencies");
         const ci = await npm(["ci", "--no-audit", "--no-fund"], 15 * 60_000);
@@ -276,6 +422,7 @@ export class HubUpdater {
       if (remainingBusy.length > 0) {
         throw new Error(`Timed out waiting for active work to finish (${remainingBusy[0]}). Restart was skipped.`);
       }
+      this.startCheck(job, from, to, lockChanged);
       this.status = "restarting";
       this.setStep("Restarting");
       // Answer the last state polls first, then stop cleanly and let the supervisor start us.
@@ -283,7 +430,7 @@ export class HubUpdater {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // Put the checkout back on the commit that is running, and its build with it.
-      if (pulled && before) {
+      if (switched && before) {
         await this.git(["reset", "--hard", "--quiet", before]);
         if (lockChanged) {
           await npm(["ci", "--no-audit", "--no-fund"], 15 * 60_000);
@@ -294,6 +441,17 @@ export class HubUpdater {
       this.status = "failed";
       this.error = `${message} Nothing changed: the hub keeps running ${this.running?.slice(0, 7) ?? "the current build"}.`;
       this.step = undefined;
+      writeJson(updatePaths(this.stateDir).receipt, {
+        kind: job.kind,
+        status: "failed",
+        auto: job.auto,
+        from: this.running ?? before,
+        to,
+        at: this.now().toISOString(),
+        changes: job.changes,
+        native: job.native,
+        reason: message
+      } satisfies UpdateReceipt);
       this.emit();
     }
   }
@@ -313,6 +471,17 @@ export function registerUpdateRoutes<E extends Env>(app: Hono<E>, updater: HubUp
     if (!updater) return c.json({ error: "Updates are off on this hub." }, 404);
     try {
       return c.json(await updater.apply(), 202);
+    } catch (err) {
+      if (err instanceof UpdateError) return c.json({ error: err.message, state: updater.state() }, err.status);
+      throw err;
+    }
+  });
+
+  app.post("/api/hub/update/rollback", async (c) => {
+    if (!updater) return c.json({ error: "Updates are off on this hub." }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as { to?: unknown };
+    try {
+      return c.json(await updater.rollback(typeof body.to === "string" ? body.to : undefined), 202);
     } catch (err) {
       if (err instanceof UpdateError) return c.json({ error: err.message, state: updater.state() }, err.status);
       throw err;

@@ -2,6 +2,7 @@ import type { QuotaWindow } from "@luka-ai-hub/core";
 import type { AutoRunCohortSummary, VerdictCandidate } from "../autoRun/outcomes.js";
 import type { ProjectDigest } from "../company/digest.js";
 import { shotUrl } from "../company/shots.js";
+import type { UpdateReceipt } from "../updateReceipt.js";
 import type { CiRunStatus, PrStatus } from "./github.js";
 import type { QuotaStatus } from "./quota.js";
 import type { DriftItem } from "./stateDrift.js";
@@ -37,6 +38,8 @@ export interface WatchSnapshot {
   autoRuns?: AutoRunDigest | null;
   /** The projects the hub improves (ADR 0046); absent where it sweeps none. */
   projects?: ProjectDigest[];
+  /** What the last hub update or rollback of the past day did. */
+  update?: UpdateReceipt;
   errors: CollectorError[];
 }
 
@@ -184,13 +187,15 @@ function autoRunLines(digest: AutoRunDigest): { lines: string[]; level: Observat
 }
 
 export interface BriefSection {
-  id: "project" | "dispatches" | "autoruns" | "prs" | "ci" | "shadow" | "quota" | "decisions" | "machine" | "errors";
+  id: "project" | "update" | "dispatches" | "autoruns" | "prs" | "ci" | "shadow" | "quota" | "decisions" | "machine" | "errors";
   title: string;
   level: ObservationStatus;
   lines: string[];
   /** A `project` section's project, and the hub path of its screenshot. */
   projectId?: string;
   image?: string;
+  /** An `update` section Luka can undo with one tap: the commit that is running because of it. */
+  rollback?: string;
 }
 
 export interface MorningBrief {
@@ -308,6 +313,33 @@ function projectSection(p: ProjectDigest, now: number): BriefSection {
   };
 }
 
+/** The hub's own update (ADR 0046): what changed, or why it was taken back. */
+function updateSection(r: UpdateReceipt): BriefSection {
+  const to = r.to.slice(0, 7);
+  const from = r.from.slice(0, 7);
+  const reason = plain(r.reason ?? "no reason recorded").slice(0, 300);
+  const base = { id: "update" as const, title: "Hub update" };
+  if (r.status === "rollback-failed") return { ...base, level: "fail", lines: [`✗ ${reason}`] };
+  if (r.status === "rolled-back") return { ...base, level: "fail", lines: [`✗ Rolled back to ${from}. ${reason}`] };
+  if (r.status === "failed") {
+    const what = r.kind === "update" ? "The update" : "The rollback";
+    return { ...base, level: "fail", lines: [`✗ ${what} to ${to} failed: ${reason}`, `· The hub still runs ${from}.`] };
+  }
+  if (r.kind === "rollback") return { ...base, level: "info", lines: [`· You rolled the hub back to ${to}. It will not take that update again by itself.`] };
+  const count = r.changes.length;
+  return {
+    ...base,
+    level: "ok",
+    lines: [
+      `✓ Updated${r.auto ? " overnight" : ""} to ${to}: ${count}${count >= 12 ? "+" : ""} change${count === 1 ? "" : "s"}.`,
+      ...r.changes.slice(0, 5).map((c) => `· ${plain(c.subject)}${c.pr ? ` (#${c.pr})` : ""}`),
+      ...(count > 5 ? [`· and ${count - 5} more.`] : []),
+      ...(r.native.mac || r.native.ios ? [`· The ${[r.native.mac ? "Mac" : "", r.native.ios ? "iPhone" : ""].filter(Boolean).join(" and ")} app changed too and needs its own rebuild.`] : [])
+    ],
+    rollback: r.to
+  };
+}
+
 export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBrief {
   const now = Date.parse(snap.collectedAt);
   const sections: BriefSection[] = [];
@@ -315,6 +347,7 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
   // 0. The projects the hub improves (ADR 0046): what Luka can act on comes first.
   const projects = snap.projects ?? [];
   for (const p of projects) sections.push(projectSection(p, now));
+  if (snap.update) sections.push(updateSection(snap.update));
 
   // 1. Overnight dispatches: none until Phase 4.
   sections.push({
@@ -440,6 +473,7 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
   const waitingCount = waiting.lines[0] === "Nothing waiting." ? 0 : waiting.lines.length;
   const headlineParts = [
     ...projects.filter((p) => p.newCount).map((p) => `${p.name}: ${p.newCount} new`),
+    ...(snap.update && snap.update.status !== "ok" ? ["Hub update failed"] : []),
     waitingCount ? `${waitingCount} thing${waitingCount === 1 ? "" : "s"} waiting on you` : "Nothing waiting on you",
     !snap.githubConfigured ? "GitHub not checked" : ciRed.length ? `CI red (${ciRed.length})` : "CI green",
     q.claude?.week ? `Claude week ${pct(q.claude.week)}` : "no Claude reading"
@@ -456,6 +490,7 @@ export function buildMorningBrief(snap: WatchSnapshot, date: string): MorningBri
 
   const pushLines = [
     ...projects.flatMap((p) => projectHeadline(p) ?? []),
+    ...(snap.update?.status === "ok" && snap.update.kind === "update" ? [`Hub updated: ${snap.update.changes.length} change${snap.update.changes.length === 1 ? "" : "s"}`] : []),
     ...(auto?.summary ? [auto.summary] : []),
     ...waiting.lines.filter((l) => l !== "Nothing waiting." && !projectDecisions.includes(l)).slice(0, 3),
     ...(q.gate.open ? [] : [`Gate closed: ${q.gate.reasons[0]}`])

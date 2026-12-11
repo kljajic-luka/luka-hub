@@ -21,7 +21,8 @@ import { WatchStore } from "./watch/store.js";
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { autoRunDigest } from "./watch/brief.js";
 import type { OutcomeStore } from "./autoRun/outcomes.js";
-import { detectSupervisor, RESTART_EXIT_CODE } from "./selfUpdate.js";
+import { DEFAULT_UPDATE_TIME, detectSupervisor, RESTART_EXIT_CODE } from "./selfUpdate.js";
+import { readReceipt } from "./updateReceipt.js";
 import { retireSweepLaunchdJobs } from "./company/launchd.js";
 import { DEFAULT_SWEEP_TIME, formatClock, parseClock } from "./company/scheduler.js";
 import { companyTargets } from "./company/targets.js";
@@ -155,6 +156,7 @@ async function main() {
         publicUrl: config.publicUrl,
         pushOpen: config.pushOpen,
         projects: () => lateDb.projects?.() ?? [],
+        update: () => readReceipt(stateDir),
         briefTime: parseBriefTime(config.morningBriefTime),
         intervalMs: config.watchIntervalMinutes * 60_000,
         log: (message) => console.warn(`[luka-ai-hub] ${message}`)
@@ -164,6 +166,7 @@ async function main() {
   // Late-bound: an update restarts through the same clean shutdown as SIGTERM.
   const lifecycle: { shutdown?: (code: number) => void } = {};
   const sweepTime = parseClock(config.sweepTime, DEFAULT_SWEEP_TIME);
+  const updateTime = config.autoUpdate ? parseClock(config.updateTime, DEFAULT_UPDATE_TIME) : undefined;
   const targets = companyTargets();
   const { server, db, autoRun, updater, company, stopRetroScheduler, grokDropPoller } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
@@ -238,6 +241,9 @@ async function main() {
       ? {
           selfUpdate: {
             repoDir: config.hubDir,
+            stateDir,
+            port: config.port,
+            autoTime: updateTime,
             restart: (code: number) => lifecycle.shutdown?.(code),
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
           }
@@ -264,6 +270,7 @@ async function main() {
     }
     if (updater) {
       void updater.start().catch((err: unknown) => console.warn(`[luka-ai-hub] update check failed: ${String(err)}`));
+      if (updateTime && updater.supervisor === "launchd") console.log(`[luka-ai-hub] updates itself from ${formatClock(updateTime)} when main moved and nothing runs`);
     }
     if (autoRun) {
       void autoRun.start().catch((err: unknown) => console.warn(`[luka-ai-hub] auto-run recovery failed: ${String(err)}`));

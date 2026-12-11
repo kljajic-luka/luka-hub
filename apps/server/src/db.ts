@@ -1078,6 +1078,16 @@ export class HubDatabase {
     });
   }
 
+  /** The health check's proof that the database answers (the self-check after an update). */
+  ping(): boolean {
+    try {
+      this.db.prepare("SELECT 1").get();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   close(): void {
     try {
       if (this.dbPath !== ":memory:") {
