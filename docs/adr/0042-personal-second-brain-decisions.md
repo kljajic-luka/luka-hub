@@ -4,7 +4,7 @@
 - Status: Accepted (decisions only; nothing is built; `~/luka-brain` untouched until Slice 1)
 - Deciders: Luka (6 interactive rounds, 17 answers), Antigravity
 - Builds on / amends: ADR 0009 (decisions with supersede history), ADR 0013 / ADR 0026 / ADR 0032 (three Google accounts kept), ADR 0014 (full-access coding stays; targeted denies added), ADR 0021 / ADR 0022 (walking voice capture), ADR 0024 (local Qwen3.5-9B on Mac mini; Ollama stays rejected), ADR 0025 / ADR 0035 (session retro and versioned lessons), ADR 0030 (research ledgers), ADR 0036 (thread handoff ledger boundary)
-- Report and ledger: [docs/research/2026-12-09-second-brain/ledger.md](../research/2026-12-09-second-brain/ledger.md)
+- Report and ledger: [docs/research/2026-12-09-memory-second-brain/ledger.md](../research/2026-12-09-memory-second-brain/ledger.md)
 - Idea doc and seed content: [docs/ideas/2026-12-10-second-brain.md](../ideas/2026-12-10-second-brain.md)
 - Execution plan: [docs/ideas/2026-12-10-second-brain-execution-plan.md](../ideas/2026-12-10-second-brain-execution-plan.md)
 
@@ -12,7 +12,7 @@
 
 Luka brainstorms out loud while walking, one-on-one with an AI. Once a thread ends, that thinking stays buried in `.hub/hub.sqlite`: `~/luka-brain` holds only a 601-byte `PROFILE.md`, one lesson, and empty `decisions/`, `ideas/` and `adr/` folders; Claude Code's 5 auto-memory notes are invisible to Antigravity and Grok; `apps/server/src/retro.ts` captures agent mistakes rather than founder taste, goals or killed ideas; and `STATE.md` has grown to 72 KB on disk (even though `compactStateForBundle` already trims it to 2,200 chars in hub bundles).
 
-A deep research report ("Personal AI Second Brain Design", 2026-12-09) was imported into `docs/research/2026-12-09-second-brain/`, every recommendation (`P01`-`P14`) was verified against the codebase and existing ledgers, and primary legal/privacy pages for Anthropic (`code.claude.com/docs/en/data-usage`), Google Antigravity (`antigravity.google/terms/`), and SpaceXSI/Grok (`spacexsi.com/legal/terms-of-service`) were verified directly on 2026-12-09 before Luka made these decisions.
+A deep research report ("Personal AI Second Brain Design", 2026-12-09) was imported into `docs/research/2026-12-09-memory-second-brain/`, every recommendation (`P01`-`P14`) was verified against the codebase and existing ledgers, and primary legal/privacy pages for Anthropic (`code.claude.com/docs/en/data-usage`), Google Antigravity (`antigravity.google/terms/`), and SpaceXSI/Grok (`spacexsi.com/legal/terms-of-service`) were verified directly on 2026-12-09 before Luka made these decisions.
 
 ## Decisions
 

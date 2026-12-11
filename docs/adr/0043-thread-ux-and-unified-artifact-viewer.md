@@ -36,4 +36,4 @@ We audited the external Deep Research report (*Thread UX/UI, Loading Choreograph
 
 - Daily thread feel improves immediately in PR 1 without risking a 4,400-line `App.tsx` rewrite or breaking `LivingBuddy`.
 - PR 2 depends on `GET /api/git/file` and `outputCopy.ts` from `feat/output-copy-and-research-prompts` (`23e6388`) being merged or rebased onto `origin/main` first.
-- Existing research ledger rows `B14` (`partial`) and `S33` (`open`), plus the new `thread-ux-artifact-viewer` ledger (`R1`–`R12`), will be updated in PR 3 and verified with `npm run research -- check`.
+- Existing research ledger rows `B14` (`partial`) and `S33` (`open`), plus the new `ux-thread-artifact-viewer` ledger (folder named per ADR 0044) (`R1`–`R12`), will be updated in PR 3 and verified with `npm run research -- check`.

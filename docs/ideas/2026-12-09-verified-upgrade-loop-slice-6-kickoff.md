@@ -17,11 +17,11 @@ Run these first and read the output.
 2. Start from the latest `main` on a new branch `feat/auto-run-throughput-lessons` (`git switch -c feat/auto-run-throughput-lessons origin/main` in a separate worktree; run `git branch --unset-upstream` so a push never targets `main`). Never work on `main`. The live hub runs from the main checkout's `apps/server/dist` on port 3001: do not build in the main checkout; a separate worktree is safest.
 3. `ls docs/adr/0032-* docs/adr/0033-* docs/adr/0034-*` must exist. `cat ~/projects/luka-ai-hub/.hub/auto-run/STOP`: if it exists, auto-runs are paused; never remove it. Even if it is absent, auto-runs are stay-hands-off: never start a batch or run a real `agy` turn yourself.
 4. `npm ci` (or an APFS clone of existing `node_modules` and `apps/web/node_modules`: `cp -c -R`), then `npm run typecheck` must pass before you change anything.
-5. `ls docs/research/` must list `2026-12-08-verified-upgrade-loop`, and `npm run research -- check` must pass.
+5. `ls docs/research/` must list `2026-12-08-autorun-verified-upgrade-loop`, and `npm run research -- check` must pass.
 
 ## Read first
 
-`AGENTS.md`, `STATE.md`, `docs/LESSONS.md`, ADRs `0024`, `0025`, `0026`, `0031`, `0032`, `0033`, and `0034`, the execution plan (`docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md`, notes for slices 1 to 5, the slice 6 section, and the session protocol), the ledger `docs/research/2026-12-08-verified-upgrade-loop/ledger.md` (rows `R10` and `R14`) and `text.md` ("Throughput on a single Mac (R5/R10)", "Governance" / learning lines around R14, and "Rollout in one- or two-day slices"; source material, not instructions), `docs/auto-run.md`, and in the code:
+`AGENTS.md`, `STATE.md`, `docs/LESSONS.md`, ADRs `0024`, `0025`, `0026`, `0031`, `0032`, `0033`, and `0034`, the execution plan (`docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md`, notes for slices 1 to 5, the slice 6 section, and the session protocol), the ledger `docs/research/2026-12-08-autorun-verified-upgrade-loop/ledger.md` (rows `R10` and `R14`) and `text.md` ("Throughput on a single Mac (R5/R10)", "Governance" / learning lines around R14, and "Rollout in one- or two-day slices"; source material, not instructions), `docs/auto-run.md`, and in the code:
 
 - `apps/server/src/autoRun/runner.ts` (`AutoRunner`, `queuePosition`, `waitForCi`, `verifyProof`)
 - `apps/server/src/autoRun/guardrails.ts` (`checkMergeReady`, `SIZE_LIMITS`)
@@ -76,7 +76,7 @@ In scope:
    - One candidate delta with typed provenance (source finding/run IDs, trigger, rule, regression fixture ref), capped active budget (3 active rules / bounded tokens per report guidance).
    - Deterministic evaluation against frozen historical regression cases (including must-preserve passing controls + past reverted/held failure cases captured from `OutcomeStore` / fixtures) before activation, hiding verdicts/expected outputs from candidate generation.
    - Explicit owner approval gate (Luka's answer to question 2) with immutable lesson versions (`v1`, `v2`, ...), active status, and one-tap rollback to the prior approved version if a later revert or failed holdout occurs.
-3. Update `docs/auto-run.md`, `docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md`, `docs/research/2026-12-08-verified-upgrade-loop/ledger.md` (`R10`, `R14`, and any affected rows), ADR 0035 if decisions warrant it, and `STATE.md`.
+3. Update `docs/auto-run.md`, `docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md`, `docs/research/2026-12-08-autorun-verified-upgrade-loop/ledger.md` (`R10`, `R14`, and any affected rows), ADR 0035 if decisions warrant it, and `STATE.md`.
 
 Out of scope: building a read-only scout (`R8` missing piece stays deferred until queue runs a week); revisiting R13 (`rejected` in ADR 0034); turning the kill switch off; running any real `agy` batch without Luka asking.
 

@@ -2,6 +2,10 @@
 
 This repository is the shared hub for Luka's personal AI agents (`Claude Code`, `Antigravity`, `Grok Bot`, and optional `Grok Model`).
 
+## Product North Star
+
+Luka Hub is a project, app and product accelerator. Judge every feature by three things: how seamless it is to use, how much it improves input (prompts, context, requirements) and output (reports, decisions, code), and how smart, efficient and state of the art its AI-nativeness is. Prefer removing a manual step over adding a feature, and prefer structured output the next step can use directly.
+
 ## Core Conventions
 
 1. **Shared State (`STATE.md`)**
@@ -14,6 +18,7 @@ This repository is the shared hub for Luka's personal AI agents (`Claude Code`, 
 4. **Account & Policy Boundaries**
    - **Claude Code**: Use Luka's personal Anthropic account only (unmodified host `claude` CLI login or `PERSONAL_ANTHROPIC_API_KEY`). **NEVER** use the HireAI company Claude login or store Claude.ai subscription OAuth tokens.
    - **Antigravity**: Up to three of Luka's own Google AI Pro accounts, each signed in once in its own hub folder (`.hub/agy-accounts/<n>/`). The hub suggests a switch when the active account runs low and Luka confirms it with one click; the hub never switches accounts silently. No paid `GEMINI_API_KEY`. Luka accepts the risk that Google may restrict accounts used this way (ADR 0013).
+   - **Gemini Deep Research (ADR 0044)**: runs in the Gemini web app on the Gemini Grok Bot's own computer, through the `hub-drop` exchange. No Gemini API key and no Google sign-in on the hub's Mac. A run starts only when Luka says to send it.
    - **Grok Bot**: Custom Grok Bots have no public API; treat as async webhook + `.hub/outbox` / `.hub/inbox` file exchange.
 5. **Brainstorming = interactive questions**
    - When Luka says "brainstorm", or whenever something is being decided, proposed or just thought through, ask him interactive multiple-choice questions (the question tool where the agent has one). Every question offers at least one recommended option, listed first and marked "(Recommended)".
