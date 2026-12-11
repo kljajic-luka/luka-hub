@@ -165,7 +165,9 @@ describe("iOS sweep parsers", () => {
     expect(found[0].action).toBe("testgeneratevisualqascreenshotmatrix");
     expect(found[0].evidence).toContain("LittleRhythmUITests: LittleRhythmVisualQATests/");
     expect(found[1]).toMatchObject({ journey: "R9AccessibilityUITests", invariant: "accessibility", impact: 3 });
-    expect(found[1].title).toMatch(/^Accessibility audit fails/);
+    // Readable on a phone: the test in words and what failed, without the Swift names and XCTAssert noise.
+    expect(found[0].title).toBe("UI test fails: Generate visual QA screenshot matrix. line 42");
+    expect(found[1].title).toBe("Accessibility audit fails: Welcome profile and home day. Contrast below 4.5:1");
     expect(failureFindings({ result: "Passed", testFailures: [] })).toEqual([]);
     expect(failureFindings(null)).toEqual([]);
   });

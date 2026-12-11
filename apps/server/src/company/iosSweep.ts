@@ -150,6 +150,21 @@ interface SummaryFailure {
   failureText?: string;
 }
 
+/** "testGenerateVisualQAScreenshotMatrix()" → "Generate visual QA screenshot matrix". */
+export function testLabel(test: string): string {
+  const words = test
+    .replace(/\(.*\)\s*$/, "")
+    .replace(/^test_?/, "")
+    .replace(/_/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (/^[A-Z0-9]{2,}$/.test(w) ? w : w.toLowerCase()))
+    .join(" ");
+  return words ? words[0].toUpperCase() + words.slice(1) : test;
+}
+
 /**
  * One proposal per failing test (not per message: the text carries line numbers and values
  * that change from night to night, so the key is the test).
@@ -175,7 +190,11 @@ export function failureFindings(summary: unknown): CompanyFindingInput[] {
       action: normalizeText(test, 80) || "test",
       stateClass: "simulator",
       invariant: accessibility ? "accessibility" : "test-failure",
-      title: clipWords(`${accessibility ? "Accessibility audit fails" : "UI test fails"}: ${suite}.${test}${text ? ` (${text})` : ""}`, 160),
+      // The title is read on a phone: the test in words and what it expected. The full id stays in the evidence.
+      title: clipWords(
+        `${accessibility ? "Accessibility audit fails" : "UI test fails"}: ${testLabel(test)}${text ? `. ${text.replace(/^XCT\w+ failed(\s*[-:]\s*)?/, "")}` : ""}`,
+        160
+      ),
       evidence: `${f.targetName ? `${f.targetName}: ` : ""}${id}${text ? `\n${text}` : ""}`,
       impact: accessibility ? 3 : 4,
       confidence: 4,
