@@ -1,0 +1,44 @@
+# 0048. Premium craft redesign: legible agent status, calm visuals, native frame
+
+- Date: 2026-12-11
+- Status: Accepted, nothing built yet
+- Deciders: Luka (12 interactive answers across three brainstorm rounds), Claude Code
+- Builds on: `docs/ui-spec.md` ("Quiet Studio"), ADR 0023 (motion tokens, haptics, companion lane), ADR 0029 (native craft), ADR 0043 (thread UX and artifact viewer)
+- Research: [Premium craft report](../research/2026-12-11-ux-premium-craft/ledger.md) (ledger rows `U01`–`U30`)
+- Execution plan and Phase A kickoff: [docs/ideas/2026-12-11-premium-craft-execution-plan.md](../ideas/2026-12-11-premium-craft-execution-plan.md)
+
+## Context
+
+Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar with a decorative icon per project, a thread whose output, feedback and colours feel unpolished, an inspector (Brain / Outputs / Changes / Status) without clear structure, and screens a first-time user can't read. The Deep Research report (2026-12-11) found that admired agent apps win on **legibility of delegated work** (what is working, what needs me, what changed) and on **native conventions in the frame**, more than on decoration. It proposes OKLCH tokens, a five-state thread status, a fixed turn anatomy, an inspector of summary cards, motion and haptic maps, a native-feel checklist, an icon built from the companion, and a ranked backlog of 30 one-day slices with acceptance checks.
+
+## Decisions
+
+### How the work runs
+
+1. **One session per phase.** The report's six phases (A foundations, B clarity, C thread and waiting, D inspector, E feel/accessibility/identity, F native) each get a kickoff prompt. The session ships one small PR per slice and ends by writing the next phase's kickoff into the execution plan.
+2. **Report order.** Phases ship A → F. Tokens and the status model come first because every later screen uses them.
+3. **Proof: a craft gate plus a gallery.** The report's acceptance checks become `npm run craft`, run in CI: contrast matrix for every text token × surface, no running animations after keyboard actions, 0 px shift of the first visible line while streaming, sidebar row height, a token lint against ad-hoc colours and radii. Every slice PR also carries before/after screenshots (and a short recording for motion) at Mac 1440 px and iPhone 390 px, dark first, light checked.
+4. **Feedback while building: Craft Lab and point-and-note.** Craft Lab is a hidden panel in the app (Mac and iPhone) with live controls for colour tokens, springs, press scale and haptic types; Save turns the values into a token-file PR. Point-and-note: hold a key (long-press on iPhone) and click any element to leave a note; it captures a screenshot plus the component name and becomes a finding that the next phase session reads first.
+
+### Design decisions (the report's open questions)
+
+5. **Inspector:** a Session overview of four summary cards, **Changes · Files · Context · Health**, each opening a detail view; Changes opens a wide diff pane. It starts closed.
+6. **Minimum OS:** macOS 26.2 and iOS 26.2 (`field-sizing`, invoker commands, `scrollend`, Navigation API).
+7. **Companion:** on by default, narrating real events only (started, phase change, needs you, failed, done), about one pill per 20–30 s, sitting still on long runs, with On / Quiet / Off in Settings. It becomes the icon motif.
+8. **iPhone navigation:** a Home list (Needs you, Running, Projects) is the root; the drawer stays as a secondary edge swipe; a native `NavigationStack` comes in Phase F.
+9. **Accepted as a set:** no per-project icons (an optional 6 px colour dot instead); "Working" is a neutral grey spinner and amber is reserved for "Needs you"; cool iris-tinted greys (hue 285, chroma ≤ 0.01); Normal transcript density by default (thinking and exploration folded, prose and edits visible, prose never folded); the unit of work stays "Threads"; a Scratch project holds projectless threads; the Mac sidebar becomes a native split-view container hosting web content.
+10. **App icon:** the session draws three SVG layer variants of the companion head on an iris field with an amber eye, renders them at 16, 32 and 1024 px in all six appearances on a mock Dock beside Claude, Codex and Cursor; Luka picks one and drags the layers into Icon Composer (one short manual step).
+11. **Native scope (Phase F) as the report says:** Mac native menus and context menus, window chrome and drag region, sidebar container with vibrancy; iPhone native composer, native sheets with detents, Home root. Thread, inspector content and diffs stay web.
+12. **Beyond the report:**
+    - **Menu bar "Needs you":** the existing Mac menu bar item shows the Needs-you count and a dropdown of waiting threads with Open and one-click answers for simple approvals (Phase B, after the status model).
+    - **iPhone Live Activity:** a long run shows its current step and elapsed time on the Lock Screen and Dynamic Island, and a Needs-you state with tap to open (Phase F). Remote updates need APNs; until the app has them, it updates while the app runs.
+    - **Sound design:** three tiny optional sounds (sent, needs you, done), off by default, on the same events as haptics (Phase E).
+
+## Consequences
+
+- Every phase is reviewable on its own and the app keeps working between PRs; no big-bang branch.
+- `npm run craft` becomes part of the pre-push checks (`AGENTS.md` rule 7) once Phase A lands it.
+- The ledger rows `U01`–`U30` move from `open` to `partial`/`built` as slices ship; each slice PR updates its row.
+- New dependencies are expected and allowed for this work: `motion` (springs with `visualDuration`/`bounce`), `streamdown` (incremental Markdown, replacing `react-markdown` in the thread), `use-stick-to-bottom`.
+- `docs/ui-spec.md` is superseded section by section as tokens and surfaces change; each phase updates it.
+- Risks: App.tsx is ~5,200 lines, so phases should extract the surfaces they touch rather than grow it; WKWebView may cap JS animation at 60 Hz, so motion stays on `transform`/`opacity`; Live Activity remote updates depend on APNs, which the app doesn't have yet.

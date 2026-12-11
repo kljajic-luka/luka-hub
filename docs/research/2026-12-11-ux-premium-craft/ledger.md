@@ -1,0 +1,48 @@
+# Premium craft: what makes an AI agent workspace feel premium and clear in 2026
+
+- Report date: 2026-12-11
+- Decisions: [ADR 0048](../../adr/0048-premium-craft-redesign.md)
+- Checked against code: 2026-12-11
+- Note: rows follow the report's ranked backlog (section 7), slice N = `U` + N.
+
+## Claims
+
+| ID | Recommendation | Status | Evidence / why |
+|---|---|---|---|
+| U01 | Colour tokens v2: OKLCH dark/light scale hued to the iris accent, fill and text accent tones (slice 1) | open | Adopted in ADR 0048 (Phase A), not built. |
+| U02 | Type, spacing and radius tokens: system-ui on Apple's 13/16 scale, tabular numbers, concentric radii (slice 2) | open | Adopted in ADR 0048 (Phase A), not built. |
+| U03 | Mac conventions in CSS: default cursor, non-selectable chrome, hover gating, no keydown beep (slice 3) | open | Adopted in ADR 0048 (Phase A), not built. |
+| U04 | Launch without a flash: inline background, transparent web view, reveal on firstPaint (slice 4) | open | Adopted in ADR 0048 (Phase A), not built. |
+| U05 | Five-state thread status model (Working, Needs you, Done-unreviewed, Error, Idle) (slice 5) | open | Adopted in ADR 0048 (Phase A), not built. |
+| U06 | Sidebar rows v2: no per-project icons, type hierarchy, status slot, trailing meta (slice 6) | open | Adopted in ADR 0048 (Phase B; optional 6 px colour dot instead of icons), not built. |
+| U07 | Needs you and Running rows, state bubbling, next-needing-you shortcut, Dock badge (slice 7) | open | Adopted in ADR 0048 (Phase B, plus a menu bar Needs-you dropdown), not built. |
+| U08 | Sidebar behaviours: pinned, aging, archive, filter, resizable width, auto-hide (slice 8) | open | Adopted in ADR 0048 (Phase B), not built. |
+| U09 | First-run and empty states with a learning cue and one primary action (slice 9) | open | Adopted in ADR 0048 (Phase B), not built. |
+| U10 | Turn anatomy: Thought for Ns, folded activity group, edit chips, run footer, density toggle; prose never folded (slice 10) | partial | `apps/web/src/components/ThinkingActivityPanel.tsx#export function ThinkingActivityPanel`, `apps/web/src/utils/finishedStamp.ts#export function finishedLine`. A collapsible thinking/tool panel and a finished-time line exist. Missing: the fixed anatomy, Explored/Ran summary, edit chips, Worked-for footer, Summary/Normal/Verbose toggle (ADR 0048, Phase C). |
+| U11 | Streaming pipeline: Streamdown, word buffer flushed per frame, memoized finished turns (slice 11) | open | Adopted in ADR 0048 (Phase C), not built. |
+| U12 | Scroll pinning with Jump to latest and content-visibility on old turns (slice 12) | partial | `apps/web/src/hooks/useThreadScrollLock.ts#export function useThreadScrollLock`. The thread already keeps its scroll position. Missing: stick-to-bottom that stops on any upward scroll, Jump to latest pill, content-visibility on finished turns (ADR 0048, Phase C). |
+| U13 | Waiting timeline (1 s status line, 10 s timer, 60 s stall notice) and completion notifications when away (slice 13) | open | Adopted in ADR 0048 (Phase C), not built. |
+| U14 | Question, approval, file and summary cards with keyboard answers and reserved heights (slice 14) | open | Adopted in ADR 0048 (Phase C), not built. |
+| U15 | Queue, steer, stop in the composer with fixed control positions (slice 15) | open | Adopted in ADR 0048 (Phase C), not built. |
+| U16 | Inspector shell: resizable, per-project persistence, Show Inspector shortcut (slice 16) | open | Adopted in ADR 0048 (Phase D), not built. |
+| U17 | Session overview cards: Changes, Files, Context, Health (slice 17) | open | Adopted in ADR 0048 (Phase D; replaces the Brain/Outputs/Changes/Status tabs), not built. |
+| U18 | Changes drill-in part 1: Last turn / All / Branch scopes, per-file collapse, viewed count (slice 18) | partial | `apps/web/src/components/DiffDrawer.tsx#export function DiffDrawer`. A diff drawer exists. Missing: scopes, viewed count, wide pane, split view on wide panes (ADR 0048, Phase D). |
+| U19 | Changes drill-in part 2: stage or revert per hunk, batched line comments sent with Cmd-Enter (slice 19) | open | Adopted in ADR 0048 (Phase D), not built. |
+| U20 | Files and Context drill-ins: files by run, context meter by category, editable loaded memory (slice 20) | open | Adopted in ADR 0048 (Phase D), not built. |
+| U21 | Motion tokens v2 with springs from duration and bounce; keyboard actions never animate (slice 21) | open | Adopted in ADR 0048 (Phase E; replaces the ADR 0023 tokens), not built. |
+| U22 | Accessibility bridge: Reduce Motion, Reduce Transparency, Increase Contrast flags; focus ring (slice 22) | partial | `apps/web/src/styles.css#@media (prefers-reduced-motion: reduce)`. Reduce Motion cross-fades exist. Missing: native Reduce Transparency and Increase Contrast flags over the bridge, focus ring spec (ADR 0048, Phase E). |
+| U23 | Haptic map v2: documented meanings, prepare at touch-down, rate limit (slice 23) | partial | `apps/web/src/utils/haptics.ts#export function hasNativeApp`. Haptics already go to the iPhone app over the bridge. Missing: the new event map, prepare, rate limit, Mac alignment haptic (ADR 0048, Phase E). |
+| U24 | Companion v2: event-only pills, rate limit, sits on long runs, On / Quiet / Off (slice 24) | partial | `apps/web/src/components/LivingBuddy.tsx#export function LivingBuddy`. The companion lane exists (ADR 0023). Missing: event-only narration, rate limit, idle sit, On/Quiet/Off (ADR 0048, Phase E). |
+| U25 | App icon in Icon Composer: companion head on an iris field with an amber eye (slice 25) | open | Adopted in ADR 0048 (Phase E; agent draws 3 variants, Luka picks), not built. |
+| U26 | Native menus and context menus for every command (slice 26) | open | Adopted in ADR 0048 (Phase F), not built. |
+| U27 | Window chrome: unified toolbar, drag region, traffic-light inset (slice 27) | open | Adopted in ADR 0048 (Phase F), not built. |
+| U28 | Native sidebar container with vibrancy hosting web content (slice 28) | open | Adopted in ADR 0048 (Phase F), not built. |
+| U29 | Native iPhone composer (slice 29) | open | Adopted in ADR 0048 (Phase F), not built. |
+| U30 | Native iPhone sheets with detents and Home root (slice 30) | partial | `apps/web/src/utils/sheetDrag.ts#export function shouldDismissSheet`. Web bottom sheets with swipe-to-close exist. Missing: native sheets with detents and the Home list root (ADR 0048, Phase F). |
+
+## Facts that expire
+
+| Fact | As of | Recheck by |
+|---|---|---|
+| Safari has no `prefers-reduced-transparency`; `corner-shape` and `interpolate-size` are Technology Preview only | 2026-12-11 | 2027-06-30 |
+| WKWebView `requestAnimationFrame` may be capped at 60 Hz (WebKit bug 173434 open) | 2026-12-11 | 2027-06-30 |
