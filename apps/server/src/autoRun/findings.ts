@@ -9,7 +9,7 @@ import { clipWords } from "./prompt.js";
  * A finding is identified by its canonical key (journey, normalized action, state class,
  * invariant family) with a unique index, so a second sighting adds an observation instead
  * of a new finding. Resolved, declined and reverted findings stay as tombstones: a sighting
- * that matches one never re-queues it. The three Google accounts run in parallel, so a
+ * that matches one never re-queues it. The lanes run in parallel, so a
  * claim is one `queued -> claimed` transition in a write transaction, with a lease and a
  * fencing token the runner checks before it pushes or merges.
  */

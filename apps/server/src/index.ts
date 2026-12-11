@@ -13,6 +13,7 @@ import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
 import path from "node:path";
 import { AccountsService } from "./accounts.js";
+import { createClaudeTurn } from "./autoRun/agentTurn.js";
 import { authStartupWarnings } from "./auth.js";
 import { createAppServer } from "./server.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
@@ -231,6 +232,19 @@ async function main() {
             stateDir,
             agyBin: config.agyBin,
             agyMode: config.agyEditMode,
+            // ADR 0053: Luka's personal Claude as a lane of its own, on the same login as his threads.
+            claudeLane: {
+              configured: () => !claudeAdapter.configError(),
+              available: () => claudeAdapter.available(),
+              turn: createClaudeTurn({
+                claude: {
+                  bin: config.claudeBin,
+                  personalAnthropicApiKey: config.personalAnthropicApiKey,
+                  claudeConfigDir: config.claudeConfigDir,
+                  onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot)
+                }
+              })
+            },
             push,
             publicUrl: config.publicUrl,
             pushOpen: config.pushOpen,

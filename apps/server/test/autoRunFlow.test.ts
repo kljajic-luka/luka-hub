@@ -4,12 +4,13 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { SIZE_LIMITS } from "../src/autoRun/guardrails.js";
+import { CLAUDE_SLOT } from "../src/autoRun/lanes.js";
 import { buildRepairPrompt, clipWords, parseClaim, renderBoard, repairSummary } from "../src/autoRun/prompt.js";
-import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type Shell } from "../src/autoRun/runner.js";
+import { AutoRunner, MAX_REPAIRS, isBehindMain, outputTail, type ClaudeLane, type Shell } from "../src/autoRun/runner.js";
 import type { Reviewer } from "../src/autoRun/review.js";
 import type { FindingStore } from "../src/autoRun/findings.js";
 import { HubDatabase } from "../src/db.js";
-import { approveJson, defaultQaShots, defaultVitest, fakeReviewer, fakeShell, fakeTurn, findingInput, goodProof, goodQaProof, goodResult, manifestPaths, pr, seedFindings, vitestReport, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, claudeLane, defaultQaShots, defaultVitest, fakeReviewer, fakeShell, fakeTurn, findingInput, goodProof, goodQaProof, goodResult, manifestPaths, pr, seedFindings, vitestReport, writes } from "./helpers/autoRunFakes.js";
 
 /** ADR 0028: merge train, repair turns, the board, isolated dependencies. */
 
@@ -35,6 +36,7 @@ function fixture(
     /** The finding queue; three queued findings by default. */
     findings?: FindingStore;
     qaSweep?: boolean;
+    claude?: ClaudeLane;
   } = {}
 ) {
   const repoDir = tmp();
@@ -56,6 +58,7 @@ function fixture(
     owner: "hub",
     findings: extra.findings ?? seedFindings(),
     qaSweep: extra.qaSweep ?? false,
+    ...(extra.claude ? { claude: extra.claude } : {}),
     ...(extra.reviewer === null ? {} : { reviewer: extra.reviewer ?? fakeReviewer().reviewer }),
     ...(extra.ciTimeoutMs ? { ciTimeoutMs: extra.ciTimeoutMs } : {}),
     ...(extra.dryRun ? { dryRun: true } : {}),
@@ -261,9 +264,9 @@ describe("batches", () => {
       await gate;
       return writes()(input);
     });
-    const runner = fixture(m.shell, agent.turn, { dryRun: true, slots: [1, 2], onBatchDone: (id, n) => summaries.push([id, n]) });
+    const runner = fixture(m.shell, agent.turn, { dryRun: true, slots: [1, 3], onBatchDone: (id, n) => summaries.push([id, n]) });
     const first = await runner.startBatch([1], 3);
-    const second = await runner.startBatch([2], 3);
+    const second = await runner.startBatch([3], 3);
     expect(second.batchId).toBe(first.batchId);
     release();
     await Promise.all([first.done, second.done]);
@@ -465,8 +468,8 @@ describe("merge gate: proof and review (ADR 0032)", () => {
         active -= 1;
       }
     });
-    const runner = fixture(m.shell, fakeTurn(writes()).turn, { slots: [1, 2] });
-    const [a, b] = await Promise.all([runner.runOne(1, ""), runner.runOne(2, "")]);
+    const runner = fixture(m.shell, fakeTurn(writes()).turn, { slots: [1, 3] });
+    const [a, b] = await Promise.all([runner.runOne(1, ""), runner.runOne(3, "")]);
     // (The fake has one PR for both runs, so only the first can merge; the proofs are what matter here.)
     expect([a.proof?.status, b.proof?.status]).toEqual(["proved", "proved"]);
     expect(most).toBe(1);
@@ -603,24 +606,24 @@ describe("finding queue (ADR 0032, slice 2)", () => {
   it("an empty queue starts no run, and there is no lane to fall back to", async () => {
     const m = fakeShell({ numstat });
     const agent = fakeTurn(writes());
-    const runner = fixture(m.shell, agent.turn, { slots: [1, 2], findings: seedFindings(0) });
-    const batch = await runner.startBatch([1, 2], 3);
+    const runner = fixture(m.shell, agent.turn, { slots: [1, 3], findings: seedFindings(0) });
+    const batch = await runner.startBatch([1, 3], 3);
     expect(batch.runs).toEqual([]);
-    expect(batch.skipped).toEqual(["A1: no finding is queued, so it did not start.", "A2: no finding is queued, so it did not start."]);
+    expect(batch.skipped).toEqual(["A1: no finding is queued, so it did not start.", "A3: no finding is queued, so it did not start."]);
     expect(runner.ledger.runs()).toEqual([]);
     expect(worktreeAdds(m)).toHaveLength(0);
     expect(agent.inputs).toHaveLength(0);
     await expect(runner.runOne(1, "")).rejects.toThrow(/No finding is queued/);
   });
 
-  it("three slots at once claim different findings; a slot with nothing left does not start", async () => {
+  it("three lanes at once claim different findings; a slot with nothing left does not start", async () => {
     const m = fakeShell({ numstat });
     const findings = seedFindings(2);
     const agent = fakeTurn(writes());
-    const runner = fixture(m.shell, agent.turn, { slots: [1, 2, 3], findings, dryRun: true });
-    const batch = await runner.startBatch([1, 2, 3], 3);
-    expect(batch.runs.map((r) => r.slot)).toEqual([1, 2]);
-    expect(batch.skipped).toEqual(["A3: no finding is queued, so it did not start."]);
+    const runner = fixture(m.shell, agent.turn, { slots: [1, 3], claude: claudeLane(agent.turn), findings, dryRun: true });
+    const batch = await runner.startBatch([1, 3, CLAUDE_SLOT], 3);
+    expect(batch.runs.map((r) => r.slot)).toEqual([1, 3]);
+    expect(batch.skipped).toEqual(["Claude: no finding is queued, so it did not start."]);
     const ids = batch.runs.map((r) => r.finding?.id);
     expect(new Set(ids).size).toBe(2);
     // Each prompt names its own finding.
@@ -745,8 +748,8 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     });
     const findings = seedFindings(0);
     const agent = fakeTurn((input) => writes(goodResult, input.prompt.includes("F2:") ? goodQaProof : goodProof)(input));
-    const runner = fixture(m.shell, agent.turn, { slots: [1, 2], findings, qaSweep: true, dryRun: true, ...( {} ) });
-    const batch = await runner.startBatch([1, 2], 3);
+    const runner = fixture(m.shell, agent.turn, { slots: [1, 3], findings, qaSweep: true, dryRun: true });
+    const batch = await runner.startBatch([1, 3], 3);
     // Both the 404 (vitest) and the contrast issue (browser/qa-script) are claimed now.
     expect(batch.runs).toHaveLength(2);
     expect(batch.runs.map((r) => r.finding?.title)).toEqual([
@@ -810,8 +813,8 @@ describe("finding queue (ADR 0032, slice 2)", () => {
       fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
       fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
       const stateDir = path.join(repoDir, ".hub");
-      for (const n of [1, 2]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
-      fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "2": "a2@example.com" } }));
+      for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } }));
 
       const runner = new AutoRunner({
         repoDir,
@@ -829,7 +832,7 @@ describe("finding queue (ADR 0032, slice 2)", () => {
         reviewer: fakeReviewer().reviewer
       });
 
-      const batch = await runner.startBatch([1, 2], 3);
+      const batch = await runner.startBatch([1, 3], 3);
       expect(batch.runs).toHaveLength(1);
       await batch.done;
       const run = runner.ledger.get(batch.runs[0].id)!;
@@ -839,7 +842,7 @@ describe("finding queue (ADR 0032, slice 2)", () => {
       expect(db.outcomes.events(run.id).map((e) => e.stage)).toEqual(
         expect.arrayContaining(["selected", "reproduced", "fixed", "proved", "reviewed", "merged"])
       );
-      // Slot 1 started, slot 2 hit empty queue -> both counted in requested slots.
+      // Slot 1 started, slot 3 hit empty queue -> both counted in requested slots.
       expect(db.outcomes.cohortSummary().slots).toMatchObject({ requested: 2, started: 1, emptyQueue: 1 });
     } finally {
       db.close();

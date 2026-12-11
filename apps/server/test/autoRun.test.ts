@@ -143,7 +143,7 @@ describe("run result and naming", () => {
   });
 
   it("names the branch <type>/auto-<slug>-a<n>-<stamp>", () => {
-    expect(autoRunBranchName({ type: "feat", slug: "brief-resume" }, 2, new Date(2026, 11, 9, 9, 5))).toBe("feat/auto-brief-resume-a2-20261209-0905");
+    expect(autoRunBranchName({ type: "feat", slug: "brief-resume" }, "a3", new Date(2026, 11, 9, 9, 5))).toBe("feat/auto-brief-resume-a3-20261209-0905");
   });
 
   it("spots quota pushback in agy output", () => {

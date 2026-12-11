@@ -23,8 +23,8 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
   fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
   fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
   const stateDir = path.join(repoDir, ".hub");
-  for (const n of [1, 2]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
-  fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "2": "a2@example.com" } }));
+  for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } }));
   const db = new HubDatabase(path.join(repoDir, "hub.db"));
   seedFindings(3, db.findings);
   const runs = new RunManager();
@@ -187,7 +187,7 @@ describe("auto-run service and routes", () => {
   it("the kill switch stops running work and refuses new runs until it is off", async () => {
     const m = fakeShell({ numstat });
     const { service, call } = setup(m.shell, fakeTurn(untilKilled).turn);
-    await call("POST", "/api/auto-runs/start", { accounts: [1, 2] });
+    await call("POST", "/api/auto-runs/start", { accounts: [1, 3] });
     await until(() => service.state().runs.filter((r) => r.phase === "building").length === 2);
     const on = await call("PUT", "/api/auto-runs/kill-switch", { on: true });
     expect(on.body.stopped).toHaveLength(2);
@@ -205,11 +205,13 @@ describe("auto-run service and routes", () => {
     expect(cap.body.state?.cap).toBe(5);
     expect(cap.body.state?.capSource).toBe("app");
     expect((await call("PUT", "/api/auto-runs/accounts/4/pause", {})).status).toBe(404);
-    const paused = await call("PUT", "/api/auto-runs/accounts/2/pause", { hours: 2 });
-    expect(paused.body.account).toMatchObject({ slot: 2, pauseReason: "luka" });
-    const start = await call("POST", "/api/auto-runs/start", { accounts: [2] });
-    expect(start.body.skipped).toEqual([expect.stringMatching(/A2 is paused/)]);
-    expect((await call("PUT", "/api/auto-runs/accounts/2/pause", { resume: true })).body.account).toMatchObject({ pausedUntil: null });
+    // A2 is retired (ADR 0053).
+    expect((await call("PUT", "/api/auto-runs/accounts/2/pause", {})).status).toBe(404);
+    const paused = await call("PUT", "/api/auto-runs/accounts/3/pause", { hours: 2 });
+    expect(paused.body.account).toMatchObject({ slot: 3, pauseReason: "luka" });
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [3] });
+    expect(start.body.skipped).toEqual([expect.stringMatching(/A3 is paused/)]);
+    expect((await call("PUT", "/api/auto-runs/accounts/3/pause", { resume: true })).body.account).toMatchObject({ pausedUntil: null });
     expect((await call("POST", "/api/auto-runs/nope/steer", { message: "" })).status).toBe(400);
     expect((await call("POST", "/api/auto-runs/nope/steer", { message: "go" })).status).toBe(404);
     expect((await call("POST", "/api/auto-runs/nope/stop")).status).toBe(404);

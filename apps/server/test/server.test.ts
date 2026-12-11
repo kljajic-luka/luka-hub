@@ -1702,34 +1702,34 @@ describe("HTTP/SSE Hono server", () => {
     it("switches Google accounts in place: keeps the conversation and carries a handoff brief for a refused resume", async () => {
       const { switchCapacity, accounts, agyRequests, baseUrl, thread, db } = await setup();
       const stateDir = (accounts as unknown as { stateDir: string }).stateDir;
-      await fs.mkdir(path.join(stateDir, "agy-accounts", "2"), { recursive: true });
+      await fs.mkdir(path.join(stateDir, "agy-accounts", "3"), { recursive: true });
 
       // Not set up, wrong agent, and junk are refused before anything changes.
-      expect((await switchCapacity({ targetAgent: "antigravity", account: 3 })).status).toBe(400);
-      expect((await switchCapacity({ targetAgent: "claude", account: 2 })).status).toBe(400);
+      expect((await switchCapacity({ targetAgent: "antigravity", account: 1 })).status).toBe(400);
+      expect((await switchCapacity({ targetAgent: "claude", account: 3 })).status).toBe(400);
       expect((await switchCapacity({ targetAgent: "antigravity", account: "two" })).status).toBe(400);
       expect(accounts.activeAgySlot()).toBeNull();
 
-      const res = await switchCapacity({ targetAgent: "antigravity", account: 2 });
+      const res = await switchCapacity({ targetAgent: "antigravity", account: 3 });
       expect(res.status).toBe(200);
       const body = (await res.json()) as SwitchBody & { account: { activeAccount: number | null } };
       expect(body.switchType).toBe("account_switch");
-      expect(body.account.activeAccount).toBe(2);
+      expect(body.account.activeAccount).toBe(3);
       expect(body.thread.agentSessions.antigravity).toBe("agy-conv-1");
-      expect(accounts.activeAgySlot()).toBe(2);
+      expect(accounts.activeAgySlot()).toBe(3);
       expect(db.listMessages(thread.id).some((m) => m.metadata?.compacted)).toBe(false);
 
       await fetch(`${baseUrl}/api/chat`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ threadId: thread.id, agent: "antigravity", prompt: "Keep going on A2" })
+        body: JSON.stringify({ threadId: thread.id, agent: "antigravity", prompt: "Keep going on A3" })
       });
       const next = agyRequests.at(-1)!;
       expect(next.conversationId).toBe("agy-conv-1");
       expect(next.resumeFallbackContext).toContain("Build the switcher");
 
       // Picking the same account again is a no-op switch, not an error.
-      const again = (await (await switchCapacity({ targetAgent: "antigravity", account: 2 })).json()) as SwitchBody;
+      const again = (await (await switchCapacity({ targetAgent: "antigravity", account: 3 })).json()) as SwitchBody;
       expect(again.switchType).toBe("pool_hop");
     });
 

@@ -38,7 +38,7 @@ import { parseStatusLineFile } from "./watch/quota.js";
  *
  * Honesty rules (ADR 0004/0005/0008): every percentage comes from the provider.
  * - Antigravity: `agy usage --json`, read-only, no model turn, once per Google account
- *   (ADR 0013: up to three accounts, each in its own `.hub/agy-accounts/<n>/` folder).
+ *   (ADR 0013: two accounts, each in its own `.hub/agy-accounts/<n>/` folder).
  * - Claude: the `rate_limit_event` Claude Code emits on every run, saved as the
  *   last reading with its time. "Check now" spends one tiny Haiku turn to get a
  *   fresh one; nothing calls Anthropic APIs directly or reads OAuth tokens.
@@ -96,7 +96,7 @@ export interface AccountSnapshot {
 
 export interface AgyAccountInfo {
   slot: number;
-  /** Short badge: A1, A2, A3. */
+  /** Short badge: A1 or A3. */
   label: string;
   /** From agy's own sign-in log line; null until known. */
   email: string | null;
@@ -651,7 +651,7 @@ export class AccountsService {
         }
       }
     }
-    if (!slot) throw new SelectionError("All three Google accounts are already signed in.");
+    if (!slot) throw new SelectionError("Both Google accounts are already signed in.");
     const home = this.slotHome(slot);
     ensureAgyAccountHome(home, this.realHome);
     const agyBin = resolveBin(this.opts.agyBin ?? "agy");

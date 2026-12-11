@@ -93,7 +93,7 @@ const STARTER_GLOBAL_AGENTS = [
   "This directory (`BRAIN_DIR`, `~/luka-brain`) is Luka's personal Global Brain. It holds only lessons and preferences that apply to every repo. When repo `AGENTS.md` contradicts Global Brain defaults, follow repo `AGENTS.md`. Project and hub decisions, state and lessons live in each repo (`docs/adr`, its state file, `docs/LESSONS.md`).",
   "",
   "## Boundaries",
-  "- Personal accounts only: GitHub `kljajic-luka`, Luka's personal Claude login (`CLAUDE_CONFIG_DIR=~/.claude-personal`), and up to three of Luka's own Google AI Pro accounts for `agy`, each signed in once in its own hub folder.",
+  "- Personal accounts only: GitHub `kljajic-luka`, Luka's personal Claude login (`CLAUDE_CONFIG_DIR=~/.claude-personal`), and Luka's own two Google AI Pro accounts (A1, A3) for `agy`, each signed in once in its own hub folder.",
   "- Google accounts: the hub suggests a switch when one runs low and Luka confirms it with one click. No silent pooling or automatic rotation. Luka accepts the Google ToS risk.",
   "- Never use HireAI/company logins, NebCore, NebGuard, or work credentials.",
   "- `$0` extra API spend; no paid `GEMINI_API_KEY`.",
@@ -117,7 +117,7 @@ const STARTER_GLOBAL_PROFILE = [
   "- Devices: Laptop/Desktop, iPad, and iPhone over Tailscale HTTPS.",
   "- Agent Role Split:",
   "  - **Claude Code (`claude`)**: High-leverage UI/UX design, architecture, and brainstorming.",
-  "  - **Antigravity (`agy`)**: Primary heavy coding and repo-wide implementation engine (up to three of Luka's own Google AI Pro accounts; Luka confirms every switch).",
+  "  - **Antigravity (`agy`)**: Primary heavy coding and repo-wide implementation engine (Luka's own two Google AI Pro accounts, A1 and A3; Luka confirms every switch).",
   "  - **Grok Personas (`@grok-pm`, `@grok-critic`, `@grok-ops`)**: Async product, critique, and ops brainstorming.",
   ""
 ].join("\n");

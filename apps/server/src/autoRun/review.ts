@@ -52,7 +52,7 @@ export interface ReviewerReply {
   claudeQuota?: { before?: QuotaReading; after?: QuotaReading };
 }
 
-export type Reviewer = (req: { id: string; worktree: string; prompt: string }) => Promise<ReviewerReply>;
+export type Reviewer = (req: { id: string; worktree: string; prompt: string; model?: string }) => Promise<ReviewerReply>;
 
 /** Bound to the exact base, head and diff it approved. */
 export interface ReviewApproval {
@@ -132,6 +132,10 @@ export function parseReviewVerdict(text: string): { verdict?: ReviewVerdict; err
 }
 
 export interface ReviewInput {
+  /** Who wrote the change, for the prompt (default Gemini). */
+  author?: string;
+  /** The Claude model that reviews it (default Sonnet). */
+  reviewModel?: string;
   id: string;
   worktree: string;
   title: string;
@@ -152,7 +156,7 @@ export function buildReviewPrompt(input: Omit<ReviewInput, "diff" | "id" | "work
     return [ticks, s.replace(/\n$/, ""), ticks].join("\n");
   };
   return [
-    "You are the independent pre-merge reviewer for an autonomous change to Luka Hub, written by another model (Gemini). It merges into main only if you approve. You can read the repository in your working directory; do not edit anything.",
+    `You are the independent pre-merge reviewer for an autonomous change to Luka Hub, written by another model (${input.author ?? "Gemini"}). It merges into main only if you approve. You can read the repository in your working directory; do not edit anything.`,
     "",
     `Change: "${input.title}" (base ${input.base.slice(0, 12)}, head ${input.head.slice(0, 12)}).`,
     "",
@@ -207,7 +211,7 @@ export async function runReview(input: ReviewInput, reviewer: Reviewer | undefin
   const delivered = new Map(chunks.map((c) => [c.path, c.hash]));
   let reply: ReviewerReply;
   try {
-    reply = await reviewer({ id: input.id, worktree: input.worktree, prompt });
+    reply = await reviewer({ id: input.id, worktree: input.worktree, prompt, ...(input.reviewModel ? { model: input.reviewModel } : {}) });
   } catch (err) {
     return notRun(`the reviewer failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300));
   }

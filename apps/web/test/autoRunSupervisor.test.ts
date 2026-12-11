@@ -1,31 +1,33 @@
 import { describe, expect, it } from "vitest";
 import type { AutoRunAccountView, AutoRunState, AutoRunView } from "../src/types.ts";
 import {
-  VERDICT_OPTIONS,
   actionReducer,
   budgetUse,
+  CLAUDE_SLOT,
   cohortDisplay,
   compactTokens,
   createAttentionTimer,
   diffBudget,
   elapsed,
-  repairLine,
-  shotCaption,
-  shotUrl,
-  phaseIndex,
   frictionReply,
+  laneLabel,
+  phaseIndex,
   pillSummary,
+  queueLine,
   quotaLine,
   quotaSpentLine,
-  spendLine,
-  queueLine,
   receiptLines,
+  repairLine,
   runTopic,
   seenIds,
+  shotCaption,
+  shotUrl,
+  spendLine,
   statusWords,
   steerCopy,
   sweepLine,
-  timeline
+  timeline,
+  VERDICT_OPTIONS
 } from "../src/utils/autoRunSupervisor.ts";
 
 function run(overrides: Partial<AutoRunView> = {}): AutoRunView {
@@ -308,7 +310,7 @@ describe("the token budget on the card (ADR 0032, slice 3)", () => {
 });
 
 describe("the quota under an account card", () => {
-  const account = (quota: AutoRunAccountView["quota"]): AutoRunAccountView => ({ slot: 2, label: "A2", email: "a2@example.com", signedIn: true, finding: null, pausedUntil: null, pauseReason: null, liveRunId: null, quota });
+  const account = (quota: AutoRunAccountView["quota"]): AutoRunAccountView => ({ slot: 3, label: "A3", email: "a3@example.com", signedIn: true, finding: null, pausedUntil: null, pauseReason: null, liveRunId: null, quota });
   const at = new Date("2026-12-09T10:00:00");
 
   it("says what is left, and warns that a run is waiting when it is under the minimum", () => {
@@ -319,6 +321,17 @@ describe("the quota under an account card", () => {
     const low = quotaLine(account({ at: "x", headroomPercent: 13, limiting: "5h", resetsAt: null, belowMinimum: true }), at)!;
     expect(low).toEqual({ text: "Waiting for quota: 13% left in the 5-hour window, a run needs 20%.", tone: "warn" });
     expect(quotaLine(account(null), at)).toBeNull();
+  });
+
+  it("names Claude's own window and its higher minimum on the Claude lane (ADR 0053)", () => {
+    const claude = (quota: AutoRunAccountView["quota"]): AutoRunAccountView => ({ ...account(quota), slot: CLAUDE_SLOT, label: "Claude", email: null });
+    expect(quotaLine(claude({ at: "x", headroomPercent: 62, limiting: "5h", resetsAt: null, belowMinimum: false, neededPercent: 40 }), at)).toEqual({ text: "62% of the 5-hour Claude window left.", tone: "ok" });
+    expect(quotaLine(claude({ at: "x", headroomPercent: 31, limiting: "5h", resetsAt: null, belowMinimum: true, neededPercent: 40 }), at)).toEqual({
+      text: "Waiting for quota: 31% left in the 5-hour window, a run needs 40%.",
+      tone: "warn"
+    });
+    expect([1, 2, 3, CLAUDE_SLOT].map(laneLabel)).toEqual(["A1", "A2", "A3", "Claude"]);
+    expect(pillSummary(state([run({ id: "c", slot: CLAUDE_SLOT, status: "ready", needsYou: true })]))).toMatchObject({ label: "Claude needs you", short: "Claude" });
   });
 });
 

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { clipWords } from "./prompt.js";
 import { findingLabel, normalizePath, type Finding, type FindingSource, type ProofKind } from "./findings.js";
 import type { AutoRunRecord } from "./ledger.js";
+import { CLAUDE_SLOT } from "./lanes.js";
 import { quotaDelta, type QuotaDeltaStatus } from "./quota.js";
 import { summarizeThroughput, type AutoRunThroughputSummary } from "./throughput.js";
 
@@ -638,8 +639,10 @@ export class OutcomeStore {
       const proofKind = (findingMeta?.proofKind ?? (foundRow && "proofKind" in foundRow ? foundRow.proofKind : foundRow?.proof_kind) ?? existing?.proofKind ?? "vitest") as ProofKind;
 
       const stage = deriveStage(rec, existing);
-      const qg = quotaDelta(rec.quota?.before, rec.quota?.after);
-      const qc = quotaDelta(rec.claudeQuota?.before, rec.claudeQuota?.after);
+      // A Claude-lane run spends Claude's pool from start to finish, its review included (ADR 0053).
+      const onClaude = rec.slot === CLAUDE_SLOT;
+      const qg = onClaude ? quotaDelta(undefined, undefined) : quotaDelta(rec.quota?.before, rec.quota?.after);
+      const qc = onClaude ? quotaDelta(rec.quota?.before, rec.quota?.after) : quotaDelta(rec.claudeQuota?.before, rec.claudeQuota?.after);
       const mergedAt =
         existing?.mergedAt ??
         (rec.status === "merged" ? rec.finishedAt ?? atIso : null);
@@ -1125,22 +1128,29 @@ export class OutcomeStore {
 
     for (const o of outcomes) {
       activeOwnerMs += o.activeOwnerMs;
-      googleTokens.input += o.inputTokens;
-      googleTokens.output += o.outputTokens;
-      googleTokens.thinking += o.thinkingTokens;
-      googleTokens.cacheRead += o.cacheReadTokens;
+      const onClaude = o.slot === CLAUDE_SLOT;
+      if (onClaude) {
+        claudeTokens.input += o.inputTokens;
+        claudeTokens.output += o.outputTokens;
+        claudeTokens.cacheRead += o.cacheReadTokens;
+      } else {
+        googleTokens.input += o.inputTokens;
+        googleTokens.output += o.outputTokens;
+        googleTokens.thinking += o.thinkingTokens;
+        googleTokens.cacheRead += o.cacheReadTokens;
+      }
       claudeTokens.input += o.claudeInputTokens;
       claudeTokens.output += o.claudeOutputTokens;
       claudeTokens.cacheRead += o.claudeCacheReadTokens;
 
-      const googleRan = o.inputTokens > 0 || o.outputTokens > 0 || o.toolCalls > 0 || o.qgStatus !== "unknown";
-      if (googleRan) {
+      const ran = o.inputTokens > 0 || o.outputTokens > 0 || o.toolCalls > 0 || o.qgStatus !== "unknown";
+      if (ran && !onClaude) {
         qgStatuses.push(o.qgStatus);
         if (o.qgStatus === "measured" && o.qgPoints !== null) qgKnownPoints += o.qgPoints;
         if (o.qg5hPoints !== null) qg5hPoints += o.qg5hPoints;
       }
 
-      if (o.claudeReviewed) {
+      if (o.claudeReviewed || (ran && onClaude)) {
         qcStatuses.push(o.qcStatus);
         if (o.qcStatus === "measured" && o.qcPoints !== null) qcKnownPoints += o.qcPoints;
         if (o.qc5hPoints !== null) qc5hPoints += o.qc5hPoints;

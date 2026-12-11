@@ -15,13 +15,21 @@ import type {
  * the day timeline reads, the phone-sized receipt, and the per-button action state.
  */
 
+/** The Claude lane's number (`apps/server/src/autoRun/lanes.ts`, ADR 0053). */
+export const CLAUDE_SLOT = 9;
+
+/** What Luka reads for a lane: "A1", "A3", "Claude". Old runs keep "A2". */
+export function laneLabel(slot: number): string {
+  return slot === CLAUDE_SLOT ? "Claude" : `A${slot}`;
+}
+
 export type PillTone = "building" | "attention" | "calm" | "idle" | "stopped";
 
 export interface PillSummary {
   tone: PillTone;
-  /** The full words, e.g. "3 agents building", "A2 needs you", "2 merged today". */
+  /** The full words, e.g. "3 agents building", "A3 needs you", "2 merged today". */
   label: string;
-  /** What fits at phone widths next to the dot, e.g. "3", "A2", "2". */
+  /** What fits at phone widths next to the dot, e.g. "3", "A3", "2". */
   short: string;
   /** Breathing dot: only while an agent is actually working. */
   breathing: boolean;
@@ -43,8 +51,8 @@ export function pillSummary(state: AutoRunState | null): PillSummary | null {
     return { ...base, tone: "stopped", label: "Auto-runs stopped", short: "Off", breathing: false };
   }
   if (needsYou.length > 0) {
-    const label = needsYou.length === 1 ? `A${needsYou[0].slot} needs you` : `${needsYou.length} need you`;
-    return { ...base, tone: "attention", label, short: needsYou.length === 1 ? `A${needsYou[0].slot}` : String(needsYou.length), breathing: false };
+    const label = needsYou.length === 1 ? `${laneLabel(needsYou[0].slot)} needs you` : `${needsYou.length} need you`;
+    return { ...base, tone: "attention", label, short: needsYou.length === 1 ? `${laneLabel(needsYou[0].slot)}` : String(needsYou.length), breathing: false };
   }
   if (running.length > 0) {
     const building = running.filter((r) => r.phase !== "waiting-ci" && r.phase !== "reviewing" && r.phase !== "merging" && r.phase !== "publishing");
@@ -52,7 +60,7 @@ export function pillSummary(state: AutoRunState | null): PillSummary | null {
       building.length > 0
         ? `${plural(running.length, "agent", "agents")} building`
         : running.length === 1
-          ? `A${running[0].slot} ${running[0].phase === "merging" ? "merging" : running[0].phase === "reviewing" ? "in review" : "waiting for CI"}`
+          ? `${laneLabel(running[0].slot)} ${running[0].phase === "merging" ? "merging" : running[0].phase === "reviewing" ? "in review" : "waiting for CI"}`
           : `${running.length} waiting for CI`;
     return { ...base, tone: "building", label, short: String(running.length), breathing: building.length > 0 };
   }
@@ -275,8 +283,8 @@ export function seenIds(state: AutoRunState | null): string[] {
 /** Steer placeholder and hint for a run, by whether it is live or picks up again. */
 export function steerCopy(run: AutoRunView): { placeholder: string; hint: string } {
   return run.status === "running"
-    ? { placeholder: `Steer A${run.slot}…`, hint: `A${run.slot} pauses, reads this, and carries on in the same conversation.` }
-    : { placeholder: `Steer A${run.slot}…`, hint: `A${run.slot} picks up where it ${run.status === "stopped" ? "stopped" : "left off"}, then goes through the checks and the merge gate again.` };
+    ? { placeholder: `Steer ${laneLabel(run.slot)}…`, hint: `${laneLabel(run.slot)} pauses, reads this, and carries on in the same conversation.` }
+    : { placeholder: `Steer ${laneLabel(run.slot)}…`, hint: `${laneLabel(run.slot)} picks up where it ${run.status === "stopped" ? "stopped" : "left off"}, then goes through the checks and the merge gate again.` };
 }
 
 /** "until 3:40 PM" or "until tomorrow 9:00 AM". */
@@ -409,8 +417,8 @@ export function quotaLine(account: AutoRunAccountView, now: Date): { text: strin
   if (!q) return null;
   const window = q.limiting === "5h" ? "5-hour" : q.limiting === "week" ? "weekly" : "";
   const resets = q.resetsAt ? `, resets ${pausedUntilText(q.resetsAt, now).replace(/^until /, "")}` : "";
-  if (q.belowMinimum) return { text: `Waiting for quota: ${q.headroomPercent}% left in the ${window} window, a run needs 20%${resets}.`, tone: "warn" };
-  return { text: `${q.headroomPercent}% of the ${window} Gemini window left${resets}.`, tone: "ok" };
+  if (q.belowMinimum) return { text: `Waiting for quota: ${q.headroomPercent}% left in the ${window} window, a run needs ${q.neededPercent ?? 20}%${resets}.`, tone: "warn" };
+  return { text: `${q.headroomPercent}% of the ${window} ${account.slot === CLAUDE_SLOT ? "Claude" : "Gemini"} window left${resets}.`, tone: "ok" };
 }
 
 /** "Repair 1 of 2: Resolving conflicts with main in App.tsx" while a repair runs. */

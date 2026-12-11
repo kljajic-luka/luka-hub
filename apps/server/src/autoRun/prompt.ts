@@ -1,3 +1,4 @@
+import { laneLabel } from "./lanes.js";
 import fs from "node:fs";
 import path from "node:path";
 import { SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
@@ -362,7 +363,7 @@ export function renderBoard(o: {
   at: Date;
 }): string {
   const hhmm = `${String(o.at.getHours()).padStart(2, "0")}:${String(o.at.getMinutes()).padStart(2, "0")}`;
-  const lines: string[] = [`# Board for A${o.self.slot} (the runner rewrites this file; last update ${hhmm})`, ""];
+  const lines: string[] = [`# Board for ${laneLabel(o.self.slot)} (the runner rewrites this file; last update ${hhmm})`, ""];
   if (o.self.finding) lines.push(`Your finding: ${o.self.finding}. Stay on it.`, "");
   const l = o.limits;
   lines.push("## Your diff so far", "");
@@ -383,7 +384,7 @@ export function renderBoard(o: {
   if (live.length === 0) lines.push("- None.");
   for (const r of live) {
     const files = r.filesTouched ?? [];
-    lines.push(`- A${r.slot}, ${r.phase ?? "working"}: ${r.finding ?? "no finding"}${r.claim?.topic ? ` (topic: ${r.claim.topic})` : ""}`);
+    lines.push(`- ${laneLabel(r.slot)}, ${r.phase ?? "working"}: ${r.finding ?? "no finding"}${r.claim?.topic ? ` (topic: ${r.claim.topic})` : ""}`);
     if (r.claim?.promise) lines.push(`  Promise: ${clipWords(r.claim.promise, 240)}`);
     if (files.length) lines.push(`  Editing: ${files.slice(-6).join(", ")}${files.length > 6 ? ` (+${files.length - 6} more)` : ""}`);
   }
@@ -394,7 +395,7 @@ export function renderBoard(o: {
       const what = [r.finding, r.title ?? r.claim?.topic].filter(Boolean).join(": ");
       const state = r.status === "merged" ? "merged" : r.status === "ready" ? "PR open" : r.status;
       const why = r.status !== "merged" && r.reasons?.[0] ? ` (${clipWords(r.reasons[0].replace(/\.$/, ""), 90)})` : "";
-      lines.push(`- A${r.slot}, ${state}: ${what}${why}`);
+      lines.push(`- ${laneLabel(r.slot)}, ${state}: ${what}${why}`);
     }
   }
   lines.push(

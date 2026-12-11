@@ -5,6 +5,8 @@ import { AGY_FORCE_FILE_TOKEN_STORAGE_ENV } from "@luka-ai-hub/core";
 
 /**
  * One home folder per Google AI Pro account (ADR 0013): `.hub/agy-accounts/<slot>/`.
+ * There are two, A1 and A3. A2 was retired on 2026-12-12 (ADR 0053); the other two keep their
+ * numbers, so old runs and threads still name the right account.
  *
  * agy keeps its login per home folder. On macOS it tries `/usr/bin/security` unless
  * `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` is set; with HOME pointed at one of these
@@ -13,7 +15,7 @@ import { AGY_FORCE_FILE_TOKEN_STORAGE_ENV } from "@luka-ai-hub/core";
  * forces agy directly to its in-folder file store so the logins stay apart quietly.
  */
 
-export const AGY_ACCOUNT_SLOTS = [1, 2, 3] as const;
+export const AGY_ACCOUNT_SLOTS = [1, 3] as const;
 export type AgyAccountSlot = (typeof AGY_ACCOUNT_SLOTS)[number];
 
 export function isAgyAccountSlot(value: unknown): value is AgyAccountSlot {

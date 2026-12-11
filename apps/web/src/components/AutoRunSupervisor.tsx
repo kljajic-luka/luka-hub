@@ -35,6 +35,8 @@ import {
 } from "../api.ts";
 import type { AutoRunAccountView, AutoRunLimits, AutoRunState, AutoRunView } from "../types.ts";
 import {
+  CLAUDE_SLOT,
+  laneLabel,
   PHASES,
   budgetUse,
   cohortDisplay,
@@ -63,7 +65,7 @@ import { SheetGrabber } from "./SheetGrabber.tsx";
 import { VerdictButtons } from "./VerdictButtons.tsx";
 
 /**
- * The auto-run supervisor sheet (ADR 0027): watch, steer and control A1, A2 and A3.
+ * The auto-run supervisor sheet (ADR 0027): watch, steer and control every lane: A1, A3 and Claude.
  * Bottom sheet on the phone, right sheet wider. App.tsx loads it lazily; the header
  * pill and the thread bar live in AutoRunControls.tsx so they stay in the main chunk.
  */
@@ -73,11 +75,11 @@ import { VerdictButtons } from "./VerdictButtons.tsx";
 function SlotBadge({ slot, live = false }: { slot: number; live?: boolean }) {
   return (
     <span
-      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-meta font-semibold tabular-nums ${
+      className={`inline-flex h-7 min-w-7 shrink-0 items-center px-1.5 justify-center rounded-md text-meta font-semibold tabular-nums ${
         live ? "bg-accent-tint text-accent-fg" : "bg-surface-raised text-fg-2"
       }`}
     >
-      A{slot}
+      {laneLabel(slot)}
     </span>
   );
 }
@@ -134,7 +136,7 @@ function SteerBox({
   return (
     <div className="mt-3 rounded-lg bg-surface-raised p-2">
       <label className="sr-only" htmlFor={`steer-${run.id}`}>
-        Steer A{run.slot}
+        Steer {laneLabel(run.slot)}
       </label>
       <textarea
         id={`steer-${run.id}`}
@@ -155,8 +157,8 @@ function SteerBox({
       <div className="mt-1 flex items-center justify-between gap-2 px-1">
         <span className="text-caption leading-snug text-fg-3">{copy.hint}</span>
         <div className="flex items-center gap-1">
-          <CopyFieldButton value={text} label={`steer note for A${run.slot}`} compact />
-          <ActionButton actions={actions} k={k} onClick={send} label={`Send steer to A${run.slot}`} variant="primary" disabled={!text.trim()}>
+          <CopyFieldButton value={text} label={`steer note for ${laneLabel(run.slot)}`} compact />
+          <ActionButton actions={actions} k={k} onClick={send} label={`Send steer to ${laneLabel(run.slot)}`} variant="primary" disabled={!text.trim()}>
           <Send className="h-3.5 w-3.5" aria-hidden />
           Send
         </ActionButton>
@@ -367,13 +369,13 @@ function AgentCard({
 
   return (
     <section
-      aria-label={`A${account.slot}${account.finding ? `, ${account.finding.label}` : ""}`}
+      aria-label={`${laneLabel(account.slot)}${account.finding ? `, ${account.finding.label}` : ""}`}
       className="rounded-xl bg-surface-raised p-3.5 shadow-[0_0_0_1px_var(--color-hairline)]"
     >
       <div className="flex items-center gap-2.5">
         <SlotBadge slot={account.slot} live={live} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-ui font-semibold text-fg">{account.finding ? `${account.finding.label}: ${account.finding.title}` : `Account ${account.slot}`}</div>
+          <div className="truncate text-ui font-semibold text-fg">{account.finding ? `${account.finding.label}: ${account.finding.title}` : account.slot === CLAUDE_SLOT ? "Sonnet on your Claude plan" : `Google account ${laneLabel(account.slot)}`}</div>
           {account.email && <div className="truncate text-caption text-fg-3">{account.email}</div>}
         </div>
         <span className="shrink-0 text-meta tabular-nums text-fg-3">
@@ -415,7 +417,7 @@ function AgentCard({
               </button>
             )}
             {run.canSteer && !steering && (
-              <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => setSteering(true)} aria-label={`Steer A${run.slot}`}>
+              <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => setSteering(true)} aria-label={`Steer ${laneLabel(run.slot)}`}>
                 <Send className="h-3.5 w-3.5" aria-hidden />
                 Steer
               </button>
@@ -425,9 +427,9 @@ function AgentCard({
                 actions={actions}
                 k={stopKey}
                 variant="danger"
-                label={`Stop A${run.slot}`}
+                label={`Stop ${laneLabel(run.slot)}`}
                 disabled={!run.canStop}
-                title={run.canStop ? `Stop A${run.slot}` : "Merging: Stop waits for the merge to finish"}
+                title={run.canStop ? `Stop ${laneLabel(run.slot)}` : "Merging: Stop waits for the merge to finish"}
                 onClick={() => actions.run(stopKey, () => stopAutoRun(run.id))}
               >
                 <Square className="h-3 w-3 fill-current" aria-hidden />
@@ -441,9 +443,11 @@ function AgentCard({
         <>
           <p className="mt-2 line-clamp-2 text-meta leading-[1.5] text-fg-3">
             {!account.signedIn
-              ? "Sign this Google account in from the usage popover so it can take findings."
+              ? account.slot === CLAUDE_SLOT
+                ? "Set up the personal Claude login (CLAUDE_CONFIG_DIR) so it can take findings."
+                : "Sign this Google account in from the usage popover so it can take findings."
               : account.pausedUntil
-                ? `Paused ${pausedUntilText(account.pausedUntil, now)}${account.pauseReason === "quota" ? ", because Google pushed back." : "."}`
+                ? `Paused ${pausedUntilText(account.pausedUntil, now)}${account.pauseReason === "quota" ? (account.slot === CLAUDE_SLOT ? ", because Claude's limit was reached." : ", because Google pushed back.") : "."}`
                 : idleLine(state)}
           </p>
           {account.signedIn && quotaLine(account, now) && (
@@ -452,7 +456,7 @@ function AgentCard({
           {account.signedIn && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               {account.pausedUntil ? (
-                <ActionButton actions={actions} k={pauseKey} label={`Resume A${account.slot}`} onClick={() => actions.run(pauseKey, () => pauseAutoRunAccount(account.slot, { resume: true }))}>
+                <ActionButton actions={actions} k={pauseKey} label={`Resume ${laneLabel(account.slot)}`} onClick={() => actions.run(pauseKey, () => pauseAutoRunAccount(account.slot, { resume: true }))}>
                   <CirclePlay className="h-3.5 w-3.5" aria-hidden />
                   Resume
                 </ActionButton>
@@ -461,15 +465,15 @@ function AgentCard({
                   <ActionButton
                     actions={actions}
                     k={startKey}
-                    label={`Start A${account.slot}`}
+                    label={`Start ${laneLabel(account.slot)}`}
                     disabled={state.killSwitch || state.usedToday >= state.cap}
-                    title={state.killSwitch ? "The kill switch is on" : state.usedToday >= state.cap ? "Today's cap is used up" : `Start A${account.slot}`}
+                    title={state.killSwitch ? "The kill switch is on" : state.usedToday >= state.cap ? "Today's cap is used up" : `Start ${laneLabel(account.slot)}`}
                     onClick={() => actions.run(startKey, () => startAutoRuns({ accounts: [account.slot] }))}
                   >
                     <CirclePlay className="h-3.5 w-3.5" aria-hidden />
                     Start
                   </ActionButton>
-                  <ActionButton actions={actions} k={pauseKey} variant="ghost" label={`Pause A${account.slot} for 24 hours`} onClick={() => actions.run(pauseKey, () => pauseAutoRunAccount(account.slot, { hours: 24 }))}>
+                  <ActionButton actions={actions} k={pauseKey} variant="ghost" label={`Pause ${laneLabel(account.slot)} for 24 hours`} onClick={() => actions.run(pauseKey, () => pauseAutoRunAccount(account.slot, { hours: 24 }))}>
                     <CirclePause className="h-3.5 w-3.5" aria-hidden />
                     Pause 24 h
                   </ActionButton>
@@ -518,7 +522,7 @@ function TimelineRow({
         <span className={`dot mt-[7px] ${STATUS_DOT[words.tone]}`} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5 text-meta text-fg-3">
-            <span className="font-semibold text-fg-2">A{run.slot}</span>
+            <span className="font-semibold text-fg-2">{laneLabel(run.slot)}</span>
             <span>·</span>
             <span className={words.tone === "warn" ? "font-medium text-attention" : words.tone === "err" ? "font-medium text-danger-fg" : ""}>{words.label}</span>
             <span>·</span>
@@ -580,7 +584,7 @@ function TimelineRow({
               </button>
             )}
             {run.canSteer && !steering && (
-              <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => setSteering(true)} aria-label={`Steer A${run.slot} again`}>
+              <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => setSteering(true)} aria-label={`Steer ${laneLabel(run.slot)} again`}>
                 <Send className="h-3.5 w-3.5" aria-hidden />
                 Steer
               </button>
@@ -590,7 +594,7 @@ function TimelineRow({
                 actions={actions}
                 k={revertKey}
                 variant={confirm === "revert" ? "danger" : "secondary"}
-                label={confirm === "revert" ? "Tap again to open a revert PR" : `Revert A${run.slot}'s change`}
+                label={confirm === "revert" ? "Tap again to open a revert PR" : `Revert ${laneLabel(run.slot)}'s change`}
                 onClick={() => {
                   if (confirm !== "revert") return setConfirm("revert");
                   setConfirm(null);
@@ -606,7 +610,7 @@ function TimelineRow({
                 actions={actions}
                 k={discardKey}
                 variant={confirm === "discard" ? "danger" : "ghost"}
-                label={confirm === "discard" ? "Tap again to delete the worktree" : `Discard A${run.slot}'s worktree`}
+                label={confirm === "discard" ? "Tap again to delete the worktree" : `Discard ${laneLabel(run.slot)}'s worktree`}
                 onClick={() => {
                   if (confirm !== "discard") return setConfirm("discard");
                   setConfirm(null);

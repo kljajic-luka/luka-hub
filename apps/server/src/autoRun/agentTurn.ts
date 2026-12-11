@@ -1,8 +1,12 @@
 import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
 import fs from "node:fs";
+import { StringDecoder } from "node:string_decoder";
 import {
   AntigravityAdapter,
+  ClaudeCodeAdapter,
+  type AgentAdapter,
   type AgentEvent,
+  type ClaudeCodeConfig,
   type ChildProcessLike,
   type EffortLevel,
   type GitIdentity,
@@ -12,18 +16,21 @@ import { killStrays } from "./strays.js";
 import { UsageMeter, type ReportedUsage, type TokenCounts } from "./usage.js";
 
 /**
- * One agy turn of an autonomous run (ADR 0027). It goes through the hub's own
+ * One agent turn of an autonomous run (ADR 0027). It goes through the hub's own
  * `AntigravityAdapter.stream()`, so stream-json is parsed once, by
  * `parseAntigravityNdjsonLine`, and the agent guards and account HOME apply as in any hub
  * turn. agy runs in its own process group: Stop and the timeout kill the whole group
  * (agy plus anything it started, such as a test run), and the turn only resolves once the
  * group is gone, so a steer never overlaps a dying agent. Commands agy put in groups of
  * their own are swept up afterwards (`strays.ts`).
+ *
+ * The Claude lane (ADR 0053) is the same turn over `ClaudeCodeAdapter`: same process group,
+ * ceilings, log and result, so the runner never has to know which engine ran.
  */
 
 export interface AgentTurnInput {
-  /** The Google account's own HOME (`.hub/agy-accounts/<n>`). */
-  home: string;
+  /** The Google account's own HOME (`.hub/agy-accounts/<n>`); unset for the Claude lane. */
+  home?: string;
   /** The run's worktree. */
   cwd: string;
   prompt: string;
@@ -147,16 +154,84 @@ function probeHelpOnce(bin: string, spawnFn: SpawnLike): Promise<string> {
   return text;
 }
 
-export interface AgyTurnOptions {
-  agyBin: string;
-  /** Tests inject a fake child; the default spawns agy in its own process group. */
+interface TurnOptions {
+  /** Tests inject a fake child; the default spawns the agent in its own process group. */
   spawnFn?: SpawnLike;
-  /** Tests: skip the `agy --help` probe. */
-  helpText?: string;
   killGraceMs?: number;
 }
 
+export interface AgyTurnOptions extends TurnOptions {
+  agyBin: string;
+  /** Tests: skip the `agy --help` probe. */
+  helpText?: string;
+}
+
+/** What differs between the engines: the adapter, and how its output reaches the meter. */
+interface TurnEngine {
+  adapter(input: AgentTurnInput, spawnFn: SpawnLike): AgentAdapter;
+  /** One line of the agent's stdout, for counts the adapter's events leave out. */
+  onLine?(line: string, meter: UsageMeter): void;
+  /** Rewrites an event before anything else sees it. */
+  mapEvent?(): (ev: AgentEvent) => AgentEvent;
+}
+
 export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
+  return createTurn(opts, {
+    adapter: (input, spawnFn) =>
+      new AntigravityAdapter({
+        bin: opts.agyBin,
+        editMode: input.mode ?? "accept-edits",
+        editSkipPermissions: true,
+        resolveAccountHome: () => input.home,
+        spawnFn,
+        checkBinary: async () => true,
+        ...(opts.helpText !== undefined
+          ? { helpText: opts.helpText }
+          : { probeHelp: (bin: string) => probeHelpOnce(bin, opts.spawnFn ?? ((c, a, o) => nodeSpawn(c, a, o) as unknown as ChildProcessLike)) })
+      })
+  });
+}
+
+export interface ClaudeTurnOptions extends TurnOptions {
+  /** The hub's own Claude settings: the binary, the personal config dir, the usage hook. */
+  claude: Pick<ClaudeCodeConfig, "bin" | "personalAnthropicApiKey" | "claudeConfigDir" | "hostDefaultConfigDir" | "baseEnv" | "onRateLimit">;
+}
+
+/**
+ * The Claude lane's turn. Nobody is there to answer or approve, so it edits without asking,
+ * like the agy lanes, and loses what an unattended run must not have: pushes and `gh` (the
+ * runner publishes), every MCP server and claude.ai connector (mail, calendar, files), and
+ * Luka's auto-memory, which a run would otherwise read and write.
+ */
+export function createClaudeTurn(opts: ClaudeTurnOptions): AgentTurn {
+  return createTurn(opts, {
+    adapter: (_input, spawnFn) =>
+      new ClaudeCodeAdapter({
+        ...opts.claude,
+        editPermissionMode: "bypassPermissions",
+        strictMcp: true,
+        allowPrWorkflow: false,
+        spawnFn: (cmd, args, options) => spawnFn(cmd, args, { ...options, env: { ...options.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } }),
+        checkBinary: async () => true
+      }),
+    onLine: (line, meter) => meter.observeClaudeLine(line),
+    // Claude reports a finished call as "tool_result"; the runner watches for edits by name.
+    mapEvent: () => {
+      const names = new Map<string, string>();
+      return (ev) => {
+        if (ev.type !== "tool" || !ev.toolId) return ev;
+        if (ev.toolStatus === "running") {
+          if (ev.text) names.set(ev.toolId, ev.text);
+          return ev;
+        }
+        const name = names.get(ev.toolId);
+        return name ? { ...ev, text: name } : ev;
+      };
+    }
+  });
+}
+
+function createTurn(opts: TurnOptions, engine: TurnEngine): AgentTurn {
   const baseSpawn: SpawnLike =
     opts.spawnFn ??
     ((cmd, args, options: SpawnOptions) => nodeSpawn(cmd, args, { ...options, detached: true }) as unknown as ChildProcessLike);
@@ -165,11 +240,22 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
     let child: (ChildProcessLike & { pid?: number }) | null = null;
     let exited: Promise<void> = Promise.resolve();
     const log = fs.createWriteStream(input.logFile, { flags: "a", mode: 0o600 });
+    const meter = new UsageMeter();
+    const mapEvent = engine.mapEvent?.();
 
     const spawnFn: SpawnLike = (cmd, args, options) => {
       const c = baseSpawn(cmd, args, options) as ChildProcessLike & { pid?: number };
       child = c;
       c.stdout?.on("data", (d: Buffer) => log.write(d));
+      if (engine.onLine) {
+        const decoder = new StringDecoder("utf8");
+        let rest = "";
+        c.stdout?.on("data", (d: Buffer) => {
+          const lines = (rest + decoder.write(d)).split("\n");
+          rest = lines.pop() ?? "";
+          for (const line of lines) engine.onLine!(line, meter);
+        });
+      }
       c.stderr?.on("data", (d: Buffer) => log.write(d));
       exited = new Promise<void>((resolve) => {
         c.on("close", () => resolve());
@@ -184,17 +270,7 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
       return c;
     };
 
-    const adapter = new AntigravityAdapter({
-      bin: opts.agyBin,
-      editMode: input.mode ?? "accept-edits",
-      editSkipPermissions: true,
-      resolveAccountHome: () => input.home,
-      spawnFn,
-      checkBinary: async () => true,
-      ...(opts.helpText !== undefined
-        ? { helpText: opts.helpText }
-        : { probeHelp: (bin: string) => probeHelpOnce(bin, opts.spawnFn ?? ((c, a, o) => nodeSpawn(c, a, o) as unknown as ChildProcessLike)) })
-    });
+    const adapter = engine.adapter(input, spawnFn);
 
     const turnAbort = new AbortController();
     let aborted = false;
@@ -225,9 +301,9 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
     const errors: string[] = [];
     let conversationId: string | undefined;
     let finalText = "";
-    const meter = new UsageMeter();
     const startedAt = Date.now();
     let overBudget: TurnOverrun | undefined;
+    let counted = 0;
     const crossed = (): TurnOverrun | undefined => {
       const c = input.ceilings;
       if (!c) return undefined;
@@ -237,7 +313,7 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
       return undefined;
     };
     try {
-      for await (const ev of adapter.stream({
+      for await (const streamed of adapter.stream({
         prompt: input.prompt,
         cwd: input.cwd,
         executionMode: "edit",
@@ -249,12 +325,14 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
         ...(input.conversationId ? { conversationId: input.conversationId } : {}),
         ...(input.resumeFallbackContext !== undefined ? { resumeFallbackContext: input.resumeFallbackContext } : {})
       })) {
+        const ev = mapEvent ? mapEvent(streamed) : streamed;
         if (ev.conversationId) conversationId = ev.conversationId;
         if (ev.type === "error" && ev.error && !(aborted || timedOut || overBudget)) errors.push(ev.error);
         if (ev.type === "done" && ev.text) finalText = ev.text;
-        const before = meter.tokens.input + meter.tokens.output + meter.toolCalls;
         meter.observe(ev);
-        if (input.onUsage && meter.tokens.input + meter.tokens.output + meter.toolCalls !== before) {
+        const total = meter.tokens.input + meter.tokens.output + meter.toolCalls;
+        if (input.onUsage && total !== counted) {
+          counted = total;
           input.onUsage({ tokens: { ...meter.tokens }, toolCalls: meter.toolCalls });
         }
         input.onEvent?.(ev);

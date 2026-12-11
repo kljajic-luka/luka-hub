@@ -80,6 +80,24 @@ export function quotaRoom(reading: QuotaReading, min = MIN_QUOTA_HEADROOM): { ok
   return { ok: false, reason: `the ${reading.group} ${window} window has ${left}% left (a run needs ${Math.round(min * 100)}%)${resets ? `, it resets ${resets}` : ""}` };
 }
 
+/** The Claude lane starts with at least this much of the 5-hour window left: its review and Luka need the rest. */
+export const MIN_CLAUDE_FIVE_HOUR = 0.4;
+
+/**
+ * Whether the Claude lane may start. Claude is the engine Luka uses himself, so the bar for its
+ * 5-hour window is higher. A window whose reset has passed since the reading counts as full.
+ */
+export function claudeRoom(reading: QuotaReading, now: Date): { ok: boolean; reason?: string; blocking?: { window: "5h" | "week"; left: number; min: number } } {
+  for (const w of reading.windows) {
+    if (w.resetsAt && Date.parse(w.resetsAt) <= now.getTime()) continue;
+    const min = w.window === "5h" ? MIN_CLAUDE_FIVE_HOUR : MIN_QUOTA_HEADROOM;
+    const left = Math.round((1 - w.usedFraction) * 10_000) / 10_000;
+    const room = quotaRoom({ ...reading, headroom: left, limiting: w.window }, min);
+    if (!room.ok) return { ...room, blocking: { window: w.window, left, min } };
+  }
+  return { ok: true };
+}
+
 export type QuotaDeltaStatus = "measured" | "reset" | "unknown";
 
 export interface QuotaWindowDelta {

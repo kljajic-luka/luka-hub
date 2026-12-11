@@ -272,10 +272,10 @@ export function parseRunResult(raw: unknown): { result?: AutoRunResult; error?: 
 }
 
 /** `<type>/auto-<slug>-a<n>-<yyyymmdd-hhmm>` (ADR 0011 types, ADR 0026 naming). */
-export function autoRunBranchName(result: Pick<AutoRunResult, "type" | "slug">, slot: number, startedAt: Date): string {
+export function autoRunBranchName(result: Pick<AutoRunResult, "type" | "slug">, lane: string, startedAt: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   const stamp = `${startedAt.getFullYear()}${p(startedAt.getMonth() + 1)}${p(startedAt.getDate())}-${p(startedAt.getHours())}${p(startedAt.getMinutes())}`;
-  return `${result.type}/auto-${result.slug}-a${slot}-${stamp}`;
+  return `${result.type}/auto-${result.slug}-${lane}-${stamp}`;
 }
 
 /** Classifies agy output pushback into hard account quota exhaustion vs transient rate limit. */
