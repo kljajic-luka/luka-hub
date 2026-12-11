@@ -739,6 +739,36 @@ export async function fetchGitDiff(opts: {
   return apiJson<GitDiffResult>(`/api/git/diff?${params.toString()}`);
 }
 
+/** Stage, unstage or revert one hunk; the server finds it by index and header (ADR 0048 D4). */
+export async function applyGitHunk(payload: {
+  workspaceId?: string;
+  threadId: string;
+  filePath: string;
+  hunkIndex: number;
+  hunkHeader: string;
+  action: "stage" | "unstage" | "revert";
+}): Promise<GitStatusResult & { patch: string }> {
+  return apiJson("/api/git/hunk", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+/** Undo a hunk revert by applying its patch again. */
+export async function undoGitHunkRevert(payload: {
+  workspaceId?: string;
+  threadId: string;
+  filePath: string;
+  patch: string;
+}): Promise<GitStatusResult> {
+  return apiJson("/api/git/hunk/undo", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
 /** Everything committed on the thread's branch since it left the default branch (ADR 0048 D3). */
 export async function fetchBranchDiff(opts: { workspaceId?: string; threadId?: string }): Promise<{
   diff: string;
