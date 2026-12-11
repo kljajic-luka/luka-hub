@@ -1,7 +1,7 @@
 # 0046. Project company on autopilot: results come to Luka, the hub runs and updates itself
 
 - Date: 2026-12-11
-- Status: Accepted (decisions only; nothing is built)
+- Status: Accepted; being built (see "As built")
 - Deciders: Luka (1 interactive round, 4 answers), Claude Code
 - Builds on / amends: ADR 0045 (project company; slice 1's launchd sweep), ADR 0028 decision 8 (one-tap updates, amended here), ADR 0024 (Mac mini, ntfy, morning brief), ADR 0039 (agents merge on personal repos)
 
@@ -37,6 +37,17 @@ Push and the brief need no setup: they already run on the mini.
 - Luka's only routine touchpoint becomes the morning push and the card's Go / Later / Never.
 - An update can now restart the hub at night without a tap. The quiet window, the idle check, the self-check with rollback, and the receipt in the brief are what make that safe; a failed self-check leaves the hub on the commit it ran before.
 - Sweeps live in the hub process, so the hub has to be up for them to run (launchd's KeepAlive on the mini already keeps it up).
+
+## As built
+
+### Sweeps in the hub (2026-12-11)
+
+- `apps/server/src/company/scheduler.ts` sweeps each project once a night at `HUB_SWEEP_TIME` (02:30); a night the hub slept through still starts within 4.5 hours. On where the brief runs; `HUB_COMPANY_SWEEPS=on|off` overrides.
+- A failed sweep means the machine: no clone or simulator, a timeout, a crash, a hub that died under it, or `xcodebuild` breaking with no failing test. It is retried once after 10 minutes. A clean shutdown does not spend an attempt.
+- The second failure pushes "<project> sweep broke" and files a hub finding (journey `company-sweep/<id>`, source `qa-kit`, so it is queued without a tap).
+- A running sweep blocks **Update now**, and no sweep starts while an update builds.
+- The hub removes the slice 1 launchd job as it takes over, so there is never a night with both or neither. `setup:launchd --company` is gone.
+- The project's build and tests no longer see the hub's tokens, keys or webhooks.
 
 ## Open questions
 

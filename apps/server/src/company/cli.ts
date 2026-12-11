@@ -7,8 +7,8 @@ import { readSweepState, sweepIosTarget } from "./iosSweep.js";
 import { companyTargets, findTarget } from "./targets.js";
 
 /**
- * `npm run company` (ADR 0045): a project's team, from the command line. The Mac mini runs
- * the sweep nightly from launchd (`npm run setup:launchd -- --company`).
+ * `npm run company` (ADR 0045): a project's team, from the command line. The hub runs the
+ * sweep nightly itself (ADR 0046, `company/scheduler.ts`); this is for running one by hand.
  *
  *   npm run company -- targets                  the projects the hub improves
  *   npm run company -- sweep maliritam          QA sweep of main (skips a main already swept)
