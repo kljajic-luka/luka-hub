@@ -1,0 +1,45 @@
+{
+  "id": "2026-12-11-cloud-agent-google-signin-1f4819",
+  "request_id": "2026-12-11-cloud-agent-google-signin-1f4819",
+  "title": "Cloud agent browsers: can a Cursor automation keep a Google sign-in for Gemini across runs?",
+  "area": "agents",
+  "topic": "cloud-agent-google-signin",
+  "depth": "standard",
+  "parent": null,
+  "sent_by": "claude",
+  "thread_id": "57d56f64-adba-48d8-8b8f-efecb2e68b94",
+  "workspace_id": "hub",
+  "chat_url": "https://gemini.google.com/u/0/app/241250990cc906bf",
+  "drop_repo": "kljajic-luka/hub-drop",
+  "request_path": "research/2026-12-11-cloud-agent-google-signin-1f4819/request.md",
+  "wakes": [
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T13:01:19.762Z",
+      "ok": false,
+      "error": "Failed to parse URL from <the Gemini automation's webhook URL>"
+    },
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T13:41:51.215Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-11T13:56:59.928Z",
+      "ok": true
+    }
+  ],
+  "brief_included": true,
+  "started_at": "2026-12-11T13:01:19.764Z",
+  "research_seen_at": "2026-12-11T13:45:59.607Z",
+  "finished_at": "2026-12-11T14:05:01.360Z",
+  "ledger_prefix": "C",
+  "claims": {
+    "count": 15,
+    "recommendations": 7,
+    "skipped": []
+  },
+  "assets_skipped": [],
+  "secrets_removed": 0
+}

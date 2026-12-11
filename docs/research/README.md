@@ -10,6 +10,7 @@ Deep research reports about this hub, and what happened to every recommendation 
 | [A Verified Upgrade Loop for a One-Person AI Hub](2026-12-08-autorun-verified-upgrade-loop/ledger.md) | 2026-12-08 | autorun | — | Frozen proofs, a finding queue, per-stage budgets and quota, fail-closed review, outcomes, throughput, lessons |
 | [Seamless Cross-Agent Handoff Architecture](2026-12-09-agents-seamless-handoff/ledger.md) | 2026-12-09 | agents | — | Switching a thread between Claude and Antigravity mid-task: cursors, a deterministic ledger, compaction, the switch router |
 | [Personal AI Second Brain Design](2026-12-09-memory-second-brain/ledger.md) | 2026-12-09 | memory | — | Two-tier Markdown second brain, Taste Triplets, local 9B capture & Say-Back, FTS5, BELIEFMEM conflict resolution, brainstorm mode, privacy/ToS, paired replay |
+| [Cloud agent browsers: can a Cursor automation keep a Google sign-in for Gemini across runs?](2026-12-11-agents-cloud-agent-google-signin/ledger.md) | 2026-12-11 | agents | standard | can a Cursor automation keep a Google sign-in for Gemini across runs? |
 
 Older folders hold the original (`report.pdf` or `report.md.gz`), a searchable copy (`text.md`) and the ledger (`ledger.md`). Reports sent from a thread (ADR 0044) use the fuller layout in that ADR: `report.md` (the original and the searchable text at once), `plan.md`, `prompt.md`, `sources.md`, `assets/`, `ledger.md`, `claims.json`, `run.json`. `Depth` is `standard` or `max` for those; `—` means the report was run by hand.
 
