@@ -3,6 +3,7 @@ import {
   ClaudeCodeAdapter,
   buildAntigravityChildEnv,
   buildClaudeChildEnv,
+  ensurePersonalGhWrapper,
   ensureSafeGitPrePushHook,
   GrokBotAdapter,
   GrokModelAdapter,
@@ -40,6 +41,11 @@ async function main() {
   const gitGuardHooksDir = path.join(stateDir, "git-hooks");
   ensureSafeGitPrePushHook(gitGuardHooksDir, config.expectedGithubUser);
   const personalGhConfigDir = path.join(os.homedir(), ".config", "gh");
+  const ghShimDir = path.join(stateDir, "bin");
+  const ghShimPath = ensurePersonalGhWrapper(ghShimDir, {
+    hostHome: os.homedir(),
+    personalGhConfigDir
+  });
   // Late-bound so the adapters and the accounts service can reference each other.
   const late: { accounts?: AccountsService } = {};
 
@@ -66,6 +72,7 @@ async function main() {
     allowPrWorkflow: true,
     personalGhConfigDir,
     gitGuardHooksDir,
+    ghShimDir: ghShimPath ? ghShimDir : undefined,
     // ADR 0013: every turn runs on the Google account Luka picked (its own home folder),
     // with the conversation's local files copied there first so it can resume.
     resolveAccountHome: (req) => late.accounts?.prepareAgyTurnAsync(req.conversationId),

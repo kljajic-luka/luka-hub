@@ -61,6 +61,8 @@ export interface AntigravityConfig {
   allowPrWorkflow?: boolean;
   personalGhConfigDir?: string;
   gitGuardHooksDir?: string;
+  /** Wrapper dir from `ensurePersonalGhWrapper` so isolated-HOME turns keep `gh` Keychain access. */
+  ghShimDir?: string;
 }
 
 /** What the installed `agy` CLI actually supports, derived from `agy --help`. */
@@ -651,6 +653,7 @@ export class AntigravityAdapter implements AgentAdapter {
   private readonly allowPrWorkflow: boolean;
   private readonly personalGhConfigDir?: string;
   private readonly gitGuardHooksDir?: string;
+  private readonly ghShimDir?: string;
 
   constructor(config: AntigravityConfig = {}) {
     this.bin = config.bin || process.env.AGY_BIN || "agy";
@@ -670,6 +673,7 @@ export class AntigravityAdapter implements AgentAdapter {
     this.allowPrWorkflow = Boolean(config.allowPrWorkflow);
     this.personalGhConfigDir = config.personalGhConfigDir;
     this.gitGuardHooksDir = config.gitGuardHooksDir;
+    this.ghShimDir = config.ghShimDir;
     if (config.helpText !== undefined) {
       this.supportPromise = Promise.resolve(parseAgyHelp(config.helpText));
     }
@@ -768,7 +772,8 @@ export class AntigravityAdapter implements AgentAdapter {
       gitIdentity: req.gitIdentity,
       allowPrWorkflow: this.allowPrWorkflow,
       personalGhConfigDir: this.personalGhConfigDir,
-      gitGuardHooksDir: this.gitGuardHooksDir
+      gitGuardHooksDir: this.gitGuardHooksDir,
+      ghShimDir: home ? this.ghShimDir : undefined
     });
   }
 
