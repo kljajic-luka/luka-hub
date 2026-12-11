@@ -103,7 +103,7 @@ import { useMobileViewport } from "./hooks/useMobileViewport.ts";
 import { TidyPanel } from "./components/TidyPanel.tsx";
 import { WorkspaceSidebar } from "./components/WorkspaceSidebar.tsx";
 import { FrictionButton } from "./components/FrictionButton.tsx";
-import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunSupervisor.tsx";
+import { AutoRunPill, AutoRunThreadBar } from "./components/AutoRunControls.tsx";
 import { useReloadOnNewBuild } from "./components/HubUpdateCard.tsx";
 
 const LazyAutoRunSheet = lazy(() =>
