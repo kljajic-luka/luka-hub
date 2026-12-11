@@ -54,7 +54,31 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "89A931B116A3BAD4B209697B"
+               BuildableName = "LukaHubTests.xctest"
+               BlueprintName = "LukaHubTests"
+               ReferencedContainer = "container:LukaHub.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "0A20AA1ACD80F039A14CC3AD"
+               BuildableName = "LukaHubUITests.xctest"
+               BlueprintName = "LukaHubUITests"
+               ReferencedContainer = "container:LukaHub.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"

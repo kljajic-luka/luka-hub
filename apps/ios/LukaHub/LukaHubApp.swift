@@ -48,6 +48,11 @@ struct ContentView: View {
         .ignoresSafeArea(.container)
         .opacity(model.loadError == nil && model.hasPainted ? 1 : 0)
 
+      // The message bar sits on the keyboard (or the home bar) and the page leaves room for it.
+      if model.loadError == nil && model.hasPainted {
+        ComposerLayer(composer: model.composer)
+      }
+
       if let error = model.loadError {
         OfflineView(message: error, retry: model.load, settings: { model.showSettings = true })
       } else if !model.hasPainted {
@@ -77,6 +82,38 @@ struct ContentView: View {
     }
     // Follows the hub's own theme switch, so the status bar text stays readable.
     .preferredColorScheme(model.theme == "light" ? .light : model.theme == "dark" ? .dark : nil)
+  }
+}
+
+/// The native composer (ADR 0048 F4), pinned to the bottom safe area: above the home bar,
+/// or riding the keyboard. It reports its top edge so the page can end the thread there.
+private struct ComposerLayer: View {
+  @ObservedObject var composer: ComposerModel
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Spacer(minLength: 0)
+      if composer.isVisible {
+        ComposerBar(model: composer)
+          .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).minY
+          } action: { top in
+            composer.barMoved(top: top)
+          }
+          .transition(.opacity)
+      }
+    }
+    #if DEBUG
+    .overlay(alignment: .topLeading) {
+      if composer.probing {
+        Text(composer.probeText)
+          .font(.system(size: 6))
+          .opacity(0.02)
+          .accessibilityIdentifier("composer-probe")
+      }
+    }
+    #endif
+    .animation(.easeOut(duration: 0.12), value: composer.isVisible)
   }
 }
 

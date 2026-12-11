@@ -15,6 +15,7 @@ import WebKit
 /// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
 /// | runActivity | `activity` (thread, step, phase, since) or null       | run Live Activity (ADR 0048 F6) |
 /// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
+/// | composer, composerText, composerFocus | see `ComposerModel`             | the native composer (ADR 0048 F4) |
 ///
 /// Native → page: `window.__lukaSetNativeA11y(flags)` whenever an accessibility setting
 /// changes (`accessibilityFlags()`, ADR 0048 E2).
@@ -31,6 +32,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   var onTheme: ((String) -> Void)?
   /// Called once the page has painted (two animation frames after it mounted).
   var onFirstPaint: (() -> Void)?
+  /// The native composer's commands (ADR 0048 F4), handled by `ComposerModel`.
+  var onComposer: ((String, [String: Any]) -> Void)?
 
   private let runActivity = RunActivityController()
   private let impactLight = UIImpactFeedbackGenerator(style: .light)
@@ -151,6 +154,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
     case "notify":
       notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
+    case "composer", "composerText", "composerFocus":
+      onComposer?(cmd, body)
     default:
       break
     }
