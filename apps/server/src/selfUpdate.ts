@@ -100,6 +100,12 @@ export class UpdateError extends Error {
   }
 }
 
+/**
+ * The hub runs with NODE_ENV=production (its launchd job sets it), and npm then leaves out
+ * devDependencies. The build needs them (`tsc`, `vite`), so the install asks for them by name.
+ */
+export const NPM_CI: readonly string[] = ["ci", "--include=dev", "--no-audit", "--no-fund"];
+
 export function detectSupervisor(env: NodeJS.ProcessEnv): "mac-app" | "launchd" | null {
   const named = env.LUKA_HUB_SUPERVISOR;
   if (named === "mac-app" || named === "launchd") return named;
@@ -394,7 +400,7 @@ export class HubUpdater {
       return "The folder changed during the update, so it was left as it is.";
     }
     if ((await this.git(["reset", "--hard", "--quiet", from])).code !== 0) return "The folder could not be reset.";
-    if (lockChanged) await npm(["ci", "--no-audit", "--no-fund"], 15 * 60_000);
+    if (lockChanged) await npm([...NPM_CI], 15 * 60_000);
     return (await npm(["run", "build"], 15 * 60_000)).code === 0 ? null : "Rebuilding the old version failed too.";
   }
 
@@ -430,7 +436,7 @@ export class HubUpdater {
       lockChanged = await lockDiffers(from);
       if (lockChanged || !fs.existsSync(path.join(repo, "node_modules", ".package-lock.json"))) {
         this.setStep("Installing dependencies");
-        const ci = await npm(["ci", "--no-audit", "--no-fund"], 15 * 60_000);
+        const ci = await npm([...NPM_CI], 15 * 60_000);
         if (ci.code !== 0) throw new Error("npm ci failed (see .hub/update.log).");
       }
       this.setStep("Building");
