@@ -1,7 +1,7 @@
 # Unified AI workspace: how to build one thread and one brain over every AI subscription
 
 - Report date: 2026-12-11
-- Checked against code: not yet
+- Checked against code: 2026-12-11, rows A04 only (kickoff slice 1)
 - Drafted by the hub from claims.json. Every row starts as open until Luka decides.
 
 ## Claims
@@ -11,7 +11,7 @@
 | A01 | Add OpenAI Codex first via codex app-server (JSON-RPC 2.0 over stdio) and tail local JSONL logs alongside /status13. | open | Adopted 2026-12-11, not built. Terms confirmed by the second report (T01, ADR 0052); read quota through `account/rateLimits/read` and `account/usage/read` in place of the log files. Report C01: recommendation, high confidence, sources 18, 21, 23, 49, 57. Not checked against the code yet. |
 | A02 | Add SpaceXSI Grok Build CLI (grok-build) second as your fourth local adapter while keeping Grok Bot restricted to async web/research jobs8. | parked | Reopen when: the Codex adapter is live and run 2 clears Grok's terms. Report C02: recommendation, medium confidence, sources 44, 47, 96, 98, 101. Not checked against the code yet. |
 | A03 | Keep thin per-vendor adapters shaped around an internal canonical Thread/Turn/Item model instead of waiting on ACP alone28. | open | Adopted 2026-12-11, not built. Report C03: recommendation, high confidence, sources 2, 33, 35, 49, 93. Not checked against the code yet. |
-| A04 | Run claude \-p non-bare with repo hook/MCP preflight checks, \--permission-mode dontAsk, CLAUDE\_CODE\_DISABLE\_AUTO\_MEMORY=1, and a \--bare-default probe alarm4. | open | Adopted 2026-12-11, not built. Report C04: recommendation, high confidence, sources 1, 3, 5, 76. Not checked against the code yet. |
+| A04 | Run claude \-p non-bare with repo hook/MCP preflight checks, \--permission-mode dontAsk, CLAUDE\_CODE\_DISABLE\_AUTO\_MEMORY=1, and a \--bare-default probe alarm4. | partial | `packages/core/src/adapters/claudeGuard.ts#export function parseClaudeHelp`, `packages/core/src/adapters/claudeCodeAdapter.ts#probeCli()`, `packages/core/src/adapters/claudeGuard.ts#export function readClaudeRepoGuardItems`, `apps/server/src/repoGuard.ts#prepareThreadTurn`. Built 2026-12-11 (kickoff slice 1, `docs/claude-fallback.md`): the `--bare` alarm, the repo hook and MCP preflight with a one-time Allow / Block card. Missing: `--permission-mode dontAsk` for Edit turns (on 2.1.340 it denies writes to `.claude/` that `bypassPermissions` allows, so it waits on Luka) and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` (second brain Slice 1, kickoff slice 3). |
 | A05 | Build deterministic brain compile from Markdown-in-git to native per-engine files plus derived FTS5 and keep vector DBs and graphs rejected1. | open | Adopted 2026-12-11, not built. Report C05: recommendation, high confidence, sources 25, 26, 27, 30, 62. Not checked against the code yet. |
 | A06 | Standardize portable skills in .agents/skills/ with minimal frontmatter (name, description, when\_to\_use) and enforce security in hub/CLI permissions rather than hooks11. | open | Report C06: recommendation, high confidence, sources 62, 63, 64, 74. Not checked against the code yet. |
 | A07 | Route all in-turn memory writes through a sanitized staging inbox with source\_trust gating and BELIEFMEM weekly review10. | open | Report C07: recommendation, high confidence, sources 26, 31, 83, 85. Not checked against the code yet. |
