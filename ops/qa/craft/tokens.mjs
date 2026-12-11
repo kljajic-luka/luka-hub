@@ -82,7 +82,7 @@ export const PAIRS = [
   { token: "--color-danger-fg", kind: "text", on: SURFACES },
   { token: "--color-danger-fg", kind: "text", on: ["--color-danger-tint"] },
   { token: "--color-success-fg", kind: "text", on: SURFACES },
-  { token: "--color-on-accent", kind: "text", on: ["--color-accent", "--color-accent-hover"] },
+  { token: "--color-on-accent", kind: "text", on: ["--color-accent", "--color-accent-hover", "--color-danger-strong"] },
   { token: "--color-accent-fg", kind: "ring", on: SURFACES, note: "focus ring" },
   { token: "--color-attention", kind: "dot", on: SURFACES },
   { token: "--color-danger", kind: "dot", on: SURFACES },

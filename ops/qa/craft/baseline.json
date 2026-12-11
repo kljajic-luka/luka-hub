@@ -1,15 +1,7 @@
 {
   "note": "Token-lint violations that existed before their slice cleaned them (ADR 0048). Only ever shrinks.",
   "counts": {
-    "color-fn apps/web/src/components/MascotSprite.tsx": 19,
-    "css-color apps/web/src/styles.css": 3,
     "css-radius apps/web/src/styles.css": 21,
-    "hex apps/web/src/App.tsx": 2,
-    "hex apps/web/src/components/AgentIcon.tsx": 2,
-    "hex apps/web/src/components/MascotLabModal.tsx": 4,
-    "hex apps/web/src/components/MascotSprite.tsx": 42,
-    "hex apps/web/src/components/PocketMode.tsx": 5,
-    "hex apps/web/src/utils/tabPresence.ts": 5,
     "radius apps/web/src/App.tsx": 5,
     "radius apps/web/src/components/AccountControls.tsx": 7,
     "radius apps/web/src/components/AgentIcon.tsx": 6,

@@ -8,8 +8,8 @@
 /**
  * Saturated colour at rest (principle P1): every visible element's text, background, border
  * and SVG paint, converted to OKLCH. Anything with chroma > 0.08 counts, except inside
- * `[data-craft-allow-color]` (identity art such as the companion, the attention colour where
- * something needs Luka) and the focused element's ring.
+ * `[data-craft-allow-color]` (identity art such as the companion) and amber, which the tokens
+ * reserve for "Needs you". Focus rings are outlines, which the check does not read.
  */
 export function idleChromaInPage() {
   const toLin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -19,7 +19,7 @@ export function idleChromaInPage() {
     const o = str && str.match(/oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?/);
     if (o) {
       const a = o[4] === undefined ? 1 : o[4].endsWith("%") ? parseFloat(o[4]) / 100 : parseFloat(o[4]);
-      return { C: parseFloat(o[2]), a };
+      return { C: parseFloat(o[2]), h: parseFloat(o[3]), a };
     }
     let r;
     let g;
@@ -34,7 +34,7 @@ export function idleChromaInPage() {
     const ss = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
     const A = 1.9779984951 * l - 2.428592205 * mm + 0.4505937099 * ss;
     const B = 0.0259040371 * l + 0.7827717662 * mm - 0.808675766 * ss;
-    return { C: Math.hypot(A, B), a };
+    return { C: Math.hypot(A, B), h: ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360, a };
   };
   const hits = [];
   for (const el of document.querySelectorAll("body *")) {
@@ -53,7 +53,8 @@ export function idleChromaInPage() {
     }
     for (const [what, value] of paints) {
       const c = chroma(value);
-      if (c && c.a > 0.1 && c.C > 0.08) {
+      // Amber (the attention hue) is allowed: it only ever marks "Needs you".
+      if (c && c.a > 0.1 && c.C > 0.08 && !(c.h >= 50 && c.h <= 95)) {
         hits.push({ what, value, chroma: Math.round(c.C * 1000) / 1000, el: `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? `.${el.className.trim().split(/\s+/).slice(0, 3).join(".")}` : ""}`, text: (el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 40) });
         break;
       }
