@@ -110,6 +110,7 @@ import {
   type CaptureRequestBody,
   type ResolvedWorkspaceContext
 } from "./capture.js";
+import { listNeedsYou } from "./needsYou.js";
 import {
   HubDatabase,
   isProjectColor,
@@ -3157,6 +3158,19 @@ export function createAppServer(deps: AppServerDeps) {
     }
 
     return pipeRunToSSE(c, run.id, 0);
+  });
+
+  // What waits on Luka, oldest first, for the Mac Dock badge and menu bar (ADR 0048 B2/B3).
+  app.get("/api/needs-you", (c) => {
+    const names = new Map(db.listWorkspaces().map((w) => [w.id, w.name]));
+    const questions = new Map(db.listThreadQuestionPreviews().map((q) => [q.threadId, q.question]));
+    const items = listNeedsYou({
+      statuses: db.threadStatus.list(),
+      thread: (id) => db.getThread(id),
+      workspaceName: (id) => names.get(id),
+      questions
+    });
+    return c.json({ count: items.length, items });
   });
 
   app.get("/api/runs/active", (c) => {
