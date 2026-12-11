@@ -44,19 +44,29 @@ Rules
 - Changed from the report: `accent-hover` darkens to 51% (the report's 60.5% gave a 4.0:1 white label) and light `attention` is 50% (53% gave 4.4:1 on its own tint).
 - **Honest health dots (ADR-0005) still apply**: Ready → neutral, Pending/Cooldown → attention only when Luka must act, Rate-limited/Error → danger, Unavailable → `fg-3`. Never show invented quota percentages.
 
-### Type scale
-System SF stack (`-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI"`); mono `ui-monospace, "SF Mono"`.
-- `12` eyebrows, metadata, timestamps
-- `13`–`13.5` UI chrome (rows, menus, buttons)
-- `15 / 1.68` message body (Markdown), `16` inputs on phones (prevents iOS zoom)
-- `17` sheet and panel titles
-- `24–30` page titles (Company Hub greeting)
-- Headings use `-0.01em` to `-0.02em` tracking. Code is `13px` mono.
+### Type scale (ADR 0048 A2, report 4.2)
+The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Apple's optical sizing and tracking and **0 webfont requests**; mono is `ui-monospace` (SF Mono). Sizes are tokens, used as `text-caption`, `text-meta`, … (`text-[13px]` fails the craft gate). iPhone values apply below 768 px.
 
-### Spacing, radii, elevation
-- 4px grid; content column `max-w-3xl`, comfortable gutters (`px-4` phone, `px-6`+ larger).
-- Radii: `8` (chips, small buttons), `12` (cards, menus, inputs), `20` (composer, sheets).
-- Two shadows only: `--shadow-soft` (composer, cards on hover) and `--shadow-elevated` (popovers, dialogs, sheets).
+| Token | Mac | iPhone | Use |
+|---|---|---|---|
+| `caption` | 11 | 12 | Section headers (sentence case, `fg-3`), badges |
+| `meta` | 12 | 13 | Timestamps, counts, "Worked for…" |
+| `ui` | 13 | 15 | Body default: rows, buttons, menus, inspector rows |
+| `title` | 15 | 17 | Thread, card and sheet titles |
+| `reading` | 15 / 24 | 17 / 26 | Agent replies and user messages (`.md`), max **68ch** per paragraph |
+| `code` | 13 / 20 | 14 / 20 | Code blocks and inline code |
+| `input` | 16 | 16 | Phone inputs (stops iOS focus zoom) |
+| `heading` / `display` | 22 / 28 | 28 / 28 | Home and empty-state headlines / the greeting |
+
+- Weights 400, 500 and 600 only, and a weight never changes on hover, focus or selection (the lint rejects `hover:font-…`, `data-[…]:font-…`).
+- The UI uses tabular figures (`body { font-variant-numeric: tabular-nums }`), so ticking timers keep their width; prose in `.md` keeps proportional figures. Paragraphs use `text-wrap: pretty`.
+- Line heights: `--leading-caption` … `--leading-heading` tokens; text tokens carry size only.
+
+### Spacing, radii, elevation (ADR 0048 A2, report 4.3)
+- 4 px grid, 8 px rhythm: 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48 (Tailwind's `--spacing` is 4 px).
+- Layout tokens: `--sidebar-w` 260 (220–360), `--inspector-w` 340 (260–480), `--row-h` 28, `--turn-gap` 32, `--block-gap` 12, `--reading-max` 68ch, `--code-max` 90ch, `--tap-min` 44.
+- Radii, concentric (outer = inner + padding): `rounded-xs` 4 (badges, inline code), `-sm` 6 (selection, chips, small buttons), `-md` 8 (buttons, inputs, menu items), `-lg` 12 (cards, popovers), `-xl` 16 (composer, user message, palette), `-2xl` 20 (phone sheets), `rounded-full` for pills and the send button. Arbitrary `rounded-[…]` fails the gate. No `corner-shape: squircle` (not in stable Safari).
+- Two shadows: `--shadow-soft` (composer, cards on hover) and `--shadow-elevated` (popovers, dialogs, sheets); `--shadow-chip` and `--shadow-pill` for small raised controls.
 
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
