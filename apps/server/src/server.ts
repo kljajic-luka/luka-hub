@@ -121,6 +121,7 @@ import {
   type ReviewItemStatus,
   type RunOutputKind,
   type RunOutputRecord,
+  type CreateThreadInput,
   type ThreadMode,
   type ThreadRecord,
   type UsageStatus,
@@ -182,7 +183,7 @@ import {
   syncGlobalBrain,
   type ThreadWorktreeSummary
 } from "./git.js";
-import { SelectionError, isAccountAgent, type AccountsService } from "./accounts.js";
+import { SelectionError, isAccountAgent, validatedSelection, type AccountAgentId, type AccountsService } from "./accounts.js";
 import { buildDeterministicRunSummary, createRunNarrator, summarizeCompletedRun } from "./narrator.js";
 import {
   btwAgentName,
@@ -844,6 +845,15 @@ export function createAppServer(deps: AppServerDeps) {
    */
   const defaultMode: ThreadMode = deps.alwaysEdit ? "edit" : "ask";
 
+  function createExecutionThread(input: CreateThreadInput) {
+    const agent = input.activeAgent ?? "claude";
+    const pick = isAccountAgent(agent) ? deps.accounts?.getSelection(agent) : undefined;
+    return db.createThread({
+      ...input,
+      ...(pick?.model ? { modelSelections: { [agent]: { model: pick.model, effort: pick.effort ?? null } } } : {})
+    });
+  }
+
   const resolveExecutionTarget = async (opts: {
     workspace: WorkspaceRecord;
     thread: ThreadRecord | null;
@@ -891,7 +901,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!activeThread && deps.alwaysEdit) {
       // Every edit needs its own worktree, which hangs off a thread: create one.
       const hasPrompt = Boolean(opts.prompt?.trim());
-      activeThread = db.createThread({
+      activeThread = createExecutionThread({
         workspaceId: opts.workspace.id,
         title: hasPrompt ? fallbackThreadTitle(opts.prompt ?? "") : "Quick task",
         activeAgent: opts.workspace.defaultAgent,
@@ -2097,8 +2107,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
         : body.conversationId;
       const toolEvidence = createToolEvidenceCollector();
-      const savedSelection =
-        deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
+      const savedSelection = selectionForTurn(target.activeThread, adapter.id);
       const priorThreadContext =
         !handoff?.payload &&
         target.activeThread &&
@@ -2191,6 +2200,7 @@ export function createAppServer(deps: AppServerDeps) {
 
       const startedAt = Date.now();
       const rawResponse = await adapter.send({
+        ...savedSelection,
         prompt: body.prompt,
         context,
         ...grokThread,
@@ -2319,7 +2329,7 @@ export function createAppServer(deps: AppServerDeps) {
         cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
         sessionCompacted: rawResponse.sessionCompacted,
         model: chatModel,
-        effort: savedSelection?.effort,
+        effort: savedSelection?.effort ?? undefined,
         suppressDoneNotification: chatHasBaton
       });
 
@@ -2562,8 +2572,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? (body.conversationId ?? target.activeThread?.agentSessions?.[adapter.id])
         : body.conversationId;
       const toolEvidence = createToolEvidenceCollector();
-      const savedSelection =
-        deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
+      const savedSelection = selectionForTurn(target.activeThread, adapter.id);
       const priorThreadContext =
         !handoff?.payload &&
         target.activeThread &&
@@ -2682,7 +2691,7 @@ export function createAppServer(deps: AppServerDeps) {
         };
 
         let resolvedModel = savedSelection?.model;
-        const resolvedEffort = savedSelection?.effort;
+        const resolvedEffort = savedSelection?.effort ?? undefined;
 
         await emit({
           event: "route",
@@ -2767,6 +2776,7 @@ export function createAppServer(deps: AppServerDeps) {
 
         try {
           for await (const ev of adapter.stream({
+            ...savedSelection,
             prompt: promptText,
             context,
             ...grokThread,
@@ -3831,6 +3841,7 @@ export function createAppServer(deps: AppServerDeps) {
       });
 
       const scopedOrchestrator = new Orchestrator({
+        selectionForAgent: (agent) => selectionForTurn(target.activeThread, agent),
         adapters: deps.adapters,
         contextStore: store
       });
@@ -3884,6 +3895,7 @@ export function createAppServer(deps: AppServerDeps) {
         adapterIsStub: false
       });
       const scopedOrchestrator = new Orchestrator({
+        selectionForAgent: (agent) => selectionForTurn(target.activeThread, agent),
         adapters: deps.adapters,
         contextStore: store
       });
@@ -4067,8 +4079,7 @@ export function createAppServer(deps: AppServerDeps) {
     const personaMeta = rolePersonaMeta(card, engine);
     const runId = randomUUID();
     const pick = personaModelPick(engine);
-    const saved =
-      deps.accounts && isAccountAgent(engine) ? deps.accounts.getSelection(engine) : undefined;
+    const saved = selectionForTurn(thread, engine);
     const model = pick.model ?? saved?.model;
     const effort = pick.effort ?? saved?.effort;
     const built = await buildTurnContext({
@@ -4142,7 +4153,7 @@ export function createAppServer(deps: AppServerDeps) {
               cwd: opts.cwd,
               executionMode: "ask",
               personaTools: card.tools,
-              ...pick,
+              model, effort,
               persona: personaMeta,
               workspaceName: workspace.name,
               threadId: thread?.id,
@@ -4197,7 +4208,7 @@ export function createAppServer(deps: AppServerDeps) {
             durationMs: Date.now() - startedAt,
             activity,
             model: resolvedModel,
-            effort,
+            effort: effort ?? undefined,
             suppressDoneNotification: opts.viaBaton || hasCard
           });
           result = {
@@ -4681,8 +4692,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? handoff.conversationId
         : target.activeThread?.agentSessions?.[adapter.id];
       const toolEvidence = createToolEvidenceCollector();
-      const savedSelection =
-        deps.accounts && isAccountAgent(adapter.id) ? deps.accounts.getSelection(adapter.id) : undefined;
+      const savedSelection = selectionForTurn(target.activeThread, adapter.id);
       const priorThreadContext =
         !handoff?.payload && !savedConversationId && target.activeThread && !target.activeThread.compactedSummary
           ? buildPriorThreadContext(priorMessages)
@@ -4743,7 +4753,7 @@ export function createAppServer(deps: AppServerDeps) {
           };
 
           let resolvedModel = savedSelection?.model;
-          const resolvedEffort = savedSelection?.effort;
+          const resolvedEffort = savedSelection?.effort ?? undefined;
 
           await emit({
             event: "route",
@@ -4790,6 +4800,7 @@ export function createAppServer(deps: AppServerDeps) {
 
           try {
             for await (const ev of adapter.stream({
+              ...savedSelection,
               prompt: handoffPrompt,
               context,
               conversationId: savedConversationId,
@@ -6782,6 +6793,24 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   // Subscription accounts: 5-hour / weekly usage and model + thinking pickers.
+  function selectionForTurn(thread: ThreadRecord | null, agent: string) {
+    if (!isAccountAgent(agent)) return undefined;
+    const saved = thread?.modelSelections?.[agent];
+    return saved ? { model: saved.model, effort: saved.effort } : deps.accounts?.getSelection(agent);
+  }
+
+  async function saveThreadSelection(id: string, agent: AccountAgentId, input: { model?: unknown; effort?: unknown }) {
+    const snap = await requireAccounts().snapshot(agent);
+    return db.withWriteTx(() => {
+      const thread = db.getThread(id);
+      if (!thread) throw new HttpError(404, `Unknown thread: ${id}`);
+      const selection = validatedSelection(snap, input, thread.modelSelections?.[agent]);
+      const revision = db.setThreadModelSelection(id, agent, selection);
+      const activeGroup = snap.models.find((m) => m.id === selection.model)?.quotaGroup ?? snap.quota.activeGroup;
+      return { ...snap, selection: { ...selection, revision }, quota: { ...snap.quota, activeGroup } };
+    });
+  }
+
   function requireAccounts(): AccountsService {
     if (!deps.accounts) throw new HttpError(503, "Account usage is not configured on this hub");
     return deps.accounts;
@@ -6813,8 +6842,12 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.put("/api/accounts/:agent/selection", async (c) => {
     const agent = accountAgentParam(c.req.param("agent"));
-    const body = await readJsonBody<{ model?: unknown; effort?: unknown }>(c);
+    const body = await readJsonBody<{ model?: unknown; effort?: unknown; threadId?: string }>(c);
     try {
+      if (body.threadId !== undefined) {
+        if (typeof body.threadId !== "string") throw new HttpError(400, "Invalid threadId");
+        return c.json(await saveThreadSelection(body.threadId, agent, body));
+      }
       return c.json(await requireAccounts().setSelection(agent, body));
     } catch (err) {
       if (err instanceof SelectionError) throw new HttpError(400, err.message);
@@ -7001,7 +7034,7 @@ export function createAppServer(deps: AppServerDeps) {
         path: project.path,
         defaultAgent: requestedAgent
       });
-      const thread = db.createThread({
+      const thread = createExecutionThread({
         workspaceId: workspace.id,
         title: `Kickoff: ${project.name}`,
         activeAgent: workspace.defaultAgent,
@@ -7091,7 +7124,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (mode !== "ask" && mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
-    const thread = db.createThread({
+    const thread = createExecutionThread({
       workspaceId: workspace.id,
       title: body.title?.trim() || "New thread",
       activeAgent: body.activeAgent?.trim() || workspace.defaultAgent,
@@ -7486,7 +7519,7 @@ export function createAppServer(deps: AppServerDeps) {
           accountChanged = before !== accounts.activeAgySlot();
         }
         if (hasPick) {
-          account = await accounts.setSelection(targetAgent, { model: body.model || undefined, effort: body.effort ?? undefined });
+          account = await saveThreadSelection(id, targetAgent, { model: body.model || undefined, effort: body.effort ?? undefined });
         }
       } catch (err) {
         if (err instanceof SelectionError) throw new HttpError(400, err.message);
@@ -7500,7 +7533,7 @@ export function createAppServer(deps: AppServerDeps) {
         return c.json({
           switchType: accountChanged ? ("account_switch" as const) : ("pool_hop" as const),
           fromAgent,
-          thread: existing,
+          thread: db.getThread(id)!,
           account,
           summary: null,
           message: null

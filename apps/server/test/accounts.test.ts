@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { HubDatabase } from "../src/db.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { AccountsService, fitEffort, type CommandRunner } from "../src/accounts.js";
 import { createAppServer } from "../src/server.js";
@@ -153,6 +155,46 @@ describe("AccountsService", () => {
     expect(probes).toBe(1);
     await service.refresh("antigravity");
     expect(calls.filter((c) => c[1] === "usage")).toHaveLength(2);
+  });
+});
+
+describe("thread model selection migration", () => {
+  it("recovers the last ordinary model per engine once and preserves later picks", async () => {
+    const dir = await tmpDir();
+    const file = path.join(dir, "hub.sqlite");
+    const old = new HubDatabase(file);
+    old.upsertWorkspace({ id: "repo", name: "Repo", path: dir, kind: "repo" });
+    const { id } = old.createThread({ title: "Legacy", workspaceId: "repo" });
+    const metered = old.createThread({ title: "Context meter only", workspaceId: "repo", contextUsage: {
+      agent: "claude", model: "opusplan", usedTokens: 20, updatedAt: new Date().toISOString()
+    } });
+    const empty = old.createThread({ title: "Unused", workspaceId: "repo" });
+    for (const [agent, metadata] of [
+      ["claude", { model: "opus" }],
+      ["antigravity", { model: "gemini-4-neon-low" }],
+      ["claude", { model: "claude-sonnet-5-5", effort: "high" }],
+      ["claude", { model: "haiku", personaId: "pm" }]
+    ] as const) {
+      old.addMessage({ threadId: id, role: "assistant", agent, content: "Done", metadata });
+    }
+    old.close();
+    const raw = new DatabaseSync(file);
+    raw.exec("ALTER TABLE threads DROP COLUMN model_selections_json");
+    raw.close();
+
+    const migrated = new HubDatabase(file);
+    expect(migrated.getThread(id)?.modelSelections).toMatchObject({
+      claude: { model: "sonnet", effort: "high" },
+      antigravity: { model: "gemini-4-neon", effort: "low" }
+    });
+    expect(migrated.getThread(metered.id)?.modelSelections?.claude?.model).toBe("opusplan");
+    expect(migrated.getThread(empty.id)?.modelSelections).toBeUndefined();
+    migrated.setThreadModelSelection(id, "claude", { model: "fable", effort: "max" });
+    migrated.close();
+
+    const reopened = new HubDatabase(file);
+    expect(reopened.listThreads().find(t => t.id === id)?.modelSelections?.claude?.model).toBe("fable");
+    reopened.close();
   });
 });
 

@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addAgyAccount as addAgyAccountRequest,
   fetchAccounts,
@@ -18,6 +18,7 @@ import type {
   AddAgyAccountResult,
   AgyAccountInfo,
   EffortLevel,
+  ThreadRecord,
   QuotaWindow
 } from "../types.ts";
 
@@ -25,7 +26,7 @@ import type {
  * Subscription usage + model/thinking pickers (ADR 0008).
  * - UsageStrip: the selected account's 5-hour and weekly bars above the composer.
  * - ModelPicker / ThinkingPicker: composer chips; the pick is saved on the hub, so
- *   every device and every turn (chat, hand-off, plan) uses it.
+ *   every device can restore the thread's next model and thinking level.
  * - AccountUsageList: every account and quota group, for the agent menu and the strip popover.
  * Every percentage is the provider's own number; nothing here estimates usage.
  */
@@ -65,7 +66,8 @@ export interface AccountsState {
   refresh: (agent: AccountAgentId) => Promise<void>;
   select: (agent: AccountAgentId, pick: { model?: string; effort?: EffortLevel | null }) => Promise<void>;
   /** Puts a snapshot the hub returned (e.g. from a capacity switch) in place. */
-  apply: (snap: AccountSnapshot) => void;
+  apply: (snap: AccountSnapshot, threadId?: string) => void;
+  waitForSelection: (threadId: string | null, agent: string) => Promise<void> | undefined;
   /** Google account being switched to or added (ADR 0013). */
   accountBusy: number | "add" | null;
   /** Runs agy turns on this Google account. Resolves true when the hub accepted it. */
@@ -84,10 +86,12 @@ export function activeAgyAccountLabel(accounts: AccountSnapshot[] | null | undef
 export function useAccounts({
   busy,
   selectedAgent,
+  thread,
   onError
 }: {
   busy: boolean;
   selectedAgent: string;
+  thread: ThreadRecord | null;
   onError: (message: string) => void;
 }): AccountsState {
   const [accounts, setAccounts] = useState<AccountSnapshot[] | null>(null);
@@ -173,26 +177,65 @@ export function useAccounts({
     [onError, replace]
   );
 
-  const select = useCallback(
-    async (agent: AccountAgentId, pick: { model?: string; effort?: EffortLevel | null }) => {
-      // Optimistic: the chip changes at once; the hub's answer (effort fitted to the model) wins.
-      setAccounts((prev) =>
-        prev
-          ? prev.map((a) =>
-              a.agent === agent
-                ? { ...a, selection: { model: pick.model ?? a.selection.model, effort: pick.effort ?? a.selection.effort } }
-                : a
-            )
-          : prev
-      );
-      try {
-        replace(await saveAccountSelection(agent, pick));
-      } catch (err) {
-        onError(err instanceof Error ? err.message : "Could not save the model");
+  const threadId = thread?.id;
+  const [confirmed, setConfirmed] = useState<Record<string, AccountSnapshot["selection"]>>({});
+  const [optimistic, setOptimistic] = useState<Record<string, Partial<AccountSnapshot["selection"]>>>({});
+  const pending = useRef(new Map<string, Promise<void>>());
+  const apply = useCallback((snap: AccountSnapshot, id?: string) => {
+    const revision = snap.selection.revision;
+    if (id && revision !== undefined) {
+      // Keep quota/catalog refreshes global. Only the addressed thread gets the pick.
+      const key = `${id}/${snap.agent}`;
+      if (snap.agent === "antigravity" && snap.activeAccount !== accountsRef.current?.find(a => a.agent === snap.agent)?.activeAccount) {
         void load();
       }
-    },
-    [load, onError, replace]
+      setConfirmed((prev) => (prev[key]?.revision ?? 0) >= revision
+        ? prev : { ...prev, [key]: snap.selection });
+    } else {
+      replace(snap);
+    }
+  }, [load, replace]);
+
+  const scopedAccounts = useMemo(() => accounts?.map((snap) => {
+    const key = `${thread?.id ?? ""}/${snap.agent}`;
+    const saved = thread?.modelSelections?.[snap.agent];
+    const local = confirmed[key];
+    const latest = local && (local.revision ?? 0) > (saved?.revision ?? 0) ? local : saved;
+    if (!latest && !optimistic[key]) return snap;
+    const selection = { ...(latest ?? snap.selection), ...optimistic[key] };
+    const group = snap.models.find((m) => m.id === selection.model)?.quotaGroup;
+    return { ...snap, selection, quota: { ...snap.quota, activeGroup: group ?? snap.quota.activeGroup } };
+  }) ?? null, [accounts, confirmed, optimistic, thread]);
+
+  const waitForSelection = useCallback((id: string | null, agent: string) =>
+    pending.current.get(`${id ?? ""}/${agent}`), []);
+
+  const select = useCallback(
+    async (agent: AccountAgentId, pick: { model?: string; effort?: EffortLevel | null }) => {
+      const key = `${threadId ?? ""}/${agent}`;
+      // Apply rapid model/effort edits in click order, independently for each thread.
+      setOptimistic((prev) => ({ ...prev, [key]: { ...prev[key], ...pick } }));
+      const previous = pending.current.get(key);
+      const write = (async () => {
+        await previous?.catch(() => undefined);
+        apply(await saveAccountSelection(agent, pick, threadId), threadId);
+      })();
+      pending.current.set(key, write);
+      try {
+        await write;
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Could not save the model");
+      } finally {
+        if (pending.current.get(key) === write) {
+          pending.current.delete(key);
+          setOptimistic((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+        }
+      }
+    }, [apply, onError, threadId]
   );
 
   const [accountBusy, setAccountBusy] = useState<number | "add" | null>(null);
@@ -254,7 +297,7 @@ export function useAccounts({
     return () => window.clearInterval(timer);
   }, [replace, signIn, signInDone]);
 
-  return { accounts, refreshing, refresh, select, apply: replace, accountBusy, pickAgyAccount, addAgyAccount, signIn };
+  return { accounts: scopedAccounts, refreshing, refresh, select, apply, waitForSelection, accountBusy, pickAgyAccount, addAgyAccount, signIn };
 }
 
 // ---- formatting ----------------------------------------------------------

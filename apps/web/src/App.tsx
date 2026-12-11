@@ -1842,7 +1842,8 @@ export function App() {
 
   // Dictated text is appended to whatever is already in the composer; never auto-sent.
   // Subscription usage bars + model/thinking pickers (Claude Code, Antigravity; not Grok Bot).
-  const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, onError: showToast });
+  const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, thread: viewMode === "thread" ? activeThread : null, onError: showToast });
+  const { waitForSelection } = accountsState;
   const showAccountControls = isAccountAgent(selectedAgent);
 
   // ADR 0021: after a long voice note, the composer offers Tidy up for it.
@@ -2409,6 +2410,7 @@ export function App() {
       let cancelled = false;
 
       try {
+        await waitForSelection(opts.threadId, opts.agent);
         const result = await consumeRunEvents({
           events: streamChat(
             {
@@ -2543,6 +2545,7 @@ export function App() {
       return { text: finalText, error: cancelled ? "Run stopped" : streamErr };
     },
     [
+      waitForSelection,
       consumeRunEvents,
       loadThreadMessages,
       loadWorkspaceDetails,
@@ -3021,6 +3024,7 @@ export function App() {
     let thread = currentThread;
     try {
       if (!thread || thread.workspaceId !== activeWorkspaceId) {
+        await waitForSelection(null, selectedAgent);
         const created = await createThread({
           workspaceId: activeWorkspaceId,
           title: deriveThreadTitle(trimmed),
@@ -3819,7 +3823,7 @@ export function App() {
           ...(option.account !== undefined ? { account: option.account } : {})
         });
         setThreads((prev) => prev.map((t) => (t.id === res.thread.id ? res.thread : t)));
-        if (res.account) accountsState.apply(res.account);
+        if (res.account) accountsState.apply(res.account, targetThread.id);
         if (res.switchType === "cross_agent") {
           setSelectedAgentForThread(targetThread.id, res.thread.activeAgent);
           await loadThreadMessages(targetThread.id);

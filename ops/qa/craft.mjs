@@ -609,6 +609,21 @@ async function runBrowser(chromeBin) {
       const running = `Boolean(document.querySelector('button[aria-label="Stop generation"]'))`;
       const controls = () => page.evaluate(fn(composerControlsInPage));
 
+      // Exercise the real picker, then switch between two threads on the same engine.
+      const modelChip = 'button[aria-label^="Model:"]';
+      for (const [title, model] of [["Metronome click sound", "Haiku"], ["Release checklist", "Sonnet"]]) {
+        await page.clickText(title);
+        await page.click(modelChip);
+        await page.clickText(model);
+        await page.waitFor(`button[aria-label^="Model: ${model}"]`);
+      }
+      await page.clickText("Metronome click sound");
+      await page.waitFor('button[aria-label^="Model: Haiku"]');
+      await page.goto(hub.base);
+      await page.waitFor('button[aria-label^="Model: Haiku"]');
+      await page.clickText("Release checklist");
+      await page.waitFor('button[aria-label^="Model: Sonnet"]');
+
       await openFixtureThread(page);
       await setDraft(page, draft);
       const idle = await controls();

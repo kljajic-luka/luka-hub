@@ -1309,11 +1309,12 @@ export async function refreshAccount(agent: AccountAgentId): Promise<AccountSnap
 
 export async function saveAccountSelection(
   agent: AccountAgentId,
-  selection: { model?: string; effort?: EffortLevel | null }
+  selection: { model?: string; effort?: EffortLevel | null },
+  threadId?: string
 ): Promise<AccountSnapshot> {
   return apiJson<AccountSnapshot>(`/api/accounts/${agent}/selection`, {
     method: "PUT",
-    body: JSON.stringify(selection)
+    body: JSON.stringify({ ...selection, threadId })
   });
 }
 

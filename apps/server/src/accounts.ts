@@ -145,7 +145,7 @@ const CLAUDE_LABEL_TO_ID: Record<string, string> = {
   "haiku 5.5": "haiku"
 };
 
-function resolveClaudeModelId(label: string): string | null {
+export function resolveClaudeModelId(label: string): string | null {
   const lower = label.toLowerCase().trim();
   const exact = CLAUDE_LABEL_TO_ID[lower];
   if (exact) return exact;
@@ -769,20 +769,28 @@ export class AccountsService {
   /** Validates and saves a pick. Effort is fitted to what the model supports. */
   async setSelection(agent: AccountAgentId, input: { model?: unknown; effort?: unknown }): Promise<AccountSnapshot> {
     const current = await this.snapshot(agent);
-    const modelId = typeof input.model === "string" && input.model ? input.model : current.selection.model;
-    const model = current.models.find((m) => m.id === modelId);
-    if (!model) {
-      throw new SelectionError(`Unknown ${current.displayName} model: ${String(input.model)}`);
-    }
-    if (input.effort !== undefined && input.effort !== null && !isEffortLevel(input.effort)) {
-      throw new SelectionError(`Unknown thinking level: ${String(input.effort)}`);
-    }
-    const wanted = (input.effort as EffortLevel | undefined) ?? current.selection.effort ?? model.defaultEffort ?? null;
-    const effort = fitEffort(wanted, model.efforts);
-    this.selections = { ...this.selections, [agent]: { model: model.id, ...(effort ? { effort } : {}) } };
+    const { model, effort } = validatedSelection(current, input);
+    this.selections = { ...this.selections, [agent]: { model, ...(effort ? { effort } : {}) } };
     this.writeJson(this.selectionPath, this.selections);
     return this.snapshot(agent);
   }
+}
+
+export function validatedSelection(
+  current: AccountSnapshot, input: { model?: unknown; effort?: unknown },
+  previous = current.selection
+): AccountSnapshot["selection"] {
+  const modelId = typeof input.model === "string" && input.model ? input.model : previous.model;
+  const model = current.models.find((m) => m.id === modelId);
+  if (!model) {
+    throw new SelectionError(`Unknown ${current.displayName} model: ${String(input.model)}`);
+  }
+  if (input.effort !== undefined && input.effort !== null && !isEffortLevel(input.effort)) {
+    throw new SelectionError(`Unknown thinking level: ${String(input.effort)}`);
+  }
+  const wanted = (input.effort as EffortLevel | undefined) ?? previous.effort ?? model.defaultEffort ?? null;
+  const effort = fitEffort(wanted, model.efforts);
+  return { model: model.id, effort };
 }
 
 export class SelectionError extends Error {}

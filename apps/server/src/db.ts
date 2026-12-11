@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isAccountAgent, resolveClaudeModelId, type AccountAgentId, type AccountSnapshot } from "./accounts.js";
 import { FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
 import { COMPANY_FINDINGS_SCHEMA, CompanyFindingStore } from "./company/findings.js";
 import { LESSON_GOVERNANCE_SCHEMA, LessonGovernanceStore } from "./autoRun/lessonGovernance.js";
 import { OUTCOMES_SCHEMA, OutcomeStore } from "./autoRun/outcomes.js";
 import {
   classifyUsageSignal,
+  splitAgyModelId,
+  isEffortLevel,
   isPersonaEngine,
   sanitizeContextUsage,
   type GrokTranscriptMode,
@@ -95,6 +98,7 @@ export interface ThreadRecord {
   participants: string[] | null;
   worktreePath: string | null;
   worktreeBranch: string | null;
+  modelSelections?: Partial<Record<AccountAgentId, AccountSnapshot["selection"] & { revision?: number }>>;
   agentSessions: Record<string, string>;
   contextUsage: ThreadContextUsage | null;
   agentContextUsage: Record<string, ThreadContextUsage>;
@@ -126,6 +130,7 @@ export type ThreadTitleSource = "prompt" | "model" | "manual";
 export type ThreadBranchSource = "derived" | "model" | "manual";
 
 export interface CreateThreadInput {
+  modelSelections?: ThreadRecord["modelSelections"];
   id?: string;
   workspaceId: string;
   title: string;
@@ -404,6 +409,7 @@ interface ThreadRow {
   mode: ThreadMode;
   worktree_path: string | null;
   worktree_branch: string | null;
+  model_selections_json: string | null;
   agent_sessions_json: string | null;
   context_usage_json: string | null;
   agent_context_usage_json: string | null;
@@ -589,6 +595,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
       : null,
     worktreePath: row.worktree_path ?? null,
     worktreeBranch: row.worktree_branch ?? null,
+    ...(row.model_selections_json ? { modelSelections: JSON.parse(row.model_selections_json) } : {}),
     agentSessions,
     contextUsage,
     agentContextUsage,
@@ -809,13 +816,15 @@ export class HubDatabase {
     return this.handoffStore;
   }
 
-  private ensureColumn(table: string, column: string, definition: string): void {
+  private ensureColumn(table: string, column: string, definition: string): boolean {
     const cols = this.db
       .prepare(`PRAGMA table_info(${table})`)
       .all() as unknown as Array<{ name: string }>;
     if (!cols.some((c) => c.name === column)) {
       this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+      return true;
     }
+    return false;
   }
 
   /**
@@ -1107,6 +1116,10 @@ export class HubDatabase {
     this.ensureColumn("grok_requests", "request_path", "TEXT");
     this.ensureColumn("grok_requests", "transcript_mode", "TEXT");
 
+    this.withWriteTx(() => {
+      if (this.ensureColumn("threads", "model_selections_json", "TEXT")) this.recoverThreadModelSelections();
+    });
+
     // Covering composite indexes for hot queries (after ensureColumn ensures columns exist on legacy DBs).
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_messages_thread_role_created
@@ -1271,8 +1284,8 @@ export class HubDatabase {
       Object.keys(initialMap).length > 0 ? JSON.stringify(initialMap) : null;
     this.db
       .prepare(
-        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, reviewed_at, persona_engine, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO threads (id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, reviewed_at, persona_engine, model_selections_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -1293,6 +1306,7 @@ export class HubDatabase {
         input.titleSource ?? null,
         now,
         input.personaEngine ?? null,
+        input.modelSelections ? JSON.stringify(input.modelSelections) : null,
         now,
         now
       );
@@ -1309,14 +1323,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, pinned_at, archived_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, pinned_at, archived_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -1328,7 +1342,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, pinned_at, archived_at, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -1338,7 +1352,7 @@ export class HubDatabase {
   getThreadByAutoRunId(autoRunId: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, pinned_at, archived_at, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
          FROM threads WHERE auto_run_id = ? LIMIT 1`
       )
       .get(autoRunId) as unknown as ThreadRow | undefined;
@@ -1418,6 +1432,49 @@ export class HubDatabase {
 
       return this.getThread(id);
     });
+  }
+
+  private recoverThreadModelSelections(): void {
+    // Older hubs only recorded the model on the completed turn. Recover the
+    // latest ordinary turn for each engine, ignoring persona and side turns.
+    const rows = this.db.prepare(`
+      SELECT thread_id, agent, model, effort FROM (
+        SELECT thread_id, agent, metadata_json ->> '$.model' AS model,
+          metadata_json ->> '$.effort' AS effort,
+          row_number() OVER (PARTITION BY thread_id, agent ORDER BY created_at DESC, rowid DESC) AS rank
+        FROM messages WHERE role = 'assistant' AND agent IN ('claude', 'antigravity')
+          AND json_valid(metadata_json) AND json_type(metadata_json, '$.model') = 'text'
+          AND trim(metadata_json ->> '$.model') != '' AND metadata_json ->> '$.personaId' IS NULL
+      ) WHERE rank = 1
+    `).all() as unknown as Array<{ thread_id: string; agent: AccountAgentId; model: string; effort: unknown }>;
+    // Some early versions kept the provider model only in the context meter.
+    const withHistory = new Set(rows.map(row => `${row.thread_id}/${row.agent}`));
+    for (const thread of this.listThreads()) {
+      for (const [agent, usage] of Object.entries(thread.agentContextUsage)) {
+        if (isAccountAgent(agent) && usage.model && !withHistory.has(`${thread.id}/${agent}`)) {
+          rows.push({ thread_id: thread.id, agent, model: usage.model, effort: null });
+        }
+      }
+    }
+    for (const row of rows) {
+      const pick = row.agent === "antigravity" ? splitAgyModelId(row.model)
+        : { model: row.model === "opusplan" ? row.model : resolveClaudeModelId(row.model) ?? row.model };
+      this.setThreadModelSelection(row.thread_id, row.agent, {
+        model: pick.model, effort: isEffortLevel(row.effort) ? row.effort : pick.effort ?? null
+      });
+    }
+  }
+
+  /** Update one engine atomically without reordering the sidebar. */
+  setThreadModelSelection(id: string, agent: AccountAgentId, pick: AccountSnapshot["selection"]): number {
+    const field = `$.${agent}`;
+    const rev = `${field}.revision`;
+    const row = this.db.prepare(`UPDATE threads SET model_selections_json =
+      json_set(coalesce(model_selections_json, '{}'), ?, json_set(json(?), '$.revision',
+        coalesce(json_extract(model_selections_json, ?), 0) + 1)) WHERE id = ?
+      RETURNING json_extract(model_selections_json, ?) AS revision`)
+      .get(field, JSON.stringify(pick), rev, id, rev);
+    return Number(row!.revision);
   }
 
   /** Pin or unpin (ADR 0048 B4). Leaves `updated_at` alone so the list order holds. */

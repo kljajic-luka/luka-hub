@@ -98,8 +98,8 @@ export interface AgentRequest {
   gitIdentity?: GitIdentity;
   /** CLI model id or alias for this turn (`--model`). Unset = the adapter's selection or CLI default. */
   model?: string;
-  /** Reasoning effort for this turn (`--effort`). Unset = the adapter's selection or CLI default. */
-  effort?: EffortLevel;
+  /** Reasoning effort for this turn (`--effort`). Undefined inherits the saved pick; null omits the flag. */
+  effort?: EffortLevel | null;
   /**
    * Antigravity only (ADR 0013): when the CLI refuses to resume `conversationId` (unknown
    * on the account this turn runs on), rerun the turn once in a fresh conversation with

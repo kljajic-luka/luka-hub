@@ -27,8 +27,8 @@ Claude has no read-only usage command. `/usage` is interactive only, and the str
 1. **Only provider numbers.** Antigravity bars are live from `agy usage --json`, cached 60 s and refreshed after every agy turn. Claude bars show the last `rate_limit_event`, labelled "as of N ago" and saved in `.hub/claude-usage.json`, so they survive restarts. If a window's reset time has passed since the reading, the bar shows "—" with "reset since last reading" instead of an old number.
 2. **No hidden quota spend.** Claude's "Check now" (↻) runs one tiny Haiku turn at low effort, in plan mode, under the personal `CLAUDE_CONFIG_DIR`, so a fresh event arrives. It runs only when Luka clicks, and the button's tooltip says it costs a fraction of a percent of the 5-hour limit. The hub never calls Anthropic APIs directly and never reads OAuth tokens.
 3. **Picks live on the hub, not the device.**
-   - `PUT /api/accounts/:agent/selection` saves `{model, effort}` in `.hub/agent-models.json`.
-   - Both adapters read the pick at the start of every turn (`getSelection`), so chat, hand-off, plan and chains all use it, and the Mac and iPhone agree.
+   - `PUT /api/accounts/:agent/selection` saves the account default in `.hub/agent-models.json`. With a `threadId`, it saves the model and effort on that thread for the selected engine.
+   - Thread turns pass the saved pick to the adapter for chat, hand-off, plan and chains. The Mac and iPhone read the same thread record.
    - A model with no saved pick runs on the CLI's default, and the picker shows that default.
 4. **Thinking = `--effort`.**
    - Claude: `--model <alias>` (opus, fable, sonnet, haiku, opusplan) plus `--effort low|medium|high|xhigh|max`.

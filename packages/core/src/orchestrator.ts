@@ -4,6 +4,7 @@ import type { ContextStore } from "./store/contextStore.js";
 import type {
   AgentAdapter,
   AgentId,
+  AgentRequest,
   ExecutionMode,
   GitIdentity,
   GrokPersonaMeta,
@@ -15,6 +16,7 @@ import type {
 export interface OrchestratorConfig {
   adapters: AgentAdapter[] | Record<string, AgentAdapter>;
   contextStore: ContextStore;
+  selectionForAgent?: (agent: AgentId) => Pick<AgentRequest, "model" | "effort"> | undefined;
 }
 
 export function renderStepTemplate(template: string, vars: { prev: string; context: string }): string {
@@ -27,7 +29,10 @@ export class Orchestrator {
   private readonly adapterMap: Map<string, AgentAdapter>;
   private readonly contextStore: ContextStore;
 
+  private readonly selectionForAgent?: OrchestratorConfig["selectionForAgent"];
+
   constructor(config: OrchestratorConfig) {
+    this.selectionForAgent = config.selectionForAgent;
     this.contextStore = config.contextStore;
     this.adapterMap = new Map();
     if (Array.isArray(config.adapters)) {
@@ -107,6 +112,7 @@ export class Orchestrator {
 
       try {
         const response = await adapter.send({
+          ...this.selectionForAgent?.(resolvedAgent),
           prompt: renderedPrompt,
           context,
           cwd: options?.cwd,
