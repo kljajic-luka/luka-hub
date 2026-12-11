@@ -106,6 +106,12 @@ Every thread is in exactly one state, decided by the hub (`apps/server/src/threa
 - **Home:** the same Needs you and Running lists open Home, above the inbox (whose chip is now **Follow up**).
 - **`GET /api/needs-you`** returns `{count, items}`; each item has the thread, project, wait (`question` or `plan`), a one-line detail and since when it has waited.
 
+### Menu bar Needs you (ADR 0048 B3)
+- **Count:** the Mac menu bar icon shows the Needs-you count next to it, the same number as the Dock badge. The old `?`/`!` title marks are gone.
+- **Dropdown:** **Needs you** first, oldest first. Each thread row shows its title (amber dot), with the project and one line as the subtitle. One click opens the thread in the app.
+- **One-click answers** sit indented under their thread. Luka's rule: a plan approval (**Approve plan**, repo projects only, as "Start building" in the app) or **one single-choice question with two or three options** (the recommended option is marked). Anything else only opens.
+- **How it answers:** `POST /api/needs-you/:threadId/answer {messageId, choice}` sends the same turn the app sends (the question card's reply, or the Start building prompt with Edit mode and a worktree), so the app never needs to open. A stale message gets 409, and a choice that isn't offered gets 400. If an answer fails, the Mac posts a notification and opens the thread.
+
 A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
 
 ### Craft Lab (ADR 0048 A6)

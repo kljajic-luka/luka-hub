@@ -2121,6 +2121,45 @@ describe("HTTP/SSE Hono server", () => {
       .toEqual([prompt]);
   });
 
+  it("answers a short question from the menu bar as the same turn the app sends (ADR 0048 B3)", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const thread = db.createThread({ workspaceId: "global", title: "Click sound" });
+    const long = db.createThread({ workspaceId: "global", title: "Many options" });
+    const question = db.addMessage({
+      threadId: thread.id, role: "assistant", agent: "claude", content: "Which click?",
+      metadata: { questions: [{ id: "click", question: "Woodblock or rimshot?", options: [{ label: "Woodblock", recommended: true }, { label: "Rimshot" }] }] }
+    });
+    db.addMessage({
+      threadId: long.id, role: "assistant", agent: "claude", content: "Pick one.",
+      metadata: { questions: [{ id: "c", question: "Colour?", options: [{ label: "A" }, { label: "B" }, { label: "C" }, { label: "D" }] }] }
+    });
+    db.threadStatus.apply(thread.id, { type: "run-finished", outcome: "done", wait: "question" });
+    db.threadStatus.apply(long.id, { type: "run-finished", outcome: "done", wait: "question" });
+
+    const list = (await (await fetch(`${baseUrl}/api/needs-you`)).json()) as {
+      items: Array<{ threadId: string; messageId: string | null; choices: Array<{ id: string; label: string; recommended?: boolean }> }>;
+    };
+    const item = list.items.find((i) => i.threadId === thread.id)!;
+    expect(item.messageId).toBe(question.id);
+    expect(item.choices).toEqual([{ id: "Woodblock", label: "Woodblock", recommended: true }, { id: "Rimshot", label: "Rimshot" }]);
+    expect(list.items.find((i) => i.threadId === long.id)?.choices).toEqual([]);
+
+    const answer = (threadId: string, body: Record<string, unknown>) => fetch(`${baseUrl}/api/needs-you/${threadId}/answer`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    });
+    expect((await answer(thread.id, { messageId: "old", choice: "Rimshot" })).status).toBe(409);
+    expect((await answer(thread.id, { messageId: question.id, choice: "Cowbell" })).status).toBe(400);
+    expect((await answer(long.id, { messageId: list.items.find((i) => i.threadId === long.id)!.messageId, choice: "A" })).status).toBe(400);
+
+    const ok = await answer(thread.id, { messageId: question.id, choice: "Rimshot" });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ok: true, threadId: thread.id });
+    expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual({ click: "Rimshot" });
+    expect(db.listMessages(thread.id).filter((m) => m.role === "user").map((m) => m.content))
+      .toEqual(['My choice for "Woodblock or rimshot?": Rimshot']);
+    expect((await answer(thread.id, { messageId: question.id, choice: "Rimshot" })).status).not.toBe(200);
+  });
+
   it("includes pending retro and distill review items in GET /api/runs/active", async () => {
     const { baseUrl, db } = await startTestServer();
     const regular = db.createThread({ workspaceId: "global", title: "Regular thread" });
