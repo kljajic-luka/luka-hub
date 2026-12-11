@@ -32,38 +32,38 @@ export function KickoffPlanCard({
   return (
     <section
       aria-label="First plan"
-      className="mt-4 rounded-2xl bg-[var(--bg-surface)] p-4 hairline"
+      className="mt-4 rounded-2xl bg-surface-raised p-4 hairline"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+        <div className="flex items-center gap-2 text-[12.5px] font-semibold text-fg">
           {buildStarted ? (
-            <Check className="h-4 w-4 shrink-0 text-[var(--status-ok)]" aria-hidden />
+            <Check className="h-4 w-4 shrink-0 text-success-fg" aria-hidden />
           ) : (
-            <Compass className="h-4 w-4 shrink-0 text-[var(--accent-fg)]" aria-hidden />
+            <Compass className="h-4 w-4 shrink-0 text-accent-fg" aria-hidden />
           )}
           <span>{buildStarted ? "First plan · Started" : "First plan"}</span>
         </div>
-        <span className="text-[11.5px] text-[var(--text-subtle)]">Saved to STATE.md</span>
+        <span className="text-[11.5px] text-fg-3">Saved to STATE.md</span>
       </div>
 
       <div className="mt-3 space-y-2.5">
         {plan.v1Summary && (
           <div>
-            <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
+            <div className="text-[11px] font-medium uppercase tracking-wide text-fg-3">
               First version
             </div>
-            <p className="mt-0.5 break-words text-[13px] leading-relaxed text-[var(--text-primary)]">
+            <p className="mt-0.5 break-words text-[13px] leading-relaxed text-fg">
               {plan.v1Summary}
             </p>
           </div>
         )}
 
         {plan.startingStep && (
-          <div className="rounded-xl bg-[var(--bg-card)] px-3 py-2.5">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--accent-fg)]">
+          <div className="rounded-xl bg-surface-raised px-3 py-2.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-accent-fg">
               Start with
             </div>
-            <p className="mt-0.5 break-words text-[13.5px] font-medium leading-snug text-[var(--text-primary)]">
+            <p className="mt-0.5 break-words text-[13.5px] font-medium leading-snug text-fg">
               {plan.startingStep}
             </p>
           </div>
@@ -71,13 +71,13 @@ export function KickoffPlanCard({
 
         {plan.nextSteps.length > 0 && (
           <div>
-            <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
+            <div className="text-[11px] font-medium uppercase tracking-wide text-fg-3">
               Then
             </div>
-            <ol className="mt-1 space-y-1 text-[12.5px] leading-snug text-[var(--text-secondary)]">
+            <ol className="mt-1 space-y-1 text-[12.5px] leading-snug text-fg-2">
               {plan.nextSteps.slice(0, 3).map((step, i) => (
                 <li key={`${i}-${step}`} className="flex items-baseline gap-2">
-                  <span className="shrink-0 font-mono text-[11px] text-[var(--text-subtle)]">
+                  <span className="shrink-0 font-mono text-[11px] text-fg-3">
                     {i + 2}.
                   </span>
                   <span className="min-w-0 break-words">{step}</span>
@@ -89,8 +89,8 @@ export function KickoffPlanCard({
       </div>
 
       {showAction && (
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-hairline)] pt-3">
-          <span className="min-w-0 text-[12px] leading-snug text-[var(--text-muted)]">
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-hairline pt-3">
+          <span className="min-w-0 text-[12px] leading-snug text-fg-3">
             {hasUnansweredQuestions
               ? "Answer the decisions above first, or jump straight in."
               : mode === "ask"

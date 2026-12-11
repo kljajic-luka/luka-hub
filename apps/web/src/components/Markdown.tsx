@@ -141,7 +141,7 @@ function FileChip({ label, title, onClick }: { label: string; title: string; onC
       type="button"
       onClick={onClick}
       title={title}
-      className="md-file-chip mx-0.5 inline-flex items-center gap-1 rounded-md bg-[var(--bg-card)] px-1.5 py-0.5 align-baseline font-mono text-[0.86em] font-medium text-[var(--accent-fg)] no-underline transition-colors hover:bg-[var(--bg-hover)] hairline"
+      className="md-file-chip mx-0.5 inline-flex items-center gap-1 rounded-md bg-surface-raised px-1.5 py-0.5 align-baseline font-mono text-[0.86em] font-medium text-accent-fg no-underline transition-colors hover:bg-surface-hover hairline"
     >
       <FileText className="h-3 w-3 shrink-0" />
       <span>{label}</span>

@@ -56,45 +56,45 @@ export function LessonGovernancePreview({
   if (provenance?.regressionFixtureRef) provParts.push(`fixture ${provenance.regressionFixtureRef}`);
 
   return (
-    <div className="space-y-2 rounded-lg bg-[var(--bg-surface)] px-3 py-2.5 text-[12px] hairline">
+    <div className="space-y-2 rounded-lg bg-surface-raised px-3 py-2.5 text-[12px] hairline">
       {provParts.length > 0 && (
-        <p className="break-words text-[11.5px] text-[var(--text-muted)]">
-          <span className="font-medium text-[var(--text-secondary)]">Provenance:</span> {provParts.join(" · ")}
+        <p className="break-words text-[11.5px] text-fg-3">
+          <span className="font-medium text-fg-2">Provenance:</span> {provParts.join(" · ")}
         </p>
       )}
       {evaluation && (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-fg ${
                 evaluation.passed
-                  ? "bg-[var(--diff-add-bg)]"
-                  : "bg-[var(--diff-del-bg)]"
+                  ? "bg-diff-add-bg"
+                  : "bg-diff-del-bg"
               }`}
             >
               {evaluation.passed ? (
-                <ShieldCheck className="h-3 w-3 text-[var(--status-ok)]" aria-hidden />
+                <ShieldCheck className="h-3 w-3 text-success-fg" aria-hidden />
               ) : (
-                <ShieldAlert className="h-3 w-3 text-[var(--status-err)]" aria-hidden />
+                <ShieldAlert className="h-3 w-3 text-danger-fg" aria-hidden />
               )}
               {evaluation.passed ? "Frozen eval pass" : "Blocked by eval"}
             </span>
-            <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
+            <span className="text-[11px] tabular-nums text-fg-3">
               {evaluation.budgetCheck.activeRules}/{evaluation.budgetCheck.maxRules} rules · ~{evaluation.budgetCheck.activeTokens}/{evaluation.budgetCheck.maxTokens} tokens
             </span>
           </div>
-          <p className={`break-words text-[11.5px] leading-snug ${evaluation.passed ? "text-[var(--text-secondary)]" : "text-[var(--status-err)]"}`}>
+          <p className={`break-words text-[11.5px] leading-snug ${evaluation.passed ? "text-fg-2" : "text-danger-fg"}`}>
             {evaluation.summary}
           </p>
           {(evaluation.beforeDiff.length > 0 || evaluation.afterDiff.length > 0) && (
-            <div className="space-y-1 rounded-md bg-[var(--bg-card)] px-2.5 py-1.5 font-mono text-[11px] leading-snug">
+            <div className="space-y-1 rounded-md bg-surface-raised px-2.5 py-1.5 font-mono text-[11px] leading-snug">
               {evaluation.beforeDiff.map((line, i) => (
-                <div key={`b-${i}`} className="break-words rounded border-l-2 border-[var(--status-err)] bg-[var(--diff-del-bg)] px-1.5 py-0.5 text-[var(--text-primary)]">
+                <div key={`b-${i}`} className="break-words rounded border-l-2 border-danger bg-diff-del-bg px-1.5 py-0.5 text-fg">
                   {line}
                 </div>
               ))}
               {evaluation.afterDiff.map((line, i) => (
-                <div key={`a-${i}`} className="break-words rounded border-l-2 border-[var(--status-ok)] bg-[var(--diff-add-bg)] px-1.5 py-0.5 text-[var(--text-primary)]">
+                <div key={`a-${i}`} className="break-words rounded border-l-2 border-success bg-diff-add-bg px-1.5 py-0.5 text-fg">
                   {line}
                 </div>
               ))}
@@ -176,7 +176,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
   return (
     <section aria-label="Session retro" className="space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+        <span className="text-[11.5px] font-medium uppercase tracking-wide text-fg-3">
           Session retro · {safeIndex + 1} of {items.length}
         </span>
         {items.length > 1 && (
@@ -203,13 +203,13 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
         )}
       </div>
 
-      <article className="space-y-3 rounded-xl bg-[var(--bg-card)] p-4 hairline">
+      <article className="space-y-3 rounded-xl bg-surface-raised p-4 hairline">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
+          <span className="rounded-full bg-accent-tint px-2.5 py-0.5 text-[11px] font-medium text-fg">
             {FORM_LABEL[form]}
           </span>
           {item.proposedBy && (
-            <span className="text-[11.5px] text-[var(--text-muted)]">{item.proposedBy}</span>
+            <span className="text-[11.5px] text-fg-3">{item.proposedBy}</span>
           )}
         </div>
 
@@ -253,9 +253,9 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
           </div>
         ) : (
           <div className="space-y-1.5">
-            <p className="text-[13px] text-[var(--text-muted)]">{trigger}</p>
-            <p className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]">{rule}</p>
-            {why && <p className="text-[12.5px] leading-relaxed text-[var(--text-muted)]">{why}</p>}
+            <p className="text-[13px] text-fg-3">{trigger}</p>
+            <p className="text-[15px] font-semibold leading-snug text-fg">{rule}</p>
+            {why && <p className="text-[12.5px] leading-relaxed text-fg-3">{why}</p>}
           </div>
         )}
 
@@ -277,10 +277,10 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
                 title={r.summary}
                 disabled={!onJumpToMessage || !r.messageId}
                 onClick={() => r.messageId && onJumpToMessage?.(r.messageId, item.threadId)}
-                className="hit-44 max-w-full truncate rounded-full bg-[var(--bg-active)] px-2.5 py-1 text-left text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                className="hit-44 max-w-full truncate rounded-full bg-surface-selected px-2.5 py-1 text-left text-[11.5px] text-fg hover:bg-surface-hover"
               >
                 <span className="font-medium">{RECEIPT_LABEL[r.kind] ?? r.kind}</span>
-                <span className="text-[var(--text-muted)]"> · {r.summary}</span>
+                <span className="text-fg-3"> · {r.summary}</span>
               </button>
             ))}
           </div>
@@ -291,7 +291,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
             type="button"
             disabled={busy}
             onClick={() => onDrop(item)}
-            className="btn btn-ghost btn-sm min-h-[44px] text-[var(--text-muted)] sm:min-h-0"
+            className="btn btn-ghost btn-sm min-h-[44px] text-fg-3 sm:min-h-0"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Drop

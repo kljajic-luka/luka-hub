@@ -152,12 +152,12 @@ export function HubUpdateCard() {
   const more = Math.max(0, state.behind - VISIBLE_CHANGES);
 
   return (
-    <section aria-labelledby="hub-update-heading" className="rounded-2xl bg-[var(--bg-surface)] p-4 hairline sm:p-5">
+    <section aria-labelledby="hub-update-heading" className="rounded-2xl bg-surface-raised p-4 hairline sm:p-5">
       <div className="flex items-start gap-3">
         <span
           aria-hidden
           className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-            view.kind === "failed" ? "bg-[var(--status-err)]/12 text-[var(--status-err)]" : "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+            view.kind === "failed" ? "bg-danger/12 text-danger-fg" : "bg-accent-tint text-accent-fg"
           }`}
         >
           {busy ? (
@@ -171,21 +171,21 @@ export function HubUpdateCard() {
           )}
         </span>
         <div className="min-w-0 flex-1">
-          <h2 id="hub-update-heading" className="text-[15px] font-semibold leading-snug text-[var(--text-primary)]" aria-live="polite">
+          <h2 id="hub-update-heading" className="text-[15px] font-semibold leading-snug text-fg" aria-live="polite">
             {view.title}
           </h2>
           {view.kind === "available" && (
-            <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">
+            <p className="mt-0.5 text-[12.5px] text-fg-3">
               Running {state.running} · main is at {state.latest}
             </p>
           )}
           {(view.kind === "failed" || view.kind === "reload" || (view.kind === "available" && view.detail)) && (
-            <p className={`mt-1 text-[13px] leading-[1.5] ${view.kind === "failed" ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>
+            <p className={`mt-1 text-[13px] leading-[1.5] ${view.kind === "failed" ? "text-fg" : "text-fg-2"}`}>
               {view.detail}
             </p>
           )}
           {busy && (
-            <p className="mt-1 text-[13px] leading-[1.5] text-[var(--text-secondary)]">
+            <p className="mt-1 text-[13px] leading-[1.5] text-fg-2">
               {lost
                 ? "The hub hasn't come back yet. Check .hub/server.log on the Mac."
                 : "This page reloads by itself when the new version is up."}
@@ -195,17 +195,17 @@ export function HubUpdateCard() {
       </div>
 
       {view.kind === "available" && state.changes.length > 0 && (
-        <ul className="mt-3 space-y-1.5 border-t border-[var(--border-hairline)] pt-3">
+        <ul className="mt-3 space-y-1.5 border-t border-hairline pt-3">
           {changes.map((c) => (
             <li key={c.sha} className="flex items-baseline gap-2 text-[13px] leading-snug">
-              <span aria-hidden className="dot mt-[5px] shrink-0 bg-[var(--text-subtle)]" />
-              <span className="min-w-0 flex-1 text-[var(--text-primary)]">{changeLabel(c)}</span>
+              <span aria-hidden className="dot mt-[5px] shrink-0 bg-fg-3" />
+              <span className="min-w-0 flex-1 text-fg">{changeLabel(c)}</span>
               {c.pr && (
                 <a
                   href={`${REPO_PULL}${c.pr}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="hit-44 inline-flex shrink-0 items-center gap-0.5 rounded-md text-[12px] tabular-nums text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  className="hit-44 inline-flex shrink-0 items-center gap-0.5 rounded-md text-[12px] tabular-nums text-fg-3 hover:text-fg"
                   aria-label={`Open PR ${c.pr} on GitHub`}
                 >
                   #{c.pr}
@@ -244,7 +244,7 @@ export function HubUpdateCard() {
         </div>
       )}
       {error && (
-        <p role="alert" className="mt-2 text-[12.5px] text-[var(--status-err)]">
+        <p role="alert" className="mt-2 text-[12.5px] text-danger-fg">
           {error}
         </p>
       )}

@@ -288,7 +288,7 @@ export function MarkdownFileSheet({
       type="button"
       disabled={!ready}
       onClick={copyAll}
-      className={`btn btn-sm ${copied === "all" ? "btn-ghost text-[var(--status-ok)]" : "btn-primary"} ${big ? "min-h-[44px] flex-1 justify-center text-[14px]" : ""}`}
+      className={`btn btn-sm ${copied === "all" ? "btn-ghost text-success-fg" : "btn-primary"} ${big ? "min-h-[44px] flex-1 justify-center text-[14px]" : ""}`}
       aria-label={copied === "all" ? `Copied ${fileName}` : `Copy ${fileName}`}
       title="Copy the whole file (C)"
     >
@@ -336,11 +336,11 @@ export function MarkdownFileSheet({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)] md:bg-[color-mix(in_srgb,var(--scrim)_55%,transparent)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="mdfile-sheet anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[92dvh] flex-col rounded-t-[20px] bg-[var(--bg-surface)] shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[min(1040px,94vw)] md:rounded-none md:border-l md:border-[var(--border-hairline)]"
+          className="mdfile-sheet anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[92dvh] flex-col rounded-t-[20px] bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[min(1040px,94vw)] md:rounded-none md:border-l md:border-hairline"
         >
           <SheetGrabber className="md:hidden" />
 
-          <header className="flex items-start gap-2.5 border-b border-[var(--border-hairline)] px-3.5 pb-2.5 pt-1 md:px-5 md:py-3">
+          <header className="flex items-start gap-2.5 border-b border-hairline px-3.5 pb-2.5 pt-1 md:px-5 md:py-3">
             {stack.length > 1 && (
               <button
                 type="button"
@@ -352,28 +352,28 @@ export function MarkdownFileSheet({
                 <ArrowLeft className="h-4 w-4" />
               </button>
             )}
-            <div className="mt-0.5 hidden h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--accent-soft,var(--bg-card))] text-[var(--accent-fg)] sm:flex hairline">
+            <div className="mt-0.5 hidden h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-accent-tint text-accent-fg sm:flex hairline">
               <FileText className="h-4.5 w-4.5" />
             </div>
             <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate text-[15px] font-semibold leading-tight text-[var(--text-primary)]">
+              <Dialog.Title className="truncate text-[15px] font-semibold leading-tight text-fg">
                 {fileName}
               </Dialog.Title>
               <button
                 type="button"
                 onClick={() => void copy("path", relPath)}
-                className="group/path flex max-w-full items-center gap-1 truncate font-mono text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                className="group/path flex max-w-full items-center gap-1 truncate font-mono text-[11.5px] text-fg-3 hover:text-fg-2"
                 title="Copy path"
               >
                 <span className="truncate">{dirName ? `${dirName}/` : "./"}</span>
                 {copied === "path" ? (
-                  <Check className="h-3 w-3 shrink-0 text-[var(--status-ok)]" />
+                  <Check className="h-3 w-3 shrink-0 text-success-fg" />
                 ) : (
                   <Link2 className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/path:opacity-100" />
                 )}
               </button>
               {ready && (
-                <p className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
+                <p className="mt-0.5 text-[11.5px] text-fg-3">
                   {stats.words.toLocaleString()} words · {stats.minutes} min read · {formatBytes(load.sizeBytes)}
                 </p>
               )}
@@ -442,7 +442,7 @@ export function MarkdownFileSheet({
                 data-open={outlineOpen ? "true" : undefined}
                 className="mdfile-outline thin-scroll"
               >
-                <p className="mb-1.5 px-2 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                <p className="mb-1.5 px-2 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-fg-3">
                   On this page
                 </p>
                 {outline.map((h) => (
@@ -472,8 +472,8 @@ export function MarkdownFileSheet({
 
               {load.status === "error" && (
                 <div className="mx-auto max-w-md px-5 py-12 text-center">
-                  <p className="text-[14px] font-medium text-[var(--text-primary)]">Couldn't open {fileName}</p>
-                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">{load.message}</p>
+                  <p className="text-[14px] font-medium text-fg">Couldn't open {fileName}</p>
+                  <p className="mt-1 text-[13px] text-fg-2">{load.message}</p>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm mt-4 hairline"
@@ -511,7 +511,7 @@ export function MarkdownFileSheet({
           </div>
 
           {/* Thumb-reach actions on phones. */}
-          <div className="flex gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 pb-[max(10px,env(safe-area-inset-bottom))] pt-2.5 sm:hidden">
+          <div className="flex gap-2 border-t border-hairline bg-surface-raised px-3.5 pb-[max(10px,env(safe-area-inset-bottom))] pt-2.5 sm:hidden">
             {threadButton(true)}
             {composerButton(true)}
             {copyButton(true)}

@@ -9,26 +9,40 @@ This specification defines the single unified PWA frontend (`apps/web`) served o
 
 ## 1. Design System: "Quiet Studio" (revised 2026-12-06)
 
-Supersedes the original "Monochrome Studio" tokens and the per-agent accent colours. The aim is a calm, premium tool: monochrome surfaces, one accent, almost no borders, readable type. Tokens live in `apps/web/src/styles.css` (`:root` / `:root.light`).
+Supersedes the original "Monochrome Studio" tokens and the per-agent accent colours. The aim is a calm, premium tool: monochrome surfaces, one accent, almost no borders, readable type. Tokens live in `apps/web/src/styles.css`; the palette below is v2 (ADR 0048).
 
 ### Proof: the craft gate (ADR 0048)
 `npm run craft` checks the design system on every PR (CI step "Craft gate"): the contrast matrix of every text token on every surface it is used on (text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light), a token lint against raw colours and ad-hoc radii in `apps/web/src` (`ops/qa/craft/baseline.json` holds old violations and only shrinks), saturated colour at rest, webfont requests, running animations after keyboard actions, sidebar row height and first-line shift while streaming. Which checks fail the gate is in `ops/qa/craft/config.mjs`; a check for a surface not built yet stays `skip` or `report` until its slice. `npm run craft:gallery -- --slice <name> --publish` takes before/after shots (1440 and 390 px, dark and light) and writes a PR-ready table whose images live on the never-merged `chore/craft-gallery` branch.
 
-### Palette (monochrome + one accent)
-| Token | Dark | Light |
-|---|---|---|
-| Canvas `--bg-canvas` | `#0b0b0d` | `#fbfbfa` |
-| Sidebar `--bg-sidebar` | `#0e0e11` | `#f6f6f4` |
-| Card / tonal surface `--bg-card` | `#1b1b20` | `#f2f2f0` |
-| Hover / active | `#222228` / `#2a2a31` | tonal equivalents |
-| Text primary / secondary / muted / subtle | `#ededef` / `#b4b4bb` / `#8b8b94` / `#5f5f68` | dark equivalents |
-| **Accent (iris)** `--accent` | `#8b8cff` | `#5450e0` |
+### Palette v2: OKLCH, cool iris-tinted greys (ADR 0048 A1, report 4.1)
+Tokens are Tailwind v4 `@theme static` variables in `apps/web/src/styles.css`, dark in `@theme`, light overrides in `[data-theme="light"]`. Components use the utilities (`bg-surface-canvas`, `text-fg-2`, `border-hairline`, `bg-accent`, `text-attention`), never raw values; the default Tailwind palette is switched off (`--color-*: initial`), so `text-red-500` does not exist.
 
-- **One accent only**, used for focus rings, the current selection where needed, and **Edit mode** (Edit segment, worktree branch, composer border). Buttons are monochrome; the primary button is text-on-inverse.
-- **Status colour only on 7px dots** (`--status-ok/warn/err/idle`), never on text blocks, pills or borders. The one exception is the amber `unavailableReason` line, which is a warning the user must read.
-- **Agents are monograms** (`C`, `A`, `G`, `L`) on a neutral tile. There are no agent colours.
-- **Borders are rare.** Hierarchy comes from tonal surfaces. Hairlines (`--border-hairline`) only separate list rows and the shell zones.
-- **Honest health dots (ADR-0005) still apply**: Ready → ok, Pending/Cooldown → warn, Rate-limited/Error → err, Unavailable → idle. Never show invented quota percentages.
+| Token (`--color-…`) | Role | Dark | Light |
+|---|---|---|---|
+| `surface-sidebar` | Sidebar, below the canvas | `oklch(16% .006 285)` #0d0d10 | `oklch(96.2% .003 285)` #f2f2f4 |
+| `surface-canvas` | Thread and main background | `oklch(19% .006 285)` #131316 | `oklch(99% .002 285)` #fbfcfd |
+| `surface-raised` | Cards, composer, user message, chips | `oklch(22.5% .007 285)` | `#fff` + hairline |
+| `surface-hover` / `surface-selected` | Row hover / neutral selection | `25.5%` / `28.5%` | `94%` / `91.5%` |
+| `surface-overlay` | Menus, palette, popovers | `oklch(26% .008 285)` | `#fff` |
+| `hairline` / `hairline-strong` | 1 px rings where equal surfaces touch | white 7% / 14% | black 8% / 15% |
+| `fg` / `fg-2` / `fg-3` | Text: body, meta, timestamps and hints | `94%` / `77.5%` / `68%` | `22%` / `44%` / `50%` |
+| `fg-disabled` | Disabled only | `52%` | `68%` |
+| `accent` / `accent-hover` | Filled primary button (white `on-accent` label) | `oklch(55.5% .15 282)` / `51%` | `52% .17 282` / `48%` |
+| `accent-fg` | Links, accent text, **focus ring** | `oklch(79% .105 285)` | `oklch(48% .17 282)` |
+| `accent-tint` | Edit mode, queued chips | accent 16% | accent 16% |
+| `attention` / `attention-tint` | **"Needs you" only**: dot, badge, text, pill | `oklch(84% .15 80)` #fdbe45 | `oklch(50% .11 65)` |
+| `danger` / `danger-fg` / `danger-strong` | Error dot / error text / filled destructive button | `64% .19 25` / `78% .12 22` / `52% .19 25` | `58%` / `52%` / `52%` |
+| `success` / `success-fg` | Tests green, merged | `65% .14 155` / `80% .15 155` | `57%` / `48% .105` |
+| `info` | Optional running dot | `66% .15 245` | `55% .15 245` |
+| `diff-add-bg/fg`, `diff-del-bg/fg` | Diff lines | success / danger 12% | same |
+
+Rules
+- **Colour means state, never decoration (P1).** At rest the only saturated things are the focus ring and amber where something needs Luka; the craft gate's idle check fails anything else (identity art opts out with `data-craft-allow-color`). Done is neutral, a healthy connection is a grey dot, agent marks are monochrome.
+- Use `accent` only as a fill; text and rings on any surface use `accent-fg` (the fill is 2.9:1 on `surface-selected`).
+- No amber text on a selected row in light mode (4.2:1).
+- Every text token passes 4.5:1 and every dot and ring 3:1 on every surface it is used on, in both themes (`npm run craft -- --matrix` prints the table).
+- Changed from the report: `accent-hover` darkens to 51% (the report's 60.5% gave a 4.0:1 white label) and light `attention` is 50% (53% gave 4.4:1 on its own tint).
+- **Honest health dots (ADR-0005) still apply**: Ready → neutral, Pending/Cooldown → attention only when Luka must act, Rate-limited/Error → danger, Unavailable → `fg-3`. Never show invented quota percentages.
 
 ### Type scale
 System SF stack (`-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI"`); mono `ui-monospace, "SF Mono"`.

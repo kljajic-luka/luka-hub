@@ -746,7 +746,9 @@ export function App() {
     document.documentElement.setAttribute("data-theme", theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute("content", theme === "dark" ? "#0b0b0d" : "#fbfbfa");
+      // The canvas token as the browser resolves it (theme-color takes any CSS colour).
+      const canvas = getComputedStyle(document.documentElement).getPropertyValue("--color-surface-canvas").trim();
+      if (canvas) metaTheme.setAttribute("content", canvas);
     }
     try {
       localStorage.setItem(THEME_KEY, theme);
@@ -4167,10 +4169,10 @@ export function App() {
   );
 
   return (
-    <div className="studio-shell flex w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
       {/* Desktop left rail (>= 1024px) */}
       <aside
-        className={`safe-pt relative z-20 hidden shrink-0 flex-col bg-[var(--bg-sidebar)] hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] lg:flex ${
+        className={`safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] lg:flex ${
           sidebarCollapsed ? "w-[56px]" : "w-[264px]"
         }`}
       >
@@ -4194,34 +4196,34 @@ export function App() {
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-[10px] px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:flex-initial sm:px-2"
+              className="hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-[10px] px-1.5 py-1.5 text-left transition-colors hover:bg-surface-hover sm:flex-initial sm:px-2"
             >
               {booting ? (
-                <span className="truncate text-[14px] font-semibold text-[var(--text-muted)]">
+                <span className="truncate text-[14px] font-semibold text-fg-3">
                   Loading…
                 </span>
               ) : viewMode === "hub" ? (
-                <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">Home</span>
+                <span className="truncate text-[14px] font-semibold text-fg">Home</span>
               ) : (
                 <>
                   <span
                     className={`truncate text-[14px] ${
-                      activeThread ? "hidden text-[var(--text-muted)] sm:inline" : "font-semibold text-[var(--text-primary)]"
+                      activeThread ? "hidden text-fg-3 sm:inline" : "font-semibold text-fg"
                     }`}
                   >
                     {activeWorkspace.name}
                   </span>
                   {activeThread && (
                     <>
-                      <span className="hidden text-[var(--text-subtle)] sm:inline">/</span>
-                      <span className="min-w-0 truncate text-[14px] font-semibold text-[var(--text-primary)] sm:max-w-[420px]">
+                      <span className="hidden text-fg-3 sm:inline">/</span>
+                      <span className="min-w-0 truncate text-[14px] font-semibold text-fg sm:max-w-[420px]">
                         {activeThread.title}
                       </span>
                     </>
                   )}
                 </>
               )}
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-subtle)] transition-colors group-hover:text-[var(--text-muted)]" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3 transition-colors group-hover:text-fg-3" />
             </button>
 
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -4252,7 +4254,7 @@ export function App() {
                 {soundEnabled ? (
                   <Volume2 className="h-[17px] w-[17px]" />
                 ) : (
-                  <VolumeX className="h-[17px] w-[17px] text-[var(--text-subtle)]" />
+                  <VolumeX className="h-[17px] w-[17px] text-fg-3" />
                 )}
               </button>
 
@@ -4261,17 +4263,17 @@ export function App() {
                   type="button"
                   onClick={() => openDiff(null)}
                   title={`Review ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${totalAdditions} −${totalDeletions})`}
-                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-[10px] bg-[var(--bg-card)] px-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:gap-1.5 sm:px-2.5 sm:text-[12.5px]"
+                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-[10px] bg-surface-raised px-2 text-[12px] font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg sm:gap-1.5 sm:px-2.5 sm:text-[12.5px]"
                 >
                   <GitBranch className="h-3.5 w-3.5 shrink-0" />
                   <span>{changedCount}</span>
                   <span className="hidden sm:inline">
                     {changedCount === 1 ? "file" : "files"}
                   </span>
-                  <span className="font-mono text-[11.5px] text-[var(--diff-add-fg)]">
+                  <span className="font-mono text-[11.5px] text-diff-add-fg">
                     +{totalAdditions}
                   </span>
-                  <span className="hidden font-mono text-[11.5px] text-[var(--diff-del-fg)] sm:inline">
+                  <span className="hidden font-mono text-[11.5px] text-diff-del-fg sm:inline">
                     −{totalDeletions}
                   </span>
                 </button>
@@ -4283,7 +4285,7 @@ export function App() {
                   onClick={() => openDiff(null)}
                   title={`${aheadCommits} ${aheadCommits === 1 ? "commit" : "commits"} ahead of ${gitStatus?.targetBranch ?? "main"} — review and merge`}
                   aria-label={`Review and merge ${aheadCommits} committed ${aheadCommits === 1 ? "change" : "changes"}`}
-                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--diff-add-bg)] px-2 text-[12px] font-medium text-[var(--status-ok)] transition-colors hover:opacity-90 sm:px-2.5 sm:text-[12.5px]"
+                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-diff-add-bg px-2 text-[12px] font-medium text-success-fg transition-colors hover:opacity-90 sm:px-2.5 sm:text-[12.5px]"
                 >
                   <GitMerge className="h-3.5 w-3.5 shrink-0" />
                   <span>{aheadCommits}</span>
@@ -4325,7 +4327,7 @@ export function App() {
                 {viewMode === "thread" && reviewItems.length > 0 && (
                   <span
                     aria-hidden
-                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-canvas)]"
+                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface-canvas"
                   />
                 )}
               </button>
@@ -4347,13 +4349,13 @@ export function App() {
                       ? "Hide inspector"
                       : "Show inspector"
                 }
-                className={`btn-icon relative hidden lg:inline-flex ${desktopInspectorOpen ? "!text-[var(--text-primary)]" : ""}`}
+                className={`btn-icon relative hidden lg:inline-flex ${desktopInspectorOpen ? "!text-fg" : ""}`}
               >
                 <PanelRight className="h-[18px] w-[18px]" />
                 {viewMode === "thread" && reviewItems.length > 0 && !desktopInspectorOpen && (
                   <span
                     aria-hidden
-                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-canvas)]"
+                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface-canvas"
                   />
                 )}
               </button>
@@ -4364,9 +4366,9 @@ export function App() {
         {/* Auth fallback (only when the server really returns 401) */}
         {authBlocked && (
           <div className="mx-auto mt-1 flex w-full max-w-3xl px-4 sm:px-6">
-            <div className="flex flex-1 flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--bg-card)] px-4 py-3 text-[13px] text-[var(--text-secondary)]">
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-raised px-4 py-3 text-[13px] text-fg-2">
               <span className="flex items-center gap-2">
-                <span className="dot bg-[var(--status-warn)]" />
+                <span className="dot bg-attention" />
                 The server asked for a HUB_TOKEN.
               </span>
               <button type="button" onClick={() => openInspector("usage")} className="btn btn-primary btn-sm">
@@ -4378,8 +4380,8 @@ export function App() {
 
         {error && !authBlocked && (
           <div className="mx-auto mt-1 flex w-full max-w-3xl px-4 sm:px-6 anim-rise" role="alert">
-            <div className="flex flex-1 items-start gap-2.5 rounded-xl bg-[var(--bg-card)] py-2.5 pl-3.5 pr-1.5 text-[13px] text-[var(--text-secondary)]">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-err)]" />
+            <div className="flex flex-1 items-start gap-2.5 rounded-xl bg-surface-raised py-2.5 pl-3.5 pr-1.5 text-[13px] text-fg-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg" />
               <span className="min-w-0 flex-1 break-words pt-px">{error}</span>
               <button
                 type="button"
@@ -4395,10 +4397,10 @@ export function App() {
 
         <div role="status" aria-atomic="true" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
           {toast && (
-            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-2xl bg-[var(--bg-elevated)] px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-elevated)] anim-rise">
-              {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-[var(--status-ok)]" aria-hidden />
-                : toast.tone === "error" ? <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--status-err)]" aria-hidden />
-                : <Info className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden />}
+            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-2xl bg-surface-overlay px-4 py-2.5 text-[13px] font-medium text-fg shadow-[var(--shadow-elevated)] anim-rise">
+              {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-success-fg" aria-hidden />
+                : toast.tone === "error" ? <AlertTriangle className="h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
+                : <Info className="h-4 w-4 shrink-0 text-fg-3" aria-hidden />}
               <span className="min-w-0 [overflow-wrap:anywhere]">{toast.message}</span>
             </div>
           )}
@@ -4408,11 +4410,11 @@ export function App() {
           <div className="flex-1 overflow-y-auto px-5 pt-10 sm:px-8" aria-busy="true" aria-label="Loading workspace">
             <div className="mx-auto max-w-3xl space-y-6 animate-pulse">
               <div className="space-y-2">
-                <div className="h-7 w-48 rounded-lg bg-[var(--bg-card)]" />
-                <div className="h-4 w-32 rounded-md bg-[var(--bg-surface)]" />
+                <div className="h-7 w-48 rounded-lg bg-surface-raised" />
+                <div className="h-4 w-32 rounded-md bg-surface-raised" />
               </div>
-              <div className="h-28 rounded-2xl bg-[var(--bg-surface)] hairline" />
-              <div className="h-40 rounded-2xl bg-[var(--bg-surface)] hairline" />
+              <div className="h-28 rounded-2xl bg-surface-raised hairline" />
+              <div className="h-40 rounded-2xl bg-surface-raised hairline" />
             </div>
           </div>
         ) : viewMode === "hub" ? (
@@ -4463,14 +4465,14 @@ export function App() {
             <div className="relative flex min-h-0 flex-1 flex-col">
               {threadLoad?.status === "error" && activeThreadId && (
                 <div className="mx-auto mt-2 w-full max-w-3xl px-4 sm:px-6">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 hairline">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-surface-raised px-3.5 py-2.5 hairline">
                     <div role="alert" className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-err)]" aria-hidden />
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
                       <div className="min-w-0 break-words text-[13px]">
-                        <p className="font-medium text-[var(--text-primary)]">
+                        <p className="font-medium text-fg">
                           {awaitingHistory ? "Couldn't load this conversation" : "Couldn't refresh this conversation"}
                         </p>
-                        <p className="mt-0.5 text-[var(--text-muted)]">{threadLoad.message}</p>
+                        <p className="mt-0.5 text-fg-3">{threadLoad.message}</p>
                       </div>
                     </div>
                     <button
@@ -4495,7 +4497,7 @@ export function App() {
               >
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
                   {awaitingHistory ? (
-                    <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-[14px] text-[var(--text-muted)]">
+                    <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-[14px] text-fg-3">
                       {threadLoad?.status === "loading" && (
                         <>
                           <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden />
@@ -4560,7 +4562,7 @@ export function App() {
                   <button
                     type="button"
                     aria-label="Jump to latest"
-                    className="btn min-h-[44px] min-w-[44px] anim-rise pointer-events-auto !rounded-full bg-[var(--bg-elevated)] px-3.5 shadow-[var(--shadow-elevated)] hairline"
+                    className="btn min-h-[44px] min-w-[44px] anim-rise pointer-events-auto !rounded-full bg-surface-overlay px-3.5 shadow-[var(--shadow-elevated)] hairline"
                     onClick={(event) => jumpToLatest(event.detail === 0)}
                   >
                     <ArrowDown className="h-3.5 w-3.5" aria-hidden />
@@ -4604,7 +4606,7 @@ export function App() {
                 {threadQueue.length > 0 && (
                   <div className="mb-2 max-h-[25dvh] space-y-1.5 overflow-y-auto thin-scroll" aria-label="Follow-up queue" role="region">
                     {queueWaitingForDecision && (
-                      <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3 text-[12.5px] text-[var(--accent-fg)]">
+                      <div className="flex items-center justify-between gap-2 rounded-xl bg-accent-tint px-3 text-[12.5px] text-accent-fg">
                         <span role="status">Follow-ups are waiting for your decision.</span>
                         <button
                           type="button"
@@ -4623,15 +4625,15 @@ export function App() {
                       return (
                         <div
                           key={item.id}
-                          className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] hairline anim-rise"
+                          className="flex items-center gap-2 rounded-xl bg-surface-raised px-3 py-1.5 text-[12.5px] hairline anim-rise"
                         >
-                          <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">
+                          <span className="shrink-0 rounded-full bg-accent-tint px-2 py-0.5 text-[11px] font-medium text-accent-fg">
                             {sendingItem ? "Sending…" : item.unconfirmed ? "Unconfirmed" : item.paused ? "Paused" : threadQueue.length > 1 ? `Queued #${idx + 1}` : "Queued"}
                           </span>
-                          <span className="min-w-0 flex-1 text-[var(--text-secondary)]">
+                          <span className="min-w-0 flex-1 text-fg-2">
                             <span className="block truncate" title={item.text}>{item.text}</span>
                             {item.unconfirmed && !sendingItem && (
-                              <span className="block text-[11.5px] text-[var(--text-muted)]" role="status">
+                              <span className="block text-[11.5px] text-fg-3" role="status">
                                 Check the thread before retrying.
                               </span>
                             )}
@@ -4647,7 +4649,7 @@ export function App() {
                                 void sendQueuedPrompt(item);
                               }
                             }}
-                            className="btn btn-ghost btn-sm min-h-[44px] shrink-0 !px-2 !text-[11.5px] text-[var(--accent-fg)] sm:min-h-8"
+                            className="btn btn-ghost btn-sm min-h-[44px] shrink-0 !px-2 !text-[11.5px] text-accent-fg sm:min-h-8"
                           >
                             <Send aria-hidden className="h-3 w-3" />
                             {busy && !sendingItem ? "Stop & send" : item.unconfirmed ? "Retry" : "Send now"}
@@ -4686,8 +4688,8 @@ export function App() {
                   />
                 ) : (
                   voiceNote && (
-                    <div className="mb-2 flex items-center gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1.5 text-[12.5px] text-[var(--text-secondary)]">
-                      <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                    <div className="mb-2 flex items-center gap-2 rounded-[12px] border border-hairline bg-surface-raised px-3 py-1.5 text-[12.5px] text-fg-2">
+                      <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />
                       <span className="min-w-0 flex-1 truncate">Voice note · {voiceNote.raw.split(/\s+/).length} words</span>
                       <button type="button" className="btn btn-sm hit-44 !h-7 !px-2.5 !text-[12px]" onClick={handleStartTidy}>
                         Tidy up
@@ -4715,9 +4717,9 @@ export function App() {
                 )}
 
                 {showContextNudge && (
-                  <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hairline anim-rise">
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-surface-raised px-3 py-1.5 text-[12px] text-fg-2 hairline anim-rise">
                     <span className="flex items-center gap-2">
-                      <span className="dot bg-[var(--status-warn)]" />
+                      <span className="dot bg-attention" />
                       Context at {Math.round(Math.min(1, contextFraction) * 100)}% — compact to keep answers fast and sharp.
                     </span>
                     <div className="flex items-center gap-1">
@@ -4798,7 +4800,7 @@ export function App() {
                         void handleSend();
                       }
                     }}
-                    className="block max-h-[200px] min-h-[48px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[16px] leading-[1.5] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:outline-none sm:text-[15px]"
+                    className="block max-h-[200px] min-h-[48px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[16px] leading-[1.5] text-fg placeholder:text-fg-3 focus:outline-none sm:text-[15px]"
                   />
 
                   <div className="flex items-center gap-1 px-2 pb-2">
@@ -4888,7 +4890,7 @@ export function App() {
                           type="submit"
                           aria-label="Queue follow-up message"
                           title="Queue follow-up"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-fg)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-fg transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -4898,7 +4900,7 @@ export function App() {
                           type="button"
                           disabled
                           aria-label="Sending message"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-active)] text-[var(--text-muted)]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-selected text-fg-3"
                         >
                           <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
                         </button>
@@ -4909,7 +4911,7 @@ export function App() {
                           onClick={() => stopGeneration(activeThreadId)}
                           aria-label={stopping ? "Stopping generation" : "Stop generation"}
                           title={stopping ? "Stopping…" : "Stop"}
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-muted)]"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-surface-selected disabled:text-fg-3"
                         >
                           {stopping ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Square className="h-3 w-3 fill-current" aria-hidden />}
                         </button>
@@ -4918,7 +4920,7 @@ export function App() {
                           type="submit"
                           disabled={!prompt.trim() || awaitingHistory}
                           aria-label="Send message"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-subtle)] disabled:opacity-100"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -4934,7 +4936,7 @@ export function App() {
 
       {/* Desktop right inspector (>= 1024px), collapsed by default */}
       {desktopInspectorOpen && (
-        <aside className="safe-pt hidden w-[340px] shrink-0 flex-col bg-[var(--bg-sidebar)] hairline-l lg:flex">
+        <aside className="safe-pt hidden w-[340px] shrink-0 flex-col bg-surface-sidebar hairline-l lg:flex">
           {renderInspector()}
         </aside>
       )}
@@ -4949,7 +4951,7 @@ export function App() {
             onEscapeKeyDown={(e) => {
               if ((e.target as HTMLElement | null)?.closest?.("[data-escape-local]")) e.preventDefault();
             }}
-            className="anim-drawer-left safe-pt fixed inset-y-0 left-0 z-50 w-[300px] max-w-[86vw] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)] lg:hidden"
+            className="anim-drawer-left safe-pt fixed inset-y-0 left-0 z-50 w-[300px] max-w-[86vw] bg-surface-sidebar shadow-[var(--shadow-elevated)] lg:hidden"
           >
             <Dialog.Title className="sr-only">Companies and threads</Dialog.Title>
             {renderSidebar({ collapsed: false })}
@@ -4963,7 +4965,7 @@ export function App() {
           <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] lg:hidden" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[86dvh] flex-col overflow-hidden rounded-t-[20px] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[380px] md:rounded-none md:border-l md:border-[var(--border-hairline)] md:pt-[env(safe-area-inset-top)] lg:hidden"
+            className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[86dvh] flex-col overflow-hidden rounded-t-[20px] bg-surface-sidebar shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[380px] md:rounded-none md:border-l md:border-hairline md:pt-[env(safe-area-inset-top)] lg:hidden"
           >
             <SheetGrabber className="shrink-0 md:hidden" />
             <Dialog.Title className="sr-only">Inspector</Dialog.Title>

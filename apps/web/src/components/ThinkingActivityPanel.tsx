@@ -43,7 +43,7 @@ function ActivityHeartbeat({ lastEventAt }: { lastEventAt: number }) {
   }, []);
   const seconds = Math.floor((now - lastEventAt) / 1000);
   return (
-    <div className="min-h-9 text-[12px] leading-[18px] text-[var(--text-muted)]">
+    <div className="min-h-9 text-[12px] leading-[18px] text-fg-3">
       {seconds >= 8 && <div className="tabular-nums">last event {seconds}s ago</div>}
       {seconds >= 30 && <div role="status">Still running — long reasoning or test pass</div>}
     </div>
@@ -55,7 +55,7 @@ function ToolOutput({ output }: { output: string }) {
   const lines = output.split("\n");
   return (
     <>
-      <pre className="mt-1 ml-5 max-h-[140px] overflow-auto rounded-lg bg-[var(--bg-card)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-muted)] hairline thin-scroll scroll-chain">
+      <pre className="mt-1 ml-5 max-h-[140px] overflow-auto rounded-lg bg-surface-raised px-2.5 py-2 font-mono text-[11px] leading-relaxed text-fg-3 hairline thin-scroll scroll-chain">
         {full ? output : lines.slice(0, 80).join("\n")}
       </pre>
       {lines.length > 80 && (
@@ -71,8 +71,8 @@ function ActivityRow({ item, streaming }: { item: AgentActivityItem; streaming: 
   const [outputOpen, setOutputOpen] = useState(false);
   if (item.kind === "thinking") {
     return (
-      <div className="flex items-start gap-2 py-0.5 text-[var(--text-muted)]">
-        <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-subtle)]" aria-hidden />
+      <div className="flex items-start gap-2 py-0.5 text-fg-3">
+        <Brain className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden />
         <div className="min-w-0 whitespace-pre-wrap break-words leading-relaxed">{item.title}</div>
       </div>
     );
@@ -86,26 +86,26 @@ function ActivityRow({ item, streaming }: { item: AgentActivityItem; streaming: 
       <Icon className={`h-3.5 w-3.5 shrink-0 ${running ? "motion-safe:animate-spin" : ""}`}
         role={item.status ? "img" : undefined} aria-label={running ? "Running" : item.status === "running" ? "Stopped" : item.status}
         aria-hidden={item.status ? undefined : true} />
-      <span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-[var(--text-primary)]" title={item.title}>
+      <span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-fg" title={item.title}>
         {item.title}
       </span>
       {item.detail && (
-        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--text-muted)]" title={item.detail}>
+        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-3" title={item.detail}>
           {item.detail}
         </span>
       )}
       {item.durationMs !== undefined && (
-        <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+        <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-fg-3">
           {formatDurationMs(item.durationMs)}
         </span>
       )}
     </>
   );
-  const rowClass = "flex w-full items-center gap-2 rounded-md py-1 text-left text-[var(--text-secondary)]";
+  const rowClass = "flex w-full items-center gap-2 rounded-md py-1 text-left text-fg-2";
   if (!item.outputPreview) return <div className={rowClass}>{row}</div>;
   return (
     <div>
-      <button type="button" className={`${rowClass} hover:bg-[var(--bg-hover)]`}
+      <button type="button" className={`${rowClass} hover:bg-surface-hover`}
         aria-expanded={outputOpen} onClick={() => setOutputOpen(!outputOpen)}>
         {row}
         <ChevronRight className={`h-3 w-3 shrink-0 ${outputOpen ? "rotate-90" : ""}`} aria-hidden />
@@ -125,7 +125,7 @@ function InspectionGroup({ items, paths, streaming, onOpenFile }: {
   return (
     <div>
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-        className="flex w-full items-center gap-2 rounded-md py-1 text-left text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]">
+        className="flex w-full items-center gap-2 rounded-md py-1 text-left text-fg-2 hover:bg-surface-hover">
         <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
         <span>
           {paths.length > 0 ? `Inspected ${paths.length} ${paths.length === 1 ? "file" : "files"}`
@@ -139,7 +139,7 @@ function InspectionGroup({ items, paths, streaming, onOpenFile }: {
             <div className="flex flex-wrap gap-1">
               {paths.map((path) => (
                 <button key={path} type="button" title={path} onClick={() => onOpenFile(path)}
-                  className="max-w-full truncate rounded-md bg-[var(--bg-card)] px-2 py-1 font-mono text-[11px] hairline">
+                  className="max-w-full truncate rounded-md bg-surface-raised px-2 py-1 font-mono text-[11px] hairline">
                   {path}
                 </button>
               ))}
@@ -211,7 +211,7 @@ export function ThinkingActivityPanel({
           userToggled.current = true;
           preserveAnchorDuringToggle(panel.current, () => setExpanded(!expanded));
         }}
-        className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-full px-2.5 text-left text-[12.5px] text-[var(--text-muted)] hairline enabled:hover:bg-[var(--bg-hover)]"
+        className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-full px-2.5 text-left text-[12.5px] text-fg-3 hairline enabled:hover:bg-surface-hover"
       >
         {hasError ? <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
           : <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden />}
@@ -225,7 +225,7 @@ export function ThinkingActivityPanel({
             <div className="pt-2"><LiveFileChips activity={activity} gitFiles={gitFiles} onOpenFileDiff={onOpenFileDiff} /></div>
           )}
           {groups.length > 0 && (
-            <div ref={timeline} className="mt-2 max-h-[240px] space-y-1.5 overflow-y-auto rounded-xl bg-[var(--bg-surface)] px-3.5 py-2.5 text-[12.5px] hairline thin-scroll scroll-chain">
+            <div ref={timeline} className="mt-2 max-h-[240px] space-y-1.5 overflow-y-auto rounded-xl bg-surface-raised px-3.5 py-2.5 text-[12.5px] hairline thin-scroll scroll-chain">
               {groups.map((group) => group.inspectionPaths ? (
                 <InspectionGroup key={group.key} items={group.items} paths={group.inspectionPaths}
                   streaming={streaming} onOpenFile={onOpenWorkspaceFile && ((path) => {

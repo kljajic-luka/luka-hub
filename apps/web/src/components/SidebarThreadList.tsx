@@ -33,24 +33,24 @@ export function StateGlyph({ row, size = 14 }: { row: Pick<SidebarRow, "state">;
     case "asks":
       return (
         <span aria-hidden className="flex shrink-0 items-center justify-center" style={box}>
-          <span className="h-[8px] w-[8px] rounded-full bg-[var(--status-warn)]" />
+          <span className="h-[8px] w-[8px] rounded-full bg-attention" />
         </span>
       );
     case "stopped":
       return (
         <span
           aria-hidden
-          className="flex shrink-0 items-center justify-center rounded-full border border-[var(--status-err)] text-[9px] font-bold leading-none text-[var(--status-err)]"
+          className="flex shrink-0 items-center justify-center rounded-full border border-danger text-[9px] font-bold leading-none text-danger-fg"
           style={box}
         >
           !
         </span>
       );
     case "review":
-      return <Sparkles aria-hidden className="shrink-0 text-[var(--accent-fg)]" style={box} />;
+      return <Sparkles aria-hidden className="shrink-0 text-accent-fg" style={box} />;
     case "working":
       return (
-        <svg aria-hidden viewBox="0 0 16 16" className="shrink-0 animate-spin text-[var(--accent-fg)] [animation-duration:2.4s]" style={box}>
+        <svg aria-hidden viewBox="0 0 16 16" className="shrink-0 animate-spin text-accent-fg [animation-duration:2.4s]" style={box}>
           <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
           <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" />
         </svg>
@@ -58,7 +58,7 @@ export function StateGlyph({ row, size = 14 }: { row: Pick<SidebarRow, "state">;
     case "finished":
     case "changes":
     case "ready":
-      return <Check aria-hidden className="shrink-0 text-[var(--status-ok)]" style={box} strokeWidth={2.4} />;
+      return <Check aria-hidden className="shrink-0 text-fg-2" style={box} strokeWidth={2.4} />;
     default:
       return <span aria-hidden className="shrink-0" style={box} />;
   }
@@ -74,12 +74,12 @@ function PlanBar({ done, total }: { done: number; total: number }) {
           <span
             key={i}
             className={`h-[6px] w-[5px] rounded-[1.5px] ${
-              i < filled ? "bg-[var(--accent-fg)]" : "border border-[var(--text-subtle)] opacity-60"
+              i < filled ? "bg-accent-fg" : "border border-fg-3 opacity-60"
             }`}
           />
         ))}
       </span>
-      <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
+      <span className="font-mono text-[10.5px] tabular-nums text-fg-3">
         <span className="sr-only">Plan </span>
         {done}/{total}
         <span className="sr-only"> steps done</span>
@@ -153,7 +153,7 @@ function ThreadRow({
   return (
     <div
       className={`group relative flex items-start rounded-[10px] transition-colors ${
-        active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
+        active ? "bg-surface-hover" : "hover:bg-surface-hover"
       }`}
     >
       {renaming ? (
@@ -196,14 +196,14 @@ function ThreadRow({
             <span
               key={t.title}
               className={`min-w-0 animate-[fade-in_240ms_ease-out] flex-1 truncate text-[13.5px] ${
-                active ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+                active ? "font-medium text-fg" : "text-fg-2"
               }`}
             >
               {t.title}
             </span>
             {row.readOnly && (
               <span
-                className="shrink-0 rounded-[5px] border border-[var(--border-hairline)] px-1 text-[10px] leading-[15px] text-[var(--text-muted)]"
+                className="shrink-0 rounded-[5px] border border-hairline px-1 text-[10px] leading-[15px] text-fg-3"
                 title="Read-only: the agent can read files but not change them"
               >
                 Read-only
@@ -211,7 +211,7 @@ function ThreadRow({
             )}
             {time && (
               <span
-                className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-subtle)] transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
+                className="shrink-0 font-mono text-[11px] tabular-nums text-fg-3 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
                 aria-hidden={row.live ? true : undefined}
               >
                 {time}
@@ -222,7 +222,7 @@ function ThreadRow({
             <span className="mt-0.5 flex items-center gap-2 pl-[22px] text-[11.5px]">
               <span
                 className={`min-w-0 flex-1 truncate ${
-                  row.group === "needs" ? "text-[var(--text-secondary)]" : "text-[var(--text-muted)]"
+                  row.group === "needs" ? "text-fg-2" : "text-fg-3"
                 }`}
                 title={row.line}
               >
@@ -231,7 +231,7 @@ function ThreadRow({
               {row.progress && <PlanBar done={row.progress.done} total={row.progress.total} />}
               {agent && (
                 <span
-                  className="shrink-0 rounded-[4px] bg-[var(--bg-card)] px-1 font-mono text-[10px] leading-[15px] text-[var(--text-muted)]"
+                  className="shrink-0 rounded-[4px] bg-surface-raised px-1 font-mono text-[10px] leading-[15px] text-fg-3"
                   title={agent.name}
                 >
                   <span aria-hidden>{agent.short}</span>
@@ -240,8 +240,8 @@ function ThreadRow({
               )}
               {row.diff && (
                 <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
-                  <span className="text-[var(--status-ok)]">+{row.diff.additions}</span>{" "}
-                  <span className="text-[var(--status-err)]">−{row.diff.deletions}</span>
+                  <span className="text-success-fg">+{row.diff.additions}</span>{" "}
+                  <span className="text-danger-fg">−{row.diff.deletions}</span>
                   <span className="sr-only">
                     {" "}
                     lines: {row.diff.additions} added, {row.diff.deletions} removed
@@ -254,12 +254,12 @@ function ThreadRow({
       )}
 
       {!renaming && confirmingDelete && (
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-[8px] bg-[var(--bg-sidebar)] pl-1">
+        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-[8px] bg-surface-sidebar pl-1">
           <button
             type="button"
             onClick={onConfirmDelete}
             aria-label={`Confirm delete thread ${t.title}`}
-            className="min-h-[32px] rounded-md bg-[var(--diff-del-bg)] px-2 text-[11px] font-medium text-[var(--status-err)] hover:opacity-90 [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
+            className="min-h-[32px] rounded-md bg-diff-del-bg px-2 text-[11px] font-medium text-danger-fg hover:opacity-90 [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
           >
             Delete
           </button>
@@ -267,7 +267,7 @@ function ThreadRow({
             type="button"
             onClick={onCancelDelete}
             aria-label="Cancel delete"
-            className="min-h-[32px] rounded-md px-1.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-active)] [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
+            className="min-h-[32px] rounded-md px-1.5 text-[11px] text-fg-3 hover:bg-surface-selected [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
           >
             No
           </button>
@@ -275,18 +275,18 @@ function ThreadRow({
       )}
 
       {!renaming && !confirmingDelete && menuOpen && (
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-[8px] bg-[var(--bg-sidebar)] pl-1 shadow-[var(--shadow-elevated)]">
+        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-[8px] bg-surface-sidebar pl-1 shadow-[var(--shadow-elevated)]">
           <button
             type="button"
             onClick={onStartRename}
-            className="min-h-[44px] rounded-md px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-active)]"
+            className="min-h-[44px] rounded-md px-3 text-[12px] font-medium text-fg hover:bg-surface-selected"
           >
             Rename
           </button>
           <button
             type="button"
             onClick={onAskDelete}
-            className="min-h-[44px] rounded-md px-3 text-[12px] font-medium text-[var(--status-err)] hover:bg-[var(--bg-active)]"
+            className="min-h-[44px] rounded-md px-3 text-[12px] font-medium text-danger-fg hover:bg-surface-selected"
           >
             Delete
           </button>
@@ -305,7 +305,7 @@ function ThreadRow({
               onClick={onStartRename}
               aria-label={`Rename thread ${t.title}`}
               title="Rename (F2)"
-              className="btn-icon btn-icon-sm !h-7 !w-7 bg-[var(--bg-hover)]"
+              className="btn-icon btn-icon-sm !h-7 !w-7 bg-surface-hover"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
@@ -313,7 +313,7 @@ function ThreadRow({
               type="button"
               onClick={onAskDelete}
               aria-label={`Delete thread ${t.title}`}
-              className="btn-icon btn-icon-sm !h-7 !w-7 bg-[var(--bg-hover)] hover:!text-[var(--status-err)]"
+              className="btn-icon btn-icon-sm !h-7 !w-7 bg-surface-hover hover:!text-danger-fg"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -423,7 +423,7 @@ export function SidebarThreadList({
                 aria-controls={listId}
                 title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
                 onClick={() => toggleGroup(group.id)}
-                className="flex min-h-[44px] w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] motion-reduce:transition-none sm:min-h-[24px]"
+                className="flex min-h-[44px] w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.06em] text-fg-3 transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-fg motion-reduce:transition-none sm:min-h-[24px]"
               >
                 <ChevronDown
                   aria-hidden
@@ -431,7 +431,7 @@ export function SidebarThreadList({
                 />
                 {group.label}
                 {(group.id !== "earlier" || isFolded) && (
-                  <span className="font-mono tabular-nums text-[var(--text-subtle)]">
+                  <span className="font-mono tabular-nums text-fg-3">
                     <span className="sr-only">, </span>
                     {group.rows.length}
                   </span>

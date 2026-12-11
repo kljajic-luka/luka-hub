@@ -43,7 +43,7 @@ export function HandoffSeamBar({
   }, [key, threadId, targetAgent, intent]);
 
   return (
-    <section aria-label="Agent handoff" className="mb-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 sm:px-3">
+    <section aria-label="Agent handoff" className="mb-2 rounded-2xl border border-hairline bg-surface-raised px-2.5 sm:px-3">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
         <div role="group" aria-label="Handoff intent" className="flex min-h-11 items-center gap-1 sm:min-h-9">
           {INTENTS.map((item) => (
@@ -54,8 +54,8 @@ export function HandoffSeamBar({
               onClick={() => onIntent(item.value)}
               className={`min-h-11 rounded-full px-2.5 text-xs font-medium sm:min-h-8 ${
                 intent === item.value
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-card)]"
+                  ? "bg-accent-tint text-accent-fg"
+                  : "text-fg-2 hover:bg-surface-raised"
               }`}
             >
               {item.label}
@@ -64,7 +64,7 @@ export function HandoffSeamBar({
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2">
           {preview && (
-            <span className="rounded-full bg-[var(--bg-card)] px-2 py-1 text-[11px] text-[var(--text-secondary)]">
+            <span className="rounded-full bg-surface-raised px-2 py-1 text-[11px] text-fg-2">
               {preview.syncMode === "resume_delta" ? "Warm Resume + Delta" : "Fresh + Ledger"}
               {briefOverride === undefined && <> · ~{preview.budget.estimatedTokens} tokens</>}
             </span>
@@ -74,7 +74,7 @@ export function HandoffSeamBar({
             aria-expanded={open}
             aria-controls={previewId}
             onClick={() => setOpen((previous) => !previous)}
-            className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-card)] sm:min-h-8"
+            className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-left text-xs font-medium text-fg hover:bg-surface-raised sm:min-h-8"
           >
             Preview / Edit handoff brief
             <ChevronDown aria-hidden className={`h-3.5 w-3.5 shrink-0 ${open ? "rotate-180" : ""}`} />
@@ -91,7 +91,7 @@ export function HandoffSeamBar({
               onChange={(event) => onOverride(event.target.value === preview.editableBriefMarkdown ? undefined : event.target.value)}
               rows={6}
               spellCheck={false}
-              className="block max-h-[24dvh] w-full resize-y rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2.5 py-2 font-mono text-base text-[var(--text-primary)] sm:text-xs"
+              className="block max-h-[24dvh] w-full resize-y rounded-lg border border-hairline bg-surface-raised px-2.5 py-2 font-mono text-base text-fg sm:text-xs"
             />
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               <CopyFieldButton
@@ -107,11 +107,11 @@ export function HandoffSeamBar({
             </div>
           </>
         ) : current?.error ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-fg-2">
             <span role="status">{current.error}</span>
             <button type="button" className="btn btn-ghost btn-sm min-h-11 sm:min-h-8" onClick={() => setRetry((count) => count + 1)}>Retry preview</button>
           </div>
-        ) : <p role="status" className="py-1 text-xs text-[var(--text-secondary)]">Preparing preview…</p>}
+        ) : <p role="status" className="py-1 text-xs text-fg-2">Preparing preview…</p>}
       </div>
     </section>
   );

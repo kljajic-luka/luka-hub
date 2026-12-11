@@ -66,14 +66,14 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
   }
 
   return (
-    <div className="group relative flex w-full flex-col overflow-hidden rounded-xl bg-[var(--bg-surface)] transition-colors hover:bg-[var(--bg-hover)] hairline">
+    <div className="group relative flex w-full flex-col overflow-hidden rounded-xl bg-surface-raised transition-colors hover:bg-surface-hover hairline">
       <button
         type="button"
         onClick={() => onOpen(output)}
         className="flex w-full flex-col text-left"
       >
         {output.kind === "image" && !compact && (
-          <div className="relative flex h-40 w-full items-center justify-center overflow-hidden bg-[var(--bg-canvas)]">
+          <div className="relative flex h-40 w-full items-center justify-center overflow-hidden bg-surface-canvas">
             <img
               src={url}
               alt={output.title}
@@ -84,7 +84,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
         )}
 
         {output.kind === "report" && output.previewText && !compact && (
-          <div className="line-clamp-3 border-b border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+          <div className="line-clamp-3 border-b border-hairline bg-surface-raised px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-fg-3">
             {output.previewText}
           </div>
         )}
@@ -95,18 +95,18 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
               src={url}
               alt={output.title}
               loading="lazy"
-              className="h-9 w-9 shrink-0 rounded-lg bg-[var(--bg-canvas)] object-cover"
+              className="h-9 w-9 shrink-0 rounded-lg bg-surface-canvas object-cover"
             />
           ) : (
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-card)] text-[var(--text-secondary)]">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-raised text-fg-2">
               <Icon className="h-4 w-4" />
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+            <div className="truncate text-[13px] font-medium text-fg">
               {output.title}
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-subtle)]">
+            <div className="flex items-center gap-1.5 text-[11px] text-fg-3">
               <span className="uppercase">{output.kind}</span>
               <span>·</span>
               <span className="truncate font-mono">{output.filename}</span>
@@ -136,10 +136,10 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
                 ? "Copy failed"
                 : "Copy file contents"
           }
-          className="btn-icon btn-icon-sm absolute right-2 bottom-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          className="btn-icon btn-icon-sm absolute right-2 bottom-2.5 text-fg-3 hover:text-fg"
         >
           {copyStatus === "copied" ? (
-            <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+            <Check className="h-3.5 w-3.5 text-success-fg" />
           ) : (
             <Copy className="h-3.5 w-3.5" />
           )}

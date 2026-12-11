@@ -6,9 +6,9 @@
  *   skip     not run; `until` names the slice that turns it on
  */
 export const CHECKS = {
-  "contrast": { mode: "skip", until: "A1", title: "Contrast matrix: text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light" },
+  "contrast": { mode: "enforce", title: "Contrast matrix: text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light" },
   "token-lint": { mode: "enforce", title: "No raw colours or ad-hoc radii beyond the baseline" },
-  "idle-chroma": { mode: "report", until: "A1", title: "No saturated colour at rest except the focus ring and Needs you" },
+  "idle-chroma": { mode: "enforce", title: "No saturated colour at rest except the focus ring and Needs you" },
   "webfonts": { mode: "report", until: "A2", title: "0 webfont requests" },
   "keyboard-motion": { mode: "report", until: "E1", title: "No running animations after ⌘K, ↑/↓ and ⌥⌘I" },
   "sidebar-row-height": { mode: "skip", until: "B1", title: "Sidebar rows are 28 px" },

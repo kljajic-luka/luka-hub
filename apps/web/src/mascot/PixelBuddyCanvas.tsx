@@ -216,6 +216,7 @@ export function PixelBuddyCanvas({
       }}
       aria-hidden
       data-mascot-renderer="pixel-rig"
+      data-craft-allow-color="companion art"
     >
       <canvas
         ref={canvasRef}
