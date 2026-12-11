@@ -9,7 +9,6 @@ import {
   holdSidebarPlacement,
   placementOf,
   type SidebarGroup,
-  type SidebarGroupId,
   type SidebarPlacement,
   type SidebarRow,
   type SidebarRowState
@@ -278,7 +277,14 @@ interface SidebarThreadListProps {
   onSelectThread: (thread: ThreadRecord) => void;
   onDeleteThread: (threadId: string) => void;
   onRenameThread?: (threadId: string, title: string) => void;
+  /** A project's own list under its row: no group heading, no folding. */
+  headerless?: boolean;
+  /** Rows beyond this many hide behind "Show N more" (newest first). */
+  limit?: number;
 }
+
+/** The Needs you and Running sections lead with a row-sized summary: glyph, label, count (report 5.2). */
+const SUMMARY_GLYPH: Record<string, SidebarRowState> = { needs: "needs-you", working: "working" };
 
 export function SidebarThreadList({
   groups,
@@ -286,8 +292,11 @@ export function SidebarThreadList({
   isThreadView,
   onSelectThread,
   onDeleteThread,
-  onRenameThread
+  onRenameThread,
+  headerless = false,
+  limit
 }: SidebarThreadListProps) {
+  const [showAll, setShowAll] = useState(false);
   const baseId = useId();
   const [held, setHeld] = useState<SidebarPlacement | null>(null);
   const hovering = useRef(false);
@@ -296,8 +305,8 @@ export function SidebarThreadList({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
-  const [folded, setFolded] = useState<Set<SidebarGroupId>>(() => readFoldedGroups());
-  const toggleGroup = (id: SidebarGroupId) =>
+  const [folded, setFolded] = useState<Set<string>>(() => readFoldedGroups());
+  const toggleGroup = (id: string) =>
     setFolded((prev) => {
       const next = toggleFolded(prev, id);
       writeFoldedGroups(next);
@@ -310,7 +319,7 @@ export function SidebarThreadList({
   }, [confirmDeleteId]);
 
   const shown = useMemo(() => (held ? holdSidebarPlacement(held, groups) : groups), [held, groups]);
-  const anyLive = groups.some((g) => g.id === "working");
+  const anyLive = groups.some((g) => g.rows.some((r) => r.live));
   const now = useNow(anyLive);
 
   // Renaming holds the layout too, so the field never jumps away under the cursor.
@@ -325,7 +334,7 @@ export function SidebarThreadList({
   return (
     <div
       ref={containerRef}
-      className="space-y-3"
+      className={headerless ? "" : "space-y-3"}
       onPointerEnter={(e) => {
         if (e.pointerType === "touch") return;
         hovering.current = true;
@@ -349,35 +358,61 @@ export function SidebarThreadList({
       {shown.map((group) => {
         const headingId = `${baseId}-${group.id}`;
         const listId = `${headingId}-rows`;
-        const isFolded = folded.has(group.id);
+        const isFolded = !headerless && folded.has(group.id);
+        const cap = limit !== undefined && !showAll ? limit : Infinity;
+        const visibleRows = group.rows.slice(0, cap);
+        const hiddenCount = group.rows.length - visibleRows.length;
         return (
-          <div key={group.id} role="group" aria-labelledby={headingId}>
-            <h3 className="px-1">
-              <button
-                type="button"
-                id={headingId}
-                aria-expanded={!isFolded}
-                aria-controls={listId}
-                title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
-                onClick={() => toggleGroup(group.id)}
-                className="flex min-h-[44px] w-full items-center gap-1.5 rounded-sm px-1.5 text-left text-caption font-semibold uppercase tracking-[0.06em] text-fg-3 transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-fg motion-reduce:transition-none sm:min-h-[24px]"
-              >
-                <ChevronDown
-                  aria-hidden
-                  className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${isFolded ? "-rotate-90" : ""}`}
-                />
-                {group.label}
-                {(group.id !== "earlier" || isFolded) && (
-                  <span className="font-mono tabular-nums text-fg-3">
+          <div key={group.id} role="group" {...(headerless ? { "aria-label": group.label } : { "aria-labelledby": headingId })}>
+            {headerless ? null : SUMMARY_GLYPH[group.id] ? (
+              <h3>
+                <button
+                  type="button"
+                  id={headingId}
+                  data-craft="sidebar-row"
+                  aria-expanded={!isFolded}
+                  aria-controls={listId}
+                  title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
+                  onClick={() => toggleGroup(group.id)}
+                  className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui font-semibold text-fg transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
+                >
+                  <StateGlyph state={SUMMARY_GLYPH[group.id]!} />
+                  <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                  <span className={`font-mono text-meta tabular-nums ${group.id === "needs" ? "text-attention" : "text-fg-3"}`}>
                     <span className="sr-only">, </span>
                     {group.rows.length}
                   </span>
-                )}
-                {isFolded && <span className="sr-only">, folded</span>}
-              </button>
-            </h3>
+                  {isFolded && <span className="sr-only">, folded</span>}
+                </button>
+              </h3>
+            ) : (
+              <h3 className="px-1">
+                <button
+                  type="button"
+                  id={headingId}
+                  aria-expanded={!isFolded}
+                  aria-controls={listId}
+                  title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
+                  onClick={() => toggleGroup(group.id)}
+                  className="flex min-h-[44px] w-full items-center gap-1.5 rounded-sm px-1.5 text-left text-caption font-semibold uppercase tracking-[0.06em] text-fg-3 transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-fg motion-reduce:transition-none sm:min-h-[24px]"
+                >
+                  <ChevronDown
+                    aria-hidden
+                    className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${isFolded ? "-rotate-90" : ""}`}
+                  />
+                  {group.label}
+                  {(group.id !== "earlier" || isFolded) && (
+                    <span className="font-mono tabular-nums text-fg-3">
+                      <span className="sr-only">, </span>
+                      {group.rows.length}
+                    </span>
+                  )}
+                  {isFolded && <span className="sr-only">, folded</span>}
+                </button>
+              </h3>
+            )}
             <div id={listId} hidden={isFolded} className="space-y-0.5">
-              {group.rows.map((row) => (
+              {visibleRows.map((row) => (
                 <ThreadRow
                   key={row.thread.id}
                   row={row}
@@ -411,6 +446,17 @@ export function SidebarThreadList({
                   onCancelDelete={() => setConfirmDeleteId(null)}
                 />
               ))}
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  data-craft="sidebar-row"
+                  onClick={() => setShowAll(true)}
+                  className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)]"
+                >
+                  <span aria-hidden className="status-slot" />
+                  Show {hiddenCount} older…
+                </button>
+              )}
             </div>
           </div>
         );

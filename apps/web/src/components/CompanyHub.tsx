@@ -31,6 +31,8 @@ import { HubUpdateCard } from "./HubUpdateCard.tsx";
 import { MorningBriefCard } from "./MorningBriefCard.tsx";
 import { StartProjectCard } from "./StartProjectCard.tsx";
 import type { ResumableThread, ResumeReason } from "../utils/resumableThreads.ts";
+import type { StatusQueues } from "../utils/needsYou.ts";
+import { HomeStatusLists } from "./HomeStatusLists.tsx";
 
 interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
@@ -59,6 +61,9 @@ interface CompanyHubProps {
   onOpenBrainTab: () => void;
   autoRunState?: AutoRunState | null;
   onOpenAutoRuns?: () => void;
+  /** Needs you and Running, from the hub's status store (ADR 0048 B2). */
+  statusQueues?: StatusQueues;
+  onOpenThread?: (thread: ThreadRecord) => void;
 }
 
 const VISIBLE_RESUMABLE_THREADS = 4;
@@ -200,7 +205,9 @@ export function CompanyHub({
   onSaveRoles,
   onOpenBrainTab,
   autoRunState,
-  onOpenAutoRuns
+  onOpenAutoRuns,
+  statusQueues,
+  onOpenThread
 }: CompanyHubProps) {
   const [showAllResumable, setShowAllResumable] = useState(false);
   const [inboxFilter, setInboxFilter] = useState<"all" | "needs-you" | "reviews" | "auto-runs">("all");
@@ -313,6 +320,10 @@ export function CompanyHub({
           </p>
         </header>
 
+        {statusQueues && onOpenThread && (
+          <HomeStatusLists queues={statusQueues} workspaces={workspaces} onOpenThread={onOpenThread} />
+        )}
+
         {/* Day one: nothing to resume yet, so the first thing offered is turning an intention into work. */}
         {repoWorkspaces.length === 0 && (
           <StartProjectCard prominent agents={agents} accounts={accounts} onStart={onStartProject} />
@@ -338,8 +349,9 @@ export function CompanyHub({
                   [
                     { id: "all", label: "All", count: resumableThreads.length },
                     {
+                      // "Needs you" is the list above (the hub's status); this chip is the rest to follow up.
                       id: "needs-you",
-                      label: "Needs you",
+                      label: "Follow up",
                       count: resumableThreads.filter((r) => r.reason === "Needs reply" || r.reason === "Stopped" || r.reason === "Ready to merge").length
                     },
                     {

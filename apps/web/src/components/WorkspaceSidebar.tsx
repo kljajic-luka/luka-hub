@@ -1,4 +1,5 @@
 import {
+  ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Home,
@@ -9,7 +10,7 @@ import {
   Search,
   Sun
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AuthIdentity,
   MascotState,
@@ -24,7 +25,20 @@ import type { ThreadStatusView } from "../api.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { usePullToRefresh } from "../utils/pullToRefresh.ts";
 import { PROJECT_COLORS } from "../types.ts";
-import { buildSidebarGroups, STATE_LABELS, STATE_URGENCY, threadStateOf, type SidebarRow, type SidebarRowState } from "../utils/sidebarGroups.ts";
+import { readOpenProjects, writeOpenProjects } from "../utils/sidebarFold.ts";
+import { statusQueues } from "../utils/needsYou.ts";
+import {
+  buildSidebarGroups,
+  classifySidebarRow,
+  SIDEBAR_GROUP_LABELS,
+  sortByRecent,
+  STATE_LABELS,
+  STATE_URGENCY,
+  threadStateOf,
+  type SidebarGroup,
+  type SidebarRow,
+  type SidebarRowState
+} from "../utils/sidebarGroups.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 import { SidebarThreadList, StateGlyph } from "./SidebarThreadList.tsx";
 
@@ -85,6 +99,9 @@ function ProjectDot({ color }: { color: ProjectColor | null | undefined }) {
     </span>
   );
 }
+
+/** Newest threads shown under an open project before "Show N older…" (B4 adds aging). */
+const PROJECT_ROW_LIMIT = 8;
 
 /** What the project row's tooltip lists: neutral counts, never a colour (principle P1). */
 function projectNotes(ws: WorkspaceWithMeta, reviewCount: number): string[] {
@@ -152,9 +169,6 @@ export function WorkspaceSidebar({
   const listRef = useRef<HTMLDivElement>(null);
   const [colorMenuFor, setColorMenuFor] = useState<string | null>(null);
   const pull = usePullToRefresh(listRef, collapsed ? undefined : onRefresh);
-  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
-  const threadsHeading =
-    viewMode === "hub" ? "Threads" : activeWorkspace ? `${activeWorkspace.name} threads` : "Threads";
   const defaultNewThreadWsId =
     viewMode === "hub"
       ? (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId)
@@ -200,10 +214,50 @@ export function WorkspaceSidebar({
     return new Map([...byWs].map(([id, states]) => [id, mostUrgent(states)]));
   }, [threads, allGroups.running, threadStatuses]);
 
-  const groups = useMemo(() => {
-    const scoped = viewMode === "hub" ? threads : threads.filter((t) => t.workspaceId === activeWorkspaceId);
-    return buildSidebarGroups(scoped, { ...allGroups.signals, ...(viewMode === "hub" ? { earlierLimit: 8 } : {}) });
-  }, [threads, viewMode, activeWorkspaceId, allGroups]);
+  // Needs you and Running across every project, from the hub's status store (ADR 0048 B2).
+  const topGroups = useMemo(() => {
+    const q = statusQueues(threads, allGroups.signals);
+    const out: SidebarGroup[] = [];
+    if (q.needsYou.length) out.push({ id: "needs", label: SIDEBAR_GROUP_LABELS.needs, rows: q.needsYou });
+    if (q.running.length) out.push({ id: "working", label: SIDEBAR_GROUP_LABELS.working, rows: q.running });
+    return out;
+  }, [threads, allGroups]);
+
+  /** Each project's threads, newest first. */
+  const projectRows = useMemo(() => {
+    const byWs = new Map<string, SidebarRow[]>();
+    for (const t of threads) {
+      if (t.autoRunId) continue;
+      const list = byWs.get(t.workspaceId) ?? [];
+      list.push(classifySidebarRow(t, allGroups.signals));
+      byWs.set(t.workspaceId, list);
+    }
+    for (const rows of byWs.values()) sortByRecent(rows);
+    return byWs;
+  }, [threads, allGroups]);
+
+  // Open projects: Luka's choice once he opens or closes one. Until then the tree opens the
+  // active project and every project with something going on (any state but idle).
+  const [chosenOpen, setChosenOpen] = useState<Set<string> | null>(() => readOpenProjects());
+  const autoOpen = useMemo(() => {
+    const out = new Set<string>();
+    if (viewMode === "thread" && activeWorkspaceId) out.add(activeWorkspaceId);
+    for (const [id, state] of projectState) if (state !== "idle") out.add(id);
+    return out;
+  }, [projectState, viewMode, activeWorkspaceId]);
+  const openProjects = chosenOpen ?? autoOpen;
+  const toggleProject = (id: string, open?: boolean) => {
+    const next = new Set(openProjects);
+    if (open ?? !next.has(id)) next.add(id);
+    else next.delete(id);
+    writeOpenProjects(next);
+    setChosenOpen(next);
+  };
+  // Moving to another project's thread opens that project, so the selected row is visible.
+  useEffect(() => {
+    if (viewMode !== "thread" || !activeWorkspaceId) return;
+    setChosenOpen((prev) => (prev === null || prev.has(activeWorkspaceId) ? prev : new Set([...prev, activeWorkspaceId])));
+  }, [activeWorkspaceId, viewMode]);
 
   if (collapsed) {
     // The rail shows what needs attention across every project, in the same groups.
@@ -413,18 +467,43 @@ export function WorkspaceSidebar({
           </button>
         </nav>
 
-        {/* Projects: names only, an optional colour dot, the most urgent thread state on the right. */}
-        <section>
-          <div className="eyebrow px-2 pb-1.5">Projects</div>
+        {/* What needs Luka and what is running, across every project (ADR 0048 B2); hidden when empty. */}
+        {topGroups.length > 0 && (
+          <SidebarThreadList
+            groups={topGroups}
+            activeThreadId={activeThreadId}
+            isThreadView={viewMode === "thread"}
+            onSelectThread={onSelectThread}
+            onDeleteThread={onDeleteThread}
+            onRenameThread={onRenameThread}
+          />
+        )}
+
+        {/* Projects → threads, two levels (report 5.2). A closed project shows its most urgent thread state. */}
+        <section aria-label="Projects">
+          <div className="flex items-center justify-between pb-1.5 pl-2 pr-1">
+            <h2 className="eyebrow">Projects</h2>
+            <button
+              type="button"
+              onClick={() => onNewThread(defaultNewThreadWsId)}
+              title="New thread"
+              aria-label="New thread"
+              className="btn-icon btn-icon-sm !h-6 !w-6"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </div>
           <div className="space-y-0.5">
             {workspaces.map((ws) => {
               const active = ws.id === activeWorkspaceId && viewMode === "thread";
               const wsState = projectState.get(ws.id) ?? "idle";
               const notes = projectNotes(ws, reviewCountByWorkspace.get(ws.id) ?? 0);
               const menuOpen = colorMenuFor === ws.id;
+              const isOpen = openProjects.has(ws.id);
+              const rows = projectRows.get(ws.id) ?? [];
               return (
+                <div key={ws.id}>
                 <div
-                  key={ws.id}
                   data-craft="sidebar-row"
                   className={`group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors lg:h-[var(--row-h)] ${
                     active ? "bg-surface-selected" : "hover:bg-surface-hover"
@@ -432,15 +511,27 @@ export function WorkspaceSidebar({
                 >
                   <button
                     type="button"
-                    onClick={() => onSelectWorkspace(ws.id)}
+                    onClick={() => toggleProject(ws.id)}
+                    aria-expanded={isOpen}
+                    aria-label={isOpen ? `Close ${ws.name}` : `Open ${ws.name}`}
+                    className="flex h-full w-6 shrink-0 items-center justify-center rounded-sm pl-1 text-fg-3 hover:text-fg"
+                  >
+                    <ChevronRight aria-hidden className={`h-3 w-3 transition-transform duration-150 motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleProject(ws.id, true);
+                      onSelectWorkspace(ws.id);
+                    }}
                     aria-current={active ? "page" : undefined}
                     title={[ws.name, ...notes].join("\n")}
-                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-left text-ui"
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 text-left text-ui"
                   >
-                    <ProjectDot color={ws.color} />
+                    {ws.color && <ProjectDot color={ws.color} />}
                     <span className={`min-w-0 flex-1 truncate font-semibold ${active ? "text-fg" : "text-fg-2"}`}>{ws.name}</span>
                     {notes.length > 0 && <span className="sr-only">. {notes.join(". ")}</span>}
-                    {wsState !== "idle" && (
+                    {wsState !== "idle" && !isOpen && (
                       <span className="transition-opacity [@media(hover:hover)]:group-hover:opacity-0">
                         <span className="sr-only">, {STATE_LABELS[wsState]}</span>
                         <StateGlyph state={wsState} />
@@ -497,45 +588,38 @@ export function WorkspaceSidebar({
                     </div>
                   )}
                 </div>
+                {isOpen && (
+                  <div className="pl-3">
+                    {rows.length === 0 ? (
+                      <button
+                        type="button"
+                        data-craft="sidebar-row"
+                        onClick={() => onNewThread(ws.id)}
+                        className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)]"
+                      >
+                        <span aria-hidden className="status-slot" />
+                        No threads yet · Start one
+                      </button>
+                    ) : (
+                      <SidebarThreadList
+                        groups={[{ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }]}
+                        headerless
+                        limit={PROJECT_ROW_LIMIT}
+                        activeThreadId={activeThreadId}
+                        isThreadView={viewMode === "thread"}
+                        onSelectThread={onSelectThread}
+                        onDeleteThread={onDeleteThread}
+                        onRenameThread={onRenameThread}
+                      />
+                    )}
+                  </div>
+                )}
+                </div>
               );
             })}
           </div>
         </section>
 
-        {/* Threads, status first (ADR 0038): Needs you, Working, Done, Earlier */}
-        <section aria-label={threadsHeading}>
-          <div className="flex items-center justify-between pb-1.5 pl-2.5 pr-1">
-            <h2 className="eyebrow truncate">{threadsHeading}</h2>
-            <button
-              type="button"
-              onClick={() => onNewThread(defaultNewThreadWsId)}
-              title="New thread"
-              aria-label="New thread"
-              className="btn-icon btn-icon-sm !h-7 !w-7"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
-
-          {groups.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => onNewThread(defaultNewThreadWsId)}
-              className="min-h-[44px] w-full rounded-md px-2.5 py-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:min-h-0"
-            >
-              Start the first thread
-            </button>
-          ) : (
-            <SidebarThreadList
-              groups={groups}
-              activeThreadId={activeThreadId}
-              isThreadView={viewMode === "thread"}
-              onSelectThread={onSelectThread}
-              onDeleteThread={onDeleteThread}
-              onRenameThread={onRenameThread}
-            />
-          )}
-        </section>
         </div>
       </div>
 
