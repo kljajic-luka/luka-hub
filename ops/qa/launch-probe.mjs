@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /* global console, URL, setTimeout, clearTimeout */
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { compileMacApp } from "../mac-compile.mjs";
 import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
 
 process.removeAllListeners("warning");
@@ -35,7 +36,7 @@ let hub;
 try {
   console.log(`launch-probe: build ${ensureBuild(scratch)}`);
   const bin = path.join(scratch, "LukaHub");
-  execFileSync("/usr/bin/swiftc", ["-O", "-framework", "Cocoa", "-framework", "WebKit", "-framework", "IOKit", "-framework", "UserNotifications", path.join(ROOT, "apps/mac/Sources/main.swift"), "-o", bin], { stdio: "inherit" });
+  compileMacApp(ROOT, bin);
   hub = await bootHub(scratch, {});
   const port = new URL(hub.base).port;
   const results = [];

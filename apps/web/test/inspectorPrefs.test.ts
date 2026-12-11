@@ -3,7 +3,6 @@ import {
   INSPECTOR_WIDTH_DEFAULT,
   clampInspectorWidth,
   inspectorLayout,
-  inspectorShortcut,
   readInspectorPrefs,
   writeInspectorPrefs
 } from "../src/utils/inspectorPrefs.ts";
@@ -16,15 +15,6 @@ function memoryStorage() {
     map
   };
 }
-
-const key = (code: string, mods: Partial<Record<"altKey" | "metaKey" | "ctrlKey" | "shiftKey", boolean>> = {}) => ({
-  code,
-  altKey: false,
-  metaKey: false,
-  ctrlKey: false,
-  shiftKey: false,
-  ...mods
-});
 
 describe("inspector prefs (ADR 0048 D1)", () => {
   it("starts closed at 340 px on the overview", () => {
@@ -58,17 +48,5 @@ describe("inspector prefs (ADR 0048 D1)", () => {
     expect(inspectorLayout(1024)).toBe("overlay");
     expect(inspectorLayout(1023)).toBe("sheet");
     expect(inspectorLayout(390)).toBe("sheet");
-  });
-
-  it("reads ⌥⌘I and ⌥⌘1–4 from the key code", () => {
-    expect(inspectorShortcut(key("KeyI", { altKey: true, metaKey: true }))).toEqual({ kind: "toggle" });
-    expect(inspectorShortcut(key("KeyI", { altKey: true, ctrlKey: true }))).toEqual({ kind: "toggle" });
-    expect(inspectorShortcut(key("Digit1", { altKey: true, metaKey: true }))).toEqual({ kind: "view", view: "changes" });
-    expect(inspectorShortcut(key("Digit4", { altKey: true, metaKey: true }))).toEqual({ kind: "view", view: "health" });
-    expect(inspectorShortcut(key("Digit5", { altKey: true, metaKey: true }))).toBeNull();
-    expect(inspectorShortcut(key("KeyI", { metaKey: true }))).toBeNull();
-    expect(inspectorShortcut(key("KeyI", { altKey: true, metaKey: true, shiftKey: true }))).toBeNull();
-    expect(inspectorShortcut(key("KeyD", { metaKey: true, shiftKey: true }))).toEqual({ kind: "changes" });
-    expect(inspectorShortcut(key("KeyD", { metaKey: true }))).toBeNull();
   });
 });

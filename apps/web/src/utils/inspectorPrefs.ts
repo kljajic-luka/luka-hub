@@ -95,24 +95,3 @@ export function inspectorLayout(windowWidth: number): InspectorLayout {
   if (windowWidth >= INSPECTOR_PANEL_MIN) return "overlay";
   return "sheet";
 }
-
-export type InspectorShortcut =
-  | { kind: "toggle" }
-  | { kind: "changes" }
-  | { kind: "view"; view: InspectorDetailView };
-
-type KeyLike = Pick<KeyboardEvent, "code" | "altKey" | "metaKey" | "ctrlKey" | "shiftKey">;
-
-/**
- * ⌥⌘I shows or hides the inspector (Apple's naming); ⌥⌘1–4 open Changes, Files, Context and
- * Health. Read from `code`, because ⌥ changes `key` on a Mac keyboard. ⌃ stands in for ⌘ off a Mac.
- */
-export function inspectorShortcut(e: KeyLike): InspectorShortcut | null {
-  // ⌘⇧D opens Changes, as in Claude Code desktop (report 5.4).
-  if (e.code === "KeyD" && e.shiftKey && !e.altKey && (e.metaKey || e.ctrlKey)) return { kind: "changes" };
-  if (!e.altKey || e.shiftKey || !(e.metaKey || e.ctrlKey)) return null;
-  if (e.code === "KeyI") return { kind: "toggle" };
-  const digit = /^Digit([1-4])$/.exec(e.code);
-  if (digit) return { kind: "view", view: INSPECTOR_DETAIL_VIEWS[Number(digit[1]) - 1]! };
-  return null;
-}

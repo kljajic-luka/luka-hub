@@ -37,6 +37,7 @@ import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { classifyStep, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
+import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
@@ -246,6 +247,25 @@ const MessageRow = memo(function MessageRow({
     [streamedText, isStreamingThis]
   );
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
+  // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
+  const handoffEntries: MenuEntry[] = [
+    ...(["claude", "antigravity"] as const).map((id) => ({ label: getAgentVisual(id).shortName, disabled: busy, run: () => void onHandoff(msg, id) })),
+    personas.length > 0 && "separator",
+    ...personas.map((p) => ({ label: p.handle, disabled: busy, run: () => void onHandoff(msg, "persona", p.id) }))
+  ];
+  const captureOff = busy || capturingKind !== null;
+  const captureEntries: MenuEntry[] = [
+    { label: "Save as Idea", disabled: captureOff, run: () => void onCapture(msg, "idea") },
+    { label: "Draft ADR", disabled: captureOff, run: () => void onCapture(msg, "adr") },
+    { label: "Update STATE.md", disabled: captureOff, run: () => void onCapture(msg, "state") },
+    ...(onCopyForGrok ? ["separator" as const, { label: "Copy for Grok", run: () => void onCopyForGrok(msg) }] : [])
+  ];
+  const messageMenuEntries: MenuEntry[] = [
+    { label: "Copy Message", run: () => void onCopyText(msg.id, msg.content) },
+    { label: "Hand Off To", items: handoffEntries },
+    "separator",
+    ...captureEntries
+  ];
   const finishedAt =
     msg.role === "assistant" && !isPendingGrok && !isStreamingThis
       ? finishedAtMs(msg.createdAt, meta.lastEventAt)
@@ -352,7 +372,16 @@ const MessageRow = memo(function MessageRow({
   const isIconOnlyBrand = !meta.personaHandle && (visual.id === "antigravity" || visual.id === "claude");
 
   return (
-    <article data-message-id={msg.id} className={`group ${rowClass}`}>
+    <article
+      data-message-id={msg.id}
+      className={`group ${rowClass}`}
+      onContextMenu={(e) => {
+        // On text WebKit's menu (Copy, Look Up) is the right one; beside it, the reply's own.
+        if (!showActions || !macMenus() || keepsWebKitMenu(e.target, String(window.getSelection() ?? ""))) return;
+        e.preventDefault();
+        showNativeMenu({ x: e.clientX, y: e.clientY }, messageMenuEntries);
+      }}
+    >
       {/* Speaker line */}
       <div className="mb-2 flex min-w-0 items-center gap-2">
         <span
@@ -674,6 +703,9 @@ const MessageRow = memo(function MessageRow({
                 disabled={busy}
                 className="btn btn-ghost btn-sm hit-44"
                 aria-label="Hand off to another agent"
+                onClick={(e) => {
+                  if (showNativeMenuFrom(e.currentTarget, handoffEntries)) e.preventDefault();
+                }}
               >
                 <ArrowRightLeft className="h-3.5 w-3.5" />
                 Hand off
@@ -713,7 +745,15 @@ const MessageRow = memo(function MessageRow({
 
           <Popover.Root>
             <Popover.Trigger asChild>
-              <button type="button" className="btn-icon btn-icon-sm" aria-label="More actions" title="More">
+              <button
+                type="button"
+                className="btn-icon btn-icon-sm"
+                aria-label="More actions"
+                title="More"
+                onClick={(e) => {
+                  if (showNativeMenuFrom(e.currentTarget, captureEntries)) e.preventDefault();
+                }}
+              >
                 <MoreHorizontal className="h-4 w-4" />
               </button>
             </Popover.Trigger>
