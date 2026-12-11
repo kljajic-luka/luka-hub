@@ -784,7 +784,7 @@ export function InspectorPanel({
                             ["pr", "PR & CI"]
                           ] as const
                         ).map(([key, label]) => (
-                          <label key={key} className="flex min-h-[36px] cursor-pointer items-center gap-2 text-fg-2">
+                          <label key={key} className="flex min-h-[36px] items-center gap-2 text-fg-2">
                             <input
                               type="checkbox"
                               disabled={pushBusy}
@@ -799,7 +799,7 @@ export function InspectorPanel({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2 text-meta">
-                        <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-fg-2">
+                        <label className="flex min-h-[36px] items-center gap-2 text-fg-2">
                           <input
                             type="checkbox"
                             disabled={pushBusy}
@@ -813,7 +813,7 @@ export function InspectorPanel({
                           </span>
                         </label>
                         {pushState.settings.quietHours.enabled && (
-                          <label className="flex cursor-pointer items-center gap-1.5 text-caption text-fg-3">
+                          <label className="flex items-center gap-1.5 text-caption text-fg-3">
                             <input
                               type="checkbox"
                               disabled={pushBusy}
@@ -847,7 +847,7 @@ export function InspectorPanel({
               )}
 
               <details className="group mt-3">
-                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-meta text-fg-3 hover:text-fg">
+                <summary className="flex list-none items-center gap-1.5 text-meta text-fg-3 hover:text-fg">
                   <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
                   Access token
                   <span className="ml-auto font-mono text-caption text-fg-3">

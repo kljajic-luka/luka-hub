@@ -2,6 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import "./styles.css";
+import { installBeepGuard } from "./utils/macKeys.ts";
+
+// Before any other key listener: a stray key press outside a field must not beep (ADR 0048 A3).
+installBeepGuard();
 
 // Recover once if a freshly deployed build invalidated a lazy chunk URL.
 window.addEventListener("vite:preloadError", (event) => {

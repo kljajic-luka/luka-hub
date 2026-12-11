@@ -213,8 +213,38 @@
     border-color: var(--color-hairline);
   }
 
-  button {
+  /*
+   * Mac conventions (ADR 0048 A3, report 6 items 1-4): the arrow cursor everywhere (the
+   * pointing hand only for links that open a browser), chrome text cannot be selected
+   * (message content, code and inputs can), no rubber-banding of the whole page.
+   */
+  html {
+    cursor: default;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  a[href^="http"],
+  a[target="_blank"] {
     cursor: pointer;
+  }
+  .md,
+  pre,
+  code,
+  input,
+  textarea,
+  [contenteditable="true"],
+  [data-message-id],
+  [data-diff-line],
+  [data-selectable] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+  [data-message-id] button,
+  [data-message-id] [role="button"] {
+    -webkit-user-select: none;
+    user-select: none;
   }
   /* No double-tap zoom delay on touch controls. */
   button,
@@ -370,9 +400,6 @@
       opacity 150ms ease,
       transform 120ms ease;
   }
-  .btn:hover:not(:disabled) {
-    background: var(--color-surface-hover);
-  }
   .btn:active:not(:disabled) {
     transform: scale(0.97);
     transition-duration: var(--dur-press);
@@ -390,24 +417,24 @@
     background: var(--color-fg);
     color: var(--color-surface-canvas);
   }
-  .btn-primary:hover:not(:disabled) {
-    background: var(--color-fg);
-    opacity: 0.88;
-  }
   .btn-ghost {
     background: transparent;
     color: var(--color-fg-3);
   }
+  @media (hover: hover) {
   .btn-ghost:hover:not(:disabled) {
     background: var(--color-surface-hover);
     color: var(--color-fg);
+  }
   }
   .btn-danger {
     background: transparent;
     color: var(--color-danger-fg);
   }
+  @media (hover: hover) {
   .btn-danger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--color-danger) 10%, transparent);
+  }
   }
   .btn-danger-solid {
     background: var(--color-danger-strong);
@@ -429,9 +456,11 @@
       color 150ms ease,
       scale var(--dur-press) ease-out;
   }
+  @media (hover: hover) {
   .btn-icon:hover:not(:disabled) {
     background: var(--color-surface-hover);
     color: var(--color-fg);
+  }
   }
   .btn-icon:active:not(:disabled) {
     scale: 0.94;
@@ -492,8 +521,10 @@
       background-color 150ms ease,
       color 150ms ease;
   }
+  @media (hover: hover) {
   .segmented > button:hover:not(:disabled) {
     color: var(--color-fg);
+  }
   }
   .segmented > button[data-active="true"] {
     background: var(--color-surface-raised);
@@ -539,17 +570,21 @@
     color: var(--color-fg);
     transition: background-color 120ms ease;
   }
+  @media (hover: hover) {
   .menu-item:hover:not(:disabled),
   .menu-item[data-active="true"],
   .menu-item[data-highlighted] {
     background: var(--color-surface-hover);
   }
+  }
   .menu-item:active:not(:disabled) {
     background: var(--color-surface-selected);
   }
   /* Keyboard-driven lists (command palette): only the roving item highlights. */
+  @media (hover: hover) {
   .menu-item-roving:hover:not([data-active="true"]) {
     background: transparent;
+  }
   }
   .menu-item:disabled {
     opacity: 0.4;
@@ -628,10 +663,12 @@
     opacity: 0;
     transition: opacity 150ms ease;
   }
+  @media (hover: hover) {
   .group:hover .reveal-on-hover,
   .group:focus-within .reveal-on-hover,
   .reveal-on-hover[data-force="true"] {
     opacity: 1;
+  }
   }
 }
 
@@ -726,8 +763,10 @@
   text-underline-offset: 3px;
   transition: text-decoration-color 150ms ease;
 }
+@media (hover: hover) {
 .md a:hover {
   text-decoration-color: var(--color-accent-fg);
+}
 }
 .md blockquote {
   margin: 0 0 0.85em;
@@ -1356,8 +1395,10 @@
     background-color 150ms ease,
     scale var(--dur-press) ease-out;
 }
+@media (hover: hover) {
 .buddy-pill.is-action:hover {
   background: var(--color-surface-hover);
+}
 }
 .buddy-pill.is-action:active {
   scale: 0.97;
@@ -1472,8 +1513,10 @@
   opacity: 0;
   transition: opacity var(--dur-select, 120ms) ease;
 }
+@media (hover: hover) {
 .md-heading:hover .md-anchor {
   opacity: 1;
+}
 }
 .md-section-actions {
   display: inline-flex;
@@ -1490,10 +1533,12 @@
   transform: translateY(1px);
   transition: opacity var(--dur-select, 120ms) ease;
 }
+@media (hover: hover) {
 .md-heading:hover .md-section-actions,
 .md-section-actions:focus-within,
 .md-section-actions[data-done="true"] {
   opacity: 1;
+}
 }
 .md-section-btn {
   display: inline-flex;
@@ -1511,9 +1556,11 @@
     color var(--dur-select, 120ms) ease,
     background var(--dur-select, 120ms) ease;
 }
+@media (hover: hover) {
 .md-section-btn:hover {
   color: var(--color-accent-fg);
   background: var(--color-surface-hover);
+}
 }
 .md-section-actions[data-done="true"] .md-section-btn:first-child {
   color: var(--color-success-fg);
@@ -1584,9 +1631,11 @@
   white-space: nowrap;
   border-left: 2px solid transparent;
 }
+@media (hover: hover) {
 .mdfile-outline-item:hover {
   background: var(--color-surface-hover);
   color: var(--color-fg);
+}
 }
 .mdfile-outline-item[data-active="true"] {
   color: var(--color-accent-fg);
@@ -1621,8 +1670,10 @@
   color: var(--color-fg-3);
   user-select: none;
 }
+@media (hover: hover) {
 .mdfile-raw-line:hover {
   background: var(--color-surface-hover);
+}
 }
 
 .mdfile-skeleton {
