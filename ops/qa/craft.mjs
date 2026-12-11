@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
-import { detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
+import { armEscTimerInPage, composerControlsInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
@@ -72,7 +72,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "sidebar-row-height", "stream-perf", "stream-shift", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -252,6 +252,108 @@ async function runBrowser(chromeBin) {
       await stopRun(page);
       await page.close();
     }
+    if (CHECKS["composer"].mode !== "skip") {
+      writeLongStream(agyReplay, { seconds: 60, wordsPerSecond: 20 });
+      // The QA hub has no transcriber: say it has one, so the mic records (Chrome's fake
+      // microphone). Nothing is transcribed; the check only measures where the controls sit.
+      const page = await browser.page();
+      await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+      await page.setMedia({ theme: "dark", reducedMotion: false });
+      await page.addInitScript(`(() => {
+        const real = window.fetch.bind(window);
+        window.fetch = (input, init) => {
+          const url = typeof input === "string" ? input : input.url;
+          if (/\\/api\\/transcribe\\/(status|warm)$/.test(new URL(url, location.href).pathname)) {
+            return Promise.resolve(new Response(JSON.stringify({ available: true, running: true }), { headers: { "content-type": "application/json" } }));
+          }
+          return real(input, init);
+        };
+      })()`);
+      await page.goto(`${hub.base}/`);
+      await page.waitFor("#root > *", 15_000);
+      await page.sleep(900);
+      const problems = [];
+      const notes = [];
+      const draft = "Also update the README";
+      const running = `Boolean(document.querySelector('button[aria-label="Stop generation"]'))`;
+      const controls = () => page.evaluate(fn(composerControlsInPage));
+
+      await openFixtureThread(page);
+      await setDraft(page, draft);
+      const idle = await controls();
+
+      await setDraft(page, "Explain the streak helper in detail");
+      await page.press("Enter");
+      if (!(await waitInPage(page, running, 10_000))) problems.push("the fixture run never started");
+      await setDraft(page, draft);
+      const busy = await controls();
+
+      // ⏎ while running queues a chip; ✎ brings it back into the composer.
+      await page.press("Enter");
+      const queued = await waitInPage(page, `[...document.querySelectorAll("[data-queued-chip]")].some((c) => c.textContent.includes(${JSON.stringify(draft)}))`, 2000);
+      if (!queued) problems.push("⏎ while running did not queue a chip");
+      else {
+        await page.click('button[aria-label="Edit queued message"]');
+        const back = await page.evaluate(`({ value: document.querySelector('textarea[aria-label="Message"]').value, chips: document.querySelectorAll("[data-queued-chip]").length })`);
+        if (back.value !== draft || back.chips !== 0) problems.push(`✎ did not move the chip back into the composer (${JSON.stringify(back)})`);
+      }
+
+      // Dictating (Chrome's fake microphone).
+      let voice = null;
+      if (await page.evaluate(`Boolean(document.querySelector('button[aria-label="Dictate"]:not([disabled])'))`)) {
+        await page.click('button[aria-label="Dictate"]');
+        if (await waitInPage(page, `Boolean(document.querySelector('button[aria-label="Stop dictation"]'))`, 5000)) {
+          await page.sleep(300);
+          voice = await controls();
+          await page.click('button[aria-label="Stop dictation"]');
+          await waitInPage(page, `Boolean(document.querySelector('button[aria-label="Dictate"]:not([disabled])'))`, 15_000);
+        } else problems.push("dictation did not start with the fake microphone");
+      } else notes.push("no dictation in this build: voice positions not measured");
+
+      const compare = (label, other) => {
+        if (!other) return;
+        if (other.length !== idle.length) {
+          problems.push(`${label}: ${other.length} controls, idle has ${idle.length} (${other.map((c) => c.label).join(", ")})`);
+          return;
+        }
+        other.forEach((c, i) => {
+          if (c.x !== idle[i].x) problems.push(`${label}: "${c.label}" at x=${c.x}, idle "${idle[i].label}" at x=${idle[i].x}`);
+        });
+      };
+      if (!idle?.length) problems.push("no composer controls found");
+      else {
+        compare("running", busy);
+        compare("dictating", voice);
+      }
+
+      // Esc stops: from the keypress until Send is back.
+      await setDraft(page, "");
+      let esc = null;
+      if (await page.evaluate(running)) {
+        await page.evaluate(fn(armEscTimerInPage));
+        await page.press("Escape");
+        await waitInPage(page, "window.__qaEsc.stopped !== null", 5000);
+        esc = await page.evaluate("({ acknowledged: window.__qaEsc.acknowledged, stopped: window.__qaEsc.stopped })");
+        if (esc.stopped === null) problems.push("Esc did not stop the agent within 5 s");
+        else if (esc.stopped > 300) problems.push(`Esc stopped the agent after ${esc.stopped} ms (max 300)`);
+      } else problems.push("the run had ended before the Esc test");
+
+      // ⌘⏎ steers: stop, then send the new message at once.
+      await setDraft(page, "Explain the streak helper in detail");
+      await page.press("Enter");
+      let steered = false;
+      if (await waitInPage(page, running, 10_000)) {
+        await setDraft(page, "Shorter, please");
+        await page.press("Meta+Enter");
+        steered = await waitInPage(page, `[...document.querySelectorAll("[data-user-prompt]")].some((a) => a.innerText.includes("Shorter, please"))`, 8000);
+        if (!steered) problems.push("⌘⏎ while running did not stop and send the message");
+      } else problems.push("the second fixture run never started");
+      await stopRun(page);
+
+      const summary = `${idle?.length ?? 0} controls hold their x idle → running${voice ? " → dictating" : ""}; ⏎ queued an editable chip; Esc stopped the agent in ${esc?.stopped ?? "?"} ms${steered ? "; ⌘⏎ steered" : ""}`;
+      record("composer", problems.length === 0, problems.length ? `${problems.length} problem(s)` : summary, problems.length || notes.length ? [...problems, ...notes].slice(0, 12) : undefined);
+      await page.close();
+    }
     if (CHECKS["thread-open"].mode !== "skip") {
       const page = await open("dark");
       const out = await page.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist")`);
@@ -283,8 +385,8 @@ async function stopRun(page) {
   while (Date.now() < end && (await page.evaluate(`Boolean(document.querySelector('button[aria-label^="Stop"]'))`))) await page.sleep(200);
 }
 
-/** Opens the antigravity thread and sends a prompt; the agy replay answers with the long stream. */
-async function sendFixtureStream(page) {
+/** Opens the antigravity thread and waits until nothing runs in it; returns the turns already there. */
+async function openFixtureThread(page) {
   await page.evaluate(`(() => {
     const row = [...document.querySelectorAll('aside [data-craft="sidebar-row"] button')].find((b) => b.textContent.includes("Practice streaks on the home screen"));
     row?.click();
@@ -294,10 +396,35 @@ async function sendFixtureStream(page) {
   await page.waitFor("article[data-message-id]", 10_000);
   const idleBy = Date.now() + 15_000;
   while (Date.now() < idleBy && (await page.evaluate(`Boolean(document.querySelector('button[aria-label^="Stop"]'))`))) await page.sleep(200);
-  const finishedIds = await page.evaluate(`[...document.querySelectorAll("[data-message-id]")].map((el) => el.dataset.messageId)`);
+  return page.evaluate(`[...document.querySelectorAll("[data-message-id]")].map((el) => el.dataset.messageId)`);
+}
+
+/** Opens the antigravity thread and sends a prompt; the agy replay answers with the long stream. */
+async function sendFixtureStream(page) {
+  const finishedIds = await openFixtureThread(page);
   await page.type('textarea[aria-label="Message"]', "Explain the streak helper in detail");
   await page.press("Enter");
   return { finishedIds };
+}
+
+/** Replaces the composer's text the way typing does (undo and React both see it). */
+async function setDraft(page, text) {
+  return page.evaluate(`(() => {
+    const t = document.querySelector('textarea[aria-label="Message"]');
+    t.focus();
+    t.select();
+    document.execCommand(${text ? `"insertText", false, ${JSON.stringify(text)}` : `"delete"`});
+    return t.value;
+  })()`);
+}
+
+async function waitInPage(page, expression, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await page.evaluate(expression)) return true;
+    await page.sleep(50);
+  }
+  return false;
 }
 
 // ---- summary ----

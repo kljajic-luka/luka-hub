@@ -75,6 +75,9 @@ export async function launchChrome(bin, profileDir, { onSpawn, startTimeoutMs = 
       "--disable-gpu",
       "--hide-scrollbars",
       "--mute-audio",
+      // A fake microphone, granted without a prompt: the composer check dictates (ADR 0048 C6).
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
       // GitHub's Ubuntu runners restrict the user namespaces Chrome's sandbox needs.
       ...(process.env.CI === "true" ? ["--no-sandbox"] : []),
       "--disable-extensions",
@@ -284,6 +287,10 @@ export async function connect(wsUrl) {
         ({ identifier: themeScript } = await call("Page.addScriptToEvaluateOnNewDocument", {
           source: `try { localStorage.setItem("luka_hub_theme_v2", "1"); localStorage.setItem("luka_hub_theme", ${JSON.stringify(theme)}); } catch {}`
         }));
+      },
+      /** Runs `source` in every document this page loads, before the page's own scripts. */
+      async addInitScript(source) {
+        await call("Page.addScriptToEvaluateOnNewDocument", { source });
       },
       async goto(url) {
         const loaded = once("Page.loadEventFired", 20_000);

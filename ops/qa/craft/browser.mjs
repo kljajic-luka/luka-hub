@@ -291,3 +291,36 @@ export async function threadOpenInPage(turns, titleMatch) {
   await sleep(0);
   return { ms, turns, atBottom, rendered: document.querySelectorAll("article[data-message-id]").length };
 }
+
+/** The composer's controls, left to right, with where each one sits (ADR 0048 C6). */
+export function composerControlsInPage() {
+  const row = document.querySelector('[data-craft="composer"] [data-composer-controls]');
+  if (!row) return null;
+  return [...row.querySelectorAll("button")]
+    .filter((b) => b.getClientRects().length > 0)
+    .map((b) => {
+      const r = b.getBoundingClientRect();
+      return { label: b.getAttribute("aria-label") || b.textContent.trim().slice(0, 24), x: Math.round(r.left * 2) / 2, w: Math.round(r.width * 2) / 2 };
+    });
+}
+
+/**
+ * Arms a timer on the next Esc: from the keydown until the Stop button is gone (the press is
+ * handled) and until Send is back (the run has stopped). Read it from `window.__qaEsc`.
+ */
+export function armEscTimerInPage() {
+  const log = (window.__qaEsc = { t0: 0, acknowledged: null, stopped: null });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !log.t0) log.t0 = performance.now(); }, { capture: true, once: true });
+  const tick = () => {
+    if (log.t0) {
+      const t = Math.round(performance.now() - log.t0);
+      if (log.acknowledged === null && !document.querySelector('button[aria-label="Stop generation"]')) log.acknowledged = t;
+      if (document.querySelector('button[aria-label="Send message"]')) { log.stopped = t; return; }
+      if (t > 10000) return;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return true;
+}
+
