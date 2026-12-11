@@ -288,9 +288,20 @@ export interface AgentAdapter {
   available(): Promise<boolean>;
   /** Optional human-readable reason why the adapter is unavailable or misconfigured. */
   diagnose?(): Promise<string | undefined>;
+  /** Problems Luka must act on even while the adapter works (the Claude `--bare` alarm). */
+  guardAlerts?(): AgentAlert[];
   send(req: AgentRequest): Promise<AgentResponse>;
   stream(req: AgentRequest): AsyncIterable<AgentEvent>;
   handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse>;
+}
+
+/** A hub-wide problem from an adapter, shown in Needs you and on the Health line. */
+export interface AgentAlert {
+  id: string;
+  level: "warn" | "error";
+  title: string;
+  line: string;
+  since: string;
 }
 
 export interface AgentSummary {
@@ -302,6 +313,8 @@ export interface AgentSummary {
   available: boolean;
   /** Why the agent is unavailable or misconfigured, when known. */
   unavailableReason?: string;
+  /** Guard alerts (ADR 0051 decision 4); absent when there are none. */
+  alerts?: AgentAlert[];
 }
 
 export interface SessionSummary {

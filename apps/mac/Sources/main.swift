@@ -519,6 +519,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   }
 
   private var needsYouItems: [NeedsYouEntry] = []
+  /// Hub-wide alarms from `GET /api/needs-you` (`alerts`, e.g. the Claude `--bare` alarm, ADR 0051).
+  private var needsYouAlerts: [(title: String, line: String)] = []
   private var answeringThreads = Set<String>()
 
   nonisolated func menuNeedsUpdate(_ menu: NSMenu) {
@@ -533,9 +535,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   /// question with two or three options). The app's own items follow.
   private func rebuildStatusMenu(_ menu: NSMenu) {
     menu.removeAllItems()
-    let header = NSMenuItem(title: needsYouItems.isEmpty ? "Nothing needs you" : "Needs you", action: nil, keyEquivalent: "")
+    let header = NSMenuItem(title: needsYouItems.isEmpty && needsYouAlerts.isEmpty ? "Nothing needs you" : "Needs you", action: nil, keyEquivalent: "")
     header.isEnabled = false
     menu.addItem(header)
+    for alert in needsYouAlerts {
+      let row = NSMenuItem(title: alert.title, action: #selector(openHome(_:)), keyEquivalent: "")
+      row.target = self
+      row.toolTip = alert.line
+      if #available(macOS 14.4, *) {
+        row.subtitle = alert.line
+      }
+      if let icon = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Alarm") {
+        row.image = icon.withSymbolConfiguration(.init(pointSize: 11, weight: .regular).applying(.init(paletteColors: [.systemRed])))
+      }
+      menu.addItem(row)
+    }
     for entry in needsYouItems {
       let row = NSMenuItem(title: entry.title, action: #selector(openNeedsYouThread(_:)), keyEquivalent: "")
       row.target = self
@@ -816,13 +830,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let count = obj["count"] as? Int, let self else { return }
       self.needsYouItems = self.parseNeedsYou(obj["items"] as? [[String: Any]] ?? [])
-      self.setNeedsYouCount(count)
+      self.needsYouAlerts = (obj["alerts"] as? [[String: Any]] ?? []).compactMap { a in
+        guard let title = a["title"] as? String else { return nil }
+        return (title, (a["line"] as? String) ?? "")
+      }
+      // The hub's count includes the alarms; the badge adds them back itself.
+      self.setNeedsYouCount(max(0, count - self.needsYouAlerts.count))
       if let menu = self.statusItem?.menu { self.rebuildStatusMenu(menu) }
     }
   }
 
+  /// `count` is the waiting threads (the page sends only those); hub alarms are added on top.
   private func setNeedsYouCount(_ count: Int) {
-    let n = max(0, count)
+    let threads = max(0, count)
+    let n = threads + needsYouAlerts.count
     needsYouCount = n
     let label = n == 0 ? nil : (n > 99 ? "99+" : String(n))
     NSApp.dockTile.badgeLabel = label
@@ -830,7 +851,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     statusItem?.button?.title = label.map { " \($0)" } ?? ""
     statusItem?.button?.setAccessibilityLabel(n == 0 ? "Luka Hub" : "Luka Hub, \(n) need you")
     // The page's count can move before the poll does; fetch the list so the menu matches.
-    if n != needsYouItems.count { refreshNeedsYou() }
+    if threads != needsYouItems.count { refreshNeedsYou() }
   }
 
   private func dispatchDeepLink(_ urlString: String) {

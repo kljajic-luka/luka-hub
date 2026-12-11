@@ -37,6 +37,19 @@ import {
   CLAUDE_PR_DISALLOWED_TOOLS,
   editModeIdentityError
 } from "./agentGuards.js";
+import {
+  bareDefaultAlert,
+  CLAUDE_PROBE_UNAVAILABLE,
+  claudeGuardSettingsArg,
+  claudeRepoGuardFlags,
+  isClaudeMissingSignIn,
+  missingSignInAlert,
+  parseClaudeHelp,
+  readClaudeRepoGuardItems,
+  type ClaudeCliProbe,
+  type ClaudeGuardAlert,
+  type ClaudeRepoGuardFlags
+} from "./claudeGuard.js";
 
 export interface ClaudeCodeConfig {
   bin?: string;
@@ -63,6 +76,18 @@ export interface ClaudeCodeConfig {
   allowPrWorkflow?: boolean;
   personalGhConfigDir?: string;
   gitGuardHooksDir?: string;
+  /**
+   * Reads `claude --help` for the probe (ADR 0051 decision 4). Default: run the CLI once.
+   * Tests pass recorded help text.
+   */
+  readHelp?: () => Promise<string | undefined>;
+  /**
+   * The repo preflight: which of the repo's hooks and `.mcp.json` servers stay off for this
+   * turn. Unset: none are switched off. A resolver that throws switches all of them off.
+   */
+  resolveRepoGuard?: (req: AgentRequest, cwd: string) => Promise<ClaudeRepoGuardFlags | undefined> | ClaudeRepoGuardFlags | undefined;
+  /** Called whenever the guard's alerts change (the `--bare` alarm, a missing sign-in). */
+  onGuardAlerts?: (alerts: ClaudeGuardAlert[]) => void;
 }
 
 /** Claude subscription usage, exactly as Claude Code's `rate_limit_event` reported it. */
@@ -158,6 +183,9 @@ export function buildClaudeChildEnv(
   if (config.claudeConfigDir) {
     clean.CLAUDE_CONFIG_DIR = config.claudeConfigDir;
   }
+  // ADR 0052 decision 7: no telemetry, error reporting or other non-essential calls. Checked on
+  // 2.1.340: the `rate_limit_event` the usage bars read still arrives with this set.
+  clean.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
   return clean;
 }
 
@@ -745,7 +773,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly defaultCwd?: string;
   private readonly editPermissionMode: "bypassPermissions" | "acceptEdits";
   private readonly spawnFn: SpawnLike;
-  private dynamicPromptSupport?: Promise<boolean>;
+  private cliProbe?: Promise<ClaudeCliProbe>;
+  private readonly readHelp?: () => Promise<string | undefined>;
+  private readonly resolveRepoGuard?: ClaudeCodeConfig["resolveRepoGuard"];
+  private readonly onGuardAlerts?: (alerts: ClaudeGuardAlert[]) => void;
+  private readonly alerts = new Map<ClaudeGuardAlert["id"], ClaudeGuardAlert>();
   private readonly checkBinary: BinaryChecker;
   private readonly baseEnv: NodeJS.ProcessEnv;
   private readonly requireIsolatedConfig: boolean;
@@ -776,6 +808,69 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this.allowPrWorkflow = Boolean(config.allowPrWorkflow);
     this.personalGhConfigDir = config.personalGhConfigDir;
     this.gitGuardHooksDir = config.gitGuardHooksDir;
+    this.readHelp = config.readHelp;
+    this.resolveRepoGuard = config.resolveRepoGuard;
+    this.onGuardAlerts = config.onGuardAlerts;
+  }
+
+  /** What needs Luka about the Claude guard right now, oldest first. */
+  guardAlerts(): ClaudeGuardAlert[] {
+    return [...this.alerts.values()].sort((a, b) => a.since.localeCompare(b.since));
+  }
+
+  private setAlert(id: ClaudeGuardAlert["id"], alert: ClaudeGuardAlert | undefined): void {
+    const had = this.alerts.get(id);
+    if (!alert && !had) return;
+    if (alert && had && had.line === alert.line && had.level === alert.level) return;
+    if (alert) this.alerts.set(id, had ? { ...alert, since: had.since } : alert);
+    else this.alerts.delete(id);
+    try {
+      this.onGuardAlerts?.(this.guardAlerts());
+    } catch {
+      // An alert listener must never break a turn.
+    }
+  }
+
+  /**
+   * Reads `claude --help` once per process (the hub probes at startup too, so the alarm shows
+   * before the first turn) and raises or clears the `--bare` alarm.
+   */
+  probeCli(): Promise<ClaudeCliProbe> {
+    if (!this.cliProbe) {
+      const read =
+        this.readHelp ??
+        (this.spawnFn === defaultSpawn
+          ? () =>
+              new Promise<string | undefined>((resolve) => {
+                const env = buildClaudeChildEnv(this.baseEnv, {
+                  personalAnthropicApiKey: this.personalAnthropicApiKey,
+                  claudeConfigDir: this.claudeConfigDir
+                });
+                execFile(this.bin, ["--help"], { env, timeout: 5_000 }, (error, stdout) => {
+                  resolve(error ? undefined : stdout);
+                });
+              })
+          : // Custom spawns are used by tests and may have no host CLI.
+            async () => undefined);
+      this.cliProbe = read()
+        .catch(() => undefined)
+        .then((help) => {
+          const probe = help === undefined ? CLAUDE_PROBE_UNAVAILABLE : parseClaudeHelp(help);
+          this.setAlert("bare-default", bareDefaultAlert(probe, { personalApiKey: Boolean(this.personalAnthropicApiKey) }));
+          return probe;
+        });
+    }
+    return this.cliProbe;
+  }
+
+  /** The repo's hooks and servers that stay off for this turn. Fails closed. */
+  private async repoGuardFlags(req: AgentRequest, cwd: string | undefined): Promise<ClaudeRepoGuardFlags | undefined> {
+    if (!cwd || !this.resolveRepoGuard) return undefined;
+    try {
+      return await this.resolveRepoGuard(req, cwd);
+    } catch {
+      return claudeRepoGuardFlags(readClaudeRepoGuardItems(cwd), () => false);
+    }
   }
 
   /** The model/effort for this turn: the request's own, else the user's saved pick. */
@@ -801,7 +896,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return this.checkBinary(this.bin);
   }
 
-  buildArgs(req: AgentRequest, excludeDynamicSections = false): string[] {
+  buildArgs(
+    req: AgentRequest,
+    excludeDynamicSections = false,
+    guard: { keepSignInFlag?: string; repoGuard?: ClaudeRepoGuardFlags } = {}
+  ): string[] {
     const prompt = formatPromptWithContext(req.prompt, req.context);
     const execMode = req.executionMode ?? "ask";
     // A persona is not a planner: it answers in `dontAsk`, where anything not
@@ -822,6 +921,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       ...(persona ? CLAUDE_PERSONA_DENIED_READS : [])
     ];
     if (excludeDynamicSections) args.push("--exclude-dynamic-system-prompt-sections");
+    if (guard.keepSignInFlag) args.push(guard.keepSignInFlag);
+    const guardSettings = claudeGuardSettingsArg(guard.repoGuard);
+    if (guardSettings) args.push("--settings", guardSettings);
     const { model, effort } = this.resolveSelection(req);
     if (model) args.push("--model", model);
     if (effort) args.push("--effort", effort);
@@ -865,22 +967,25 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         gitGuardHooksDir: this.gitGuardHooksDir
       }
     );
-    const run = async function* (this: ClaudeCodeAdapter, r: AgentRequest) {
-      // Custom spawns are used by tests and may have no host CLI.
-      if (this.spawnFn === defaultSpawn) {
-        this.dynamicPromptSupport ??= new Promise((resolve) => {
-          execFile(this.bin, ["--help"], { env, timeout: 3_000 }, (error, stdout) => {
-            resolve(!error && /(?:^|\s)--exclude-dynamic-system-prompt-sections\b/m.test(stdout));
-          });
-        });
+    const run = async function* (this: ClaudeCodeAdapter, r: AgentRequest): AsyncGenerator<AgentEvent> {
+      const probe = await this.probeCli();
+      // ADR 0051 decision 4: bare skips the personal sign-in. With no flag to keep it and no
+      // API key Luka set himself, stop rather than let the CLI look for another credential.
+      if (probe.bareDefault && !probe.keepSignInFlag && !this.personalAnthropicApiKey) {
+        yield* refusedStream(
+          this.id,
+          "Claude Code now runs -p in bare mode, which skips your personal sign-in, and this version has no flag to turn that off. The hub stopped the turn instead of switching to an API key. See docs/claude-fallback.md."
+        );
+        return;
       }
-      const excludeDynamicSections = await this.dynamicPromptSupport;
+      const cwd = r.cwd ?? this.defaultCwd;
+      const repoGuard = await this.repoGuardFlags(r, cwd);
       const dedupeEvents = createClaudeStreamDeduper(this.id);
-      yield* streamChildProcessNdjson({
+      const events = streamChildProcessNdjson({
         agentId: this.id,
         command: this.bin,
-        args: this.buildArgs(r, excludeDynamicSections),
-        cwd: r.cwd ?? this.defaultCwd,
+        args: this.buildArgs(r, probe.excludeDynamicSections, { keepSignInFlag: probe.keepSignInFlag, repoGuard }),
+        cwd,
         env,
         signal: r.signal,
         spawnFn: this.spawnFn,
@@ -901,6 +1006,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           return dedupeEvents(events);
         }
       });
+      for await (const ev of events) {
+        if (ev.type === "error" && isClaudeMissingSignIn(ev.error)) this.setAlert("signin-missing", missingSignInAlert());
+        else if (ev.type === "done") this.setAlert("signin-missing", undefined);
+        yield ev;
+      }
     };
 
     return streamWithFreshResumeRetry({

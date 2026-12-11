@@ -261,6 +261,7 @@ import {
 import { HubNotificationService, type NotificationSettingsPatch } from "./notifications.js";
 import type { PushSender } from "./watch/push.js";
 import type { WatchService } from "./watch/service.js";
+import type { RepoGuardCard, RepoGuardDecision, RepoGuardStore } from "./repoGuard.js";
 
 interface PersonaTurnResult {
   text: string;
@@ -270,6 +271,8 @@ interface PersonaTurnResult {
 
 export interface AppServerDeps {
   adapters: AgentAdapter[];
+  /** The Claude repo preflight's allowlist (ADR 0051 decision 4). */
+  repoGuard?: RepoGuardStore;
   contextStore?: ContextStore;
   grokBotAdapter?: GrokBotAdapter;
   toolsMonitor?: PersonalToolsMonitor;
@@ -1702,6 +1705,7 @@ export function createAppServer(deps: AppServerDeps) {
         const unavailableReason = available
           ? undefined
           : await (a.diagnose?.() ?? Promise.resolve(undefined)).catch(() => undefined);
+        const alerts = a.guardAlerts?.() ?? [];
         return {
           id: a.id,
           displayName: a.displayName,
@@ -1709,7 +1713,8 @@ export function createAppServer(deps: AppServerDeps) {
           stub: a.stub,
           mode: a.mode,
           available,
-          ...(unavailableReason ? { unavailableReason } : {})
+          ...(unavailableReason ? { unavailableReason } : {}),
+          ...(alerts.length > 0 ? { alerts } : {})
         };
       })
     );
@@ -3235,6 +3240,39 @@ export function createAppServer(deps: AppServerDeps) {
   const lastAssistantMessage = (threadId: string) =>
     db.listMessages(threadId).findLast((m) => m.role === "assistant") ?? null;
 
+  // ADR 0051 decision 4: a repo's hooks and servers the hub has not seen are off for hub
+  // turns and shown once, as a card in the thread whose turn found them.
+  deps.repoGuard?.setAskListener((threadId, card) => {
+    if (!db.getThread(threadId)) return;
+    const what = [
+      card.items.some((i) => i.kind === "hooks") ? "hooks" : null,
+      ...card.items.filter((i) => i.kind === "mcp").map((i) => `the MCP server ${i.name}`)
+    ].filter(Boolean).join(" and ");
+    db.addMessage({
+      threadId,
+      role: "system",
+      agent: "hub",
+      content: `${card.repoName} has ${what} that Claude would run. They stay off for hub turns until you allow them.`,
+      metadata: { repoGuard: card }
+    });
+  });
+
+  app.post("/api/repo-guard/decide", async (c) => {
+    const store = deps.repoGuard;
+    if (!store) throw new HttpError(404, "The repo preflight is off");
+    const body = await readJsonBody<{ messageId?: string; itemId?: string; decision?: string }>(c);
+    const message = typeof body.messageId === "string" ? db.getMessage(body.messageId) : null;
+    const card = message?.metadata?.repoGuard as RepoGuardCard | undefined;
+    const item = card?.items?.find((i) => i.id === body.itemId);
+    if (!message || !card || !item) throw new HttpError(404, "This card could not be found");
+    if (body.decision !== "allow" && body.decision !== "block") throw new HttpError(400, "decision must be allow or block");
+    const decision: RepoGuardDecision = body.decision;
+    store.decide(card.repoRoot, item, decision);
+    const previous = (message.metadata?.repoGuardDecisions ?? {}) as Record<string, RepoGuardDecision>;
+    const updated = db.updateMessageMetadata(message.id, { repoGuardDecisions: { ...previous, [item.id]: decision } });
+    return c.json({ message: updated });
+  });
+
   app.get("/api/needs-you", (c) => {
     const workspaceList = db.listWorkspaces();
     const names = new Map(workspaceList.map((w) => [w.id, w.name]));
@@ -3248,7 +3286,9 @@ export function createAppServer(deps: AppServerDeps) {
       lastAssistant: lastAssistantMessage,
       isRepo: (id) => repos.has(id)
     });
-    return c.json({ count: items.length, items });
+    // Hub-wide alarms (the Claude `--bare` alarm, a lost sign-in) count as needing Luka too.
+    const alerts = deps.adapters.flatMap((a) => (a.guardAlerts?.() ?? []).map((alert) => ({ agent: a.id, ...alert })));
+    return c.json({ count: items.length + alerts.length, items, alerts });
   });
 
   // One-click answer from the Mac menu bar (ADR 0048 B3): a plan approval or a short

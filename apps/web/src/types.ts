@@ -747,6 +747,12 @@ export interface AgentActivityItem {
   startedAt?: number;
 }
 
+export interface RepoGuardCardData {
+  repoRoot: string;
+  repoName: string;
+  items: Array<{ id: string; kind: "hooks" | "mcp"; name: string; files: string[]; lines: string[] }>;
+}
+
 export interface MessageMetadata {
   handoff?: Pick<HandoffSeamPayload, "syncMode" | "decisionReason" | "intent">;
   routeReason?: string;
@@ -787,6 +793,9 @@ export interface MessageMetadata {
   kickoffPlan?: KickoffPlanData;
   questionAnswers?: Record<string, string | string[]>;
   questionAnsweredAt?: string;
+  /** The repo preflight card (ADR 0051 decision 4): a repo's hooks and MCP servers the hub has not seen. */
+  repoGuard?: RepoGuardCardData;
+  repoGuardDecisions?: Record<string, "allow" | "block">;
   interrupted?: boolean;
   interruptedRunId?: string;
   interruptedPrompt?: string;
@@ -891,6 +900,16 @@ export interface AgentSummary {
   mode: string;
   available: boolean;
   unavailableReason?: string;
+  /** Guard alarms Luka must act on (the Claude `--bare` alarm, a lost sign-in; ADR 0051). */
+  alerts?: AgentAlert[];
+}
+
+export interface AgentAlert {
+  id: string;
+  level: "warn" | "error";
+  title: string;
+  line: string;
+  since: string;
 }
 
 export interface AgentTelemetry extends AgentSummary {
