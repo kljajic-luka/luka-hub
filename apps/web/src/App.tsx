@@ -194,6 +194,7 @@ import {
   personaTargetOf,
   turnPersonaFor
 } from "./utils/personas.ts";
+import { projectFromSearch, requestProjectFocus } from "./utils/company.ts";
 import { briefDateFromSearch, threadIdFromSearch } from "./utils/morningBrief.ts";
 import { seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
@@ -314,14 +315,17 @@ export function App() {
   // ADR 0028: only reload stale build when idle and no unsaved composer drafts exist.
   useReloadOnNewBuild(() => canAutoReloadRef.current);
   const [openedBriefDate, setOpenedBriefDate] = useState(() => briefDateFromSearch(window.location.search));
+  // A dated brief or a project push opens Home rather than the last thread.
+  const [openedProject] = useState(() => projectFromSearch(window.location.search));
+  const opensOnHome = Boolean(openedBriefDate || openedProject);
   // Auto-run supervisor (ADR 0027): live state over SSE; a push opens the sheet with ?autoRuns=1.
   const [autoRunState, setAutoRunState] = useState<AutoRunState | null>(null);
   const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
     () => new URLSearchParams(window.location.search).get("autoRuns") === "1"
   );
   const initialSavedThreadId = useMemo(
-    () => (openedBriefDate ? null : (threadIdFromSearch(window.location.search) ?? getSavedLastThreadId())),
-    [openedBriefDate]
+    () => (opensOnHome ? null : (threadIdFromSearch(window.location.search) ?? getSavedLastThreadId())),
+    [opensOnHome]
   );
   const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
   const [booting, setBooting] = useState(true);
@@ -999,14 +1003,14 @@ export function App() {
         setAuthBlocked(false);
 
         if (opts?.initialBoot) {
-          const savedId = openedBriefDate
+          const savedId = opensOnHome
             ? null
             : (threadIdFromSearch(window.location.search) ?? getSavedLastThreadId());
           const workspacesPromise = fetchWorkspaces(true);
           const threadsPromise = fetchThreads();
 
           // A dated notification opens on Home without waiting for repo summaries or thread history.
-          if (openedBriefDate) setBooting(false);
+          if (opensOnHome) setBooting(false);
 
           // Prioritize the saved thread directly so UI renders cleanly in one frame
           // without waiting on a potentially slow repo git-status sweep.
@@ -1055,7 +1059,7 @@ export function App() {
           setWorkspaces(wsList);
           setDiscovered(discList);
           setThreads(threadList);
-          if (openedBriefDate) {
+          if (opensOnHome) {
             setError(null);
             return;
           }
@@ -1115,7 +1119,7 @@ export function App() {
         }
       }
     },
-    [loadThreadMessages, loadWorkspaceDetails, openedBriefDate, setError, setSelectedAgentForThread, updateThreadMessages]
+    [loadThreadMessages, loadWorkspaceDetails, opensOnHome, setError, setSelectedAgentForThread, updateThreadMessages]
   );
 
   const initialBootedRef = useRef(false);
@@ -3819,7 +3823,10 @@ export function App() {
         const route = [parsed.host, parsed.pathname.replace(/^\/+/, "")].filter(Boolean).join("/");
         if (route === "auto-runs" || route === "autoruns") {
           setAutoRunSheetOpen(true);
-        } else if (route === "home" || route === "" || route.startsWith("project/")) {
+        } else if (route === "home" || route === "") {
+          goHome();
+        } else if (route.startsWith("project/")) {
+          requestProjectFocus(decodeURIComponent(route.slice("project/".length)));
           goHome();
         } else if (route.startsWith("brief/")) {
           const date = route.slice("brief/".length);

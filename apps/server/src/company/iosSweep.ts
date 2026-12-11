@@ -31,6 +31,8 @@ export interface IosSweepState {
   created?: number;
   reopened?: number;
   screenshots?: number;
+  /** `failureKey` of everything that fails on this commit. */
+  failing?: string[];
   baselineDir?: string;
   reason?: string;
 }
@@ -322,6 +324,106 @@ function pruneBaselines(dir: string, keep: number): void {
   for (const old of entries.slice(keep)) fs.rmSync(path.join(dir, old.name), { recursive: true, force: true });
 }
 
+/** One failing thing, comparable between two commits. */
+export function failureKey(f: Pick<CompanyFindingInput, "invariant" | "journey" | "action">): string {
+  return `${f.invariant}:${f.journey}/${f.action}`;
+}
+
+export interface TreeTest {
+  /** The machine, not the app, broke the run: nothing here says anything about the code. */
+  broken?: string;
+  device?: string;
+  /** What fails in the app: one per failing test, or the build. */
+  failures: CompanyFindingInput[];
+  /** The screenshots exported into the `attachments` folder. */
+  shots: ReturnType<typeof baselineShots>;
+  note?: string;
+}
+
+export interface TreeTestOptions {
+  tree: string;
+  /** Where to write the `.xcresult` and its attachments. Both are overwritten. */
+  result: string;
+  attachments: string;
+  logFile: string;
+  shell: Shell;
+  env: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+  testTimeoutMs?: number;
+  log?: (line: string) => void;
+  label: string;
+}
+
+/** The project's QA tests on one checked-out tree: the nightly sweep of main and the check of a run. */
+export async function testIosTree(target: CompanyTarget, o: TreeTestOptions): Promise<TreeTest> {
+  const sh = (cmd: string, args: string[], timeoutMs = 10 * 60_000) =>
+    o.shell(cmd, args, { cwd: o.tree, env: o.env, logFile: o.logFile, timeoutMs, ...(o.signal ? { signal: o.signal } : {}) });
+  const broken = (reason: string): TreeTest => ({ broken: reason, failures: [], shots: [] });
+
+  for (const [cmd, ...args] of target.ios.prepare) {
+    const res = await sh(cmd, args);
+    if (res.code !== 0) return broken(`${[cmd, ...args].join(" ")} failed (exit ${res.code}): ${outputTail(res.stderr || res.stdout, 3, 300)}`);
+  }
+  const list = await sh("xcrun", ["simctl", "list", "devices", "available", "-j"], 60_000);
+  const device = pickSimulator(list.stdout, target.ios.devicePrefix);
+  if (!device) return broken(`No available ${target.ios.devicePrefix} simulator (xcrun simctl list devices available).`);
+  await sh("xcrun", ["simctl", "bootstatus", device.udid, "-b"], 5 * 60_000);
+  o.log?.(`${o.label} on ${device.name} (${device.runtime.split(".").pop()}).`);
+
+  fs.rmSync(o.result, { recursive: true, force: true });
+  fs.rmSync(o.attachments, { recursive: true, force: true });
+  const test = await sh(
+    "xcodebuild",
+    [
+      "test",
+      "-project",
+      target.ios.project,
+      "-scheme",
+      target.ios.scheme,
+      "-destination",
+      `platform=iOS Simulator,id=${device.udid}`,
+      ...target.ios.tests.map((t) => `-only-testing:${t}`),
+      "-parallel-testing-enabled",
+      "NO",
+      "-resultBundlePath",
+      o.result,
+      "CODE_SIGNING_ALLOWED=NO",
+      "CODE_SIGNING_REQUIRED=NO"
+    ],
+    o.testTimeoutMs ?? 45 * 60_000
+  );
+  if (o.signal?.aborted) return broken("Stopped: the hub shut down while the tests ran.");
+  if (test.timedOut) return broken("xcodebuild test timed out.");
+
+  if (!fs.existsSync(o.result)) {
+    const tail = outputTail(`${test.stdout}\n${test.stderr}`, 30, 3000);
+    if (!/BUILD FAILED|\berror:/.test(tail)) return broken(`xcodebuild test wrote no result bundle (exit ${test.code}): ${outputTail(tail, 3, 300)}`);
+    return { device: device.name, failures: [buildFailureFinding(tail)], shots: [] };
+  }
+  const summary = await sh("xcrun", ["xcresulttool", "get", "test-results", "summary", "--path", o.result], 2 * 60_000);
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(summary.stdout);
+  } catch {
+    parsed = null;
+  }
+  if (!parsed) return broken(`xcresulttool gave no summary (exit ${summary.code}): ${outputTail(summary.stderr, 3, 300)}`);
+  const failures = failureFindings(parsed);
+  // Nothing to blame in the app, yet the run broke: the machine, and no baseline from it.
+  if (test.code !== 0 && failures.length === 0) return broken(`xcodebuild exited ${test.code} with no failing test in the summary.`);
+
+  const exported = await sh("xcrun", ["xcresulttool", "export", "attachments", "--path", o.result, "--output-path", o.attachments], 5 * 60_000);
+  let manifest: unknown = null;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(o.attachments, "manifest.json"), "utf8"));
+  } catch {
+    manifest = null;
+  }
+  if (exported.code !== 0 || !manifest) return { device: device.name, failures, shots: [], note: `No screenshots exported (exit ${exported.code}).` };
+  const shots = baselineShots(manifest).filter((s) => fs.existsSync(path.join(o.attachments, s.file)));
+  return { device: device.name, failures, shots };
+}
+
 export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions): Promise<IosSweepResult> {
   const now = o.now ?? (() => new Date());
   const log = o.log ?? (() => undefined);
@@ -368,86 +470,34 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
     const add = await sh("git", ["worktree", "add", "--quiet", "--detach", p.tree, sha], target.repoDir);
     if (add.code !== 0) return failed(`git worktree add failed: ${outputTail(add.stderr, 3, 300)}`);
     try {
-      for (const [cmd, ...args] of target.ios.prepare) {
-        const res = await sh(cmd, args, p.tree);
-        if (res.code !== 0) return failed(`${[cmd, ...args].join(" ")} failed (exit ${res.code}): ${outputTail(res.stderr || res.stdout, 3, 300)}`);
-      }
-      const list = await sh("xcrun", ["simctl", "list", "devices", "available", "-j"], p.tree, 60_000);
-      const device = pickSimulator(list.stdout, target.ios.devicePrefix);
-      if (!device) return failed(`No available ${target.ios.devicePrefix} simulator (xcrun simctl list devices available).`);
-      await sh("xcrun", ["simctl", "bootstatus", device.udid, "-b"], p.tree, 5 * 60_000);
-      log(`${target.name} sweep of ${sha.slice(0, 7)} on ${device.name} (${device.runtime.split(".").pop()}).`);
-
-      const test = await sh(
-        "xcodebuild",
-        [
-          "test",
-          "-project",
-          target.ios.project,
-          "-scheme",
-          target.ios.scheme,
-          "-destination",
-          `platform=iOS Simulator,id=${device.udid}`,
-          ...target.ios.tests.map((t) => `-only-testing:${t}`),
-          "-parallel-testing-enabled",
-          "NO",
-          "-resultBundlePath",
-          p.result,
-          "CODE_SIGNING_ALLOWED=NO",
-          "CODE_SIGNING_REQUIRED=NO"
-        ],
-        p.tree,
-        o.testTimeoutMs ?? 45 * 60_000
-      );
-      if (o.signal?.aborted) return failed("Stopped: the hub shut down while the sweep ran.");
-      if (test.timedOut) return failed("xcodebuild test timed out.");
-
-      const inputs: CompanyFindingInput[] = [];
+      const tested = await testIosTree(target, {
+        tree: p.tree,
+        result: p.result,
+        attachments: p.attachments,
+        logFile: p.log,
+        shell: o.shell,
+        env,
+        signal: o.signal,
+        testTimeoutMs: o.testTimeoutMs,
+        log,
+        label: `${target.name} sweep of ${sha.slice(0, 7)}`
+      });
+      if (tested.broken) return failed(tested.broken);
+      const inputs = tested.failures;
       let screenshots = 0;
       let baselineDir: string | undefined;
-      let note: string | undefined;
-      if (!fs.existsSync(p.result)) {
-        const tail = outputTail(`${test.stdout}\n${test.stderr}`, 30, 3000);
-        if (!/BUILD FAILED|\berror:/.test(tail)) return failed(`xcodebuild test wrote no result bundle (exit ${test.code}): ${outputTail(tail, 3, 300)}`);
-        inputs.push(buildFailureFinding(tail));
-      } else {
-        const summary = await sh("xcrun", ["xcresulttool", "get", "test-results", "summary", "--path", p.result], p.tree, 2 * 60_000);
-        let parsed: unknown = null;
-        try {
-          parsed = JSON.parse(summary.stdout);
-        } catch {
-          parsed = null;
-        }
-        if (!parsed) return failed(`xcresulttool gave no summary (exit ${summary.code}): ${outputTail(summary.stderr, 3, 300)}`);
-        inputs.push(...failureFindings(parsed));
-        // Nothing to blame in the app, yet the run broke: the machine, and no baseline from it.
-        if (test.code !== 0 && inputs.length === 0) return failed(`xcodebuild exited ${test.code} with no failing test in the summary.`);
-
-        const exported = await sh("xcrun", ["xcresulttool", "export", "attachments", "--path", p.result, "--output-path", p.attachments], p.tree, 5 * 60_000);
-        let manifest: unknown = null;
-        try {
-          manifest = JSON.parse(fs.readFileSync(path.join(p.attachments, "manifest.json"), "utf8"));
-        } catch {
-          manifest = null;
-        }
-        if (exported.code !== 0 || !manifest) {
-          note = `No screenshots exported (exit ${exported.code}).`;
-        } else {
-          const shots = baselineShots(manifest).filter((s) => fs.existsSync(path.join(p.attachments, s.file)));
-          if (shots.length) {
-            baselineDir = path.join(p.baselines, sha);
-            fs.rmSync(baselineDir, { recursive: true, force: true });
-            fs.mkdirSync(baselineDir, { recursive: true, mode: 0o700 });
-            for (const s of shots) fs.copyFileSync(path.join(p.attachments, s.file), path.join(baselineDir, s.name));
-            fs.writeFileSync(
-              path.join(baselineDir, "shots.json"),
-              `${JSON.stringify({ sha, at: started, device: device.name, shots: shots.map(({ name, test, failure }) => ({ name, test, failure })) }, null, 2)}\n`,
-              { mode: 0o600 }
-            );
-            screenshots = shots.length;
-            pruneBaselines(p.baselines, BASELINES_KEPT);
-          }
-        }
+      if (tested.shots.length) {
+        baselineDir = path.join(p.baselines, sha);
+        fs.rmSync(baselineDir, { recursive: true, force: true });
+        fs.mkdirSync(baselineDir, { recursive: true, mode: 0o700 });
+        for (const s of tested.shots) fs.copyFileSync(path.join(p.attachments, s.file), path.join(baselineDir, s.name));
+        fs.writeFileSync(
+          path.join(baselineDir, "shots.json"),
+          `${JSON.stringify({ sha, at: started, device: tested.device, shots: tested.shots.map(({ name, test, failure }) => ({ name, test, failure })) }, null, 2)}\n`,
+          { mode: 0o600 }
+        );
+        screenshots = tested.shots.length;
+        pruneBaselines(p.baselines, BASELINES_KEPT);
       }
 
       let created = 0;
@@ -467,8 +517,9 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
         created,
         reopened,
         screenshots,
+        failing: inputs.map(failureKey),
         ...(baselineDir ? { baselineDir } : {}),
-        ...(note ? { reason: note } : {})
+        ...(tested.note ? { reason: tested.note } : {})
       });
     } finally {
       await killStrays([p.tree]);

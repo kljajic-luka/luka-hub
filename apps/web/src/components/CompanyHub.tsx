@@ -26,6 +26,7 @@ import type {
 } from "../types.ts";
 import { formatRelativeTime } from "../utils/format.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
+import { ProjectCards } from "./ProjectCards.tsx";
 import { HubUpdateCard } from "./HubUpdateCard.tsx";
 import { MorningBriefCard } from "./MorningBriefCard.tsx";
 import { StartProjectCard } from "./StartProjectCard.tsx";
@@ -319,6 +320,9 @@ export function CompanyHub({
 
         {/* ADR 0024: the 07:15 morning brief, while it waits for a verdict. */}
         <MorningBriefCard className="" openedDate={openedBriefDate} onVerdictSaved={onBriefVerdictSaved} />
+
+        {/* ADR 0045: each project's proposals, waiting for Go, Later or Never. */}
+        <ProjectCards />
 
         {/* ADR 0028: what auto-runs merged since this version, live in one tap. */}
         <HubUpdateCard />

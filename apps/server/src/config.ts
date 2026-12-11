@@ -76,6 +76,8 @@ export interface ServerConfig {
   companySweeps: boolean;
   /** HUB_SWEEP_TIME (HH:MM), default 02:30. */
   sweepTime: string;
+  /** Runs on a Go (ADR 0045): HUB_COMPANY_RUNS=on|off, else with the sweeps. */
+  companyRuns: boolean;
   /** The auto-run supervisor (ADR 0027): on unless HUB_AUTO_RUNS=off. */
   autoRuns: boolean;
   /** Quiet-hour update (ADR 0046): HUB_AUTO_UPDATE=on|off, else on where the brief runs. */
@@ -250,6 +252,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
       return v === "on" || (v !== "off" && process.env.HUB_MORNING_BRIEF === "true");
     })(),
     sweepTime: process.env.HUB_SWEEP_TIME || "02:30",
+    companyRuns: process.env.HUB_COMPANY_RUNS?.trim().toLowerCase() !== "off",
     autoRuns: process.env.HUB_AUTO_RUNS !== "off",
     selfUpdate: process.env.HUB_SELF_UPDATE !== "off",
     autoUpdate: (() => {

@@ -1,7 +1,7 @@
 # 0045. Project company: a self-improving team inside every project, piloted on Mali Ritam
 
 - Date: 2026-12-10
-- Status: Accepted (decisions only; nothing is built)
+- Status: Accepted; slices 1 and 2 built (see "as built")
 - Deciders: Luka (2 interactive rounds, 8 answers), Claude Code
 - Builds on: ADR 0026 / 0031–0035 (auto-runs and the verified upgrade loop), ADR 0024 (Mac mini dispatcher), ADR 0025 (session retro), ADR 0030 (research ledgers), ADR 0039 (agents may open and merge PRs on personal repos), ADR 0042 (second brain; voice capture)
 
@@ -52,7 +52,7 @@ Most of the self-improvement machinery already exists, but it only improves the 
 - `apps/server/src/company/targets.ts`: the projects the hub improves (Mali Ritam first; its clone path is `HUB_MALIRITAM_DIR`, else `~/projects/MaliRitam`).
 - `apps/server/src/company/findings.ts`: the `company_findings` table, apart from the hub's auto-run queue so the hub's runner can never claim a project finding. Statuses `proposed`, `approved` (Go), `later`, `never` (a tombstone), `building`, `resolved`; a resolved finding seen again is proposed again as a regression.
 - `apps/server/src/company/iosSweep.ts`: the nightly sweep. On a fresh worktree of `origin/main` it runs XcodeGen, picks an available iPhone simulator, runs the visual QA matrix, the app tour and the standard-size accessibility audit, proposes failing tests (read from `xcresulttool get test-results summary`, as Mali Ritam's own CI does) and a main that does not build, and keeps the attached screenshots as that commit's baseline (`.hub/company/maliritam/baselines/<sha>/`, a week kept).
-- `npm run company -- sweep|list|status|targets` and `npm run setup:launchd -- --company --install` (every night at 02:37).
+- `npm run company -- sweep|list|status|targets`. The nightly run was a launchd job; since ADR 0046 the hub starts it itself.
 
 First real sweep (2026-12-11, Mac mini, Xcode 27.2, iPhone 18 Pro simulator, Mali Ritam `3a83943`): 8 minutes, 54 screenshots kept, 2 proposals: the screenshot matrix test still waits for the old welcome line, so it captures none of its 11 scenarios, and the accessibility audit fails contrast on four welcome-screen elements (both privacy/terms links, the dot between them, and the CSV import line). The `xcresulttool` summary and attachment formats matched the parsers; the sweep log folder had to exist before the first command (fixed).
 
@@ -60,8 +60,20 @@ To switch it on, on the Mac mini after the cutover:
 
 1. Clone `kljajic-luka/MaliRitam` to `~/projects/MaliRitam` (done by the Mac mini move; or set `HUB_MALIRITAM_DIR` in the hub's `.env`). The sweep runs `xcodebuild` with `DEVELOPER_DIR` set to Xcode.app when that is not set already, because the mini's `xcode-select` points at the Command Line Tools.
 2. `brew install xcodegen`, then `xcodebuild -downloadComponent MetalToolchain` once (Mali Ritam's Metal shader needs it).
-3. `npm run company -- sweep maliritam` once by hand, and check `npm run company -- list maliritam` and the screenshots in `.hub/company/maliritam/baselines/`.
-4. `npm run setup:launchd -- --company --install`, then load it as the command prints.
+3. `npm run company -- sweep maliritam` once by hand, and check `npm run company -- list maliritam` and the screenshots in `.hub/company/maliritam/baselines/`. The nightly sweeps then run in the hub (ADR 0046).
+
+## Slice 2 as built
+
+- Home has one card per project: up to three proposals (new ones first) with the failing test's screenshot and **Go / Later / Never**, then what each Go became. Never takes a second tap. A push or `lukahub://project/<id>` lands on it.
+- `apps/server/src/company/builder.ts`: one run at a time, at most 3 a day. It sweeps `main` if it moved; a proposal that no longer fails is closed without an agent. Otherwise an agy turn (the auto-runs' model, an account with quota) works on a fresh branch. It cannot push or use `gh`.
+- A change is checked when the repo's `scripts/check.sh` passes, the QA tests have no failure `main` does not have, and the proposal's own test passes. Files an agent may not touch (`legacy-web/`, CI, signing, secrets) and changes over 800 lines stop the run.
+- The screenshots are compared with `main`'s baseline below the status bar; the card shows main, new and changed side by side. This includes the accessibility audit's screens, since a run uses the same tests as the sweep. Scroll steps stop a few points apart each time, so they are lined up first and the strip scrolled into view is not compared; the animated mascot can still show as about 0.1% on the welcome screen.
+- The gate and the QA tests get a second try, and the pull request says when one was needed: a Mali Ritam core test (the legacy backup-exclusion flags) fails about one run in eight.
+- Then the hub pushes the branch, opens the pull request from the repo's template and waits for its checks. **It merges only docs.** Mali Ritam's rules give the merge of app code to the Product Owner, so those wait for Luka on GitHub; the card follows the pull request until it is merged or closed.
+- A failed run puts the proposal back with the reason. **Later** returns after a week if the sweep still sees it.
+- The auto-run kill switch also stops these runs, and a run blocks **Update now** and the nightly sweep while it works.
+
+Rehearsed on the Mac mini (2026-12-11) with the real simulator and agent against a local copy of Mali Ritam, GitHub faked. The first run showed the flaky test; the second fixed the screenshot matrix test (it still waited for the old welcome line), passed the gate and the QA tests, brought back 14 screens and ended ready to merge in 12 minutes. A Go that reaches the real GitHub is still to come.
 
 ## Open questions
 

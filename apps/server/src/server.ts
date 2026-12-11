@@ -225,6 +225,7 @@ import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.j
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
 import { CompanySweeps, type CompanySweepsOptions } from "./company/scheduler.js";
 import { registerCompanyRoutes } from "./company/routes.js";
+import { CompanyBuilder, type CompanyBuilderOptions } from "./company/builder.js";
 import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
 import {
   getBranchPrStatus,
@@ -292,6 +293,8 @@ export interface AppServerDeps {
   autoRun?: Omit<AutoRunServiceOptions, "db" | "runs" | "ensureWorkspace" | "resolveGitIdentity" | "narratorAdapter" | "accounts">;
   /** One-tap update from main (ADR 0028); the server adds what would block a restart. */
   selfUpdate?: Omit<HubUpdaterOptions, "busy">;
+  /** Runs a Go on a project (needs `companySweeps`). */
+  companyRuns?: Omit<CompanyBuilderOptions, "targets" | "stateDir" | "store" | "holdOff">;
   /** Nightly project sweeps (ADR 0046); absent where the hub runs none. */
   companySweeps?: Omit<CompanySweepsOptions, "store" | "hubFindings" | "holdOff">;
   /**
@@ -7168,7 +7171,18 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   registerWatchRoutes(app, deps.watch);
-  registerCompanyRoutes(app, deps.companySweeps);
+  // A Go becomes a run (ADR 0045, slice 2). One at a time, and never while a sweep or an update runs.
+  const builder: CompanyBuilder | undefined =
+    deps.companySweeps && deps.companyRuns
+      ? new CompanyBuilder({
+          ...deps.companyRuns,
+          targets: deps.companySweeps.targets,
+          stateDir: deps.companySweeps.stateDir,
+          store: db.companyFindings,
+          holdOff: () => (updater?.isUpdating() ? "The hub is updating." : company?.busy().length ? "A sweep is using the simulator." : null)
+        })
+      : undefined;
+  registerCompanyRoutes(app, deps.companySweeps ? { targets: deps.companySweeps.targets, stateDir: deps.companySweeps.stateDir, store: db.companyFindings, builder: () => builder } : undefined);
   registerAutoRunRoutes(app, autoRun, { heartbeatMs });
   registerFindingRoutes(app, db, autoRun);
 
@@ -7182,7 +7196,7 @@ export function createAppServer(deps: AppServerDeps) {
           const chats = runs.listActive().filter((r) => !(r.threadId && db.getThread(r.threadId)?.autoRunId)).length;
           if (live) out.push(`${live} auto-run${live === 1 ? " is" : "s are"} working. Update after ${live === 1 ? "it finishes" : "they finish"}, or stop ${live === 1 ? "it" : "them"} first.`);
           if (chats) out.push(`${chats} chat turn${chats === 1 ? " is" : "s are"} still running.`);
-          out.push(...(company?.busy() ?? []));
+          out.push(...(company?.busy() ?? []), ...(builder?.busy() ?? []));
           return out;
         }
       })
@@ -7194,8 +7208,8 @@ export function createAppServer(deps: AppServerDeps) {
         ...deps.companySweeps,
         store: db.companyFindings,
         hubFindings: db.findings,
-        // A sweep never starts while the checkout is being rebuilt under the hub.
-        holdOff: () => (updater?.isUpdating() ? "The hub is updating." : null)
+        // A sweep never starts while the checkout is being rebuilt, or while a run has the simulator.
+        holdOff: () => (updater?.isUpdating() ? "The hub is updating." : builder?.busy().length ? "A project run is using the simulator." : null)
       })
     : undefined;
 
@@ -7260,5 +7274,5 @@ export function createAppServer(deps: AppServerDeps) {
     clearInterval(stallTimer);
   });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, company, stopRetroScheduler, grokDropPoller };
+  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, company, builder, stopRetroScheduler, grokDropPoller };
 }

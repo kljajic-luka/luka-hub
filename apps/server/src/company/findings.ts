@@ -10,7 +10,8 @@ import { clipWords } from "../autoRun/prompt.js";
  *
  * A finding is keyed per project like the hub's (journey, action, state class, invariant):
  * a second sighting adds an observation. "Never" is a tombstone and never comes back.
- * A resolved finding seen again is a regression and is proposed again.
+ * A resolved finding seen again is a regression and is proposed again, and so is a "Later"
+ * that is still seen a week on.
  */
 
 export const COMPANY_FINDING_STATUSES = ["proposed", "approved", "later", "never", "building", "resolved"] as const;
@@ -21,6 +22,8 @@ export type CompanyFindingSource = "ios-sweep" | "luka" | "pm";
 
 const MAX_EVIDENCE = 1500;
 const MAX_OBSERVATIONS_KEPT = 30;
+/** "Later" comes back after this long if the sweep still sees it. */
+export const LATER_MS = 7 * 24 * 60 * 60_000;
 
 export interface CompanyFindingInput {
   source: CompanyFindingSource;
@@ -216,11 +219,11 @@ export class CompanyFindingStore {
         const f = toFinding(existing);
         const frequency = f.frequency + 1;
         const score = findingScore({ impact: f.impact, frequency, confidence: f.confidence, effort: f.effort });
-        const reopened = f.status === "resolved";
+        const reopened = f.status === "resolved" || (f.status === "later" && !!f.decidedAt && now.getTime() - Date.parse(f.decidedAt) >= LATER_MS);
         if (reopened) {
           this.db
             .prepare(`UPDATE company_findings SET status = 'proposed', outcome = ?, decided_at = NULL, frequency = ?, score = ?, updated_at = ?, last_seen_at = ?, proposed_at = ? WHERE id = ?`)
-            .run("Seen again after it was resolved.", frequency, score, at, at, at, f.id);
+            .run(f.status === "later" ? "Still there a week after Later." : "Seen again after it was resolved.", frequency, score, at, at, at, f.id);
         } else {
           this.db.prepare(`UPDATE company_findings SET frequency = ?, score = ?, updated_at = ?, last_seen_at = ? WHERE id = ?`).run(frequency, score, at, at, f.id);
         }
@@ -259,6 +262,12 @@ export class CompanyFindingStore {
         .run(decision, clipWords(note.trim() ? `${words}: ${note.trim()}` : `${words}.`, 300), at, at, id);
       return this.get(id);
     });
+  }
+
+  /** The run's moves: a Go being built, and how it ended. */
+  mark(id: number, status: CompanyFindingStatus, outcome: string, now: Date): CompanyFinding | null {
+    this.db.prepare(`UPDATE company_findings SET status = ?, outcome = ?, updated_at = ? WHERE id = ?`).run(status, clipWords(outcome, 300), now.toISOString(), id);
+    return this.get(id);
   }
 
   private addObservation(findingId: number, source: string, at: string, evidence: string, sha: string | undefined): void {

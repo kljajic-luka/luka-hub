@@ -400,6 +400,26 @@ export class RunnerError extends Error {
   }
 }
 
+/** The agy account slots and their emails from `.hub/agy-accounts.json` (ADR 0013). */
+export function agyAccounts(stateDir: string): { slot: number; email: string | null; signedIn: boolean }[] {
+  let emails: Record<string, string> = {};
+  try {
+    emails = (JSON.parse(fs.readFileSync(path.join(stateDir, "agy-accounts.json"), "utf8")) as { emails?: Record<string, string> }).emails ?? {};
+  } catch {
+    emails = {};
+  }
+  return [1, 2, 3].map((slot) => {
+    const email = emails[String(slot)] || null;
+    return { slot, email, signedIn: Boolean(email) && fs.existsSync(path.join(stateDir, "agy-accounts", String(slot))) };
+  });
+}
+
+export function signedInAgySlots(stateDir: string): number[] {
+  return agyAccounts(stateDir)
+    .filter((a) => a.signedIn)
+    .map((a) => a.slot);
+}
+
 export class AutoRunner {
   readonly ledger: AutoRunLedger;
   private readonly sh: Shell;
@@ -457,18 +477,8 @@ export class AutoRunner {
     return path.join(this.opts.stateDir, "agy-accounts", String(slot));
   }
 
-  /** Signed-in slots and their emails from `.hub/agy-accounts.json` (ADR 0013). */
   accounts(): { slot: number; email: string | null; signedIn: boolean }[] {
-    let emails: Record<string, string> = {};
-    try {
-      emails = (JSON.parse(fs.readFileSync(path.join(this.opts.stateDir, "agy-accounts.json"), "utf8")) as { emails?: Record<string, string> }).emails ?? {};
-    } catch {
-      emails = {};
-    }
-    return [1, 2, 3].map((slot) => {
-      const email = emails[String(slot)] || null;
-      return { slot, email, signedIn: Boolean(email) && fs.existsSync(this.accountHome(slot)) };
-    });
+    return agyAccounts(this.opts.stateDir);
   }
 
   signedInSlots(): number[] {
