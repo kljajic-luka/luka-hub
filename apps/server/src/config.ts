@@ -70,6 +70,8 @@ export interface ServerConfig {
   ntfyToken?: string;
   /** The hub's Tailscale URL (https://<mac-mini>.<tailnet>.ts.net), for push links. */
   publicUrl?: string;
+  /** HUB_PUSH_OPEN=app: push Open links use the LukaHub app's `lukahub://` scheme. */
+  pushOpen: "app" | "web";
   /** The auto-run supervisor (ADR 0027): on unless HUB_AUTO_RUNS=off. */
   autoRuns: boolean;
   /** One-tap update from main (ADR 0028): on unless HUB_SELF_UPDATE=off. */
@@ -235,6 +237,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     ntfyTopic: process.env.HUB_PUSH_NTFY_TOPIC || undefined,
     ntfyToken: process.env.HUB_PUSH_NTFY_TOKEN || undefined,
     publicUrl: process.env.HUB_PUBLIC_URL || undefined,
+    pushOpen: process.env.HUB_PUSH_OPEN?.trim().toLowerCase() === "app" ? "app" : "web",
     autoRuns: process.env.HUB_AUTO_RUNS !== "off",
     selfUpdate: process.env.HUB_SELF_UPDATE !== "off",
     autoRunDailyCap: (() => {

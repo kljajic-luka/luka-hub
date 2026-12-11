@@ -149,6 +149,7 @@ async function main() {
         push,
         autoRuns: () => autoRunDigest(new AutoRunLedger(autoRunLedgerFile), new Date(), lateDb.outcomes),
         publicUrl: config.publicUrl,
+        pushOpen: config.pushOpen,
         briefTime: parseBriefTime(config.morningBriefTime),
         intervalMs: config.watchIntervalMinutes * 60_000,
         log: (message) => console.warn(`[luka-ai-hub] ${message}`)
@@ -184,6 +185,7 @@ async function main() {
     watch,
     push,
     publicUrl: config.publicUrl,
+    pushOpen: config.pushOpen,
     retroScheduler: process.env.HUB_RETRO !== "off",
     autonomousTurnBudget: config.autonomousTurnBudget,
     ...(config.autoRuns
@@ -195,6 +197,7 @@ async function main() {
             agyMode: config.agyEditMode,
             push,
             publicUrl: config.publicUrl,
+            pushOpen: config.pushOpen,
             defaultCap: config.autoRunDailyCap,
             ciPollMs: config.autoRunCiPollSeconds * 1000,
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
