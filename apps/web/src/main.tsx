@@ -4,9 +4,17 @@ import { App } from "./App.tsx";
 import "./styles.css";
 import { installBeepGuard } from "./utils/macKeys.ts";
 import { postFirstPaint } from "./utils/firstPaint.ts";
+import { installA11yFlags } from "./utils/a11yFlags.ts";
+import { installFocusUnobscured } from "./utils/focusUnobscured.ts";
 
 // Before any other key listener: a stray key press outside a field must not beep (ADR 0048 A3).
 installBeepGuard();
+
+// Reduce Motion, Reduce Transparency, Increase Contrast and cross-fade flags on <html>,
+// from the media queries and the native shells (ADR 0048 E2).
+installA11yFlags();
+// Keyboard focus is never fully hidden behind sticky UI (SC 2.4.11).
+installFocusUnobscured();
 
 // Recover once if a freshly deployed build invalidated a lazy chunk URL.
 window.addEventListener("vite:preloadError", (event) => {

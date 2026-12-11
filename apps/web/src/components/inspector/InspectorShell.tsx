@@ -109,6 +109,7 @@ function InspectorResizeHandle({
   return (
     <div
       role="separator"
+      data-focus-indicator="line"
       aria-orientation="vertical"
       aria-label="Inspector width"
       aria-valuemin={INSPECTOR_WIDTH_MIN}
@@ -148,7 +149,7 @@ function InspectorResizeHandle({
     >
       <span
         aria-hidden
-        className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-hairline-strong group-focus-visible:bg-accent-fg"
+        className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-hairline-strong group-focus-visible:w-[var(--focus-ring-width)] group-focus-visible:bg-accent-fg"
       />
     </div>
   );

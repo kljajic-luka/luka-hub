@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { rubberBand, shouldDismissSheet } from "../utils/sheetDrag.ts";
+import { reduceMotion } from "../utils/a11yFlags.ts";
 
 /**
  * The grabber on phone bottom sheets, with swipe-down-to-close (ADR 0023). Dragging
@@ -18,7 +19,7 @@ export function SheetGrabber({ className = "" }: { className?: string }) {
   } | null>(null);
 
   const settleBack = (sheet: HTMLElement) => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (reduceMotion()) {
       sheet.style.transition = "";
       sheet.style.transform = "";
       return;

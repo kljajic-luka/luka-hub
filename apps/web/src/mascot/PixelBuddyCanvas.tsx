@@ -7,25 +7,17 @@ import {
   stepRigDriver,
   type RigDriver
 } from "../utils/mascotRig.ts";
+import { onA11yChange, reduceMotion } from "../utils/a11yFlags.ts";
 import type { IdleBehaviour } from "./rig/life.ts";
 import { RIG_ART } from "./rig/parts.ts";
 import { loadRigAtlas, PixelBuddy, type BuddyMode, type PixelBuddyControls } from "./rig/renderer.ts";
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
-
+/** Reduce Motion from the media query or the native shell (`data-reduce-motion`, ADR 0048 E2). */
 export function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia(REDUCED_MOTION_QUERY).matches
-      : false
-  );
+  const [reduced, setReduced] = useState(() => reduceMotion());
   useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia(REDUCED_MOTION_QUERY);
-    const onChange = () => setReduced(mq.matches);
-    onChange();
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    setReduced(reduceMotion());
+    return onA11yChange((flags) => setReduced(flags.reduceMotion));
   }, []);
   return reduced;
 }
