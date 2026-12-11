@@ -77,6 +77,27 @@ describe("Craft Lab token edits", () => {
   });
 });
 
+describe("Craft Lab edits on the real styles.css", () => {
+  it("finds every token the Lab can send, in both themes", () => {
+    const css = fs.readFileSync(path.resolve(import.meta.dirname, "../../web/src/styles.css"), "utf8");
+    const out = applyTokenEdits(css, {
+      colors: [
+        { theme: "dark", name: "--color-fg-3", value: "oklch(70% 0.01 285)" },
+        { theme: "light", name: "--color-fg-3", value: "oklch(45% 0.01 285)" },
+        { theme: "dark", name: "--color-surface-canvas", value: "oklch(19% 0.004 285)" }
+      ],
+      motion: { "--press-scale": "0.96", "--dur-appear": "320ms", "--spring-bounce": "0.2", "--spring-soft": "linear(0, 0.5, 1)" }
+    });
+    expect(out).toContain("--press-scale: 0.96;");
+    expect(out).toContain("--dur-appear: 320ms;");
+    expect(out).toContain("--spring-soft: linear(0, 0.5, 1);");
+    expect(out).toContain("--color-fg-3: oklch(70% 0.01 285);");
+    expect(out).toContain("--color-fg-3: oklch(45% 0.01 285);");
+    // Nothing else moved.
+    expect(out.split("\n").length).toBe(css.split("\n").length);
+  });
+});
+
 describe("Craft Lab Save", () => {
   const dirs: string[] = [];
   afterEach(() => {
@@ -170,6 +191,50 @@ describe("POST /api/craft/save", () => {
       expect(ok.status).toBe(200);
       expect(await ok.json()).toMatchObject({ url: "https://github.com/example/pull/2" });
       expect(calls).toEqual([{ repoDir: path.resolve(hubDir), save: { motion: { "--press-scale": "0.96" } } }]);
+    } finally {
+      db.close();
+      fs.rmSync(hubDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("POST /api/findings/craft-note (ADR 0048 A7)", () => {
+  it("saves the PNG and files a craft finding for Luka, listed by ?invariant=craft", async () => {
+    const hubDir = fs.mkdtempSync(path.join(os.tmpdir(), "craft-note-hub-"));
+    const { app, db } = createAppServer({ adapters: [], hubDir, brainDir: path.join(hubDir, "brain"), getRemoteAddress: () => "127.0.0.1" });
+    const call = (pathname: string, body?: unknown) =>
+      app.fetch(
+        new Request(`http://127.0.0.1:3001${pathname}`, {
+          method: body === undefined ? "GET" : "POST",
+          headers: { "content-type": "application/json", host: "127.0.0.1:3001" },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) })
+        })
+      );
+    // A 1×1 PNG.
+    const png =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    try {
+      const res = await call("/api/findings/craft-note", {
+        note: "Too much padding above the send button",
+        route: "/thread",
+        component: 'composer > button "Send"',
+        view: "Hub / Login form",
+        width: 390,
+        theme: "dark",
+        rect: { x: 10, y: 700, width: 44, height: 44 },
+        image: png
+      });
+      expect(res.status).toBe(201);
+      const out = (await res.json()) as { finding: { id: number; title: string; status: string }; screenshot: string };
+      expect(out.finding.title).toBe('composer > button "Send": Too much padding above the send button');
+      expect(out.finding.status).toBe("needs-luka");
+      expect(fs.existsSync(path.join(hubDir, out.screenshot))).toBe(true);
+      const shot = await call(`/api/craft-notes/${path.basename(out.screenshot)}`);
+      expect(shot.headers.get("content-type")).toBe("image/png");
+      const listed = (await (await call("/api/findings?invariant=craft")).json()) as { findings: Array<{ id: number }> };
+      expect(listed.findings.map((f) => f.id)).toEqual([out.finding.id]);
+      expect((await call("/api/findings/craft-note", { note: "x", route: "/", component: "a" })).status).toBe(400);
+      expect((await call("/api/findings/craft-note", { note: "Fine note", route: "/", component: "a", image: "data:image/png;base64,AAAA" })).status).toBe(400);
     } finally {
       db.close();
       fs.rmSync(hubDir, { recursive: true, force: true });

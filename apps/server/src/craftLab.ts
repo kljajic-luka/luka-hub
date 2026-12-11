@@ -94,25 +94,41 @@ export function validateCraftSave(body: unknown): CraftSave {
   return save;
 }
 
-/** `[start, end)` of the body of the first block whose header matches, or null. */
-function blockBody(css: string, header: RegExp): { start: number; end: number } | null {
-  const match = header.exec(css);
-  if (!match) return null;
-  const open = css.indexOf("{", match.index + match[0].length - 1);
-  if (open < 0) return null;
+/** Top-level blocks: their selector text and `[start, end)` of the body. */
+function topBlocks(css: string): Array<{ selector: string; start: number; end: number }> {
+  const blocks: Array<{ selector: string; start: number; end: number }> = [];
   let depth = 0;
-  for (let i = open; i < css.length; i += 1) {
-    if (css[i] === "{") depth += 1;
-    else if (css[i] === "}") {
+  let headStart = 0;
+  let open = -1;
+  for (let i = 0; i < css.length; i += 1) {
+    const ch = css[i];
+    if (ch === "/" && css[i + 1] === "*") {
+      const close = css.indexOf("*/", i + 2);
+      i = close < 0 ? css.length : close + 1;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) open = i;
+      depth += 1;
+    } else if (ch === "}") {
       depth -= 1;
-      if (depth === 0) return { start: open + 1, end: i };
+      if (depth === 0 && open >= 0) {
+        blocks.push({ selector: css.slice(headStart, open).replace(/\/\*[\s\S]*?\*\//g, "").trim(), start: open + 1, end: i });
+        headStart = i + 1;
+        open = -1;
+      }
+    } else if (ch === ";" && depth === 0) {
+      headStart = i + 1;
     }
   }
-  return null;
+  return blocks;
 }
 
-const DARK_BLOCKS = [/@theme\s+static\s*\{/, /(^|\n):root\s*\{/];
-const LIGHT_BLOCK = /\[data-theme="light"\]\s*\{/;
+const selectors = (selector: string) => selector.split(",").map((part) => part.trim());
+/** Where dark values and motion live: `@theme static`, then `:root` / `[data-theme="dark"]`. */
+const isDarkBlock = (selector: string) =>
+  /^@theme\b/.test(selector) || (selectors(selector).includes(":root") && !selector.includes("light"));
+const isLightBlock = (selector: string) => selectors(selector).includes('[data-theme="light"]');
 
 function escapeRe(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -136,9 +152,8 @@ function replaceIn(css: string, block: { start: number; end: number }, name: str
 export function applyTokenEdits(css: string, save: CraftSave): string {
   let out = css;
   const setDark = (name: string, value: string) => {
-    for (const header of DARK_BLOCKS) {
-      const block = blockBody(out, header);
-      const next = block ? replaceIn(out, block, name, value) : null;
+    for (const block of topBlocks(out).filter((b) => isDarkBlock(b.selector))) {
+      const next = replaceIn(out, block, name, value);
       if (next !== null) {
         out = next;
         return;
@@ -151,7 +166,7 @@ export function applyTokenEdits(css: string, save: CraftSave): string {
       setDark(edit.name, edit.value);
       continue;
     }
-    const block = blockBody(out, LIGHT_BLOCK);
+    const block = topBlocks(out).find((b) => isLightBlock(b.selector));
     if (!block) throw new CraftLabError(500, "styles.css has no light theme block");
     const next = replaceIn(out, block, edit.name, edit.value);
     if (next !== null) {
