@@ -32,6 +32,16 @@ Luka has a ChatGPT trial until 2026-12-25 and wants the product to be open sourc
 | 8 | Claude fallback (T05) | **Keep the `--bare` alarm, test `--safe-mode`, and prepare the API credits included in the Claude plan as a fallback** through `PERSONAL_ANTHROPIC_API_KEY`, checked against Anthropic's pricing page first. It stays inside the $0 rule only if the credits really are included. |
 | 9 | Build order | **Claude guard (A04, T05), then the Codex adapter (A01, A03, T01), then second brain Slice 1 with the compile step (A05).** Kickoff: [docs/ideas/2026-12-11-unified-workspace-build-kickoff.md](../ideas/2026-12-11-unified-workspace-build-kickoff.md). |
 
+### Slice 1 answers (2026-12-11)
+
+After slice 1 tested the flags on `claude` 2.1.340, Luka chose:
+
+| # | Topic | Decision |
+|---|---|---|
+| 10 | Edit mode | **Keep `bypassPermissions` for edit turns for now.** `dontAsk` with an explicit tool list kept Write and Bash working, but it denies every unlisted tool without asking (WebFetch in the test). The disallowed-tools list, the git hooks and the repo preflight stay the guard. |
+| 11 | API-credits fallback | **Get a key only when the alarm fires.** While `PERSONAL_ANTHROPIC_API_KEY` is set, every turn uses it, so it is not set ahead of time. Steps: [docs/ideas/2026-12-11-claude-api-credits-fallback.md](../ideas/2026-12-11-claude-api-credits-fallback.md). |
+| 12 | Safe mode | **Persona and /btw turns run with `--safe-mode`**, so no plugins, skills, hooks or MCP servers. Edit and ask turns keep the repo's own Claude setup. The sign-in, the turn's own tools and the usage event survive (checked). |
+
 ## Consequences
 
 - The split between free and paid follows the code layout: `packages/core` and `apps/server` on the open side, `apps/mac` and `apps/ios` on the paid side. New code keeps vendor sign-ins out of the native apps.

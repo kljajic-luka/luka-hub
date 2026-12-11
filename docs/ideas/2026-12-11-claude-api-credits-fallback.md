@@ -3,7 +3,7 @@
 - Date: 2026-12-11
 - Agent: Claude Code
 - Decision: [ADR 0052](../adr/0052-unified-workspace-terms-and-open-core.md) decision 8 (T05). Kickoff slice 1.
-- Status: prepared. No key exists, nothing is linked, and the hub never switches on its own.
+- Status: prepared. No key exists, nothing is linked, and the hub never switches on its own. Luka's choice (ADR 0052 decision 11): get a key only when the alarm fires.
 
 ## What Anthropic says (checked 2026-12-11)
 
@@ -35,5 +35,5 @@ Note: while `PERSONAL_ANTHROPIC_API_KEY` is set, every Claude turn uses the key,
 
 ## Not done
 
-- No organization linked, no key created: that needs Luka's go-ahead (asked in the slice 1 session).
+- No organization linked, no key created: by Luka's choice, that waits for the alarm.
 - Usage bars for API-key turns: the `rate_limit_event` subscription windows won't apply. The Console balance would need its own reader.
