@@ -154,7 +154,7 @@ describe("one-tap hub update (ADR 0028)", () => {
     await updater.refresh(true);
     await updater.apply();
     await until(() => restarts.length === 1);
-    expect(npmCalls).toEqual([["ci", "--no-audit", "--no-fund"], ["run", "build"]]);
+    expect(npmCalls).toEqual([["ci", "--include=dev", "--no-audit", "--no-fund"], ["run", "build"]]);
   });
 
   it("a failed build puts the checkout back and keeps the hub running", async () => {
@@ -302,9 +302,9 @@ describe("one-tap hub update (ADR 0028)", () => {
     await until(() => updater.state().status === "failed");
     expect(git(work, "rev-parse", "HEAD")).toBe(before);
     expect(npmCalls).toEqual([
-      ["ci", "--no-audit", "--no-fund"],
+      ["ci", "--include=dev", "--no-audit", "--no-fund"],
       ["run", "build"],
-      ["ci", "--no-audit", "--no-fund"],
+      ["ci", "--include=dev", "--no-audit", "--no-fund"],
       ["run", "build"]
     ]);
   });
