@@ -301,7 +301,7 @@ export function CompanyHub({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto thin-scroll">
+    <div data-craft="home" className="flex-1 overflow-y-auto thin-scroll">
       <div className="mx-auto max-w-3xl space-y-10 px-5 pb-16 pt-8 sm:px-8 sm:pt-14 anim-rise">
         <header>
           <h1 className="text-display font-semibold tracking-[-0.02em] text-fg sm:text-display">

@@ -243,6 +243,7 @@ import {
 import { type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
 import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
+import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
@@ -4245,7 +4246,7 @@ export function App() {
 
       {/* Center canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="safe-pt shrink-0">
+        <header data-craft="thread-header" className="safe-pt shrink-0">
           <div className="flex h-[52px] items-center gap-1 px-1.5 sm:px-3">
             <button
               type="button"
@@ -4839,6 +4840,7 @@ export function App() {
                 {renderLivingBuddy()}
 
                 <form
+                  data-craft="composer"
                   onSubmit={handleSend}
                   aria-busy={sending}
                   className="composer-card"
@@ -5125,6 +5127,11 @@ export function App() {
         )}
 
         {craftLabOpen && <LazyCraftLabPanel open={craftLabOpen} onClose={() => setCraftLabOpen(false)} />}
+
+        {/* Point-and-note (ADR 0048 A7): ⌥-click, or a two-finger long press on iPhone */}
+        <PointNoteLayer
+          view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
+        />
 
         {mascotLabAllowed && mascotLabOpen && (
           <LazyMascotLabModal

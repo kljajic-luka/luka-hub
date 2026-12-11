@@ -232,7 +232,7 @@ export function InspectorPanel({
     outputFilter === "all" ? outputs : outputs.filter((o) => o.kind === outputFilter);
 
   return (
-    <div className="flex h-full flex-col bg-surface-sidebar">
+    <div data-craft="inspector" className="flex h-full flex-col bg-surface-sidebar">
       {/* Tabs */}
       <div className="flex items-center gap-2 px-3 pb-2 pt-3">
         <div className="segmented flex-1" role="tablist" aria-label="Inspector">

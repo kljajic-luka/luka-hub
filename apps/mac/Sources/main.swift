@@ -776,6 +776,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
       return
     }
 
+    // Point-and-note (ADR 0048 A7): a PNG of one element's area, handed back to the page.
+    if let body = message.body as? [String: Any], body["cmd"] as? String == "craftSnapshot",
+       message.frameInfo.isMainFrame, fromLocalHost,
+       let id = body["id"] as? Int,
+       let x = body["x"] as? Double, let y = body["y"] as? Double,
+       let w = body["w"] as? Double, let h = body["h"] as? Double, w > 0, h > 0 {
+      let config = WKSnapshotConfiguration()
+      config.rect = CGRect(x: x, y: y, width: w, height: h)
+      webView.takeSnapshot(with: config) { [weak self] image, _ in
+        var dataUrl = ""
+        if let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+          dataUrl = "data:image/png;base64," + png.base64EncodedString()
+        }
+        self?.webView.evaluateJavaScript("window.__lukaCraftSnapshot && window.__lukaCraftSnapshot(\(id), '\(dataUrl)')")
+      }
+      return
+    }
+
     if let cmd = message.body as? String, cmd == "restart", fromErrorPage || fromLocalHost {
       pendingErrorShown = false
       showSplash(message: "Restarting Luka Hub...")

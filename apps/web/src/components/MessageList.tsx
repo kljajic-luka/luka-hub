@@ -892,7 +892,7 @@ export function MessageList({
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
+    <div data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg, idx) => {
         const researchRunId = msg.role === "system" ? msg.metadata?.researchRun : undefined;
         if (researchRunId) {

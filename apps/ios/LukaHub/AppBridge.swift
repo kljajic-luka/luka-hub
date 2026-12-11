@@ -8,6 +8,7 @@ import WebKit
 /// | haptic | `kind`: light, medium, selection, success, warning, error    | plays it if Haptics is on      |
 /// | theme  | `theme`: light or dark                                       | status bar and app background  |
 /// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
+/// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
 ///
 /// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
 /// web app needs no code for it. Unknown commands are ignored.
@@ -59,10 +60,25 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       play(body["kind"] as? String ?? "light")
     case "firstPaint":
       onFirstPaint?()
+    case "craftSnapshot":
+      if let webView = message.webView { snapshot(body, in: webView) }
     case "theme":
       if let theme = body["theme"] as? String, theme == "light" || theme == "dark" { onTheme?(theme) }
     default:
       break
+    }
+  }
+
+  /// Point-and-note (ADR 0048 A7): a PNG of one element's area, handed back to the page.
+  private func snapshot(_ body: [String: Any], in webView: WKWebView) {
+    guard let id = body["id"] as? Int,
+          let x = body["x"] as? Double, let y = body["y"] as? Double,
+          let w = body["w"] as? Double, let h = body["h"] as? Double, w > 0, h > 0 else { return }
+    let config = WKSnapshotConfiguration()
+    config.rect = CGRect(x: x, y: y, width: w, height: h)
+    webView.takeSnapshot(with: config) { image, _ in
+      let dataUrl = image?.pngData().map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
+      webView.evaluateJavaScript("window.__lukaCraftSnapshot && window.__lukaCraftSnapshot(\(id), '\(dataUrl)')")
     }
   }
 

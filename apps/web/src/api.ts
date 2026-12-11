@@ -1533,6 +1533,24 @@ export async function reportFriction(payload: { note: string; route: string; vie
   });
 }
 
+/** Point-and-note (ADR 0048 A7): a note on one element becomes a finding tagged `craft`. */
+export async function reportCraftNote(payload: {
+  note: string;
+  route: string;
+  component: string;
+  view?: string;
+  width?: number;
+  theme?: string;
+  rect?: { x: number; y: number; width: number; height: number };
+  image?: string;
+}) {
+  return apiJson<{ finding: AutoRunFindingView; created: boolean; screenshot: string | null }>("/api/findings/craft-note", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
 export async function declineFinding(id: number, reason = "") {
   return apiJson<WithState<{ finding: AutoRunFindingView }>>(`/api/findings/${id}/decline`, {
     method: "POST",
