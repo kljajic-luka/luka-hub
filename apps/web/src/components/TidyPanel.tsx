@@ -29,8 +29,8 @@ interface TidyPanelProps {
 }
 
 const chip =
-  "mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[12px] border border-hairline bg-surface-raised px-3 py-1.5 text-[12.5px] text-fg-2 anim-rise";
-const smallBtn = "btn btn-sm hit-44 !h-7 !px-2.5 !text-[12px]";
+  "mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-hairline bg-surface-raised px-3 py-1.5 text-meta text-fg-2 anim-rise";
+const smallBtn = "btn btn-sm hit-44 !h-7 !px-2.5 !text-meta";
 
 function Elapsed({ since, stage, chip }: { since: number; stage: TidyStage; chip?: TidyChip }) {
   const [now, setNow] = useState(() => Date.now());
@@ -58,7 +58,7 @@ function CloseButton({ label, onClick }: { label: string; onClick: () => void })
 }
 
 const menuOption =
-  "rounded-[8px] px-2 py-1 text-left text-[12.5px] text-fg-2 hover:bg-surface-hover data-[active=true]:bg-accent-tint data-[active=true]:font-semibold data-[active=true]:text-fg";
+  "rounded-md px-2 py-1 text-left text-meta text-fg-2 hover:bg-surface-hover data-[active=true]:bg-accent-tint data-[active=true]:text-fg";
 
 /** "Plan · frontier ▾": what Tidy up read from the request. Picking another renders again. */
 function IntentChip({ card, onChip }: { card: IntentCard; onChip: (chip: TidyChip) => void }) {
@@ -103,10 +103,10 @@ function IntentChip({ card, onChip }: { card: IntentCard; onChip: (chip: TidyChi
         <div
           role="group"
           aria-label="Kind of request and ambition"
-          className="absolute bottom-full right-0 z-20 mb-1 grid w-[17rem] grid-cols-2 gap-x-2 rounded-[12px] border border-hairline bg-surface-raised p-2 shadow-lg"
+          className="absolute bottom-full right-0 z-20 mb-1 grid w-[17rem] grid-cols-2 gap-x-2 rounded-lg border border-hairline bg-surface-raised p-2 shadow-lg"
         >
           <div className="flex flex-col gap-0.5">
-            <span className="px-2 pb-0.5 text-[11px] uppercase tracking-wide text-fg-3">Kind</span>
+            <span className="px-2 pb-0.5 text-caption uppercase tracking-wide text-fg-3">Kind</span>
             {TIDY_MODES.map((mode) => (
               <button
                 key={mode}
@@ -121,7 +121,7 @@ function IntentChip({ card, onChip }: { card: IntentCard; onChip: (chip: TidyChi
             ))}
           </div>
           <div className="flex flex-col gap-0.5">
-            <span className="px-2 pb-0.5 text-[11px] uppercase tracking-wide text-fg-3">Ambition</span>
+            <span className="px-2 pb-0.5 text-caption uppercase tracking-wide text-fg-3">Ambition</span>
             {TIDY_AMBITIONS.map((ambition) => (
               <button
                 key={ambition}
@@ -164,10 +164,10 @@ export function TidyPanel({ state, onCancel, onRetry, onClose, onToggle, onUndo,
         <div className="flex items-start gap-2 px-1">
           <Sparkles aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-fg" />
           <div className="min-w-0 flex-1">
-            <h2 className="text-[13px] font-semibold text-fg">
+            <h2 className="text-ui font-semibold text-fg">
               {state.questions.length === 1 ? "One thing before Tidy up writes it" : `${state.questions.length} things before Tidy up writes it`}
             </h2>
-            <p className="text-[12px] leading-snug text-fg-3">
+            <p className="text-meta leading-snug text-fg-3">
               Asked by {state.agentName}. Skip and they go in the prompt as open questions.
             </p>
           </div>
@@ -227,7 +227,7 @@ export function TidyPanel({ state, onCancel, onRetry, onClose, onToggle, onUndo,
           </div>
         </div>
         {result.warnings.length > 0 && (
-          <ul role="note" className="mt-1 space-y-0.5 px-1 text-[12px] leading-snug text-attention">
+          <ul role="note" className="mt-1 space-y-0.5 px-1 text-meta leading-snug text-attention">
             {result.warnings.map((w) => (
               <li key={w} className="flex gap-1.5">
                 <AlertTriangle aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />

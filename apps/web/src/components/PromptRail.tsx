@@ -27,7 +27,7 @@ export function PromptRail({ prompts, active, onJump }: PromptRailProps) {
               index === active ? "w-5 bg-accent" : "w-3 bg-fg-3"
             }`}
           />
-          <span className="pointer-events-none absolute right-8 hidden w-max max-w-[320px] truncate rounded-lg bg-surface-overlay px-2.5 py-1.5 text-left text-[12px] text-fg shadow-[var(--shadow-elevated)] hairline group-hover:block group-focus-visible:block">
+          <span className="pointer-events-none absolute right-8 hidden w-max max-w-[320px] truncate rounded-md bg-surface-overlay px-2.5 py-1.5 text-left text-meta text-fg shadow-[var(--shadow-elevated)] hairline group-hover:block group-focus-visible:block">
             {prompt.preview}
           </span>
         </button>

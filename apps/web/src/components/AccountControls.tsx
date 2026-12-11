@@ -303,11 +303,11 @@ function Meter({ w, size = "md" }: { w: QuotaWindow | undefined; size?: "md" | "
   return (
     <div className="min-w-0 flex-1" title={`${label}: ${s.pct}% used. ${s.resetTitle}`}>
       <div className="flex items-baseline justify-between gap-2">
-        <span className={`truncate font-medium text-fg-2 ${size === "md" ? "text-[12px]" : "text-[11.5px]"}`}>
+        <span className={`truncate font-medium text-fg-2 ${size === "md" ? "text-meta" : "text-caption"}`}>
           {label}
         </span>
         <span
-          className={`shrink-0 font-semibold tabular-nums ${size === "md" ? "text-[13px]" : "text-[12px]"}`}
+          className={`shrink-0 font-semibold tabular-nums ${size === "md" ? "text-ui" : "text-meta"}`}
           style={{ color: s.pct >= 75 ? fillColor(s.pct) : "var(--color-fg)" }}
         >
           {s.rolledOver ? "—" : `${s.pct}%`}
@@ -327,7 +327,7 @@ function Meter({ w, size = "md" }: { w: QuotaWindow | undefined; size?: "md" | "
           style={{ width: `${Math.max(s.pct, s.pct > 0 ? 2 : 0)}%`, background: fillColor(s.pct) }}
         />
       </div>
-      <div className="mt-1 truncate text-[11px] text-fg-3">{s.resetText}</div>
+      <div className="mt-1 truncate text-caption text-fg-3">{s.resetText}</div>
     </div>
   );
 }
@@ -349,7 +349,7 @@ function sourceText(snap: AccountSnapshot): string {
 
 function EmptyMeters({ snap }: { snap: AccountSnapshot }) {
   return (
-    <div className="min-w-0 flex-1 text-[12px] leading-snug text-fg-3">
+    <div className="min-w-0 flex-1 text-meta leading-snug text-fg-3">
       {snap.quota.error ? (
         <span className="text-attention">{snap.quota.error}</span>
       ) : (
@@ -405,12 +405,12 @@ export function AccountUsageList({
       {accounts.map((snap) => (
         <section
           key={snap.agent}
-          className={`rounded-[12px] px-3 py-2.5 ${highlight === snap.agent ? "bg-surface-raised" : ""}`}
+          className={`rounded-lg px-3 py-2.5 ${highlight === snap.agent ? "bg-surface-raised" : ""}`}
         >
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-medium text-fg">{snap.displayName}</span>
+            <span className="text-ui font-medium text-fg">{snap.displayName}</span>
             {activeAgyAccount(snap) && <AgyAccountBadge label={activeAgyAccount(snap)!.label} active />}
-            <span className="truncate text-[11.5px] text-fg-3">{sourceText(snap)}</span>
+            <span className="truncate text-caption text-fg-3">{sourceText(snap)}</span>
             <RefreshButton
               snap={snap}
               refreshing={refreshing === snap.agent}
@@ -429,10 +429,10 @@ export function AccountUsageList({
               return (
                 <div key={g.name} className="mt-2">
                   {snap.quota.groups.length > 1 && (
-                    <div className="mb-1 flex items-center gap-1.5 text-[11.5px] text-fg-3">
+                    <div className="mb-1 flex items-center gap-1.5 text-caption text-fg-3">
                       {shortGroupName(g.name)}
                       {active && (
-                        <span className="rounded-full bg-surface-selected px-1.5 text-[10.5px] text-fg-2">
+                        <span className="rounded-full bg-surface-selected px-1.5 text-caption text-fg-2">
                           current model
                         </span>
                       )}
@@ -447,7 +447,7 @@ export function AccountUsageList({
             })
           )}
           {snap.agent === "claude" && snap.quota.source !== "none" && (
-            <p className="mt-1.5 text-[11px] leading-snug text-fg-3">{snap.quota.note}</p>
+            <p className="mt-1.5 text-caption leading-snug text-fg-3">{snap.quota.note}</p>
           )}
         </section>
       ))}
@@ -470,7 +470,7 @@ export function AgyAccountBadge({
   return (
     <span
       title={title ?? `Antigravity runs on Google account ${label}`}
-      className={`inline-flex h-[16px] shrink-0 items-center rounded-[5px] px-1 text-[10px] font-semibold leading-none tabular-nums ${
+      className={`inline-flex h-[16px] shrink-0 items-center rounded-xs px-1 text-caption font-semibold leading-none tabular-nums ${
         active
           ? "bg-fg text-surface-raised"
           : "border border-hairline text-fg-2"
@@ -487,7 +487,7 @@ function PoolBar({ name, w }: { name: string; w: QuotaWindow | undefined }) {
   const used = s && !s.rolledOver ? s.pct : 0;
   return (
     <span className="min-w-0 flex-1" title={s ? `${name} 5-hour: ${used}% used, ${s.resetText}` : `${name}: no reading`}>
-      <span className="flex items-baseline justify-between gap-1.5 text-[11px]">
+      <span className="flex items-baseline justify-between gap-1.5 text-caption">
         <span className="truncate text-fg-3">{shortGroupName(name)}</span>
         <span className="shrink-0 tabular-nums" style={{ color: used >= 75 ? fillColor(used) : "var(--color-fg-2)" }}>
           {s ? (s.rolledOver ? "—" : `${used}%`) : "?"}
@@ -506,10 +506,10 @@ function PoolBar({ name, w }: { name: string; w: QuotaWindow | undefined }) {
 function AgyAccountRow({ account, state }: { account: AgyAccountInfo; state: AccountsState }) {
   const busy = state.accountBusy !== null;
   return (
-    <div className={`flex items-center gap-2.5 rounded-[10px] px-2 py-1.5 ${account.active ? "bg-surface-raised" : ""}`}>
+    <div className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 ${account.active ? "bg-surface-raised" : ""}`}>
       <AgyAccountBadge label={account.label} active={account.active} />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[12.5px] text-fg">
+        <div className="truncate text-meta text-fg">
           {account.email ?? (account.signedIn ? "Signed in" : "Waiting for sign-in")}
         </div>
         {account.signedIn ? (
@@ -519,7 +519,7 @@ function AgyAccountRow({ account, state }: { account: AgyAccountInfo; state: Acc
             ))}
           </div>
         ) : (
-          <div className="text-[11.5px] leading-snug text-fg-3">
+          <div className="text-caption leading-snug text-fg-3">
             Finish the sign-in in its Terminal window.{" "}
             <button
               type="button"
@@ -533,7 +533,7 @@ function AgyAccountRow({ account, state }: { account: AgyAccountInfo; state: Acc
         )}
       </div>
       {account.active ? (
-        <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-fg-2">
+        <span className="inline-flex shrink-0 items-center gap-1 text-caption text-fg-2">
           <Check className="h-3.5 w-3.5" /> In use
         </span>
       ) : (
@@ -541,7 +541,7 @@ function AgyAccountRow({ account, state }: { account: AgyAccountInfo; state: Acc
           type="button"
           disabled={!account.signedIn || busy}
           onClick={() => void state.pickAgyAccount(account.slot)}
-          className="btn btn-sm btn-ghost !h-6 shrink-0 !px-2.5 !text-[11.5px]"
+          className="btn btn-sm btn-ghost !h-6 shrink-0 !px-2.5 !text-caption"
           aria-label={`Use Google account ${account.label}${account.email ? ` (${account.email})` : ""} for Antigravity`}
         >
           {state.accountBusy === account.slot ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
@@ -563,13 +563,13 @@ function GoogleAccountsSection({ state }: { state: AccountsState }) {
     <section className="mx-1 mt-1 border-t border-hairline px-1 pb-1 pt-2">
       <div className="menu-label !px-1 !pt-0">Google accounts</div>
       {rows.length === 0 ? (
-        <p className="px-1 pb-1 text-[11.5px] leading-snug text-fg-3">
+        <p className="px-1 pb-1 text-caption leading-snug text-fg-3">
           Add your Google AI Pro accounts to run Antigravity on any of them. Each one signs in once, in its own hub folder.
         </p>
       ) : (
         agy.activeAccount == null &&
         signedIn > 0 && (
-          <p className="px-1 pb-1 text-[11.5px] leading-snug text-fg-3">
+          <p className="px-1 pb-1 text-caption leading-snug text-fg-3">
             Antigravity still runs on this Mac&apos;s own login. Pick an account to switch.
           </p>
         )
@@ -580,9 +580,9 @@ function GoogleAccountsSection({ state }: { state: AccountsState }) {
         ))}
       </div>
       {pending && !pending.opened && (
-        <div className="mx-1 mt-1.5 rounded-[8px] bg-surface-raised px-2 py-1.5 text-[11.5px] leading-snug text-fg-3">
+        <div className="mx-1 mt-1.5 rounded-md bg-surface-raised px-2 py-1.5 text-caption leading-snug text-fg-3">
           Terminal did not open. Run this to sign in {pending.label}:
-          <code className="mt-1 block select-all break-all text-[11px] text-fg-2">{pending.command}</code>
+          <code className="mt-1 block select-all break-all text-caption text-fg-2">{pending.command}</code>
         </div>
       )}
       {signedIn < 3 && (
@@ -599,7 +599,7 @@ function GoogleAccountsSection({ state }: { state: AccountsState }) {
           )}
           <span className="min-w-0 flex-1">
             <span className="font-medium">Add Google account</span>
-            <span className="block text-[11.5px] leading-snug text-fg-3">
+            <span className="block text-caption leading-snug text-fg-3">
               Opens agy&apos;s sign-in in Terminal ({signedIn} of 3 signed in)
             </span>
           </span>
@@ -640,15 +640,15 @@ function CapacitySection({
               <span className="flex items-center gap-2">
                 <span className="font-medium">{o.label}</span>
                 {o.recommended && (
-                  <span className="rounded-full bg-surface-selected px-1.5 text-[10.5px] text-fg-2">
+                  <span className="rounded-full bg-surface-selected px-1.5 text-caption text-fg-2">
                     Recommended
                   </span>
                 )}
               </span>
-              <span className="block text-[11.5px] leading-snug text-fg-3">{o.detail}</span>
+              <span className="block text-caption leading-snug text-fg-3">{o.detail}</span>
             </span>
             {o.remaining !== null && (
-              <span className="mt-0.5 shrink-0 text-[11.5px] tabular-nums text-fg-3">{pct(o.remaining)}%</span>
+              <span className="mt-0.5 shrink-0 text-caption tabular-nums text-fg-3">{pct(o.remaining)}%</span>
             )}
           </button>
         ))}
@@ -701,14 +701,14 @@ export function UsageHeaderPill({
           type="button"
           title={tooltip}
           aria-label={`${snap.displayName} usage${account ? ` on Google account ${account.label}` : ""}. Show all accounts`}
-          className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-surface-raised px-2 text-[12px] font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
+          className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
         >
           {account && <AgyAccountBadge label={account.label} active title={account.email ?? undefined} />}
           {fiveState || weekState ? (
             <>
               {fiveState && (
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="hidden text-[11px] text-fg-3 sm:inline">5h</span>
+                  <span className="hidden text-caption text-fg-3 sm:inline">5h</span>
                   <span className="h-[4px] w-5 overflow-hidden rounded-full bg-surface-selected sm:w-7">
                     <span
                       className="block h-full rounded-full transition-[width] duration-500 ease-out"
@@ -731,7 +731,7 @@ export function UsageHeaderPill({
               {weekState && (
                 <span className="hidden items-center gap-1.5 sm:inline-flex">
                   <span className="text-fg-3">·</span>
-                  <span className="text-[11px] text-fg-3">W</span>
+                  <span className="text-caption text-fg-3">W</span>
                   <span className="h-[4px] w-7 overflow-hidden rounded-full bg-surface-selected">
                     <span
                       className="block h-full rounded-full transition-[width] duration-500 ease-out"
@@ -753,7 +753,7 @@ export function UsageHeaderPill({
               )}
             </>
           ) : (
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-fg-3">
+            <span className="inline-flex items-center gap-1.5 text-caption text-fg-3">
               <span className="dot bg-fg-3" />
               Usage
             </span>
@@ -777,7 +777,7 @@ export function UsageHeaderPill({
           />
           <GoogleAccountsSection state={state} />
           <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
-          <p className="px-3 pb-1.5 pt-1 text-[11px] leading-snug text-fg-3">
+          <p className="px-3 pb-1.5 pt-1 text-caption leading-snug text-fg-3">
             Numbers come from each provider: Antigravity from <code>agy usage</code>, Claude from the rate-limit report
             Claude Code sends with every run.
           </p>
@@ -790,7 +790,7 @@ export function UsageHeaderPill({
 // ---- pickers -------------------------------------------------------------
 
 const chipClass =
-  "inline-flex h-8 min-w-0 items-center gap-1 rounded-[10px] px-1.5 text-[13px] sm:gap-1.5 sm:px-2 font-medium text-fg transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover disabled:opacity-50 disabled:hover:bg-transparent";
+  "inline-flex h-8 min-w-0 items-center gap-1 rounded-md px-1.5 text-ui sm:gap-1.5 sm:px-2 font-medium text-fg transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover disabled:opacity-50 disabled:hover:bg-transparent";
 
 function modelLabel(snap: AccountSnapshot, id: string): string {
   return snap.models.find((m) => m.id === id)?.label ?? (id || "Default");
@@ -845,7 +845,7 @@ export function ModelPicker({ state, selectedAgent }: { state: AccountsState; se
         >
           <div className="menu-label">{snap.displayName} model</div>
           {snap.modelsError && snap.models.length === 0 && (
-            <p className="px-2.5 py-2 text-[12px] text-attention">{snap.modelsError}</p>
+            <p className="px-2.5 py-2 text-meta text-attention">{snap.modelsError}</p>
           )}
           {[...groups.entries()].map(([group, models]) => (
             <div key={group || "all"}>
@@ -866,9 +866,9 @@ export function ModelPicker({ state, selectedAgent }: { state: AccountsState; se
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
                           <span className="font-medium">{m.label}</span>
-                          {isDefault && <span className="text-[11px] text-fg-3">default</span>}
+                          {isDefault && <span className="text-caption text-fg-3">default</span>}
                         </span>
-                        <span className="block text-[11.5px] leading-snug text-fg-3">
+                        <span className="block text-caption leading-snug text-fg-3">
                           {m.detail ??
                             (m.efforts.length > 0
                               ? `Thinking: ${m.efforts.map((e) => EFFORT_SHORT[e]).join(", ")}`
@@ -947,10 +947,10 @@ export function ThinkingPicker({ state, selectedAgent }: { state: AccountsState;
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{EFFORT_LABEL[level]}</span>
                       {model?.defaultEffort === level && (
-                        <span className="text-[11px] text-fg-3">default</span>
+                        <span className="text-caption text-fg-3">default</span>
                       )}
                     </span>
-                    <span className="block text-[11.5px] leading-snug text-fg-3">
+                    <span className="block text-caption leading-snug text-fg-3">
                       {ok ? EFFORT_HINT[level] : "Not offered on this model"}
                     </span>
                   </span>
@@ -973,7 +973,7 @@ function EffortBars({ level }: { level: EffortLevel }) {
       {EFFORT_ORDER.map((_, i) => (
         <span
           key={i}
-          className="w-[3px] rounded-[1px]"
+          className="w-[3px] rounded-full"
           style={{
             height: `${4 + i * 2}px`,
             background: i < n ? "var(--color-fg)" : "var(--color-surface-selected)"
@@ -989,7 +989,7 @@ export function MiniUsage({ snap }: { snap: AccountSnapshot | undefined }) {
   if (!snap) return null;
   const { five, week } = windowsOf(snap);
   if (!five && !week) {
-    return <span className="mt-1 block text-[11.5px] text-fg-3">Usage: no reading yet</span>;
+    return <span className="mt-1 block text-caption text-fg-3">Usage: no reading yet</span>;
   }
   return (
     <span className="mt-1.5 flex max-w-[15rem] gap-3">
@@ -998,7 +998,7 @@ export function MiniUsage({ snap }: { snap: AccountSnapshot | undefined }) {
         const s = meterState(w);
         return (
           <span key={w.window} className="min-w-0 flex-1" title={`${WINDOW_LABEL[w.window]}: ${s.pct}% used, ${s.resetText}`}>
-            <span className="flex justify-between text-[11px] text-fg-3">
+            <span className="flex justify-between text-caption text-fg-3">
               <span>{w.window === "5h" ? "5h" : "Week"}</span>
               <span className="tabular-nums" style={{ color: s.pct >= 75 ? fillColor(s.pct) : undefined }}>
                 {s.rolledOver ? "—" : `${s.pct}%`}

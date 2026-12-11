@@ -142,21 +142,21 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
-        <Dialog.Content className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-[20px] bg-surface-overlay shadow-[var(--shadow-elevated)] outline-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[86dvh] sm:w-[min(780px,calc(100vw-32px))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
+        <Dialog.Content className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl bg-surface-overlay shadow-[var(--shadow-elevated)] outline-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:max-h-[86dvh] sm:w-[min(780px,calc(100vw-32px))] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl">
           <SheetGrabber className="shrink-0 sm:hidden" />
 
           {/* Header */}
           <div className="flex shrink-0 flex-col gap-2.5 border-b border-hairline px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5">
             <div className="flex items-start justify-between gap-2.5 sm:items-center">
               <div className="flex min-w-0 items-center gap-2.5">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-tint text-accent-fg">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-tint text-accent-fg">
                   <FlaskConical className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <Dialog.Title className="text-[15px] font-semibold text-fg">
+                  <Dialog.Title className="text-title font-semibold text-fg">
                     Mascot Lab
                   </Dialog.Title>
-                  <Dialog.Description className="text-[12px] text-fg-3">
+                  <Dialog.Description className="text-meta text-fg-3">
                     Preview the pixel rig, idle shuffle bag, mood moments and bubble motion
                   </Dialog.Description>
                 </div>
@@ -210,7 +210,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                 {/* Hero stage + controls */}
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-[288px_1fr]">
                   <div
-                    className={`relative flex min-h-[300px] flex-col items-center justify-center overflow-hidden rounded-2xl border border-hairline transition-colors ${
+                    className={`relative flex min-h-[300px] flex-col items-center justify-center overflow-hidden rounded-xl border border-hairline transition-colors ${
                       // craft-allow: the stage previews the companion on the old fixed dark/light canvases.
                       stageBg === "dark" ? "bg-[#0b0b0d] text-[#ededef]" : "bg-[#fbfbfa] text-[#18181b]"
                     }`}
@@ -224,14 +224,14 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                       immediate
                       rigControlsRef={rigControls}
                     />
-                    <div className="mt-3 flex items-center gap-1.5 text-[11.5px] opacity-80">
+                    <div className="mt-3 flex items-center gap-1.5 text-caption opacity-80">
                       <span className="font-semibold">{MASCOT_STATE_LABELS[activeState]}</span>
                       <span>·</span>
                       <span>
                         {renderer === "rig" ? "Pixel rig · TS renderer, Rive-ready" : "Built-in SVG"}
                       </span>
                     </div>
-                    <span className="mt-1 text-[10.5px] opacity-55">
+                    <span className="mt-1 text-caption opacity-55">
                       {redrawsPerSec !== null
                         ? `${zoom}× · ${redrawsPerSec} redraw${redrawsPerSec === 1 ? "" : "s"}/s`
                         : `${zoom}×`}
@@ -239,9 +239,9 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                   </div>
 
                   {/* Stage controls */}
-                  <div className="space-y-3 rounded-2xl bg-surface-raised p-4 hairline">
+                  <div className="space-y-3 rounded-xl bg-surface-raised p-4 hairline">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[12.5px] font-medium text-fg-2">
+                      <span className="text-meta font-medium text-fg-2">
                         Pixel zoom &amp; backdrop
                       </span>
                       <div className="flex items-center gap-2">
@@ -277,7 +277,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[12.5px] font-medium text-fg-2">
+                      <span className="text-meta font-medium text-fg-2">
                         Renderer
                       </span>
                       <div className="segmented">
@@ -295,7 +295,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                     </div>
 
                     {renderer === "rig" && (
-                      <div className="space-y-2 rounded-xl bg-surface-raised p-2.5">
+                      <div className="space-y-2 rounded-lg bg-surface-raised p-2.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
@@ -326,7 +326,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                           </button>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11.5px] text-fg-3">Look</span>
+                          <span className="text-caption text-fg-3">Look</span>
                           <div className="segmented">
                             {LAB_GAZES.map((g) => (
                               <button
@@ -341,7 +341,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11.5px] text-fg-3">Motion</span>
+                          <span className="text-caption text-fg-3">Motion</span>
                           <div className="segmented">
                             {(
                               [
@@ -366,7 +366,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
 
                     {/* Sound FX check */}
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-hairline pt-2.5">
-                      <span className="mr-1 inline-flex items-center gap-1 text-[11.5px] text-fg-3">
+                      <span className="mr-1 inline-flex items-center gap-1 text-caption text-fg-3">
                         <Volume2 className="h-3.5 w-3.5" />
                         Test sounds:
                       </span>
@@ -375,7 +375,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                           key={snd}
                           type="button"
                           onClick={() => playSound(snd, true)}
-                          className="rounded-md bg-surface-raised px-2 py-0.5 text-[11px] font-medium text-fg-2 hover:bg-surface-hover"
+                          className="rounded-sm bg-surface-raised px-2 py-0.5 text-caption font-medium text-fg-2 hover:bg-surface-hover"
                         >
                           {snd}
                         </button>
@@ -386,7 +386,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
 
                 {/* 8-state grid */}
                 <div>
-                  <h3 className="mb-2 text-[12.5px] font-semibold uppercase tracking-wider text-fg-3">
+                  <h3 className="mb-2 text-meta font-semibold uppercase tracking-wider text-fg-3">
                     All 8 companion states
                   </h3>
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -397,7 +397,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                           key={st}
                           type="button"
                           onClick={() => setActiveState(st)}
-                          className={`flex flex-col items-center gap-1.5 rounded-xl p-3 text-center transition-colors ${
+                          className={`flex flex-col items-center gap-1.5 rounded-lg p-3 text-center transition-colors ${
                             selected
                               ? "bg-accent-tint ring-1 ring-accent-fg"
                               : "bg-surface-raised hover:bg-surface-hover hairline"
@@ -410,10 +410,10 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                             renderer={renderer}
                             reducedMotionOverride={reducedOverride}
                           />
-                          <div className="text-[12.5px] font-medium text-fg">
+                          <div className="text-meta font-medium text-fg">
                             {MASCOT_STATE_LABELS[st]}
                           </div>
-                          <div className="font-mono text-[10px] leading-tight text-fg-3">
+                          <div className="font-mono text-caption leading-tight text-fg-3">
                             {renderer === "rig" ? "Pixel rig" : "Built-in SVG"}
                           </div>
                         </button>
@@ -425,8 +425,8 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
             ) : (
               <div className="space-y-4">
                 {/* Living buddy stage with bubble */}
-                <div className="flex min-h-[200px] flex-col justify-between rounded-2xl border border-hairline bg-surface-raised p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-fg-3">
+                <div className="flex min-h-[200px] flex-col justify-between rounded-xl border border-hairline bg-surface-raised p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-fg-3">
                     <span className="inline-flex items-center gap-1.5">
                       <Sparkles className="h-3.5 w-3.5 text-accent-fg" />
                       <span>
@@ -447,7 +447,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                         transition:
                           "width var(--dur-buddy-size) var(--ease-out), height var(--dur-buddy-size) var(--ease-out)"
                       }}
-                      className="inline-flex shrink-0 items-center justify-center rounded-2xl border border-hairline-strong bg-surface-overlay shadow-[var(--shadow-soft)]"
+                      className="inline-flex shrink-0 items-center justify-center rounded-xl border border-hairline-strong bg-surface-overlay shadow-[var(--shadow-soft)]"
                     >
                       <MascotSprite
                         state={livingState}
@@ -461,14 +461,14 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                         onIdleBehaviour={(b) => setLastBehaviour(b)}
                       />
                     </div>
-                    <div className="flex max-w-[320px] items-center gap-2.5 rounded-2xl border border-hairline bg-surface-overlay px-3 py-2 shadow-[var(--shadow-soft)]">
+                    <div className="flex max-w-[320px] items-center gap-2.5 rounded-xl border border-hairline bg-surface-overlay px-3 py-2 shadow-[var(--shadow-soft)]">
                       <span
                         key={livingLine}
-                        className="anim-bubble-swap line-clamp-2 text-[12.5px] leading-snug text-fg"
+                        className="anim-bubble-swap line-clamp-2 text-meta leading-snug text-fg"
                       >
                         {livingLine}
                       </span>
-                      <span className="w-[34px] shrink-0 text-right font-mono text-[11px] tabular-nums text-fg-3">
+                      <span className="w-[34px] shrink-0 text-right font-mono text-caption tabular-nums text-fg-3">
                         14s
                       </span>
                     </div>
@@ -477,8 +477,8 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
 
                 {/* Moment & idle-bag triggers */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-2.5 rounded-2xl bg-surface-raised p-3.5 hairline">
-                    <div className="text-[12px] font-semibold text-fg">
+                  <div className="space-y-2.5 rounded-xl bg-surface-raised p-3.5 hairline">
+                    <div className="text-meta font-semibold text-fg">
                       Mood moments
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -499,7 +499,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                       </button>
                     </div>
                     <div className="flex items-center justify-between pt-1">
-                      <span className="text-[11.5px] text-fg-3">Buddy size</span>
+                      <span className="text-caption text-fg-3">Buddy size</span>
                       <div className="segmented">
                         {([72, 52, 44] as const).map((sz) => (
                           <button
@@ -515,9 +515,9 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                     </div>
                   </div>
 
-                  <div className="space-y-2.5 rounded-2xl bg-surface-raised p-3.5 hairline">
+                  <div className="space-y-2.5 rounded-xl bg-surface-raised p-3.5 hairline">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] font-semibold text-fg">
+                      <span className="text-meta font-semibold text-fg">
                         Idle shuffle bag
                       </span>
                       <button
@@ -572,7 +572,7 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                             setLivingSize(st === "idle" ? 44 : 72);
                             setLivingLine(SAMPLE_LINES[st]);
                           }}
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          className={`rounded-sm px-2 py-0.5 text-caption font-medium transition-colors ${
                             livingState === st
                               ? "bg-accent-tint text-accent-fg"
                               : "bg-surface-raised text-fg-2 hover:bg-surface-hover"

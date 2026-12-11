@@ -416,7 +416,7 @@ export function DiffDrawer({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-[20px] bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-full md:max-w-2xl md:rounded-none md:border-l md:border-hairline"
+          className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-2xl bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-full md:max-w-2xl md:rounded-none md:border-l md:border-hairline"
         >
           <SheetGrabber className="md:hidden" />
 
@@ -424,11 +424,11 @@ export function DiffDrawer({
           <div className="flex items-start justify-between gap-2 px-3.5 pb-3 pt-3 sm:gap-3 sm:px-5 md:pt-[max(1.25rem,env(safe-area-inset-top))]">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-2.5">
-                <Dialog.Title className="truncate text-[17px] font-semibold tracking-[-0.01em] text-fg">
+                <Dialog.Title className="truncate text-title font-semibold tracking-[-0.01em] text-fg">
                   Review changes
                 </Dialog.Title>
                 {files.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[12px]">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-meta">
                     <span className="text-fg-3">
                       {files.length} {files.length === 1 ? "file" : "files"}
                     </span>
@@ -437,7 +437,7 @@ export function DiffDrawer({
                   </span>
                 )}
               </div>
-              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[12.5px] text-fg-3">
+              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-fg-3">
                 <span className="truncate">{workspaceName}</span>
                 <span>·</span>
                 <GitBranch className="h-3.5 w-3.5 shrink-0" />
@@ -462,7 +462,7 @@ export function DiffDrawer({
                         autoFocus
                         aria-label="New branch name"
                         placeholder="feat/concise-slug"
-                        className="h-8 w-full min-w-0 max-w-52 rounded-lg border border-hairline-strong bg-surface-raised pl-2 pr-8 font-mono text-[16px] text-fg focus:border-accent-fg focus:outline-none sm:h-7 sm:text-[12px]"
+                        className="h-8 w-full min-w-0 max-w-52 rounded-md border border-hairline-strong bg-surface-raised pl-2 pr-8 font-mono text-input text-fg focus:border-accent-fg focus:outline-none sm:h-7 sm:text-meta"
                       />
                     </FieldWithCopy>
                     <button
@@ -490,18 +490,18 @@ export function DiffDrawer({
                       setEditingBranch(true);
                     }}
                     title="Click to rename session branch"
-                    className="hit-44 inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[12px] text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
+                    className="hit-44 inline-flex min-w-0 items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-meta text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
                   >
                     <span className="truncate">{status.worktreeBranch || status.branch || "—"}</span>
                     <Pencil className="h-3 w-3 shrink-0 opacity-65" />
                   </button>
                 ) : (
-                  <span className="truncate font-mono text-[12px]">
+                  <span className="truncate font-mono text-meta">
                     {status?.worktreeBranch || status?.branch || "—"}
                   </span>
                 )}
                 {status?.isWorktree && !editingBranch && (
-                  <span className="shrink-0 rounded-md bg-accent-tint px-1.5 py-px text-[11px] font-medium text-accent-fg">
+                  <span className="shrink-0 rounded-sm bg-accent-tint px-1.5 py-px text-caption font-medium text-accent-fg">
                     worktree
                   </span>
                 )}
@@ -516,7 +516,7 @@ export function DiffDrawer({
                       type="button"
                       data-active={mdViewMode === "diff" ? "true" : undefined}
                       onClick={() => setMdViewMode("diff")}
-                      className="hit-44 px-2 text-[12px]"
+                      className="hit-44 px-2 text-meta"
                     >
                       Diff
                     </button>
@@ -524,7 +524,7 @@ export function DiffDrawer({
                       type="button"
                       data-active={mdViewMode === "reader" ? "true" : undefined}
                       onClick={() => setMdViewMode("reader")}
-                      className="hit-44 px-2 text-[12px]"
+                      className="hit-44 px-2 text-meta"
                     >
                       Read
                     </button>
@@ -575,7 +575,7 @@ export function DiffDrawer({
                   >
                     <ChevronUp className="h-4 w-4" />
                   </button>
-                  <span className="font-mono text-[11px] tabular-nums text-fg-3">
+                  <span className="font-mono text-caption tabular-nums text-fg-3">
                     {hunkCursor + 1}/{hunkIndices.length}
                   </span>
                   <button
@@ -618,7 +618,7 @@ export function DiffDrawer({
 
           {/* Alerts */}
           {(error || notice) && (
-            <div className="mx-3.5 mb-2 flex items-start gap-2 rounded-xl bg-surface-raised px-3.5 py-2.5 text-[13px] text-fg-2 sm:mx-5">
+            <div className="mx-3.5 mb-2 flex items-start gap-2 rounded-lg bg-surface-raised px-3.5 py-2.5 text-ui text-fg-2 sm:mx-5">
               {error ? (
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg" />
               ) : (
@@ -629,7 +629,7 @@ export function DiffDrawer({
           )}
 
           {branchDiff && (
-            <div className="mx-3.5 mb-2 flex items-center gap-2 rounded-xl bg-diff-add-bg px-3.5 py-2 text-[12.5px] text-success-fg sm:mx-5">
+            <div className="mx-3.5 mb-2 flex items-center gap-2 rounded-lg bg-diff-add-bg px-3.5 py-2 text-meta text-success-fg sm:mx-5">
               <GitMerge className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {branchDiff.aheadCommits} {branchDiff.aheadCommits === 1 ? "commit" : "commits"} ahead of{" "}
@@ -639,7 +639,7 @@ export function DiffDrawer({
           )}
 
           {status && (status.worktreeBranch || status.branch) && !["main", "master", "HEAD"].includes(status.worktreeBranch || status.branch) && (branchDiff || prInfo || status.ahead > 0) && (
-            <div className="mx-3.5 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-raised px-3.5 py-2.5 text-[12.5px] sm:mx-5">
+            <div className="mx-3.5 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta sm:mx-5">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-accent-fg" />
                 {prInfo ? (
@@ -654,7 +654,7 @@ export function DiffDrawer({
                       <ExternalLink className="h-3 w-3" />
                     </a>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                      className={`rounded-full px-2 py-0.5 text-caption font-medium ${
                         prInfo.checkStatus === "failing"
                           ? "bg-diff-del-bg text-danger-fg"
                           : prInfo.checkStatus === "pending"
@@ -708,7 +708,7 @@ export function DiffDrawer({
             <button
               type="button"
               onClick={() => setSelectedFile(null)}
-              className={`hit-44 h-8 shrink-0 rounded-lg px-3 text-[12.5px] font-medium transition-colors ${
+              className={`hit-44 h-8 shrink-0 rounded-md px-3 text-meta font-medium transition-colors ${
                 selectedFile === null
                   ? "bg-fg text-surface-canvas"
                   : "bg-surface-raised text-fg-2 hover:bg-surface-hover"
@@ -722,7 +722,7 @@ export function DiffDrawer({
                 type="button"
                 onClick={() => setSelectedFile(f.path)}
                 title={f.path}
-                className={`hit-44 inline-flex h-8 shrink-0 items-center gap-2 rounded-lg px-3 font-mono text-[12px] transition-colors ${
+                className={`hit-44 inline-flex h-8 shrink-0 items-center gap-2 rounded-md px-3 font-mono text-meta transition-colors ${
                   selectedFile === f.path
                     ? "bg-fg text-surface-canvas"
                     : "bg-surface-raised text-fg-2 hover:bg-surface-hover"
@@ -731,7 +731,7 @@ export function DiffDrawer({
                 <span>{f.status}</span>
                 <span className="max-w-[220px] truncate">{f.path.split("/").pop()}</span>
                 {(f.additions > 0 || f.deletions > 0) && (
-                  <span className="text-[11px]">
+                  <span className="text-caption">
                     +{f.additions} −{f.deletions}
                   </span>
                 )}
@@ -740,22 +740,22 @@ export function DiffDrawer({
           </div>
 
           {/* Unified diff or Markdown reader */}
-          <div ref={diffScrollRef} className="min-h-[30vh] flex-1 overflow-auto thin-scroll border-y border-hairline bg-surface-canvas font-mono text-[12px] leading-[1.65]">
+          <div ref={diffScrollRef} className="min-h-[30vh] flex-1 overflow-auto thin-scroll border-y border-hairline bg-surface-canvas font-mono text-meta leading-[1.65]">
             {copyMarkdownPath && mdViewMode === "reader" ? (
-              <div className="min-h-full bg-surface-raised px-4 py-4 font-sans text-[14px] leading-relaxed sm:px-6">
+              <div className="min-h-full bg-surface-raised px-4 py-4 font-sans text-ui leading-relaxed sm:px-6">
                 {markdownContent !== null ? (
                   <div className="mx-auto max-w-3xl break-words">
                     <Markdown>{markdownContent}</Markdown>
                   </div>
                 ) : (
-                  <p className="text-[13px] text-fg-3">Loading {copyMarkdownPath}…</p>
+                  <p className="text-ui text-fg-3">Loading {copyMarkdownPath}…</p>
                 )}
               </div>
             ) : !hasDiffText ? (
               <div className="flex h-full min-h-[30vh] flex-col items-center justify-center gap-1 px-6 text-center">
-                <span className="font-sans text-[14px] text-fg-2">Working tree is clean</span>
+                <span className="font-sans text-ui text-fg-2">Working tree is clean</span>
                 {status?.isWorktree && (
-                  <span className="font-sans text-[12.5px] text-fg-3">
+                  <span className="font-sans text-meta text-fg-3">
                     Ready to merge this worktree into {targetBranch}.
                   </span>
                 )}
@@ -803,7 +803,7 @@ export function DiffDrawer({
                           setCommitMsg(suggestedCommit);
                           haptic("selection");
                         }}
-                        className="hit-44 inline-flex max-w-full items-center gap-1.5 rounded-lg bg-surface-raised px-2.5 py-1.5 text-left text-[12px] text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
+                        className="hit-44 inline-flex max-w-full items-center gap-1.5 rounded-md bg-surface-raised px-2.5 py-1.5 text-left text-meta text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
                       >
                         <GitCommit className="h-3.5 w-3.5 shrink-0 text-accent-fg" aria-hidden />
                         <span className="truncate font-mono">Use “{suggestedCommit}”</span>
@@ -855,7 +855,7 @@ export function DiffDrawer({
                       </button>
                     ) : (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[12.5px] text-fg-2">
+                        <span className="text-meta text-fg-2">
                           {selectedFile ? "Discard this file?" : "Discard every change?"}
                         </span>
                         <button

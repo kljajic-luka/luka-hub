@@ -20,10 +20,10 @@ export function RunSummaryCard({
   return (
     <section
       aria-label="Run wrap-up summary"
-      className="mt-4 rounded-xl bg-surface-raised p-3.5 hairline"
+      className="mt-4 rounded-lg bg-surface-raised p-3.5 hairline"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-fg-3">
+        <span className="text-caption font-medium uppercase tracking-wide text-fg-3">
           Session summary
         </span>
         {summary.checks.length > 0 && (
@@ -31,7 +31,7 @@ export function RunSummaryCard({
             {summary.checks.map((chk) => (
               <span
                 key={chk.label}
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
                   chk.status === "passed"
                     ? "bg-diff-add-bg text-success-fg"
                     : "bg-diff-del-bg text-danger-fg"
@@ -49,7 +49,7 @@ export function RunSummaryCard({
         )}
       </div>
 
-      <p className="mt-1.5 text-[13px] leading-relaxed text-fg">{summary.summary}</p>
+      <p className="mt-1.5 text-ui leading-relaxed text-fg">{summary.summary}</p>
 
       {summary.files.length > 0 && (
         <div className="mt-2.5">
@@ -59,7 +59,7 @@ export function RunSummaryCard({
 
       {onSaveWhatWeLearned && !alreadyDistilled && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5">
-          <span className="text-[12px] text-fg-3">
+          <span className="text-meta text-fg-3">
             Capture decisions and lessons before moving on?
           </span>
           <button

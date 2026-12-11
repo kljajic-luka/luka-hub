@@ -66,7 +66,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
   }
 
   return (
-    <div className="group relative flex w-full flex-col overflow-hidden rounded-xl bg-surface-raised transition-colors hover:bg-surface-hover hairline">
+    <div className="group relative flex w-full flex-col overflow-hidden rounded-lg bg-surface-raised transition-colors hover:bg-surface-hover hairline">
       <button
         type="button"
         onClick={() => onOpen(output)}
@@ -84,7 +84,7 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
         )}
 
         {output.kind === "report" && output.previewText && !compact && (
-          <div className="line-clamp-3 border-b border-hairline bg-surface-raised px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-fg-3">
+          <div className="line-clamp-3 border-b border-hairline bg-surface-raised px-3.5 py-2.5 font-mono text-caption leading-relaxed text-fg-3">
             {output.previewText}
           </div>
         )}
@@ -95,18 +95,18 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
               src={url}
               alt={output.title}
               loading="lazy"
-              className="h-9 w-9 shrink-0 rounded-lg bg-surface-canvas object-cover"
+              className="h-9 w-9 shrink-0 rounded-md bg-surface-canvas object-cover"
             />
           ) : (
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-raised text-fg-2">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface-raised text-fg-2">
               <Icon className="h-4 w-4" />
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-medium text-fg">
+            <div className="truncate text-ui font-medium text-fg">
               {output.title}
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-fg-3">
+            <div className="flex items-center gap-1.5 text-caption text-fg-3">
               <span className="uppercase">{output.kind}</span>
               <span>·</span>
               <span className="truncate font-mono">{output.filename}</span>

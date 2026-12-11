@@ -64,7 +64,7 @@ export function FileChipsRow({ files, maxChips = 5, onOpenFileDiff }: FileChipsR
             type="button"
             title={file.path}
             onClick={() => onOpenFileDiff(file.path)}
-            className="hit-44 inline-flex min-h-[28px] max-w-full items-center gap-1.5 rounded-lg bg-surface-raised px-2 py-1 font-mono text-[11px] text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg hairline"
+            className="hit-44 inline-flex min-h-[28px] max-w-full items-center gap-1.5 rounded-md bg-surface-raised px-2 py-1 font-mono text-caption text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg hairline"
           >
             <span className="truncate">{name}</span>
             {(file.additions > 0 || file.deletions > 0) && (
@@ -80,7 +80,7 @@ export function FileChipsRow({ files, maxChips = 5, onOpenFileDiff }: FileChipsR
         <button
           type="button"
           onClick={() => onOpenFileDiff(null)}
-          className="hit-44 inline-flex min-h-[28px] items-center rounded-lg bg-surface-raised px-2 py-1 text-[11px] font-medium tabular-nums text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg hairline"
+          className="hit-44 inline-flex min-h-[28px] items-center rounded-md bg-surface-raised px-2 py-1 text-caption font-medium tabular-nums text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg hairline"
         >
           +{overflow} more
         </button>

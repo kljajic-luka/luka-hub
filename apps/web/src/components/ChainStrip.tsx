@@ -27,9 +27,9 @@ export function ChainStrip({ chain, onApproveStep2, onCancel }: ChainStripProps)
   const step2Target = chain.step2Persona ? `@${chain.step2Persona}` : chain.step2Agent;
 
   return (
-    <div className="mb-2 rounded-2xl bg-surface-raised p-3 hairline anim-rise">
+    <div className="mb-2 rounded-xl bg-surface-raised p-3 hairline anim-rise">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5 text-[13px]">
+        <div className="flex min-w-0 items-center gap-2.5 text-ui">
           {running ? (
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-fg-3" />
           ) : (
@@ -42,9 +42,9 @@ export function ChainStrip({ chain, onApproveStep2, onCancel }: ChainStripProps)
           <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="mt-0.5 pl-[26px] text-[12px] text-fg-3 sm:hidden">{phaseLabel}</div>
+      <div className="mt-0.5 pl-[26px] text-meta text-fg-3 sm:hidden">{phaseLabel}</div>
 
-      {chain.error && <div className="mt-2 pl-[26px] text-[12.5px] text-danger-fg">{chain.error}</div>}
+      {chain.error && <div className="mt-2 pl-[26px] text-meta text-danger-fg">{chain.error}</div>}
 
       {chain.phase === "awaiting_approval" && (
         <div className="mt-3 space-y-2">

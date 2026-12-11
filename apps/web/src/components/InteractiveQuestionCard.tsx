@@ -50,8 +50,8 @@ export function InteractiveQuestionCard({
 
   if (savedAnswers && Object.keys(savedAnswers).length > 0) {
     return (
-      <div className="mt-4 rounded-2xl bg-surface-raised px-4 py-3 hairline">
-        <div className="flex items-center gap-2 text-[12px] font-medium text-fg-3">
+      <div className="mt-4 rounded-xl bg-surface-raised px-4 py-3 hairline">
+        <div className="flex items-center gap-2 text-meta font-medium text-fg-3">
           <Check className="h-3.5 w-3.5 text-success-fg" />
           <span>Answered</span>
         </div>
@@ -61,7 +61,7 @@ export function InteractiveQuestionCard({
             const text = Array.isArray(ans) ? ans.join(", ") : ans;
             if (!text) return null;
             return (
-              <div key={q.id} className="text-[13px] leading-snug">
+              <div key={q.id} className="text-ui leading-snug">
                 <span className="text-fg-3">{q.question} </span>
                 <span className="font-medium text-fg">{text}</span>
               </div>
@@ -148,9 +148,9 @@ export function InteractiveQuestionCard({
   }
 
   return (
-    <div className="mt-4 space-y-4 rounded-2xl bg-surface-raised p-4 hairline">
+    <div className="mt-4 space-y-4 rounded-xl bg-surface-raised p-4 hairline">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[12.5px] font-semibold text-fg">
+        <div className="flex items-center gap-2 text-meta font-semibold text-fg">
           <HelpCircle className="h-4 w-4 text-accent-fg" />
           <span>
             {questions.length === 1 ? "Decision needed" : `${questions.length} decisions`}
@@ -163,7 +163,7 @@ export function InteractiveQuestionCard({
             aria-disabled={!canFillRecommended || undefined}
             onClick={fillRecommended}
             title="Fill unanswered questions with recommended choices"
-            className="btn btn-ghost btn-sm min-h-[44px] text-[12px] aria-disabled:opacity-40 sm:min-h-0"
+            className="btn btn-ghost btn-sm min-h-[44px] text-meta aria-disabled:opacity-40 sm:min-h-0"
           >
             <Sparkles className="h-3.5 w-3.5 text-accent-fg" />
             Fill recommended
@@ -178,11 +178,11 @@ export function InteractiveQuestionCard({
           const questionLabelId = `${cardId}-${qIdx}`;
           return (
             <div key={q.id} role="group" aria-labelledby={questionLabelId} className="space-y-2">
-              <div id={questionLabelId} className="break-words text-[13.5px] font-medium leading-snug text-fg">
+              <div id={questionLabelId} className="break-words text-ui font-medium leading-snug text-fg">
                 {questions.length > 1 ? `${qIdx + 1}. ` : ""}
                 {q.question}
                 {q.multiSelect && (
-                  <span className="ml-1.5 text-[11.5px] font-normal text-fg-3">
+                  <span className="ml-1.5 text-caption font-normal text-fg-3">
                     (select all that apply)
                   </span>
                 )}
@@ -198,7 +198,7 @@ export function InteractiveQuestionCard({
                       disabled={busy || submitting}
                       aria-pressed={active}
                       onClick={() => toggleOption(q, opt.label)}
-                      className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors motion-reduce:transition-none sm:min-h-0 ${
+                      className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors motion-reduce:transition-none sm:min-h-0 ${
                         active
                           ? "border-accent-fg bg-accent-tint"
                           : "border-hairline bg-surface-raised hover:bg-surface-hover"
@@ -206,7 +206,7 @@ export function InteractiveQuestionCard({
                     >
                       <span
                         className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border ${
-                          q.multiSelect ? "rounded-[4px]" : "rounded-full"
+                          q.multiSelect ? "rounded-xs" : "rounded-full"
                         } ${
                           active
                             ? "border-accent-fg bg-accent text-white"
@@ -217,17 +217,17 @@ export function InteractiveQuestionCard({
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="min-w-0 break-words text-[13px] font-medium text-fg">
+                          <span className="min-w-0 break-words text-ui font-medium text-fg">
                             {opt.label}
                           </span>
                           {opt.recommended && (
-                            <span className="rounded-full bg-surface-overlay px-2 py-0.5 text-[10.5px] font-semibold text-fg hairline">
+                            <span className="rounded-full bg-surface-overlay px-2 py-0.5 text-caption font-semibold text-fg hairline">
                               Recommended
                             </span>
                           )}
                         </span>
                         {opt.reason && (
-                          <span className="mt-0.5 block break-words text-[12px] leading-snug text-fg-3">
+                          <span className="mt-0.5 block break-words text-meta leading-snug text-fg-3">
                             {opt.reason}
                           </span>
                         )}
@@ -238,7 +238,7 @@ export function InteractiveQuestionCard({
 
                 {/* Other (custom) option */}
                 <div
-                  className={`rounded-xl border transition-colors motion-reduce:transition-none ${
+                  className={`rounded-lg border transition-colors motion-reduce:transition-none ${
                     otherSelected
                       ? "border-accent-fg bg-accent-tint"
                       : "border-hairline bg-surface-raised"
@@ -249,11 +249,11 @@ export function InteractiveQuestionCard({
                     disabled={busy || submitting}
                     aria-pressed={otherSelected}
                     onClick={() => toggleOption(q, OTHER_KEY)}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left sm:min-h-0"
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left sm:min-h-0"
                   >
                     <span
                       className={`flex h-4 w-4 shrink-0 items-center justify-center border ${
-                        q.multiSelect ? "rounded-[4px]" : "rounded-full"
+                        q.multiSelect ? "rounded-xs" : "rounded-full"
                       } ${
                         otherSelected
                           ? "border-accent-fg bg-accent text-white"
@@ -262,7 +262,7 @@ export function InteractiveQuestionCard({
                     >
                       {otherSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
                     </span>
-                    <span className="text-[13px] text-fg-2">Other (type custom)</span>
+                    <span className="text-ui text-fg-2">Other (type custom)</span>
                   </button>
                   {otherSelected && (
                     <div className="px-3 pb-2">
@@ -300,7 +300,7 @@ export function InteractiveQuestionCard({
 
       {submitting && <p role="status" className="sr-only">Sending answers to the hub</p>}
       {submitError && (
-        <p role="alert" className="break-words text-[13px] text-danger-fg">
+        <p role="alert" className="break-words text-ui text-danger-fg">
           {submitError} Your choices are still here.
         </p>
       )}

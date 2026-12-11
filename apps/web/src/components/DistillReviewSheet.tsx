@@ -304,13 +304,13 @@ export function DistillReviewSheet({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[20px] bg-surface-overlay px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-20rem)] sm:top-[8vh] sm:w-[40rem] sm:rounded-2xl sm:pt-5"
+          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-2xl bg-surface-overlay px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-20rem)] sm:top-[8vh] sm:w-[40rem] sm:rounded-xl sm:pt-5"
         >
           <SheetGrabber className="sm:hidden" />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-2 pb-2 pt-2 sm:flex-nowrap sm:pt-0">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Sparkles className="h-4 w-4 shrink-0 text-accent-fg" />
-              <Dialog.Title className="truncate text-[17px] font-semibold tracking-[-0.01em] text-fg">
+              <Dialog.Title className="truncate text-title font-semibold tracking-[-0.01em] text-fg">
                 Distill & Review
               </Dialog.Title>
             </div>
@@ -344,20 +344,20 @@ export function DistillReviewSheet({
             )}
           </div>
 
-          <p className="text-[12.5px] text-fg-3">
+          <p className="text-meta text-fg-3">
             {workspaceName} · Approve, edit, or drop proposals. An approved lesson is added to the
             repo's lessons file in this thread's worktree, so it's committed with the work.
           </p>
 
           {error && (
-            <div className="mt-3 rounded-xl bg-surface-raised px-3.5 py-2.5 text-[12.5px] text-danger-fg">
+            <div className="mt-3 rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta text-danger-fg">
               {error}
             </div>
           )}
 
           <div className="safe-pb mt-4 space-y-3 overflow-y-auto thin-scroll pb-5">
             {loadError && items.length === 0 && (
-              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-raised px-3.5 py-3 text-[12.5px] text-danger-fg">
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-raised px-3.5 py-3 text-meta text-danger-fg">
                 <span className="min-w-0 flex-1 break-words">{loadError}</span>
                 {onRetryLoad && (
                   <button type="button" onClick={onRetryLoad} className="btn btn-sm min-h-[44px] sm:min-h-0">
@@ -367,7 +367,7 @@ export function DistillReviewSheet({
               </div>
             )}
             {retroNote && retroItems.length === 0 && (
-              <div className="rounded-xl bg-surface-raised px-3.5 py-2.5 text-[12.5px] text-fg-3">
+              <div className="rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta text-fg-3">
                 Retro: {retroNote}
               </div>
             )}
@@ -381,11 +381,11 @@ export function DistillReviewSheet({
               onJumpToMessage={onJumpToMessage}
             />
             {loading && items.length === 0 ? (
-              <div role="status" className="rounded-xl bg-surface-raised p-6 text-center text-[13px] text-fg-3">
+              <div role="status" className="rounded-lg bg-surface-raised p-6 text-center text-ui text-fg-3">
                 Loading proposals…
               </div>
             ) : loadError && items.length === 0 ? null : listItems.length === 0 && retroItems.length > 0 ? null : listItems.length === 0 ? (
-              <div className="rounded-xl bg-surface-raised p-6 text-center text-[13px] text-fg-3">
+              <div className="rounded-lg bg-surface-raised p-6 text-center text-ui text-fg-3">
                 {threadId
                   ? "Nothing pending. End session runs the retro now (it also runs by itself 20 minutes after a finished run); Distill thread drafts decisions and ideas."
                   : "No pending proposals for this workspace."}
@@ -397,19 +397,19 @@ export function DistillReviewSheet({
                 return (
                   <article
                     key={item.id}
-                    className="space-y-2.5 rounded-xl bg-surface-raised p-4 hairline"
+                    className="space-y-2.5 rounded-lg bg-surface-raised p-4 hairline"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full bg-surface-selected px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-fg">
+                        <span className="rounded-full bg-surface-selected px-2.5 py-0.5 text-caption font-medium uppercase tracking-wide text-fg">
                           {item.kind}
                         </span>
-                        <span className="text-[11.5px] text-fg-3">
+                        <span className="text-caption text-fg-3">
                           {item.origin === "after_turn" ? "After turn" : "Distilled"}
                           {item.proposedBy ? ` · ${item.proposedBy}` : ""}
                         </span>
                         {item.kind === "decision" && d.supersedes && (
-                          <span className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-[10.5px] text-fg">
+                          <span className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-caption text-fg">
                             Supersedes {d.supersedes}
                           </span>
                         )}
@@ -530,7 +530,7 @@ export function DistillReviewSheet({
                             className="field resize-none pr-9"
                           />
                         </FieldWithCopy>
-                        <p className="font-mono text-[11px] text-fg-3">
+                        <p className="font-mono text-caption text-fg-3">
                           - {d.date || "today"}: {d.mistake.trim() || "…"} → {d.rule.trim() || "…"}
                         </p>
                         <LessonGovernancePreview
@@ -549,20 +549,20 @@ export function DistillReviewSheet({
             {versions.length > 0 && (
               <section aria-label="Versioned lesson history" className="space-y-2 pt-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-medium uppercase tracking-wide text-fg-3">
+                  <span className="text-caption font-medium uppercase tracking-wide text-fg-3">
                     Active lesson versions · {versions.filter((v) => v.status === "active").length} of {maxRules}
                   </span>
                 </div>
                 <ul className="space-y-2">
                   {versions.slice(0, 6).map((v) => (
-                    <li key={v.id} className="rounded-xl bg-surface-raised px-3.5 py-2.5 hairline">
+                    <li key={v.id} className="rounded-lg bg-surface-raised px-3.5 py-2.5 hairline">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full bg-surface-selected px-2 py-0.5 font-mono text-[11px] font-semibold text-fg">
+                          <span className="rounded-full bg-surface-selected px-2 py-0.5 font-mono text-caption font-semibold text-fg">
                             {v.versionLabel}
                           </span>
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
                               v.status === "active"
                                 ? "bg-diff-add-bg text-fg"
                                 : "bg-surface-raised text-fg-3"
@@ -573,7 +573,7 @@ export function DistillReviewSheet({
                             )}
                             {v.status === "active" ? "Active" : v.status === "rolled_back" ? "Rolled back" : "Superseded"}
                           </span>
-                          <span className="text-[11px] text-fg-3">
+                          <span className="text-caption text-fg-3">
                             {v.scope} · {v.hits} hits · {v.contradictions} contradictions
                           </span>
                         </div>
@@ -589,15 +589,15 @@ export function DistillReviewSheet({
                           </button>
                         )}
                       </div>
-                      <p className="mt-1 break-words text-[12.5px] font-medium text-fg">{v.rule}</p>
-                      <p className="mt-0.5 break-words text-[11.5px] text-fg-3">{v.trigger}</p>
+                      <p className="mt-1 break-words text-meta font-medium text-fg">{v.rule}</p>
+                      <p className="mt-0.5 break-words text-caption text-fg-3">{v.trigger}</p>
                       {v.rollbackRecommendedReason && v.status === "active" && (
-                        <p className="mt-1 break-words text-[11.5px] font-medium text-attention">
+                        <p className="mt-1 break-words text-caption font-medium text-attention">
                           Rollback recommended: {v.rollbackRecommendedReason}
                         </p>
                       )}
                       {v.rollbackReason && v.status === "rolled_back" && (
-                        <p className="mt-1 break-words text-[11.5px] text-fg-3">
+                        <p className="mt-1 break-words text-caption text-fg-3">
                           {v.rollbackReason}
                         </p>
                       )}

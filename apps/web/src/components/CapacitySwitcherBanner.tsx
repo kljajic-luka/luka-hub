@@ -37,7 +37,7 @@ export function CapacitySwitcherBanner({
   return (
     <div
       role="status"
-      className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-surface-raised px-3 py-1.5 text-[12px] text-fg-2 hairline anim-rise"
+      className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-surface-raised px-3 py-1.5 text-meta text-fg-2 hairline anim-rise"
     >
       <span className="flex min-w-0 items-center gap-2">
         <span className={`dot ${trigger.reason === "rate_limited" ? "bg-danger" : "bg-attention"}`} />
@@ -56,7 +56,7 @@ export function CapacitySwitcherBanner({
             disabled={busyId !== null}
             onClick={() => onPick(o)}
             title={o.detail}
-            className={`btn btn-sm !h-6 !px-2.5 !text-[11.5px] ${o.recommended ? "" : "btn-ghost"}`}
+            className={`btn btn-sm !h-6 !px-2.5 !text-caption ${o.recommended ? "" : "btn-ghost"}`}
           >
             {busyId === o.id && o.kind !== "cross_agent" ? <Loader2 className="h-3 w-3 animate-spin" /> : <CapacityOptionIcon kind={o.kind} />}
             {o.label}
@@ -64,7 +64,7 @@ export function CapacitySwitcherBanner({
               <span className="text-fg-3">· {pct(o.remaining)}%</span>
             )}
             {o.recommended && (
-              <span className="rounded-full bg-surface-selected px-1.5 text-[10px] text-fg-2">
+              <span className="rounded-full bg-surface-selected px-1.5 text-caption text-fg-2">
                 Recommended
               </span>
             )}

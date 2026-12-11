@@ -1,29 +1,4 @@
 {
   "note": "Token-lint violations that existed before their slice cleaned them (ADR 0048). Only ever shrinks.",
-  "counts": {
-    "css-radius apps/web/src/styles.css": 21,
-    "radius apps/web/src/App.tsx": 5,
-    "radius apps/web/src/components/AccountControls.tsx": 7,
-    "radius apps/web/src/components/AgentIcon.tsx": 6,
-    "radius apps/web/src/components/AgentStatusBar.tsx": 3,
-    "radius apps/web/src/components/AutoRunControls.tsx": 3,
-    "radius apps/web/src/components/AutoRunSupervisor.tsx": 14,
-    "radius apps/web/src/components/CaptureModal.tsx": 1,
-    "radius apps/web/src/components/CommandPalette.tsx": 1,
-    "radius apps/web/src/components/CompanyHub.tsx": 2,
-    "radius apps/web/src/components/ContextRing.tsx": 1,
-    "radius apps/web/src/components/DecisionHistoryModal.tsx": 1,
-    "radius apps/web/src/components/DiffDrawer.tsx": 1,
-    "radius apps/web/src/components/DistillReviewSheet.tsx": 1,
-    "radius apps/web/src/components/FrictionButton.tsx": 2,
-    "radius apps/web/src/components/InteractiveQuestionCard.tsx": 2,
-    "radius apps/web/src/components/MarkdownFileSheet.tsx": 2,
-    "radius apps/web/src/components/MascotLabModal.tsx": 1,
-    "radius apps/web/src/components/MessageList.tsx": 1,
-    "radius apps/web/src/components/SidebarThreadList.tsx": 7,
-    "radius apps/web/src/components/TidyPanel.tsx": 3,
-    "radius apps/web/src/components/VoiceButton.tsx": 2,
-    "radius apps/web/src/components/WhatsHappeningCard.tsx": 2,
-    "radius apps/web/src/components/WorkspaceSidebar.tsx": 9
-  }
+  "counts": {}
 }

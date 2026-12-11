@@ -169,7 +169,7 @@ export function AgentStatusBar({
           <button
             type="button"
             aria-label={`Agent: ${chipLabel}${pendingGrokCount ? `, ${pendingGrokCount} waiting` : ""}${modeControl && !isEditLocked ? `, ${modeLabel} mode` : ""}. Open agent status`}
-            className="hit-44 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium text-fg transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
+            className="hit-44 inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-ui font-medium text-fg transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
           >
             <AgentIcon agentId={selectedAgent} size={18} />
             <span className={`dot shrink-0 ${toneDotClass(activeTone)}`} />
@@ -187,12 +187,12 @@ export function AgentStatusBar({
               </span>
             )}
             {pendingGrokCount > 0 && (
-              <span className="shrink-0 text-[11.5px] font-normal text-fg-3">
+              <span className="shrink-0 text-caption font-normal text-fg-3">
                 · {pendingGrokCount}<span className="max-[420px]:hidden"> waiting</span>
               </span>
             )}
             {modeControl && !isEditLocked && (
-              <span className="hidden shrink-0 rounded-md bg-surface-raised px-1.5 py-0.5 text-[11px] text-fg-3 max-[420px]:inline">
+              <span className="hidden shrink-0 rounded-sm bg-surface-raised px-1.5 py-0.5 text-caption text-fg-3 max-[420px]:inline">
                 {modeLabel}
               </span>
             )}
@@ -210,7 +210,7 @@ export function AgentStatusBar({
           >
             {modeControl && (
               <div className="hidden items-center justify-between gap-2 px-2.5 pb-1 pt-1 max-[420px]:flex">
-                <span className="text-[12px] text-fg-3">Thread mode</span>
+                <span className="text-meta text-fg-3">Thread mode</span>
                 {modeControl}
               </div>
             )}
@@ -234,7 +234,7 @@ export function AgentStatusBar({
                               key={m.id}
                               type="button"
                               onClick={() => onPickModel(activeSnap.agent, m.id)}
-                              className={`min-h-[34px] rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
+                              className={`min-h-[34px] rounded-md px-2.5 text-meta font-medium transition-colors ${
                                 active
                                   ? "bg-fg text-surface-canvas"
                                   : "bg-surface-raised text-fg-2 hover:bg-surface-hover"
@@ -254,7 +254,7 @@ export function AgentStatusBar({
                                 key={eff}
                                 type="button"
                                 onClick={() => onPickEffort(activeSnap.agent, eff)}
-                                className={`min-h-[30px] rounded-md px-2 text-[11.5px] font-medium capitalize transition-colors ${
+                                className={`min-h-[30px] rounded-sm px-2 text-caption font-medium capitalize transition-colors ${
                                   active
                                     ? "bg-accent-tint text-accent-fg"
                                     : "bg-surface-raised text-fg-3 hover:bg-surface-hover"
@@ -301,12 +301,12 @@ export function AgentStatusBar({
                           <span className="font-medium">{t?.displayName ?? v.shortName}</span>
                           {id === "antigravity" && agyAccount && <AgyAccountBadge label={agyAccount} />}
                           <span className={`dot ${toneDotClass(tone)}`} />
-                          <span className="text-[12px] text-fg-3">
+                          <span className="text-meta text-fg-3">
                             {t?.statusLabel ?? "Ready"}
                           </span>
                         </span>
                         <span
-                          className={`mt-0.5 block text-[12px] leading-snug ${
+                          className={`mt-0.5 block text-meta leading-snug ${
                             unavailable && t?.unavailableReason
                               ? "text-attention"
                               : "text-fg-3"
@@ -318,7 +318,7 @@ export function AgentStatusBar({
                           <MiniUsage snap={accounts.find((a) => a.agent === id)} />
                         )}
                         {t && t.turns > 0 && (
-                          <span className="mt-0.5 block text-[11.5px] text-fg-3">
+                          <span className="mt-0.5 block text-caption text-fg-3">
                             {t.turns} {t.turns === 1 ? "turn" : "turns"} this workspace
                           </span>
                         )}
@@ -329,7 +329,7 @@ export function AgentStatusBar({
                       <button
                         type="button"
                         onClick={() => onQuickHandoff(id)}
-                        className="btn btn-sm hit-44 shrink-0 !h-7 !px-2 !text-[12px]"
+                        className="btn btn-sm hit-44 shrink-0 !h-7 !px-2 !text-meta"
                         title={`Hand the last answer to ${v.shortName}`}
                       >
                         <ArrowRightLeft className="h-3 w-3" />
@@ -358,7 +358,7 @@ export function AgentStatusBar({
                           onSelectPersona(p.id);
                           onSelectAgent(PERSONA_AGENT);
                         }}
-                        className={`hit-44 h-7 rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
+                        className={`hit-44 h-7 rounded-md px-2.5 text-meta font-medium transition-colors ${
                           active
                             ? "bg-fg text-surface-canvas"
                             : "bg-surface-raised text-fg-2 hover:bg-surface-hover"
@@ -370,7 +370,7 @@ export function AgentStatusBar({
                   })}
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-1 px-1.5">
-                  <span className="mr-1 text-[12px] text-fg-3">Runs on</span>
+                  <span className="mr-1 text-meta text-fg-3">Runs on</span>
                   <div role="radiogroup" aria-label="Persona engine for this thread" className="contents">
                     {PERSONA_ENGINE_OPTIONS.filter(
                       (option) => option.id !== "grok" || agents.some((a) => a.id === "grok")
@@ -388,7 +388,7 @@ export function AgentStatusBar({
                           disabled={offline && !active}
                           title={offline ? `${option.label} is unavailable` : option.title}
                           onClick={() => onPickPersonaEngine(option.id)}
-                          className={`hit-44 h-7 rounded-md px-2 text-[11.5px] font-medium transition-colors disabled:opacity-40 ${
+                          className={`hit-44 h-7 rounded-sm px-2 text-caption font-medium transition-colors disabled:opacity-40 ${
                             active
                               ? "bg-accent-tint text-accent-fg"
                               : "bg-surface-raised text-fg-3 hover:bg-surface-hover"
@@ -404,7 +404,7 @@ export function AgentStatusBar({
             )}
 
             {activeAgentConstrained && hasLastAssistantMessage && (
-              <div className="mx-1 mt-1.5 flex items-center justify-between gap-2 rounded-[10px] bg-surface-raised px-3 py-2 text-[12.5px]">
+              <div className="mx-1 mt-1.5 flex items-center justify-between gap-2 rounded-md bg-surface-raised px-3 py-2 text-meta">
                 <span className="text-fg-2">
                   {activeAgentTelemetry?.displayName} is {activeAgentTelemetry?.statusLabel.toLowerCase()}.
                 </span>
@@ -419,7 +419,7 @@ export function AgentStatusBar({
             )}
 
             <div className="menu-sep" />
-            <div className="space-y-1.5 px-2.5 pb-1.5 pt-0.5 text-[12px] text-fg-3">
+            <div className="space-y-1.5 px-2.5 pb-1.5 pt-0.5 text-meta text-fg-3">
               {alwaysEdit && (
                 <div
                   className="flex items-center justify-between gap-2"
@@ -438,7 +438,7 @@ export function AgentStatusBar({
               )}
               <div className="flex items-center justify-between gap-2">
                 <span>Context loaded</span>
-                <span className="font-mono text-[11.5px]">
+                <span className="font-mono text-caption">
                   {contextBudget
                     ? contextBudget.injected === false
                       ? "AGENTS.md direct (0 prefix)"
@@ -477,7 +477,7 @@ export function AgentStatusBar({
           type="button"
           onClick={onOpenWorktreeDiff}
           title={`Isolated worktree: ${worktreeBranch}. Review changes`}
-          className="hidden h-8 min-w-0 items-center gap-1.5 rounded-[10px] px-2 font-mono text-[11.5px] text-accent-fg transition-colors hover:bg-accent-tint md:inline-flex"
+          className="hidden h-8 min-w-0 items-center gap-1.5 rounded-md px-2 font-mono text-caption text-accent-fg transition-colors hover:bg-accent-tint md:inline-flex"
         >
           <GitBranch className="h-3.5 w-3.5 shrink-0" />
           <span className="max-w-[160px] truncate">{worktreeBranch}</span>
