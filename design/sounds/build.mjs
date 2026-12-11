@@ -1,3 +1,4 @@
+/* global Buffer, console, process */
 // The hub's three optional sounds (ADR 0048 E4): sent, needs you, done. Pure synthesis, no
 // samples, no dependencies. Writes three candidate sets (A Glass, B Felt, C Wood) and a
 // preview of each:
