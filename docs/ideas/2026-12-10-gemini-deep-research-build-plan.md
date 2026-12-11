@@ -40,7 +40,7 @@ Any agent (Claude Code or Antigravity) ends its reply with this block, and only 
   - `service.ts`: the run's life cycle. Wake A, then Wake B at +15 minutes and every 10 after. Timeouts: 10 minutes with nothing started, 90 minutes researching. On hub start it resumes every unfinished run, the way `GrokDropPoller` does.
   - `library.ts`: writes the ADR 0044 folder (`report.md` with frontmatter, `plan.md`, `prompt.md`, `sources.md`, `assets/`, `claims.json`, `run.json`) and drafts `ledger.md` from `claims.json`: one `open` row per claim, with a 1–2 letter prefix no other ledger in the repo uses.
 - **Storage:** a `research_runs` table in `db.ts`, in the same migration style. Columns: id, thread, workspace, sent by, depth, title, area, topic, parent, Gemini chat link, status, wake times, folder, error.
-- **Config (`config.ts`, `.env.example`):** `GROK_BOT_WEBHOOK_URL_GROK_GEMINI`, `HUB_RESEARCH_COLLECT_FIRST_MINUTES` (default `15`), `HUB_RESEARCH_COLLECT_EVERY_MINUTES` (default `10`), `HUB_RESEARCH_TIMEOUT_MINUTES` (default `90`).
+- **Config (`config.ts`, `.env.example`):** the research switch (ADR 0044's open question: `HUB_GROK_RESEARCH` or `HUB_GROK_BOT`, off by default like #87), `GROK_BOT_WEBHOOK_URL_GROK_GEMINI`, `HUB_RESEARCH_COLLECT_FIRST_MINUTES` (default `15`), `HUB_RESEARCH_COLLECT_EVERY_MINUTES` (default `10`), `HUB_RESEARCH_TIMEOUT_MINUTES` (default `90`).
 - **The brief:** when the repo's library has ledgers, `buildBrief` (from `ops/research/research.mjs`) goes under its own heading before the output contract. `prompt.md` records exactly what was sent.
 - **`ops/research/research.mjs`:**
   - Accept `report.md` without `text.md`, and `claims.json`.

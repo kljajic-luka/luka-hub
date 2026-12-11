@@ -219,6 +219,7 @@ import { isPathWithinRoot, WorkspaceRegistry, WorkspaceSecurityError } from "./w
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
+import { CompanySweeps, type CompanySweepsOptions } from "./company/scheduler.js";
 import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
 import {
   getBranchPrStatus,
@@ -286,6 +287,8 @@ export interface AppServerDeps {
   autoRun?: Omit<AutoRunServiceOptions, "db" | "runs" | "ensureWorkspace" | "resolveGitIdentity" | "narratorAdapter" | "accounts">;
   /** One-tap update from main (ADR 0028); the server adds what would block a restart. */
   selfUpdate?: Omit<HubUpdaterOptions, "busy">;
+  /** Nightly project sweeps (ADR 0046); absent where the hub runs none. */
+  companySweeps?: Omit<CompanySweepsOptions, "store" | "hubFindings" | "holdOff">;
   /**
    * Background thread names (ADR 0038). Off unless set; index.ts turns it on. Tests pass
    * `adapter` to name with a fake model (stub adapters are always skipped).
@@ -304,6 +307,8 @@ export interface AppServerDeps {
   push?: PushSender;
   /** Hub's Tailscale/public URL for push deep links and action buttons. */
   publicUrl?: string;
+  /** Push Open links go to the LukaHub app or the browser (HUB_PUSH_OPEN). */
+  pushOpen?: "app" | "web";
   /** Threshold (ms) after which an active run with no new events fires a stalled push. */
   stallThresholdMs?: number;
   /** Injectable command runner for PR publish/merge endpoints (tests). */
@@ -653,7 +658,8 @@ export function createAppServer(deps: AppServerDeps) {
   const notifications = new HubNotificationService({
     stateDir: notificationStateDir,
     push: deps.push,
-    publicUrl: deps.publicUrl
+    publicUrl: deps.publicUrl,
+    open: deps.pushOpen
   });
   const toolsMonitor =
     deps.toolsMonitor ??
@@ -1927,6 +1933,7 @@ export function createAppServer(deps: AppServerDeps) {
               turnsUsed: initialBaton.turnsUsed,
               turnBudget: initialBaton.turnBudget,
               personas,
+              grokAvailable: adapterMap.has("grok"),
               sessionAgent: initialBaton.sessionAgent
             })
           : undefined;
@@ -2397,6 +2404,7 @@ export function createAppServer(deps: AppServerDeps) {
               turnsUsed: initialBaton.turnsUsed,
               turnBudget: initialBaton.turnBudget,
               personas,
+              grokAvailable: adapterMap.has("grok"),
               sessionAgent: initialBaton.sessionAgent
             })
           : undefined;
@@ -3740,6 +3748,7 @@ export function createAppServer(deps: AppServerDeps) {
               turnsUsed: opts.baton.turnsUsed,
               turnBudget: opts.baton.turnBudget,
               personas: opts.cards,
+              grokAvailable: adapterMap.has("grok"),
               sessionAgent: opts.baton.sessionAgent
             })
           ]
@@ -4304,6 +4313,7 @@ export function createAppServer(deps: AppServerDeps) {
         turnsUsed: baton.turnsUsed,
         turnBudget: baton.turnBudget,
         personas,
+        grokAvailable: adapterMap.has("grok"),
         sessionAgent: baton.sessionAgent
       });
       const handoffPrompt =
@@ -7108,11 +7118,22 @@ export function createAppServer(deps: AppServerDeps) {
           const chats = runs.listActive().filter((r) => !(r.threadId && db.getThread(r.threadId)?.autoRunId)).length;
           if (live) out.push(`${live} auto-run${live === 1 ? " is" : "s are"} working. Update after ${live === 1 ? "it finishes" : "they finish"}, or stop ${live === 1 ? "it" : "them"} first.`);
           if (chats) out.push(`${chats} chat turn${chats === 1 ? " is" : "s are"} still running.`);
+          out.push(...(company?.busy() ?? []));
           return out;
         }
       })
     : undefined;
   registerUpdateRoutes(app, updater);
+
+  const company: CompanySweeps | undefined = deps.companySweeps
+    ? new CompanySweeps({
+        ...deps.companySweeps,
+        store: db.companyFindings,
+        hubFindings: db.findings,
+        // A sweep never starts while the checkout is being rebuilt under the hub.
+        holdOff: () => (updater?.isUpdating() ? "The hub is updating." : null)
+      })
+    : undefined;
 
   app.all("/api/*", (c) => {
     return c.json({ error: `Unknown API route: ${c.req.method} ${c.req.path}` }, 404);
@@ -7175,5 +7196,5 @@ export function createAppServer(deps: AppServerDeps) {
     clearInterval(stallTimer);
   });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, stopRetroScheduler, grokDropPoller };
+  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, company, stopRetroScheduler, grokDropPoller };
 }

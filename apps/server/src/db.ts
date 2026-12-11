@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
+import { COMPANY_FINDINGS_SCHEMA, CompanyFindingStore } from "./company/findings.js";
 import { LESSON_GOVERNANCE_SCHEMA, LessonGovernanceStore } from "./autoRun/lessonGovernance.js";
 import { OUTCOMES_SCHEMA, OutcomeStore } from "./autoRun/outcomes.js";
 import {
@@ -690,6 +691,7 @@ export class HubDatabase {
   private handoffStore?: HandoffStore;
   private threadStateStore?: ThreadStateStore;
   private findingStore: FindingStore | null = null;
+  private companyFindingStore: CompanyFindingStore | null = null;
   private outcomeStore: OutcomeStore | null = null;
   private lessonGovernanceStore: LessonGovernanceStore | null = null;
 
@@ -740,6 +742,12 @@ export class HubDatabase {
   get findings(): FindingStore {
     this.findingStore ??= new FindingStore(this.db, (fn) => this.withWriteTx(fn));
     return this.findingStore;
+  }
+
+  /** Project company proposals (ADR 0045), apart from the hub's own auto-run queue. */
+  get companyFindings(): CompanyFindingStore {
+    this.companyFindingStore ??= new CompanyFindingStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.companyFindingStore;
   }
 
   /** End-to-end auto-run outcomes & yield metrics (ADR 0032, slice 5). */
@@ -976,6 +984,7 @@ export class HubDatabase {
     this.db.exec(HANDOFF_SCHEMA);
     this.db.exec(THREAD_STATE_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
+    this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.db.exec(OUTCOMES_SCHEMA);
     this.db.exec(LESSON_GOVERNANCE_SCHEMA);
     for (const col of [

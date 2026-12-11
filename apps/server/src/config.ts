@@ -30,6 +30,8 @@ export interface ServerConfig {
   agyWorkspace: string;
   agyAskMode: string;
   agyEditMode: string;
+  /** Grok Bot (webhooks + hub-drop polling). Off unless HUB_GROK_BOT=on. */
+  grokBotEnabled: boolean;
   grokBotWebhookUrl?: string;
   grokBotWebhookSecret?: string;
   grokBotWebhookAuthHeader?: string;
@@ -68,6 +70,12 @@ export interface ServerConfig {
   ntfyToken?: string;
   /** The hub's Tailscale URL (https://<mac-mini>.<tailnet>.ts.net), for push links. */
   publicUrl?: string;
+  /** HUB_PUSH_OPEN=app: push Open links use the LukaHub app's `lukahub://` scheme. */
+  pushOpen: "app" | "web";
+  /** Nightly project sweeps (ADR 0046): HUB_COMPANY_SWEEPS=on|off, else on where the morning brief runs. */
+  companySweeps: boolean;
+  /** HUB_SWEEP_TIME (HH:MM), default 02:30. */
+  sweepTime: string;
   /** The auto-run supervisor (ADR 0027): on unless HUB_AUTO_RUNS=off. */
   autoRuns: boolean;
   /** One-tap update from main (ADR 0028): on unless HUB_SELF_UPDATE=off. */
@@ -175,6 +183,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     agyWorkspace: path.resolve(expandHome(process.env.AGY_WORKSPACE || hubDir)),
     agyAskMode: process.env.AGY_ASK_MODE || "plan",
     agyEditMode: process.env.AGY_EDIT_MODE || "accept-edits",
+    grokBotEnabled: process.env.HUB_GROK_BOT?.trim().toLowerCase() === "on",
     grokBotWebhookUrl:
       process.env.GROK_BOT_WEBHOOK_URL || process.env.GROK_WEBHOOK_URL || undefined,
     grokBotWebhookSecret: process.env.GROK_BOT_WEBHOOK_SECRET || undefined,
@@ -232,6 +241,12 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     ntfyTopic: process.env.HUB_PUSH_NTFY_TOPIC || undefined,
     ntfyToken: process.env.HUB_PUSH_NTFY_TOKEN || undefined,
     publicUrl: process.env.HUB_PUBLIC_URL || undefined,
+    pushOpen: process.env.HUB_PUSH_OPEN?.trim().toLowerCase() === "app" ? "app" : "web",
+    companySweeps: (() => {
+      const v = process.env.HUB_COMPANY_SWEEPS?.trim().toLowerCase();
+      return v === "on" || (v !== "off" && process.env.HUB_MORNING_BRIEF === "true");
+    })(),
+    sweepTime: process.env.HUB_SWEEP_TIME || "02:30",
     autoRuns: process.env.HUB_AUTO_RUNS !== "off",
     selfUpdate: process.env.HUB_SELF_UPDATE !== "off",
     autoRunDailyCap: (() => {

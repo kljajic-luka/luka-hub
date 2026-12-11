@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import type { PushAction, PushMessage, PushSender } from "./watch/push.js";
+import { hubLink, type PushAction, type PushMessage, type PushOpen, type PushSender } from "./watch/push.js";
 
 export interface NotificationEventsConfig {
   needsYou: boolean;
@@ -126,6 +126,7 @@ export class HubNotificationService {
   private settings: NotificationSettings;
   private readonly push?: PushSender;
   private readonly publicUrl?: string;
+  private readonly open: PushOpen;
   private readonly now: () => number;
   private readonly log: (msg: string) => void;
   private readonly stalledRunIds = new Set<string>();
@@ -137,12 +138,15 @@ export class HubNotificationService {
     stateDir?: string;
     push?: PushSender;
     publicUrl?: string;
+    /** Open links go to the LukaHub app (`app`) or the browser (`web`, default). */
+    open?: PushOpen;
     now?: () => number;
     log?: (msg: string) => void;
   }) {
     this.settingsPath = opts.stateDir ? path.join(opts.stateDir, "notifications.json") : undefined;
     this.push = opts.push;
     this.publicUrl = opts.publicUrl?.replace(/\/+$/, "") || undefined;
+    this.open = opts.open ?? "web";
     this.now = opts.now ?? (() => Date.now());
     this.log = opts.log ?? ((msg) => console.warn(`[luka-ai-hub] ${msg}`));
     this.settings = this.loadSettings();
@@ -195,6 +199,8 @@ export class HubNotificationService {
   }
 
   private threadUrl(threadId?: string | null, extraQuery?: Record<string, string>): string | undefined {
+    // The app's deep-link router opens the thread; the page has no separate switch action.
+    if (this.open === "app") return hubLink(threadId ? { thread: threadId } : { home: true }, { open: "app" });
     if (!this.publicUrl || !threadId) return this.publicUrl;
     const params = new URLSearchParams();
     params.set("thread", threadId);

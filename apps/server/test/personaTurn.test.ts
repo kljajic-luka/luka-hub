@@ -218,6 +218,15 @@ describe("persona engine rules", () => {
     expect(resolvePersonaEngine({ speaker: "grok-pm", threadPin: "claude", availableAgents: all })).toBe("grok");
   });
 
+  it("runs Grok-pinned personas on the local engines when Grok Bot is off", () => {
+    const local = ["claude", "antigravity"];
+    expect(resolvePersonaEngine({ speaker: "grok-pm", availableAgents: local })).toBe("claude");
+    expect(resolvePersonaEngine({ speaker: "pm", threadPin: "grok", availableAgents: local })).toBe("claude");
+    expect(resolvePersonaEngine({ speaker: "pm", requested: "grok", availableAgents: ["antigravity"] })).toBe(
+      "antigravity"
+    );
+  });
+
   it("collects only the persona replies an agent has not seen", () => {
     const message = (agent: string, content: string, metadata: Record<string, unknown> | null = null) =>
       ({ role: "assistant", agent, content, metadata }) as unknown as MessageRecord;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildBatonAugmentationHint,
   buildGrokThreadTranscript,
   clampBatonTurnBudget,
   DEFAULT_BATON_TURN_BUDGET,
@@ -30,6 +31,12 @@ function makeState(overrides: Partial<ThreadBatonRecord> = {}): ThreadBatonRecor
 }
 
 describe("baton protocol helpers", () => {
+  it("does not offer grok-<name> in the baton hint when Grok Bot is off", () => {
+    const base = { turnsUsed: 1, turnBudget: 8, personas: [{ id: "pm" }], sessionAgent: "claude" };
+    expect(buildBatonAugmentationHint(base)).toContain("grok-<name>");
+    expect(buildBatonAugmentationHint({ ...base, grokAvailable: false })).not.toContain("grok");
+  });
+
   it("normalizes speaker aliases and clamps turn budget (default 8, 1..20)", () => {
     expect(DEFAULT_BATON_TURN_BUDGET).toBe(8);
     expect(clampBatonTurnBudget(undefined)).toBe(8);

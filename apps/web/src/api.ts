@@ -696,39 +696,6 @@ export async function submitGrokReply(payload: {
   });
 }
 
-export async function runHandoff(payload: {
-  from: string;
-  to: string;
-  persona?: string;
-  output: string;
-  instruction?: string;
-  workspaceId: string;
-  threadId?: string;
-  mode?: ThreadMode;
-}): Promise<{
-  ok: boolean;
-  finalOutput: string;
-  error?: string;
-  results: Array<{
-    resolvedAgent: string;
-    response?: {
-      text: string;
-      conversationId?: string;
-      pending?: boolean;
-      resultPath?: string;
-      packedPrompt?: string;
-      changedFiles?: GitStatusResult["files"];
-      worktreePath?: string;
-      worktreeBranch?: string;
-    };
-  }>;
-}> {
-  return apiJson("/api/handoff", {
-    method: "POST",
-    body: JSON.stringify(payload)
-  });
-}
-
 export async function fetchGitStatus(opts: {
   workspaceId?: string;
   threadId?: string;

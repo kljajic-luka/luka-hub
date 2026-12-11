@@ -16,7 +16,7 @@ import { describeStep } from "../btw.js";
 import type { HubDatabase } from "../db.js";
 import { createRunNarrator, type RunNarratorController } from "../narrator.js";
 import { upsertRunActivity, type RunManager } from "../runs.js";
-import type { PushMessage, PushSender } from "../watch/push.js";
+import { hubLink, type PushMessage, type PushOpen, type PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
 import { AUTO_RUN_EFFORT, AUTO_RUN_MODEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { STAGE_BUDGETS } from "./budget.js";
@@ -71,6 +71,8 @@ export interface AutoRunServiceOptions {
   push?: PushSender;
   /** The hub's Tailscale URL, for push links (HUB_PUBLIC_URL). */
   publicUrl?: string;
+  /** Open links go to the LukaHub app or the browser (HUB_PUSH_OPEN). */
+  pushOpen?: PushOpen;
   /** AUTO_RUN_DAILY_CAP; the app's own setting wins. */
   defaultCap?: number;
   ciPollMs?: number;
@@ -1157,8 +1159,7 @@ export class AutoRunService {
   }
 
   private openUrl(): string | undefined {
-    const base = this.opts.publicUrl?.replace(/\/+$/, "");
-    return base ? `${base}/?autoRuns=1` : undefined;
+    return hubLink({ autoRuns: true }, { publicUrl: this.opts.publicUrl, open: this.opts.pushOpen });
   }
 
   private async send(message: PushMessage): Promise<void> {

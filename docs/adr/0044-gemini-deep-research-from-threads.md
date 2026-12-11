@@ -23,6 +23,7 @@ What it costs instead:
 - **Account risk stays.** Whichever Google account is signed in on the Grok Bot's computer could be flagged for automated use. Luka accepts that risk for the account signed in now (decision 2).
 - **Grok's terms.** Inputs grant the company behind Grok (SpaceXSI) a perpetual license, and all of Luka's Grok Bots share one persistent cloud environment (verified 2026-12-09, `docs/research/2026-12-09-memory-second-brain/ledger.md`). Prompts and reports pass through it. Grok personas already work this way.
 - **Consumer Gemini terms.** With Gemini Apps Activity on, which reopening a report by its link needs, Google may use the chats to improve its products. The API would not have.
+- **The Grok Bot feature is off.** #87 (2026-12-10) added `HUB_GROK_BOT`, off by default: no webhook fires and nothing is written to or read from `hub-drop`. Luka left the replacement open. This ADR is that pivot, for research.
 - **It is slower and less predictable.** A wake takes minutes, and an AI clicking through a page can fail silently. Timeouts and a manual fallback cover that (How a run works, step 6).
 
 ## Decisions
@@ -43,7 +44,7 @@ What it costs instead:
 9. **Reports go into the thread's own repo.** They are filed in `docs/research/` of the repo the thread belongs to, where the planning session happens. That is never another repo, so ADR 0041's outside-repo gate doesn't apply. The first report in a repo creates its library: a `README.md` with an area list the thread's agent drafts for that repo.
 10. **A report reaches `main` through its own docs PR.** After the decision cards are sent, the hub commits the folder on a `docs/research-<area>-<topic>` branch, opens a docs-only PR, waits for CI and squash-merges it (ADR 0039). Later Adopt / Park / Reject taps go in a small follow-up docs PR. The report is on `main` within minutes even when the thread never opens a PR of its own. The second-brain prompts were lost on an unmerged branch exactly that way.
 11. **One naming layout everywhere, including the old reports.** The layout below applies to every report. The six existing hub reports were renamed to it, and every reference was updated.
-12. **Roadmap: Venture Sprint, with at most two runs at once.** For a new product idea, one command starts two Deep Research runs in parallel (for example market and competitors, then state-of-the-art tech and premium UX feel). The hub merges both claims tables into one set of decision cards, then drafts an ADR and a build plan for Antigravity's first slice. Two, not three, because every run draws on the same Gemini usage Luka uses by hand. It is built after the research loop works.
+12. **Roadmap: Venture Sprint, with at most two runs at once.** For a new product idea, one command starts two Deep Research runs in parallel (for example market and competitors, then state-of-the-art tech and premium UX feel). The hub merges both claims tables into one set of decision cards, then drafts an ADR and a build plan for Antigravity's first slice. Two, not three, because every run draws on the same Gemini usage Luka uses by hand. It is the research step at the start of ADR 0045's company pack ("Start a project"), and ADR 0045's PM role can use the same research loop for its competitor scans. It is built after the research loop works.
 
 ## Research library layout
 
@@ -153,6 +154,10 @@ If the claims table is missing or doesn't parse, the report is still filed, and 
 - Runs share Luka's Gemini usage with his own use of the app. The thread card shows how many runs went out this week.
 - CI never wakes the Grok Bot. Tests use recorded `hub-drop` files.
 - Report quality now depends only on the prompt and the output contract. Gemini can ignore the contract, which is why a fallback exists.
+
+## Open question
+
+- **Switch.** Research needs `hub-drop` and the webhook, which `HUB_GROK_BOT` turns off. Either research gets its own switch (`HUB_GROK_RESEARCH=on`) while the Grok personas stay off, or `HUB_GROK_BOT=on` brings everything back. Slice 1 is built behind whichever Luka picks.
 
 ## Facts that expire
 

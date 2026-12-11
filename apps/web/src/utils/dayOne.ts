@@ -31,7 +31,9 @@ export function resolveTeammateChoices(
   accounts: AccountSnapshot[] | null | undefined,
   now = Date.now()
 ): TeammateChoice[] {
-  return TEAMMATE_ORDER.map((id) => {
+  // Grok Bot is off unless the server registers it (HUB_GROK_BOT=on).
+  const order = TEAMMATE_ORDER.filter((id) => id !== "grok" || agents.some((a) => a.id === "grok"));
+  return order.map((id) => {
     const telemetry = agents.find((a) => a.id === id);
     const snap = id === "grok" ? undefined : accounts?.find((a) => a.agent === id);
     const label = id === "grok" ? "Grok PM" : getAgentVisual(id).shortName;

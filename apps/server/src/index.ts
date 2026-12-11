@@ -21,7 +21,10 @@ import { WatchStore } from "./watch/store.js";
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { autoRunDigest } from "./watch/brief.js";
 import type { OutcomeStore } from "./autoRun/outcomes.js";
-import { RESTART_EXIT_CODE } from "./selfUpdate.js";
+import { detectSupervisor, RESTART_EXIT_CODE } from "./selfUpdate.js";
+import { retireSweepLaunchdJobs } from "./company/launchd.js";
+import { DEFAULT_SWEEP_TIME, formatClock, parseClock } from "./company/scheduler.js";
+import { companyTargets } from "./company/targets.js";
 
 async function main() {
   const config = loadConfig();
@@ -98,13 +101,17 @@ async function main() {
   });
   late.accounts = accounts;
 
-  const grokBotAdapter = new GrokBotAdapter({
-    hubDir: config.hubDir,
-    webhookUrl: config.grokBotWebhookUrl,
-    webhookSecret: config.grokBotWebhookSecret,
-    webhookAuthHeader: config.grokBotWebhookAuthHeader,
-    personaWebhookUrls: config.grokPersonaWebhookUrls
-  });
+  // Off switch: with HUB_GROK_BOT unset or not "on", Grok Bot is not registered,
+  // no webhook fires and hub-drop is never polled. Personas run on Claude/agy.
+  const grokBotAdapter = config.grokBotEnabled
+    ? new GrokBotAdapter({
+        hubDir: config.hubDir,
+        webhookUrl: config.grokBotWebhookUrl,
+        webhookSecret: config.grokBotWebhookSecret,
+        webhookAuthHeader: config.grokBotWebhookAuthHeader,
+        personaWebhookUrls: config.grokPersonaWebhookUrls
+      })
+    : undefined;
 
   const grokModelAdapter = new GrokModelAdapter({
     apiKey: config.xaiApiKey
@@ -145,6 +152,7 @@ async function main() {
         push,
         autoRuns: () => autoRunDigest(new AutoRunLedger(autoRunLedgerFile), new Date(), lateDb.outcomes),
         publicUrl: config.publicUrl,
+        pushOpen: config.pushOpen,
         briefTime: parseBriefTime(config.morningBriefTime),
         intervalMs: config.watchIntervalMinutes * 60_000,
         log: (message) => console.warn(`[luka-ai-hub] ${message}`)
@@ -153,8 +161,9 @@ async function main() {
 
   // Late-bound: an update restarts through the same clean shutdown as SIGTERM.
   const lifecycle: { shutdown?: (code: number) => void } = {};
-  const { server, db, autoRun, updater, stopRetroScheduler, grokDropPoller } = createAppServer({
-    adapters: [claudeAdapter, antigravityAdapter, grokBotAdapter, grokModelAdapter],
+  const sweepTime = parseClock(config.sweepTime, DEFAULT_SWEEP_TIME);
+  const { server, db, autoRun, updater, company, stopRetroScheduler, grokDropPoller } = createAppServer({
+    adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
     contextStore,
     grokBotAdapter,
     expectedGithubUser: config.expectedGithubUser,
@@ -180,6 +189,7 @@ async function main() {
     watch,
     push,
     publicUrl: config.publicUrl,
+    pushOpen: config.pushOpen,
     retroScheduler: process.env.HUB_RETRO !== "off",
     autonomousTurnBudget: config.autonomousTurnBudget,
     ...(config.autoRuns
@@ -191,18 +201,32 @@ async function main() {
             agyMode: config.agyEditMode,
             push,
             publicUrl: config.publicUrl,
+            pushOpen: config.pushOpen,
             defaultCap: config.autoRunDailyCap,
             ciPollMs: config.autoRunCiPollSeconds * 1000,
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
           }
         }
       : {}),
-    ...(config.hubDropRepo && config.hubDropGithubToken
+    ...(config.grokBotEnabled && config.hubDropRepo && config.hubDropGithubToken
       ? {
           grokDrop: {
             repo: config.hubDropRepo,
             token: config.hubDropGithubToken,
             pollMs: config.hubDropPollSeconds * 1000,
+            log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
+          }
+        }
+      : {}),
+    ...(config.companySweeps
+      ? {
+          companySweeps: {
+            targets: companyTargets(),
+            stateDir,
+            time: sweepTime,
+            push,
+            publicUrl: config.publicUrl,
+            pushOpen: config.pushOpen,
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
           }
         }
@@ -238,6 +262,17 @@ async function main() {
     if (autoRun) {
       void autoRun.start().catch((err: unknown) => console.warn(`[luka-ai-hub] auto-run recovery failed: ${String(err)}`));
     }
+    if (company) {
+      // Only the launchd hub itself touches launchd: a hand-started test hub never does.
+      const retire =
+        detectSupervisor(process.env) === "launchd"
+          ? retireSweepLaunchdJobs(company.targets, { log: (message) => console.warn(`[luka-ai-hub] ${message}`) })
+          : Promise.resolve([]);
+      void retire
+        .catch((err: unknown) => console.warn(`[luka-ai-hub] could not remove the old sweep job: ${String(err)}`))
+        .finally(() => company.start());
+      console.log(`[luka-ai-hub] nightly sweeps at ${formatClock(sweepTime)}: ${company.targets.map((t) => t.name).join(", ")}`);
+    }
     if (watch) {
       watch.start();
       console.log(
@@ -266,7 +301,7 @@ async function main() {
     updater?.stop();
     stopRetroScheduler?.();
     // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
-    void (autoRun ? autoRun.shutdown(8_000) : Promise.resolve()).finally(() => {
+    void Promise.allSettled([autoRun?.shutdown(8_000), company?.stop(8_000)]).finally(() => {
       // Open SSE streams would keep close() waiting; the exit can't wait for them.
       server.close(() => undefined);
       (server as { closeAllConnections?: () => void }).closeAllConnections?.();

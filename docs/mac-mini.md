@@ -32,6 +32,10 @@ npm run setup:phone                      # tailscale serve → https://<mac-mini
 
 The plist hard-codes `HOST=127.0.0.1`, `KeepAlive`, the personal `CLAUDE_CONFIG_DIR` and `HUB_MORNING_BRIEF=true`. `--install` refuses on anything but a Mac mini (ADR 0020: no auto-start on the MacBook). After a code update: `npm run build && launchctl kickstart -k gui/$(id -u)/com.luka.ai-hub`.
 
+### Nightly project sweeps (ADR 0045, 0046)
+
+The hub runs them itself at `HUB_SWEEP_TIME` (02:30), on wherever the brief runs (`HUB_COMPANY_SWEEPS=on|off` overrides). It needs the clone (`~/projects/MaliRitam`, or `HUB_MALIRITAM_DIR`), Xcode.app, `brew install xcodegen` and `xcodebuild -downloadComponent MetalToolchain`. A sweep the machine breaks is retried once after 10 minutes, then pushed as "Mali Ritam sweep broke" and filed as a hub finding. By hand: `npm run company -- sweep maliritam --force`; the log is `.hub/company/maliritam/sweep/sweep.log`. The old `com.luka.company-sweep.*` launchd job is removed by the hub when it takes over.
+
 ## 2. Collector inputs
 
 - **GitHub:** create a fine-grained PAT on `kljajic-luka`, scoped to the watched repos only, with read-only **Actions**, **Contents**, **Pull requests** and **Metadata**, valid for 90 days. Contents is for `STATE.md`: the drift check reads it from `main` on GitHub, so it never lags the Mac mini's checkout. Put it in `.env` as `HUB_GITHUB_READ_TOKEN`. Every poll sends `If-None-Match`, so an unchanged answer is a 304 that costs no rate limit. The token is stripped from every agent's environment.
@@ -78,6 +82,7 @@ ntfy's own docs say its server is **not supported on macOS** ("Only the ntfy CLI
    HUB_PUSH_NTFY_TOPIC=morning-brief
    HUB_PUSH_NTFY_TOKEN=tk_…
    HUB_PUBLIC_URL=https://<mac-mini>.<tailnet>.ts.net
+   HUB_PUSH_OPEN=app          # Open buttons open the LukaHub iPhone app, not Safari
    ```
 6. On the iPhone: install the ntfy app, add the server `https://<mac-mini>.<tailnet>.ts.net:8443`, sign in as `luka`, and subscribe to `morning-brief`. Tailscale must be on.
 

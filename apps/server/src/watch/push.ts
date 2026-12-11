@@ -28,6 +28,31 @@ export interface PushMessage {
   tags?: string[];
 }
 
+/**
+ * Where a push's Open link takes Luka: the hub page in the browser (`web`, needs
+ * `HUB_PUBLIC_URL`) or the LukaHub iPhone app (`app`, its `lukahub://` scheme, which the app
+ * hands to the page's deep-link router). `HUB_PUSH_OPEN=app` picks the app.
+ */
+export type PushOpen = "app" | "web";
+
+export type HubRoute = { brief: string } | { thread: string } | { autoRuns: true } | { home: true };
+
+/** The Open link for a route, or undefined when the browser link has no public URL. */
+export function hubLink(route: HubRoute, o: { publicUrl?: string; open?: PushOpen }): string | undefined {
+  if (o.open === "app") {
+    if ("brief" in route) return `lukahub://brief/${route.brief}`;
+    if ("thread" in route) return `lukahub://thread/${encodeURIComponent(route.thread)}`;
+    if ("autoRuns" in route) return "lukahub://auto-runs";
+    return "lukahub://home";
+  }
+  const base = o.publicUrl?.replace(/\/+$/, "");
+  if (!base) return undefined;
+  if ("brief" in route) return `${base}/?brief=${route.brief}`;
+  if ("thread" in route) return `${base}/?${new URLSearchParams({ thread: route.thread }).toString()}`;
+  if ("autoRuns" in route) return `${base}/?autoRuns=1`;
+  return base;
+}
+
 export interface PushSender {
   readonly name: string;
   send(message: PushMessage): Promise<void>;
@@ -92,12 +117,14 @@ export function morningBriefPush(input: {
   lines: string[];
   level: "ok" | "info" | "warn" | "fail";
   publicUrl?: string;
+  open?: PushOpen;
 }): PushMessage {
   const base = input.publicUrl?.replace(/\/+$/, "");
-  const openUrl = base ? `${base}/?brief=${input.date}` : undefined;
+  const openUrl = hubLink({ brief: input.date }, { publicUrl: input.publicUrl, open: input.open });
   const actions: PushAction[] = [];
-  if (base && openUrl) {
-    actions.push({ action: "view", label: "Open brief", url: openUrl, clear: true });
+  if (openUrl) actions.push({ action: "view", label: "Open brief", url: openUrl, clear: true });
+  // Approve runs on the hub (an HTTP call through tailscale serve), so it always needs the public URL.
+  if (base) {
     actions.push({
       action: "http",
       label: "Approve",

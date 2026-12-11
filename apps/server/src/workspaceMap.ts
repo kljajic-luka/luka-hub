@@ -32,7 +32,7 @@ export const BRAIN_ROLE_PATHS: Readonly<WorkspaceRolePaths> = Object.freeze({
   lessons: "lessons"
 });
 
-/** Rhythm (`~/Desktop/MaliRitam`) keeps its loop in its own files. */
+/** Rhythm (`~/projects/MaliRitam`) keeps its loop in its own files. */
 export const RHYTHM_ROLE_PATHS: Readonly<WorkspaceRolePaths> = Object.freeze({
   state: "docs/PROJECT_STATE.md",
   handoff: "docs/HANDOFF.md",
@@ -49,7 +49,8 @@ export const LUKA_HUB_ROLE_PATHS: Readonly<WorkspaceRolePaths> = Object.freeze({
 });
 
 const RHYTHM_WORKSPACE_ID = "rhythm";
-const RHYTHM_REPO_PATH = path.join(os.homedir(), "Desktop", "MaliRitam");
+/** Where Mali Ritam lives since the Mac mini move, and where it lived on the MacBook. */
+const RHYTHM_REPO_PATHS = [path.join(os.homedir(), "projects", "MaliRitam"), path.join(os.homedir(), "Desktop", "MaliRitam")];
 
 function hasHubLessonsLayout(workspacePath: string): boolean {
   try {
@@ -73,7 +74,7 @@ export class RolePathError extends Error {
 
 export function isRhythmWorkspace(workspace: Pick<WorkspaceRecord, "id" | "path">): boolean {
   return (
-    workspace.id === RHYTHM_WORKSPACE_ID || path.resolve(workspace.path) === RHYTHM_REPO_PATH
+    workspace.id === RHYTHM_WORKSPACE_ID || RHYTHM_REPO_PATHS.includes(path.resolve(workspace.path))
   );
 }
 
