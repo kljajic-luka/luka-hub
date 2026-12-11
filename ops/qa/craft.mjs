@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
-import { armEscTimerInPage, composerControlsInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
+import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focusStopInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, ringOnCanvasInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
@@ -23,6 +23,7 @@ process.removeAllListeners("warning");
  *   npm run craft -- --static          contrast and token lint only, no browser (a second)
  *   npm run craft -- --matrix          also print the full contrast matrix as Markdown
  *   npm run craft -- --json FILE       write every result as JSON
+ *   npm run craft -- --only a,b        run only those checks (by id from config.mjs)
  *   npm run craft -- --update-baseline shrink ops/qa/craft/baseline.json to today's counts
  *   npm run craft -- --stream-seconds N watch the fixture stream for N s (default 20; the
  *                                      acceptance run for ADR 0048 C2/C3 uses 120 and 60)
@@ -37,6 +38,10 @@ if (has("--help") || has("-h")) {
   console.log(fs.readFileSync(new URL(import.meta.url)).toString().match(/\/\*\*\n \* The craft gate[\s\S]*?\*\//)[0]);
   process.exit(0);
 }
+
+// --only a,b runs just those checks (the rest show as skipped), for working on one check.
+const only = valueOf("--only")?.split(",");
+if (only) for (const id of Object.keys(CHECKS)) if (!only.includes(id)) CHECKS[id] = { ...CHECKS[id], mode: "skip", until: "--only" };
 
 const results = [];
 function record(id, pass, summary, details) {
@@ -73,7 +78,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -389,6 +394,112 @@ async function runBrowser(chromeBin) {
       await page.evaluate(clean);
       record("files-context", problems.length === 0, problems.length ? `${problems.length} problem(s)` : `segments ${sum}% = meter ${meter.percent}%, memory edit ${undone ? "undone" : "kept"}, feedback pre-filled`, problems.length ? problems : undefined);
       await page.close();
+    }
+
+    if (CHECKS["a11y-modes"].mode !== "skip") {
+      // ADR 0048 E2 (report 4.7, slice 22). The shells call window.__lukaSetNativeA11y; here the
+      // page gets the same call, and the media queries are flipped through DevTools.
+      const page = await open("dark");
+      const problems = [];
+      const notes = [];
+      const flags = () => page.evaluate(`(() => { const d = document.documentElement; return ["data-reduce-motion", "data-reduce-transparency", "data-increase-contrast", "data-cross-fade"].filter((a) => d.hasAttribute(a)).join(" ") || "none"; })()`);
+      if ((await flags()) !== "none") problems.push(`flags at rest: ${await flags()}`);
+      // Reduce Transparency: a blurred element exists before, none after.
+      await page.evaluate(`(() => { const p = document.createElement("div"); p.id = "craft-blur-probe"; p.className = "backdrop-blur-sm"; p.style.cssText = "position:fixed;left:0;top:0;width:40px;height:40px"; document.body.append(p); return true; })()`);
+      const blurredBefore = (await page.evaluate(fn(backdropFiltersInPage))).length;
+      if (blurredBefore === 0) problems.push("no backdrop-filter to switch off: the probe is broken");
+      const t0 = Date.now();
+      await page.evaluate(`(window.__lukaSetNativeA11y({ reduceTransparency: true }), true)`);
+      const rtOn = await waitInPage(page, `document.documentElement.hasAttribute("data-reduce-transparency")`, 1000);
+      const rtMs = Date.now() - t0;
+      if (!rtOn) problems.push("the native Reduce Transparency flag did not reach <html> within 1 s");
+      const blurredAfter = await page.evaluate(fn(backdropFiltersInPage));
+      if (blurredAfter.length) problems.push(`${blurredAfter.length} element(s) keep a backdrop-filter: ${blurredAfter.slice(0, 4).join(", ")}`);
+      await page.evaluate(`(window.__lukaSetNativeA11y({ reduceTransparency: false }), document.getElementById("craft-blur-probe")?.remove(), true)`);
+      if (!(await waitInPage(page, `!document.documentElement.hasAttribute("data-reduce-transparency")`, 1000))) problems.push("Reduce Transparency did not turn off");
+      // Increase Contrast from the media query, without a reload: rings become text-tertiary.
+      await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-contrast", value: "more" }] });
+      if (!(await waitInPage(page, `document.documentElement.hasAttribute("data-increase-contrast")`, 1000))) problems.push("prefers-contrast: more did not set data-increase-contrast");
+      const rings = await page.evaluate(`(() => { const s = getComputedStyle(document.documentElement); return [s.getPropertyValue("--color-hairline-strong").trim(), s.getPropertyValue("--color-fg-3").trim()]; })()`);
+      if (rings[0] !== rings[1] && !/fg-3/.test(rings[0])) problems.push(`Increase Contrast rings are ${rings[0]}, not text-tertiary`);
+      await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-contrast", value: "no-preference" }] });
+      if (!(await waitInPage(page, `!document.documentElement.hasAttribute("data-increase-contrast")`, 1000))) problems.push("Increase Contrast did not turn off");
+      await page.close();
+      // Reduce Motion from the media query at load (headless Chrome fires no change event when the
+      // emulated prefers-reduced-motion flips; the live path is the same listener as contrast's).
+      const rm = await browser.page();
+      await rm.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+      await rm.setMedia({ theme: "dark", reducedMotion: true });
+      await rm.goto(`${hub.base}/`);
+      await rm.waitFor("#root > *", 15_000);
+      await rm.sleep(900);
+      const rmFlags = await rm.evaluate(`["data-reduce-motion", "data-cross-fade"].every((a) => document.documentElement.hasAttribute(a))`);
+      if (!rmFlags) problems.push("prefers-reduced-motion did not set data-reduce-motion and data-cross-fade");
+      await rm.press("Meta+k");
+      await rm.sleep(30);
+      const moving = await rm.evaluate(`document.getAnimations().filter((a) => a.playState === "running").filter((a) => (a.effect?.getKeyframes?.() ?? []).some((k) => (k.transform && k.transform !== "none") || (k.translate && k.translate !== "none") || (k.scale && k.scale !== "none"))).map((a) => a.animationName || a.transitionProperty)`);
+      if (moving.length) problems.push(`under Reduce Motion ${moving.length} transform animation(s) ran: ${moving.slice(0, 4).join(", ")}`);
+      const press = await rm.evaluate(`(() => { const b = document.querySelector(".btn-icon"); if (!b) return "no .btn-icon"; const t = getComputedStyle(b).transitionProperty; return /scale|transform|all/.test(t) ? t : ""; })()`);
+      if (press) problems.push(`under Reduce Motion a press still animates: ${press}`);
+      await rm.press("Escape");
+      await rm.close();
+      notes.push(`backdrop-filter on ${blurredBefore} element(s) before, ${blurredAfter.length} with Reduce Transparency; native flag applied in ${rtMs} ms`);
+      record("a11y-modes", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "flags follow media and bridge live; no backdrop-filter, no transform motion, rings text-tertiary", [...problems, ...notes]);
+    }
+
+    if (CHECKS["focus-ring"].mode !== "skip") {
+      // ADR 0048 E2 (report slice 22): Tab through Home, then a thread with the inspector and its
+      // Changes review open, in both themes. Text fields show the caret, so only their cover counts.
+      const problems = [];
+      const notes = [];
+      for (const theme of ["dark", "light"]) {
+        const page = await open(theme);
+        const clean = `(() => { for (const k of Object.keys(localStorage)) if (/^luka_hub_(inspector|viewed|review_comments):/.test(k)) localStorage.removeItem(k); return true; })()`;
+        await page.evaluate(clean);
+        notes.push(`${theme}: ring on canvas ${await page.evaluate(fn(ringOnCanvasInPage))}:1`);
+        const seen = new Set();
+        let stops = 0;
+        let worst = 99;
+        const walk = async (where, presses) => {
+          for (let i = 0; i < presses; i += 1) {
+            await page.press("Tab");
+            await page.sleep(40);
+            const s = await page.evaluate(fn(focusStopInPage));
+            if (!s || !s.visible || s.offscreen) continue;
+            const key = `${where} ${s.id}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            stops += 1;
+            if (s.hiddenBy) problems.push(`${theme} ${key}: hidden behind ${s.hiddenBy}`);
+            if (s.isText) continue;
+            if (!s.outline && !s.boxShadow) problems.push(`${theme} ${key}: no focus ring ${s.debug ?? ""}`);
+            else if (s.outline) {
+              if (s.width < 2) problems.push(`${theme} ${key}: ring ${s.width} px`);
+              if (s.ringVsAround !== null) {
+                worst = Math.min(worst, s.ringVsAround);
+                if (s.ringVsAround < 3) problems.push(`${theme} ${key}: ring ${s.ringVsAround}:1 against its surroundings`);
+              }
+            }
+          }
+        };
+        await page.evaluate(`(() => { document.activeElement?.blur?.(); return true; })()`);
+        await walk("home", 40);
+        await page.clickText("Practice streaks on the home screen");
+        await page.waitFor('textarea[aria-label="Message"]', 10_000);
+        await page.press("Meta+Shift+d");
+        await page.waitFor('[data-craft="changes-review"]', 10_000).catch(() => undefined);
+        await page.sleep(600);
+        await page.evaluate(`(() => { document.querySelector('[data-craft="changes-review"] button')?.focus(); return true; })()`);
+        await walk("changes", 40);
+        await page.press("Escape");
+        await page.sleep(300);
+        await page.evaluate(`(() => { document.querySelector('textarea[aria-label="Message"]')?.focus(); return true; })()`);
+        await walk("thread", 30);
+        notes.push(`${theme}: ${stops} stops, lowest ring contrast ${worst === 99 ? "n/a" : `${worst}:1`}`);
+        await page.evaluate(clean);
+        await page.close();
+      }
+      record("focus-ring", problems.length === 0, problems.length ? `${problems.length} problem(s)` : `every stop has a 2 px ring ≥ 3:1, none hidden`, [...problems.slice(0, 14), ...notes]);
     }
 
     if (CHECKS["sidebar-row-height"].mode !== "skip") {
