@@ -1,3 +1,4 @@
+// craft-allow-file hex: Pocket Mode is a near-black OLED dim screen on purpose; its greys sit below every surface token.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 

@@ -74,7 +74,7 @@ function SlotBadge({ slot, live = false }: { slot: number; live?: boolean }) {
   return (
     <span
       className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-[12px] font-semibold tabular-nums ${
-        live ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]" : "bg-[var(--bg-card)] text-[var(--text-secondary)]"
+        live ? "bg-accent-tint text-accent-fg" : "bg-surface-raised text-fg-2"
       }`}
     >
       A{slot}
@@ -91,11 +91,11 @@ function PhaseTrack({ run }: { run: AutoRunView }) {
         {PHASES.map((p, i) => (
           <span
             key={p.id}
-            className={`h-[3px] flex-1 rounded-full ${i < at ? "bg-[var(--accent)]" : i === at ? "bg-[var(--accent)] opacity-70" : "bg-[var(--bg-active)]"}`}
+            className={`h-[3px] flex-1 rounded-full ${i < at ? "bg-accent" : i === at ? "bg-accent opacity-70" : "bg-surface-selected"}`}
           />
         ))}
       </div>
-      <div className="mt-1.5 flex justify-between text-[11px] text-[var(--text-muted)]">
+      <div className="mt-1.5 flex justify-between text-[11px] text-fg-3">
         <span>{current?.label ?? "Getting ready"}</span>
         <span className="tabular-nums">
           {at + 1} of {PHASES.length}
@@ -132,7 +132,7 @@ function SteerBox({
     });
   };
   return (
-    <div className="mt-3 rounded-[12px] bg-[var(--bg-card)] p-2">
+    <div className="mt-3 rounded-[12px] bg-surface-raised p-2">
       <label className="sr-only" htmlFor={`steer-${run.id}`}>
         Steer A{run.slot}
       </label>
@@ -150,10 +150,10 @@ function SteerBox({
         rows={2}
         maxLength={4000}
         placeholder={copy.placeholder}
-        className="block w-full resize-none bg-transparent px-1.5 py-1 text-[14px] leading-[1.45] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-subtle)]"
+        className="block w-full resize-none bg-transparent px-1.5 py-1 text-[14px] leading-[1.45] text-fg outline-none placeholder:text-fg-3"
       />
       <div className="mt-1 flex items-center justify-between gap-2 px-1">
-        <span className="text-[11.5px] leading-snug text-[var(--text-muted)]">{copy.hint}</span>
+        <span className="text-[11.5px] leading-snug text-fg-3">{copy.hint}</span>
         <div className="flex items-center gap-1">
           <CopyFieldButton value={text} label={`steer note for A${run.slot}`} compact />
           <ActionButton actions={actions} k={k} onClick={send} label={`Send steer to A${run.slot}`} variant="primary" disabled={!text.trim()}>
@@ -175,13 +175,13 @@ function FilesTouched({ files }: { files: string[] }) {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="hit-44 inline-flex items-center gap-1 rounded-md text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        className="hit-44 inline-flex items-center gap-1 rounded-md text-[12px] text-fg-3 hover:text-fg"
       >
         {files.length} file{files.length === 1 ? "" : "s"} touched
         <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
       </button>
       {open && (
-        <ul className="mt-1.5 space-y-0.5 font-mono text-[11.5px] text-[var(--text-secondary)]">
+        <ul className="mt-1.5 space-y-0.5 font-mono text-[11.5px] text-fg-2">
           {files.map((f) => (
             <li key={f} className="truncate" title={f}>
               {f}
@@ -197,12 +197,12 @@ function FilesTouched({ files }: { files: string[] }) {
 function DiffMeter({ run, limits }: { run: AutoRunView; limits?: AutoRunLimits }) {
   const budget = diffBudget(run, limits);
   if (!budget) return null;
-  const bar = budget.tone === "over" ? "bg-[var(--status-err)]" : budget.tone === "warn" ? "bg-[var(--status-warn)]" : "bg-[var(--accent)]";
+  const bar = budget.tone === "over" ? "bg-danger" : budget.tone === "warn" ? "bg-attention" : "bg-accent";
   return (
     <div className="mt-2.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11.5px] tabular-nums text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11.5px] tabular-nums text-fg-3">
         <span>{budget.tone === "ok" ? "Diff budget" : budget.tone === "warn" ? "Close to the diff limit" : "Over the diff limit"}</span>
-        <span className={budget.tone === "ok" ? "" : "font-medium text-[var(--text-secondary)]"}>{budget.label}</span>
+        <span className={budget.tone === "ok" ? "" : "font-medium text-fg-2"}>{budget.label}</span>
       </div>
       <div
         role="meter"
@@ -211,7 +211,7 @@ function DiffMeter({ run, limits }: { run: AutoRunView; limits?: AutoRunLimits }
         aria-valuemax={100}
         aria-valuenow={Math.round(budget.ratio * 100)}
         aria-valuetext={budget.label}
-        className="mt-1 h-1 overflow-hidden rounded-full bg-[var(--bg-card)]"
+        className="mt-1 h-1 overflow-hidden rounded-full bg-surface-raised"
       >
         <div className={`h-full rounded-full ${bar} transition-[width] duration-500`} style={{ width: `${Math.max(2, budget.ratio * 100)}%` }} />
       </div>
@@ -226,13 +226,13 @@ function DiffMeter({ run, limits }: { run: AutoRunView; limits?: AutoRunLimits }
 function BudgetMeter({ run }: { run: AutoRunView }) {
   const use = budgetUse(run);
   if (!use) return null;
-  const bar = use.tone === "over" ? "bg-[var(--status-err)]" : use.tone === "warn" ? "bg-[var(--status-warn)]" : "bg-[var(--accent)]";
+  const bar = use.tone === "over" ? "bg-danger" : use.tone === "warn" ? "bg-attention" : "bg-accent";
   const name = use.stage === "agent" ? "Turn budget" : use.stage === "repair" ? "Repair budget" : "Wrap-up budget";
   return (
     <div className="mt-2.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11.5px] tabular-nums text-[var(--text-muted)]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11.5px] tabular-nums text-fg-3">
         <span>{use.tone === "ok" ? name : use.tone === "warn" ? `${name}: nearing the ceiling` : `${name}: at the ceiling`}</span>
-        <span className={use.tone === "ok" ? "" : "font-medium text-[var(--text-secondary)]"}>{use.label}</span>
+        <span className={use.tone === "ok" ? "" : "font-medium text-fg-2"}>{use.label}</span>
       </div>
       <div
         role="meter"
@@ -241,12 +241,12 @@ function BudgetMeter({ run }: { run: AutoRunView }) {
         aria-valuemax={100}
         aria-valuenow={Math.round(use.ratio * 100)}
         aria-valuetext={use.label}
-        className="relative mt-1 h-1 overflow-hidden rounded-full bg-[var(--bg-card)]"
+        className="relative mt-1 h-1 overflow-hidden rounded-full bg-surface-raised"
       >
         <div className={`h-full rounded-full ${bar} transition-[width] duration-500`} style={{ width: `${Math.max(2, use.ratio * 100)}%` }} />
-        <span aria-hidden className="absolute inset-y-0 w-px bg-[var(--text-muted)] opacity-60" style={{ left: `${use.targetAt * 100}%` }} />
+        <span aria-hidden className="absolute inset-y-0 w-px bg-fg-3 opacity-60" style={{ left: `${use.targetAt * 100}%` }} />
       </div>
-      {use.pastTarget && <p className="mt-1 text-[11.5px] text-[var(--text-muted)]">Past the usual size of a fix (the tick). The runner only stops it at the ceiling.</p>}
+      {use.pastTarget && <p className="mt-1 text-[11.5px] text-fg-3">Past the usual size of a fix (the tick). The runner only stops it at the ceiling.</p>}
     </div>
   );
 }
@@ -280,9 +280,9 @@ function ShotStrip({ run }: { run: AutoRunView }) {
                 alt=""
                 loading="lazy"
                 decoding="async"
-                className="h-[104px] w-auto max-w-[180px] rounded-[10px] bg-[var(--bg-surface)] object-cover object-top shadow-[0_0_0_1px_var(--border-hairline)]"
+                className="h-[104px] w-auto max-w-[180px] rounded-[10px] bg-surface-raised object-cover object-top shadow-[0_0_0_1px_var(--color-hairline)]"
               />
-              <span className="mt-1 block text-[11px] tabular-nums text-[var(--text-muted)]">{shotCaption(shot)}</span>
+              <span className="mt-1 block text-[11px] tabular-nums text-fg-3">{shotCaption(shot)}</span>
             </button>
           </li>
         ))}
@@ -368,35 +368,35 @@ function AgentCard({
   return (
     <section
       aria-label={`A${account.slot}${account.finding ? `, ${account.finding.label}` : ""}`}
-      className="rounded-[16px] bg-[var(--bg-surface)] p-3.5 shadow-[0_0_0_1px_var(--border-hairline)]"
+      className="rounded-[16px] bg-surface-raised p-3.5 shadow-[0_0_0_1px_var(--color-hairline)]"
     >
       <div className="flex items-center gap-2.5">
         <SlotBadge slot={account.slot} live={live} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-semibold text-[var(--text-primary)]">{account.finding ? `${account.finding.label}: ${account.finding.title}` : `Account ${account.slot}`}</div>
-          {account.email && <div className="truncate text-[11.5px] text-[var(--text-muted)]">{account.email}</div>}
+          <div className="truncate text-[14px] font-semibold text-fg">{account.finding ? `${account.finding.label}: ${account.finding.title}` : `Account ${account.slot}`}</div>
+          {account.email && <div className="truncate text-[11.5px] text-fg-3">{account.email}</div>}
         </div>
-        <span className="shrink-0 text-[12px] tabular-nums text-[var(--text-muted)]">
+        <span className="shrink-0 text-[12px] tabular-nums text-fg-3">
           {live && run ? elapsed(run.startedAt, now) : !account.signedIn ? "Not signed in" : account.pausedUntil ? "Paused" : "Idle"}
         </span>
       </div>
 
       {live && run ? (
         <>
-          <div className="mt-3 text-[15px] font-semibold leading-snug text-[var(--text-primary)]">{runTopic(run)}</div>
-          <p className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug text-[var(--text-secondary)]" aria-live="polite">
-            <span className="dot auto-breathe mt-[6px] bg-[var(--accent)]" aria-hidden />
+          <div className="mt-3 text-[15px] font-semibold leading-snug text-fg">{runTopic(run)}</div>
+          <p className="mt-1 flex items-start gap-1.5 text-[13px] leading-snug text-fg-2" aria-live="polite">
+            <span className="dot auto-breathe mt-[6px] bg-accent" aria-hidden />
             <span className="min-w-0">{run.now?.text ?? "Working."}</span>
           </p>
           {repairLine(run) && (
-            <p className="mt-2 flex items-start gap-1.5 rounded-[10px] bg-[var(--bg-card)] px-2.5 py-1.5 text-[12.5px] font-medium leading-snug text-[var(--text-secondary)]">
-              <Wrench className="mt-[2px] h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]" aria-hidden />
+            <p className="mt-2 flex items-start gap-1.5 rounded-[10px] bg-surface-raised px-2.5 py-1.5 text-[12.5px] font-medium leading-snug text-fg-2">
+              <Wrench className="mt-[2px] h-3.5 w-3.5 shrink-0 text-attention" aria-hidden />
               <span className="min-w-0">{repairLine(run)}</span>
             </p>
           )}
           <PhaseTrack run={run} />
           {run.claim?.promise && (
-            <blockquote className="mt-3 border-l-2 border-[var(--accent-soft)] pl-2.5 text-[12.5px] leading-[1.5] text-[var(--text-secondary)]">
+            <blockquote className="mt-3 border-l-2 border-accent-tint pl-2.5 text-[12.5px] leading-[1.5] text-fg-2">
               {run.claim.promise}
             </blockquote>
           )}
@@ -404,7 +404,7 @@ function AgentCard({
           <BudgetMeter run={run} />
           <FilesTouched files={run.filesTouched ?? []} />
           {run.external && (
-            <p className="mt-2 text-[12px] text-[var(--text-muted)]">Started from the terminal, so you can watch it here but not stop or steer it.</p>
+            <p className="mt-2 text-[12px] text-fg-3">Started from the terminal, so you can watch it here but not stop or steer it.</p>
           )}
           {steering && <SteerBox run={run} actions={actions} onDone={() => setSteering(false)} takeActiveMs={takeActiveMs} />}
           <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -439,7 +439,7 @@ function AgentCard({
         </>
       ) : (
         <>
-          <p className="mt-2 line-clamp-2 text-[12.5px] leading-[1.5] text-[var(--text-muted)]">
+          <p className="mt-2 line-clamp-2 text-[12.5px] leading-[1.5] text-fg-3">
             {!account.signedIn
               ? "Sign this Google account in from the usage popover so it can take findings."
               : account.pausedUntil
@@ -447,7 +447,7 @@ function AgentCard({
                 : idleLine(state)}
           </p>
           {account.signedIn && quotaLine(account, now) && (
-            <p className={`mt-1 text-[12px] leading-snug ${quotaLine(account, now)!.tone === "warn" ? "font-medium text-[var(--status-warn)]" : "text-[var(--text-muted)]"}`}>{quotaLine(account, now)!.text}</p>
+            <p className={`mt-1 text-[12px] leading-snug ${quotaLine(account, now)!.tone === "warn" ? "font-medium text-attention" : "text-fg-3"}`}>{quotaLine(account, now)!.text}</p>
           )}
           {account.signedIn && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -517,25 +517,25 @@ function TimelineRow({
       <div className="flex items-start gap-2.5">
         <span className={`dot mt-[7px] ${STATUS_DOT[words.tone]}`} aria-hidden />
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-1.5 text-[12px] text-[var(--text-muted)]">
-            <span className="font-semibold text-[var(--text-secondary)]">A{run.slot}</span>
+          <div className="flex items-baseline gap-1.5 text-[12px] text-fg-3">
+            <span className="font-semibold text-fg-2">A{run.slot}</span>
             <span>·</span>
-            <span className={words.tone === "warn" ? "font-medium text-[var(--status-warn)]" : words.tone === "err" ? "font-medium text-[var(--status-err)]" : ""}>{words.label}</span>
+            <span className={words.tone === "warn" ? "font-medium text-attention" : words.tone === "err" ? "font-medium text-danger-fg" : ""}>{words.label}</span>
             <span>·</span>
             <span className="tabular-nums">{time}</span>
-            {run.needsYou && <span className="ml-auto rounded-full bg-[var(--accent-soft)] px-1.5 text-[10.5px] font-semibold text-[var(--accent-fg)]">New</span>}
+            {run.needsYou && <span className="ml-auto rounded-full bg-accent-tint px-1.5 text-[10.5px] font-semibold text-accent-fg">New</span>}
           </div>
-          <div className="mt-0.5 text-[14px] font-medium leading-snug text-[var(--text-primary)]">{runTopic(run)}</div>
-          {reason && <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-[1.45] text-[var(--text-muted)]">{reason}</p>}
+          <div className="mt-0.5 text-[14px] font-medium leading-snug text-fg">{runTopic(run)}</div>
+          {reason && <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-[1.45] text-fg-3">{reason}</p>}
 
           {open && (
-            <div className="mt-2 rounded-[12px] bg-[var(--bg-card)] px-3 py-2.5 text-[12.5px] leading-[1.5] text-[var(--text-secondary)]">
+            <div className="mt-2 rounded-[12px] bg-surface-raised px-3 py-2.5 text-[12.5px] leading-[1.5] text-fg-2">
               {receiptLines(run).map((line, i) => (
-                <p key={i} className={i === 0 ? "font-medium text-[var(--text-primary)]" : "mt-1"}>
+                <p key={i} className={i === 0 ? "font-medium text-fg" : "mt-1"}>
                   {line}
                 </p>
               ))}
-              {run.mergeCommit && <p className="mt-1.5 break-all font-mono text-[11.5px] text-[var(--text-muted)]">{run.mergeCommit}</p>}
+              {run.mergeCommit && <p className="mt-1.5 break-all font-mono text-[11.5px] text-fg-3">{run.mergeCommit}</p>}
               <ShotStrip run={run} />
               {run.status === "merged" && run.finding && run.revert?.status !== "merged" && (
                 <VerdictButtons
@@ -561,7 +561,7 @@ function TimelineRow({
             <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="btn btn-sm btn-ghost hit-44 auto-tap">
               Receipt
               {(run.shots?.length ?? 0) > 0 && (
-                <span className="inline-flex items-center gap-0.5 text-[var(--text-muted)]" aria-label={`with ${run.shots!.length} screenshots`}>
+                <span className="inline-flex items-center gap-0.5 text-fg-3" aria-label={`with ${run.shots!.length} screenshots`}>
                   <Camera className="h-3 w-3" aria-hidden />
                   {run.shots!.length}
                 </span>
@@ -642,12 +642,12 @@ function OutcomeCohortSection({
 
   return (
     <section aria-label="Outcomes and day-14 yield" className="mt-6 px-1">
-      <h3 className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">Outcomes & day-14 yield</h3>
+      <h3 className="text-[12px] font-semibold uppercase tracking-[0.04em] text-fg-3">Outcomes & day-14 yield</h3>
       {display && (
-        <div className="mt-1.5 rounded-[12px] bg-[var(--bg-surface)] px-3 py-2.5 shadow-[0_0_0_1px_var(--border-hairline)]">
-          <p className="text-[13px] font-medium text-[var(--text-primary)]">{display.headline}</p>
+        <div className="mt-1.5 rounded-[12px] bg-surface-raised px-3 py-2.5 shadow-[0_0_0_1px_var(--color-hairline)]">
+          <p className="text-[13px] font-medium text-fg">{display.headline}</p>
           {display.details.map((line, i) => (
-            <p key={i} className="mt-0.5 text-[12px] leading-snug text-[var(--text-muted)]">
+            <p key={i} className="mt-0.5 text-[12px] leading-snug text-fg-3">
               {line}
             </p>
           ))}
@@ -656,9 +656,9 @@ function OutcomeCohortSection({
       {waiting.length > 0 && (
         <ul className="mt-2 space-y-2" aria-label="Merged changes awaiting your verdict">
           {waiting.map((item) => (
-            <li key={item.runId} className="rounded-[12px] bg-[var(--bg-surface)] px-3 py-2.5 shadow-[0_0_0_1px_var(--border-hairline)]">
-              <div className="text-[13px] font-medium leading-snug text-[var(--text-primary)]">
-                <span className="tabular-nums text-[var(--text-muted)]">{item.label}</span> {item.title}
+            <li key={item.runId} className="rounded-[12px] bg-surface-raised px-3 py-2.5 shadow-[0_0_0_1px_var(--color-hairline)]">
+              <div className="text-[13px] font-medium leading-snug text-fg">
+                <span className="tabular-nums text-fg-3">{item.label}</span> {item.title}
               </div>
               <VerdictButtons
                 findingId={item.findingId}
@@ -692,17 +692,17 @@ function FindingQueue({ state, actions, now }: { state: AutoRunState; actions: A
   const keys = [...q.needsYou, ...q.next].flatMap((f) => [`decline:${f.id}`, `requeue:${f.id}`]);
   return (
     <section aria-label="Finding queue" className="mt-6 px-1">
-      <h3 className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">Finding queue</h3>
-      <p className="mt-1 text-[13px] text-[var(--text-secondary)]">{queueLine(state)}</p>
-      {sweep && <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">{sweep}</p>}
+      <h3 className="text-[12px] font-semibold uppercase tracking-[0.04em] text-fg-3">Finding queue</h3>
+      <p className="mt-1 text-[13px] text-fg-2">{queueLine(state)}</p>
+      {sweep && <p className="mt-0.5 text-[12px] text-fg-3">{sweep}</p>}
       {q.needsYou.length > 0 && (
         <ul className="mt-2 space-y-1.5" aria-label="Findings that need you">
           {q.needsYou.map((f) => (
-            <li key={f.id} className="rounded-[12px] bg-[var(--bg-surface)] px-3 py-2.5 shadow-[0_0_0_1px_var(--border-hairline)]">
-              <div className="text-[13px] font-medium leading-snug text-[var(--text-primary)]">
-                <span className="tabular-nums text-[var(--text-muted)]">{f.label}</span> {f.title}
+            <li key={f.id} className="rounded-[12px] bg-surface-raised px-3 py-2.5 shadow-[0_0_0_1px_var(--color-hairline)]">
+              <div className="text-[13px] font-medium leading-snug text-fg">
+                <span className="tabular-nums text-fg-3">{f.label}</span> {f.title}
               </div>
-              {f.outcome && <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--text-muted)]">{f.outcome}</p>}
+              {f.outcome && <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-fg-3">{f.outcome}</p>}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <ActionButton actions={actions} k={`requeue:${f.id}`} label={`Queue ${f.label} again`} onClick={() => actions.run(`requeue:${f.id}`, () => requeueFinding(f.id))}>
                   <CirclePlay className="h-3.5 w-3.5" aria-hidden />
@@ -718,12 +718,12 @@ function FindingQueue({ state, actions, now }: { state: AutoRunState; actions: A
         </ul>
       )}
       {q.next.length > 0 && (
-        <ol className="mt-2 divide-y divide-[var(--border-hairline)]" aria-label="Next in the queue">
+        <ol className="mt-2 divide-y divide-hairline" aria-label="Next in the queue">
           {q.next.map((f) => (
             <li key={f.id} className="flex items-center gap-2 py-2">
-              <span className="min-w-0 flex-1 text-[13px] leading-snug text-[var(--text-secondary)]">
-                <span className="tabular-nums text-[var(--text-muted)]">{f.label}</span> {f.title}
-                {f.proofKind === "browser" && <span className="ml-1 text-[11.5px] text-[var(--text-muted)]">(browser proof)</span>}
+              <span className="min-w-0 flex-1 text-[13px] leading-snug text-fg-2">
+                <span className="tabular-nums text-fg-3">{f.label}</span> {f.title}
+                {f.proofKind === "browser" && <span className="ml-1 text-[11.5px] text-fg-3">(browser proof)</span>}
               </span>
               <ActionButton actions={actions} k={`decline:${f.id}`} variant="ghost" label={`Decline ${f.label}`} onClick={() => actions.run(`decline:${f.id}`, () => declineFinding(f.id))}>
                 <X className="h-3.5 w-3.5" aria-hidden />
@@ -824,14 +824,14 @@ export function AutoRunSheet({
                 : document.querySelector<HTMLElement>("button[aria-label$='Open the auto-run supervisor']");
             target?.focus();
           }}
-          className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[88dvh] flex-col overflow-hidden rounded-t-[20px] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] outline-none md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[420px] md:rounded-none md:border-l md:border-[var(--border-hairline)] md:pt-[env(safe-area-inset-top)]"
+          className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[88dvh] flex-col overflow-hidden rounded-t-[20px] bg-surface-overlay shadow-[var(--shadow-elevated)] outline-none md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[420px] md:rounded-none md:border-l md:border-hairline md:pt-[env(safe-area-inset-top)]"
         >
           <SheetGrabber className="md:hidden" />
           <div className="flex items-start justify-between gap-2 px-5 pb-3 pt-2 md:pt-5">
             <div className="min-w-0">
-              <Dialog.Title className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">Auto-runs</Dialog.Title>
+              <Dialog.Title className="text-[17px] font-semibold tracking-[-0.01em] text-fg">Auto-runs</Dialog.Title>
               {state && (
-                <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">
+                <p className="mt-0.5 text-[12.5px] text-fg-3">
                   {modelLabel ? `${modelLabel} · ` : ""}
                   {state.usedToday} of {state.cap} today
                 </p>
@@ -846,13 +846,13 @@ export function AutoRunSheet({
 
           <div className="safe-pb min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6">
             {!state ? (
-              <p className="px-1 py-8 text-center text-[13px] text-[var(--text-muted)]">Connecting to the hub…</p>
+              <p className="px-1 py-8 text-center text-[13px] text-fg-3">Connecting to the hub…</p>
             ) : (
               <>
                 {state.killSwitch && (
-                  <div role="status" className="mb-3 flex items-center gap-3 rounded-[14px] bg-[color-mix(in_srgb,var(--status-err)_10%,transparent)] px-3.5 py-3">
-                    <OctagonX className="h-4 w-4 shrink-0 text-[var(--status-err)]" aria-hidden />
-                    <span className="min-w-0 flex-1 text-[13px] text-[var(--text-primary)]">The kill switch is on. Nothing starts until you turn it off.</span>
+                  <div role="status" className="mb-3 flex items-center gap-3 rounded-[14px] bg-[color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3.5 py-3">
+                    <OctagonX className="h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
+                    <span className="min-w-0 flex-1 text-[13px] text-fg">The kill switch is on. Nothing starts until you turn it off.</span>
                     <ActionButton actions={actions} k="kill" label="Turn the kill switch off" onClick={() => actions.run("kill", () => setAutoRunKillSwitch(false))}>
                       Turn off
                     </ActionButton>
@@ -894,7 +894,7 @@ export function AutoRunSheet({
                     </ActionButton>
                   )}
                   <div className="ml-auto flex items-center gap-1" role="group" aria-label="Today's cap">
-                    <span className="mr-1 text-[12.5px] text-[var(--text-muted)]">Cap</span>
+                    <span className="mr-1 text-[12.5px] text-fg-3">Cap</span>
                     <button
                       type="button"
                       className="btn-icon btn-icon-sm"
@@ -904,7 +904,7 @@ export function AutoRunSheet({
                     >
                       <Minus className="h-3.5 w-3.5" />
                     </button>
-                    <span className="w-6 text-center text-[14px] font-semibold tabular-nums text-[var(--text-primary)]" aria-live="polite">
+                    <span className="w-6 text-center text-[14px] font-semibold tabular-nums text-fg" aria-live="polite">
                       {state.cap}
                     </span>
                     <button
@@ -928,12 +928,12 @@ export function AutoRunSheet({
 
                 <div className="mt-6">
                   {groups.length === 0 ? (
-                    <p className="px-1 text-[13px] text-[var(--text-muted)]">Nothing finished today or yesterday.</p>
+                    <p className="px-1 text-[13px] text-fg-3">Nothing finished today or yesterday.</p>
                   ) : (
                     groups.map((g) => (
                       <section key={g.day} aria-label={g.label} className="mb-4">
-                        <h3 className="px-1 text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">{g.label}</h3>
-                        <ul className="mt-1 divide-y divide-[var(--border-hairline)] px-1">
+                        <h3 className="px-1 text-[12px] font-semibold uppercase tracking-[0.04em] text-fg-3">{g.label}</h3>
+                        <ul className="mt-1 divide-y divide-hairline px-1">
                           {g.runs.map((run) => (
                             <TimelineRow
                               key={run.id}
@@ -965,7 +965,7 @@ export function AutoRunSheet({
                       {actions.actions.kill?.status === "pending" ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <OctagonX className="h-4 w-4" aria-hidden />}
                       {confirmKill ? "Tap again to stop everything" : "Kill switch"}
                     </button>
-                    <p className="mt-1.5 text-center text-[11.5px] text-[var(--text-muted)]">Stops every agent now and blocks new runs, the schedule included.</p>
+                    <p className="mt-1.5 text-center text-[11.5px] text-fg-3">Stops every agent now and blocks new runs, the schedule included.</p>
                   </div>
                 )}
               </>

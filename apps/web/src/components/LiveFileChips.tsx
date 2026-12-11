@@ -64,13 +64,13 @@ export function FileChipsRow({ files, maxChips = 5, onOpenFileDiff }: FileChipsR
             type="button"
             title={file.path}
             onClick={() => onOpenFileDiff(file.path)}
-            className="hit-44 inline-flex min-h-[28px] max-w-full items-center gap-1.5 rounded-lg bg-[var(--bg-card)] px-2 py-1 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hairline"
+            className="hit-44 inline-flex min-h-[28px] max-w-full items-center gap-1.5 rounded-lg bg-surface-raised px-2 py-1 font-mono text-[11px] text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg hairline"
           >
             <span className="truncate">{name}</span>
             {(file.additions > 0 || file.deletions > 0) && (
               <span className="shrink-0 tabular-nums">
-                <span className="text-[var(--diff-add-fg)]">+{file.additions}</span>{" "}
-                <span className="text-[var(--diff-del-fg)]">-{file.deletions}</span>
+                <span className="text-diff-add-fg">+{file.additions}</span>{" "}
+                <span className="text-diff-del-fg">-{file.deletions}</span>
               </span>
             )}
           </button>
@@ -80,7 +80,7 @@ export function FileChipsRow({ files, maxChips = 5, onOpenFileDiff }: FileChipsR
         <button
           type="button"
           onClick={() => onOpenFileDiff(null)}
-          className="hit-44 inline-flex min-h-[28px] items-center rounded-lg bg-[var(--bg-card)] px-2 py-1 text-[11px] font-medium tabular-nums text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hairline"
+          className="hit-44 inline-flex min-h-[28px] items-center rounded-lg bg-surface-raised px-2 py-1 text-[11px] font-medium tabular-nums text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg hairline"
         >
           +{overflow} more
         </button>

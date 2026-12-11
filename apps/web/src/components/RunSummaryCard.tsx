@@ -20,10 +20,10 @@ export function RunSummaryCard({
   return (
     <section
       aria-label="Run wrap-up summary"
-      className="mt-4 rounded-xl bg-[var(--bg-surface)] p-3.5 hairline"
+      className="mt-4 rounded-xl bg-surface-raised p-3.5 hairline"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-fg-3">
           Session summary
         </span>
         {summary.checks.length > 0 && (
@@ -33,8 +33,8 @@ export function RunSummaryCard({
                 key={chk.label}
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                   chk.status === "passed"
-                    ? "bg-[var(--diff-add-bg)] text-[var(--status-ok)]"
-                    : "bg-[var(--diff-del-bg)] text-[var(--status-err)]"
+                    ? "bg-diff-add-bg text-success-fg"
+                    : "bg-diff-del-bg text-danger-fg"
                 }`}
               >
                 {chk.status === "passed" ? (
@@ -49,7 +49,7 @@ export function RunSummaryCard({
         )}
       </div>
 
-      <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-primary)]">{summary.summary}</p>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-fg">{summary.summary}</p>
 
       {summary.files.length > 0 && (
         <div className="mt-2.5">
@@ -58,8 +58,8 @@ export function RunSummaryCard({
       )}
 
       {onSaveWhatWeLearned && !alreadyDistilled && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5">
-          <span className="text-[12px] text-[var(--text-muted)]">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5">
+          <span className="text-[12px] text-fg-3">
             Capture decisions and lessons before moving on?
           </span>
           <button
@@ -68,7 +68,7 @@ export function RunSummaryCard({
             onClick={onSaveWhatWeLearned}
             className="btn btn-sm inline-flex min-h-[44px] shrink-0 items-center gap-1.5 sm:min-h-0"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[var(--accent-fg)]" />
+            <Sparkles className="h-3.5 w-3.5 text-accent-fg" />
             {distilling ? "Saving..." : "Save what we learned?"}
           </button>
         </div>

@@ -71,17 +71,17 @@ export function StartProjectCard({
   return (
     <section
       aria-labelledby="start-project-heading"
-      className={`rounded-2xl bg-[var(--bg-surface)] hairline anim-rise ${prominent ? "p-5 sm:p-7" : "p-4 sm:p-5"}`}
+      className={`rounded-2xl bg-surface-raised hairline anim-rise ${prominent ? "p-5 sm:p-7" : "p-4 sm:p-5"}`}
     >
       <form onSubmit={submit} className="space-y-3">
         <div>
           <h2
             id="start-project-heading"
-            className={`font-semibold text-[var(--text-primary)] ${prominent ? "text-[18px] tracking-[-0.01em]" : "text-[14px]"}`}
+            className={`font-semibold text-fg ${prominent ? "text-[18px] tracking-[-0.01em]" : "text-[14px]"}`}
           >
             {prominent ? "What do you want to get started?" : "Start a project"}
           </h2>
-          <p className="mt-1 text-[13px] leading-5 text-[var(--text-muted)]">
+          <p className="mt-1 text-[13px] leading-5 text-fg-3">
             Say it the way you would to a friend. Luka Hub makes the project, then your first teammate drafts a plan
             and asks only what blocks it.
           </p>
@@ -106,8 +106,8 @@ export function StartProjectCard({
           </FieldWithCopy>
         </label>
 
-        <label className="block text-[12px] text-[var(--text-secondary)]">
-          Name <span className="text-[var(--text-subtle)]">(optional, otherwise picked from your words)</span>
+        <label className="block text-[12px] text-fg-2">
+          Name <span className="text-fg-3">(optional, otherwise picked from your words)</span>
           <FieldWithCopy value={name} label="project name" className="mt-1">
             <input
               value={name}
@@ -122,7 +122,7 @@ export function StartProjectCard({
         </label>
 
         <div>
-          <div id="start-teammate-label" className="text-[12px] text-[var(--text-secondary)]">
+          <div id="start-teammate-label" className="text-[12px] text-fg-2">
             First teammate
           </div>
           <div
@@ -143,14 +143,14 @@ export function StartProjectCard({
                   title={choice.reason ?? choice.subtitle}
                   className={`inline-flex min-h-[44px] min-w-0 items-center gap-2 rounded-xl px-3 py-1.5 text-left text-[12.5px] transition-colors sm:min-h-[38px] ${
                     active
-                      ? "bg-[var(--bg-card)] text-[var(--text-primary)] ring-1 ring-[var(--accent)]"
-                      : "bg-[var(--bg-canvas)]/40 text-[var(--text-secondary)] hairline hover:bg-[var(--bg-hover)]"
+                      ? "bg-surface-raised text-fg ring-1 ring-accent-fg"
+                      : "bg-surface-canvas/40 text-fg-2 hairline hover:bg-surface-hover"
                   }`}
                 >
                   <AgentIcon agentId={choice.id} size={16} />
                   <span className="font-medium">{choice.label}</span>
                   <span className={`dot shrink-0 ${toneDotClass(choice.tone)}`} aria-hidden />
-                  <span className="truncate text-[11.5px] text-[var(--text-muted)]">{choice.subtitle}</span>
+                  <span className="truncate text-[11.5px] text-fg-3">{choice.subtitle}</span>
                 </button>
               );
             })}
@@ -159,10 +159,10 @@ export function StartProjectCard({
             <p
               className={`mt-1.5 text-[12px] ${
                 selectedChoice.tone === "err"
-                  ? "text-[var(--status-err)]"
+                  ? "text-danger-fg"
                   : selectedChoice.tone === "warn"
-                    ? "text-[var(--status-warn)]"
-                    : "text-[var(--text-muted)]"
+                    ? "text-attention"
+                    : "text-fg-3"
               }`}
             >
               {selectedChoice.reason}
@@ -172,12 +172,12 @@ export function StartProjectCard({
 
         <div aria-live="polite" className="min-h-[1.25rem]">
           {busy && (
-            <p className="text-[12.5px] text-[var(--text-muted)]">
+            <p className="text-[12.5px] text-fg-3">
               Creating the project and opening your kickoff with {selectedChoice?.label ?? "your teammate"}…
             </p>
           )}
           {error && (
-            <p id="start-project-error" role="alert" className="text-[12.5px] text-[var(--status-err)]">
+            <p id="start-project-error" role="alert" className="text-[12.5px] text-danger-fg">
               {error}
             </p>
           )}

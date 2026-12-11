@@ -113,10 +113,10 @@ const STEP_ICONS: Record<BtwStepKind, LucideIcon> = {
 };
 
 const VERDICT_DOT: Record<BtwVerdict, string> = {
-  active: "bg-[var(--status-ok)]",
-  slow: "bg-[var(--status-warn)]",
-  idle: "bg-[var(--status-idle)]",
-  error: "bg-[var(--status-err)]"
+  active: "bg-success",
+  slow: "bg-attention",
+  idle: "bg-fg-3",
+  error: "bg-danger"
 };
 
 const AGENT_PREF_KEY = "luka-hub.btw.answer-agent";
@@ -192,7 +192,7 @@ function HeaderElapsedLeaf({ startedAt, streaming }: { startedAt?: string; strea
 
   if (!startedAt || elapsed <= 0) return null;
   return (
-    <span className="inline-block w-[52px] shrink-0 text-right font-mono text-[11px] tabular-nums text-[var(--text-subtle)]">
+    <span className="inline-block w-[52px] shrink-0 text-right font-mono text-[11px] tabular-nums text-fg-3">
       {formatElapsed(elapsed)}
     </span>
   );
@@ -295,7 +295,7 @@ function InlineCode({ text }: { text: string }) {
         part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
           <code
             key={i}
-            className="rounded-[5px] bg-[var(--bg-card)] px-1 py-px font-mono text-[0.88em] text-[var(--text-primary)]"
+            className="rounded-[5px] bg-surface-raised px-1 py-px font-mono text-[0.88em] text-fg"
           >
             {part.slice(1, -1)}
           </code>
@@ -316,32 +316,32 @@ function StepRow({ step }: { step: BtwStep }) {
       <span
         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
           running
-            ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+            ? "bg-accent-tint text-accent-fg"
             : failed
-              ? "bg-[var(--diff-del-bg)] text-[var(--status-err)]"
-              : "bg-[var(--bg-card)] text-[var(--text-subtle)]"
+              ? "bg-diff-del-bg text-danger-fg"
+              : "bg-surface-raised text-fg-3"
         }`}
       >
         <Icon className="h-3 w-3" strokeWidth={2.1} />
       </span>
-      <span className={`shrink-0 ${running ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}>
+      <span className={`shrink-0 ${running ? "text-fg" : "text-fg-3"}`}>
         {step.verb}
       </span>
       {step.target && (
         <code
           title={step.target}
-          className="min-w-0 truncate font-mono text-[11.5px] text-[var(--text-secondary)]"
+          className="min-w-0 truncate font-mono text-[11.5px] text-fg-2"
         >
           {step.target}
         </code>
       )}
       {step.repeat && step.repeat > 1 ? (
-        <span className="shrink-0 rounded-full bg-[var(--bg-card)] px-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+        <span className="shrink-0 rounded-full bg-surface-raised px-1.5 font-mono text-[10px] text-fg-3">
           x{step.repeat}
         </span>
       ) : null}
-      {running && <span className="dot ml-auto shrink-0 animate-pulse bg-[var(--accent)]" aria-label="in progress" />}
-      {failed && <span className="ml-auto shrink-0 text-[10.5px] font-medium text-[var(--status-err)]">failed</span>}
+      {running && <span className="dot ml-auto shrink-0 animate-pulse bg-accent" aria-label="in progress" />}
+      {failed && <span className="ml-auto shrink-0 text-[10.5px] font-medium text-danger-fg">failed</span>}
     </li>
   );
 }
@@ -351,7 +351,7 @@ function CardView({ card, compact }: { card: BtwCard; compact?: boolean }) {
     <div className="min-w-0">
       <div className="flex items-start gap-2">
         <span className={`mt-[6px] h-2 w-2 shrink-0 rounded-full ${VERDICT_DOT[card.verdict]}`} />
-        <p className="min-w-0 break-words text-[13px] font-semibold leading-snug text-[var(--text-primary)]">
+        <p className="min-w-0 break-words text-[13px] font-semibold leading-snug text-fg">
           <InlineCode text={card.headline} />
         </p>
       </div>
@@ -360,7 +360,7 @@ function CardView({ card, compact }: { card: BtwCard; compact?: boolean }) {
           {card.facts.map((f) => (
             <span
               key={f}
-              className="rounded-full bg-[var(--bg-card)] px-1.5 py-0.5 text-[10.5px] tabular-nums text-[var(--text-muted)]"
+              className="rounded-full bg-surface-raised px-1.5 py-0.5 text-[10.5px] tabular-nums text-fg-3"
             >
               {f}
             </span>
@@ -368,7 +368,7 @@ function CardView({ card, compact }: { card: BtwCard; compact?: boolean }) {
         </div>
       )}
       {card.body && (
-        <Markdown size="sm" className="mt-1.5 pl-4 !text-[12.5px] text-[var(--text-secondary)]">
+        <Markdown size="sm" className="mt-1.5 pl-4 !text-[12.5px] text-fg-2">
           {card.body}
         </Markdown>
       )}
@@ -405,9 +405,9 @@ function CopyButton({ text }: { text: string }) {
       }}
       aria-label={copied ? "Copied" : "Copy answer"}
       title={copied ? "Copied" : "Copy answer"}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-subtle)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg"
     >
-      {copied ? <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" /> : <Copy className="h-3.5 w-3.5" />}
+      {copied ? <Check className="h-3.5 w-3.5 text-success-fg" /> : <Copy className="h-3.5 w-3.5" />}
     </button>
   );
 }
@@ -425,7 +425,7 @@ function LinkButton({
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-soft)]"
+      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-accent-fg transition-colors hover:bg-accent-tint"
     >
       {Icon && <Icon className="h-3 w-3" />}
       {children}
@@ -449,24 +449,24 @@ function ExchangeView({
   let answer: ReactNode;
   if (ex.status === "pending") {
     answer = (
-      <div className="flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
+      <div className="flex items-center gap-2 text-[12px] text-fg-3">
         {ex.kind === "model" ? (
           <AgentIcon agentId={askedAgent} size={16} className="animate-pulse" />
         ) : (
-          <span className="dot animate-pulse bg-[var(--accent)]" />
+          <span className="dot animate-pulse bg-accent" />
         )}
         <span className="min-w-0 flex-1 truncate">
           {ex.kind === "model" ? `Asking ${agentName(askedAgent)}...` : "Reading the live run..."}
         </span>
         {ex.kind === "model" && (
           <>
-            <span className="font-mono text-[11px] text-[var(--text-subtle)]">
+            <span className="font-mono text-[11px] text-fg-3">
               <ElapsedSeconds since={ex.startedAt} />
             </span>
             <button
               type="button"
               onClick={() => cancelBtwAsk(ex.id)}
-              className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg"
             >
               Cancel
             </button>
@@ -481,11 +481,11 @@ function ExchangeView({
         <div
           className={`flex items-start gap-2 rounded-lg px-2.5 py-2 text-[12px] leading-snug ${
             cancelled
-              ? "bg-[var(--bg-card)] text-[var(--text-muted)]"
-              : "bg-[var(--diff-del-bg)] text-[var(--text-primary)]"
+              ? "bg-surface-raised text-fg-3"
+              : "bg-diff-del-bg text-fg"
           }`}
         >
-          {!cancelled && <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--status-err)]" />}
+          {!cancelled && <CircleAlert className="mt-px h-3.5 w-3.5 shrink-0 text-danger-fg" />}
           <span className="min-w-0 break-words" title={res?.errorDetail}>
             {ex.failure ?? res?.error}
           </span>
@@ -502,8 +502,8 @@ function ExchangeView({
           )}
         </div>
         {res?.card && !cancelled && (
-          <div className="rounded-lg border border-dashed border-[var(--border-hairline)] p-2">
-            <p className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
+          <div className="rounded-lg border border-dashed border-hairline p-2">
+            <p className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wide text-fg-3">
               Meanwhile, from the live run
             </p>
             <CardView card={res.card} compact />
@@ -544,16 +544,16 @@ function ExchangeView({
     answer = (
       <div className="space-y-2">
         {res.requestedAgent && res.agent !== res.requestedAgent && (
-          <p className="text-[11px] text-[var(--text-muted)]">
+          <p className="text-[11px] text-fg-3">
             {agentName(res.requestedAgent)} isn&apos;t available, so {agentName(res.agent)} answered.
           </p>
         )}
         <Markdown size="sm" className="!text-[13px]">
           {res.answer}
         </Markdown>
-        {res.warning && <p className="text-[11px] text-[var(--status-warn)]">{res.warning}</p>}
+        {res.warning && <p className="text-[11px] text-attention">{res.warning}</p>}
         <div className="flex items-center justify-between gap-2">
-          <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--text-subtle)]">
+          <span className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-fg-3">
             <AgentIcon agentId={res.agent} size={13} />
             <span className="truncate">
               {res.agentName ?? agentName(res.agent)}
@@ -569,12 +569,12 @@ function ExchangeView({
   return (
     <li className="space-y-2">
       <div className="flex justify-end">
-        <p className="max-w-[85%] break-words rounded-2xl rounded-br-md bg-[var(--user-bubble)] px-2.5 py-1.5 text-[12.5px] leading-snug text-[var(--text-primary)]">
+        <p className="max-w-[85%] break-words rounded-2xl rounded-br-md bg-surface-raised px-2.5 py-1.5 text-[12.5px] leading-snug text-fg">
           {ex.ask.label}
         </p>
       </div>
-      <div className="rounded-xl bg-[var(--bg-surface)] p-2.5 hairline">
-        <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
+      <div className="rounded-xl bg-surface-raised p-2.5 hairline">
+        <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-fg-3">
           {ex.kind === "instant" ? (
             <>
               <span>Instant</span>
@@ -683,23 +683,23 @@ function WhatsHappeningBody({
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Header */}
       <div className="flex shrink-0 items-start gap-2.5">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-card)] hairline">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-raised hairline">
           <MascotSprite state={state} size={32} mode="still" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-[var(--text-primary)]">
+              <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-fg">
                 What&apos;s happening
               </span>
               {runAgent && (
-                <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-[var(--text-muted)]">
+                <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-fg-3">
                   <AgentIcon agentId={runAgent} size={13} />
                   <span>{agentName(runAgent)}</span>
                 </span>
               )}
               {modelBadge && (
-                <span className="hidden min-w-0 truncate whitespace-nowrap rounded-full bg-[var(--bg-card)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] sm:inline-block">
+                <span className="hidden min-w-0 truncate whitespace-nowrap rounded-full bg-surface-raised px-1.5 py-0.5 text-[10.5px] font-medium text-fg-3 sm:inline-block">
                   {modelBadge}
                 </span>
               )}
@@ -727,7 +727,7 @@ function WhatsHappeningBody({
               </button>
             </div>
           </div>
-          <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--text-secondary)]">
+          <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-fg-2">
             {narration}
           </p>
         </div>
@@ -748,8 +748,8 @@ function WhatsHappeningBody({
         {todos && todos.length > 0 && <PlanChecklist todos={todos} defaultOpen />}
 
         {soFar.length > 0 && (
-          <section aria-label="Story so far" className="rounded-xl bg-[var(--bg-surface)] p-2.5 hairline">
-            <div className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
+          <section aria-label="Story so far" className="rounded-xl bg-surface-raised p-2.5 hairline">
+            <div className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wide text-fg-3">
               So far
             </div>
             <ul className="space-y-1.5">
@@ -758,10 +758,10 @@ function WhatsHappeningBody({
                   <span
                     className={`mt-[2px] w-3.5 shrink-0 text-center text-[11px] font-semibold ${
                       line.status === "done"
-                        ? "text-[var(--status-ok)]"
+                        ? "text-success-fg"
                         : line.status === "now"
-                          ? "text-[var(--accent-fg)]"
-                          : "text-[var(--text-subtle)]"
+                          ? "text-accent-fg"
+                          : "text-fg-3"
                     }`}
                     aria-hidden
                   >
@@ -769,7 +769,7 @@ function WhatsHappeningBody({
                   </span>
                   <span
                     className={
-                      line.status === "next" ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]"
+                      line.status === "next" ? "text-fg-3" : "text-fg"
                     }
                   >
                     {line.text}
@@ -782,7 +782,7 @@ function WhatsHappeningBody({
 
         {touchedFiles.length > 0 && onOpenFileDiff && (
           <section aria-label="Files touched">
-            <div className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
+            <div className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wide text-fg-3">
               Files touched
             </div>
             <LiveFileChips
@@ -804,9 +804,9 @@ function WhatsHappeningBody({
               key={preset}
               type="button"
               onClick={() => ask({ label, preset })}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-[var(--bg-card)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97]"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-[11.5px] font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg active:scale-[0.97]"
             >
-              <Icon className="h-3 w-3 text-[var(--text-subtle)]" />
+              <Icon className="h-3 w-3 text-fg-3" />
               {label}
             </button>
           ))}
@@ -824,7 +824,7 @@ function WhatsHappeningBody({
 
       {/* Free-text side question */}
       <form onSubmit={handleSubmit} className="mt-3 shrink-0">
-        <div className="flex items-center gap-1.5 rounded-xl bg-[var(--bg-card)] p-1 pl-2.5 transition-colors focus-within:bg-[var(--bg-surface)] focus-within:ring-1 focus-within:ring-[var(--accent)]">
+        <div className="flex items-center gap-1.5 rounded-xl bg-surface-raised p-1 pl-2.5 transition-colors focus-within:bg-surface-raised focus-within:ring-1 focus-within:ring-accent-fg">
           <input
             ref={inputRef}
             type="text"
@@ -833,13 +833,13 @@ function WhatsHappeningBody({
             placeholder={`Ask ${agentName(answerAgent)} about this run...`}
             aria-label="Ask a /btw question"
             enterKeyHint="send"
-            className="min-w-0 flex-1 bg-transparent py-1 text-[16px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-subtle)] sm:text-[13px]"
+            className="min-w-0 flex-1 bg-transparent py-1 text-[16px] text-fg outline-none placeholder:text-fg-3 sm:text-[13px]"
           />
           <CopyFieldButton value={question} label="/btw question" compact />
           <div
             role="radiogroup"
             aria-label="Which agent answers"
-            className="flex shrink-0 items-center rounded-lg bg-[var(--bg-canvas)] p-0.5"
+            className="flex shrink-0 items-center rounded-lg bg-surface-canvas p-0.5"
           >
             {ANSWER_AGENTS.map((a) => {
               const selected = a.id === answerAgent;
@@ -853,7 +853,7 @@ function WhatsHappeningBody({
                   title={`Answer with ${a.name}`}
                   onClick={() => pickAgent(a.id)}
                   className={`flex h-7 w-7 items-center justify-center rounded-md transition-[background-color,opacity] ${
-                    selected ? "bg-[var(--bg-active)] opacity-100" : "opacity-45 hover:opacity-80"
+                    selected ? "bg-surface-selected opacity-100" : "opacity-45 hover:opacity-80"
                   }`}
                 >
                   <AgentIcon agentId={a.id} size={15} />
@@ -865,7 +865,7 @@ function WhatsHappeningBody({
             type="submit"
             disabled={!question.trim()}
             aria-label="Send /btw question"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-opacity hover:opacity-85 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-subtle)]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-fg text-surface-canvas transition-opacity hover:opacity-85 disabled:bg-surface-selected disabled:text-fg-3"
           >
             <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.25} />
           </button>
@@ -874,15 +874,15 @@ function WhatsHappeningBody({
 
       {/* Footer */}
       {onOpenMascotLab && (
-        <div className="mt-2.5 flex shrink-0 items-center justify-between border-t border-[var(--border-hairline)] pt-2">
-          <span className="text-[10.5px] text-[var(--text-subtle)]">Side questions never interrupt the run</span>
+        <div className="mt-2.5 flex shrink-0 items-center justify-between border-t border-hairline pt-2">
+          <span className="text-[10.5px] text-fg-3">Side questions never interrupt the run</span>
           <button
             type="button"
             onClick={() => {
               onClose();
               onOpenMascotLab();
             }}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-fg-3 hover:text-fg"
           >
             <FlaskConical className="h-3 w-3" />
             Mascot Lab
@@ -913,7 +913,7 @@ export function WhatsHappeningCard(props: WhatsHappeningCardProps) {
                   target.focus();
                 }
               }}
-              className="anim-sheet safe-pb fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-4 pb-4 pt-1 shadow-[var(--shadow-elevated)] outline-none"
+              className="anim-sheet safe-pb fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-[20px] bg-surface-overlay px-4 pb-4 pt-1 shadow-[var(--shadow-elevated)] outline-none"
             >
               <SheetGrabber className="mb-1 shrink-0" />
               <Dialog.Title className="sr-only">What&apos;s happening</Dialog.Title>
@@ -941,10 +941,10 @@ export function WhatsHappeningCard(props: WhatsHappeningCardProps) {
               target.focus();
             }
           }}
-          className="anim-pop z-[65] flex max-h-[min(640px,var(--radix-popover-content-available-height))] w-[min(420px,calc(100vw-24px))] flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3.5 shadow-[var(--shadow-elevated)] outline-none"
+          className="anim-pop z-[65] flex max-h-[min(640px,var(--radix-popover-content-available-height))] w-[min(420px,calc(100vw-24px))] flex-col rounded-2xl border border-hairline-strong bg-surface-overlay p-3.5 shadow-[var(--shadow-elevated)] outline-none"
         >
           <WhatsHappeningBody {...props} onClose={() => onOpenChange(false)} />
-          <Popover.Arrow className="fill-[var(--bg-elevated)]" />
+          <Popover.Arrow className="fill-surface-overlay" />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

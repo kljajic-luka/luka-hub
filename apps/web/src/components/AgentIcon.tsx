@@ -47,7 +47,7 @@ export function AgentIcon({ agentId, size = 20, className = "" }: AgentIconProps
       <span
         aria-hidden
         style={{ width: size, height: size }}
-        className={`inline-flex shrink-0 items-center justify-center rounded-[6px] bg-[var(--bg-card)] text-[var(--text-primary)] hairline ${className}`}
+        className={`inline-flex shrink-0 items-center justify-center rounded-[6px] bg-surface-raised text-fg hairline ${className}`}
       >
         <svg viewBox="0 0 24 24" className="h-[68%] w-[68%]" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
           <path d="M5 19L12 5l7 14" />
@@ -62,7 +62,7 @@ export function AgentIcon({ agentId, size = 20, className = "" }: AgentIconProps
       <span
         aria-hidden
         style={{ width: size, height: size }}
-        className={`inline-flex shrink-0 items-center justify-center rounded-[6px] bg-[#d97757]/15 text-[#d97757] ${className}`}
+        className={`inline-flex shrink-0 items-center justify-center rounded-[6px] bg-surface-raised text-fg hairline ${className}`}
       >
         <svg viewBox="0 0 24 24" className="h-[68%] w-[68%]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5L4.2 16.5" />
@@ -76,7 +76,7 @@ export function AgentIcon({ agentId, size = 20, className = "" }: AgentIconProps
       <span
         aria-hidden
         style={{ width: size, height: size }}
-        className={`inline-flex shrink-0 items-center justify-center rounded-[6px] bg-[var(--bg-card)] text-[var(--text-primary)] hairline ${className}`}
+        className={`inline-flex shrink-0 items-center justify-center rounded-[6px] bg-surface-raised text-fg hairline ${className}`}
       >
         <svg viewBox="0 0 24 24" className="h-[72%] w-[72%]" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
           <circle cx="12" cy="12" r="7.5" strokeDasharray="36 12" transform="rotate(-35 12 12)" />
@@ -91,7 +91,7 @@ export function AgentIcon({ agentId, size = 20, className = "" }: AgentIconProps
     <span
       aria-hidden
       style={{ width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.52)) }}
-      className={`inline-flex shrink-0 items-center justify-center rounded-[6px] bg-[var(--bg-card)] font-semibold text-[var(--text-secondary)] hairline ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded-[6px] bg-surface-raised font-semibold text-fg-2 hairline ${className}`}
     >
       {letter}
     </span>

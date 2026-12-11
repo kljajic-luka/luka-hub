@@ -27,24 +27,24 @@ export function ChainStrip({ chain, onApproveStep2, onCancel }: ChainStripProps)
   const step2Target = chain.step2Persona ? `@${chain.step2Persona}` : chain.step2Agent;
 
   return (
-    <div className="mb-2 rounded-2xl bg-[var(--bg-surface)] p-3 hairline anim-rise">
+    <div className="mb-2 rounded-2xl bg-surface-raised p-3 hairline anim-rise">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5 text-[13px]">
           {running ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--text-muted)]" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-fg-3" />
           ) : (
-            <PauseCircle className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <PauseCircle className="h-4 w-4 shrink-0 text-accent-fg" />
           )}
-          <span className="truncate font-medium text-[var(--text-primary)]">{chain.label}</span>
-          <span className="hidden shrink-0 text-[var(--text-muted)] sm:inline">· {phaseLabel}</span>
+          <span className="truncate font-medium text-fg">{chain.label}</span>
+          <span className="hidden shrink-0 text-fg-3 sm:inline">· {phaseLabel}</span>
         </div>
         <button type="button" onClick={onCancel} aria-label="Cancel chain" className="btn-icon btn-icon-sm">
           <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="mt-0.5 pl-[26px] text-[12px] text-[var(--text-muted)] sm:hidden">{phaseLabel}</div>
+      <div className="mt-0.5 pl-[26px] text-[12px] text-fg-3 sm:hidden">{phaseLabel}</div>
 
-      {chain.error && <div className="mt-2 pl-[26px] text-[12.5px] text-[var(--status-err)]">{chain.error}</div>}
+      {chain.error && <div className="mt-2 pl-[26px] text-[12.5px] text-danger-fg">{chain.error}</div>}
 
       {chain.phase === "awaiting_approval" && (
         <div className="mt-3 space-y-2">

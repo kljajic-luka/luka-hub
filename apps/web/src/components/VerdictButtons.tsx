@@ -64,9 +64,9 @@ export function VerdictButtons({
   if (typeof exposures === "number") meta.push(exposures > 0 ? `seen ${exposures}x` : "not seen on screen yet");
 
   return (
-    <div className="mt-2.5 border-t border-[var(--border-hairline)] pt-2">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11.5px] text-[var(--text-muted)]">
-        <span className="font-medium text-[var(--text-secondary)]">
+    <div className="mt-2.5 border-t border-hairline pt-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11.5px] text-fg-3">
+        <span className="font-medium text-fg-2">
           {saved ? `Outcome: ${VERDICT_TEXT[saved]}` : "How did this change turn out?"}
         </span>
         {meta.length > 0 && <span>{meta.join(" · ")}</span>}
@@ -91,7 +91,7 @@ export function VerdictButtons({
         })}
       </div>
       {error && (
-        <p role="alert" className="mt-1.5 break-words text-[12px] text-[var(--status-err)]">
+        <p role="alert" className="mt-1.5 break-words text-[12px] text-danger-fg">
           {error}
         </p>
       )}

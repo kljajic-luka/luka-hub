@@ -1,3 +1,4 @@
+// craft-allow-file hex, color-fn: companion pixel-art palette (identity art, ADR 0048 decision 7).
 import { useId, useState, type Ref } from "react";
 import { PixelBuddyCanvas } from "../mascot/PixelBuddyCanvas.tsx";
 import type { IdleBehaviour } from "../mascot/rig/life.ts";
@@ -103,6 +104,7 @@ function ObsidianSootSpriteSvg({
       aria-hidden
     >
       <svg
+        data-craft-allow-color="companion art"
         viewBox="0 0 48 48"
         width={size}
         height={size}
