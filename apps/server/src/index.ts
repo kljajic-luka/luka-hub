@@ -28,6 +28,7 @@ import { retireSweepLaunchdJobs } from "./company/launchd.js";
 import { DEFAULT_SWEEP_TIME, formatClock, parseClock } from "./company/scheduler.js";
 import { companyTargets } from "./company/targets.js";
 import { projectDigest, type ProjectDigest } from "./company/digest.js";
+import { RepoGuardStore } from "./repoGuard.js";
 
 async function main() {
   const config = loadConfig();
@@ -48,6 +49,11 @@ async function main() {
   });
   // Late-bound so the adapters and the accounts service can reference each other.
   const late: { accounts?: AccountsService } = {};
+  // ADR 0051 decision 4: a repo's own hooks and MCP servers run in hub turns only once allowed.
+  const repoGuard = new RepoGuardStore({
+    file: path.join(stateDir, "repo-guard.json"),
+    trustedRoots: config.trustedRepos
+  });
 
   const claudeAdapter = new ClaudeCodeAdapter({
     bin: config.claudeBin,
@@ -59,8 +65,14 @@ async function main() {
     personalGhConfigDir,
     gitGuardHooksDir,
     getSelection: () => late.accounts?.getSelection("claude") ?? {},
-    onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot)
+    onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot),
+    resolveRepoGuard: (req, cwd) => repoGuard.prepareThreadTurn(cwd, req.threadId),
+    onGuardAlerts: (alerts) => {
+      for (const alert of alerts) console.warn(`[claude guard] ${alert.title}: ${alert.line}`);
+    }
   });
+  // Read `claude --help` now, so a `--bare` alarm is on Needs you before the first turn.
+  if (!claudeAdapter.configError()) void claudeAdapter.probeCli();
 
   const antigravityAdapter = new AntigravityAdapter({
     bin: config.agyBin,
@@ -182,6 +194,7 @@ async function main() {
   }
   const { server, db, autoRun, updater, company, builder, stopRetroScheduler, grokDropPoller, researchService } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
+    repoGuard,
     contextStore,
     grokBotAdapter,
     expectedGithubUser: config.expectedGithubUser,

@@ -13,6 +13,11 @@ export interface ServerConfig {
   hubDir: string;
   brainDir: string;
   projectsRoot: string;
+  /**
+   * Repos whose Claude hooks and `.mcp.json` servers need no card (ADR 0051 decision 4):
+   * the hub's own repo and MaliRitam, plus HUB_TRUSTED_REPOS (comma list).
+   */
+  trustedRepos: string[];
   /** Exact repo paths allowed outside PROJECTS_ROOT (HUB_WORKSPACE_ROOTS, comma list). */
   workspaceRepos: string[];
   contextMaxChars: number;
@@ -201,6 +206,15 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     hubDir,
     brainDir,
     projectsRoot,
+    trustedRepos: [
+      hubDir,
+      path.join(os.homedir(), "projects", "MaliRitam"),
+      ...(process.env.HUB_TRUSTED_REPOS || "")
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .map((p) => path.resolve(expandHome(p)))
+    ],
     workspaceRepos: (process.env.HUB_WORKSPACE_ROOTS || "")
       .split(",")
       .map((p) => p.trim())

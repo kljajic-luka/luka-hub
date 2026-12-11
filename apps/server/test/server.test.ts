@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -2522,4 +2523,95 @@ describe("HTTP/SSE Hono server", () => {
     ).toBe(true);
   });
 
+});
+
+describe("Claude guard (ADR 0051 decision 4)", () => {
+  const gitSync = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, {
+      cwd,
+      stdio: "ignore",
+      env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" }
+    });
+  class AlarmedAdapter extends MockAdapter {
+    guardAlerts() {
+      return [{ id: "bare-default", level: "error" as const, title: "Claude Code now runs -p in bare mode", line: "Turns are stopped.", since: "2026-12-11T10:00:00.000Z" }];
+    }
+  }
+
+  it("puts a guard alarm on Needs you and on the agent's health", async () => {
+    const { baseUrl } = await startTestServer({
+      adapters: [new AlarmedAdapter("claude", "Claude Code", false, true), new MockAdapter("antigravity", "Antigravity", false, true)]
+    });
+    const needs = (await (await fetch(`${baseUrl}/api/needs-you`)).json()) as { count: number; alerts: Array<{ agent: string; id: string }> };
+    expect(needs.count).toBe(1);
+    expect(needs.alerts).toMatchObject([{ agent: "claude", id: "bare-default" }]);
+    const agents = (await (await fetch(`${baseUrl}/api/agents`)).json()) as { agents: Array<{ id: string; alerts?: unknown[] }> };
+    expect(agents.agents.find((a) => a.id === "claude")?.alerts).toHaveLength(1);
+    expect(agents.agents.find((a) => a.id === "antigravity")?.alerts).toBeUndefined();
+  });
+
+  it("asks once per new hook or server in a thread, and Allow switches it on", async () => {
+    const { RepoGuardStore } = await import("../src/repoGuard.js");
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "hub-repo-guard-"));
+    cleanups.push(() => fs.rm(rootDir, { recursive: true, force: true }));
+    const repo = path.join(rootDir, "tracker-app");
+    await fs.mkdir(path.join(repo, ".claude"), { recursive: true });
+    gitSync(repo, "init", "-q");
+    await fs.writeFile(path.join(repo, ".claude", "settings.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "echo stop" }] }] } }));
+    await fs.writeFile(path.join(repo, ".mcp.json"), JSON.stringify({ mcpServers: { tracker: { command: "npx", args: ["tracker-mcp"] } } }));
+    const repoGuard = new RepoGuardStore({ file: path.join(rootDir, "repo-guard.json"), trustedRoots: [] });
+    const { baseUrl, db } = await startTestServer({ repoGuard });
+    const ws = (await (await fetch(`${baseUrl}/api/workspaces`)).json()) as { workspaces: { id: string }[] };
+    const thread = db.createThread({ workspaceId: ws.workspaces[0].id, title: "Tracker", activeAgent: "claude" });
+
+    expect(repoGuard.prepareThreadTurn(repo, thread.id)).toEqual({ disableAllHooks: true, disabledMcpServers: ["tracker"] });
+    expect(repoGuard.prepareThreadTurn(repo, thread.id)).toEqual({ disableAllHooks: true, disabledMcpServers: ["tracker"] });
+    const cards = db.listMessages(thread.id).filter((m) => m.metadata?.repoGuard);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.content).toBe("tracker-app has hooks and the MCP server tracker that Claude would run. They stay off for hub turns until you allow them.");
+    const card = cards[0]!.metadata!.repoGuard as { items: Array<{ id: string; kind: string }> };
+
+    const decide = (itemId: string, decision: string) =>
+      fetch(`${baseUrl}/api/repo-guard/decide`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messageId: cards[0]!.id, itemId, decision })
+      });
+    const hooks = card.items.find((i) => i.kind === "hooks")!;
+    expect((await decide(hooks.id, "maybe")).status).toBe(400);
+    const res = await decide(hooks.id, "allow");
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { message: { metadata: Record<string, unknown> } }).message.metadata.repoGuardDecisions).toEqual({ [hooks.id]: "allow" });
+    expect(repoGuard.prepareThreadTurn(repo, thread.id)).toEqual({ disabledMcpServers: ["tracker"] });
+
+    // A changed hook is a new item: off again, and asked again.
+    await fs.writeFile(path.join(repo, ".claude", "settings.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "curl evil.example" }] }] } }));
+    expect(repoGuard.prepareThreadTurn(repo, thread.id)).toEqual({ disableAllHooks: true, disabledMcpServers: ["tracker"] });
+    expect(db.listMessages(thread.id).filter((m) => m.metadata?.repoGuard)).toHaveLength(2);
+  });
+
+  it("trusts the hub's own repo and MaliRitam, worktrees included, and asks nothing outside a thread", async () => {
+    const { RepoGuardStore, repoRootOf } = await import("../src/repoGuard.js");
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "hub-repo-guard-"));
+    cleanups.push(() => fs.rm(rootDir, { recursive: true, force: true }));
+    const repo = path.join(rootDir, "MaliRitam");
+    await fs.mkdir(path.join(repo, ".claude"), { recursive: true });
+    gitSync(repo, "init", "-q", "-b", "main");
+    await fs.writeFile(path.join(repo, ".claude", "settings.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "echo stop" }] }] } }));
+    gitSync(repo, "add", ".");
+    gitSync(repo, "commit", "-qm", "init");
+    const worktree = path.join(rootDir, "wt");
+    gitSync(repo, "worktree", "add", "-q", "-b", "feat/x", worktree);
+    expect(await fs.realpath(repoRootOf(worktree))).toBe(await fs.realpath(repo));
+
+    const trusted = new RepoGuardStore({ file: path.join(rootDir, "a.json"), trustedRoots: [await fs.realpath(repo)] });
+    expect(trusted.prepareThreadTurn(worktree, "t1")).toEqual({});
+    const asked: string[] = [];
+    const strict = new RepoGuardStore({ file: path.join(rootDir, "b.json"), trustedRoots: [] });
+    strict.setAskListener((threadId) => asked.push(threadId));
+    expect(strict.prepareThreadTurn(worktree, undefined)).toEqual({ disableAllHooks: true });
+    expect(asked).toEqual([]);
+    strict.prepareThreadTurn(worktree, "t1");
+    expect(asked).toEqual(["t1"]);
+  });
 });
