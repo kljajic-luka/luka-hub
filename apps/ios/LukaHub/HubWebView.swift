@@ -11,6 +11,9 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   @Published var isSlowLoading = false
   /// False until a page has finished loading once: the web view stays hidden until then.
   @Published private(set) var hasLoaded = false
+  /// False until the page posts `firstPaint` (ADR 0048 A4): the web view is revealed only
+  /// once it has really painted, so a cold launch shows no white or unstyled frame.
+  @Published private(set) var hasPainted = false
   @Published var showSettings = false
   /// The page's theme ("light" or "dark"); drives the status bar and the app background.
   @Published private(set) var theme: String? = HubSettings.lastTheme
@@ -52,6 +55,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     bridge.webView = webView
     bridge.openSettings = { [weak self] in self?.showSettings = true }
+    appBridge.onFirstPaint = { [weak self] in self?.hasPainted = true }
     appBridge.onTheme = { [weak self] theme in
       HubSettings.lastTheme = theme
       if self?.theme != theme { self?.theme = theme }
@@ -215,6 +219,11 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     isSlowLoading = false
     hasLoaded = true
     loadError = nil
+    // An older hub build never sends `firstPaint`: reveal anyway shortly after load.
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 800_000_000)
+      self?.hasPainted = true
+    }
     if let pending = pendingDeepLink {
       pendingDeepLink = nil
       dispatchDeepLink(pending)
