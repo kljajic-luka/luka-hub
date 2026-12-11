@@ -2,14 +2,14 @@
  * Streaming pipeline (ADR 0048 C2, report slice 11), visual check mid-stream.
  *
  *   node -e 'import("./ops/qa/fixtures/longStream.mjs").then((m) => m.writeMarkdownStream("/tmp/md-stream.jsonl", { seconds: 16 }))'
- *   npm run craft:gallery -- --slice c2-streaming --route / --script ops/qa/scripts/streaming.mjs --agy-replay /tmp/md-stream.jsonl
+ *   npm run craft:gallery -- --slice c2-streaming --route / --script ops/qa/scripts/streaming.mjs --agy-replay /tmp/md-stream.jsonl --record
  *
  * Sends a prompt in the "Practice streaks" thread (Antigravity, so the QA hub replays the
  * fixture) and shoots while the Markdown answer is half written: the unfinished code fence is
  * already a code block, and the visible text ends on a whole word. The before build's replay
  * has no pacing and replays once, so its shots are the finished answer.
  */
-export default async function ({ page, width, assert, control }) {
+export default async function ({ page, width, theme, assert, control, record }) {
   const desktop = width >= 900;
   if (!desktop) await page.click('button[aria-label="Open projects and threads"]');
   const scope = desktop ? "aside" : '[role="dialog"]';
@@ -42,6 +42,12 @@ export default async function ({ page, width, assert, control }) {
   await page.press("Enter");
 
   const newTurn = `[...document.querySelectorAll("article[data-message-id]")].filter((el) => !${JSON.stringify(before)}.includes(el.dataset.messageId)).pop()`;
+  if (theme === "dark") {
+    // With --record: six seconds of the word reveal, from the first words on.
+    const startBy = Date.now() + 15_000;
+    while (!(await page.evaluate(`((${newTurn})?.querySelector(".md")?.innerText || "").length > 0`)) && Date.now() < startBy) await page.sleep(50);
+    await record("stream", { seconds: 6, fps: 12, selector: 'main[aria-label="Conversation"]' });
+  }
   const end = Date.now() + 30_000;
   while (!(await page.evaluate(`Boolean((${newTurn})?.innerText.includes("restore-keys"))`))) {
     assert.ok(Date.now() < end, "the fixture answer reached the code block");
