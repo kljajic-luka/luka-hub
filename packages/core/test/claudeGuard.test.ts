@@ -218,4 +218,26 @@ describe("repo preflight (ADR 0051 A04)", () => {
     expect(JSON.parse(args[args.indexOf("--settings") + 1]!)).toMatchObject({ hooks: {} });
     expect(args).not.toContain("--mcp-config");
   });
+  it("runs persona and /btw turns in safe mode, and leaves the repo guard out of them", async () => {
+    const dir = repoFixture();
+    const asked: string[] = [];
+    const { adapter, spawn } = adapterWith(HELP_2_1_340, {
+      repoGuard: (_cwd, items) => {
+        asked.push("asked");
+        return items;
+      }
+    });
+    await adapter.send({ prompt: "hi", cwd: dir, personaTools: ["read"] });
+    await adapter.send({ prompt: "what is it doing?", cwd: dir, sideQuestion: true });
+    await adapter.send({ prompt: "fix it", cwd: dir, executionMode: "ask" });
+    expect(spawn.calls.map((c) => c.args.includes("--safe-mode"))).toEqual([true, true, false]);
+    expect(spawn.calls[0]!.args).not.toContain("--setting-sources");
+    expect(asked).toEqual(["asked"]);
+  });
+
+  it("does not pass --safe-mode to a CLI that lacks it", async () => {
+    const { adapter, spawn } = adapterWith(HELP_2_1_340.replace(/^ {2}--safe-mode[\s\S]*?CLAUDE_CODE_SAFE_MODE=1\.\n/m, ""));
+    await adapter.send({ prompt: "hi", personaTools: ["read"] });
+    expect(spawn.calls[0]!.args).not.toContain("--safe-mode");
+  });
 });

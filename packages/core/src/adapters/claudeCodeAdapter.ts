@@ -747,6 +747,11 @@ export function parseClaudeTodos(input: unknown): PlanTodoItem[] {
   return out;
 }
 
+/** Persona and /btw turns: read-only answers that need nothing from the repo's Claude setup. */
+function usesSafeMode(req: Pick<AgentRequest, "personaTools" | "sideQuestion">): boolean {
+  return Boolean(req.personaTools || req.sideQuestion);
+}
+
 export class ClaudeCodeAdapter implements AgentAdapter {
   readonly id = "claude";
   readonly displayName = "Claude Code";
@@ -901,7 +906,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     return (await this.checkBinary(this.bin)) && !this.pausedByAlarm();
   }
 
-  buildArgs(req: AgentRequest, probe?: Pick<ClaudeCliProbe, "excludeDynamicSections" | "bareDefault" | "keepSignInFlag">): string[] {
+  buildArgs(
+    req: AgentRequest,
+    probe?: Pick<ClaudeCliProbe, "excludeDynamicSections" | "bareDefault" | "keepSignInFlag" | "safeMode">
+  ): string[] {
     const prompt = formatPromptWithContext(req.prompt, req.context);
     const execMode = req.executionMode ?? "ask";
     // A persona is not a planner: it answers in `dontAsk`, where anything not
@@ -923,6 +931,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     ];
     if (probe?.bareDefault && probe.keepSignInFlag) args.push(probe.keepSignInFlag);
     if (probe?.excludeDynamicSections) args.push("--exclude-dynamic-system-prompt-sections");
+    // Luka's choice (2026-12-11, ADR 0052 T05): persona and /btw turns run in safe mode, with no
+    // plugins, skills, hooks or MCP servers. Checked on 2.1.340: the sign-in, the turn's own
+    // tools and the `rate_limit_event` all survive. Edit and ask turns keep the repo's setup.
+    if (probe?.safeMode && usesSafeMode(req)) args.push("--safe-mode");
     const { model, effort } = this.resolveSelection(req);
     if (model) args.push("--model", model);
     if (effort) args.push("--effort", effort);
@@ -963,7 +975,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }
       const cwd = r.cwd ?? this.defaultCwd;
       const args = this.buildArgs(r, probe);
-      if (this.repoGuard && cwd) {
+      // Safe mode already keeps every repo hook and MCP server off: nothing to ask about.
+      if (this.repoGuard && cwd && !(probe?.safeMode && usesSafeMode(r))) {
         // Hooks and MCP servers the repo defines run only once Luka allowed them (A04).
         const off = this.repoGuard(cwd, readRepoClaudeExtensions(cwd));
         args.push(...repoGuardArgs(cwd, off, { mcpOff: Boolean(r.personaTools || r.sideQuestion) }));
