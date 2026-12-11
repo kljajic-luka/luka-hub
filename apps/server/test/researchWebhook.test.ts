@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { grokWebhookHeaders } from "@luka-ai-hub/core";
 import { loadConfig } from "../src/config.js";
 import { HubDatabase } from "../src/db.js";
 import type { GitHubDirEntry } from "../src/grokDrop.js";
@@ -173,8 +174,36 @@ describe("the Gemini bot's webhook setting", () => {
     const s = setup(REAL);
     s.env.answer = { status: 401 };
     const run = await s.submit(s.make());
-    expect(run.error).toMatch(/answered 401 Unauthorized: .*GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI/);
+    expect(run.error).toMatch(/answered 401 Unauthorized: .*Copy auth header.*GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI=/);
     expect(s.make().weeklyRunCount()).toBe(0);
+  });
+
+  it("sends the automation's own key as pasted from Copy auth header, never the shared HMAC signature", async () => {
+    const pasted = "Authorization: Bearer crsr_abc123";
+    expect(grokWebhookHeaders({ rawBody: "{}", secret: pasted, authHeader: "hmac_t_v1", nowMs: 0 }).headers).toEqual({
+      "Content-Type": "application/json",
+      Authorization: "Bearer crsr_abc123"
+    });
+    expect(grokWebhookHeaders({ rawBody: "{}", secret: " bearer crsr_abc123 ", nowMs: 0 }).headers?.Authorization).toBe("Bearer crsr_abc123");
+    // The personas' HMAC mode is untouched.
+    expect(grokWebhookHeaders({ rawBody: "{}", secret: "shh", authHeader: "hmac_t_v1", nowMs: 0 }).headers).toHaveProperty("X-Hub-Webhook-Signature");
+
+    const seen: Array<{ headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const drop = new ResearchDrop({
+      files: new FakeDrop(),
+      webhookUrl: REAL,
+      webhookSecret: pasted,
+      webhookAuthHeader: "hmac_t_v1",
+      fetch: async (_url, init) => {
+        seen.push({ headers: init.headers, body: JSON.parse(init.body) as Record<string, unknown> });
+        return { ok: true, status: 200, statusText: "OK" };
+      }
+    });
+    await drop.wakeCheck("check-2026-12-11-abcdef");
+    expect(seen[0].headers.Authorization).toBe("Bearer crsr_abc123");
+    expect(seen[0].headers).not.toHaveProperty("X-Hub-Webhook-Signature");
+    // The automation hands `context` to its agent with the prompt.
+    expect(seen[0].body.context).toMatch(/connection check check-2026-12-11-abcdef.*never start research/);
   });
 
   it("the connection check wakes the bot without a request or a run, and reads its answer", async () => {

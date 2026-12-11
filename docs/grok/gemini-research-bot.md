@@ -4,7 +4,7 @@ Copy everything below the horizontal rule and paste it into the **Gemini Grok Bo
 Before the first live run, also verify:
 
 1. The bot has write access to `kljajic-luka/hub-drop`.
-2. Its webhook URL is set in the hub's `.env` as `GROK_BOT_WEBHOOK_URL_GROK_GEMINI` with `HUB_GROK_RESEARCH=on`. If its automation has its own webhook key, also set `GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI` (and `GROK_BOT_WEBHOOK_AUTH_HEADER_GROK_GEMINI`). Relaunch the hub, then run the connection check (`POST /api/research/check`): it spends no Deep Research usage.
+2. Its webhook URL is set in the hub's `.env` as `GROK_BOT_WEBHOOK_URL_GROK_GEMINI` with `HUB_GROK_RESEARCH=on`. The automation's webhook takes only its own key: in its webhook trigger click **Generate auth header**, then **Copy auth header**, and paste that whole `Authorization: Bearer …` line after `GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI=`. Relaunch the hub, then run the connection check (`POST /api/research/check`): it spends no Deep Research usage.
 3. Gemini Apps Activity is **on** for the Google account signed in on the bot's computer (required so follow-up runs can reopen and continue an existing chat URL).
 
 ---
