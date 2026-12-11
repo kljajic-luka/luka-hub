@@ -65,6 +65,34 @@ export function windowRemaining(w: QuotaWindow | undefined, now = Date.now()): n
   return Math.min(1, Math.max(0, 1 - w.usedFraction));
 }
 
+/** A Claude usage reading older than this is checked again when Claude is picked. */
+export const CLAUDE_READING_MAX_AGE_MS = 10 * 60_000;
+
+/**
+ * What the usage numbers need when an agent is picked in the composer (F1), so the strip
+ * never shows the other agent's stale reading:
+ * - `live`: ask the hub for a fresh reading. Always for Antigravity (the check is free);
+ *   for Claude only when it costs one tiny turn worth spending: a probe is configured, the
+ *   saved reading is missing or older than `CLAUDE_READING_MAX_AGE_MS`, the last probe did
+ *   not fail, and no run is going.
+ * - `reload`: re-read what the hub already holds. No turn is spent.
+ * - `none`: the agent has no subscription quota (Grok Bot).
+ */
+export function quotaRefreshOnPick(opts: {
+  agent: string;
+  snapshot: AccountSnapshot | undefined;
+  busy?: boolean;
+  now?: number;
+}): "live" | "reload" | "none" {
+  if (opts.agent === "antigravity") return "live";
+  if (opts.agent !== "claude") return "none";
+  const quota = opts.snapshot?.quota;
+  if (!quota || opts.busy || quota.error || !quota.refreshCost) return "reload";
+  const observed = quota.observedAt ? Date.parse(quota.observedAt) : Number.NaN;
+  const age = (opts.now ?? Date.now()) - observed;
+  return Number.isFinite(age) && age < CLAUDE_READING_MAX_AGE_MS ? "reload" : "live";
+}
+
 function group(snap: AccountSnapshot, name: string | null | undefined) {
   return snap.quota.groups.find((g) => g.name === name) ?? null;
 }
