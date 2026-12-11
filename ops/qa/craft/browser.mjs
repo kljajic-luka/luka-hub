@@ -381,7 +381,7 @@ export function focusStopInPage() {
     [r.right - inset, r.top + inset],
     [r.left + inset, r.bottom - inset],
     [r.right - inset, r.bottom - inset]
-  ].filter(([x, y]) => x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight);
+  ].filter(([x, y]) => x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight);
   const stickyOf = (n) => {
     for (; n && n !== document.body; n = n.parentElement) {
       if (n.contains(el)) return null;
