@@ -3,6 +3,7 @@
 - Date: 2026-12-06
 - Status: Accepted, implemented 2026-12-06 (Claude Code)
 - Deciders: Luka, Claude Code
+- Amended by: [ADR 0053](0053-claude-lane-and-a2-retired.md) (2026-12-12: two accounts, A1 and A3; A2 is retired)
 - Supersedes: the single-account rule in `AGENTS.md` Rule 4, ADR 0003 ("Single primary Google account only"), and ADR 0012 decision 1 and Path C (paid `GEMINI_API_KEY` overflow)
 - Keeps: ADR 0012 Path A (agy quota-pool hop) and Path B (Antigravity <-> Claude Code handoff), the switcher strip, and "no silent auto-switching"
 
