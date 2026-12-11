@@ -1,7 +1,7 @@
 # 0046. Project company on autopilot: results come to Luka, the hub runs and updates itself
 
 - Date: 2026-12-11
-- Status: Accepted; being built (see "As built")
+- Status: Accepted; built (see "As built")
 - Deciders: Luka (1 interactive round, 4 answers), Claude Code
 - Builds on / amends: ADR 0045 (project company; slice 1's launchd sweep), ADR 0028 decision 8 (one-tap updates, amended here), ADR 0024 (Mac mini, ntfy, morning brief), ADR 0039 (agents merge on personal repos)
 
@@ -61,6 +61,10 @@ Push and the brief need no setup: they already run on the mini.
 - A commit that was taken back, or rolled back by hand, is not installed again by itself; the next commit on `main` is.
 - Rollback restores code, not the database. The hub's migrations only add columns and tables.
 - Tried for real under a temporary launchd job: a good update, the one-tap rollback, and a build that dies on start, which was taken back.
+
+### The project card (2026-12-11)
+
+ADR 0045 slice 2, described there under "Slice 2 as built".
 
 ## Open questions
 
