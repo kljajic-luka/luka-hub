@@ -1,4 +1,5 @@
-import { Check, ChevronDown, MoreHorizontal, Pencil, Sparkles, Trash2, X } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { Archive, ArchiveRestore, ChevronDown, FolderInput, MoreHorizontal, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadRecord } from "../types.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
@@ -9,9 +10,9 @@ import {
   holdSidebarPlacement,
   placementOf,
   type SidebarGroup,
-  type SidebarGroupId,
   type SidebarPlacement,
-  type SidebarRow
+  type SidebarRow,
+  type SidebarRowState
 } from "../utils/sidebarGroups.ts";
 import { readFoldedGroups, toggleFolded, writeFoldedGroups } from "../utils/sidebarFold.ts";
 
@@ -26,66 +27,62 @@ function useNow(live: boolean): number {
   return now;
 }
 
-/** State marks differ in shape as well as colour, so they read without colour. */
-export function StateGlyph({ row, size = 14 }: { row: Pick<SidebarRow, "state">; size?: number }) {
-  const box = { width: size, height: size };
-  switch (row.state) {
-    case "asks":
+/**
+ * The 12 px status slot (ADR 0048 B1, report 5.2). Marks differ in shape as well as colour,
+ * so they read without colour: a grey ring spinner, an amber dot, a white dot, a red "!", none.
+ */
+export function StateGlyph({ state }: { state: SidebarRowState }) {
+  switch (state) {
+    case "working":
       return (
-        <span aria-hidden className="flex shrink-0 items-center justify-center" style={box}>
-          <span className="h-[8px] w-[8px] rounded-full bg-[var(--status-warn)]" />
+        <span aria-hidden className="status-slot">
+          <span className="status-spinner" />
         </span>
       );
-    case "stopped":
+    case "needs-you":
       return (
-        <span
-          aria-hidden
-          className="flex shrink-0 items-center justify-center rounded-full border border-[var(--status-err)] text-[9px] font-bold leading-none text-[var(--status-err)]"
-          style={box}
-        >
+        <span aria-hidden className="status-slot">
+          <span className="status-dot-needs" />
+        </span>
+      );
+    case "done-unreviewed":
+      return (
+        <span aria-hidden className="status-slot">
+          <span className="status-dot-done" />
+        </span>
+      );
+    case "error":
+      // Red means error (principle P1): a state colour, not decoration.
+      return (
+        <span aria-hidden className="status-slot status-error" data-craft-allow-color="error">
           !
         </span>
       );
-    case "review":
-      return <Sparkles aria-hidden className="shrink-0 text-[var(--accent-fg)]" style={box} />;
-    case "working":
-      return (
-        <svg aria-hidden viewBox="0 0 16 16" className="shrink-0 animate-spin text-[var(--accent-fg)] [animation-duration:2.4s]" style={box}>
-          <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
-          <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" />
-        </svg>
-      );
-    case "finished":
-    case "changes":
-    case "ready":
-      return <Check aria-hidden className="shrink-0 text-[var(--status-ok)]" style={box} strokeWidth={2.4} />;
     default:
-      return <span aria-hidden className="shrink-0" style={box} />;
+      return <span aria-hidden className="status-slot" />;
   }
 }
 
-function PlanBar({ done, total }: { done: number; total: number }) {
-  const segments = Math.min(total, 6);
-  const filled = total <= 6 ? done : Math.round((done / total) * segments);
-  return (
-    <span className="flex shrink-0 items-center gap-1" title={`Plan: ${done} of ${total} steps done`}>
-      <span aria-hidden className="flex items-center gap-[2px]">
-        {Array.from({ length: segments }, (_, i) => (
-          <span
-            key={i}
-            className={`h-[6px] w-[5px] rounded-[1.5px] ${
-              i < filled ? "bg-[var(--accent-fg)]" : "border border-[var(--text-subtle)] opacity-60"
-            }`}
-          />
-        ))}
-      </span>
-      <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
-        <span className="sr-only">Plan </span>
-        {done}/{total}
-        <span className="sr-only"> steps done</span>
-      </span>
-    </span>
-  );
+/** Needs you and Done–unreviewed titles are 600; selection never changes the weight. */
+export function rowTitleClass(state: SidebarRowState): string {
+  return state === "needs-you" || state === "done-unreviewed" ? "font-semibold text-fg" : "font-normal text-fg-2";
+}
+
+/** The native tooltip: the full title, then the state and its detail. */
+export function rowTooltip(row: SidebarRow): string {
+  const parts = [row.stateLabel, row.line, row.progress ? `Plan ${row.progress.done}/${row.progress.total}` : undefined];
+  const agent = agentShortName(row.agent);
+  if (agent) parts.push(agent.name);
+  if (row.diff) parts.push(`+${row.diff.additions} −${row.diff.deletions}`);
+  if (row.readOnly) parts.push("Read-only");
+  if (row.thread.archivedAt) parts.push("Archived");
+  return `${row.thread.title}\n${parts.filter(Boolean).join(" · ")}`;
+}
+
+/** Trailing meta: elapsed while working, nothing while it waits on Luka, else relative time. */
+export function rowMeta(row: SidebarRow, now: number): string {
+  if (row.state === "needs-you") return "";
+  return row.live ? formatElapsed(row.since, now) : formatShortAge(row.since, now);
 }
 
 interface RowProps {
@@ -102,8 +99,106 @@ interface RowProps {
   onAskDelete: () => void;
   onConfirmDelete: () => void;
   onCancelDelete: () => void;
+  /** ADR 0048 B4 row actions; each shows only when its handler is given. */
+  onTogglePin?: () => void;
+  onToggleArchive?: () => void;
+  moveTargets?: ReadonlyArray<{ id: string; name: string }>;
+  onMove?: (workspaceId: string) => void;
 }
 
+/** The ⋯ menu (report 5.2): Pin, Rename, Move to project, Archive, Delete. */
+function ThreadMenu({
+  thread,
+  open,
+  onOpenChange,
+  onStartRename,
+  onAskDelete,
+  onTogglePin,
+  onToggleArchive,
+  moveTargets,
+  onMove
+}: {
+  thread: ThreadRecord;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onStartRename: () => void;
+  onAskDelete: () => void;
+  onTogglePin?: () => void;
+  onToggleArchive?: () => void;
+  moveTargets?: ReadonlyArray<{ id: string; name: string }>;
+  onMove?: (workspaceId: string) => void;
+}) {
+  const [moving, setMoving] = useState(false);
+  useEffect(() => {
+    if (!open) setMoving(false);
+  }, [open]);
+  const targets = (moveTargets ?? []).filter((w) => w.id !== thread.workspaceId);
+  const act = (fn: () => void) => () => {
+    onOpenChange(false);
+    fn();
+  };
+  return (
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label={`Actions for thread ${thread.title}`}
+          title="Thread actions"
+          className={`btn-icon btn-icon-sm absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70 ${
+            open ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="right" align="start" sideOffset={6} collisionPadding={12} className="menu anim-pop w-56 p-1">
+          {moving ? (
+            <>
+              <div className="menu-label">Move to project</div>
+              {targets.map((w) => (
+                <button key={w.id} type="button" className="menu-item" onClick={act(() => onMove?.(w.id))}>
+                  <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                </button>
+              ))}
+            </>
+          ) : (
+            <>
+              {onTogglePin && !thread.archivedAt && (
+                <button type="button" className="menu-item" onClick={act(onTogglePin)}>
+                  {thread.pinnedAt ? <PinOff aria-hidden className="h-4 w-4 text-fg-3" /> : <Pin aria-hidden className="h-4 w-4 text-fg-3" />}
+                  {thread.pinnedAt ? "Unpin" : "Pin"}
+                </button>
+              )}
+              <button type="button" className="menu-item" aria-keyshortcuts="F2" onClick={act(onStartRename)}>
+                <Pencil aria-hidden className="h-4 w-4 text-fg-3" />
+                Rename
+              </button>
+              {onMove && targets.length > 0 && (
+                <button type="button" className="menu-item" onClick={() => setMoving(true)}>
+                  <FolderInput aria-hidden className="h-4 w-4 text-fg-3" />
+                  Move to project…
+                </button>
+              )}
+              {onToggleArchive && (
+                <button type="button" className="menu-item" onClick={act(onToggleArchive)}>
+                  {thread.archivedAt ? <ArchiveRestore aria-hidden className="h-4 w-4 text-fg-3" /> : <Archive aria-hidden className="h-4 w-4 text-fg-3" />}
+                  {thread.archivedAt ? "Restore" : "Archive"}
+                </button>
+              )}
+              <button type="button" className="menu-item !text-danger-fg" onClick={act(onAskDelete)}>
+                <Trash2 aria-hidden className="h-4 w-4" />
+                Delete
+              </button>
+            </>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** One 28 px row on the Mac (44 px on touch): [status slot] [title] [meta or ⋯]. */
 function ThreadRow({
   row,
   now,
@@ -117,7 +212,11 @@ function ThreadRow({
   onFinishRename,
   onAskDelete,
   onConfirmDelete,
-  onCancelDelete
+  onCancelDelete,
+  onTogglePin,
+  onToggleArchive,
+  moveTargets,
+  onMove
 }: RowProps) {
   const t = row.thread;
   const inputRef = useRef<HTMLInputElement>(null);
@@ -134,8 +233,7 @@ function ThreadRow({
     // Only when rename starts; a new model title must not reset what Luka is typing.
   }, [renaming]);
 
-  const time = row.live ? formatElapsed(row.since, now) : formatShortAge(row.since, now);
-  const agent = agentShortName(row.agent);
+  const meta = rowMeta(row, now);
 
   const finish = (value: string | null) => {
     if (finished.current) return;
@@ -152,13 +250,15 @@ function ThreadRow({
 
   return (
     <div
-      className={`group relative flex items-start rounded-[10px] transition-colors ${
-        active ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]"
+      data-craft="sidebar-row"
+      data-state={row.state}
+      className={`group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors lg:h-[var(--row-h)] ${
+        active ? "bg-surface-selected" : "hover:bg-surface-hover"
       }`}
     >
       {renaming ? (
-        <div className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 py-1.5 pl-2.5 pr-1 lg:min-h-[36px]">
-          <StateGlyph row={row} />
+        <div className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 pr-1">
+          <StateGlyph state={row.state} />
           <FieldWithCopy value={draft} label="thread name" className="min-w-0 flex-1">
             <input
               ref={inputRef}
@@ -177,7 +277,7 @@ function ThreadRow({
                 }
               }}
               onBlur={() => finish(draft)}
-              className="field !h-8 !min-h-0 w-full min-w-0 !py-0 !pl-2 !pr-8 text-[13.5px]"
+              className="field !h-6 !min-h-0 w-full min-w-0 !py-0 !pl-2 !pr-8 text-ui"
             />
           </FieldWithCopy>
         </div>
@@ -188,78 +288,33 @@ function ThreadRow({
           onKeyDown={onRowKey}
           aria-current={active ? "page" : undefined}
           aria-keyshortcuts="F2"
-          className="min-h-[44px] min-w-0 flex-1 rounded-[10px] py-2 pl-2.5 pr-1 text-left lg:min-h-0 lg:py-[7px]"
+          title={rowTooltip(row)}
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm pl-2 pr-2 text-left"
         >
-          <span className="flex items-center gap-2">
-            <StateGlyph row={row} />
-            <span className="sr-only">{row.stateLabel}: </span>
-            <span
-              key={t.title}
-              className={`min-w-0 animate-[fade-in_240ms_ease-out] flex-1 truncate text-[13.5px] ${
-                active ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
-              }`}
-            >
-              {t.title}
-            </span>
-            {row.readOnly && (
-              <span
-                className="shrink-0 rounded-[5px] border border-[var(--border-hairline)] px-1 text-[10px] leading-[15px] text-[var(--text-muted)]"
-                title="Read-only: the agent can read files but not change them"
-              >
-                Read-only
-              </span>
-            )}
-            {time && (
-              <span
-                className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-subtle)] transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
-                aria-hidden={row.live ? true : undefined}
-              >
-                {time}
-              </span>
-            )}
+          <StateGlyph state={row.state} />
+          <span className="sr-only">{row.stateLabel}: </span>
+          <span key={t.title} className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui ${rowTitleClass(row.state)}`}>
+            {t.title}
           </span>
-          {row.line && (
-            <span className="mt-0.5 flex items-center gap-2 pl-[22px] text-[11.5px]">
-              <span
-                className={`min-w-0 flex-1 truncate ${
-                  row.group === "needs" ? "text-[var(--text-secondary)]" : "text-[var(--text-muted)]"
-                }`}
-                title={row.line}
-              >
-                {row.line}
-              </span>
-              {row.progress && <PlanBar done={row.progress.done} total={row.progress.total} />}
-              {agent && (
-                <span
-                  className="shrink-0 rounded-[4px] bg-[var(--bg-card)] px-1 font-mono text-[10px] leading-[15px] text-[var(--text-muted)]"
-                  title={agent.name}
-                >
-                  <span aria-hidden>{agent.short}</span>
-                  <span className="sr-only">, {agent.name}</span>
-                </span>
-              )}
-              {row.diff && (
-                <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
-                  <span className="text-[var(--status-ok)]">+{row.diff.additions}</span>{" "}
-                  <span className="text-[var(--status-err)]">−{row.diff.deletions}</span>
-                  <span className="sr-only">
-                    {" "}
-                    lines: {row.diff.additions} added, {row.diff.deletions} removed
-                  </span>
-                </span>
-              )}
+          {row.line && <span className="sr-only">. {row.line}</span>}
+          {meta && (
+            <span
+              className="shrink-0 font-mono text-meta tabular-nums text-fg-3 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
+              aria-hidden={row.live ? true : undefined}
+            >
+              {meta}
             </span>
           )}
         </button>
       )}
 
       {!renaming && confirmingDelete && (
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-[8px] bg-[var(--bg-sidebar)] pl-1">
+        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-surface-sidebar pl-1">
           <button
             type="button"
             onClick={onConfirmDelete}
             aria-label={`Confirm delete thread ${t.title}`}
-            className="min-h-[32px] rounded-md bg-[var(--diff-del-bg)] px-2 text-[11px] font-medium text-[var(--status-err)] hover:opacity-90 [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
+            className="h-6 rounded-sm bg-diff-del-bg px-2 text-caption font-medium text-danger-fg hover:opacity-90 [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
           >
             Delete
           </button>
@@ -267,68 +322,28 @@ function ThreadRow({
             type="button"
             onClick={onCancelDelete}
             aria-label="Cancel delete"
-            className="min-h-[32px] rounded-md px-1.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-active)] [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
+            className="h-6 rounded-sm px-1.5 text-caption text-fg-3 hover:bg-surface-selected [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
           >
             No
           </button>
         </div>
       )}
 
-      {!renaming && !confirmingDelete && menuOpen && (
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-[8px] bg-[var(--bg-sidebar)] pl-1 shadow-[var(--shadow-elevated)]">
-          <button
-            type="button"
-            onClick={onStartRename}
-            className="min-h-[44px] rounded-md px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-active)]"
-          >
-            Rename
-          </button>
-          <button
-            type="button"
-            onClick={onAskDelete}
-            className="min-h-[44px] rounded-md px-3 text-[12px] font-medium text-[var(--status-err)] hover:bg-[var(--bg-active)]"
-          >
-            Delete
-          </button>
-          <button type="button" onClick={onToggleMenu} aria-label="Close thread actions" className="btn-icon !h-11 !w-9">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
-
-      {!renaming && !confirmingDelete && !menuOpen && (
-        <>
-          {/* Pointer: icons on hover or focus. */}
-          <div className="pointer-events-none absolute right-1 top-[5px] flex items-center gap-0.5 opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 lg:top-[3px] [@media(hover:none)]:hidden">
-            <button
-              type="button"
-              onClick={onStartRename}
-              aria-label={`Rename thread ${t.title}`}
-              title="Rename (F2)"
-              className="btn-icon btn-icon-sm !h-7 !w-7 bg-[var(--bg-hover)]"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onAskDelete}
-              aria-label={`Delete thread ${t.title}`}
-              className="btn-icon btn-icon-sm !h-7 !w-7 bg-[var(--bg-hover)] hover:!text-[var(--status-err)]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          {/* Touch: one quiet button that opens Rename and Delete. */}
-          <button
-            type="button"
-            onClick={onToggleMenu}
-            aria-label={`Actions for thread ${t.title}`}
-            aria-expanded={false}
-            className="btn-icon !hidden !h-11 !w-9 shrink-0 self-center opacity-70 [@media(hover:none)]:!inline-flex"
-          >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-        </>
+      {!renaming && !confirmingDelete && (
+        // Hover (or focus) swaps the meta for one ⋯ button; on touch it is always there.
+        <ThreadMenu
+          thread={t}
+          open={menuOpen}
+          onOpenChange={(open) => {
+            if (open !== menuOpen) onToggleMenu();
+          }}
+          onStartRename={onStartRename}
+          onAskDelete={onAskDelete}
+          onTogglePin={onTogglePin}
+          onToggleArchive={onToggleArchive}
+          moveTargets={moveTargets}
+          onMove={onMove}
+        />
       )}
     </div>
   );
@@ -341,7 +356,19 @@ interface SidebarThreadListProps {
   onSelectThread: (thread: ThreadRecord) => void;
   onDeleteThread: (threadId: string) => void;
   onRenameThread?: (threadId: string, title: string) => void;
+  /** ADR 0048 B4 row actions. */
+  onPinThread?: (threadId: string, pinned: boolean) => void;
+  onArchiveThread?: (threadId: string, archived: boolean) => void;
+  onMoveThread?: (threadId: string, workspaceId: string) => void;
+  moveTargets?: ReadonlyArray<{ id: string; name: string }>;
+  /** A project's own list under its row: no group heading, no folding. */
+  headerless?: boolean;
+  /** Rows beyond this many hide behind "Show N more" (newest first). */
+  limit?: number;
 }
+
+/** The Needs you and Running sections lead with a row-sized summary: glyph, label, count (report 5.2). */
+const SUMMARY_GLYPH: Record<string, SidebarRowState> = { needs: "needs-you", working: "working" };
 
 export function SidebarThreadList({
   groups,
@@ -349,8 +376,15 @@ export function SidebarThreadList({
   isThreadView,
   onSelectThread,
   onDeleteThread,
-  onRenameThread
+  onRenameThread,
+  onPinThread,
+  onArchiveThread,
+  onMoveThread,
+  moveTargets,
+  headerless = false,
+  limit
 }: SidebarThreadListProps) {
+  const [showAll, setShowAll] = useState(false);
   const baseId = useId();
   const [held, setHeld] = useState<SidebarPlacement | null>(null);
   const hovering = useRef(false);
@@ -359,8 +393,8 @@ export function SidebarThreadList({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
-  const [folded, setFolded] = useState<Set<SidebarGroupId>>(() => readFoldedGroups());
-  const toggleGroup = (id: SidebarGroupId) =>
+  const [folded, setFolded] = useState<Set<string>>(() => readFoldedGroups());
+  const toggleGroup = (id: string) =>
     setFolded((prev) => {
       const next = toggleFolded(prev, id);
       writeFoldedGroups(next);
@@ -373,7 +407,7 @@ export function SidebarThreadList({
   }, [confirmDeleteId]);
 
   const shown = useMemo(() => (held ? holdSidebarPlacement(held, groups) : groups), [held, groups]);
-  const anyLive = groups.some((g) => g.id === "working");
+  const anyLive = groups.some((g) => g.rows.some((r) => r.live));
   const now = useNow(anyLive);
 
   // Renaming holds the layout too, so the field never jumps away under the cursor.
@@ -388,7 +422,7 @@ export function SidebarThreadList({
   return (
     <div
       ref={containerRef}
-      className="space-y-3"
+      className={headerless ? "" : "space-y-3"}
       onPointerEnter={(e) => {
         if (e.pointerType === "touch") return;
         hovering.current = true;
@@ -412,35 +446,61 @@ export function SidebarThreadList({
       {shown.map((group) => {
         const headingId = `${baseId}-${group.id}`;
         const listId = `${headingId}-rows`;
-        const isFolded = folded.has(group.id);
+        const isFolded = !headerless && folded.has(group.id);
+        const cap = limit !== undefined && !showAll ? limit : Infinity;
+        const visibleRows = group.rows.slice(0, cap);
+        const hiddenCount = group.rows.length - visibleRows.length;
         return (
-          <div key={group.id} role="group" aria-labelledby={headingId}>
-            <h3 className="px-1">
-              <button
-                type="button"
-                id={headingId}
-                aria-expanded={!isFolded}
-                aria-controls={listId}
-                title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
-                onClick={() => toggleGroup(group.id)}
-                className="flex min-h-[44px] w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] motion-reduce:transition-none sm:min-h-[24px]"
-              >
-                <ChevronDown
-                  aria-hidden
-                  className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${isFolded ? "-rotate-90" : ""}`}
-                />
-                {group.label}
-                {(group.id !== "earlier" || isFolded) && (
-                  <span className="font-mono tabular-nums text-[var(--text-subtle)]">
+          <div key={group.id} role="group" {...(headerless ? { "aria-label": group.label } : { "aria-labelledby": headingId })}>
+            {headerless ? null : SUMMARY_GLYPH[group.id] ? (
+              <h3>
+                <button
+                  type="button"
+                  id={headingId}
+                  data-craft="sidebar-row"
+                  aria-expanded={!isFolded}
+                  aria-controls={listId}
+                  title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
+                  onClick={() => toggleGroup(group.id)}
+                  className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui font-semibold text-fg transition-colors hover:bg-surface-hover lg:h-[var(--row-h)]"
+                >
+                  <StateGlyph state={SUMMARY_GLYPH[group.id]!} />
+                  <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                  <span className={`font-mono text-meta tabular-nums ${group.id === "needs" ? "text-attention" : "text-fg-3"}`}>
                     <span className="sr-only">, </span>
                     {group.rows.length}
                   </span>
-                )}
-                {isFolded && <span className="sr-only">, folded</span>}
-              </button>
-            </h3>
+                  {isFolded && <span className="sr-only">, folded</span>}
+                </button>
+              </h3>
+            ) : (
+              <h3 className="px-1">
+                <button
+                  type="button"
+                  id={headingId}
+                  aria-expanded={!isFolded}
+                  aria-controls={listId}
+                  title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
+                  onClick={() => toggleGroup(group.id)}
+                  className="flex min-h-[44px] w-full items-center gap-1.5 rounded-sm px-1.5 text-left text-caption font-semibold uppercase tracking-[0.06em] text-fg-3 transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-fg motion-reduce:transition-none sm:min-h-[24px]"
+                >
+                  <ChevronDown
+                    aria-hidden
+                    className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${isFolded ? "-rotate-90" : ""}`}
+                  />
+                  {group.label}
+                  {(group.id !== "earlier" || isFolded) && (
+                    <span className="font-mono tabular-nums text-fg-3">
+                      <span className="sr-only">, </span>
+                      {group.rows.length}
+                    </span>
+                  )}
+                  {isFolded && <span className="sr-only">, folded</span>}
+                </button>
+              </h3>
+            )}
             <div id={listId} hidden={isFolded} className="space-y-0.5">
-              {group.rows.map((row) => (
+              {visibleRows.map((row) => (
                 <ThreadRow
                   key={row.thread.id}
                   row={row}
@@ -472,8 +532,23 @@ export function SidebarThreadList({
                     onDeleteThread(row.thread.id);
                   }}
                   onCancelDelete={() => setConfirmDeleteId(null)}
+                  onTogglePin={onPinThread ? () => onPinThread(row.thread.id, !row.thread.pinnedAt) : undefined}
+                  onToggleArchive={onArchiveThread ? () => onArchiveThread(row.thread.id, !row.thread.archivedAt) : undefined}
+                  moveTargets={moveTargets}
+                  onMove={onMoveThread ? (ws) => onMoveThread(row.thread.id, ws) : undefined}
                 />
               ))}
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  data-craft="sidebar-row"
+                  onClick={() => setShowAll(true)}
+                  className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)]"
+                >
+                  <span aria-hidden className="status-slot" />
+                  Show {hiddenCount} older…
+                </button>
+              )}
             </div>
           </div>
         );

@@ -1,7 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyToClipboard } from "../utils/format.ts";
-import { haptic } from "../utils/haptics.ts";
+import { hapticFor } from "../utils/haptics.ts";
 
 interface CopyFieldButtonProps {
   value: string;
@@ -37,7 +37,7 @@ export function CopyFieldButton({
       timerRef.current = null;
     }
     const ok = await copyToClipboard(value);
-    haptic(ok ? "success" : "error");
+    hapticFor(ok ? "copy" : "copy-failed");
     setStatus(ok ? "copied" : "error");
     timerRef.current = setTimeout(() => {
       setStatus("idle");
@@ -63,10 +63,10 @@ export function CopyFieldButton({
       title={status === "copied" ? "Copied" : `Copy ${label}`}
       className={`btn-icon btn-icon-sm hit-44 shrink-0 ${compact ? "!h-7 !w-7" : "!h-8 !w-8"} ${
         status === "copied"
-          ? "text-[var(--status-ok)]"
+          ? "text-success-fg"
           : status === "error"
-            ? "text-[var(--status-err)]"
-            : "text-[var(--text-muted)]"
+            ? "text-danger-fg"
+            : "text-fg-3"
       } ${className}`}
     >
       {status === "copied" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -96,7 +96,7 @@ export function FieldWithCopy({
           value={value}
           label={label}
           compact
-          className={`!absolute right-1.5 ${multiline ? "top-1.5" : "top-1/2 -translate-y-1/2"} bg-[var(--bg-card)]/90 backdrop-blur-sm`}
+          className={`!absolute right-1.5 ${multiline ? "top-1.5" : "top-1/2 -translate-y-1/2"} bg-surface-raised/90 backdrop-blur-sm`}
         />
       )}
     </div>

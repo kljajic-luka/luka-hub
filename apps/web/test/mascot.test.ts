@@ -99,8 +99,8 @@ describe("mascot mood derivation (first-person voice)", () => {
     expect(longTest.narration).not.toContain("vitest");
   });
 
-  it("defines labels for all 8 mascot states", () => {
-    expect(MASCOT_STATES).toHaveLength(8);
+  it("defines labels for all 9 mascot states", () => {
+    expect(MASCOT_STATES).toHaveLength(9);
     for (const st of MASCOT_STATES) {
       expect(typeof MASCOT_STATE_LABELS[st]).toBe("string");
       expect(MASCOT_STATE_LABELS[st].length).toBeGreaterThan(0);

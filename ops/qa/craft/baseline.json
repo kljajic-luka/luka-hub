@@ -1,0 +1,4 @@
+{
+  "note": "Token-lint violations that existed before their slice cleaned them (ADR 0048). Only ever shrinks.",
+  "counts": {}
+}

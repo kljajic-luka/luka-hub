@@ -302,7 +302,8 @@ describe("HTTP/SSE Hono server", () => {
       workspaces: Array<{ id: string }>;
       discovered: Array<{ name: string; path: string; registered: boolean }>;
     };
-    expect(listBody.workspaces.map((w) => w.id)).toEqual(["global"]);
+    // Every hub has the Global Brain and the Scratch project (ADR 0048 B4).
+    expect(listBody.workspaces.map((w) => w.id)).toEqual(["global", "scratch"]);
     expect(listBody.discovered.map((d) => d.name)).toEqual(["hub-client"]);
 
     // Reject outside allowlist
@@ -2042,6 +2043,15 @@ describe("HTTP/SSE Hono server", () => {
     expect(midData?.activeRun?.state.model).toBe("claude-sonnet-4-6");
     expect(midData?.activeRun?.state.activity[0]).toMatchObject({ kind: "thinking", title: "Comparing options" });
 
+    // Thread status (ADR 0048 A5): Working while live, Needs you when it ends on a question.
+    const statusOf = async () => {
+      const active = (await (await fetch(`${baseUrl}/api/runs/active`)).json()) as {
+        threadStatuses: Array<{ threadId: string; status: string; reason: string | null }>;
+      };
+      return active.threadStatuses.find((s) => s.threadId === thread.id);
+    };
+    expect((await statusOf())?.status).toBe("working");
+
     release();
     const sseText = await (await streamReq).text();
     const runMatch = /event: run\ndata: ([^\n]+)/.exec(sseText);
@@ -2053,6 +2063,7 @@ describe("HTTP/SSE Hono server", () => {
     expect(runPayload.userMessageId).toBe(midData?.messages[0]?.id);
     expect(donePayload.messageId).toBeTruthy();
     expect(donePayload.questions).toHaveLength(1);
+    expect(await statusOf()).toMatchObject({ status: "needs-you", reason: "question" });
 
     // Persisted messageId from done event immediately saves answers in SQLite
     const ansRes = await fetch(`${baseUrl}/api/messages/${donePayload.messageId}/answers`, {
@@ -2061,6 +2072,7 @@ describe("HTTP/SSE Hono server", () => {
       body: JSON.stringify({ answers: { q1: ["Fast"] } })
     });
     expect(ansRes.status).toBe(200);
+    expect(await statusOf()).toBeUndefined();
   });
 
   it("saves answers with the accepted follow-up, and rejects duplicate submissions", async () => {
@@ -2108,6 +2120,65 @@ describe("HTTP/SSE Hono server", () => {
     expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual(answers);
     expect(db.listMessages(thread.id).filter((message) => message.role === "user").map((message) => message.content))
       .toEqual([prompt]);
+  });
+
+  it("pins, archives and moves threads, and keeps Scratch read-only (ADR 0048 B4)", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const thread = db.createThread({ workspaceId: "global", title: "Brainstorm names", mode: "edit" });
+    const order = db.getThread(thread.id)!.updatedAt;
+    const patch = (body: Record<string, unknown>) => fetch(`${baseUrl}/api/threads/${thread.id}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    });
+    const pinned = (await (await patch({ pinned: true })).json()) as { thread: { pinnedAt: string | null; updatedAt: string } };
+    expect(pinned.thread.pinnedAt).toBeTruthy();
+    expect(pinned.thread.updatedAt).toBe(order);
+    const archived = (await (await patch({ archived: true })).json()) as { thread: { archivedAt: string | null; pinnedAt: string | null } };
+    expect(archived.thread).toMatchObject({ pinnedAt: null });
+    expect(archived.thread.archivedAt).toBeTruthy();
+    expect((await patch({ workspaceId: "nowhere" })).status).toBe(404);
+    const moved = (await (await patch({ workspaceId: "scratch", archived: false })).json()) as { thread: { workspaceId: string; mode: string; archivedAt: string | null } };
+    expect(moved.thread).toMatchObject({ workspaceId: "scratch", mode: "ask", archivedAt: null });
+    db.updateThread(thread.id, { worktreePath: "/tmp/wt" });
+    expect((await patch({ workspaceId: "global" })).status).toBe(409);
+  });
+
+  it("answers a short question from the menu bar as the same turn the app sends (ADR 0048 B3)", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const thread = db.createThread({ workspaceId: "global", title: "Click sound" });
+    const long = db.createThread({ workspaceId: "global", title: "Many options" });
+    const question = db.addMessage({
+      threadId: thread.id, role: "assistant", agent: "claude", content: "Which click?",
+      metadata: { questions: [{ id: "click", question: "Woodblock or rimshot?", options: [{ label: "Woodblock", recommended: true }, { label: "Rimshot" }] }] }
+    });
+    db.addMessage({
+      threadId: long.id, role: "assistant", agent: "claude", content: "Pick one.",
+      metadata: { questions: [{ id: "c", question: "Colour?", options: [{ label: "A" }, { label: "B" }, { label: "C" }, { label: "D" }] }] }
+    });
+    db.threadStatus.apply(thread.id, { type: "run-finished", outcome: "done", wait: "question" });
+    db.threadStatus.apply(long.id, { type: "run-finished", outcome: "done", wait: "question" });
+
+    const list = (await (await fetch(`${baseUrl}/api/needs-you`)).json()) as {
+      items: Array<{ threadId: string; messageId: string | null; choices: Array<{ id: string; label: string; recommended?: boolean }> }>;
+    };
+    const item = list.items.find((i) => i.threadId === thread.id)!;
+    expect(item.messageId).toBe(question.id);
+    expect(item.choices).toEqual([{ id: "Woodblock", label: "Woodblock", recommended: true }, { id: "Rimshot", label: "Rimshot" }]);
+    expect(list.items.find((i) => i.threadId === long.id)?.choices).toEqual([]);
+
+    const answer = (threadId: string, body: Record<string, unknown>) => fetch(`${baseUrl}/api/needs-you/${threadId}/answer`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    });
+    expect((await answer(thread.id, { messageId: "old", choice: "Rimshot" })).status).toBe(409);
+    expect((await answer(thread.id, { messageId: question.id, choice: "Cowbell" })).status).toBe(400);
+    expect((await answer(long.id, { messageId: list.items.find((i) => i.threadId === long.id)!.messageId, choice: "A" })).status).toBe(400);
+
+    const ok = await answer(thread.id, { messageId: question.id, choice: "Rimshot" });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ok: true, threadId: thread.id });
+    expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual({ click: "Rimshot" });
+    expect(db.listMessages(thread.id).filter((m) => m.role === "user").map((m) => m.content))
+      .toEqual(['My choice for "Woodblock or rimshot?": Rimshot']);
+    expect((await answer(thread.id, { messageId: question.id, choice: "Rimshot" })).status).not.toBe(200);
   });
 
   it("includes pending retro and distill review items in GET /api/runs/active", async () => {

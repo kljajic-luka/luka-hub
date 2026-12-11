@@ -39,3 +39,33 @@ export function toggleSidebarCollapsed(
   writeSidebarCollapsed(next, storage);
   return next;
 }
+
+/** Sidebar width (ADR 0048 B4, report slice 8): drag between 220 and 360 px, remembered. */
+export const SIDEBAR_WIDTH_KEY = "luka_hub_sidebar_width";
+export const SIDEBAR_WIDTH_MIN = 220;
+export const SIDEBAR_WIDTH_MAX = 360;
+export const SIDEBAR_WIDTH_DEFAULT = 264;
+
+export function clampSidebarWidth(px: number): number {
+  if (!Number.isFinite(px)) return SIDEBAR_WIDTH_DEFAULT;
+  return Math.round(Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, px)));
+}
+
+export function readSidebarWidth(storage?: StorageLike | null): number {
+  const store = resolveStorage(storage);
+  try {
+    const raw = store?.getItem(SIDEBAR_WIDTH_KEY);
+    return raw ? clampSidebarWidth(Number(raw)) : SIDEBAR_WIDTH_DEFAULT;
+  } catch {
+    return SIDEBAR_WIDTH_DEFAULT;
+  }
+}
+
+export function writeSidebarWidth(px: number, storage?: StorageLike | null): void {
+  const store = resolveStorage(storage);
+  try {
+    store?.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(px)));
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}

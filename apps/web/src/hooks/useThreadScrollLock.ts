@@ -1,24 +1,21 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
-type ScrollLock = "PINNED" | "DETACHED" | "REANCHORING";
+type ScrollLock = "PINNED" | "DETACHED";
 type ScrollIntent = "up" | "down" | "none";
 const BOTTOM_THRESHOLD = 28;
 
 export function nextScrollLock(
   current: ScrollLock,
-  event: "upward-intent" | "toward-bottom" | "jump" | "resize" | "anchor-start" | "anchor-end",
+  event: "upward-intent" | "toward-bottom" | "jump" | "resize",
   bottomDistance = Infinity
 ): ScrollLock {
   switch (event) {
     case "jump":
       return "PINNED";
     case "upward-intent":
-    case "anchor-end":
       return "DETACHED";
     case "toward-bottom":
       return current === "DETACHED" && bottomDistance <= BOTTOM_THRESHOLD ? "PINNED" : current;
-    case "anchor-start":
-      return current === "DETACHED" ? "REANCHORING" : current;
     case "resize":
       return current;
   }
@@ -30,6 +27,35 @@ function bottomDistance(el: HTMLElement) {
 
 function pinElement(el: HTMLElement) {
   el.scrollTop = el.scrollHeight - el.clientHeight;
+}
+
+/**
+ * Scroll anchoring of our own (ADR 0048 C3, report P11). WKWebView before Safari 27 has no
+ * `overflow-anchor`, so the thread turns the native one off everywhere and keeps the line
+ * at the top of the viewport still itself: the anchor is the small element under the top
+ * edge, stored as its offset from the content's top (which scrolling doesn't change), and
+ * any layout change that moves it is taken back out of `scrollTop` before the frame paints.
+ */
+type Anchor = { node: Element; offset: number };
+
+function offsetIn(node: Element, content: HTMLElement) {
+  return node.getBoundingClientRect().top - content.getBoundingClientRect().top;
+}
+
+export function findScrollAnchor(el: HTMLElement, content: HTMLElement): Anchor | null {
+  const box = el.getBoundingClientRect();
+  const column = content.getBoundingClientRect();
+  const xs = [0.5, 0.3, 0.7].map((f) => column.left + column.width * f);
+  let fallback: Element | null = null;
+  for (const dy of [2, 16, 40, 80]) {
+    for (const x of xs) {
+      const node = document.elementFromPoint(x, box.top + dy);
+      if (!node || node === content || !content.contains(node)) continue;
+      if (node.getBoundingClientRect().height <= box.height / 2) return { node, offset: offsetIn(node, content) };
+      fallback ??= node;
+    }
+  }
+  return fallback ? { node: fallback, offset: offsetIn(fallback, content) } : null;
 }
 
 function nestedScrollerCanScroll(target: EventTarget | null, main: HTMLElement, direction: ScrollIntent) {
@@ -47,7 +73,7 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
   const [isPinned, setIsPinned] = useState(true);
   const savedPositions = useRef(new Map<string, number>());
   const restoredThread = useRef<string | null>(null);
-  const stopAnchor = useRef<(() => void) | null>(null);
+  const anchor = useRef<Anchor | null>(null);
   const downwardIntentUntil = useRef(0);
 
   const dispatch = useCallback((event: Parameters<typeof nextScrollLock>[1], distance?: number) => {
@@ -58,7 +84,7 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
   }, []);
 
   const jumpToLatest = useCallback((moveFocus = false) => {
-    stopAnchor.current?.();
+    anchor.current = null;
     downwardIntentUntil.current = 0;
     dispatch("jump");
     const el = scrollRef.current;
@@ -79,7 +105,7 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
 
   // History navigation is a deliberate request to read a specific earlier turn.
   const navigateToHistory = useCallback((target: HTMLElement, block: ScrollLogicalPosition) => {
-    stopAnchor.current?.();
+    anchor.current = null;
     downwardIntentUntil.current = 0;
     target.scrollIntoView({ block, behavior: "instant" });
     const el = scrollRef.current;
@@ -113,8 +139,26 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     let scrollbarPointer: number | undefined;
     let previousScrollTop = el.scrollTop;
 
+    let anchorFrame = 0;
+    // Takes any layout shift since the anchor was taken back out of scrollTop, then re-takes
+    // the anchor. Offsets are from the content's top, so scrolling itself never counts.
+    const settleAnchor = () => {
+      anchorFrame = 0;
+      if (lock.current === "PINNED") {
+        anchor.current = null;
+        return;
+      }
+      const a = anchor.current;
+      if (a?.node.isConnected && content.contains(a.node)) {
+        const delta = offsetIn(a.node, content) - a.offset;
+        if (Math.abs(delta) >= 0.5) {
+          el.scrollTop += delta;
+          previousScrollTop = el.scrollTop;
+        }
+      }
+      anchor.current = findScrollAnchor(el, content);
+    };
     const setIntent = (direction: ScrollIntent) => {
-      stopAnchor.current?.();
       downwardIntentUntil.current = direction === "down" ? performance.now() + 250 : 0;
       if (direction === "up") dispatch("upward-intent");
     };
@@ -169,10 +213,13 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
         }
       }
       previousScrollTop = top;
+      if (lock.current !== "PINNED" && !anchorFrame) anchorFrame = requestAnimationFrame(settleAnchor);
     };
 
+    // Runs after layout and before paint, so a correction is never seen.
     const observer = new ResizeObserver(() => {
       if (lock.current === "PINNED") pinElement(el);
+      else settleAnchor();
     });
     observer.observe(el);
     observer.observe(content);
@@ -184,8 +231,10 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     window.addEventListener("pointerup", onPointerEnd);
     window.addEventListener("pointercancel", onPointerEnd);
     el.addEventListener("scroll", onScroll, { passive: true });
+    settleAnchor();
     return () => {
-      stopAnchor.current?.();
+      cancelAnimationFrame(anchorFrame);
+      anchor.current = null;
       observer.disconnect();
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
@@ -198,36 +247,14 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     };
   }, [dispatch, jumpToLatest, threadKey]);
 
-  const preserveAnchorDuringToggle = useCallback((panel: HTMLElement | null, toggle: () => void) => {
+  // Folding a row is a layout change like any other: re-take the anchor first, and the
+  // ResizeObserver above keeps the reader's line still while the row animates.
+  const preserveAnchorDuringToggle = useCallback((_panel: HTMLElement | null, toggle: () => void) => {
     const el = scrollRef.current;
-    if (!el || !panel || lock.current === "PINNED" || CSS.supports("overflow-anchor", "auto") ||
-        panel.getBoundingClientRect().bottom > el.getBoundingClientRect().top) {
-      toggle();
-      return;
-    }
-
-    stopAnchor.current?.();
-    downwardIntentUntil.current = 0;
-    dispatch("anchor-start");
-    let height = panel.getBoundingClientRect().height;
-    const compensate = () => {
-      const nextHeight = panel.getBoundingClientRect().height;
-      el.scrollTop += nextHeight - height;
-      height = nextHeight;
-    };
-    const observer = new ResizeObserver(compensate);
-    observer.observe(panel);
-    const finish = () => {
-      observer.disconnect();
-      window.clearTimeout(timeout);
-      stopAnchor.current = null;
-      dispatch("anchor-end");
-    };
-    const timeout = window.setTimeout(finish, 320);
-    stopAnchor.current = finish;
+    const content = contentRef.current;
+    if (el && content && lock.current !== "PINNED") anchor.current = findScrollAnchor(el, content);
     toggle();
-    compensate();
-  }, [dispatch]);
+  }, []);
 
   return {
     scrollRef, contentRef, isPinned, jumpToLatest, saveScrollPosition, forgetScrollPosition,

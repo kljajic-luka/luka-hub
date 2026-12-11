@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Check, Copy, History, Loader2, Mic, Moon, Play, RotateCcw, Square, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   deleteVoiceRecording,
   fetchVoiceRecordingBlob,
@@ -722,31 +722,38 @@ export function VoiceButton({
 
   if (status === null && !browserReason) return null;
 
+  // The mic keeps its 32 px slot in every phase (ADR 0048 C6): the timer and the progress float
+  // above it, so no composer control moves while you dictate.
+  let micSlot: ReactNode = null;
   if (phase === "recording") {
-    return (
-      <span className="mr-1 inline-flex items-center gap-1">
-        {isTouchDevice() && !native && (
-          <button
-            type="button"
-            onClick={() => setPocket(true)}
-            aria-label="Pocket mode"
-            title="Pocket mode: black screen, ignores touches, keeps recording"
-            className="hit-44 inline-flex h-8 items-center gap-1 rounded-full bg-[var(--bg-active)] px-2.5 text-[12.5px] text-[var(--text-primary)]"
-          >
-            <Moon className="h-3.5 w-3.5" />
-            Pocket
-          </button>
-        )}
+    micSlot = (
+      <span className="relative mr-1 inline-flex">
+        <span className="absolute bottom-full right-0 mb-2 inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface-overlay pl-2.5 pr-1 text-meta tabular-nums text-fg shadow-[var(--shadow-elevated)]">
+          <span className="voice-dot h-2 w-2 rounded-full bg-danger" aria-hidden />
+          <span>{formatVoiceElapsed(elapsed)}</span>
+          {isTouchDevice() && !native ? (
+            <button
+              type="button"
+              onClick={() => setPocket(true)}
+              aria-label="Pocket mode"
+              title="Pocket mode: black screen, ignores touches, keeps recording"
+              className="hit-44 inline-flex h-6 items-center gap-1 rounded-full px-2 text-caption text-fg-2 hover:bg-surface-hover"
+            >
+              <Moon className="h-3 w-3" />
+              Pocket
+            </button>
+          ) : (
+            <span className="pr-1.5" />
+          )}
+        </span>
         <button
           type="button"
           onClick={stop}
           aria-label="Stop dictation"
           title="Stop and transcribe (⌘⇧Space)"
-          className="hit-44 inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--bg-active)] pl-2.5 pr-3 text-[13px] tabular-nums text-[var(--text-primary)] transition-opacity hover:opacity-85"
+          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-selected text-fg transition-opacity hover:opacity-85"
         >
-          <span className="voice-dot h-2 w-2 rounded-full bg-[var(--status-err)]" aria-hidden />
-          {formatVoiceElapsed(elapsed)}
-          <Square className="ml-0.5 h-3 w-3 fill-current" />
+          <Square className="h-3 w-3 fill-current" />
         </button>
         {pocket && (
           <PocketMode
@@ -756,18 +763,6 @@ export function VoiceButton({
             onExit={() => setPocket(false)}
           />
         )}
-      </span>
-    );
-  }
-
-  if (phase === "transcribing" && progress && progress.total > 1) {
-    return (
-      <span
-        className="mr-1 inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--bg-active)] px-2.5 text-[12.5px] tabular-nums text-[var(--text-secondary)]"
-        aria-live="polite"
-      >
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        {progress.done}/{progress.total}
       </span>
     );
   }
@@ -792,12 +787,28 @@ export function VoiceButton({
     </button>
   );
 
-  if (!hasSaved || busy) {
-    return <span className="mr-1 inline-flex items-center">{micButton}</span>;
+  if (!micSlot) {
+    micSlot = phase === "transcribing" && progress && progress.total > 1 ? (
+      <span className="relative mr-1 inline-flex">
+        <span
+          className="absolute bottom-full right-0 mb-2 inline-flex h-7 items-center whitespace-nowrap rounded-full bg-surface-overlay px-2.5 text-meta tabular-nums text-fg-2 shadow-[var(--shadow-elevated)]"
+          aria-live="polite"
+        >
+          Transcribing {progress.done}/{progress.total}
+        </span>
+        {micButton}
+      </span>
+    ) : (
+      <span className="mr-1 inline-flex">{micButton}</span>
+    );
   }
 
+  if (!hasSaved) return micSlot;
+
+  // Recent recordings sit at the start of the composer's right-hand controls (`order-first`):
+  // appearing there moves nothing that is already on screen.
   return (
-    <span className="mr-1 inline-flex items-center gap-0.5">
+    <>
       <Popover.Root
         open={recentOpen}
         onOpenChange={(open) => {
@@ -815,11 +826,11 @@ export function VoiceButton({
               attentionCount > 0 ? `Recent recordings (${attentionCount} untranscribed)` : "Recent recordings"
             }
             title={`Recent recordings (${recent.length + pending.length})`}
-            className="btn-icon btn-icon-sm hit-44 relative !h-8 !w-8"
+            className="btn-icon btn-icon-sm hit-44 relative order-first !h-8 !w-8"
           >
             <History className="h-[16px] w-[16px]" />
             {attentionCount > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--status-warn)] px-1 text-[10px] font-semibold text-black">
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-attention px-1 text-caption font-semibold text-black">
                 {attentionCount}
               </span>
             )}
@@ -834,8 +845,8 @@ export function VoiceButton({
             className="menu anim-pop w-[min(22rem,calc(100vw-24px))] p-1.5"
           >
             <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
-              <span className="text-[11.5px] font-medium text-[var(--text-subtle)]">Recent recordings</span>
-              <span className="text-[11px] text-[var(--text-subtle)]">Kept {retentionDays} days</span>
+              <span className="text-caption font-medium text-fg-3">Recent recordings</span>
+              <span className="text-caption text-fg-3">Kept {retentionDays} days</span>
             </div>
 
             <div className="max-h-[min(24rem,60dvh)] overflow-y-auto">
@@ -843,22 +854,22 @@ export function VoiceButton({
                 <>
                   <div className="menu-label">On this device</div>
                   {pending.map((rec) => (
-                    <div key={rec.id} className="rounded-[9px] px-2.5 py-2 hover:bg-[var(--bg-hover)]">
+                    <div key={rec.id} className="rounded-md px-2.5 py-2 hover:bg-surface-hover">
                       <div className="flex items-center gap-2">
                         <span className="min-w-0 flex-1">
-                          <span className="block text-[13px] font-medium">
+                          <span className="block text-ui font-medium">
                             {formatVoiceWhen(rec.createdAt)}
                             {rec.seconds ? ` · ${formatVoiceElapsed(rec.seconds)}` : ""}
                           </span>
                           {rec.lastError && (
-                            <span className="block truncate text-[11.5px] text-[var(--status-warn)]">
+                            <span className="block truncate text-caption text-attention">
                               {rec.lastError}
                             </span>
                           )}
                         </span>
                         <button
                           type="button"
-                          className="btn btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7"
+                          className="btn btn-sm min-h-[44px] !px-2 !text-meta sm:min-h-0 sm:!h-7"
                           onClick={() => void retryPending(rec)}
                         >
                           <RotateCcw className="h-3 w-3" />
@@ -884,28 +895,28 @@ export function VoiceButton({
                 const isPlaying = playingId === rec.id;
                 const isLoadingAudio = loadingAudioId === rec.id;
                 return (
-                  <div key={rec.id} className="rounded-[9px] px-2.5 py-2 hover:bg-[var(--bg-hover)]">
+                  <div key={rec.id} className="rounded-md px-2.5 py-2 hover:bg-surface-hover">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium">
+                        <div className="flex flex-wrap items-center gap-1.5 text-ui font-medium">
                           <span>{formatVoiceWhen(rec.createdAt)}</span>
                           {typeof rec.seconds === "number" && rec.seconds > 0 && (
-                            <span className="tabular-nums text-[var(--text-secondary)]">
+                            <span className="tabular-nums text-fg-2">
                               · {formatVoiceElapsed(rec.seconds)}
                             </span>
                           )}
                           {tag && (
-                            <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--status-warn)]">
+                            <span className="rounded-full bg-surface-selected px-1.5 py-0.5 text-caption font-medium text-attention">
                               {tag}
                             </span>
                           )}
                         </div>
                         {rec.transcript ? (
-                          <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--text-secondary)]">
+                          <p className="mt-0.5 line-clamp-2 text-meta leading-snug text-fg-2">
                             {rec.transcript}
                           </p>
                         ) : rec.lastError ? (
-                          <p className="mt-0.5 truncate text-[11.5px] text-[var(--status-warn)]">{rec.lastError}</p>
+                          <p className="mt-0.5 truncate text-caption text-attention">{rec.lastError}</p>
                         ) : null}
                       </div>
 
@@ -925,7 +936,7 @@ export function VoiceButton({
                         <>
                           <button
                             type="button"
-                            className="btn btn-sm min-h-[44px] !px-2.5 !text-[12px] sm:min-h-0 sm:!h-7"
+                            className="btn btn-sm min-h-[44px] !px-2.5 !text-meta sm:min-h-0 sm:!h-7"
                             onClick={() => {
                               onTranscript(rec.transcript as string);
                               setRecentOpen(false);
@@ -935,7 +946,7 @@ export function VoiceButton({
                           </button>
                           <button
                             type="button"
-                            className="btn btn-ghost btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7"
+                            className="btn btn-ghost btn-sm min-h-[44px] !px-2 !text-meta sm:min-h-0 sm:!h-7"
                             onClick={() => void copyTranscript(rec)}
                           >
                             {copiedId === rec.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
@@ -947,7 +958,7 @@ export function VoiceButton({
                       <button
                         type="button"
                         disabled={isLoadingAudio}
-                        className="btn btn-ghost btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7"
+                        className="btn btn-ghost btn-sm min-h-[44px] !px-2 !text-meta sm:min-h-0 sm:!h-7"
                         onClick={() => void togglePlayback(rec)}
                       >
                         {isLoadingAudio ? (
@@ -965,8 +976,8 @@ export function VoiceButton({
                           type="button"
                           className={
                             rec.status === "transcribed"
-                              ? "btn btn-ghost btn-sm min-h-[44px] !px-2 !text-[12px] sm:min-h-0 sm:!h-7"
-                              : "btn btn-sm min-h-[44px] !px-2.5 !text-[12px] sm:min-h-0 sm:!h-7"
+                              ? "btn btn-ghost btn-sm min-h-[44px] !px-2 !text-meta sm:min-h-0 sm:!h-7"
+                              : "btn btn-sm min-h-[44px] !px-2.5 !text-meta sm:min-h-0 sm:!h-7"
                           }
                           onClick={() => void retryHubRecording(rec)}
                         >
@@ -986,7 +997,7 @@ export function VoiceButton({
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
-      {micButton}
-    </span>
+      {micSlot}
+    </>
   );
 }

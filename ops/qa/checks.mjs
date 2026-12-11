@@ -7,19 +7,19 @@ import path from "node:path";
 import process from "node:process";
 
 /**
- * QA kit: the four repo checks with a short summary (ADR 0028).
+ * QA kit: the repo checks with a short summary (ADR 0028), plus the craft gate (ADR 0048).
  *
- * Runs `typecheck`, `lint`, `test` and `build` in order and prints one line per check.
+ * Runs `typecheck`, `lint`, `test`, `build` and `craft` in order and prints one line per check.
  * The full output goes to a log file; on a failure only its last lines are printed. Agents
- * pay for every line of tool output they read, so a green run costs four lines, not four
+ * pay for every line of tool output they read, so a green run costs five lines, not five
  * hundred.
  *
- *   node ops/qa/checks.mjs                 all four
+ *   node ops/qa/checks.mjs                 all five
  *   node ops/qa/checks.mjs --only lint,test
  *   node ops/qa/checks.mjs --log /tmp/checks.log
  */
 
-const ALL = ["typecheck", "lint", "test", "build"];
+const ALL = ["typecheck", "lint", "test", "build", "craft"];
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 
 function parse(argv) {
@@ -48,7 +48,7 @@ function run(script, log) {
 
 const o = parse(process.argv.slice(2));
 if (o.help) {
-  console.log("Usage: node ops/qa/checks.mjs [--only typecheck,lint,test,build] [--log FILE]");
+  console.log("Usage: node ops/qa/checks.mjs [--only typecheck,lint,test,build,craft] [--log FILE]");
   process.exit(0);
 }
 fs.writeFileSync(o.log, "");

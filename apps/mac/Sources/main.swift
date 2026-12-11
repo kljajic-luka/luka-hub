@@ -3,7 +3,12 @@ import IOKit.pwr_mgt
 import UserNotifications
 import WebKit
 
-private let hubPort = 3001
+/// 3001 unless `LUKA_HUB_PORT` says otherwise (the QA launch probe uses a throwaway hub).
+private let hubPort = Int(ProcessInfo.processInfo.environment["LUKA_HUB_PORT"] ?? "") ?? 3001
+/// When set, the app records what its web view shows from reveal on, writes it here as JSON
+/// and quits (`ops/qa/launch-probe.mjs`, ADR 0048 A4).
+private let launchProbePath = ProcessInfo.processInfo.environment["LUKA_HUB_LAUNCH_PROBE"]
+private let launchStart = Date()
 private let hubBaseURL = URL(string: "http://127.0.0.1:\(hubPort)/")!
 private let hubHealthURL = URL(string: "http://127.0.0.1:\(hubPort)/api/health")!
 private let hubActiveRunsURL = URL(string: "http://127.0.0.1:\(hubPort)/api/runs/active")!
@@ -105,6 +110,23 @@ actor ServerSupervisor {
       return data
     } catch {
       return nil
+    }
+  }
+
+  /// POST a JSON body with the hub token; returns the status (0 when unreachable) and body.
+  func postJSON(url: URL, body: [String: Any], timeout: TimeInterval) async -> (status: Int, data: Data?) {
+    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    if let token = authToken() {
+      req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
+    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    do {
+      let (data, resp) = try await session.data(for: req)
+      return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+    } catch {
+      return (0, nil)
     }
   }
 
@@ -296,7 +318,7 @@ final class WindowController: NSObject, NSWindowDelegate {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate, UNUserNotificationCenterDelegate {
   private var window: NSWindow!
   private var webView: WKWebView!
   private let windowController = WindowController()
@@ -308,6 +330,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   private var pendingDeepLink: String?
   private var sleepAssertionID: IOPMAssertionID = 0
   private var findQuery: String = ""
+  /// The window stays hidden until a page posts `firstPaint` (ADR 0048 A4), so a cold
+  /// launch never shows a white or unstyled frame.
+  private var revealed = false
 
   private var repoRoot: String {
     if let envRoot = ProcessInfo.processInfo.environment["LUKA_HUB_ROOT"], !envRoot.isEmpty {
@@ -352,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     setupWindowAndWebView()
     NSApp.activate(ignoringOtherApps: true)
     preventIdleSleep()
+    startNeedsYouPolling()
 
     let sup = supervisor!
     Task { [weak self] in
@@ -438,16 +464,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   // MARK: - Menu Bar Status Item
 
   private func setupStatusBar() {
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     if let button = item.button {
       if let symbol = NSImage(systemSymbolName: "circle.inset.filled", accessibilityDescription: "Luka Hub") {
         symbol.isTemplate = true
         button.image = symbol
+        button.imagePosition = .imageLeading
       } else {
         button.title = "LH"
       }
     }
     let menu = NSMenu()
+    menu.delegate = self
+    item.menu = menu
+    statusItem = item
+    rebuildStatusMenu(menu)
+  }
+
+  // MARK: - Menu bar Needs you (ADR 0048 B3)
+
+  /// One waiting thread from `GET /api/needs-you`, oldest first.
+  private struct NeedsYouEntry {
+    let threadId: String
+    let title: String
+    let project: String
+    let line: String
+    let messageId: String?
+    let choices: [(id: String, label: String, recommended: Bool)]
+  }
+
+  private var needsYouItems: [NeedsYouEntry] = []
+  /// View → Show/Hide Inspector (ADR 0048 D1); its title follows the page's `inspector` message.
+  private var inspectorMenuItem: NSMenuItem?
+  private var answeringThreads = Set<String>()
+
+  nonisolated func menuNeedsUpdate(_ menu: NSMenu) {
+    MainActor.assumeIsolated {
+      rebuildStatusMenu(menu)
+      refreshNeedsYou()
+    }
+  }
+
+  /// Needs you first: each waiting thread opens with one click, and short questions and plans
+  /// get their answers right under it (Luka's rule: plan approval, or one single-choice
+  /// question with two or three options). The app's own items follow.
+  private func rebuildStatusMenu(_ menu: NSMenu) {
+    menu.removeAllItems()
+    let header = NSMenuItem(title: needsYouItems.isEmpty ? "Nothing needs you" : "Needs you", action: nil, keyEquivalent: "")
+    header.isEnabled = false
+    menu.addItem(header)
+    for entry in needsYouItems {
+      let row = NSMenuItem(title: entry.title, action: #selector(openNeedsYouThread(_:)), keyEquivalent: "")
+      row.target = self
+      row.representedObject = entry.threadId
+      let detail = entry.project.isEmpty ? entry.line : "\(entry.project) · \(entry.line)"
+      row.toolTip = detail
+      if #available(macOS 14.4, *) {
+        row.subtitle = detail
+      }
+      if let dot = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: "Needs you") {
+        let tinted = dot.withSymbolConfiguration(.init(pointSize: 7, weight: .regular).applying(.init(paletteColors: [.systemOrange])))
+        row.image = tinted
+      }
+      menu.addItem(row)
+      if answeringThreads.contains(entry.threadId) {
+        let sending = NSMenuItem(title: "Sending…", action: nil, keyEquivalent: "")
+        sending.isEnabled = false
+        sending.indentationLevel = 1
+        menu.addItem(sending)
+        continue
+      }
+      for choice in entry.choices {
+        let answer = NSMenuItem(title: choice.recommended ? "\(choice.label) (recommended)" : choice.label, action: #selector(answerNeedsYou(_:)), keyEquivalent: "")
+        answer.target = self
+        answer.indentationLevel = 1
+        answer.representedObject = ["threadId": entry.threadId, "messageId": entry.messageId ?? "", "choice": choice.id, "title": entry.title]
+        menu.addItem(answer)
+      }
+    }
+    menu.addItem(.separator())
     menu.addItem(withTitle: "Show Luka Hub", action: #selector(showMainWindow(_:)), keyEquivalent: "")
     menu.addItem(withTitle: "Home Inbox", action: #selector(openHome(_:)), keyEquivalent: "")
     menu.addItem(withTitle: "Auto-runs", action: #selector(openAutoRuns(_:)), keyEquivalent: "")
@@ -455,11 +550,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     menu.addItem(withTitle: "Open Server Log…", action: #selector(openLogsFolder(_:)), keyEquivalent: "")
     menu.addItem(.separator())
     menu.addItem(withTitle: "Quit Luka Hub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    item.menu = menu
-    statusItem = item
+  }
+
+  @objc private func openNeedsYouThread(_ sender: NSMenuItem) {
+    guard let tid = sender.representedObject as? String else { return }
+    showMainWindow(nil)
+    dispatchDeepLink("lukahub://thread/\(tid)")
+  }
+
+  /// Sends the answer through the hub without opening the app; the hub starts the agent's turn.
+  @objc private func answerNeedsYou(_ sender: NSMenuItem) {
+    guard let info = sender.representedObject as? [String: String],
+          let tid = info["threadId"], let choice = info["choice"], let sup = supervisor else { return }
+    let url = hubBaseURL.appendingPathComponent("api/needs-you/\(tid)/answer")
+    answeringThreads.insert(tid)
+    Task { @MainActor [weak self] in
+      let (status, data) = await sup.postJSON(url: url, body: ["messageId": info["messageId"] ?? "", "choice": choice], timeout: 20)
+      guard let self else { return }
+      self.answeringThreads.remove(tid)
+      if (200..<300).contains(status) {
+        self.needsYouItems.removeAll { $0.threadId == tid }
+        self.setNeedsYouCount(self.needsYouItems.count)
+      } else {
+        let obj = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let reason = (obj?["error"] as? String) ?? "The hub did not answer."
+        self.postLocalNotification(title: "Couldn't answer “\(info["title"] ?? "the thread")”", body: "\(reason) Opened it in Luka Hub.", tag: "answer-\(tid)")
+        self.showMainWindow(nil)
+        self.dispatchDeepLink("lukahub://thread/\(tid)")
+      }
+      self.refreshNeedsYou()
+    }
+  }
+
+  private func postLocalNotification(title: String, body: String, tag: String) {
+    guard isBundledApp else { return }
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.userInfo = ["tag": tag]
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "luka-\(tag)", content: content, trigger: nil))
+  }
+
+  private func parseNeedsYou(_ raw: [[String: Any]]) -> [NeedsYouEntry] {
+    raw.compactMap { obj in
+      guard let tid = obj["threadId"] as? String else { return nil }
+      let choices = (obj["choices"] as? [[String: Any]] ?? []).compactMap { c -> (id: String, label: String, recommended: Bool)? in
+        guard let id = c["id"] as? String, let label = c["label"] as? String else { return nil }
+        return (id, label, (c["recommended"] as? Bool) ?? false)
+      }
+      return NeedsYouEntry(
+        threadId: tid,
+        title: (obj["title"] as? String) ?? "Thread",
+        project: (obj["workspaceName"] as? String) ?? "",
+        line: (obj["line"] as? String) ?? "",
+        messageId: obj["messageId"] as? String,
+        choices: choices
+      )
+    }
   }
 
   @objc private func showMainWindow(_ sender: Any?) {
+    revealed = true
+    window.alphaValue = 1
+    webView?.setValue(true, forKey: "windowOcclusionDetectionEnabled")
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
@@ -512,6 +665,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.setValue(false, forKey: "drawsBackground")
+    // WebKit pauses rendering in a window it thinks nobody can see, which includes the invisible
+    // window below; switched back on at reveal so a covered window still saves power.
+    webView.setValue(false, forKey: "windowOcclusionDetectionEnabled")
 
     applyTheme(UserDefaults.standard.string(forKey: "hubTheme") ?? "dark")
 
@@ -521,30 +677,128 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         guard let self else { return }
         if let t = nextTitle, !t.isEmpty {
           self.window.title = t
-          self.updateDockBadge(forTitle: t)
         }
       }
     }
 
     window.contentView?.addSubview(webView)
+    // On screen but invisible: WebKit only runs requestAnimationFrame for a visible window, so the
+    // page can paint (and send `firstPaint`) before anyone sees it.
+    window.alphaValue = 0
+    window.orderFront(nil)
     showSplash(message: "Starting Luka Hub...")
-    window.makeKeyAndOrderFront(nil)
+    // Revealed by the first page's `firstPaint` message; this only guards a page that never sends it.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.revealWindow(by: "timeout") }
   }
 
-  private func updateDockBadge(forTitle title: String) {
-    if title.hasPrefix("?") {
-      NSApp.dockTile.badgeLabel = "?"
-      statusItem?.button?.title = "?"
-    } else if title.hasPrefix("!") {
-      NSApp.dockTile.badgeLabel = "!"
-      statusItem?.button?.title = "!"
-    } else if title.hasPrefix("✓") {
-      NSApp.dockTile.badgeLabel = "✓"
-      statusItem?.button?.title = ""
-    } else {
-      NSApp.dockTile.badgeLabel = nil
-      statusItem?.button?.title = ""
+  private var revealedBy = ""
+
+  private func revealWindow(by reason: String) {
+    guard !revealed else { return }
+    revealedBy = reason
+    revealed = true
+    window.alphaValue = 1
+    webView.setValue(true, forKey: "windowOcclusionDetectionEnabled")
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    if let path = launchProbePath { startLaunchProbe(path: path) }
+  }
+
+  // MARK: - Launch probe (QA only)
+
+  /// Snapshots the web view every frame for 2.5 s after reveal. Each frame samples nine points
+  /// (transparent pixels count as the window background, which is what the screen shows) and
+  /// counts the ones lighter than the dark canvas could ever be. Then it writes JSON and quits.
+  private func startLaunchProbe(path: String) {
+    let revealMs = Int(Date().timeIntervalSince(launchStart) * 1000)
+    let theme = UserDefaults.standard.string(forKey: "hubTheme") ?? "dark"
+    let end = Date().addingTimeInterval(2.5)
+    var frames: [[String: Any]] = []
+    func tick() {
+      let cfg = WKSnapshotConfiguration()
+      cfg.afterScreenUpdates = false
+      webView.takeSnapshot(with: cfg) { [weak self] image, _ in
+        guard let self else { return }
+        frames.append([
+          "ms": Int(Date().timeIntervalSince(launchStart) * 1000),
+          "page": self.webView.url?.scheme == "http" ? "hub" : "splash",
+          "light": self.lightSamples(image)
+        ])
+        if Date() < end {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { tick() }
+        } else {
+          let out: [String: Any] = ["revealMs": revealMs, "revealedBy": self.revealedBy, "theme": theme, "frames": frames]
+          if let data = try? JSONSerialization.data(withJSONObject: out) {
+            try? data.write(to: URL(fileURLWithPath: path))
+          }
+          exit(0)
+        }
+      }
     }
+    tick()
+  }
+
+  private func lightSamples(_ image: NSImage?) -> Int {
+    guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return -1 }
+    let rep = NSBitmapImageRep(cgImage: cg)
+    let bg = window.backgroundColor.usingColorSpace(.sRGB) ?? .black
+    var light = 0
+    for fx in [0.1, 0.5, 0.9] {
+      for fy in [0.1, 0.5, 0.9] {
+        let x = Int(Double(rep.pixelsWide - 1) * fx)
+        let y = Int(Double(rep.pixelsHigh - 1) * fy)
+        guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+        let a = c.alphaComponent
+        let rr = c.redComponent * a + bg.redComponent * (1 - a)
+        let gg = c.greenComponent * a + bg.greenComponent * (1 - a)
+        let bb = c.blueComponent * a + bg.blueComponent * (1 - a)
+        if 0.2126 * rr + 0.7152 * gg + 0.0722 * bb > 0.5 { light += 1 }
+      }
+    }
+    return light
+  }
+
+
+  // MARK: - Needs you (ADR 0048 B2): the Dock badge is the count of threads waiting on Luka.
+
+  private var needsYouTimer: Timer?
+  private(set) var needsYouCount = 0
+
+  /// The page posts the count as soon as it changes; this poll keeps the badge right while the
+  /// window is closed or WebKit throttles the hidden page. Both read the hub's status store.
+  private func startNeedsYouPolling() {
+    needsYouTimer?.invalidate()
+    let timer = Timer(timeInterval: 15, repeats: true) { [weak self] _ in
+      Task { @MainActor in self?.refreshNeedsYou() }
+    }
+    timer.tolerance = 3
+    RunLoop.main.add(timer, forMode: .common)
+    needsYouTimer = timer
+  }
+
+  func refreshNeedsYou() {
+    guard let sup = supervisor else { return }
+    let url = hubBaseURL.appendingPathComponent("api/needs-you")
+    Task { @MainActor [weak self] in
+      guard let data = await sup.fetchData(url: url, timeout: 4),
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let count = obj["count"] as? Int, let self else { return }
+      self.needsYouItems = self.parseNeedsYou(obj["items"] as? [[String: Any]] ?? [])
+      self.setNeedsYouCount(count)
+      if let menu = self.statusItem?.menu { self.rebuildStatusMenu(menu) }
+    }
+  }
+
+  private func setNeedsYouCount(_ count: Int) {
+    let n = max(0, count)
+    needsYouCount = n
+    let label = n == 0 ? nil : (n > 99 ? "99+" : String(n))
+    NSApp.dockTile.badgeLabel = label
+    // The same count sits next to the menu bar icon (ADR 0048 B3).
+    statusItem?.button?.title = label.map { " \($0)" } ?? ""
+    statusItem?.button?.setAccessibilityLabel(n == 0 ? "Luka Hub" : "Luka Hub, \(n) need you")
+    // The page's count can move before the poll does; fetch the list so the menu matches.
+    if n != needsYouItems.count { refreshNeedsYou() }
   }
 
   private func dispatchDeepLink(_ urlString: String) {
@@ -569,22 +823,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     <style>
       body {
         margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-        background: \(light ? "#fbfbfa" : "#0b0b0d"); color: \(light ? "#1a1a1e" : "#ededef");
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        background: \(light ? "#fbfcfd" : "#131316"); color: \(light ? "#1a1a1e" : "#ebebee");
+        font-family: system-ui, -apple-system, sans-serif; cursor: default; user-select: none;
       }
       .card { text-align: center; max-width: 380px; padding: 24px; }
-      .dot {
-        width: 14px; height: 14px; border-radius: 50%; background: #8b8cff;
-        margin: 0 auto 14px; opacity: 0.9;
-      }
-      p { margin: 0; font-size: 13px; color: #9a9aa3; }
+      p { margin: 0; font-size: 13px; color: \(light ? "#62626a" : "#97979e"); }
     </style>
     </head>
     <body>
       <div class="card">
-        <div class="dot"></div>
         <p>\(escaped)</p>
       </div>
+      <script>\(firstPaintScript)</script>
     </body>
     </html>
     """
@@ -602,20 +852,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     <style>
       body {
         margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-        background: \(light ? "#fbfbfa" : "#0b0b0d"); color: \(light ? "#18181b" : "#ededef");
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        background: \(light ? "#fbfcfd" : "#131316"); color: \(light ? "#1a1a1e" : "#ebebee");
+        font-family: system-ui, -apple-system, sans-serif; cursor: default; user-select: none;
       }
       .box {
         max-width: 440px;
-        background: \(light ? "#ffffff" : "#141418");
-        border: 1px solid \(light ? "rgba(20,20,24,0.1)" : "rgba(255,255,255,0.1)");
-        border-radius: 16px; padding: 24px;
+        background: \(light ? "#ffffff" : "#1b1b1f");
+        border: 1px solid \(light ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.07)");
+        border-radius: 12px; padding: 24px;
       }
       h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
-      p { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: \(light ? "#565660" : "#a8a8b2"); white-space: pre-wrap; }
+      p { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: \(light ? "#525259" : "#b5b5bb"); white-space: pre-wrap; user-select: text; }
       button {
-        border: 0; border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 600;
-        background: \(light ? "#5450e0" : "#8b8cff"); color: \(light ? "#ffffff" : "#0b0b0d"); cursor: pointer;
+        border: 0; border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600;
+        background: \(light ? "#5d55c6" : "#6764c7"); color: #ffffff; cursor: default;
       }
     </style>
     </head>
@@ -625,11 +875,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         <p>\(escapeHTML(detail))</p>
         <button onclick="window.webkit.messageHandlers.lukaMac.postMessage('restart')">Restart Server</button>
       </div>
+      <script>\(firstPaintScript)</script>
     </body>
     </html>
     """
     webView.loadHTMLString(html, baseURL: nil)
   }
+
+  /// Posts `firstPaint` after two animation frames, when the page has really painted (report 6 item 7).
+  private let firstPaintScript = "requestAnimationFrame(function(){requestAnimationFrame(function(){window.webkit.messageHandlers.lukaMac.postMessage({cmd:'firstPaint'});});});"
 
   private let bridgeScript = WKUserScript(
     source: """
@@ -669,9 +923,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   private func applyTheme(_ theme: String) {
     let light = theme == "light"
+    // The canvas token (`--color-surface-canvas`, ADR 0048 A1): #fbfcfd light, #131316 dark.
     let bgColor = light
-      ? NSColor(srgbRed: 251.0 / 255.0, green: 251.0 / 255.0, blue: 250.0 / 255.0, alpha: 1.0)
-      : NSColor(srgbRed: 11.0 / 255.0, green: 11.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0)
+      ? NSColor(srgbRed: 251.0 / 255.0, green: 252.0 / 255.0, blue: 253.0 / 255.0, alpha: 1.0)
+      : NSColor(srgbRed: 19.0 / 255.0, green: 19.0 / 255.0, blue: 22.0 / 255.0, alpha: 1.0)
     window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
     window.backgroundColor = bgColor
     webView?.underPageBackgroundColor = bgColor
@@ -682,6 +937,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let originHost = message.frameInfo.securityOrigin.host.lowercased()
     let fromLocalHost = originHost == "127.0.0.1" || originHost == "localhost"
     let fromErrorPage = message.frameInfo.securityOrigin.protocol == "about" || originHost.isEmpty
+
+    if let body = message.body as? [String: Any], body["cmd"] as? String == "firstPaint",
+       message.frameInfo.isMainFrame, fromErrorPage || fromLocalHost {
+      revealWindow(by: fromLocalHost ? "hub firstPaint" : "splash firstPaint")
+      return
+    }
+
+    // Point-and-note (ADR 0048 A7): a PNG of one element's area, handed back to the page.
+    if let body = message.body as? [String: Any], body["cmd"] as? String == "craftSnapshot",
+       message.frameInfo.isMainFrame, fromLocalHost,
+       let id = body["id"] as? Int,
+       let x = body["x"] as? Double, let y = body["y"] as? Double,
+       let w = body["w"] as? Double, let h = body["h"] as? Double, w > 0, h > 0 {
+      let config = WKSnapshotConfiguration()
+      config.rect = CGRect(x: x, y: y, width: w, height: h)
+      webView.takeSnapshot(with: config) { [weak self] image, _ in
+        var dataUrl = ""
+        if let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+          dataUrl = "data:image/png;base64," + png.base64EncodedString()
+        }
+        self?.webView.evaluateJavaScript("window.__lukaCraftSnapshot && window.__lukaCraftSnapshot(\(id), '\(dataUrl)')")
+      }
+      return
+    }
 
     if let cmd = message.body as? String, cmd == "restart", fromErrorPage || fromLocalHost {
       pendingErrorShown = false
@@ -709,6 +989,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     if cmd == "theme", let theme = body["theme"] as? String {
       applyTheme(theme)
+    } else if cmd == "needsYou", let count = body["count"] as? Int {
+      setNeedsYouCount(count)
+    } else if cmd == "inspector", let open = body["open"] as? Bool {
+      inspectorMenuItem?.title = open ? "Hide Inspector" : "Show Inspector"
     } else if cmd == "notify", isBundledApp {
       let title = (body["title"] as? String) ?? "Luka Hub"
       let text = (body["body"] as? String) ?? ""
@@ -960,6 +1244,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
   }
 
+  @objc private func newThread(_ sender: Any?) {
+    showMainWindow(nil)
+    webView?.evaluateJavaScript("window.__lukaNewThread && window.__lukaNewThread();")
+  }
+
+  @objc private func toggleInspector(_ sender: Any?) {
+    webView?.evaluateJavaScript("window.__lukaToggleInspector && window.__lukaToggleInspector();")
+  }
+
+  @objc private func toggleSidebar(_ sender: Any?) {
+    webView?.evaluateJavaScript("window.__lukaToggleSidebar && window.__lukaToggleSidebar();")
+  }
+
   @objc private func reloadPage(_ sender: Any?) {
     if webView.url?.host == "127.0.0.1" || webView.url?.host == "localhost" {
       webView.reload()
@@ -1017,6 +1314,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "Quit Luka Hub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
+    let fileItem = NSMenuItem()
+    mainMenu.addItem(fileItem)
+    let fileMenu = NSMenu(title: "File")
+    fileItem.submenu = fileMenu
+    // ⌘N starts a thread (ADR 0048 B5); the page does the rest.
+    fileMenu.addItem(withTitle: "New Thread", action: #selector(newThread(_:)), keyEquivalent: "n")
+
     let editItem = NSMenuItem()
     mainMenu.addItem(editItem)
     let editMenu = NSMenu(title: "Edit")
@@ -1046,6 +1350,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
     viewMenu.addItem(withTitle: "Actual Size", action: #selector(resetZoom(_:)), keyEquivalent: "0")
     viewMenu.addItem(.separator())
+    // ⌃⌘S, the Mac convention for the sidebar (ADR 0048 B4).
+    let sidebarItem = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar(_:)), keyEquivalent: "s")
+    sidebarItem.keyEquivalentModifierMask = [.command, .control]
+    // ⌥⌘I, Apple's Show Inspector (ADR 0048 D1, report 5.4). Instant, like every keyboard toggle.
+    let inspectorItem = viewMenu.addItem(withTitle: "Show Inspector", action: #selector(toggleInspector(_:)), keyEquivalent: "i")
+    inspectorItem.keyEquivalentModifierMask = [.command, .option]
+    inspectorMenuItem = inspectorItem
     let fs = viewMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     fs.keyEquivalentModifierMask = [.command, .control]
 

@@ -7,3 +7,7 @@ dist/
 *.tsbuildinfo
 .claude/launch.json
 qa-shots/
+qa-gallery/
+
+# Design render output (sheets, icon variants); the sources are committed, the PNGs are not
+design/**/out/

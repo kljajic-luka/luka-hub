@@ -7,7 +7,25 @@
  * no-op: the page never falls back to `navigator.vibrate`.
  */
 
+import HAPTIC_MAP from "../craft/haptics.json";
+
 export type HapticKind = "light" | "medium" | "selection" | "success" | "warning" | "error";
+
+/** Named moments that play a haptic; the kind for each lives in `craft/haptics.json` (ADR 0048 A6). */
+export type HapticEvent = keyof typeof HAPTIC_MAP;
+
+export const HAPTIC_EVENTS = Object.keys(HAPTIC_MAP) as HapticEvent[];
+
+/** The Craft Lab tries kinds live; null restores the saved map. Never persisted here. */
+let overrides: Partial<Record<HapticEvent, HapticKind>> | null = null;
+
+export function setHapticOverrides(next: Partial<Record<HapticEvent, HapticKind>> | null): void {
+  overrides = next;
+}
+
+export function hapticKindFor(event: HapticEvent): HapticKind {
+  return overrides?.[event] ?? (HAPTIC_MAP[event] as HapticKind);
+}
 
 interface MessageHandler {
   postMessage: (message: unknown) => Promise<unknown> | void;
@@ -39,4 +57,12 @@ export function haptic(
   } catch {
     // An old app build without the handler: haptics are a nicety, never an error.
   }
+}
+
+/** Plays the haptic tuned for this moment. */
+export function hapticFor(
+  event: HapticEvent,
+  win: Window | undefined = typeof window === "undefined" ? undefined : window
+): void {
+  haptic(hapticKindFor(event), win);
 }

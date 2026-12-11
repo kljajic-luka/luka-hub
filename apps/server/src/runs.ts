@@ -88,7 +88,8 @@ export function upsertRunActivity(
     toolDurationMs?: number;
     toolOutput?: string;
   },
-  maxItems = 200
+  maxItems = 200,
+  now = Date.now()
 ): void {
   if (ev.type === "thinking" && ev.text) {
     const last = list[list.length - 1];
@@ -96,9 +97,11 @@ export function upsertRunActivity(
       if (last.title.length < 1600) {
         last.title = `${last.title}${ev.text}`.slice(0, 1600);
       }
+      // ADR 0048 C1: "Thought for Ns" is the span from the first to the last thinking chunk.
+      if (typeof last.startedAt === "number") last.durationMs = Math.max(0, now - last.startedAt);
       return;
     }
-    list.push({ kind: "thinking", title: ev.text.slice(0, 1600) });
+    list.push({ kind: "thinking", title: ev.text.slice(0, 1600), startedAt: now });
     if (list.length > maxItems) list.splice(0, list.length - maxItems);
     return;
   }
@@ -384,11 +387,33 @@ class AgentRun {
   }
 }
 
+/** A thread run started or ended (ADR 0048 A5: the thread status follows these). */
+export type RunLifecycleEvent =
+  | { phase: "start"; threadId: string; runId: string; startedAt: string }
+  | { phase: "end"; threadId: string; runId: string; startedAt: string; status: Exclude<RunStatus, "running"> };
+
 export class RunManager {
   private readonly runs = new Map<string, AgentRun>();
   private readonly reservedThreads = new Set<string>();
+  private readonly lifecycleListeners = new Set<(event: RunLifecycleEvent) => void>();
 
   constructor(private readonly retainFinishedMs = 15 * 60 * 1000) {}
+
+  /** Called on every thread run's start and end; a listener that throws never breaks the run. */
+  onLifecycle(listener: (event: RunLifecycleEvent) => void): () => void {
+    this.lifecycleListeners.add(listener);
+    return () => this.lifecycleListeners.delete(listener);
+  }
+
+  private notifyLifecycle(event: RunLifecycleEvent): void {
+    for (const listener of this.lifecycleListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Status bookkeeping must not fail a run.
+      }
+    }
+  }
 
   /** Synchronously reserves a thread before pre-run awaits to block duplicate concurrent runs. */
   tryReserveThread(threadId: string): boolean {
@@ -417,17 +442,24 @@ export class RunManager {
     }
     const run = new AgentRun(meta);
     this.runs.set(run.id, run);
+    const threadId = meta.threadId;
+    const startedAt = run.startedAt;
+    if (threadId) this.notifyLifecycle({ phase: "start", threadId, runId: run.id, startedAt });
+    const end = (status: Exclude<RunStatus, "running">) => {
+      run.finish(status);
+      if (threadId) this.notifyLifecycle({ phase: "end", threadId, runId: run.id, startedAt, status });
+    };
     void (async () => {
       try {
         await executor((event, data) => run.emit(event, data), run.controller.signal);
-        run.finish(run.controller.signal.aborted ? "cancelled" : "done");
+        end(run.controller.signal.aborted ? "cancelled" : "done");
       } catch (err) {
         run.emit("error", {
           type: "error",
           agent: meta.agent,
           error: err instanceof Error ? err.message : "Run failed"
         });
-        run.finish(run.controller.signal.aborted ? "cancelled" : "error");
+        end(run.controller.signal.aborted ? "cancelled" : "error");
       }
     })();
     return run.snapshot();

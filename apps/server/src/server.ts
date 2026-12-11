@@ -1,3 +1,4 @@
+import { CraftLabError, saveCraftTokens, validateCraftSave } from "./craftLab.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
@@ -109,9 +110,12 @@ import {
   type CaptureRequestBody,
   type ResolvedWorkspaceContext
 } from "./capture.js";
+import { listNeedsYou, menuAnswerTurn } from "./needsYou.js";
 import {
   HubDatabase,
+  isProjectColor,
   MAX_BOT_TURNS_PER_USER_MESSAGE,
+  PROJECT_COLORS,
   type MessageRecord,
   type ReviewItemStatus,
   type RunOutputKind,
@@ -242,7 +246,8 @@ import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } fro
 import { CompanySweeps, type CompanySweepsOptions } from "./company/scheduler.js";
 import { registerCompanyRoutes } from "./company/routes.js";
 import { CompanyBuilder, type CompanyBuilderOptions } from "./company/builder.js";
-import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
+import { craftNoteFinding } from "./autoRun/findings.js";
+import { AutoRunService, findingView, type AutoRunServiceOptions } from "./autoRun/service.js";
 import {
   getBranchPrStatus,
   mergeBranchPr,
@@ -280,6 +285,8 @@ export interface AppServerDeps {
    */
   alwaysEdit?: boolean;
   hubDir?: string;
+  /** Tests replace the Craft Lab's git and PR work (ADR 0048 A6). */
+  craftLabSave?: typeof saveCraftTokens;
   db?: HubDatabase;
   dbPath?: string;
   brainDir?: string;
@@ -702,9 +709,11 @@ export function createAppServer(deps: AppServerDeps) {
     brainDir: deps.brainDir ?? path.join(os.homedir(), "luka-brain"),
     projectsRoot: deps.projectsRoot ?? path.join(os.homedir(), "projects"),
     extraAllowedRoots: deps.extraAllowedRoots,
-    workspaceRepos: deps.workspaceRepos
+    workspaceRepos: deps.workspaceRepos,
+    scratchDir: path.join(hubDir, ".hub", "scratch")
   });
   workspaces.ensureGlobalWorkspace();
+  workspaces.ensureScratchWorkspace();
 
   const defaultMaxChars = deps.contextMaxChars ?? 16000;
   const defaultAutonomousTurnBudget = clampBatonTurnBudget(deps.autonomousTurnBudget);
@@ -804,6 +813,10 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const rawMode: ExecutionMode = opts.forceReadOnly ? "ask" : deps.alwaysEdit ? "edit" : requested;
 
+    if (opts.workspace.kind === "scratch") {
+      // Scratch (ADR 0048 B4): brainstorming in its own folder, always read-only.
+      return { executionMode: "ask", cwd: opts.workspace.path, activeThread: opts.thread };
+    }
     if (opts.workspace.kind !== "repo") {
       // Global Brain (Markdown, no worktree). Read-only unless alwaysEdit is on, in which
       // case agents edit the brain in place with the personal git identity.
@@ -1286,6 +1299,8 @@ export function createAppServer(deps: AppServerDeps) {
                 : {}),
               ...(opts.activity && opts.activity.length > 0 ? { activity: opts.activity } : {}),
               ...(opts.personaEngine ? personaFields : {}),
+              // ADR 0048 C1: the run footer's "Worked for" survives a reload.
+              ...(opts.durationMs > 0 ? { durationMs: opts.durationMs } : {}),
               usage: opts.usageSignal
             }
           : {
@@ -1319,6 +1334,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(safeContextUsage ? { contextUsage: safeContextUsage } : {}),
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
+              ...(opts.durationMs > 0 && !opts.pending ? { durationMs: opts.durationMs } : {}),
               ...(opts.extraMessageMetadata ?? {}),
               usage: opts.usageSignal
             }
@@ -1470,7 +1486,8 @@ export function createAppServer(deps: AppServerDeps) {
           workspaceName: opts.workspace.name,
           agentName: agentLabel,
           questionCount: Math.max(1, questions.length),
-          firstQuestion: questions[0]?.question
+          firstQuestion: questions[0]?.question,
+          wait: questions.length > 0 ? "question" : "plan"
         });
       } else if (cleanedText && !opts.suppressDoneNotification) {
         void notifications.notifyRunDone({
@@ -1704,6 +1721,22 @@ export function createAppServer(deps: AppServerDeps) {
 
   const app = new Hono<AppEnv>();
   const runs = deps.runs ?? new RunManager();
+  // Five-state thread status (ADR 0048 A5): a restart ends every live run, and each run's
+  // start and end move its thread. The end reads the reply the run saved.
+  db.threadStatus.settleAfterRestart();
+  runs.onLifecycle((event) => {
+    if (event.phase === "start") {
+      db.threadStatus.apply(event.threadId, { type: "run-started" });
+      return;
+    }
+    const error = event.status === "error" ? "The run failed" : db.threadStatus.lastError(event.threadId, event.startedAt);
+    db.threadStatus.apply(event.threadId, {
+      type: "run-finished",
+      outcome: event.status === "cancelled" ? "cancelled" : error ? "error" : "done",
+      wait: event.status === "done" ? db.threadStatus.waitOf(event.threadId) : null,
+      ...(error ? { error } : {})
+    });
+  });
   const autoRun = deps.autoRun
     ? new AutoRunService({
         ...deps.autoRun,
@@ -3136,6 +3169,77 @@ export function createAppServer(deps: AppServerDeps) {
     return pipeRunToSSE(c, run.id, 0);
   });
 
+  // What waits on Luka, oldest first, for the Mac Dock badge and menu bar (ADR 0048 B2/B3).
+  const lastAssistantMessage = (threadId: string) =>
+    db.listMessages(threadId).findLast((m) => m.role === "assistant") ?? null;
+
+  app.get("/api/needs-you", (c) => {
+    const workspaceList = db.listWorkspaces();
+    const names = new Map(workspaceList.map((w) => [w.id, w.name]));
+    const repos = new Set(workspaceList.filter((w) => w.kind === "repo").map((w) => w.id));
+    const questions = new Map(db.listThreadQuestionPreviews().map((q) => [q.threadId, q.question]));
+    const items = listNeedsYou({
+      statuses: db.threadStatus.list(),
+      thread: (id) => db.getThread(id),
+      workspaceName: (id) => names.get(id),
+      questions,
+      lastAssistant: lastAssistantMessage,
+      isRepo: (id) => repos.has(id)
+    });
+    return c.json({ count: items.length, items });
+  });
+
+  // One-click answer from the Mac menu bar (ADR 0048 B3): a plan approval or a short
+  // single-choice question, sent as the same turn the app would send, without opening it.
+  app.post("/api/needs-you/:threadId/answer", async (c) => {
+    const threadId = c.req.param("threadId");
+    const body = await readJsonBody<{ messageId?: string; choice?: string }>(c);
+    const thread = db.getThread(threadId);
+    if (!thread) throw new HttpError(404, `Unknown thread: ${threadId}`);
+    refuseAutoRunThread(thread.id, "a menu bar answer");
+    const message = lastAssistantMessage(thread.id);
+    if (!message || message.id !== body.messageId) {
+      throw new HttpError(409, "This thread has moved on. Open it to see the latest reply.");
+    }
+    const workspace = db.listWorkspaces().find((w) => w.id === thread.workspaceId);
+    const repo = workspace?.kind === "repo";
+    const turn = typeof body.choice === "string" ? menuAnswerTurn(message, body.choice, { repo }) : null;
+    if (!turn) throw new HttpError(400, "Answer this one in the app.");
+
+    let agent: string = thread.activeAgent;
+    if (turn.kind === "plan" && agent !== "claude" && agent !== "antigravity") {
+      // Building needs a coding agent, as "Start building" picks in the app.
+      const available = await orchestrator.getAvailableAgentIds();
+      const coder = available.find((id) => id === "antigravity" || id === "claude");
+      if (!coder) throw new HttpError(409, "Sign in to Antigravity or Claude first to edit code.");
+      agent = coder;
+    }
+    const payload = {
+      prompt: turn.prompt,
+      threadId: thread.id,
+      workspaceId: thread.workspaceId,
+      agent,
+      mode: turn.kind === "plan" ? "edit" : thread.mode,
+      explicitTarget: true,
+      ...(turn.kind === "question" ? { questionReply: { messageId: message.id, answers: turn.answers } } : {})
+    };
+    const headers = new Headers(c.req.raw.headers);
+    headers.set("content-type", "application/json");
+    headers.delete("content-length");
+    const res = await app.request(
+      "/api/chat/stream",
+      { method: "POST", headers, body: JSON.stringify(payload) },
+      c.env
+    );
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new HttpError(res.status, err.error ?? "Could not send the answer");
+    }
+    // The run lives on in the hub; closing the stream only stops watching it.
+    await res.body?.cancel().catch(() => undefined);
+    return c.json({ ok: true, threadId: thread.id });
+  });
+
   app.get("/api/runs/active", (c) => {
     // Auto-run turns are watched in the supervisor (ADR 0027): keeping them out of the
     // activity feed avoids a "finished" notification and sound for every agent turn.
@@ -3153,6 +3257,7 @@ export function createAppServer(deps: AppServerDeps) {
       runs: runs.listActive().filter((r) => !isAutoRun(r.threadId)),
       needsReplyThreadIds: db.listThreadsAwaitingReply().filter((id) => !isAutoRun(id)),
       needsReply: db.listThreadQuestionPreviews().filter((q) => !isAutoRun(q.threadId)),
+      threadStatuses: db.threadStatus.list().filter((s) => !isAutoRun(s.threadId)),
       // Current values, not the namer's snapshot: a later manual rename must win.
       threadNames: threadNamer.recent().flatMap((e) => {
         const t = db.getThread(e.threadId);
@@ -5764,6 +5869,7 @@ export function createAppServer(deps: AppServerDeps) {
       questionAnswers: body.answers,
       questionAnsweredAt: new Date().toISOString()
     });
+    db.threadStatus.apply(existing.threadId, { type: "answered" });
     const msgQuestions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
     if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
       const thread = db.getThread(existing.threadId);
@@ -6811,10 +6917,19 @@ export function createAppServer(deps: AppServerDeps) {
    */
   app.patch("/api/workspaces/:id", async (c) => {
     const id = c.req.param("id");
-    const body = await readJsonBody<{ roles?: unknown }>(c);
+    const body = await readJsonBody<{ roles?: unknown; color?: unknown }>(c);
     const workspace = workspaces.getWorkspace(id);
     if (!workspace) {
       throw new HttpError(404, `Unknown workspace: ${id}`);
+    }
+    if ("color" in body && !("roles" in body)) {
+      // The optional sidebar dot (ADR 0048 B1): one of the project colours, or null to clear.
+      if (body.color !== null && !isProjectColor(body.color)) {
+        throw new HttpError(400, `color must be one of ${PROJECT_COLORS.join(", ")}, or null`);
+      }
+      const updated = db.updateWorkspaceColor(id, body.color ?? null)!;
+      const { roles, source: rolesSource } = resolveWorkspaceRoles(updated);
+      return c.json({ workspace: { ...updated, roles, rolesSource } });
     }
     if (workspace.kind !== "repo") {
       throw new HttpError(400, "The Global Brain layout is fixed; only repo workspaces have a file map");
@@ -6976,6 +7091,95 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ baton, cancelledRun });
   });
 
+  /**
+   * Point-and-note (ADR 0048 A7): a note on one element, with a PNG of its area, becomes a
+   * finding tagged `craft`. Screenshots live in `.hub/craft-notes/` (never committed).
+   */
+  const craftNotesDir = path.join(hubDir, ".hub", "craft-notes");
+  app.post("/api/findings/craft-note", async (c) => {
+    const b = await readJsonBody<Record<string, unknown>>(c);
+    let screenshot: string | undefined;
+    if (typeof b.image === "string" && b.image) {
+      const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(b.image);
+      const bytes = m ? Buffer.from(m[1], "base64") : null;
+      if (!bytes || bytes.length > 6 * 1024 * 1024 || !bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+        throw new HttpError(400, "image must be a PNG data URL under 6 MB");
+      }
+      const name = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}.png`;
+      await fs.mkdir(craftNotesDir, { recursive: true });
+      await fs.writeFile(path.join(craftNotesDir, name), bytes);
+      screenshot = `.hub/craft-notes/${name}`;
+    }
+    const rectIn = b.rect as Record<string, unknown> | undefined;
+    const rect =
+      rectIn && ["x", "y", "width", "height"].every((k) => typeof rectIn[k] === "number" && Number.isFinite(rectIn[k]))
+        ? { x: rectIn.x as number, y: rectIn.y as number, width: rectIn.width as number, height: rectIn.height as number }
+        : undefined;
+    const input = craftNoteFinding({
+      note: typeof b.note === "string" ? b.note : "",
+      route: typeof b.route === "string" ? b.route.slice(0, 300) : "/",
+      component: typeof b.component === "string" ? b.component : "",
+      ...(typeof b.view === "string" ? { view: b.view.slice(0, 200) } : {}),
+      ...(typeof b.width === "number" && Number.isFinite(b.width) ? { width: Math.round(b.width) } : {}),
+      ...(typeof b.theme === "string" ? { theme: b.theme.slice(0, 20) } : {}),
+      ...(screenshot ? { screenshot } : {}),
+      ...(rect ? { rect } : {})
+    });
+    if ("error" in input) throw new HttpError(400, input.error);
+    const { finding, created } = db.findings.observe(input, new Date());
+    autoRun?.findingsChanged();
+    return c.json({ finding: findingView(finding), created, screenshot: screenshot ?? null }, created ? 201 : 200);
+  });
+
+  app.get("/api/craft-notes/:file", async (c) => {
+    const file = c.req.param("file");
+    if (!/^[\w-]+\.png$/.test(file)) throw new HttpError(400, "Bad file name");
+    try {
+      const bytes = await fs.readFile(path.join(craftNotesDir, file));
+      return c.body(new Uint8Array(bytes), 200, { "content-type": "image/png", "x-content-type-options": "nosniff" });
+    } catch {
+      throw new HttpError(404, "No such note screenshot");
+    }
+  });
+
+  /** Craft Lab Save (ADR 0048 A6): token edits become a PR from a throwaway worktree. */
+  app.post("/api/craft/save", async (c) => {
+    let save;
+    try {
+      save = validateCraftSave(await readJsonBody<unknown>(c));
+    } catch (err) {
+      if (err instanceof CraftLabError) throw new HttpError(err.status, err.message);
+      throw err;
+    }
+    try {
+      const result = await (deps.craftLabSave ?? saveCraftTokens)({
+        repoDir: hubDir,
+        save,
+        publish: async (cwd, title, body) => {
+          const res = await publishBranchPr(cwd, { expectedUser: expectedGithubUser, title, body });
+          return { url: res.pr?.url ?? null };
+        }
+      });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof CraftLabError) throw new HttpError(err.status, err.message);
+      if (err instanceof GitError) throw new HttpError(err.status, err.message);
+      throw err;
+    }
+  });
+
+  /** Thread status events from the client (ADR 0048 A5): the run footer was seen, or Luka dismissed it. */
+  app.post("/api/threads/:id/status", async (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) throw new HttpError(404, `Unknown thread: ${id}`);
+    const body = await readJsonBody<{ event?: string }>(c);
+    if (body.event !== "reviewed" && body.event !== "dismissed") {
+      throw new HttpError(400, "event must be reviewed or dismissed");
+    }
+    db.threadStatus.apply(id, { type: body.event });
+    return c.json({ threadId: id, ...db.threadStatus.get(id) });
+  });
+
   app.post("/api/threads/:id/reviewed", (c) => {
     const id = c.req.param("id");
     if (!db.getThread(id)) {
@@ -6994,12 +7198,31 @@ export function createAppServer(deps: AppServerDeps) {
       titleSource?: string;
       /** "auto" or null: this thread's personas run on a fast local engine again. */
       personaEngine?: string | null;
+      /** ADR 0048 B4: pin to the sidebar, archive, or move to another project. */
+      pinned?: boolean;
+      archived?: boolean;
+      workspaceId?: string;
     }>(c);
     if (body.mode !== undefined && body.mode !== "ask" && body.mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
+    const current = db.getThread(id);
+    if (!current) throw new HttpError(404, `Unknown thread: ${id}`);
+    if (body.workspaceId !== undefined && body.workspaceId !== current.workspaceId) {
+      refuseAutoRunThread(id, "moving it");
+      const target = workspaces.getWorkspace(body.workspaceId);
+      if (!target) throw new HttpError(404, `Unknown workspace: ${body.workspaceId}`);
+      if (current.worktreePath) throw new HttpError(409, "This thread has its own worktree. Merge or discard it before moving the thread.");
+      if (runs.listActive().some((r) => r.threadId === id)) throw new HttpError(409, "Wait for the active turn to finish, then move the thread.");
+      db.moveThread(id, target.id);
+      if (target.kind !== "repo" && current.mode === "edit") db.updateThread(id, { mode: "ask", keepUpdatedAt: true });
+    }
+    if (typeof body.archived === "boolean") db.setThreadArchived(id, body.archived);
+    if (typeof body.pinned === "boolean") db.setThreadPinned(id, body.pinned);
     const newTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120) || undefined;
-    const thread = db.updateThread(id, {
+    const touchesThread =
+      newTitle !== undefined || Boolean(body.activeAgent?.trim()) || body.mode !== undefined || body.personaEngine !== undefined;
+    const thread = !touchesThread ? db.getThread(id) : db.updateThread(id, {
       title: newTitle,
       // A title typed by Luka is never replaced by a model name (ADR 0038).
       ...(newTitle ? { titleSource: body.titleSource === "prompt" ? ("prompt" as const) : ("manual" as const) } : {}),

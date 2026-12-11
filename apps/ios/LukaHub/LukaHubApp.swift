@@ -1,6 +1,7 @@
 // # REASON: no credentials in this file; it holds SwiftUI views and the hub's public address setting.
 import ActivityKit
 import SwiftUI
+import UserNotifications
 
 @main
 struct LukaHubApp: App {
@@ -8,6 +9,7 @@ struct LukaHubApp: App {
 
   init() {
     _ = VoiceRecorder.shared // registers the Live Activity Stop button handler early
+    UNUserNotificationCenter.current().delegate = NotificationRouter.shared
     // A Live Activity left over from a run the system ended can't stop anything any more.
     Task {
       for activity in Activity<RecordingActivityAttributes>.activities {
@@ -21,6 +23,11 @@ struct LukaHubApp: App {
       ContentView(model: model)
         .onOpenURL { url in
           model.handleDeepLink(url)
+        }
+        .onAppear {
+          NotificationRouter.shared.openThread = { tid in
+            if let url = URL(string: "lukahub://thread/\(tid)") { model.handleDeepLink(url) }
+          }
         }
     }
   }
@@ -39,11 +46,11 @@ struct ContentView: View {
       // instead of the page scrolling to find the caret.
       HubWebView(model: model)
         .ignoresSafeArea(.container)
-        .opacity(model.loadError == nil ? 1 : 0)
+        .opacity(model.loadError == nil && model.hasPainted ? 1 : 0)
 
       if let error = model.loadError {
         OfflineView(message: error, retry: model.load, settings: { model.showSettings = true })
-      } else if model.isLoading && !model.hasLoaded {
+      } else if !model.hasPainted {
         ConnectingView(isSlow: model.isSlowLoading, retry: model.load, settings: { model.showSettings = true })
       }
 
@@ -78,6 +85,9 @@ private struct ConnectingView: View {
   let retry: () -> Void
   let settings: () -> Void
 
+  /// Nothing says "loading" for the first second (report P6): a fast launch shows only the canvas.
+  @State private var visible = false
+
   var body: some View {
     VStack(spacing: 14) {
       ProgressView().controlSize(.large)
@@ -93,6 +103,11 @@ private struct ConnectingView: View {
       }
     }
     .padding(24)
+    .opacity(visible ? 1 : 0)
+    .task {
+      try? await Task.sleep(nanoseconds: 1_000_000_000)
+      visible = true
+    }
   }
 }
 

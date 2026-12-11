@@ -26,7 +26,8 @@ import type {
   PersonaInfo,
   ThreadRecord,
   TwoStepChainPreset,
-  WorkspaceWithMeta
+  WorkspaceWithMeta,
+  WorkspaceKind
 } from "../types.ts";
 import { CHAIN_PRESETS } from "../utils/format.ts";
 import { searchThreads } from "../utils/threadSearch.ts";
@@ -40,7 +41,7 @@ interface CommandPaletteProps {
   threads: ThreadRecord[];
   personas: PersonaInfo[];
   theme: "dark" | "light";
-  activeWorkspaceKind: "brain" | "repo";
+  activeWorkspaceKind: WorkspaceKind;
   onGoHome: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onSelectThread: (thread: ThreadRecord) => void;
@@ -298,7 +299,7 @@ export function CommandPalette({
         id: `ws-${ws.id}`,
         group: "Projects",
         label: ws.name,
-        hint: ws.kind === "brain" ? "~/luka-brain" : ws.path,
+        hint: ws.kind === "brain" ? "~/luka-brain" : ws.kind === "scratch" ? "Brainstorms, read-only" : ws.path,
         icon: ws.kind === "brain" ? Brain : FolderGit2,
         run: () => {
           onSelectWorkspace(ws.id);
@@ -403,13 +404,13 @@ export function CommandPalette({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-17.5rem)] sm:top-[14vh] sm:max-h-[68vh] sm:w-[35rem] sm:rounded-2xl"
+          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-2xl bg-surface-overlay shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-17.5rem)] sm:top-[14vh] sm:max-h-[68vh] sm:w-[35rem] sm:rounded-xl"
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <SheetGrabber className="sm:hidden" />
 
           <div className="flex items-center gap-3 px-4 py-3 hairline-b">
-            <Search className="h-[18px] w-[18px] shrink-0 text-[var(--text-muted)]" />
+            <Search className="h-[18px] w-[18px] shrink-0 text-fg-3" />
             <input
               ref={inputRef}
               type="text"
@@ -424,7 +425,7 @@ export function CommandPalette({
               onChange={(e) => changeQuery(e.target.value)}
               onKeyDown={selectedChain ? undefined : onListKeyDown}
               disabled={Boolean(selectedChain)}
-              className="min-w-0 flex-1 bg-transparent text-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:outline-none sm:text-[15px]"
+              className="min-w-0 flex-1 bg-transparent text-input text-fg placeholder:text-fg-3 focus:outline-none sm:text-title"
             />
             {query && !selectedChain && (
               <>
@@ -459,8 +460,8 @@ export function CommandPalette({
               }}
             >
               <div>
-                <div className="text-[15px] font-semibold text-[var(--text-primary)]">{selectedChain.label}</div>
-                <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-muted)]">
+                <div className="text-title font-semibold text-fg">{selectedChain.label}</div>
+                <p className="mt-1 text-ui leading-relaxed text-fg-3">
                   {selectedChain.description} It always pauses for your review before step 2.
                 </p>
               </div>
@@ -510,7 +511,7 @@ export function CommandPalette({
                         <Play className="h-4 w-4 shrink-0" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate">{preset.label}</span>
-                          <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                          <span className="block truncate text-meta text-fg-3">
                             {preset.description}
                           </span>
                         </span>
@@ -541,7 +542,7 @@ export function CommandPalette({
                         <Icon className="h-4 w-4 shrink-0" />
                         <span className="min-w-0 flex-1 truncate">{item.label}</span>
                         {item.hint && (
-                          <span className="max-w-[40%] shrink-0 truncate font-mono text-[11px] text-[var(--text-muted)]">
+                          <span className="max-w-[40%] shrink-0 truncate font-mono text-caption text-fg-3">
                             {item.hint}
                           </span>
                         )}
@@ -552,7 +553,7 @@ export function CommandPalette({
               ))}
 
               {actions.length === 0 && (
-                  <div role="status" className="px-3 py-10 text-center text-[13px] text-[var(--text-muted)]">No matching threads or actions</div>
+                  <div role="status" className="px-3 py-10 text-center text-ui text-fg-3">No matching threads or actions</div>
               )}
             </div>
           )}

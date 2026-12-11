@@ -1,0 +1,21 @@
+/**
+ * Which craft checks gate a PR (ADR 0048). A check for a surface that is not built yet
+ * starts as "skip" or "report" and its phase switches it to "enforce":
+ *   enforce  a failure fails `npm run craft` (and CI)
+ *   report   measured and printed, never fails
+ *   skip     not run; `until` names the slice that turns it on
+ */
+export const CHECKS = {
+  "contrast": { mode: "enforce", title: "Contrast matrix: text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light" },
+  "token-lint": { mode: "enforce", title: "No raw colours or ad-hoc radii beyond the baseline" },
+  "idle-chroma": { mode: "enforce", title: "No saturated colour at rest except the focus ring and Needs you" },
+  "webfonts": { mode: "enforce", title: "0 webfont requests" },
+  "mac-conventions": { mode: "enforce", title: "Arrow cursor on controls, no beep on stray keys, ⌘A selects message text only" },
+  "keyboard-motion": { mode: "report", until: "E1", title: "No running animations after ⌘K, ↑/↓ and ⌥⌘I" },
+  "inspector": { mode: "enforce", title: "Inspector: ⌥⌘I opens and closes it with no animation, the toolbar button animates, width and open state survive a reload per project" },
+  "sidebar-row-height": { mode: "enforce", title: "Sidebar thread and project rows are 28 px" },
+  "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
+  "thread-open": { mode: "report", until: "a windowed thread (CI runner: 859 ms; local 228 ms)", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
+  "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },
+  "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms" }
+};

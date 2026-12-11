@@ -23,11 +23,11 @@ export function PromptRail({ prompts, active, onJump }: PromptRailProps) {
         >
           <span
             aria-hidden
-            className={`h-[2px] rounded-full transition-all group-hover:w-5 group-hover:bg-[var(--text-primary)] ${
-              index === active ? "w-5 bg-[var(--accent)]" : "w-3 bg-[var(--text-subtle)]"
+            className={`h-[2px] rounded-full transition-all group-hover:w-5 group-hover:bg-fg ${
+              index === active ? "w-5 bg-accent" : "w-3 bg-fg-3"
             }`}
           />
-          <span className="pointer-events-none absolute right-8 hidden w-max max-w-[320px] truncate rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] shadow-[var(--shadow-elevated)] hairline group-hover:block group-focus-visible:block">
+          <span className="pointer-events-none absolute right-8 hidden w-max max-w-[320px] truncate rounded-md bg-surface-overlay px-2.5 py-1.5 text-left text-meta text-fg shadow-[var(--shadow-elevated)] hairline group-hover:block group-focus-visible:block">
             {prompt.preview}
           </span>
         </button>

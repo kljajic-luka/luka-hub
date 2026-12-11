@@ -122,6 +122,7 @@ export function PixelBuddyCanvas({
         driverRef.current = createRigDriver(latest.current.state, performance.now());
         assignRef(controlsRef, buddy);
         buddy.setPageVisible(!document.hidden);
+        buddy.setWindowFocused(document.hasFocus());
       })
       .catch(() => {
         if (!cancelled) latest.current.onUnavailable();
@@ -172,6 +173,11 @@ export function PixelBuddyCanvas({
     const box = boxRef.current;
     const onVisibility = () => buddyRef.current?.setPageVisible(!document.hidden);
     document.addEventListener("visibilitychange", onVisibility);
+    // Paused while the window is not key (ADR 0048 E5): a state change still redraws once.
+    const onFocus = () => buddyRef.current?.setWindowFocused(true);
+    const onBlur = () => buddyRef.current?.setWindowFocused(false);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
     let observer: IntersectionObserver | null = null;
     if (box && typeof IntersectionObserver !== "undefined") {
       observer = new IntersectionObserver((entries) => {
@@ -182,6 +188,8 @@ export function PixelBuddyCanvas({
     }
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
       observer?.disconnect();
     };
   }, []);
@@ -216,6 +224,7 @@ export function PixelBuddyCanvas({
       }}
       aria-hidden
       data-mascot-renderer="pixel-rig"
+      data-craft-allow-color="companion art"
     >
       <canvas
         ref={canvasRef}

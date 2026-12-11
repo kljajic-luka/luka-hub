@@ -242,6 +242,8 @@ export class HubNotificationService {
     agentName: string;
     questionCount: number;
     firstQuestion?: string;
+    /** "plan": a kickoff plan waits for approval, not a question (ADR 0048 A5). */
+    wait?: "question" | "plan";
   }): Promise<boolean> {
     const url = this.threadUrl(input.threadId);
     const label = input.workspaceName ? `${input.workspaceName} · ${input.agentName}` : input.agentName;
@@ -256,7 +258,9 @@ export class HubNotificationService {
         title: `${label}: Needs you`,
         body: summary
           ? `${titlePrefix}${summary}`
-          : `${titlePrefix}${input.questionCount} question${input.questionCount === 1 ? "" : "s"} waiting for your tap.`,
+          : input.wait === "plan"
+            ? `${titlePrefix}A plan is waiting for your approval.`
+            : `${titlePrefix}${input.questionCount} question${input.questionCount === 1 ? "" : "s"} waiting for your tap.`,
         clickUrl: url,
         actions: url ? [{ action: "view", label: "Open thread", url, clear: true }] : undefined,
         priority: 4,

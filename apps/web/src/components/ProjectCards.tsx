@@ -100,16 +100,16 @@ function ProjectCard({ project, onChanged, onStale }: { project: ProjectCompany;
   const heading = `project-${project.id}-heading`;
 
   return (
-    <section ref={ref} tabIndex={-1} aria-labelledby={heading} className="scroll-mt-4 rounded-2xl bg-[var(--bg-surface)] p-4 hairline sm:p-5">
+    <section ref={ref} tabIndex={-1} aria-labelledby={heading} className="scroll-mt-4 rounded-xl bg-surface-raised p-4 hairline sm:p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <h2 id={heading} className="text-[15px] font-semibold text-[var(--text-primary)]">
+        <h2 id={heading} className="text-title font-semibold text-fg">
           {project.name}
         </h2>
-        <p className={`break-words text-[12px] ${project.sweep?.status === "failed" ? "text-[var(--status-err)]" : "text-[var(--text-muted)]"}`}>
+        <p className={`break-words text-meta ${project.sweep?.status === "failed" ? "text-danger-fg" : "text-fg-3"}`}>
           {sweepLine(project.sweep)}
         </p>
       </div>
-      {empty && <p className="mt-2 text-[13px] text-[var(--text-secondary)]">Nothing to propose.</p>}
+      {empty && <p className="mt-2 text-ui text-fg-2">Nothing to propose.</p>}
 
       {project.runs.length > 0 && (
         <ul className="mt-3 space-y-2">
@@ -122,10 +122,10 @@ function ProjectCard({ project, onChanged, onStale }: { project: ProjectCompany;
       {project.queued.length > 0 && (
         <ul className="mt-3 space-y-2">
           {project.queued.map((q) => (
-            <li key={q.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[var(--bg-card)] px-3 py-2">
+            <li key={q.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface-raised px-3 py-2">
               <div className="min-w-0 flex-1">
-                <p className="break-words text-[13px] text-[var(--text-primary)]">{q.title}</p>
-                <p className="text-[12px] text-[var(--text-muted)]">
+                <p className="break-words text-ui text-fg">{q.title}</p>
+                <p className="text-meta text-fg-3">
                   {project.canRun ? (project.waiting ?? "Go. Starting next.") : "Go saved. This hub starts no runs."}
                 </p>
               </div>
@@ -144,9 +144,9 @@ function ProjectCard({ project, onChanged, onStale }: { project: ProjectCompany;
           ))}
         </ul>
       )}
-      {project.more > 0 && <p className="mt-2 text-[12px] text-[var(--text-muted)]">{project.more} more after these.</p>}
+      {project.more > 0 && <p className="mt-2 text-meta text-fg-3">{project.more} more after these.</p>}
       {error && (
-        <p role="alert" className="mt-2 break-words text-[12.5px] text-[var(--status-err)]">
+        <p role="alert" className="mt-2 break-words text-meta text-danger-fg">
           {error}
         </p>
       )}
@@ -168,15 +168,15 @@ function ProposalRow({ proposal, busy, onDecide }: { proposal: ProjectProposal; 
     <li className="flex items-start gap-3">
       {shot && (
         <a href={shot} target="_blank" rel="noreferrer" className="shrink-0">
-          <img src={shot} alt={`Screen for: ${proposal.title}`} loading="lazy" className="w-14 rounded-lg hairline sm:w-16" />
+          <img src={shot} alt={`Screen for: ${proposal.title}`} loading="lazy" className="w-14 rounded-md hairline sm:w-16" />
         </a>
       )}
       <div className="min-w-0 flex-1">
-        <p className="break-words text-[13px] leading-snug text-[var(--text-primary)]">
-          {proposal.isNew && <span className="mr-1.5 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">New</span>}
+        <p className="break-words text-ui leading-snug text-fg">
+          {proposal.isNew && <span className="mr-1.5 rounded-sm bg-accent-tint px-1.5 py-0.5 text-caption font-medium text-accent-fg">New</span>}
           {proposal.title}
         </p>
-        {proposal.note && <p className="mt-0.5 break-words text-[12px] text-[var(--text-muted)]">{proposal.note}</p>}
+        {proposal.note && <p className="mt-0.5 break-words text-meta text-fg-3">{proposal.note}</p>}
         {proposal.lastRun && (
           <div className="mt-1">
             <RunOutcome run={proposal.lastRun} titled={false} />
@@ -201,7 +201,7 @@ function ProposalRow({ proposal, busy, onDecide }: { proposal: ProjectProposal; 
 
 function RunRow({ run }: { run: ProjectRun }) {
   return (
-    <li className="rounded-xl bg-[var(--bg-card)] px-3 py-2.5">
+    <li className="rounded-lg bg-surface-raised px-3 py-2.5">
       <RunOutcome run={run} />
     </li>
   );
@@ -216,14 +216,14 @@ function RunOutcome({ run, titled = true }: { run: ProjectRun; titled?: boolean 
   return (
     <div>
       <div className="flex items-start gap-2">
-        {run.status === "working" && <LoaderCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--text-muted)]" aria-hidden />}
+        {run.status === "working" && <LoaderCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-fg-3" aria-hidden />}
         <div className="min-w-0 flex-1">
-          <p className={`text-[12px] font-medium ${bad ? "text-[var(--status-err)]" : "text-[var(--text-muted)]"}`} aria-live="polite">
+          <p className={`text-meta font-medium ${bad ? "text-danger-fg" : "text-fg-3"}`} aria-live="polite">
             {runLabel(run)}
           </p>
-          {titled && <p className="break-words text-[13px] leading-snug text-[var(--text-primary)]">{run.title}</p>}
-          {run.reason && <p className="mt-0.5 break-words text-[12px] text-[var(--text-secondary)]">{run.reason}</p>}
-          {run.checks && <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">{checksLine(run.checks)}</p>}
+          {titled && <p className="break-words text-ui leading-snug text-fg">{run.title}</p>}
+          {run.reason && <p className="mt-0.5 break-words text-meta text-fg-2">{run.reason}</p>}
+          {run.checks && <p className="mt-0.5 text-meta text-fg-2">{checksLine(run.checks)}</p>}
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5 empty:hidden">
@@ -242,7 +242,7 @@ function RunOutcome({ run, titled = true }: { run: ProjectRun; titled?: boolean 
       </div>
       {open && (
         <div className="mt-2 space-y-3">
-          {run.summary && <p className="whitespace-pre-wrap break-words text-[12.5px] leading-snug text-[var(--text-secondary)]">{run.summary}</p>}
+          {run.summary && <p className="whitespace-pre-wrap break-words text-meta leading-snug text-fg-2">{run.summary}</p>}
           {changed.map((screen) => {
             const views = [
               { label: "Main", url: own(screen.before) },
@@ -252,14 +252,14 @@ function RunOutcome({ run, titled = true }: { run: ProjectRun; titled?: boolean 
             if (!views.length) return null;
             return (
               <figure key={screen.name}>
-                <figcaption className="mb-1 break-words text-[12px] text-[var(--text-muted)]">
+                <figcaption className="mb-1 break-words text-meta text-fg-3">
                   {screen.name.replace(/\.png$/i, "")} · {(screen.changed * 100).toFixed(1)}% differs
                 </figcaption>
                 <div className="grid grid-cols-3 gap-2 sm:max-w-sm">
                   {views.map((v) => (
                     <a key={v.label} href={v.url} target="_blank" rel="noreferrer" className="block">
-                      <img src={v.url} alt={`${screen.name} ${v.label}`} loading="lazy" className="w-full rounded-lg hairline" />
-                      <span className="mt-0.5 block text-center text-[11px] text-[var(--text-muted)]">{v.label}</span>
+                      <img src={v.url} alt={`${screen.name} ${v.label}`} loading="lazy" className="w-full rounded-md hairline" />
+                      <span className="mt-0.5 block text-center text-caption text-fg-3">{v.label}</span>
                     </a>
                   ))}
                 </div>

@@ -1,15 +1,15 @@
 import { Check, HelpCircle, Send, Sparkles } from "lucide-react";
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
-import { FieldWithCopy } from "./CopyFieldButton.tsx";
-
-const OTHER_KEY = "__other__";
+import { answerRecord, formatAnswerReply, OTHER_KEY } from "../utils/questionCard.ts";
 
 interface InteractiveQuestionCardProps {
   messageId: string;
   questions: InteractiveQuestion[];
   savedAnswers?: Record<string, string | string[]>;
+  /** When the answers were saved; the record line shows the time. */
+  answeredAt?: string;
   busy: boolean;
   onSubmitAnswers: (
     messageId: string,
@@ -20,24 +20,46 @@ interface InteractiveQuestionCardProps {
   submitLabel?: string;
   /** Shown left of the submit button (Tidy up puts Skip there). */
   secondaryAction?: ReactNode;
+  /**
+   * A card at the end of a thread (ADR 0048 C5): it carries `data-question-card`, which
+   * Needs you jumps to, and takes keyboard focus when it appears and nothing is being typed.
+   */
+  threadCard?: boolean;
 }
 
+function focusComposer(): boolean {
+  const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]');
+  if (!composer || composer.disabled) return false;
+  composer.focus();
+  return true;
+}
+
+/**
+ * A question card (ADR 0048 C5, report 5.3 cards). Pending: an amber ring and header strip,
+ * options as full-width rows with number hints, and a typed answer row, all present from the
+ * first paint so nothing changes height until it is answered. Keyboard: 1–9 pick in the
+ * current question, ⏎ sends, Esc goes to the composer, and any other letter goes there too
+ * (type to steer). Answered: one line, "You chose: … · 11:40".
+ */
 export function InteractiveQuestionCard({
   messageId,
   questions,
   savedAnswers,
+  answeredAt,
   busy,
   onSubmitAnswers,
   submitLabel,
-  secondaryAction
+  secondaryAction,
+  threadCard = false
 }: InteractiveQuestionCardProps) {
   const [draft, updateDraft] = useQuestionDraft(messageId);
   const selected = draft.selected;
   const customText = draft.customText;
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const focusOtherQidRef = useRef<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
+  const answered = Boolean(savedAnswers && Object.keys(savedAnswers).length > 0);
 
   const recommendations = useMemo(
     () => questions.flatMap((q) => {
@@ -48,55 +70,55 @@ export function InteractiveQuestionCard({
   );
   const canFillRecommended = recommendations.some(({ id }) => !selected[id]?.length);
 
-  if (savedAnswers && Object.keys(savedAnswers).length > 0) {
+  // A card that appears while nothing is being typed takes the keyboard, so 1 and ⏎ answer it.
+  // Not on touch screens: focus there would only move the page.
+  useEffect(() => {
+    if (!threadCard || answered) return;
+    if (!window.matchMedia?.("(pointer: fine)").matches) return;
+    const active = document.activeElement as HTMLElement | null;
+    const emptyComposer = active instanceof HTMLTextAreaElement && active.getAttribute("aria-label") === "Message" && !active.value;
+    const idle = !active || active === document.body || (active.closest("main") && !active.matches("input, textarea, select, [contenteditable]"));
+    if (!emptyComposer && !idle) return;
+    cardRef.current?.querySelector<HTMLButtonElement>("button[data-option]")?.focus({ preventScroll: true });
+  }, []); // only when the card first appears
+
+  if (answered && savedAnswers) {
+    const record = answerRecord(questions, savedAnswers);
+    const time = answeredAt ? new Date(answeredAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
     return (
-      <div className="mt-4 rounded-2xl bg-[var(--bg-surface)] px-4 py-3 hairline">
-        <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-muted)]">
-          <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
-          <span>Answered</span>
-        </div>
-        <div className="mt-2 space-y-1.5">
-          {questions.map((q) => {
-            const ans = savedAnswers[q.id];
-            const text = Array.isArray(ans) ? ans.join(", ") : ans;
-            if (!text) return null;
-            return (
-              <div key={q.id} className="text-[13px] leading-snug">
-                <span className="text-[var(--text-muted)]">{q.question} </span>
-                <span className="font-medium text-[var(--text-primary)]">{text}</span>
-              </div>
-            );
-          })}
-        </div>
+      <div
+        data-craft="question-record"
+        className="mt-3 flex min-w-0 items-center gap-2 text-meta text-fg-3"
+        title={record.detail}
+        aria-label={`Answered. ${record.detail}`}
+        role="note"
+      >
+        <Check className="h-3.5 w-3.5 shrink-0 text-success-fg" aria-hidden />
+        <span className="min-w-0 truncate">
+          You chose: <span className="font-medium text-fg-2">{record.short}</span>
+        </span>
+        {time && <span className="shrink-0 tabular-nums">· {time}</span>}
       </div>
     );
   }
 
-  function toggleOption(q: InteractiveQuestion, value: string) {
-    if (value === OTHER_KEY && !(selected[q.id] ?? []).includes(OTHER_KEY)) {
-      focusOtherQidRef.current = q.id;
-    }
+  function pick(q: InteractiveQuestion, value: string) {
     updateDraft((prev) => {
       const current = prev.selected[q.id] ?? [];
       const nextList = q.multiSelect
         ? current.includes(value)
           ? current.filter((v) => v !== value)
           : [...current, value]
-        : [value];
-      return {
-        ...prev,
-        selected: {
-          ...prev.selected,
-          [q.id]: nextList
-        }
-      };
+        : current.length === 1 && current[0] === value && value !== OTHER_KEY
+          ? []
+          : [value];
+      return { ...prev, selected: { ...prev.selected, [q.id]: nextList } };
     });
   }
 
   function resolveAnswerForQuestion(q: InteractiveQuestion): string[] {
-    const picks = selected[q.id] ?? [];
     const out: string[] = [];
-    for (const p of picks) {
+    for (const p of selected[q.id] ?? []) {
       if (p === OTHER_KEY) {
         const custom = (customText[q.id] ?? "").trim();
         if (custom) out.push(custom);
@@ -123,23 +145,14 @@ export function InteractiveQuestionCard({
   async function handleSubmit() {
     if (!allAnswered || busy || submitting) return;
     const answers: Record<string, string | string[]> = {};
-    const replyLines: string[] = [];
-
-    questions.forEach((q, idx) => {
+    for (const q of questions) {
       const vals = resolveAnswerForQuestion(q);
       answers[q.id] = q.multiSelect ? vals : vals[0];
-      const joined = vals.join(", ");
-      if (questions.length === 1) {
-        replyLines.push(`My choice for "${q.question}": ${joined}`);
-      } else {
-        replyLines.push(`${idx + 1}. ${q.question} -> ${joined}`);
-      }
-    });
-
+    }
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await onSubmitAnswers(messageId, answers, replyLines.join("\n"));
+      await onSubmitAnswers(messageId, answers, formatAnswerReply(questions, answers));
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Could not send answers.");
     } finally {
@@ -147,14 +160,82 @@ export function InteractiveQuestionCard({
     }
   }
 
+  /** The question the keys act on: the one holding focus, else the first unanswered one. */
+  function currentQuestionIndex(target: EventTarget | null): number {
+    const group = target instanceof HTMLElement ? target.closest<HTMLElement>("[data-question-index]") : null;
+    if (group) return Number(group.dataset.questionIndex);
+    const open = questions.findIndex((q) => resolveAnswerForQuestion(q).length === 0);
+    return open === -1 ? questions.length - 1 : open;
+  }
+
+  function focusQuestion(index: number) {
+    const next = cardRef.current?.querySelector<HTMLElement>(`[data-question-index="${index}"] button[data-option]`);
+    if (next) next.focus({ preventScroll: true });
+    else cardRef.current?.querySelector<HTMLButtonElement>("button[data-submit]")?.focus({ preventScroll: true });
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
+    const inField = e.target instanceof HTMLInputElement;
+    if (e.key === "Escape") {
+      if (focusComposer()) e.preventDefault();
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      if (allAnswered) {
+        e.preventDefault();
+        void handleSubmit();
+      } else if (inField) {
+        e.preventDefault();
+        focusQuestion(currentQuestionIndex(e.target) + 1);
+      }
+      return; // on an option, ⏎ picks it (the button's own click)
+    }
+    if (inField || busy || submitting) return;
+    if (/^[1-9]$/.test(e.key)) {
+      const qi = currentQuestionIndex(e.target);
+      const q = questions[qi];
+      const n = Number(e.key);
+      if (!q || n > q.options.length + 1) return;
+      e.preventDefault();
+      if (n === q.options.length + 1) {
+        pick(q, OTHER_KEY);
+        cardRef.current?.querySelector<HTMLInputElement>(`[data-question-index="${qi}"] input`)?.focus();
+        return;
+      }
+      const label = q.options[n - 1].label;
+      pick(q, label);
+      const row = cardRef.current?.querySelector<HTMLElement>(`[data-question-index="${qi}"] button[data-option="${n}"]`);
+      if (q.multiSelect) row?.focus({ preventScroll: true });
+      else focusQuestion(qi + 1);
+      return;
+    }
+    // Any other letter is the start of a typed reply: it goes to the composer, letter included.
+    if (e.key.length === 1 && e.key !== " " && focusComposer()) {
+      e.preventDefault();
+      document.execCommand("insertText", false, e.key);
+    }
+  }
+
+  const hint = questions.length > 0
+    ? `1–${Math.min(9, Math.max(...questions.map((q) => q.options.length + 1)))} pick · ⏎ send · Esc type instead`
+    : "";
+
   return (
-    <div className="mt-4 space-y-4 rounded-2xl bg-[var(--bg-surface)] p-4 hairline">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
-          <HelpCircle className="h-4 w-4 text-[var(--accent)]" />
-          <span>
-            {questions.length === 1 ? "Decision needed" : `${questions.length} decisions`}
-          </span>
+    <div
+      ref={cardRef}
+      data-craft="question-card"
+      data-question-card={threadCard ? "true" : undefined}
+      tabIndex={-1}
+      role="group"
+      aria-label={questions.length === 1 ? "Decision needed" : `${questions.length} decisions needed`}
+      onKeyDown={onKeyDown}
+      className="mt-4 scroll-mt-3 overflow-hidden rounded-xl bg-surface-raised ring-1 ring-attention focus:outline-none"
+    >
+      <div className="flex h-10 items-center justify-between gap-2 bg-attention-tint px-4">
+        <div className="flex items-center gap-2 text-meta font-semibold text-fg">
+          <HelpCircle className="h-4 w-4 text-attention" aria-hidden />
+          <span>{questions.length === 1 ? "Decision needed" : `${questions.length} decisions`}</span>
         </div>
         {recommendations.length > 0 && (
           <button
@@ -163,164 +244,139 @@ export function InteractiveQuestionCard({
             aria-disabled={!canFillRecommended || undefined}
             onClick={fillRecommended}
             title="Fill unanswered questions with recommended choices"
-            className="btn btn-ghost btn-sm min-h-[44px] text-[12px] aria-disabled:opacity-40 sm:min-h-0"
+            className="btn btn-ghost btn-sm text-meta aria-disabled:opacity-40"
           >
-            <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <Sparkles className="h-3.5 w-3.5 text-accent-fg" aria-hidden />
             Fill recommended
           </button>
         )}
       </div>
 
-      <div className="space-y-4">
+      <div className="space-y-4 p-4">
         {questions.map((q, qIdx) => {
           const picks = selected[q.id] ?? [];
           const otherSelected = picks.includes(OTHER_KEY);
           const questionLabelId = `${cardId}-${qIdx}`;
+          const otherNumber = q.options.length + 1;
           return (
-            <div key={q.id} role="group" aria-labelledby={questionLabelId} className="space-y-2">
-              <div id={questionLabelId} className="break-words text-[13.5px] font-medium leading-snug text-[var(--text-primary)]">
+            <div key={q.id} role="group" aria-labelledby={questionLabelId} data-question-index={qIdx} className="space-y-2">
+              <div id={questionLabelId} className="break-words text-ui font-medium leading-snug text-fg">
                 {questions.length > 1 ? `${qIdx + 1}. ` : ""}
                 {q.question}
-                {q.multiSelect && (
-                  <span className="ml-1.5 text-[11.5px] font-normal text-[var(--text-muted)]">
-                    (select all that apply)
-                  </span>
-                )}
+                {q.multiSelect && <span className="ml-1.5 text-caption font-normal text-fg-3">(select all that apply)</span>}
               </div>
 
               <div className="space-y-1.5">
-                {q.options.map((opt) => {
+                {q.options.map((opt, oIdx) => {
                   const active = picks.includes(opt.label);
                   return (
                     <button
                       key={opt.label}
                       type="button"
+                      data-option={oIdx + 1}
                       disabled={busy || submitting}
                       aria-pressed={active}
-                      onClick={() => toggleOption(q, opt.label)}
-                      className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors motion-reduce:transition-none sm:min-h-0 ${
-                        active
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                          : "border-[var(--border-hairline)] bg-[var(--bg-card)] hover:bg-[var(--bg-hover)]"
+                      aria-keyshortcuts={oIdx < 9 ? String(oIdx + 1) : undefined}
+                      onClick={() => pick(q, opt.label)}
+                      className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors motion-reduce:transition-none sm:min-h-0 ${
+                        active ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised hover:bg-surface-hover"
                       }`}
                     >
-                      <span
-                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border ${
-                          q.multiSelect ? "rounded-[4px]" : "rounded-full"
-                        } ${
-                          active
-                            ? "border-[var(--accent)] bg-[var(--accent)] text-white"
-                            : "border-[var(--border-strong)]"
-                        }`}
-                      >
-                        {active && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                      </span>
+                      <OptionMark index={oIdx + 1} active={active} multi={Boolean(q.multiSelect)} />
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="min-w-0 break-words text-[13px] font-medium text-[var(--text-primary)]">
-                            {opt.label}
-                          </span>
+                          <span className="min-w-0 break-words text-ui font-medium text-fg">{opt.label}</span>
                           {opt.recommended && (
-                            <span className="rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--text-primary)] hairline">
+                            <span className="rounded-full bg-surface-overlay px-2 py-0.5 text-caption font-semibold text-fg hairline">
                               Recommended
                             </span>
                           )}
                         </span>
                         {opt.reason && (
-                          <span className="mt-0.5 block break-words text-[12px] leading-snug text-[var(--text-muted)]">
-                            {opt.reason}
-                          </span>
+                          <span className="mt-0.5 block break-words text-meta leading-snug text-fg-3">{opt.reason}</span>
                         )}
                       </span>
                     </button>
                   );
                 })}
 
-                {/* Other (custom) option */}
-                <div
-                  className={`rounded-xl border transition-colors motion-reduce:transition-none ${
-                    otherSelected
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                      : "border-[var(--border-hairline)] bg-[var(--bg-card)]"
+                {/* A typed answer: always there, so choosing it never grows the card. */}
+                <label
+                  className={`flex min-h-[44px] w-full cursor-text items-center gap-2.5 rounded-lg border px-3 transition-colors motion-reduce:transition-none sm:min-h-[40px] ${
+                    otherSelected ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised"
                   }`}
                 >
-                  <button
-                    type="button"
+                  <OptionMark index={otherNumber} active={otherSelected && Boolean(customText[q.id]?.trim())} multi={Boolean(q.multiSelect)} />
+                  <input
+                    type="text"
                     disabled={busy || submitting}
-                    aria-pressed={otherSelected}
-                    onClick={() => toggleOption(q, OTHER_KEY)}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left sm:min-h-0"
-                  >
-                    <span
-                      className={`flex h-4 w-4 shrink-0 items-center justify-center border ${
-                        q.multiSelect ? "rounded-[4px]" : "rounded-full"
-                      } ${
-                        otherSelected
-                          ? "border-[var(--accent)] bg-[var(--accent)] text-white"
-                          : "border-[var(--border-strong)]"
-                      }`}
-                    >
-                      {otherSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                    </span>
-                    <span className="text-[13px] text-[var(--text-secondary)]">Other (type custom)</span>
-                  </button>
-                  {otherSelected && (
-                    <div className="px-3 pb-2">
-                      <FieldWithCopy value={customText[q.id] ?? ""} label="custom answer">
-                        <input
-                          ref={(el) => {
-                            if (el && focusOtherQidRef.current === q.id) {
-                              focusOtherQidRef.current = null;
-                              el.focus();
-                            }
-                          }}
-                          type="text"
-                          disabled={busy || submitting}
-                          aria-label={`Custom answer for ${q.question}`}
-                          placeholder="Type your answer…"
-                          value={customText[q.id] ?? ""}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            updateDraft((prev) => ({
-                              ...prev,
-                              customText: { ...prev.customText, [q.id]: val }
-                            }));
-                          }}
-                          className="field pr-9"
-                        />
-                      </FieldWithCopy>
-                    </div>
-                  )}
-                </div>
+                    aria-label={`Your own answer to ${q.question}`}
+                    aria-keyshortcuts={otherNumber <= 9 ? String(otherNumber) : undefined}
+                    placeholder="Or type your own answer"
+                    value={customText[q.id] ?? ""}
+                    onFocus={() => { if (!otherSelected && !q.multiSelect) pick(q, OTHER_KEY); }}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateDraft((prev) => {
+                        const current = prev.selected[q.id] ?? [];
+                        const withOther = current.includes(OTHER_KEY) ? current : q.multiSelect ? [...current, OTHER_KEY] : [OTHER_KEY];
+                        return {
+                          selected: { ...prev.selected, [q.id]: withOther },
+                          customText: { ...prev.customText, [q.id]: val }
+                        };
+                      });
+                    }}
+                    className="h-9 min-w-0 flex-1 bg-transparent text-ui text-fg placeholder:text-fg-3 focus:outline-none"
+                  />
+                </label>
               </div>
             </div>
           );
         })}
       </div>
 
-      {submitting && <p role="status" className="sr-only">Sending answers to the hub</p>}
-      {submitError && (
-        <p role="alert" className="break-words text-[13px] text-[var(--status-err)]">
-          {submitError} Your choices are still here.
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-        {secondaryAction}
-        <button
-          type="button"
-          disabled={!allAnswered || (busy && !submitting)}
-          aria-disabled={submitting || undefined}
-          onClick={() => void handleSubmit()}
-          className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
+      {/* One line, whatever it says: sending, an error or the key hint never move the card. */}
+      <div className="flex h-12 items-center justify-between gap-3 border-t border-hairline px-4">
+        <p
+          role={submitError ? "alert" : "status"}
+          className={`min-w-0 truncate text-meta ${submitError ? "text-danger-fg" : "text-fg-3"}`}
+          title={submitError ?? undefined}
         >
-          <Send className="h-3.5 w-3.5" />
-          {submitting
-            ? "Sending…"
-            : submitError
-              ? "Retry send"
-              : submitLabel ?? (questions.length === 1 ? "Send answer" : "Send answers")}
-        </button>
+          {submitError
+            ? `${submitError} Your choices are still here.`
+            : submitting
+              ? "Sending…"
+              : <span className="pointer-coarse:hidden">{hint}</span>}
+        </p>
+        <div className="flex shrink-0 items-center gap-2">
+          {secondaryAction}
+          <button
+            type="button"
+            data-submit
+            disabled={!allAnswered || (busy && !submitting)}
+            aria-disabled={submitting || undefined}
+            onClick={() => void handleSubmit()}
+            className="btn btn-primary btn-sm min-h-[44px] sm:min-h-0"
+          >
+            <Send className="h-3.5 w-3.5" aria-hidden />
+            {submitError ? "Retry send" : submitLabel ?? (questions.length === 1 ? "Send answer" : "Send answers")}
+          </button>
+        </div>
       </div>
     </div>
+  );
+}
+
+/** The pick mark, with its number key on a pointer device and a plain mark on touch. */
+function OptionMark({ index, active, multi }: { index: number; active: boolean; multi: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center border text-caption font-medium tabular-nums ${
+        multi ? "rounded-xs" : "rounded-full"
+      } ${active ? "border-accent-fg bg-accent text-white" : "border-hairline-strong text-fg-3"}`}
+    >
+      {active ? <Check className="h-3 w-3 stroke-[3]" /> : index <= 9 ? <span className="pointer-coarse:hidden">{index}</span> : null}
+    </span>
   );
 }

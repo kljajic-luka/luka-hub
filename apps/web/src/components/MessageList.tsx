@@ -16,6 +16,9 @@ import {
   Square
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSeenFor } from "../utils/seenFor.ts";
+import { useSmoothText } from "../hooks/useSmoothText.ts";
+import { noteTurnRender } from "../craft/renderProbe.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
   AgyAccountInfo,
@@ -33,8 +36,8 @@ import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/form
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
+import { classifyStep, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
-import { FinishedStamp } from "./FinishedStamp.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -42,11 +45,18 @@ import { OutputCard } from "./OutputCard.tsx";
 import { ResearchCard } from "./ResearchCard.tsx";
 import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
-import { ThinkingActivityPanel } from "./ThinkingActivityPanel.tsx";
+import { RunFooter } from "./thread/RunFooter.tsx";
+import { TurnActivity } from "./thread/TurnActivity.tsx";
+import { WaitingLine } from "./thread/WaitingLine.tsx";
+import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
 
 interface MessageListProps {
   messages: ThreadMessage[];
+  /** Summary / Normal / Verbose (ADR 0048 C1, ⌃O); prose is never folded in any of them. */
+  density?: Density;
+  /** The last reply's footer was on screen for a second (ADR 0048 A5: clears Done–unreviewed). */
+  onRunFooterSeen?: (threadId: string) => void;
   pendingGrokRequests: GrokRequestRecord[];
   personas: PersonaInfo[];
   busy: boolean;
@@ -60,6 +70,9 @@ interface MessageListProps {
   worktreePath?: string | null;
   agentName?: string;
   canEdit?: boolean;
+  /** ADR 0048 B5: example prompts for an empty thread; a click puts one in the message box. */
+  examplePrompts?: readonly string[];
+  onUseExample?: (text: string) => void;
   threadMode?: ThreadMode;
   kickoffBuildAgentLabel?: string;
   onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
@@ -99,6 +112,7 @@ interface MessageListProps {
 
 interface MessageRowProps {
   msg: ThreadMessage;
+  density: Density;
   isStreamingThis: boolean;
   isSettled: boolean;
   preserveAnchorDuringToggle: MessageListProps["preserveAnchorDuringToggle"];
@@ -157,6 +171,7 @@ interface MessageRowProps {
 
 const MessageRow = memo(function MessageRow({
   msg,
+  density,
   isStreamingThis,
   isSettled,
   preserveAnchorDuringToggle,
@@ -198,6 +213,7 @@ const MessageRow = memo(function MessageRow({
   onStartKickoffStep,
   onAnswerQuestions
 }: MessageRowProps) {
+  noteTurnRender(msg.id);
   const isUser = msg.role === "user";
   const visual = getAgentVisual(msg.agent);
   const meta = msg.metadata ?? {};
@@ -212,12 +228,22 @@ const MessageRow = memo(function MessageRow({
   const activity = Array.isArray(meta.activity) ? meta.activity : [];
   const proposedLessonsCount =
     typeof meta.proposedLessonsCount === "number" ? meta.proposedLessonsCount : 0;
+  const turnFiles = useMemo(
+    () => isStreamingThis
+      ? (() => { const live = buildLiveFileChips(activity, gitFiles, 50); return live.visible; })()
+      : changedFiles,
+    [isStreamingThis, activity, gitFiles, changedFiles]
+  );
   const msgAdd = changedFiles.reduce((sum, f) => sum + (f.additions ?? 0), 0);
   const msgDel = changedFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
+  const liveStep = isStreamingThis ? activity.findLast((a) => a.kind === "tool" && a.status === "running") : undefined;
+
+  // Streamed prose is released in whole words, once per frame (ADR 0048 C2).
+  const streamedText = useSmoothText(msg.content, isStreamingThis);
   const { displayText, preparingQuestions } = useMemo(
-    () => maskStreamingHubQuestions(msg.content, isStreamingThis),
-    [msg.content, isStreamingThis]
+    () => maskStreamingHubQuestions(streamedText, isStreamingThis),
+    [streamedText, isStreamingThis]
   );
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   const finishedAt =
@@ -231,19 +257,19 @@ const MessageRow = memo(function MessageRow({
     return (
       <div data-message-id={msg.id} data-user-prompt className={`flex justify-end ${rowClass}`}>
         <div className="group relative max-w-[85%] sm:max-w-[75%]">
-          <div className="rounded-[20px] rounded-br-md bg-[var(--user-bubble)] px-4 py-2.5 text-[15px] leading-relaxed text-[var(--text-primary)]">
+          <div className="rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>
           </div>
-          <div className="reveal-on-hover absolute -bottom-3.5 right-2 z-10 inline-flex items-center gap-0.5 rounded-full bg-[var(--bg-elevated)] p-0.5 shadow-[var(--shadow-soft)] hairline">
+          <div className="reveal-on-hover absolute -bottom-3.5 right-2 z-10 inline-flex items-center gap-0.5 rounded-full bg-surface-overlay p-0.5 shadow-[var(--shadow-soft)] hairline">
             <button
               type="button"
               onClick={() => void onCopyText(msg.id, msg.content)}
               aria-label={isCopied ? "Copied" : "Copy message"}
               title={isCopied ? "Copied" : "Copy"}
-              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
+              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg active:scale-[var(--press-scale)] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
             >
               {isCopied ? (
-                <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                <Check className="h-3.5 w-3.5 text-success-fg" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
@@ -254,7 +280,7 @@ const MessageRow = memo(function MessageRow({
                 onClick={() => onEditResend(msg.content)}
                 aria-label="Edit and resend"
                 title="Edit and resend"
-                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.97] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
+                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg active:scale-[var(--press-scale)] [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>
@@ -269,11 +295,11 @@ const MessageRow = memo(function MessageRow({
     return (
       <div className={`my-2${riseClass}`}>
         <div className="flex items-center gap-3">
-          <div className="h-px flex-1 bg-[var(--border-hairline)]" />
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-card)] px-3 py-1 text-[11.5px] font-medium text-[var(--text-muted)] hairline">
+          <div className="h-px flex-1 bg-hairline" />
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-3 py-1 text-caption font-medium text-fg-3 hairline">
             {msg.content}
           </span>
-          <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+          <div className="h-px flex-1 bg-hairline" />
         </div>
       </div>
     );
@@ -287,24 +313,24 @@ const MessageRow = memo(function MessageRow({
     return (
       <div className={`my-2${riseClass}`}>
         <div className="flex items-center gap-3">
-          <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+          <div className="h-px flex-1 bg-hairline" />
           <button
             type="button"
             onClick={() => onToggleCompact(msg.id)}
-            className="hit-44 inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-card)] px-3 py-1 text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hairline"
+            className="hit-44 inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-3 py-1 text-caption font-medium text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg hairline"
           >
-            <Minimize2 className="h-3 w-3 text-[var(--accent-fg)]" />
+            <Minimize2 className="h-3 w-3 text-accent-fg" />
             <span>Session compacted{prevTok}</span>
             {compactOpen ? (
-              <ChevronDown className="h-3 w-3 text-[var(--text-subtle)]" />
+              <ChevronDown className="h-3 w-3 text-fg-3" />
             ) : (
-              <ChevronRight className="h-3 w-3 text-[var(--text-subtle)]" />
+              <ChevronRight className="h-3 w-3 text-fg-3" />
             )}
           </button>
-          <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+          <div className="h-px flex-1 bg-hairline" />
         </div>
         {compactOpen && msg.content && (
-          <div className="mx-auto mt-2.5 max-w-2xl rounded-xl bg-[var(--bg-surface)] px-4 py-3 hairline">
+          <div className="mx-auto mt-2.5 max-w-2xl rounded-lg bg-surface-raised px-4 py-3 hairline">
             <Markdown
               size="sm"
               workspacePath={workspacePath}
@@ -336,30 +362,30 @@ const MessageRow = memo(function MessageRow({
           <AgentIcon agentId={msg.agent} size={20} />
         </span>
         {(meta.personaHandle || !isIconOnlyBrand) && (
-          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+          <span className="text-ui font-semibold text-fg">
             {meta.personaHandle || visual.shortName}
           </span>
         )}
         {modelBadge && (
           <span
             title={`Model: ${meta.model ?? meta.contextUsage?.model ?? ""}${meta.effort ? ` (${meta.effort})` : ""}`}
-            className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hairline"
+            className="inline-flex shrink-0 items-center rounded-full bg-surface-raised px-2 py-0.5 text-caption font-medium text-fg-3 hairline"
           >
             {modelBadge}
           </span>
         )}
         {meta.cancelled && (
-          <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
+          <span className="inline-flex items-center gap-1.5 text-meta text-fg-3">
             <Square className="h-2.5 w-2.5" aria-hidden />
             Stopped
           </span>
         )}
-        {meta.chainStep && <span className="text-[12px] text-[var(--text-muted)]">{meta.chainStep}</span>}
+        {meta.chainStep && <span className="text-meta text-fg-3">{meta.chainStep}</span>}
         {meta.baton?.next && <TurnCardChip card={meta.baton} />}
         {!meta.baton && meta.turnCardInvalid && (
           <span
             title={`Turn card unreadable: ${meta.turnCardInvalid.errors.join("; ")}`}
-            className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hairline"
+            className="inline-flex shrink-0 items-center rounded-full bg-surface-raised px-2 py-0.5 text-caption font-medium text-fg-3 hairline"
           >
             Card unreadable
           </span>
@@ -367,38 +393,34 @@ const MessageRow = memo(function MessageRow({
         {meta.requestPath && (
           <span
             title={`Drop pointer: ${meta.requestPath}`}
-            className="hidden shrink-0 rounded-full bg-[var(--bg-card)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-subtle)] hairline sm:inline-flex"
+            className="hidden shrink-0 rounded-full bg-surface-raised px-2 py-0.5 font-mono text-caption text-fg-3 hairline sm:inline-flex"
           >
             Drop: {meta.requestPath}
           </span>
         )}
         {subtitle && (
-          <span className="min-w-0 truncate text-[12px] text-[var(--text-subtle)]">{subtitle}</span>
+          <span className="min-w-0 truncate text-meta text-fg-3">{subtitle}</span>
         )}
         {meta.worktreeBranch && (
-          <span className="ml-auto hidden shrink-0 font-mono text-[11px] text-[var(--text-subtle)] sm:inline">
+          <span className="ml-auto hidden shrink-0 font-mono text-caption text-fg-3 sm:inline">
             {meta.worktreeBranch}
           </span>
         )}
       </div>
 
-      {/* Live thinking & tool stream (or collapsible summary when done) */}
+      {/* Turn anatomy: thinking, one activity row, failed steps, edit chips (ADR 0048 C1) */}
       {(isStreamingThis ||
         activity.length > 0 ||
         Boolean(meta.todos?.length) ||
-        Boolean(meta.error || meta.interrupted || meta.lastEventAt) ||
+        turnFiles.length > 0 ||
         recentlyFinished) && (
-        <ThinkingActivityPanel
+        <TurnActivity
           activity={activity}
+          density={density}
           streaming={isStreamingThis}
-          hasError={Boolean(meta.error || meta.interrupted)}
-          hasProse={Boolean(displayText.trim())}
-          startedAt={msg.createdAt}
-          lastEventAt={meta.lastEventAt}
-          activityDurationMs={meta.activityDurationMs}
           preserveAnchorDuringToggle={preserveAnchorDuringToggle}
           todos={meta.todos}
-          gitFiles={isStreamingThis ? gitFiles : changedFiles}
+          files={turnFiles}
           onOpenFileDiff={onOpenFileDiff}
           onOpenWorkspaceFile={onOpenWorkspaceFile}
         />
@@ -417,8 +439,20 @@ const MessageRow = memo(function MessageRow({
         </Markdown>
       ) : null}
 
+      {isStreamingThis && (
+        <WaitingLine
+          sentAt={Date.parse(msg.createdAt)}
+          firstEventAt={meta.firstModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
+          lastEventAt={meta.lastModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
+          step={liveStep ? stepPhrase(liveStep) : null}
+          progressVisible={Boolean(msg.content) || (density !== "summary" && activity.at(-1)?.kind === "thinking")}
+          stepCount={activity.filter((a) => a.kind === "tool" && classifyStep(a) !== "plan").length}
+          agentName={msg.agent === "claude" ? "Claude Code" : visual.shortName}
+        />
+      )}
+
       {isStreamingThis && preparingQuestions && (
-        <div data-questions-preparing className="mt-3 inline-flex h-12 items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-muted)] hairline">
+        <div data-questions-preparing className="mt-3 inline-flex h-12 items-center gap-2 rounded-lg bg-surface-raised px-3.5 text-meta font-medium text-fg-3 hairline">
           <HelpCircle className="h-3.5 w-3.5" aria-hidden />
           <span>Preparing structured choices…</span>
         </div>
@@ -444,8 +478,8 @@ const MessageRow = memo(function MessageRow({
         />
       )}
 
-      {/* End-of-run plain-English summary & Distill wrap-up (replaced by KickoffPlanCard on kickoff turns) */}
-      {!isStreamingThis && !meta.error && !meta.interrupted && meta.runSummary && !(meta.kickoffPlan && changedFiles.length === 0) && (
+      {/* Verbose: the plain-English session summary card (Normal folds it into the run footer) */}
+      {density === "verbose" && !isStreamingThis && !meta.error && !meta.interrupted && meta.runSummary && !(meta.kickoffPlan && changedFiles.length === 0) && (
         <RunSummaryCard
           summary={meta.runSummary}
           alreadyDistilled={alreadyDistilled}
@@ -457,23 +491,17 @@ const MessageRow = memo(function MessageRow({
 
       {/* Interactive decision / brainstorm questions */}
       {questions.length > 0 && !isStreamingThis && (
-        <div
-          data-question-card={!meta.questionAnswers ? "true" : undefined}
-          tabIndex={meta.questionAnswers ? undefined : -1}
-          role={meta.questionAnswers ? undefined : "group"}
-          aria-label={meta.questionAnswers ? undefined : "Agent questions"}
-          className="scroll-mt-3"
-        >
-          <InteractiveQuestionCard
-            messageId={msg.id}
-            questions={questions}
-            savedAnswers={meta.questionAnswers}
-            busy={busy}
-            onSubmitAnswers={(messageId, answers, formattedReply) =>
-              onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
-            }
-          />
-        </div>
+        <InteractiveQuestionCard
+          messageId={msg.id}
+          questions={questions}
+          savedAnswers={meta.questionAnswers}
+          answeredAt={meta.questionAnsweredAt}
+          busy={busy}
+          threadCard
+          onSubmitAnswers={(messageId, answers, formattedReply) =>
+            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
+          }
+        />
       )}
 
       {/* Day one: structured kickoff plan + one-click Start building */}
@@ -500,23 +528,23 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {proposedLessonsCount > 0 && (
-        <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)]">
+        <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-accent-tint px-2.5 py-1 text-caption font-medium text-fg">
           Proposed {proposedLessonsCount} lesson{proposedLessonsCount === 1 ? "" : "s"} for review
         </div>
       )}
 
-      {/* Changed files → Diff drawer */}
-      {changedFiles.length > 0 && (
-        <div className="mt-4 overflow-hidden rounded-xl bg-[var(--bg-surface)] hairline">
+      {/* Verbose: every changed file → Diff drawer (Normal shows edit chips above the prose) */}
+      {density === "verbose" && changedFiles.length > 0 && (
+        <div className="mt-4 overflow-hidden rounded-lg bg-surface-raised hairline">
           <div className="flex items-center justify-between gap-2 py-1.5 pl-3.5 pr-1.5">
-            <span className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--text-secondary)]">
+            <span className="flex items-center gap-2 text-meta font-medium text-fg-2">
               <span>
                 {changedFiles.length} {changedFiles.length === 1 ? "file" : "files"} changed
               </span>
               {(msgAdd > 0 || msgDel > 0) && (
-                <span className="font-mono text-[11.5px]">
-                  <span className="text-[var(--diff-add-fg)]">+{msgAdd}</span>{" "}
-                  <span className="text-[var(--diff-del-fg)]">−{msgDel}</span>
+                <span className="font-mono text-caption">
+                  <span className="text-diff-add-fg">+{msgAdd}</span>{" "}
+                  <span className="text-diff-del-fg">−{msgDel}</span>
                 </span>
               )}
             </span>
@@ -530,14 +558,14 @@ const MessageRow = memo(function MessageRow({
                 key={f.path}
                 type="button"
                 onClick={() => onOpenFileDiff(f.path)}
-                className="flex min-h-[44px] w-full items-center gap-3 px-3.5 py-2 text-left font-mono text-[12px] transition-colors hover:bg-[var(--bg-hover)] sm:min-h-0"
+                className="flex min-h-[44px] w-full items-center gap-3 px-3.5 py-2 text-left font-mono text-meta transition-colors hover:bg-surface-hover sm:min-h-0"
               >
-                <span className="w-3 shrink-0 text-[var(--text-subtle)]">{f.status}</span>
-                <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]">{f.path}</span>
+                <span className="w-3 shrink-0 text-fg-3">{f.status}</span>
+                <span className="min-w-0 flex-1 truncate text-fg-2">{f.path}</span>
                 {(f.additions > 0 || f.deletions > 0) && (
-                  <span className="shrink-0 text-[11px]">
-                    <span className="text-[var(--diff-add-fg)]">+{f.additions}</span>{" "}
-                    <span className="text-[var(--diff-del-fg)]">−{f.deletions}</span>
+                  <span className="shrink-0 text-caption">
+                    <span className="text-diff-add-fg">+{f.additions}</span>{" "}
+                    <span className="text-diff-del-fg">−{f.deletions}</span>
                   </span>
                 )}
               </button>
@@ -548,10 +576,10 @@ const MessageRow = memo(function MessageRow({
 
       {/* Grok pending: copy the packed prompt, paste the reply back */}
       {isPendingGrok && grokReqId && (
-        <div className="mt-4 space-y-3 rounded-xl bg-[var(--bg-surface)] p-3.5 hairline">
+        <div className="mt-4 space-y-3 rounded-lg bg-surface-raised p-3.5 hairline">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
-              <span className="dot bg-[var(--status-warn)]" />
+            <div className="flex items-center gap-2 text-ui text-fg-2">
+              <span className="dot bg-attention" />
               Waiting for {meta.personaHandle || "@grok-pm"}
             </div>
             <button
@@ -606,7 +634,22 @@ const MessageRow = memo(function MessageRow({
         </div>
       )}
 
-      {finishedAt !== null && <FinishedStamp atMs={finishedAt} kind={finishKind(meta)} />}
+      {finishedAt !== null && (
+        <RunFooter
+          kind={finishKind(meta)}
+          workedMs={meta.durationMs ?? meta.activityDurationMs}
+          finishedAtMs={finishedAt}
+          files={changedFiles}
+          checks={meta.runSummary?.checks}
+          onReviewChanges={() => onOpenFileDiff(null)}
+          onSaveWhatWeLearned={
+            density !== "verbose" && isLastAssistant && meta.runSummary && !alreadyDistilled
+              ? onSaveWhatWeLearned
+              : undefined
+          }
+          distilling={distilling}
+        />
+      )}
 
       {/* Actions: copy, hand off, and the rest behind ⋯ */}
       {showActions && (
@@ -660,7 +703,7 @@ const MessageRow = memo(function MessageRow({
                     >
                       <AgentIcon agentId={p.id} size={18} />
                       <span className="flex-1 truncate">{p.handle}</span>
-                      <span className="text-[11.5px] text-[var(--text-subtle)]">{p.role}</span>
+                      <span className="text-caption text-fg-3">{p.role}</span>
                     </button>
                   </Popover.Close>
                 ))}
@@ -725,7 +768,7 @@ const MessageRow = memo(function MessageRow({
           </Popover.Root>
 
           {capturingKind && (
-            <span className="ml-1 text-[12px] text-[var(--text-muted)]">
+            <span className="ml-1 text-meta text-fg-3">
               {capturingKind === "adr"
                 ? "Drafting ADR…"
                 : capturingKind === "state"
@@ -739,8 +782,21 @@ const MessageRow = memo(function MessageRow({
   );
 });
 
+/**
+ * A callback whose identity never changes while it stays defined, so memoized turns don't
+ * re-render when the parent passes a fresh closure (ADR 0048 C2: finished turns render once).
+ */
+function useStable<A extends unknown[], R>(fn: ((...args: A) => R) | undefined): ((...args: A) => R) | undefined {
+  const ref = useRef(fn);
+  ref.current = fn;
+  const stable = useCallback((...args: A) => ref.current!(...args), []);
+  return fn ? stable : undefined;
+}
+
 export function MessageList({
   messages,
+  density = DEFAULT_DENSITY,
+  onRunFooterSeen,
   pendingGrokRequests,
   personas,
   busy,
@@ -752,6 +808,8 @@ export function MessageList({
   worktreePath,
   agentName,
   canEdit,
+  examplePrompts,
+  onUseExample,
   threadMode,
   kickoffBuildAgentLabel,
   onStartKickoffStep,
@@ -788,6 +846,20 @@ export function MessageList({
   const [expandedCompacts, setExpandedCompacts] = useState<Record<string, boolean>>({});
   const prevStreamingIdRef = useRef<string | null>(null);
   const prevThreadIdRef = useRef<string | null | undefined>(threadId);
+  const stablePreserveAnchor = useStable(preserveAnchorDuringToggle)!;
+  const stableEditResend = useStable(onEditResend);
+  const stableOpenWorkspaceFile = useStable(onOpenWorkspaceFile);
+  const stableContinueInterrupted = useStable(onContinueInterrupted);
+  const stableHandoff = useStable(onHandoff)!;
+  const stableCaptureFromMessage = useStable(onCaptureFromMessage)!;
+  const stableCopyForGrok = useStable(onCopyForGrok);
+  const stableSubmitGrokReply = useStable(onSubmitGrokReply)!;
+  const stableOpenFileDiff = useStable(onOpenFileDiff)!;
+  const stableOpenOutput = useStable(onOpenOutput)!;
+  const stableRunErrorAction = useStable(onRunErrorAction);
+  const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
+  const stableStartKickoffStep = useStable(onStartKickoffStep);
+  const stableAnswerQuestions = useStable(onAnswerQuestions)!;
 
   const pendingById = useMemo(
     () => new Map(pendingGrokRequests.map((r) => [r.id, r])),
@@ -854,12 +926,12 @@ export function MessageList({
     async (msg: ThreadMessage, kind: "idea" | "adr" | "state") => {
       setCapturingState({ messageId: msg.id, kind });
       try {
-        await onCaptureFromMessage(msg, kind);
+        await stableCaptureFromMessage(msg, kind);
       } finally {
         setCapturingState(null);
       }
     },
-    [onCaptureFromMessage]
+    [stableCaptureFromMessage]
   );
 
   const handleToggleCompact = useCallback((msgId: string) => {
@@ -873,22 +945,37 @@ export function MessageList({
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex h-full w-full max-w-2xl flex-col items-center justify-center px-6 pb-24 text-center">
-        <h2 className="text-[22px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] sm:text-[26px]">
-          What are we working on?
+        <h2 className="text-heading font-semibold tracking-[-0.015em] text-fg sm:text-display">
+          What should the agent do?
         </h2>
-        <p className="mt-2 max-w-md text-[14px] leading-relaxed text-[var(--text-muted)]">
-          Ask {agentName ?? "an agent"}
-          {workspaceName ? ` about ${workspaceName}` : ""}.{" "}
+        <p className="mt-2 max-w-md text-ui leading-relaxed text-fg-3">
+          A thread is one task for {agentName ?? "an agent"}
+          {workspaceName ? ` in ${workspaceName}` : ""}.{" "}
           {canEdit
             ? "Switch to Edit to let it work in an isolated worktree; you review the diff before anything merges."
             : "Pick another agent or a Grok persona from the composer at any time."}
         </p>
+        {examplePrompts && examplePrompts.length > 0 && onUseExample && (
+          <ul aria-label="Example tasks" className="mt-6 flex w-full max-w-md flex-col gap-1.5">
+            {examplePrompts.map((text) => (
+              <li key={text}>
+                <button
+                  type="button"
+                  onClick={() => onUseExample(text)}
+                  className="w-full rounded-md bg-surface-raised px-3 py-2 text-left text-ui text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
+                >
+                  {text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-7 px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
+    <div data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-[var(--turn-gap)] px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg, idx) => {
         const researchRunId = msg.role === "system" ? msg.metadata?.researchRun : undefined;
         if (researchRunId) {
@@ -918,9 +1005,10 @@ export function MessageList({
           <MessageRow
             key={rowKey}
             msg={msg}
+            density={density}
             isStreamingThis={isStreamingThis}
             isSettled={idx < messages.length - 1 && !isStreamingThis}
-            preserveAnchorDuringToggle={preserveAnchorDuringToggle}
+            preserveAnchorDuringToggle={stablePreserveAnchor}
             isLastAssistant={msg.id === lastAssistantId}
             recentlyFinished={celebratingMessageId === msg.id}
             animateRise={Boolean(
@@ -936,32 +1024,33 @@ export function MessageList({
             copiedPack={copiedId === `pack-${msg.id}`}
             compactOpen={Boolean(expandedCompacts[msg.id])}
             capturingKind={capturingState?.messageId === msg.id ? capturingState.kind : null}
-            onEditResend={onEditResend}
-            onOpenWorkspaceFile={onOpenWorkspaceFile}
-            onContinueInterrupted={onContinueInterrupted}
-            onHandoff={onHandoff}
+            onEditResend={stableEditResend}
+            onOpenWorkspaceFile={stableOpenWorkspaceFile}
+            onContinueInterrupted={stableContinueInterrupted}
+            onHandoff={stableHandoff}
             onCapture={handleCapture}
-            onCopyForGrok={onCopyForGrok}
+            onCopyForGrok={stableCopyForGrok}
             onCopyText={handleCopy}
             onToggleCompact={handleToggleCompact}
             onGrokDraftChange={handleGrokDraftChange}
-            onSubmitGrokReply={onSubmitGrokReply}
-            onOpenFileDiff={onOpenFileDiff}
-            onOpenOutput={onOpenOutput}
-            gitFiles={gitFiles}
-            agyAccounts={agyAccounts}
-            activeAgySlot={activeAgySlot}
+            onSubmitGrokReply={stableSubmitGrokReply}
+            onOpenFileDiff={stableOpenFileDiff}
+            onOpenOutput={stableOpenOutput}
+            // Live data only reaches the turns that use it, so polls don't re-render finished turns.
+            gitFiles={isStreamingThis ? gitFiles : undefined}
+            agyAccounts={msg.metadata?.error || msg.metadata?.interrupted ? agyAccounts : undefined}
+            activeAgySlot={msg.metadata?.error || msg.metadata?.interrupted ? activeAgySlot : undefined}
             alreadyDistilled={alreadyDistilled}
             distilling={distilling}
-            onRunErrorAction={onRunErrorAction}
-            onSaveWhatWeLearned={onSaveWhatWeLearned}
+            onRunErrorAction={stableRunErrorAction}
+            onSaveWhatWeLearned={stableSaveWhatWeLearned}
             threadMode={threadMode}
             kickoffBuildStarted={
               msg.metadata?.kickoffPlan ? hasKickoffBuildStarted(messages, msg.id) : false
             }
             kickoffBuildAgentLabel={kickoffBuildAgentLabel}
-            onStartKickoffStep={onStartKickoffStep}
-            onAnswerQuestions={onAnswerQuestions}
+            onStartKickoffStep={stableStartKickoffStep}
+            onAnswerQuestions={stableAnswerQuestions}
           />
         );
       })}
@@ -976,6 +1065,24 @@ export function MessageList({
           onCollectAgain={onCollectResearchAgain}
         />
       ))}
+      <RunFooterSentinel messages={messages} busy={busy} onSeen={onRunFooterSeen} />
     </div>
   );
+}
+
+/** Sits under the last reply; reports when it has been on screen for a second. */
+function RunFooterSentinel({
+  messages,
+  busy,
+  onSeen
+}: {
+  messages: ThreadMessage[];
+  busy: boolean;
+  onSeen?: (threadId: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const last = messages[messages.length - 1];
+  const ready = !busy && last?.role === "assistant" && onSeen;
+  useSeenFor(ref, 1000, ready ? () => onSeen(last.threadId) : undefined, last?.id);
+  return <div ref={ref} aria-hidden data-run-footer-sentinel className="h-px" />;
 }

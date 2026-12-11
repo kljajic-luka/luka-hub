@@ -1,0 +1,489 @@
+#!/usr/bin/env node
+/* global console, setTimeout, URL */
+import fs from "node:fs";
+import { rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { connect, findChrome, launchChrome } from "./cdp.mjs";
+import { armEscTimerInPage, composerControlsInPage, detachedAfterWheelInPage, idleChromaInPage, pillTimerInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, streamShiftInPage, threadOpenInPage, webfontsInPage } from "./craft/browser.mjs";
+import { writeLongStream } from "./fixtures/longStream.mjs";
+import { CHECKS } from "./craft/config.mjs";
+import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
+import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
+import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
+
+process.removeAllListeners("warning");
+
+/**
+ * The craft gate (ADR 0048): the report's acceptance checks as one command, run in CI.
+ *
+ *   npm run craft                      every check (boots a throwaway hub in headless Chrome)
+ *   npm run craft -- --static          contrast and token lint only, no browser (a second)
+ *   npm run craft -- --matrix          also print the full contrast matrix as Markdown
+ *   npm run craft -- --json FILE       write every result as JSON
+ *   npm run craft -- --update-baseline shrink ops/qa/craft/baseline.json to today's counts
+ *   npm run craft -- --stream-seconds N watch the fixture stream for N s (default 20; the
+ *                                      acceptance run for ADR 0048 C2/C3 uses 120 and 60)
+ *
+ * Which checks fail the gate lives in `ops/qa/craft/config.mjs`.
+ */
+
+const args = process.argv.slice(2);
+const has = (f) => args.includes(f);
+const valueOf = (f) => (args.includes(f) ? args[args.indexOf(f) + 1] : undefined);
+if (has("--help") || has("-h")) {
+  console.log(fs.readFileSync(new URL(import.meta.url)).toString().match(/\/\*\*\n \* The craft gate[\s\S]*?\*\//)[0]);
+  process.exit(0);
+}
+
+const results = [];
+function record(id, pass, summary, details) {
+  const cfg = CHECKS[id];
+  results.push({ id, mode: cfg.mode, until: cfg.until, pass, summary, ...(details ? { details } : {}) });
+}
+
+// ---- static: contrast matrix ----
+if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
+  const rows = contrastMatrix(ROOT);
+  const failing = rows.filter((r) => !r.pass);
+  const worst = failing.slice(0, 6).map((r) => `${r.theme} ${r.token} on ${r.surface}: ${r.missing ? `missing ${r.missing}` : `${r.ratio} < ${r.min}`}`);
+  record("contrast", failing.length === 0, `${rows.length - failing.length}/${rows.length} pairs pass`, worst.length ? worst : undefined);
+  if (has("--matrix")) console.log(`\n${matrixMarkdown(rows)}`);
+}
+
+// ---- static: token lint ----
+{
+  const hits = lintTokens(ROOT);
+  const baseline = readBaseline(ROOT);
+  if (has("--update-baseline")) {
+    const counts = countByKey(hits);
+    const raised = Object.entries(counts).filter(([k, n]) => n > (baseline[k] ?? 0));
+    if (raised.length && Object.keys(baseline).length && !has("--allow-raise")) {
+      console.error(`craft: refusing to raise the baseline for ${raised.map(([k]) => k).join(", ")}; fix them or pass --allow-raise with a reason in the PR.`);
+      process.exit(1);
+    }
+    fs.writeFileSync(path.join(ROOT, BASELINE), `${JSON.stringify({ note: "Token-lint violations that existed before their slice cleaned them (ADR 0048). Only ever shrinks.", counts }, null, 2)}\n`);
+    console.log(`craft: baseline now ${hits.length} known violation(s).`);
+  }
+  const cmp = compareToBaseline(hits, has("--update-baseline") ? countByKey(hits) : baseline);
+  const details = cmp.over.flatMap((o) => o.hits.slice(0, 4).map((h) => `${h.file}:${h.line} ${h.rule} ${h.text}`));
+  record("token-lint", cmp.over.length === 0, `${cmp.total} known (baseline ${cmp.baselineTotal}), ${cmp.over.reduce((a, o) => a + o.count - o.baseline, 0)} new`, details.length ? details : undefined);
+}
+
+// ---- browser checks ----
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
+const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
+if (wantBrowser) {
+  const chromeBin = findChrome();
+  if (!chromeBin) {
+    if (process.env.CI === "true") {
+      console.error("craft: no Chrome found in CI.");
+      process.exit(1);
+    }
+    for (const id of browserIds) if (CHECKS[id].mode !== "skip") record(id, true, "not run: no Chrome on this machine (set CHROME_BIN)");
+  } else {
+    await runBrowser(chromeBin);
+  }
+}
+
+async function runBrowser(chromeBin) {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-craft-out-"));
+  console.log(`craft: build ${ensureBuild(out)}`);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-craft-"));
+  let hub;
+  let chrome;
+  let browser;
+  const stop = () => {
+    hub?.child.kill("SIGKILL");
+    chrome?.kill("SIGKILL");
+  };
+  process.on("exit", stop);
+  try {
+    // The agy replay streams a long fixture turn for the stream checks (ADR 0048 C2/C3).
+    const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: streamSeconds + 25, wordsPerSecond: 30 });
+    hub = await bootHub(scratch, { agyReplay });
+    const { wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c) });
+    browser = await connect(wsUrl);
+    const open = async (theme) => {
+      const page = await browser.page();
+      await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+      await page.setMedia({ theme, reducedMotion: false });
+      await page.goto(`${hub.base}/`);
+      await page.waitFor("#root > *", 15_000);
+      await page.sleep(900);
+      return page;
+    };
+    const fn = (f) => `(${f.toString()})()`;
+
+    if (CHECKS["idle-chroma"].mode !== "skip") {
+      const found = [];
+      for (const theme of ["dark", "light"]) {
+        const page = await open(theme);
+        for (const h of await page.evaluate(fn(idleChromaInPage))) found.push(`${theme} ${h.what} C=${h.chroma} ${h.el} "${h.text}"`);
+        await page.close();
+      }
+      record("idle-chroma", found.length === 0, `${found.length} saturated region(s) at rest`, found.length ? found.slice(0, 12) : undefined);
+    }
+
+    if (CHECKS.webfonts.mode !== "skip") {
+      const page = await open("dark");
+      const { requests, faces } = await page.evaluate(fn(webfontsInPage));
+      record("webfonts", requests.length === 0, `${requests.length} webfont request(s)`, requests.length || faces.length ? [...requests, ...faces.map((f) => `face ${f}`)] : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["mac-conventions"].mode !== "skip") {
+      const page = await open("dark");
+      const problems = [];
+      for (const p of await page.evaluate(fn(pointerCursorsInPage))) problems.push(`pointer cursor on ${p}`);
+      await page.evaluate(`(() => { document.activeElement?.blur?.(); window.__craftKey = null; window.addEventListener("keydown", (e) => { setTimeout(() => { window.__craftKey = e.defaultPrevented; }, 0); }, { once: true }); return true; })()`);
+      await page.press("x");
+      if ((await page.evaluate("window.__craftKey")) !== true) problems.push("a stray key press outside a field is not swallowed (macOS beeps)");
+      // The thread with the sample conversation (the newest Rhythm thread is a seeded error).
+      await page.clickText("Metronome click sound");
+      await page.waitFor('textarea[aria-label="Message"]', 10_000);
+      await page.sleep(500);
+      const selected = await page.evaluate(fn(selectAllTextInPage));
+      for (const chrome of ["Search or jump to", "Hand off", "Send answer", "Luka Hub"]) if (selected.includes(chrome)) problems.push(`⌘A selects chrome text "${chrome}"`);
+      if (!/softer click/.test(selected)) problems.push("⌘A does not select the message text");
+      record("mac-conventions", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "arrow cursor, no beep, ⌘A selects messages only", problems.length ? problems.slice(0, 10) : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["keyboard-motion"].mode !== "skip") {
+      const page = await open("dark");
+      const found = [];
+      const after = async (label, keys) => {
+        for (const k of keys) await page.press(k);
+        await page.sleep(40);
+        for (const a of await page.evaluate(fn(runningAnimationsInPage))) found.push(`${label}: ${a}`);
+        await page.press("Escape").catch(() => undefined);
+        await page.sleep(400);
+      };
+      await after("⌘K", ["Meta+k"]);
+      await page.evaluate(`(() => { const el = document.querySelector('aside button, aside a'); el && el.focus(); return true; })()`);
+      await after("↓", ["ArrowDown"]);
+      await after("↑", ["ArrowUp"]);
+      await after("⌥⌘I", ["Alt+Meta+i"]);
+      record("keyboard-motion", found.length === 0, `${found.length} running animation(s) after keyboard actions`, found.length ? found.slice(0, 10) : undefined);
+      await page.close();
+    }
+
+    if (CHECKS.inspector.mode !== "skip") {
+      // ADR 0048 D1 (report slice 16): the shell's keyboard toggle is instant, the toolbar's animates,
+      // and {open, width} are remembered per project across a reload.
+      const page = await open("dark");
+      const problems = [];
+      // Earlier checks share this profile's storage (keyboard-motion presses ⌥⌘I): start clean.
+      await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); setTimeout(() => location.reload(), 0); return true; })()`);
+      await page.sleep(1500);
+      await page.waitFor("#root > *", 15_000);
+      await page.clickText("Metronome click sound");
+      await page.waitFor('textarea[aria-label="Message"]', 10_000);
+      await page.sleep(400);
+      const shell = () => page.evaluate(`(() => { const el = document.querySelector('[data-craft="inspector-shell"]'); if (!el) return null; return { open: el.dataset.open, width: Math.round(el.getBoundingClientRect().width), layout: el.dataset.layout, moving: el.getAnimations().filter((a) => a.playState === "running").length }; })()`);
+      if ((await shell())?.open !== "false") problems.push("the inspector is not closed at first");
+      await page.press("Alt+Meta+i");
+      await page.sleep(40);
+      let s = await shell();
+      if (s?.open !== "true") problems.push("⌥⌘I did not open the inspector");
+      if (s?.moving) problems.push(`⌥⌘I opened it with ${s.moving} running animation(s)`);
+      if (s && s.width !== 340) problems.push(`opened at ${s.width} px, not 340`);
+      if (s?.layout !== "push") problems.push(`layout at 1440 px is ${s?.layout}, not push`);
+      await page.evaluate(`(() => { document.querySelector('[data-craft="inspector-resize"]')?.focus(); return true; })()`);
+      for (let i = 0; i < 5; i += 1) await page.press("ArrowLeft");
+      s = await shell();
+      if (s?.width !== 380) problems.push(`arrow keys on the handle gave ${s?.width} px, not 380`);
+      await page.evaluate("(setTimeout(() => location.reload(), 0), true)");
+      await page.sleep(1500);
+      await page.waitFor('[data-craft="inspector-shell"]', 10_000).catch(() => undefined);
+      s = await shell();
+      if (s?.open !== "true" || s?.width !== 380) problems.push(`after a reload: open ${s?.open}, ${s?.width} px (wanted open at 380)`);
+      const saved = await page.evaluate(`localStorage.getItem("luka_hub_inspector:qa-rhythm")`);
+      if (!saved || !/"open":true/.test(saved)) problems.push(`not saved for the project: ${saved}`);
+      await page.press("Alt+Meta+i");
+      await page.sleep(40);
+      s = await shell();
+      if (s?.open !== "false" || s?.moving) problems.push(`⌥⌘I close: open ${s?.open}, ${s?.moving} running animation(s)`);
+      // A pointer click (detail 1), measured two frames later while the spring runs.
+      const springing = await page.evaluate(`new Promise((done) => { const b = document.querySelector('button[aria-pressed][aria-label*="nspector"]'); if (!b) return done(-1); b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector('[data-craft="inspector-shell"]').getAnimations().filter((a) => a.playState === "running").length))); })`);
+      if (springing < 1) problems.push(springing < 0 ? "no toolbar inspector button" : "the toolbar button opened it without the spring");
+      await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
+      record("inspector", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "⌥⌘I instant, toolbar springs, width and open state kept per project", problems.length ? problems : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["sidebar-row-height"].mode !== "skip") {
+      const page = await open("dark");
+      const heights = await page.evaluate(fn(sidebarRowHeightsInPage));
+      const off = heights.filter((h) => Math.abs(h - 28) > 0.5);
+      record("sidebar-row-height", heights.length > 0 && off.length === 0, heights.length ? `${heights.length} row(s), ${off.length} not 28 px` : "no [data-craft=sidebar-row] rows found", off.length ? [`heights: ${[...new Set(off)].join(", ")}`] : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["stream-perf"].mode !== "skip") {
+      const page = await open("dark");
+      const res = await sendFixtureStream(page);
+      const out = await page.evaluate(`(${streamPerfInPage.toString()})(${streamSeconds}, ${JSON.stringify(res.finishedIds)})`);
+      if (out.error) record("stream-perf", false, out.error);
+      else {
+        const rerendered = Object.entries(out.finishedRenders);
+        const problems = [
+          ...out.longTasks.map((ms) => `main-thread task ${ms} ms`),
+          ...rerendered.map(([id, n]) => `finished turn ${id} rendered ${n}×`),
+          ...(out.grewBy <= 0 ? ["the streaming turn did not grow"] : [])
+        ];
+        record("stream-perf", problems.length === 0, `${out.seconds} s: ${out.longTasks.length} task(s) > 50 ms, ${rerendered.length} finished turn(s) re-rendered, ${out.fps} fps, +${out.grewBy} chars`, problems.length ? problems.slice(0, 10) : undefined);
+      }
+      await stopRun(page);
+      await page.close();
+    }
+
+    if (CHECKS["stream-shift"].mode !== "skip") {
+      // A faster stream that keeps adding edit chips and thought rows above the prose; the
+      // replay rereads its file on every turn.
+      writeLongStream(agyReplay, { seconds: streamSeconds + 45, wordsPerSecond: 60, toolEvery: 20, edits: true });
+      const page = await open("dark");
+      const res = await sendFixtureStream(page);
+      const tall = await page.evaluate(`(async () => {
+        const ids = ${JSON.stringify(res.finishedIds)};
+        const main = document.querySelector('main[aria-label="Conversation"]');
+        const end = Date.now() + 40000;
+        while (Date.now() < end) {
+          const turn = [...document.querySelectorAll("article[data-message-id]")].find((el) => !ids.includes(el.dataset.messageId));
+          if (turn && turn.getBoundingClientRect().height > main.clientHeight + 500) return true;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return false;
+      })()`);
+      const problems = [];
+      let summary = "";
+      const timer = tall ? await page.evaluate(fn(pillTimerInPage)) : { error: "the streaming turn never grew taller than the thread + 500 px" };
+      if (timer.error) problems.push(timer.error);
+      else {
+        const at = await page.evaluate(`(() => { const r = document.querySelector('main[aria-label="Conversation"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await page.wheel(at.x, at.y, -1);
+        const det = await page.evaluate(`(${detachedAfterWheelInPage.toString()})(1000)`);
+        if (!det.pill) problems.push("a 1 px wheel up did not show Jump to latest");
+        else if (det.pillMs === null || det.pillMs > 100) problems.push(`Jump to latest showed ${det.pillMs} ms after the wheel (max 100)`);
+        if (det.followed > 0) problems.push(`after a 1 px wheel up the thread still followed the stream (+${det.followed} px)`);
+        await page.wheel(at.x, at.y, -400);
+        await page.sleep(700);
+        const out = await page.evaluate(`(${streamShiftInPage.toString()})(${streamSeconds})`);
+        if (out.error) problems.push(out.error);
+        else {
+          if (out.maxShift > 0.5) problems.push(`the first visible line (${out.line}) moved ${out.maxShift} px`);
+          if (out.replaced) problems.push(`the first visible line (${out.line}) was replaced while streaming`);
+          if (out.followed) problems.push("the thread scrolled back to the bottom by itself");
+          if (out.grewPx <= 0) problems.push("the thread did not grow while measuring");
+          // Finishing the turn folds its live header above the reader's line: still 0 px.
+          const fin = await page.evaluate(`(async () => {
+            const measuring = (${streamShiftInPage.toString()})(2.5);
+            setTimeout(() => document.querySelector('button[aria-label="Stop generation"]')?.click(), 300);
+            return measuring;
+          })()`);
+          if (fin.error) problems.push(`at the finish: ${fin.error}`);
+          else {
+            if (fin.maxShift > 0.5) problems.push(`stopping the run moved the first visible line (${fin.line}) ${fin.maxShift} px`);
+            if (fin.replaced) problems.push(`stopping the run replaced the first visible line (${fin.line})`);
+          }
+          summary = `${out.seconds} s scrolled up: first line moved ${out.maxShift} px (${out.samples} samples, content above it grew ${out.aboveGrewPx} px); ${fin.maxShift ?? "?"} px when the turn finished (above it ${fin.aboveGrewPx ?? "?"} px); pill ${det.pillMs} ms after a 1 px wheel`;
+        }
+      }
+      record("stream-shift", problems.length === 0, summary || `${problems.length} problem(s)`, problems.length ? problems.slice(0, 10) : undefined);
+      await stopRun(page);
+      await page.close();
+    }
+    if (CHECKS["composer"].mode !== "skip") {
+      writeLongStream(agyReplay, { seconds: 60, wordsPerSecond: 20 });
+      // The QA hub has no transcriber: say it has one, so the mic records (Chrome's fake
+      // microphone). Nothing is transcribed; the check only measures where the controls sit.
+      const page = await browser.page();
+      await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+      await page.setMedia({ theme: "dark", reducedMotion: false });
+      await page.addInitScript(`(() => {
+        const real = window.fetch.bind(window);
+        window.fetch = (input, init) => {
+          const url = typeof input === "string" ? input : input.url;
+          if (/\\/api\\/transcribe\\/(status|warm)$/.test(new URL(url, location.href).pathname)) {
+            return Promise.resolve(new Response(JSON.stringify({ available: true, running: true }), { headers: { "content-type": "application/json" } }));
+          }
+          return real(input, init);
+        };
+      })()`);
+      await page.goto(`${hub.base}/`);
+      await page.waitFor("#root > *", 15_000);
+      await page.sleep(900);
+      const problems = [];
+      const notes = [];
+      const draft = "Also update the README";
+      const running = `Boolean(document.querySelector('button[aria-label="Stop generation"]'))`;
+      const controls = () => page.evaluate(fn(composerControlsInPage));
+
+      await openFixtureThread(page);
+      await setDraft(page, draft);
+      const idle = await controls();
+
+      await setDraft(page, "Explain the streak helper in detail");
+      await page.press("Enter");
+      if (!(await waitInPage(page, running, 10_000))) problems.push("the fixture run never started");
+      await setDraft(page, draft);
+      const busy = await controls();
+
+      // ⏎ while running queues a chip; ✎ brings it back into the composer.
+      await page.press("Enter");
+      const queued = await waitInPage(page, `[...document.querySelectorAll("[data-queued-chip]")].some((c) => c.textContent.includes(${JSON.stringify(draft)}))`, 2000);
+      if (!queued) problems.push("⏎ while running did not queue a chip");
+      else {
+        await page.click('button[aria-label="Edit queued message"]');
+        const back = await page.evaluate(`({ value: document.querySelector('textarea[aria-label="Message"]').value, chips: document.querySelectorAll("[data-queued-chip]").length })`);
+        if (back.value !== draft || back.chips !== 0) problems.push(`✎ did not move the chip back into the composer (${JSON.stringify(back)})`);
+      }
+
+      // Dictating (Chrome's fake microphone).
+      let voice = null;
+      if (await page.evaluate(`Boolean(document.querySelector('button[aria-label="Dictate"]:not([disabled])'))`)) {
+        await page.click('button[aria-label="Dictate"]');
+        if (await waitInPage(page, `Boolean(document.querySelector('button[aria-label="Stop dictation"]'))`, 5000)) {
+          await page.sleep(300);
+          voice = await controls();
+          await page.click('button[aria-label="Stop dictation"]');
+          await waitInPage(page, `Boolean(document.querySelector('button[aria-label="Dictate"]:not([disabled])'))`, 15_000);
+        } else problems.push("dictation did not start with the fake microphone");
+      } else notes.push("no dictation in this build: voice positions not measured");
+
+      const compare = (label, other) => {
+        if (!other) return;
+        if (other.length !== idle.length) {
+          problems.push(`${label}: ${other.length} controls, idle has ${idle.length} (${other.map((c) => c.label).join(", ")})`);
+          return;
+        }
+        other.forEach((c, i) => {
+          if (c.x !== idle[i].x) problems.push(`${label}: "${c.label}" at x=${c.x}, idle "${idle[i].label}" at x=${idle[i].x}`);
+        });
+      };
+      if (!idle?.length) problems.push("no composer controls found");
+      else {
+        compare("running", busy);
+        compare("dictating", voice);
+      }
+
+      // Esc stops: from the keypress until Send is back.
+      await setDraft(page, "");
+      let esc = null;
+      if (await page.evaluate(running)) {
+        await page.evaluate(fn(armEscTimerInPage));
+        await page.press("Escape");
+        await waitInPage(page, "window.__qaEsc.stopped !== null", 5000);
+        esc = await page.evaluate("({ acknowledged: window.__qaEsc.acknowledged, stopped: window.__qaEsc.stopped })");
+        if (esc.stopped === null) problems.push("Esc did not stop the agent within 5 s");
+        else if (esc.stopped > 300) problems.push(`Esc stopped the agent after ${esc.stopped} ms (max 300)`);
+      } else problems.push("the run had ended before the Esc test");
+
+      // ⌘⏎ steers: stop, then send the new message at once.
+      await setDraft(page, "Explain the streak helper in detail");
+      await page.press("Enter");
+      let steered = false;
+      if (await waitInPage(page, running, 10_000)) {
+        await setDraft(page, "Shorter, please");
+        await page.press("Meta+Enter");
+        steered = await waitInPage(page, `[...document.querySelectorAll("[data-user-prompt]")].some((a) => a.innerText.includes("Shorter, please"))`, 8000);
+        if (!steered) problems.push("⌘⏎ while running did not stop and send the message");
+      } else problems.push("the second fixture run never started");
+      await stopRun(page);
+
+      const summary = `${idle?.length ?? 0} controls hold their x idle → running${voice ? " → dictating" : ""}; ⏎ queued an editable chip; Esc stopped the agent in ${esc?.stopped ?? "?"} ms${steered ? "; ⌘⏎ steered" : ""}`;
+      record("composer", problems.length === 0, problems.length ? `${problems.length} problem(s)` : summary, problems.length || notes.length ? [...problems, ...notes].slice(0, 12) : undefined);
+      await page.close();
+    }
+    if (CHECKS["thread-open"].mode !== "skip") {
+      const page = await open("dark");
+      const out = await page.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist")`);
+      if (out.error) record("thread-open", false, out.error);
+      else {
+        const problems = [...(out.ms > 500 ? [`took ${out.ms} ms (max 500)`] : []), ...(out.atBottom ? [] : ["did not open at the newest turn"])];
+        record("thread-open", problems.length === 0, `${out.turns}-turn thread: newest turn painted ${out.ms} ms after the click (${out.rendered} turns in the DOM)`, problems.length ? problems : undefined);
+      }
+      await page.close();
+    }
+  } catch (err) {
+    for (const id of browserIds) {
+      if (CHECKS[id].mode !== "skip" && !results.some((r) => r.id === id)) record(id, false, `browser run failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+    }
+  } finally {
+    await browser?.shutdown();
+    browser?.close();
+    stop();
+    await new Promise((r) => setTimeout(r, 200));
+    await rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }).catch(() => undefined);
+    await rm(out, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** Stops the thread's run, if one is going, so the next check's prompt doesn't queue. */
+async function stopRun(page) {
+  await page.evaluate(`(() => { document.querySelector('button[aria-label="Stop generation"]')?.click(); return true; })()`);
+  const end = Date.now() + 15_000;
+  while (Date.now() < end && (await page.evaluate(`Boolean(document.querySelector('button[aria-label^="Stop"]'))`))) await page.sleep(200);
+}
+
+/** Opens the antigravity thread and waits until nothing runs in it; returns the turns already there. */
+async function openFixtureThread(page) {
+  await page.evaluate(`(() => {
+    const row = [...document.querySelectorAll('aside [data-craft="sidebar-row"] button')].find((b) => b.textContent.includes("Practice streaks on the home screen"));
+    row?.click();
+    return Boolean(row);
+  })()`);
+  await page.waitFor('textarea[aria-label="Message"]', 10_000);
+  await page.waitFor("article[data-message-id]", 10_000);
+  const idleBy = Date.now() + 15_000;
+  while (Date.now() < idleBy && (await page.evaluate(`Boolean(document.querySelector('button[aria-label^="Stop"]'))`))) await page.sleep(200);
+  return page.evaluate(`[...document.querySelectorAll("[data-message-id]")].map((el) => el.dataset.messageId)`);
+}
+
+/** Opens the antigravity thread and sends a prompt; the agy replay answers with the long stream. */
+async function sendFixtureStream(page) {
+  const finishedIds = await openFixtureThread(page);
+  await page.type('textarea[aria-label="Message"]', "Explain the streak helper in detail");
+  await page.press("Enter");
+  return { finishedIds };
+}
+
+/** Replaces the composer's text the way typing does (undo and React both see it). */
+async function setDraft(page, text) {
+  return page.evaluate(`(() => {
+    const t = document.querySelector('textarea[aria-label="Message"]');
+    t.focus();
+    t.select();
+    document.execCommand(${text ? `"insertText", false, ${JSON.stringify(text)}` : `"delete"`});
+    return t.value;
+  })()`);
+}
+
+async function waitInPage(page, expression, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await page.evaluate(expression)) return true;
+    await page.sleep(50);
+  }
+  return false;
+}
+
+// ---- summary ----
+for (const [id, cfg] of Object.entries(CHECKS)) {
+  if (cfg.mode === "skip" && !results.some((r) => r.id === id)) results.push({ id, mode: "skip", until: cfg.until, pass: true, summary: `turns on in ${cfg.until}` });
+}
+results.sort((a, b) => Object.keys(CHECKS).indexOf(a.id) - Object.keys(CHECKS).indexOf(b.id));
+let failed = false;
+for (const r of results) {
+  const status = r.mode === "skip" ? "skip" : r.pass ? "ok" : r.mode === "enforce" ? "FAIL" : "note";
+  if (status === "FAIL") failed = true;
+  const tag = r.mode === "report" ? ` (report until ${r.until})` : "";
+  console.log(`${status.padEnd(4)} ${r.id.padEnd(19)} ${r.summary}${tag}`);
+  if (r.details && status !== "skip") for (const d of r.details) console.log(`       ${d}`);
+}
+if (valueOf("--json")) fs.writeFileSync(path.resolve(valueOf("--json")), `${JSON.stringify({ at: new Date().toISOString(), results }, null, 2)}\n`);
+console.log(failed ? "craft: FAILED" : "craft: passed");
+process.exit(failed ? 1 : 0);

@@ -31,6 +31,8 @@ import { HubUpdateCard } from "./HubUpdateCard.tsx";
 import { MorningBriefCard } from "./MorningBriefCard.tsx";
 import { StartProjectCard } from "./StartProjectCard.tsx";
 import type { ResumableThread, ResumeReason } from "../utils/resumableThreads.ts";
+import type { StatusQueues } from "../utils/needsYou.ts";
+import { HomeStatusLists } from "./HomeStatusLists.tsx";
 
 interface CompanyHubProps {
   workspaces: WorkspaceWithMeta[];
@@ -59,6 +61,9 @@ interface CompanyHubProps {
   onOpenBrainTab: () => void;
   autoRunState?: AutoRunState | null;
   onOpenAutoRuns?: () => void;
+  /** Needs you and Running, from the hub's status store (ADR 0048 B2). */
+  statusQueues?: StatusQueues;
+  onOpenThread?: (thread: ThreadRecord) => void;
 }
 
 const VISIBLE_RESUMABLE_THREADS = 4;
@@ -121,22 +126,22 @@ function RoleMapForm({
   return (
     <form
       onSubmit={handleSubmit}
-      className="space-y-2.5 border-t border-[var(--border-hairline)] px-4 py-3.5 anim-rise"
+      className="space-y-2.5 border-t border-hairline px-4 py-3.5 anim-rise"
     >
-      <p className="text-[12.5px] text-[var(--text-muted)]">
+      <p className="text-meta text-fg-3">
         Where this repo keeps its loop, relative to the repo root. A file (<span className="font-mono">.md</span>)
         or a folder of records. {ROLES_SOURCE_LABEL[workspace.rolesSource ?? "default"]}.
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
         {ROLE_FIELDS.map((field) => (
-          <label key={field.key} className="block text-[12px] text-[var(--text-secondary)]">
+          <label key={field.key} className="block text-meta text-fg-2">
             {field.label}
             <FieldWithCopy value={draft[field.key]} label={field.label} className="mt-1">
               <input
                 value={draft[field.key]}
                 onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
                 placeholder={field.placeholder}
-                className="field pr-9 font-mono text-[12.5px]"
+                className="field pr-9 font-mono text-meta"
                 spellCheck={false}
                 autoCapitalize="off"
                 autoCorrect="off"
@@ -145,7 +150,7 @@ function RoleMapForm({
           </label>
         ))}
       </div>
-      {error && <p className="text-[12.5px] text-[var(--status-err)]">{error}</p>}
+      {error && <p className="text-meta text-danger-fg">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {workspace.rolesSource === "saved" && (
           <button
@@ -200,7 +205,9 @@ export function CompanyHub({
   onSaveRoles,
   onOpenBrainTab,
   autoRunState,
-  onOpenAutoRuns
+  onOpenAutoRuns,
+  statusQueues,
+  onOpenThread
 }: CompanyHubProps) {
   const [showAllResumable, setShowAllResumable] = useState(false);
   const [inboxFilter, setInboxFilter] = useState<"all" | "needs-you" | "reviews" | "auto-runs">("all");
@@ -300,18 +307,24 @@ export function CompanyHub({
     );
   }
 
+  // Archived threads are out of sight (ADR 0048 B4), so they don't count here either.
+  const liveThreadCount = threads.filter((t) => !t.archivedAt).length;
   return (
-    <div className="flex-1 overflow-y-auto thin-scroll">
+    <div data-craft="home" className="flex-1 overflow-y-auto thin-scroll">
       <div className="mx-auto max-w-3xl space-y-10 px-5 pb-16 pt-8 sm:px-8 sm:pt-14 anim-rise">
         <header>
-          <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-[var(--text-primary)] sm:text-[30px]">
+          <h1 className="text-display font-semibold tracking-[-0.02em] text-fg sm:text-display">
             {greeting()}, Luka
           </h1>
-          <p className="mt-1.5 text-[14px] text-[var(--text-muted)]">
-            {repoWorkspaces.length} {repoWorkspaces.length === 1 ? "project" : "projects"} · {threads.length}{" "}
-            {threads.length === 1 ? "thread" : "threads"}
+          <p className="mt-1.5 text-ui text-fg-3">
+            {repoWorkspaces.length} {repoWorkspaces.length === 1 ? "project" : "projects"} · {liveThreadCount}{" "}
+            {liveThreadCount === 1 ? "thread" : "threads"}
           </p>
         </header>
+
+        {statusQueues && onOpenThread && (
+          <HomeStatusLists queues={statusQueues} workspaces={workspaces} onOpenThread={onOpenThread} />
+        )}
 
         {/* Day one: nothing to resume yet, so the first thing offered is turning an intention into work. */}
         {repoWorkspaces.length === 0 && (
@@ -330,7 +343,7 @@ export function CompanyHub({
         {(resumableThreads.length > 0 || autoRunAttentionRuns.length > 0) && (
           <section aria-labelledby="resume-heading">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
-              <h2 id="resume-heading" className="text-[13px] font-semibold text-[var(--text-primary)]">
+              <h2 id="resume-heading" className="text-ui font-semibold text-fg">
                 Inbox
               </h2>
               <div role="tablist" aria-label="Filter inbox" className="flex flex-wrap items-center gap-1">
@@ -338,8 +351,9 @@ export function CompanyHub({
                   [
                     { id: "all", label: "All", count: resumableThreads.length },
                     {
+                      // "Needs you" is the list above (the hub's status); this chip is the rest to follow up.
                       id: "needs-you",
-                      label: "Needs you",
+                      label: "Follow up",
                       count: resumableThreads.filter((r) => r.reason === "Needs reply" || r.reason === "Stopped" || r.reason === "Ready to merge").length
                     },
                     {
@@ -356,10 +370,10 @@ export function CompanyHub({
                     role="tab"
                     aria-selected={inboxFilter === f.id}
                     onClick={() => setInboxFilter(f.id)}
-                    className={`min-h-[30px] rounded-full px-2.5 text-[12px] font-medium transition-colors ${
+                    className={`min-h-[30px] rounded-full px-2.5 text-meta font-medium transition-colors ${
                       inboxFilter === f.id
-                        ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
-                        : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                        ? "bg-fg text-surface-canvas"
+                        : "bg-surface-raised text-fg-2 hover:bg-surface-hover"
                     }`}
                   >
                     {f.label}
@@ -370,18 +384,18 @@ export function CompanyHub({
             </div>
             {inboxFilter === "auto-runs" ? (
               autoRunAttentionRuns.length === 0 ? (
-                <p className="rounded-2xl bg-[var(--bg-surface)] px-4 py-5 text-[13px] text-[var(--text-muted)] hairline">
+                <p className="rounded-xl bg-surface-raised px-4 py-5 text-ui text-fg-3 hairline">
                   No active or pending auto-runs right now.
                 </p>
               ) : (
-                <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
+                <ul className="rounded-xl bg-surface-raised hairline divide-y divide-hairline">
                   {autoRunAttentionRuns.map((run) => (
                     <li key={run.id} className="flex items-center justify-between gap-3 px-4 py-3">
                       <div className="min-w-0">
-                        <div className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                        <div className="truncate text-ui font-medium text-fg">
                           A{run.slot} · {run.title || run.finding?.title || run.claim?.topic || run.id}
                         </div>
-                        <div className="truncate text-[12px] text-[var(--text-muted)]">
+                        <div className="truncate text-meta text-fg-3">
                           {run.now?.text || run.notice || run.status}
                         </div>
                       </div>
@@ -395,30 +409,30 @@ export function CompanyHub({
                 </ul>
               )
             ) : filteredResumable.length === 0 ? (
-              <p className="rounded-2xl bg-[var(--bg-surface)] px-4 py-5 text-[13px] text-[var(--text-muted)] hairline">
+              <p className="rounded-xl bg-surface-raised px-4 py-5 text-ui text-fg-3 hairline">
                 Nothing in this filter.
               </p>
             ) : (
               <>
-                <ul className="rounded-2xl bg-[var(--bg-surface)] hairline divide-y divide-[var(--border-hairline)]">
+                <ul className="rounded-xl bg-surface-raised hairline divide-y divide-hairline">
                   {(showAllResumable ? filteredResumable : filteredResumable.slice(0, VISIBLE_RESUMABLE_THREADS)).map(({ thread, reason, headline, worktree, reviewCount, reviewHeadline }, idx) => (
                     <li
                       key={thread.id}
-                      className={`flex items-center gap-1 pr-1.5 first:rounded-t-2xl last:rounded-b-2xl sm:pr-2 ${
-                        idx === selectedInboxIdx && filteredResumable.length > 1 ? "ring-1 ring-inset ring-[var(--accent)]/40" : ""
+                      className={`flex items-center gap-1 pr-1.5 first:rounded-t-xl last:rounded-b-xl sm:pr-2 ${
+                        idx === selectedInboxIdx && filteredResumable.length > 1 ? "ring-1 ring-inset ring-accent-fg/40" : ""
                       }`}
                     >
                       <button
                         type="button"
                         onClick={(event) => onResumeThread(thread, reason, event.detail === 0)}
                         aria-label={[thread.title, reason, headline].filter(Boolean).join(". ")}
-                        className="flex min-h-[52px] min-w-0 flex-1 items-center gap-2 rounded-[inherit] py-2.5 pl-3 pr-1.5 text-left outline-offset-[-2px] transition-colors hover:bg-[var(--bg-hover)] sm:gap-3 sm:pl-4 sm:pr-2"
+                        className="flex min-h-[52px] min-w-0 flex-1 items-center gap-2 rounded-[inherit] py-2.5 pl-3 pr-1.5 text-left outline-offset-[-2px] transition-colors hover:bg-surface-hover sm:gap-3 sm:pl-4 sm:pr-2"
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[14px] font-medium text-[var(--text-primary)]">
+                          <span className="block truncate text-ui font-medium text-fg">
                             {thread.title}
                           </span>
-                          <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                          <span className="block truncate text-meta text-fg-3">
                             {workspaces.find((ws) => ws.id === thread.workspaceId)?.name ?? thread.workspaceId}
                             {reason === "Needs review" && worktree
                               ? worktree.changedCount > 0
@@ -429,21 +443,21 @@ export function CompanyHub({
                                 : ""}
                           </span>
                           {headline && (
-                            <span className="mt-0.5 block truncate text-[12.5px] text-[var(--text-secondary)]" title={headline}>
+                            <span className="mt-0.5 block truncate text-meta text-fg-2" title={headline}>
                               {headline}
                             </span>
                           )}
                         </span>
-                        <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
+                        <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium ${
                           reason === "Needs reply" || reason === "Needs review"
-                            ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+                            ? "bg-attention-tint text-attention"
                             : reason === "Stopped"
-                              ? "bg-[var(--status-err)]/12 text-[var(--status-err)]"
+                              ? "bg-danger/12 text-danger-fg"
                               : reason === "Ready to merge"
-                                ? "bg-[var(--diff-add-bg)] text-[var(--status-ok)]"
+                                ? "bg-diff-add-bg text-success-fg"
                                 : reason === "Uncommitted"
-                                  ? "bg-[var(--bg-card)] text-[var(--text-primary)]"
-                                  : "bg-[var(--bg-card)] text-[var(--text-secondary)]"
+                                  ? "bg-surface-raised text-fg"
+                                  : "bg-surface-raised text-fg-2"
                         }`}>
                           {reason === "Running" && <Clock3 aria-hidden className="h-3 w-3" />}
                           {reason === "Stopped" && <AlertTriangle aria-hidden className="h-3 w-3" />}
@@ -452,7 +466,7 @@ export function CompanyHub({
                           {reason === "Ready to merge" && <GitMerge aria-hidden className="h-3 w-3" />}
                           {reason}
                         </span>
-                        <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
+                        <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-fg-3" />
                       </button>
                       {reason !== "Needs review" && worktree && onReviewWorktree ? (
                         <button
@@ -460,12 +474,12 @@ export function CompanyHub({
                           onClick={() => onReviewWorktree(thread)}
                           title={worktree.changedCount > 0 ? "Review uncommitted worktree changes" : "Review branch diff and merge into main"}
                           aria-label={worktree.changedCount > 0 ? `Review changes for ${thread.title}` : `Review and merge ${thread.title}`}
-                          className="btn-icon hit-44 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-[12px] sm:font-medium"
+                          className="btn-icon hit-44 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-meta sm:font-medium"
                         >
                           {worktree.changedCount > 0 ? (
                             <GitBranch aria-hidden className="h-4 w-4 shrink-0" />
                           ) : (
-                            <GitMerge aria-hidden className="h-4 w-4 shrink-0 text-[var(--status-ok)]" />
+                            <GitMerge aria-hidden className="h-4 w-4 shrink-0 text-success-fg" />
                           )}
                           <span className="hidden sm:inline">
                             {worktree.changedCount > 0 ? "Review" : "Merge"}
@@ -477,9 +491,9 @@ export function CompanyHub({
                           onClick={() => onReviewProposals({ workspaceId: thread.workspaceId, threadId: thread.id })}
                           title={reviewHeadline || "Review pending proposals"}
                           aria-label={`Review ${reviewCount} ${reviewCount === 1 ? "proposal" : "proposals"} for ${thread.title}`}
-                          className="btn-icon hit-44 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-[12px] sm:font-medium"
+                          className="btn-icon hit-44 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:w-auto sm:px-2.5 sm:gap-1.5 sm:text-meta sm:font-medium"
                         >
-                          <Sparkles aria-hidden className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                          <Sparkles aria-hidden className="h-4 w-4 shrink-0 text-accent-fg" />
                           <span className="hidden sm:inline">Review</span>
                         </button>
                       ) : null}
@@ -505,7 +519,7 @@ export function CompanyHub({
         {(repoWorkspaces.length > 0 || unregistered.length > 0) && (
         <section>
           <div className="mb-3 flex items-center justify-between gap-2 px-1">
-            <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">Projects</h2>
+            <h2 className="text-ui font-semibold text-fg">Projects</h2>
             {repoWorkspaces.length > 0 && !startingProject && (
               <button
                 type="button"
@@ -530,71 +544,71 @@ export function CompanyHub({
           )}
 
           {repoWorkspaces.length === 0 ? (
-            <div className="rounded-2xl bg-[var(--bg-surface)] px-6 py-8 text-center hairline">
-              <p className="text-[14px] text-[var(--text-secondary)]">No projects registered yet</p>
-              <p className="mt-1 text-[13px] text-[var(--text-muted)]">
+            <div className="rounded-xl bg-surface-raised px-6 py-8 text-center hairline">
+              <p className="text-ui text-fg-2">No projects registered yet</p>
+              <p className="mt-1 text-ui text-fg-3">
                 Register one of the repositories found in your projects folder below.
               </p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl bg-[var(--bg-surface)] hairline">
+            <div className="overflow-hidden rounded-xl bg-surface-raised hairline">
               {repoWorkspaces.map((ws, idx) => {
                 const latest = latestThreadFor(ws.id);
                 const editingRoles = editingRolesId === ws.id;
                 const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
                 return (
-                  <div key={ws.id} className={idx > 0 ? "border-t border-[var(--border-hairline)]" : ""}>
-                    <div className="group flex items-center gap-2 pr-2 transition-colors hover:bg-[var(--bg-hover)]">
+                  <div key={ws.id} className={idx > 0 ? "border-t border-hairline" : ""}>
+                    <div className="group flex items-center gap-2 pr-2 transition-colors hover:bg-surface-hover">
                       <button
                         type="button"
                         onClick={() => onOpenWorkspace(ws.id)}
                         className="flex min-w-0 flex-1 items-center gap-3.5 py-3.5 pl-4 text-left"
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--bg-card)] text-[13px] font-semibold text-[var(--text-secondary)]">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface-raised text-ui font-semibold text-fg-2">
                           {ws.name.slice(0, 1).toUpperCase()}
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2">
-                            <span className="truncate text-[14.5px] font-medium text-[var(--text-primary)]">
+                            <span className="truncate text-ui font-medium text-fg">
                               {ws.name}
                             </span>
                             {ws.pendingGrokCount > 0 && (
-                              <span className="dot bg-[var(--status-warn)]" title={`${ws.pendingGrokCount} Grok waiting`} />
+                              <span className="dot bg-attention" title={`${ws.pendingGrokCount} Grok waiting`} />
                             )}
                           </span>
-                          <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                          <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-fg-3">
                             <span className="min-w-0 truncate">{ws.summary.stateHeadline || ws.path}</span>
                             {ws.summary.openQuestionsCount > 0 && (
                               <span
-                                className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--accent-fg)]"
+                                className="shrink-0 rounded-full bg-attention-tint px-2 py-0.5 text-caption font-medium text-attention"
                                 title="Listed under Open questions in STATE.md"
                               >
                                 {ws.summary.openQuestionsCount} to decide
                               </span>
                             )}
                             {ws.gitChangedCount > 0 && (
-                              <span className="shrink-0 rounded-full bg-[var(--bg-card)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] sm:hidden">
+                              <span className="shrink-0 rounded-full bg-surface-raised px-2 py-0.5 font-mono text-caption text-fg-2 sm:hidden">
                                 {ws.gitChangedCount} changed
                               </span>
                             )}
                             {ws.gitChangedCount === 0 && (ws.unmergedWorktreeCount ?? 0) > 0 && (
-                              <span className="shrink-0 rounded-full bg-[var(--diff-add-bg)] px-2 py-0.5 font-mono text-[11px] text-[var(--status-ok)] sm:hidden">
+                              <span className="shrink-0 rounded-full bg-diff-add-bg px-2 py-0.5 font-mono text-caption text-success-fg sm:hidden">
                                 {ws.unmergedWorktreeCount} to merge
                               </span>
                             )}
                           </span>
                         </span>
-                        <span className="hidden shrink-0 text-right text-[12px] text-[var(--text-subtle)] sm:block">
+                        <span className="hidden shrink-0 text-right text-meta text-fg-3 sm:block">
                           {ws.gitChangedCount > 0 ? (
                             <span className="block font-mono">{ws.gitChangedCount} changed</span>
                           ) : (ws.unmergedWorktreeCount ?? 0) > 0 ? (
-                            <span className="block font-mono text-[var(--status-ok)]">
+                            <span className="block font-mono text-success-fg">
                               {ws.unmergedWorktreeCount} to merge
                             </span>
                           ) : null}
                           {latest && <span className="block">{formatRelativeTime(latest.updatedAt)}</span>}
                         </span>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
+                        <ChevronRight className="h-4 w-4 shrink-0 text-fg-3" />
                       </button>
                       <button
                         type="button"
@@ -621,7 +635,7 @@ export function CompanyHub({
                         <button
                           type="button"
                           onClick={() => onReviewProposals({ workspaceId: ws.id })}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-3 py-1 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 sm:min-h-[28px]"
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-accent-tint px-3 py-1 text-meta font-medium text-accent-fg transition-opacity hover:opacity-90 sm:min-h-[28px]"
                         >
                           <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0" />
                           <span>
@@ -653,25 +667,25 @@ export function CompanyHub({
               type="button"
               onClick={() => setShowDiscovered((v) => !v)}
               aria-expanded={showDiscovered}
-              className="flex min-h-[44px] items-center gap-1.5 px-1 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] sm:min-h-0"
+              className="flex min-h-[44px] items-center gap-1.5 px-1 text-ui font-medium text-fg-3 transition-colors hover:text-fg sm:min-h-0"
             >
               {showDiscovered ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
               Found in projects folder ({unregistered.length})
             </button>
             {showDiscovered && (
-              <div className="mt-3 overflow-hidden rounded-2xl bg-[var(--bg-surface)] hairline anim-rise">
+              <div className="mt-3 overflow-hidden rounded-xl bg-surface-raised hairline anim-rise">
                 {unregistered.map((repo, idx) => {
                   const isBusy = registeringPath === repo.path;
                   return (
                     <div
                       key={repo.path}
                       className={`flex items-center justify-between gap-3 px-4 py-3 ${
-                        idx > 0 ? "border-t border-[var(--border-hairline)]" : ""
+                        idx > 0 ? "border-t border-hairline" : ""
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="truncate text-[14px] text-[var(--text-primary)]">{repo.name}</div>
-                        <div className="truncate font-mono text-[11.5px] text-[var(--text-subtle)]">{repo.path}</div>
+                        <div className="truncate text-ui text-fg">{repo.name}</div>
+                        <div className="truncate font-mono text-caption text-fg-3">{repo.path}</div>
                       </div>
                       <button
                         type="button"
@@ -697,11 +711,11 @@ export function CompanyHub({
         )}
         {/* Quiet Global Brain footer */}
         {globalWs && (
-          <section className="rounded-xl bg-[var(--bg-surface)] px-4 py-3 hairline">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+          <section className="rounded-lg bg-surface-raised px-4 py-3 hairline">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-meta">
               <div className="min-w-0">
-                <span className="font-medium text-[var(--text-primary)]">{globalWs.name}</span>
-                <span className="ml-2 text-[var(--text-muted)]">{brainMeta.join(" · ")}</span>
+                <span className="font-medium text-fg">{globalWs.name}</span>
+                <span className="ml-2 text-fg-3">{brainMeta.join(" · ")}</span>
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <button
@@ -723,8 +737,8 @@ export function CompanyHub({
               </div>
             </div>
             {showSyncStrip && (
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-[12.5px]">
-                <span className="text-[var(--text-muted)]">
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5 text-meta">
+                <span className="text-fg-3">
                   {lastBrainSyncResult?.pushed
                     ? "Pushed Markdown to personal brain repo."
                     : brainSyncStatus?.blockedNonMarkdown.length

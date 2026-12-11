@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8" /><style>html,body{margin:0;background:#0d0d10}canvas{display:block}</style>
+<canvas id="c"></canvas><script src="sprites.js"></script><script type="module">
+import { SOOT32, drawSoot32 } from "../soot.mjs";
+const W=1600,H=1120,DPR=2,cv=document.getElementById("c");cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+"px";cv.style.height=H+"px";
+const ctx=cv.getContext("2d");ctx.scale(DPR,DPR);ctx.imageSmoothingEnabled=false;const T=TOKENS;
+const text=(s,x,y,px=13,c=T.textSecondary,w=400)=>{ctx.font=`${w} ${px}px -apple-system,"SF Pro Text",sans-serif`;ctx.fillStyle=c;ctx.fillText(s,x,y)};
+const rr=(x,y,w,h,r,f,s)=>{ctx.beginPath();ctx.roundRect(x,y,w,h,r);if(f){ctx.fillStyle=f;ctx.fill()}if(s){ctx.strokeStyle=s;ctx.lineWidth=1;ctx.stroke()}};
+const label=(s,x,y)=>text(s.toUpperCase(),x,y,11,T.textTertiary,600);
+const S=(n,x,y,k)=>drawSoot32(ctx,SOOT32[n],x,y,k);
+ctx.fillStyle=T.sidebar;ctx.fillRect(0,0,W,H);
+text("Soot · finer 32 grid",48,70,34,T.textPrimary,700);
+text("Your pick, redrawn at twice the detail: round outline, soft shading, glints, a little soot fuzz. Ink body, lilac eyes, amber only when it needs you.",48,100,15);
+rr(48,130,420,420,16,T.canvas,"rgba(255,255,255,.07)");S("idle",48+50,130+50,10);label("Idle, 10× zoom",64,534);
+label("Real sizes on the dark and light canvas (16 pt uses the chunky 16-grid sprite)",500,146);
+[[T.canvas,T.textTertiary],[T.lightCanvas,"#6b6b73"]].forEach(([bg,tc],k)=>{const x=500+k*280,y=160;rr(x,y,260,120,12,bg,"rgba(255,255,255,.07)");
+ drawSprite(ctx,DIRECTIONS[0].frames.idle,"ink",x+24,y+78,1);S("idle",x+64,y+62,1);S("idle",x+130,y+30,2);
+ text("16",x+24,y+112,10,tc);text("32",x+72,y+112,10,tc);text("64",x+154,y+112,10,tc)});
+label("On the composer edge, 32 pt",500,316);
+const comp=(x,y,w,f,pill,amber)=>{rr(x-24,y-70,w+48,170,12,T.canvas);rr(x,y,w,76,14,T.raised,"rgba(255,255,255,.07)");text("Ask, or steer the running agent…",x+16,y+30,15,T.textTertiary);text("Claude Code ▾    Plan ▾    luka-hub ▾",x+16,y+58,12,T.textTertiary);
+ S(f,x+22,y-32,1);ctx.font='500 12px -apple-system,"SF Pro Text",sans-serif';const pw=ctx.measureText(pill).width+20;rr(x+64,y-27,pw,22,11,amber?T.attentionTint:T.hover,amber?T.attention:null);text(pill,x+74,y-12,12,amber?T.attention:T.textSecondary,500)};
+comp(524,400,460,"work1","Reading auth.ts · 0:42",false);comp(1068,400,460,"needs","Needs you · approve npm install?",true);
+label("Expression set (also the Reduce Motion stills: 160 ms cross-fade, no movement)",48,600);
+[["idle","Idle","stands, blinks now and then"],["work1","Working","looks at the work, short walks"],["sit","Long run","sits after ~15 s, slow blink"],["needs","Needs you","amber eyes, looks up, waves once"],["done","Done","one small hop, happy eyes"],["failed","Failed","slumps, dim eyes, no joke"]].forEach(([f,n,note],i)=>{const x=48+i*254;rr(x,616,236,230,12,T.canvas,"rgba(255,255,255,.07)");S(f,x+54,628,4);text(n,x+16,806,14,f==="needs"?T.attention:T.textPrimary,600);text(note,x+16,828,12,T.textTertiary)});
+label("Motion frames: 2-frame walk, look aside, blink, wave, hop, sitting blink. Nothing loops while it sits.",48,892);
+[["work1","walk 1"],["work2","walk 2"],["look","look"],["blink","blink"],["needs","wave 1"],["needs2","wave 2"],["done","hop"],["sit","sit"],["sitBlink","sit blink"]].forEach(([f,n],i)=>{const x=48+i*124;rr(x,908,108,108,10,T.canvas,"rgba(255,255,255,.07)");S(f,x+22,920,2);text(n,x+10,1008,11,T.textTertiary)});
+label("Sidebar row, 16 pt",1190,892);rr(1190,908,360,34,8,T.selected);drawSprite(ctx,DIRECTIONS[0].frames.work1,"ink",1202,917,1);text("Fix the login redirect",1228,930,13,T.textPrimary,500);text("Running tests · 1:12",1420,930,11,T.textTertiary);
+text("Luka Hub · ADR 0048 · identity session · 2026-12-11",48,H-28,11,T.textDisabled);
+</script>

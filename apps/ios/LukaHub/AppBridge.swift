@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 import WebKit
 
 /// `window.webkit.messageHandlers.lukaApp` (ADR 0023): small fire-and-forget calls from the page.
@@ -6,7 +7,11 @@ import WebKit
 /// | cmd    | args                                                         | effect                         |
 /// |--------|--------------------------------------------------------------|--------------------------------|
 /// | haptic | `kind`: light, medium, selection, success, warning, error    | plays it if Haptics is on      |
-/// | theme  | `theme`: light or dark                                       | status bar and app background  |
+/// | theme  | `theme`: light, dark or system (no saved choice)             | status bar and app background  |
+/// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
+/// | needsYou | `count`                                                  | app icon badge (ADR 0048 B2)   |
+/// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
+/// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
 ///
 /// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
 /// web app needs no code for it. Unknown commands are ignored.
@@ -16,11 +21,37 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
 
   /// Called with "light" or "dark" when the page's theme changes.
   var onTheme: ((String) -> Void)?
+  /// Called once the page has painted (two animation frames after it mounted).
+  var onFirstPaint: (() -> Void)?
 
   private let impactLight = UIImpactFeedbackGenerator(style: .light)
   private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
   private let selection = UISelectionFeedbackGenerator()
   private let notification = UINotificationFeedbackGenerator()
+
+  /// The page's run notifications (`new Notification(...)`) become local iOS notifications:
+  /// WKWebView has no Web Notifications of its own.
+  static let notifyScript = WKUserScript(
+    source: """
+    (function () {
+      if (!window.webkit || !window.webkit.messageHandlers.lukaApp) return;
+      function LukaNotification(title, opts) {
+        window.webkit.messageHandlers.lukaApp.postMessage({
+          cmd: "notify",
+          title: String(title || "Luka Hub"),
+          body: opts && opts.body ? String(opts.body) : "",
+          tag: opts && opts.tag ? String(opts.tag) : ""
+        });
+      }
+      LukaNotification.prototype.close = function () {};
+      LukaNotification.permission = "granted";
+      LukaNotification.requestPermission = function () { return Promise.resolve("granted"); };
+      window.Notification = LukaNotification;
+    })();
+    """,
+    injectionTime: .atDocumentStart,
+    forMainFrameOnly: true
+  )
 
   /// Watches the page's theme attribute and reports it once at load and on every change.
   static let themeScript = WKUserScript(
@@ -29,15 +60,20 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       var root = document.documentElement;
       if (!root || !window.webkit || !window.webkit.messageHandlers.lukaApp) return;
       var last = null;
+      // Only a theme Luka picked pins the app's colour scheme. A page that follows the system
+      // sends "system": pinning that one would freeze the app in whatever iOS showed last.
       function send() {
         var attr = root.getAttribute("data-theme");
         if (attr !== "light" && attr !== "dark") return;
-        var t = attr;
+        var saved = null;
+        try { saved = localStorage.getItem("luka_hub_theme"); } catch (e) {}
+        var t = saved === "light" || saved === "dark" ? attr : "system";
         if (t === last) return;
         last = t;
         window.webkit.messageHandlers.lukaApp.postMessage({ cmd: "theme", theme: t });
       }
-      new MutationObserver(send).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+      // The toggle may write localStorage just after it flips the attribute: read it a tick later.
+      new MutationObserver(function () { setTimeout(send, 0); }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
       send();
     })();
     """,
@@ -54,10 +90,64 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     switch cmd {
     case "haptic":
       play(body["kind"] as? String ?? "light")
+    case "firstPaint":
+      onFirstPaint?()
+    case "craftSnapshot":
+      if let webView = message.webView { snapshot(body, in: webView) }
+    case "needsYou":
+      if let count = body["count"] as? Int { setBadge(count) }
     case "theme":
-      if let theme = body["theme"] as? String, theme == "light" || theme == "dark" { onTheme?(theme) }
+      if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
+    case "notify":
+      notify(title: body["title"] as? String ?? "Luka Hub", body: body["body"] as? String ?? "", tag: body["tag"] as? String ?? "")
     default:
       break
+    }
+  }
+
+  /// A run that needs Luka, failed, or finished after a minute (ADR 0048 C4). The page decides
+  /// when (`shouldFireDesktopNotification`); this only asks iOS once and posts it.
+  private func notify(title: String, body: String, tag: String) {
+    let center = UNUserNotificationCenter.current()
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.sound = .default
+    content.userInfo = ["tag": tag]
+    let request = UNNotificationRequest(identifier: "luka-\(tag.isEmpty ? UUID().uuidString : tag)", content: content, trigger: nil)
+    center.getNotificationSettings { settings in
+      switch settings.authorizationStatus {
+      case .authorized, .provisional, .ephemeral:
+        center.add(request, withCompletionHandler: nil)
+      case .notDetermined:
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+          if granted { center.add(request, withCompletionHandler: nil) }
+        }
+      default:
+        break
+      }
+    }
+  }
+
+  /// The app icon badge is the Needs-you count (ADR 0048 B2), only when Luka allowed badges.
+  private func setBadge(_ count: Int) {
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+      guard settings.badgeSetting == .enabled else { return }
+      center.setBadgeCount(max(0, count)) { _ in }
+    }
+  }
+
+  /// Point-and-note (ADR 0048 A7): a PNG of one element's area, handed back to the page.
+  private func snapshot(_ body: [String: Any], in webView: WKWebView) {
+    guard let id = body["id"] as? Int,
+          let x = body["x"] as? Double, let y = body["y"] as? Double,
+          let w = body["w"] as? Double, let h = body["h"] as? Double, w > 0, h > 0 else { return }
+    let config = WKSnapshotConfiguration()
+    config.rect = CGRect(x: x, y: y, width: w, height: h)
+    webView.takeSnapshot(with: config) { image, _ in
+      let dataUrl = image?.pngData().map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
+      webView.evaluateJavaScript("window.__lukaCraftSnapshot && window.__lukaCraftSnapshot(\(id), '\(dataUrl)')")
     }
   }
 
@@ -70,6 +160,37 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     case "warning": notification.notificationOccurred(.warning)
     case "error": notification.notificationOccurred(.error)
     default: impactLight.impactOccurred()
+    }
+  }
+}
+
+/// Shows run notifications while the app is open too (Luka may be on another thread) and
+/// opens the thread a tapped one belongs to. Set as the center's delegate at launch, so a tap
+/// that starts the app still lands; the thread opens once the page can take the link.
+final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+  static let shared = NotificationRouter()
+
+  /// Opens `lukahub://thread/<id>`; set by the app once its model exists.
+  @MainActor var openThread: ((String) -> Void)? {
+    didSet {
+      if let tid = pendingThread, let openThread {
+        pendingThread = nil
+        openThread(tid)
+      }
+    }
+  }
+  @MainActor private var pendingThread: String?
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    [.banner, .list, .sound]
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    let tag = response.notification.request.content.userInfo["tag"] as? String ?? ""
+    guard tag.hasPrefix("thread:") else { return }
+    let tid = String(tag.dropFirst("thread:".count))
+    await MainActor.run {
+      if let openThread { openThread(tid) } else { pendingThread = tid }
     }
   }
 }

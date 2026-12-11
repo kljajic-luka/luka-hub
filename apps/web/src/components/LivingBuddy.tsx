@@ -1,4 +1,4 @@
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, Check } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -18,30 +18,47 @@ import type {
   PlanTodoItem,
   RunNarrationEntry
 } from "../types.ts";
+import { deriveBuddyStep, formatBuddyElapsed } from "../utils/buddyVerbs.ts";
 import {
-  BUDDY_STEP_ANNOUNCEMENTS,
-  createVerbBag,
-  deriveBuddyStep,
-  formatBuddyElapsed,
-  isMomentStep,
-  pickBuddyVerb,
-  stepGroup,
-  type BuddyStepKind
-} from "../utils/buddyVerbs.ts";
-import { haptic } from "../utils/haptics.ts";
+  companionCursorFor,
+  companionEvents,
+  companionNeedsYouText,
+  type CompanionCursor,
+  type CompanionSnapshot
+} from "../utils/companionEvents.ts";
+import {
+  COMPANION_MODE_LABELS,
+  hideCompanionForSession,
+  useCompanionPrefs,
+  writeCompanionMode
+} from "../utils/companionMode.ts";
+import {
+  COMPANION_MODES,
+  COMPANION_TIMING,
+  companionShouldSit,
+  createCompanionPolicy,
+  flushCompanion,
+  isUrgentCompanionEvent,
+  nextCompanionWake,
+  offerCompanionEvent,
+  setCompanionMode,
+  type CompanionPill
+} from "../utils/companionPolicy.ts";
+import { haptic, hapticFor } from "../utils/haptics.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { createNarratorHoldState, stepNarratorHold } from "../utils/narrator.ts";
-import { deriveRunPhaseState, RUN_PHASES } from "../utils/runPhases.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 import { WhatsHappeningCard } from "./WhatsHappeningCard.tsx";
 
 /*
- * The composer-edge buddy (ADR 0023). The pixel buddy lives on the top edge of the
- * composer card: it wanders along the edge while a run works, naps at the left end when
- * idle, hops on done, wobbles on error and waves when a question waits. A small pill
- * beside it names the real step with one whimsical verb for a few seconds on each real
- * change, then fades to just the buddy and a quiet timer. Tap (or long-press on iPhone)
- * opens the What's happening card.
+ * The composer-edge companion (ADR 0023, behaviour from ADR 0048 decision 7 and ADR 0049).
+ * It lives on the top edge of the composer card: it wanders along the edge for the first
+ * seconds of a run, then sits; it naps at the left end when idle, hops on done, wobbles on
+ * error and waves when a question waits. A small pill beside it speaks only on real run
+ * events (started, a change of step, needs you, failed, done), in plain words built from
+ * the event, at most once per 30 s and never while Luka types (utils/companionPolicy.ts).
+ * Tap (or long-press on iPhone) opens the What's happening card; right-click sets
+ * On / Quiet / Off or hides it for the session.
  */
 
 interface LivingBuddyProps {
@@ -79,12 +96,8 @@ interface LivingBuddyProps {
 /** Buddy hit box; the 32 px sprite sits at its bottom, feet on the composer edge. */
 const BUDDY_BOX_W = 44;
 const SPRITE_PX = 32;
-/** How long the verb pill stays before it fades to just the buddy. */
-const PILL_MS = 3600;
-const MOMENT_PILL_MS = 5200;
+/** The wrap-up offer needs longer to read than a status pill. */
 const OFFER_PILL_MS = 9000;
-/** A step that runs this long earns one fresh verb. */
-const LONG_STEP_MS = 20_000;
 const FINISH_SETTLE_MS = 6000;
 const DIZZY_CALM_MS = 2400;
 const WAVE_REPEAT_MS = 20_000;
@@ -125,12 +138,10 @@ function BuddyTimer({ startedAt, active }: { startedAt?: string; active: boolean
   );
 }
 
-interface PillState {
-  id: number;
-  verb: string;
-  kind: BuddyStepKind;
-  until: number;
+interface PillState extends CompanionPill {
   leaving?: boolean;
+  /** The wrap-up offer this Done pill carries, fixed when it appears so the text never changes under the reader. */
+  offer?: string;
 }
 
 /** Matches the CSS exit (easeOut 180 ms). */
@@ -173,7 +184,11 @@ export function LivingBuddy({
   const laneWidth = useLaneWidth(laneRef);
   const maxX = Math.max(0, laneWidth - BUDDY_BOX_W);
 
+  const prefs = useCompanionPrefs();
+  const shown = prefs.mode !== "off" && !prefs.hiddenThisSession;
   const [cardOpen, setCardOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [sitting, setSitting] = useState(false);
   const [finishActive, setFinishActive] = useState(false);
   const [longWait, setLongWait] = useState(false);
 
@@ -223,7 +238,8 @@ export function LivingBuddy({
       }),
     [streaming, activity, longWait, partialText, todos, hasError, finishActive, isPendingGrok, pendingQuestionsCount]
   );
-  const rigState: MascotState = mood.state;
+  // A long run: sit and blink, progress lives in the status line (report 5.5).
+  const rigState: MascotState = sitting && streaming && !hasError ? "sitting" : mood.state;
 
   useEffect(() => {
     if (rigState !== "dizzy") {
@@ -260,7 +276,7 @@ export function LivingBuddy({
     if (res.changed) setCardLine(res.state.shown);
   }, [candidateLine, candidateSource]);
 
-  // ---- Step, verb pill, announcements and haptics -----------------------------------
+  // ---- Events, the pill, announcements and haptics (companionPolicy) -----------------
 
   const step = deriveBuddyStep({
     streaming,
@@ -271,67 +287,129 @@ export function LivingBuddy({
     isPendingGrok,
     recentlyFinished: finishActive
   });
-  const group = stepGroup(step);
-  const phase = streaming ? deriveRunPhaseState({ activity, isRunning: true }).current : null;
 
-  const bagRef = useRef(createVerbBag());
-  const prevGroupRef = useRef<string>("idle");
-  const prevStreamingRef = useRef(streaming);
-  const pillIdRef = useRef(0);
+  const snapshot: CompanionSnapshot = {
+    streaming,
+    activity,
+    effort,
+    hasError: Boolean(hasError),
+    pendingQuestions: pendingQuestionsCount,
+    isPendingGrok: Boolean(isPendingGrok),
+    recentlyFinished: finishActive,
+    changedFiles: changedFiles?.length ?? 0
+  };
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+
+  const policyRef = useRef(createCompanionPolicy(prefs.mode));
+  const cursorRef = useRef<CompanionCursor | null>(null);
+  const seenThreadRef = useRef(threadId);
+  const typingRef = useRef(composerTyping);
+  typingRef.current = composerTyping;
+  const wakeRef = useRef(0);
   const [pill, setPill] = useState<PillState | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  const prevPhaseRef = useRef<string | null>(null);
+  const [lastStatus, setLastStatus] = useState("");
 
-  const popVerb = useCallback((kind: BuddyStepKind, holdMs: number) => {
-    const res = pickBuddyVerb(bagRef.current, kind);
-    bagRef.current = res.bag;
-    if (!res.verb) {
-      setPill(null);
-      return;
-    }
-    pillIdRef.current += 1;
-    setPill({ id: pillIdRef.current, verb: res.verb, kind, until: Date.now() + holdMs });
+  // App marks typing for 1.5 s after each keystroke, so "typing now" is the last keystroke.
+  const policyCtx = () => {
+    const now = Date.now();
+    return { now, lastKeystrokeAt: typingRef.current ? now : null };
+  };
+
+  const offerRef = useRef(wrapUpOfferText);
+  offerRef.current = wrapUpOfferText;
+  const present = useCallback((next: CompanionPill | null) => {
+    if (!next) return;
+    setPill({ ...next, offer: next.kind === "done" ? (offerRef.current ?? undefined) : undefined });
+    setLastStatus(next.text);
+    // VoiceOver hears needs you, done and failed only.
+    if (next.announce) setAnnouncement(next.text);
+    if (next.kind === "done") rigControlsRef.current?.boop();
   }, []);
 
-  // A real change: the coarse step group moved (reading -> editing, running -> done...).
+  /** One timer for whatever the policy holds back (the rate limit); typing re-arms it. */
+  const scheduleWake = useCallback(() => {
+    window.clearTimeout(wakeRef.current);
+    if (typingRef.current) return;
+    const wake = nextCompanionWake(policyRef.current, { now: Date.now(), lastKeystrokeAt: null });
+    if (wake === null) return;
+    wakeRef.current = window.setTimeout(() => {
+      const res = flushCompanion(policyRef.current, policyCtx());
+      policyRef.current = res.policy;
+      present(res.pill);
+      scheduleWake();
+    }, Math.max(0, wake - Date.now()));
+  }, [present]);
+  useEffect(() => () => window.clearTimeout(wakeRef.current), []);
+
   useEffect(() => {
-    const prev = prevGroupRef.current;
-    const wasStreaming = prevStreamingRef.current;
-    prevGroupRef.current = group;
-    prevStreamingRef.current = streaming;
-    if (group === prev) return;
-    if (step === "idle") {
+    const now = Date.now();
+    const snap = snapshotRef.current;
+    if (cursorRef.current === null || seenThreadRef.current !== threadId) {
+      // A thread coming into view has no news: a run already going is not "started" again.
+      seenThreadRef.current = threadId;
+      cursorRef.current = companionCursorFor(snap);
+      const startedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+      policyRef.current = {
+        ...createCompanionPolicy(policyRef.current.mode),
+        nextId: policyRef.current.nextId,
+        runStartedAt: snap.streaming ? (Number.isFinite(startedMs) ? startedMs : now) : null
+      };
       setPill(null);
+      // The one thing worth saying on arrival: this thread waits for Luka.
+      if (cursorRef.current.needsYou) {
+        const res = offerCompanionEvent(
+          policyRef.current,
+          { kind: "needs-you", at: now, text: companionNeedsYouText(snap.pendingQuestions) },
+          policyCtx()
+        );
+        policyRef.current = res.policy;
+        present(res.pill);
+      }
+      scheduleWake();
       return;
     }
-    const hold =
-      step === "done" && wrapUpOfferText ? OFFER_PILL_MS : isMomentStep(step) ? MOMENT_PILL_MS : PILL_MS;
-    popVerb(step, hold);
-    if (isMomentStep(step)) {
-      setAnnouncement(BUDDY_STEP_ANNOUNCEMENTS[step]);
-      if (step === "done" && wasStreaming) haptic("success");
-      if (step === "error") haptic("warning");
-      if (step === "done") rigControlsRef.current?.boop();
+    const { cursor, events } = companionEvents(cursorRef.current, snap, now);
+    cursorRef.current = cursor;
+    for (const event of events) {
+      // A new run: the last run's pill is old news, whatever the mode.
+      if (event.kind === "started") setPill(null);
+      if (event.kind === "done") hapticFor("run-done");
+      if (event.kind === "failed") hapticFor("run-error");
+      const res = offerCompanionEvent(policyRef.current, event, policyCtx());
+      policyRef.current = res.policy;
+      present(res.pill);
     }
-    // Depends on the group only: verbs change on real changes, not every activity tick.
-  }, [group]);
+    if (events.length) scheduleWake();
+    // The snapshot is read from a ref; these are the inputs that can make an event.
+  }, [threadId, streaming, activity, hasError, pendingQuestionsCount, isPendingGrok, finishActive, startedAt, present, scheduleWake]);
 
-  // Phase changes (Understanding -> Changing -> Checking) get one polite announcement.
+  // Typing ended: show what was held back.
   useEffect(() => {
-    if (phase === prevPhaseRef.current) return;
-    prevPhaseRef.current = phase;
-    if (!phase) return;
-    const label = RUN_PHASES.find((p) => p.id === phase)?.label;
-    if (label) setAnnouncement(label);
-  }, [phase]);
+    scheduleWake();
+  }, [composerTyping, scheduleWake]);
 
-  // A long-running step earns one fresh verb after ~20 s.
+  // Quiet and Off take effect at once.
   useEffect(() => {
-    if (!streaming || isMomentStep(step)) return;
-    const t = window.setTimeout(() => popVerb(step, PILL_MS), LONG_STEP_MS);
+    policyRef.current = setCompanionMode(policyRef.current, prefs.mode);
+    if (prefs.mode !== "on") setPill((p) => (p && !isUrgentCompanionEvent(p.kind) ? null : p));
+    scheduleWake();
+  }, [prefs.mode, scheduleWake]);
+
+  // Sit once the run is a long run.
+  useEffect(() => {
+    if (!streaming) {
+      setSitting(false);
+      return;
+    }
+    const started = policyRef.current.runStartedAt ?? Date.now();
+    const wait = started + COMPANION_TIMING.sitAfterMs - Date.now();
+    setSitting(wait <= 0);
+    if (wait <= 0) return;
+    const t = window.setTimeout(() => setSitting(companionShouldSit(policyRef.current, Date.now())), wait);
     return () => window.clearTimeout(t);
-    // Restart only when the group changes.
-  }, [group, streaming]);
+  }, [streaming, threadId]);
 
   // Fade the pill after its hold: mark it leaving, then drop it once the exit has played.
   useEffect(() => {
@@ -340,9 +418,10 @@ export function LivingBuddy({
       const t = window.setTimeout(() => setPill((p) => (p && p.id === pill.id ? null : p)), PILL_EXIT_MS);
       return () => window.clearTimeout(t);
     }
+    const until = pill.offer ? pill.shownAt + OFFER_PILL_MS : pill.until;
     const t = window.setTimeout(
       () => setPill((p) => (p && p.id === pill.id ? { ...p, leaving: true } : p)),
-      Math.max(0, pill.until - Date.now())
+      Math.max(0, until - Date.now())
     );
     return () => window.clearTimeout(t);
   }, [pill]);
@@ -388,7 +467,7 @@ export function LivingBuddy({
     setMoving(false);
   }, [currentX]);
 
-  const wander = streaming && !hasError && !reducedMotion && !composerTyping && !cardOpen && maxX > 60;
+  const wander = streaming && !sitting && !hasError && !reducedMotion && !composerTyping && !cardOpen && !menuOpen && maxX > 60;
   const napping = !streaming && step === "idle";
 
   // While a run works: short walks with pauses, never constant motion.
@@ -483,23 +562,91 @@ export function LivingBuddy({
   // ---- Pill action -------------------------------------------------------------------
 
   let pillAction: (() => void) | null = null;
-  let pillText = pill?.verb ?? "";
+  let pillText = pill?.text ?? "";
   let pillIcon: ReactNode = null;
   if (pill) {
-    if (pill.kind === "waiting-you" && onJumpToQuestions) {
+    if (pill.kind === "needs-you" && onJumpToQuestions) {
       pillAction = onJumpToQuestions;
     } else if (pill.kind === "done" && !isNearBottom && onJumpToBottom) {
       pillAction = onJumpToBottom;
       pillIcon = <ArrowDown className="h-3 w-3" strokeWidth={2.25} aria-hidden />;
-    } else if (pill.kind === "done" && wrapUpOfferText && onAcceptWrapUpOffer) {
+    } else if (pill.kind === "done" && pill.offer && onAcceptWrapUpOffer) {
       pillAction = onAcceptWrapUpOffer;
-      pillText = `${pill.verb} · ${wrapUpOfferText.replace(/^Done!?\s*/i, "")}`;
+      pillText = `${pill.text} · ${pill.offer.replace(/^Done!?\s*/i, "")}`;
     }
   }
 
   const pillOnLeft = walk.x > maxX / 2;
   const tone =
-    step === "error" ? "err" : step === "done" ? "ok" : step === "waiting-you" || step === "waiting-grok" ? "warn" : "neutral";
+    pill?.kind === "failed" ? "err" : pill?.kind === "done" ? "ok" : pill?.kind === "needs-you" ? "warn" : "neutral";
+
+  // ---- Right-click menu: On / Quiet / Off, Hide for this session ----------------------
+
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const touchRef = useRef(false);
+  useEffect(() => {
+    if (!menuOpen) return;
+    menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    const close = () => {
+      setMenuOpen(false);
+      buddyBtnRef.current?.focus();
+    };
+    const onDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+      if (!items.length) return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]!.focus();
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [menuOpen]);
+
+  const companionMenu = menuOpen ? (
+    <div ref={menuRef} role="menu" aria-label="Companion" className="buddy-menu pointer-events-auto">
+      {COMPANION_MODES.map((m) => (
+        <button
+          key={m}
+          type="button"
+          role="menuitemradio"
+          aria-checked={prefs.mode === m}
+          className="buddy-menu-item"
+          onClick={() => {
+            writeCompanionMode(m);
+            setMenuOpen(false);
+          }}
+        >
+          <span>{COMPANION_MODE_LABELS[m]}</span>
+          {prefs.mode === m && <Check className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden />}
+        </button>
+      ))}
+      <div className="buddy-menu-sep" role="separator" />
+      <button
+        type="button"
+        role="menuitem"
+        className="buddy-menu-item"
+        onClick={() => {
+          hideCompanionForSession();
+          setMenuOpen(false);
+        }}
+      >
+        Hide for this session
+      </button>
+    </div>
+  ) : null;
 
   const triggerButton = (
     <button
@@ -507,7 +654,7 @@ export function LivingBuddy({
       type="button"
       aria-label="What's happening"
       aria-expanded={cardOpen}
-      title="What's happening"
+      title={`${lastStatus ? `${lastStatus} · ` : ""}Companion · ${COMPANION_MODE_LABELS[prefs.mode]} · Change in Settings`}
       onClick={() => {
         if (longPressedRef.current) {
           longPressedRef.current = false;
@@ -516,6 +663,7 @@ export function LivingBuddy({
         setCardOpen((v) => !v);
       }}
       onPointerDown={(e) => {
+        touchRef.current = e.pointerType === "touch";
         if (e.pointerType !== "touch") return;
         longPressedRef.current = false;
         clearPress();
@@ -528,7 +676,13 @@ export function LivingBuddy({
       onPointerUp={clearPress}
       onPointerLeave={clearPress}
       onPointerCancel={clearPress}
-      onContextMenu={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        // A long press on iPhone opens the card; the menu is for right-click.
+        if (touchRef.current) return;
+        setCardOpen(false);
+        setMenuOpen(true);
+      }}
       className="buddy-button hit-44 pointer-events-auto"
       style={{ width: BUDDY_BOX_W }}
     >
@@ -544,9 +698,12 @@ export function LivingBuddy({
     </button>
   );
 
+  // Off, or hidden for this session: nothing on the composer edge.
+  if (!shown) return null;
+
   return (
-    <div ref={laneRef} className="buddy-lane pointer-events-none" data-step={step}>
-      {/* One polite live region: phase changes, done, error and waits only. */}
+    <div ref={laneRef} className="buddy-lane pointer-events-none" data-step={step} data-companion={prefs.mode} data-rig={rigState}>
+      {/* One polite live region: needs you, done and failed only. */}
       <span className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </span>
@@ -585,6 +742,8 @@ export function LivingBuddy({
           onOpenFileDiff={onOpenFileDiff}
           onOpenMascotLab={onOpenMascotLab}
         />
+
+        {companionMenu}
 
         <div className="buddy-side" aria-hidden={pillAction ? undefined : true}>
           <BuddyTimer startedAt={startedAt} active={streaming} />

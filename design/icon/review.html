@@ -1,0 +1,54 @@
+<!doctype html><meta charset="utf-8" />
+<style>
+  html,body{margin:0;background:#0d0d10;color:#b5b5bb;font:13px -apple-system,"SF Pro Text",sans-serif}
+  .page{width:1600px;padding:44px 48px;box-sizing:border-box}
+  h1{font-size:32px;color:#ebebee;margin:0 0 6px;font-weight:700} .sub{font-size:15px;margin:0 0 26px}
+  .label{font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:#97979e;margin:26px 0 10px}
+  .row{display:flex;gap:16px} .cell{flex:1;border-radius:14px;padding:18px 0 12px;text-align:center;position:relative;overflow:hidden}
+  .wall-d{background:linear-gradient(135deg,#1d2440,#3a2a55 55%,#12343b)} .wall-l{background:linear-gradient(135deg,#c9d6f2,#f1d9e6 55%,#d7efe4)}
+  .cell img.big{width:180px;height:180px;display:block;margin:0 auto 10px}
+  .small{display:flex;gap:14px;justify-content:center;align-items:flex-end;height:36px;margin-bottom:8px}
+  .cap{font-size:12px;color:#ebebee} .wall-l .cap{color:#1a1a1e} .cap small{display:block;color:#97979e;font-size:10px} .wall-l .cap small{color:#55555c}
+  .dock{display:flex;gap:10px;align-items:flex-end;padding:10px 12px;border-radius:26px;width:max-content;margin:44px auto 14px;backdrop-filter:blur(20px)}
+  .wall-d .dock{background:rgba(40,40,50,.55);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)} .wall-l .dock{background:rgba(255,255,255,.45);box-shadow:inset 0 0 0 1px rgba(255,255,255,.6)}
+  .dock img,.dock .ph{width:64px;height:64px;display:block}
+  .ph{border-radius:15px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;transform:scale(.82)}
+  .me{position:relative}.me::after{content:"";position:absolute;left:50%;bottom:-7px;width:4px;height:4px;border-radius:2px;background:#fff;opacity:.8;margin-left:-2px}
+  .three{display:flex;gap:20px}.three>div{flex:1;background:#131316;border-radius:16px;padding:22px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+  .three h2{margin:0 0 4px;color:#ebebee;font-size:20px}.three p{margin:0 0 14px;font-size:13px;min-height:34px}.three img.hero{width:300px;height:300px;display:block;margin:0 auto}
+  .foot{margin-top:28px;font-size:11px;color:#68686f}
+</style>
+<div class="page" id="p"></div>
+<script>
+const q=new URLSearchParams(location.search),which=q.get("v")||"compare";
+const V={face:["1 · Face","The whole head, centred. Light head, amber eyes."],peek:["2 · Peek","Big and close, sitting on the bottom edge, as it sits on the composer."],ink:["3 · Ink","The same dark body as in the app, on a brighter iris field."]};
+const R=[["Default","Default"],["Dark","Dark"],["ClearLight","Clear · light"],["ClearDark","Clear · dark"],["TintedLight","Tinted · light"],["TintedDark","Tinted · dark"]];
+const img=(v,plat,r,s)=>`renders/${v}-${plat}-${r}-${s}.png`;
+const dock=(v,wall)=>`<div class="cell ${wall}" style="padding:0 0 12px"><div class="dock">
+ <img src="dock/finder.png"><img src="dock/safari.png"><img src="dock/claude.png"><img src="dock/chatgpt.png">
+ <div class="ph" style="background:#f4f4f5;color:#111">Codex</div><div class="ph" style="background:#16161a;color:#eee;box-shadow:inset 0 0 0 1px #333">Cursor</div>
+ <div class="me"><img src="${img(v,"macOS",wall==="wall-d"?"Dark":"Default",1024)}"></div><img src="dock/terminal.png"></div>
+ <div class="cap">${wall==="wall-d"?"Dock, dark appearance":"Dock, light appearance"}<small>Claude and ChatGPT are the real icons from this Mac. Codex and Cursor are not installed here, so they are plain placeholders.</small></div></div>`;
+const p=document.getElementById("p");
+if(which==="compare"){
+ p.innerHTML=`<h1>App icon · three variants</h1><p class="sub">Soot's head on an iris field with amber eyes. Every image below is drawn by Apple's Icon Composer renderer from the real layered icon file, not a mock-up.</p>
+ <div class="three">${Object.keys(V).map(v=>`<div><h2>${V[v][0]}</h2><p>${V[v][1]}</p><img class="hero" src="${img(v,"macOS","Default",1024)}">
+  <div class="small" style="margin-top:14px;height:68px"><img src="${img(v,"macOS","Default",1024)}" width="64" height="64"><img src="${img(v,"macOS","Default",32)}" width="32" height="32"><img src="${img(v,"macOS","Default",16)}" width="16" height="16"><img src="${img(v,"macOS","Dark",1024)}" width="64" height="64"><img src="${img(v,"macOS","Dark",32)}" width="32" height="32"><img src="${img(v,"macOS","Dark",16)}" width="16" height="16"></div>
+  <div class="cap" style="text-align:center"><small>64 · 32 · 16 px, default then dark</small></div></div>`).join("")}</div>
+ <div class="label">On the Dock (64 px), dark then light</div>
+ ${Object.keys(V).map(v=>`<div class="row" style="margin-bottom:14px">${dock(v,"wall-d")}${dock(v,"wall-l")}</div>`).join("")}
+ <div class="label">Today's icon, for comparison</div><div class="row"><div class="cell wall-d" style="flex:0 0 240px;padding:14px 0"><img src="dock/current.png" width="64" height="64"></div></div>
+ <div class="foot">Luka Hub · ADR 0048 E6 · identity session · 2026-12-11</div>`;
+}else{
+ p.innerHTML=`<h1>App icon ${V[which][0]}</h1><p class="sub">${V[which][1]} Rendered by Apple's Icon Composer tool in all six appearances.</p>
+ <div class="label">Mac · six appearances at 1024, 32 and 16 px</div>
+ <div class="row">${R.map(([r,n],i)=>`<div class="cell ${i%2?"wall-d":"wall-l"}"><img class="big" src="${img(which,"macOS",r,1024)}"><div class="small"><img src="${img(which,"macOS",r,32)}" width="32" height="32"><img src="${img(which,"macOS",r,16)}" width="16" height="16"></div><div class="cap">${n}<small>1024 · 32 · 16</small></div></div>`).join("")}</div>
+ <div class="label">iPhone · six appearances</div>
+ <div class="row">${R.map(([r,n],i)=>`<div class="cell ${i%2?"wall-d":"wall-l"}"><img class="big" style="width:120px;height:120px" src="${img(which,"iOS",r,1024)}"><div class="cap">${n}</div></div>`).join("")}</div>
+ <div class="label">On the Dock (64 px)</div><div class="row">${dock(which,"wall-d")}${dock(which,"wall-l")}</div>
+ <div class="label">Finder list, 16 px</div>
+ <div class="row"><div class="cell" style="background:#1b1b1f;text-align:left;padding:10px 16px;flex:0 0 420px"><div style="display:flex;gap:8px;align-items:center;color:#ebebee"><img src="${img(which,"macOS","Dark",16)}" width="16" height="16">Luka Hub.app<span style="margin-left:auto;color:#97979e">Application</span></div></div>
+ <div class="cell" style="background:#fff;text-align:left;padding:10px 16px;flex:0 0 420px"><div style="display:flex;gap:8px;align-items:center;color:#1a1a1e"><img src="${img(which,"macOS","Default",16)}" width="16" height="16">Luka Hub.app<span style="margin-left:auto;color:#6b6b73">Application</span></div></div></div>
+ <div class="foot">Luka Hub · ADR 0048 E6 · identity session · 2026-12-11</div>`;
+}
+</script>

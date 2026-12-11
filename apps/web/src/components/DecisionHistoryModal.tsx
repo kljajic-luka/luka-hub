@@ -116,13 +116,13 @@ export function DecisionHistoryModal({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-18rem)] sm:top-[9vh] sm:w-[36rem] sm:rounded-2xl sm:pt-5"
+          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-2xl bg-surface-overlay px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-18rem)] sm:top-[9vh] sm:w-[36rem] sm:rounded-xl sm:pt-5"
         >
           <SheetGrabber className="sm:hidden" />
           <div className="flex items-center justify-between gap-2 pb-2 pt-2 sm:pt-0">
             <div className="flex min-w-0 items-center gap-2">
-              <History className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-              <Dialog.Title className="truncate text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+              <History className="h-4 w-4 shrink-0 text-fg-3" />
+              <Dialog.Title className="truncate text-title font-semibold tracking-[-0.01em] text-fg">
                 {fileSource ? fileSource.path : currentRecord ? currentRecord.topic : "New Decision"}
               </Dialog.Title>
             </div>
@@ -145,7 +145,7 @@ export function DecisionHistoryModal({
             </div>
           </div>
 
-          <p className="text-[12.5px] text-[var(--text-muted)]">
+          <p className="text-meta text-fg-3">
             {workspaceName} ·{" "}
             {fileSource
               ? "Read from the repo. Edit the file there; the hub doesn't write it."
@@ -155,17 +155,17 @@ export function DecisionHistoryModal({
           </p>
 
           {error && (
-            <div className="mt-3 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[12.5px] text-[var(--status-err)]">
+            <div className="mt-3 rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta text-danger-fg">
               {error}
             </div>
           )}
 
           <div className="safe-pb mt-4 space-y-4 overflow-y-auto thin-scroll pb-5">
             {fileSource && (
-              <div className="rounded-xl bg-[var(--bg-card)] px-4 py-3 hairline">
+              <div className="rounded-lg bg-surface-raised px-4 py-3 hairline">
                 <Markdown size="sm">{fileSource.markdown}</Markdown>
                 {fileSource.truncated && (
-                  <p className="mt-2 text-[12px] text-[var(--text-muted)]">
+                  <p className="mt-2 text-meta text-fg-3">
                     Truncated. Open {fileSource.path} in the repo for the rest.
                   </p>
                 )}
@@ -173,8 +173,8 @@ export function DecisionHistoryModal({
             )}
 
             {showForm && (
-              <form onSubmit={handleSubmit} className="space-y-2.5 rounded-xl bg-[var(--bg-card)] p-4 hairline">
-                <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+              <form onSubmit={handleSubmit} className="space-y-2.5 rounded-lg bg-surface-raised p-4 hairline">
+                <div className="text-meta font-semibold text-fg">
                   {currentRecord ? `Supersede "${currentRecord.topic}"` : "Record a decision"}
                 </div>
                 {!currentRecord && (
@@ -240,7 +240,7 @@ export function DecisionHistoryModal({
             )}
 
             {loading ? (
-              <p className="py-6 text-center text-[13px] text-[var(--text-muted)]">
+              <p className="py-6 text-center text-ui text-fg-3">
                 Loading history…
               </p>
             ) : (
@@ -249,47 +249,47 @@ export function DecisionHistoryModal({
                 return (
                   <article
                     key={rec.id}
-                    className={`rounded-xl p-4 hairline ${
-                      isCurrent ? "bg-[var(--bg-card)]" : "bg-[var(--bg-surface)] opacity-80"
+                    className={`rounded-lg p-4 hairline ${
+                      isCurrent ? "bg-surface-raised" : "bg-surface-raised opacity-80"
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-caption font-medium ${
                           isCurrent
-                            ? "bg-[var(--accent-soft)] text-[var(--text-primary)]"
-                            : "bg-[var(--bg-active)] text-[var(--text-muted)]"
+                            ? "bg-accent-tint text-fg"
+                            : "bg-surface-selected text-fg-3"
                         }`}
                       >
                         <GitCommitHorizontal className="h-3 w-3" />
                         {isCurrent ? "Current" : "Superseded"}
                       </span>
-                      <span className="font-mono text-[11px] text-[var(--text-subtle)]">
+                      <span className="font-mono text-caption text-fg-3">
                         {rec.date}
                         {rec.source ? ` · ${rec.source}` : ""}
                       </span>
                     </div>
 
-                    <p className="mt-2.5 text-[13.5px] leading-relaxed text-[var(--text-primary)]">
+                    <p className="mt-2.5 text-ui leading-relaxed text-fg">
                       {rec.decision}
                     </p>
 
                     {rec.why && (
-                      <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
-                        <span className="font-medium text-[var(--text-secondary)]">Why: </span>
+                      <p className="mt-2 text-meta leading-relaxed text-fg-3">
+                        <span className="font-medium text-fg-2">Why: </span>
                         {rec.why}
                       </p>
                     )}
 
                     {rec.changeSummary && (
-                      <p className="mt-2 rounded-lg bg-[var(--bg-elevated)] px-3 py-2 text-[12px] text-[var(--text-secondary)]">
+                      <p className="mt-2 rounded-md bg-surface-overlay px-3 py-2 text-meta text-fg-2">
                         <span className="font-medium">Changed: </span>
                         {rec.changeSummary}
                       </p>
                     )}
 
                     {(rec.supersedes || rec.supersededBy) && (
-                      <div className="mt-2.5 flex flex-wrap gap-3 font-mono text-[11px] text-[var(--text-subtle)]">
+                      <div className="mt-2.5 flex flex-wrap gap-3 font-mono text-caption text-fg-3">
                         {rec.supersedes && <span>supersedes: {rec.supersedes}</span>}
                         {rec.supersededBy && <span>superseded_by: {rec.supersededBy}</span>}
                       </div>

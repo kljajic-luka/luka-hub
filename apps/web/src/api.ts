@@ -1,6 +1,7 @@
 import type { IntentCard, TidyChip } from "./utils/promptTidy.ts";
 import type {
   AccountAgentId,
+  ProjectColor,
   InteractiveQuestion,
   AccountSnapshot,
   AddAgyAccountResult,
@@ -197,6 +198,15 @@ export async function updateWorkspaceRoles(
   return data.workspace;
 }
 
+/** Sets the project's optional sidebar dot (ADR 0048 B1); `null` clears it. */
+export async function updateWorkspaceColor(id: string, color: ProjectColor | null): Promise<WorkspaceWithMeta> {
+  const data = await apiJson<{ workspace: WorkspaceWithMeta }>(`/api/workspaces/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ color })
+  });
+  return data.workspace;
+}
+
 export async function removeWorkspace(id: string): Promise<void> {
   await apiJson<{ ok: boolean }>(`/api/workspaces/${encodeURIComponent(id)}`, {
     method: "DELETE"
@@ -288,6 +298,10 @@ export async function updateThread(
     mode?: ThreadMode;
     titleSource?: "prompt";
     personaEngine?: PersonaEngine | "auto";
+    /** ADR 0048 B4. */
+    pinned?: boolean;
+    archived?: boolean;
+    workspaceId?: string;
   }
 ): Promise<ThreadRecord> {
   const data = await apiJson<{ thread: ThreadRecord }>(`/api/threads/${encodeURIComponent(id)}`, {
@@ -1319,12 +1333,41 @@ export interface ThreadNameUpdate {
   at: number;
 }
 
+/** Five-state thread status from the hub (ADR 0048 A5); threads not listed are idle. */
+export type ThreadStatus = "working" | "needs-you" | "done-unreviewed" | "error" | "idle";
+
+export interface ThreadStatusView {
+  threadId: string;
+  status: ThreadStatus;
+  /** The wait kind ("question" or "plan") or the error in a line. */
+  reason: string | null;
+  since: string;
+}
+
+export async function postThreadStatus(threadId: string, event: "reviewed" | "dismissed"): Promise<void> {
+  await apiJson(`/api/threads/${encodeURIComponent(threadId)}/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event })
+  });
+}
+
+/** Craft Lab Save (ADR 0048 A6): the hub commits the tokens on a branch and opens a PR. */
+export async function saveCraftLab(body: unknown): Promise<{ branch: string; url: string | null; changes: string[] }> {
+  return apiJson("/api/craft/save", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+}
+
 export async function fetchRunActivity() {
   return apiJson<{
     runs: RunSnapshot[];
     needsReplyThreadIds: string[];
     /** The first open question per thread waiting for Luka (ADR 0038 sidebar). */
     needsReply?: ThreadQuestionPreview[];
+    threadStatuses?: ThreadStatusView[];
     /** Names the background namer wrote in the last few minutes (ADR 0038). */
     threadNames?: ThreadNameUpdate[];
     unseenUpdates: UnseenThreadUpdate[];
@@ -1498,6 +1541,24 @@ export async function setAutoRunCap(cap: number) {
 /** "This got in my way" (ADR 0032, slice 2): one finding for the auto-run queue. */
 export async function reportFriction(payload: { note: string; route: string; view?: string; width?: number; theme?: string }) {
   return apiJson<{ finding: AutoRunFindingView; created: boolean }>("/api/findings/friction", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+/** Point-and-note (ADR 0048 A7): a note on one element becomes a finding tagged `craft`. */
+export async function reportCraftNote(payload: {
+  note: string;
+  route: string;
+  component: string;
+  view?: string;
+  width?: number;
+  theme?: string;
+  rect?: { x: number; y: number; width: number; height: number };
+  image?: string;
+}) {
+  return apiJson<{ finding: AutoRunFindingView; created: boolean; screenshot: string | null }>("/api/findings/craft-note", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)

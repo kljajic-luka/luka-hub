@@ -33,10 +33,12 @@ import {
   writeNotificationsEnabled
 } from "../utils/notifications.ts";
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
+import { CompanionSetting } from "./CompanionSetting.tsx";
+import type { InspectorDetailView } from "../utils/inspectorPrefs.ts";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
 
-export type InspectorTab = "brain" | "outputs" | "diff" | "usage";
+export type InspectorTab = InspectorDetailView;
 
 interface InspectorPanelProps {
   tab: InspectorTab;
@@ -74,8 +76,8 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   return (
     <section>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-[12.5px] font-semibold text-[var(--text-primary)]">{title}</h3>
-        {aside && <div className="text-[12px] text-[var(--text-muted)]">{aside}</div>}
+        <h3 className="text-meta font-semibold text-fg">{title}</h3>
+        {aside && <div className="text-meta text-fg-3">{aside}</div>}
       </div>
       {children}
     </section>
@@ -84,9 +86,9 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
 
 function Row({ children, onClick }: { children: ReactNode; onClick?: () => void }) {
   const cls =
-    "flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-[13px] border-t border-[var(--border-hairline)] first:border-t-0";
+    "flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-ui border-t border-hairline first:border-t-0";
   return onClick ? (
-    <button type="button" onClick={onClick} className={`${cls} min-h-[44px] transition-colors hover:bg-[var(--bg-hover)] lg:min-h-0`}>
+    <button type="button" onClick={onClick} className={`${cls} min-h-[44px] transition-colors hover:bg-surface-hover lg:min-h-0`}>
       {children}
     </button>
   ) : (
@@ -95,7 +97,7 @@ function Row({ children, onClick }: { children: ReactNode; onClick?: () => void 
 }
 
 function Group({ children }: { children: ReactNode }) {
-  return <div className="overflow-hidden rounded-xl bg-[var(--bg-card)]">{children}</div>;
+  return <div className="overflow-hidden rounded-lg bg-surface-raised">{children}</div>;
 }
 
 /** Section headings of a Markdown file (`##` / `###`), used to list a decisions file. */
@@ -109,7 +111,7 @@ function markdownHeadings(markdown: string): string[] {
 }
 
 function FilePath({ path }: { path: string }) {
-  return <span className="font-mono text-[11px] text-[var(--text-subtle)]">{path}</span>;
+  return <span className="font-mono text-caption text-fg-3">{path}</span>;
 }
 
 export function InspectorPanel({
@@ -232,16 +234,16 @@ export function InspectorPanel({
     outputFilter === "all" ? outputs : outputs.filter((o) => o.kind === outputFilter);
 
   return (
-    <div className="flex h-full flex-col bg-[var(--bg-sidebar)]">
+    <div data-craft="inspector" className="flex h-full flex-col bg-surface-sidebar">
       {/* Tabs */}
       <div className="flex items-center gap-2 px-3 pb-2 pt-3">
         <div className="segmented flex-1" role="tablist" aria-label="Inspector">
           {(
             [
-              { id: "brain", label: "Brain", count: 0 },
-              { id: "outputs", label: "Outputs", count: outputs.length },
-              { id: "diff", label: "Changes", count: changedCount },
-              { id: "usage", label: "Status", count: 0 }
+              { id: "changes", label: "Changes", count: changedCount },
+              { id: "files", label: "Files", count: outputs.length },
+              { id: "context", label: "Context", count: 0 },
+              { id: "health", label: "Health", count: 0 }
             ] as const
           ).map((item) => (
             <button
@@ -255,7 +257,7 @@ export function InspectorPanel({
             >
               {item.label}
               {item.count > 0 && (
-                <span className="text-[11px] tabular-nums text-[var(--text-subtle)]">{item.count}</span>
+                <span className="text-caption tabular-nums text-fg-3">{item.count}</span>
               )}
             </button>
           ))}
@@ -268,35 +270,35 @@ export function InspectorPanel({
       </div>
 
       <div className="safe-pb flex-1 space-y-6 overflow-y-auto thin-scroll px-4 pt-3">
-        {tab === "brain" && (
+        {tab === "context" && (
           <>
             <button
               type="button"
               onClick={onOpenDistillReview}
-              className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-[13px] font-medium transition-colors lg:min-h-0 ${
+              className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-3.5 py-2.5 text-left text-ui font-medium transition-colors lg:min-h-0 ${
                 pendingReviewCount > 0
-                  ? "bg-[var(--accent-soft)] text-[var(--text-primary)] hover:opacity-90"
-                  : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  ? "bg-accent-tint text-fg hover:opacity-90"
+                  : "bg-surface-raised text-fg-2 hover:bg-surface-hover hover:text-fg"
               }`}
             >
               <span className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+                <Sparkles className="h-4 w-4 text-accent-fg" />
                 {pendingReviewCount > 0
                   ? `${pendingReviewCount} proposal${pendingReviewCount === 1 ? "" : "s"} to review`
                   : "Distill thread & review"}
               </span>
-              <ChevronRight className="h-4 w-4 text-[var(--text-muted)]" />
+              <ChevronRight className="h-4 w-4 text-fg-3" />
             </button>
 
             <Section
               title="STATE.md"
               aside={formatRelativeTime(contextData?.summary.lastUpdated)}
             >
-              <div className="max-h-[42vh] overflow-y-auto thin-scroll rounded-xl bg-[var(--bg-card)] px-3.5 py-3">
+              <div className="max-h-[42vh] overflow-y-auto thin-scroll rounded-lg bg-surface-raised px-3.5 py-3">
                 {contextData?.state ? (
                   <Markdown size="sm">{contextData.state}</Markdown>
                 ) : (
-                  <p className="text-[13px] text-[var(--text-muted)]">No STATE.md yet.</p>
+                  <p className="text-ui text-fg-3">No STATE.md yet.</p>
                 )}
               </div>
               <div className="mt-2 flex flex-wrap gap-1">
@@ -314,13 +316,15 @@ export function InspectorPanel({
 
             <Section title="Ideas" aside={contextData?.ideas.length ?? 0}>
               {(contextData?.ideas.length ?? 0) === 0 ? (
-                <p className="text-[13px] text-[var(--text-muted)]">Nothing captured yet.</p>
+                <p className="text-ui leading-relaxed text-fg-3">
+                  Ideas are notes worth keeping. Save one with New idea above, or from a reply's ⋯ menu.
+                </p>
               ) : (
                 <Group>
                   {(showAllIdeas ? (contextData?.ideas ?? []) : (contextData?.ideas ?? []).slice(0, 8)).map((idea) => (
                     <Row key={idea.path}>
-                      <span className="min-w-0 truncate text-[var(--text-primary)]">{idea.title}</span>
-                      <span className="shrink-0 text-[11.5px] text-[var(--text-subtle)]">{idea.date}</span>
+                      <span className="min-w-0 truncate text-fg">{idea.title}</span>
+                      <span className="shrink-0 text-caption text-fg-3">{idea.date}</span>
                     </Row>
                   ))}
                 </Group>
@@ -346,7 +350,7 @@ export function InspectorPanel({
                       <button
                         type="button"
                         onClick={() => onOpenDecisionHistory(null)}
-                        className="btn btn-ghost btn-sm !h-6 !px-1.5 text-[11.5px]"
+                        className="btn btn-ghost btn-sm !h-6 !px-1.5 text-caption"
                       >
                         Open
                       </button>
@@ -355,18 +359,18 @@ export function InspectorPanel({
                 }
               >
                 {!decisionsFile.exists ? (
-                  <p className="text-[13px] text-[var(--text-muted)]">
+                  <p className="text-ui text-fg-3">
                     No {decisionsFile.path} in this repo yet.
                   </p>
                 ) : decisionHeadings.length === 0 ? (
-                  <div className="max-h-[32vh] overflow-y-auto thin-scroll rounded-xl bg-[var(--bg-card)] px-3.5 py-3">
+                  <div className="max-h-[32vh] overflow-y-auto thin-scroll rounded-lg bg-surface-raised px-3.5 py-3">
                     <Markdown size="sm">{decisionsFile.markdown}</Markdown>
                   </div>
                 ) : (
                   <Group>
                     {decisionHeadings.slice(-14).reverse().map((heading, idx) => (
                       <Row key={`${idx}-${heading}`} onClick={() => onOpenDecisionHistory(null)}>
-                        <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{heading}</span>
+                        <span className="min-w-0 flex-1 truncate text-fg">{heading}</span>
                       </Row>
                     ))}
                   </Group>
@@ -381,7 +385,7 @@ export function InspectorPanel({
                     <button
                       type="button"
                       onClick={() => onOpenDecisionHistory(null)}
-                      className="btn btn-ghost btn-sm !h-6 !px-1.5 text-[11.5px]"
+                      className="btn btn-ghost btn-sm !h-6 !px-1.5 text-caption"
                     >
                       <Plus className="h-3 w-3" />
                       New
@@ -390,20 +394,20 @@ export function InspectorPanel({
                 }
               >
                 {decisions.length === 0 ? (
-                  <p className="text-[13px] text-[var(--text-muted)]">No decisions recorded yet.</p>
+                  <p className="text-ui text-fg-3">No decisions recorded yet.</p>
                 ) : (
                   <Group>
                     {(showAllDecisions ? decisions : decisions.slice(0, 14)).map((d) => (
                       <Row key={d.id} onClick={() => onOpenDecisionHistory(d.topicSlug)}>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium text-[var(--text-primary)]">
+                          <span className="block truncate font-medium text-fg">
                             {d.topic}
                           </span>
-                          <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                          <span className="block truncate text-meta text-fg-3">
                             {d.decision}
                           </span>
                         </span>
-                        <span className="shrink-0 font-mono text-[11px] text-[var(--text-subtle)]">
+                        <span className="shrink-0 font-mono text-caption text-fg-3">
                           {(d.historyCount ?? 1) > 1 ? `${d.historyCount} rev` : d.date.slice(5)}
                         </span>
                       </Row>
@@ -437,11 +441,11 @@ export function InspectorPanel({
             >
               {lessons.length === 0 ? (
                 lessonsFile?.markdown.trim() ? (
-                  <div className="max-h-[32vh] overflow-y-auto thin-scroll rounded-xl bg-[var(--bg-card)] px-3.5 py-3">
+                  <div className="max-h-[32vh] overflow-y-auto thin-scroll rounded-lg bg-surface-raised px-3.5 py-3">
                     <Markdown size="sm">{lessonsFile.markdown}</Markdown>
                   </div>
                 ) : (
-                  <p className="text-[13px] text-[var(--text-muted)]">
+                  <p className="text-ui text-fg-3">
                     {lessonsFile
                       ? `No lessons in ${lessonsFile.path} yet. Distill a thread to draft one.`
                       : "No lessons captured yet."}
@@ -452,14 +456,14 @@ export function InspectorPanel({
                   {(showAllLessons ? lessons : lessons.slice(0, 8)).map((l) => (
                     <Row key={l.id}>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium text-[var(--text-primary)]">
+                        <span className="block truncate font-medium text-fg">
                           {l.title}
                         </span>
-                        <span className="block truncate text-[12px] text-[var(--text-muted)]">
+                        <span className="block truncate text-meta text-fg-3">
                           {l.lesson}
                         </span>
                       </span>
-                      <span className="shrink-0 text-[11px] text-[var(--text-subtle)]">
+                      <span className="shrink-0 text-caption text-fg-3">
                         {l.date.slice(5)}
                       </span>
                     </Row>
@@ -478,8 +482,8 @@ export function InspectorPanel({
             </Section>
 
             <Section title="Global Brain sync">
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-card)] py-1.5 pl-3.5 pr-1.5">
-                <span className="min-w-0 truncate text-[12.5px] text-[var(--text-muted)]">
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-raised py-1.5 pl-3.5 pr-1.5">
+                <span className="min-w-0 truncate text-meta text-fg-3">
                   {brainSyncStatus?.isGitRepo
                     ? `${brainSyncStatus.branch} · ${
                         brainSyncStatus.markdownChanges.length > 0
@@ -526,7 +530,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "outputs" && (
+        {tab === "files" && (
           <>
             <div className="flex flex-wrap gap-1.5">
               {(
@@ -541,10 +545,10 @@ export function InspectorPanel({
                   key={chip.id}
                   type="button"
                   onClick={() => setOutputFilter(chip.id)}
-                  className={`hit-44 rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                  className={`hit-44 rounded-full px-2.5 py-1 text-meta font-medium transition-colors ${
                     outputFilter === chip.id
-                      ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
-                      : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      ? "bg-fg text-surface-canvas"
+                      : "bg-surface-raised text-fg-3 hover:text-fg"
                   }`}
                 >
                   {chip.label}
@@ -553,7 +557,7 @@ export function InspectorPanel({
             </div>
 
             {filteredOutputs.length === 0 ? (
-              <p className="rounded-xl bg-[var(--bg-card)] p-4 text-[13px] leading-relaxed text-[var(--text-muted)]">
+              <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
                 No outputs recorded yet. Screenshots, HTML mockups, and reports saved by agents during runs appear here.
               </p>
             ) : (
@@ -566,21 +570,21 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "diff" && (
+        {tab === "changes" && (
           <>
             {contextData?.workspace.kind !== "repo" ? (
-              <p className="rounded-xl bg-[var(--bg-card)] p-4 text-[13px] leading-relaxed text-[var(--text-muted)]">
+              <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
                 The Global Brain is Markdown only. Open a repository to review code changes and worktrees.
               </p>
             ) : (
               <>
                 <Section title="Working tree">
-                  <div className="rounded-xl bg-[var(--bg-card)] p-3.5">
+                  <div className="rounded-lg bg-surface-raised p-3.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate font-mono text-[12.5px] text-[var(--text-primary)]">
+                      <span className="min-w-0 truncate font-mono text-meta text-fg">
                         {gitStatus?.worktreeBranch || gitStatus?.branch || "—"}
                       </span>
-                      <span className="shrink-0 text-[12px] text-[var(--text-muted)]">
+                      <span className="shrink-0 text-meta text-fg-3">
                         {changedCount > 0
                           ? `${changedCount} changed`
                           : (gitStatus?.aheadCommits ?? 0) > 0
@@ -588,7 +592,7 @@ export function InspectorPanel({
                             : "clean"}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+                    <p className="mt-1.5 text-meta leading-relaxed text-fg-3">
                       {gitStatus?.isWorktree
                         ? "Isolated thread worktree. Main stays untouched until you merge."
                         : "Switch the composer to Edit to give this thread its own worktree."}
@@ -604,13 +608,13 @@ export function InspectorPanel({
                     <Group>
                       {gitStatus?.files.map((f) => (
                         <Row key={f.path} onClick={() => onOpenDiffDrawer(f.path)}>
-                          <span className="flex min-w-0 items-center gap-2.5 font-mono text-[12px]">
-                            <span className="w-3 shrink-0 text-[var(--text-subtle)]">{f.status}</span>
-                            <span className="truncate text-[var(--text-secondary)]">{f.path}</span>
+                          <span className="flex min-w-0 items-center gap-2.5 font-mono text-meta">
+                            <span className="w-3 shrink-0 text-fg-3">{f.status}</span>
+                            <span className="truncate text-fg-2">{f.path}</span>
                           </span>
-                          <span className="shrink-0 font-mono text-[11px]">
-                            <span className="text-[var(--diff-add-fg)]">+{f.additions}</span>{" "}
-                            <span className="text-[var(--diff-del-fg)]">−{f.deletions}</span>
+                          <span className="shrink-0 font-mono text-caption">
+                            <span className="text-diff-add-fg">+{f.additions}</span>{" "}
+                            <span className="text-diff-del-fg">−{f.deletions}</span>
                           </span>
                         </Row>
                       ))}
@@ -622,7 +626,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "usage" && (
+        {tab === "health" && (
           <>
             <Section title="Agents">
               <Group>
@@ -631,17 +635,17 @@ export function InspectorPanel({
                     <span className="min-w-0">
                       <span className="flex items-center gap-2">
                         <span className={`dot ${getHonestDotClass(a.statusLabel, a.available)}`} />
-                        <span className="font-medium text-[var(--text-primary)]">{a.displayName}</span>
+                        <span className="font-medium text-fg">{a.displayName}</span>
                       </span>
                       {!a.available && a.unavailableReason && (
-                        <span className="mt-0.5 block pl-[15px] text-[12px] text-[var(--status-warn)]">
+                        <span className="mt-0.5 block pl-[15px] text-meta text-attention">
                           {a.unavailableReason}
                         </span>
                       )}
                     </span>
-                    <span className="shrink-0 text-right text-[12px] text-[var(--text-muted)]">
+                    <span className="shrink-0 text-right text-meta text-fg-3">
                       {a.statusLabel}
-                      <span className="block text-[11px] text-[var(--text-subtle)]">
+                      <span className="block text-caption text-fg-3">
                         {a.turns} turns{a.rateLimitedCount > 0 ? ` · ${a.rateLimitedCount} limits` : ""}
                       </span>
                     </span>
@@ -660,11 +664,11 @@ export function InspectorPanel({
                 <Group>
                   {telemetry.contextBudget.sources.map((src, i) => (
                     <Row key={`${src.label}-${i}`}>
-                      <span className="min-w-0 truncate text-[var(--text-secondary)]">
+                      <span className="min-w-0 truncate text-fg-2">
                         {src.label}
-                        <span className="text-[var(--text-subtle)]"> · {src.layer}</span>
+                        <span className="text-fg-3"> · {src.layer}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
+                      <span className="shrink-0 font-mono text-caption text-fg-3">
                         {formatChars(src.chars)}
                         {src.truncated ? " trimmed" : ""}
                       </span>
@@ -681,7 +685,7 @@ export function InspectorPanel({
                   <button
                     type="button"
                     onClick={() => void onRefreshTools()}
-                    className="hit-44 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className="hit-44 text-meta text-fg-3 hover:text-fg"
                   >
                     Refresh
                   </button>
@@ -693,9 +697,9 @@ export function InspectorPanel({
                       <span className="flex min-w-0 flex-1 items-start gap-2.5">
                         <span className={`dot mt-[7px] ${getToolDotClass(tool.status)}`} />
                         <span className="min-w-0 flex-1">
-                          <span className="block text-[var(--text-primary)]">{tool.name}</span>
+                          <span className="block text-fg">{tool.name}</span>
                           <span
-                            className="mt-0.5 block text-[12px] leading-snug text-[var(--text-muted)] [overflow-wrap:anywhere]"
+                            className="mt-0.5 block text-meta leading-snug text-fg-3 [overflow-wrap:anywhere]"
                             title={tool.detail}
                           >
                             {tool.detail || tool.status}
@@ -711,16 +715,17 @@ export function InspectorPanel({
             <Section title="Preferences">
               <Group>
                 <Row onClick={onToggleTheme}>
-                  <span className="text-[var(--text-primary)]">Appearance</span>
-                  <span className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                  <span className="text-fg">Appearance</span>
+                  <span className="flex items-center gap-1.5 text-meta text-fg-3">
                     {theme === "dark" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
                     {theme === "dark" ? "Dark" : "Light"}
                     <ChevronRight className="h-3.5 w-3.5" />
                   </span>
                 </Row>
+                <CompanionSetting />
                 <Row onClick={() => void handleToggleNotifications()}>
-                  <span className="text-[var(--text-primary)]">Desktop notifications</span>
-                  <span className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                  <span className="text-fg">Desktop notifications</span>
+                  <span className="flex items-center gap-1.5 text-meta text-fg-3">
                     <Bell className="h-3.5 w-3.5" />
                     {notifStatusLabel}
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -728,8 +733,8 @@ export function InspectorPanel({
                 </Row>
                 {alwaysEdit && (
                   <Row>
-                    <span className="text-[var(--text-primary)]">Edit permissions</span>
-                    <span className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent-fg)]">
+                    <span className="text-fg">Edit permissions</span>
+                    <span className="inline-flex items-center gap-1 text-meta font-medium text-accent-fg">
                       <Zap className="h-3.5 w-3.5" />
                       {contextData?.workspace.kind === "brain"
                         ? "Full access · in place"
@@ -739,8 +744,8 @@ export function InspectorPanel({
                 )}
                 {hasNativeSettingsBridge() && (
                   <Row onClick={() => void openNativeSettings()}>
-                    <span className="text-[var(--text-primary)]">iPhone app settings</span>
-                    <span className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+                    <span className="text-fg">iPhone app settings</span>
+                    <span className="flex items-center gap-1.5 text-meta text-fg-3">
                       Open
                       <ChevronRight className="h-3.5 w-3.5" />
                     </span>
@@ -749,13 +754,13 @@ export function InspectorPanel({
               </Group>
 
               {pushState && (
-                <div className="mt-3 rounded-xl bg-[var(--bg-card)] p-3 hairline">
+                <div className="mt-3 rounded-lg bg-surface-raised p-3 hairline">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                      <div className="text-ui font-medium text-fg">
                         iPhone push notifications
                       </div>
-                      <div className="text-[11.5px] text-[var(--text-muted)]">
+                      <div className="text-caption text-fg-3">
                         {pushState.configured ? `Via ${pushState.provider}` : "Not configured (HUB_PUSH_NTFY_URL)"}
                       </div>
                     </div>
@@ -772,8 +777,8 @@ export function InspectorPanel({
                   </div>
 
                   {pushState.settings.enabled && (
-                    <div className="mt-2.5 space-y-2 border-t border-[var(--border-hairline)] pt-2.5">
-                      <div className="grid grid-cols-2 gap-1.5 text-[12px]">
+                    <div className="mt-2.5 space-y-2 border-t border-hairline pt-2.5">
+                      <div className="grid grid-cols-2 gap-1.5 text-meta">
                         {(
                           [
                             ["needsYou", "Needs you"],
@@ -784,7 +789,7 @@ export function InspectorPanel({
                             ["pr", "PR & CI"]
                           ] as const
                         ).map(([key, label]) => (
-                          <label key={key} className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
+                          <label key={key} className="flex min-h-[36px] items-center gap-2 text-fg-2">
                             <input
                               type="checkbox"
                               disabled={pushBusy}
@@ -798,8 +803,8 @@ export function InspectorPanel({
                         ))}
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2 text-[12px]">
-                        <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2 text-meta">
+                        <label className="flex min-h-[36px] items-center gap-2 text-fg-2">
                           <input
                             type="checkbox"
                             disabled={pushBusy}
@@ -813,7 +818,7 @@ export function InspectorPanel({
                           </span>
                         </label>
                         {pushState.settings.quietHours.enabled && (
-                          <label className="flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+                          <label className="flex items-center gap-1.5 text-caption text-fg-3">
                             <input
                               type="checkbox"
                               disabled={pushBusy}
@@ -838,7 +843,7 @@ export function InspectorPanel({
                           Send test push
                         </button>
                         {pushNote && (
-                          <span className="text-[11.5px] text-[var(--text-muted)]">{pushNote}</span>
+                          <span className="text-caption text-fg-3">{pushNote}</span>
                         )}
                       </div>
                     </div>
@@ -847,15 +852,15 @@ export function InspectorPanel({
               )}
 
               <details className="group mt-3">
-                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                <summary className="flex list-none items-center gap-1.5 text-meta text-fg-3 hover:text-fg">
                   <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
                   Access token
-                  <span className="ml-auto font-mono text-[11px] text-[var(--text-subtle)]">
+                  <span className="ml-auto font-mono text-caption text-fg-3">
                     {identity ? `${identity.authMethod}${identity.user ? `: ${identity.user}` : ""}` : "checking"}
                   </span>
                 </summary>
                 <div className="mt-2.5 space-y-2">
-                  <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
+                  <p className="text-meta leading-relaxed text-fg-3">
                     Not needed over Tailscale Serve. Only set HUB_TOKEN for non-Tailscale access.
                   </p>
                   <div className="flex items-center gap-1.5">

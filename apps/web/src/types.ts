@@ -4,7 +4,7 @@ export interface AuthIdentity {
   user?: string;
 }
 
-export type WorkspaceKind = "brain" | "repo";
+export type WorkspaceKind = "brain" | "repo" | "scratch";
 export type ThreadMode = "ask" | "edit";
 export type UsageStatus = "ok" | "rate_limited" | "error" | "pending";
 
@@ -243,6 +243,10 @@ export interface ThreadWorktreeSummary {
   aheadCommits: number;
 }
 
+/** Project dot colours (tokens `--color-project-*`); never amber, which means "Needs you". */
+export const PROJECT_COLORS = ["iris", "blue", "teal", "green", "rose", "slate"] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
 export interface WorkspaceWithMeta {
   id: string;
   name: string;
@@ -254,6 +258,8 @@ export interface WorkspaceWithMeta {
   /** Effective role map (saved, preset or defaults). */
   roles?: WorkspaceRolePaths;
   rolesSource?: WorkspaceRolesSource;
+  /** Optional 6 px sidebar dot (ADR 0048 B1). */
+  color?: ProjectColor | null;
   summary: WorkspaceContextSummary;
   pendingGrokCount: number;
   gitChangedCount: number;
@@ -283,6 +289,10 @@ export interface ThreadRecord {
   id: string;
   workspaceId: string;
   title: string;
+  /** Pinned to the sidebar's Pinned section (ADR 0048 B4). */
+  pinnedAt?: string | null;
+  /** Archived: out of the sidebar, still found by the filter (ADR 0048 B4). */
+  archivedAt?: string | null;
   activeAgent: string;
   mode: ThreadMode;
   worktreePath: string | null;
@@ -732,6 +742,8 @@ export interface AgentActivityItem {
   status?: "running" | "done" | "error";
   durationMs?: number;
   outputPreview?: string;
+  /** Thinking only: when the first chunk arrived (ms), so `durationMs` can say "Thought for Ns". */
+  startedAt?: number;
 }
 
 export interface MessageMetadata {
@@ -755,7 +767,12 @@ export interface MessageMetadata {
   contextUsage?: ContextWindowUsage;
   activity?: AgentActivityItem[];
   lastEventAt?: number;
+  /** Client only (ADR 0048 C4): first and latest model event (thinking, a step, reply text), for the waiting line. */
+  firstModelEventAt?: number;
+  lastModelEventAt?: number;
   activityDurationMs?: number;
+  /** Saved with the reply: how long the run took (ADR 0048 C1 run footer). */
+  durationMs?: number;
   error?: string;
   cancelled?: boolean;
   bridge?: string;
@@ -1351,7 +1368,8 @@ export type MascotState =
   | "searching"
   | "waiting"
   | "celebrating"
-  | "dizzy";
+  | "dizzy"
+  | "sitting";
 
 export type BtwPreset = "doing" | "stuck" | "summary";
 export type BtwVerdict = "active" | "slow" | "idle" | "error";

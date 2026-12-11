@@ -1,3 +1,4 @@
+// craft-allow-file hex: the favicon is drawn on a canvas, which cannot read CSS tokens.
 import type { RunSnapshot } from "../types.ts";
 
 export type TabPresenceKind = "needs_you" | "error" | "working" | "done" | "idle";

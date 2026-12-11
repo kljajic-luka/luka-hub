@@ -130,11 +130,11 @@ export function CaptureModal({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[20px] bg-[var(--bg-elevated)] px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-15rem)] sm:top-[12vh] sm:w-[30rem] sm:rounded-2xl sm:pt-5"
+          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-2xl bg-surface-overlay px-5 pt-2 shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-15rem)] sm:top-[12vh] sm:w-[30rem] sm:rounded-xl sm:pt-5"
         >
           <SheetGrabber className="sm:hidden" />
           <div className="flex items-center justify-between pb-2 pt-2 sm:pt-0">
-            <Dialog.Title className="text-[17px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+            <Dialog.Title className="text-title font-semibold tracking-[-0.01em] text-fg">
               {kind === "idea"
                 ? "New idea"
                 : kind === "adr"
@@ -152,16 +152,16 @@ export function CaptureModal({
             </Dialog.Close>
           </div>
 
-          <p className="text-[12.5px] text-[var(--text-muted)]">Saved to {workspaceName}</p>
+          <p className="text-meta text-fg-3">Saved to {workspaceName}</p>
 
           {draft?.sourceNote && (
-            <div className="mt-3 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
+            <div className="mt-3 rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta text-fg-2">
               {draft.sourceNote}
             </div>
           )}
 
           {error && (
-            <div className="mt-3 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-[12.5px] text-[var(--status-err)]">
+            <div className="mt-3 rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta text-danger-fg">
               {error}
             </div>
           )}

@@ -13,7 +13,6 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
-  Send,
   Square,
   SquarePen,
   Sparkles,
@@ -52,6 +51,7 @@ import {
   packGrokPrompt,
   pollGrokDrop,
   registerWorkspace,
+  updateWorkspaceColor,
   updateWorkspaceRoles,
   resetThreadSession,
   setSavedToken,
@@ -60,6 +60,7 @@ import {
   fetchActiveRun,
   fetchRunActivity,
   markThreadReviewed,
+  postThreadStatus,
   streamChat,
   streamRun,
   submitGrokReply,
@@ -91,10 +92,15 @@ import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
-import type { InspectorTab } from "./components/InspectorPanel.tsx";
+import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
+import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
+import { inspectorShortcut, type InspectorDetailView, type InspectorView } from "./utils/inspectorPrefs.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
+import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
+import { composerKeyAction } from "./utils/composerKeys.ts";
+import { QueueChips } from "./components/composer/QueueChips.tsx";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
 import { CopyFieldButton } from "./components/CopyFieldButton.tsx";
@@ -127,6 +133,9 @@ const LazyDistillReviewSheet = lazy(() =>
 const LazyInspectorPanel = lazy(() =>
   import("./components/InspectorPanel.tsx").then((m) => ({ default: m.InspectorPanel }))
 );
+const LazyCraftLabPanel = lazy(() =>
+  import("./components/CraftLabPanel.tsx").then((m) => ({ default: m.CraftLabPanel }))
+);
 const LazyMascotLabModal = lazy(() =>
   import("./components/MascotLabModal.tsx").then((m) => ({ default: m.MascotLabModal }))
 );
@@ -154,6 +163,7 @@ import type {
   KickoffPlanData,
   LessonRecord,
   PendingReviewSummary,
+  ProjectColor,
   ResearchRunRecord,
   ReviewItemRecord,
   RoleSourceView,
@@ -170,9 +180,10 @@ import type {
   TwoStepChainPreset,
   WorkspaceRolePaths,
   WorkspaceWithMeta,
-  InteractiveQuestion
+  InteractiveQuestion,
+  WorkspaceKind
 } from "./types.ts";
-import type { UnseenThreadUpdate } from "./api.ts";
+import type { ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
 import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
@@ -231,15 +242,21 @@ import {
 } from "./utils/distillOffer.ts";
 import {
   getNotificationPermission,
+  lookingAtThread,
   readNotificationsEnabled,
   shouldFireDesktopNotification,
   showRunNotification,
   type NotificationMoment
 } from "./utils/notifications.ts";
 import { type RunErrorAction } from "./utils/runErrors.ts";
-import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
-import { haptic, hasNativeApp } from "./utils/haptics.ts";
+import { readSidebarCollapsed, readSidebarWidth, toggleSidebarCollapsed, writeSidebarWidth } from "./utils/sidebarRail.ts";
+import { SidebarResizeHandle } from "./components/SidebarResizeHandle.tsx";
+import { examplePrompts, sampleTask } from "./utils/firstRun.ts";
+import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
+import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
+import { useThreadDensity } from "./hooks/useThreadDensity.ts";
+import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
@@ -281,16 +298,6 @@ function getInitialTheme(): "dark" | "light" {
     // matchMedia unavailable
   }
   return "dark";
-}
-
-const INSPECTOR_KEY = "luka_hub_inspector_open";
-
-function getInitialInspectorOpen(): boolean {
-  try {
-    return localStorage.getItem(INSPECTOR_KEY) === "1";
-  } catch {
-    return false;
-  }
 }
 
 function getSavedLastThreadId(): string | null {
@@ -405,10 +412,14 @@ export function App() {
 
   // Adaptive Layout Drawers & Modals
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
-  const [desktopInspectorOpen, setDesktopInspectorOpen] = useState(getInitialInspectorOpen);
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
+  // The inspector (ADR 0048 D1): open state, width and view remembered per project.
+  const inspector = useInspectorShell(activeWorkspaceId);
+  const inspectorLayoutMode = useInspectorLayout();
+  const desktopInspectorOpen = inspector.open && inspectorLayoutMode !== "sheet";
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("brain");
+  const inspectorTab: InspectorDetailView = inspector.view === "overview" ? "changes" : inspector.view;
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const [handoffDrafts, setHandoffDrafts] = useState<Record<string, { intent: HandoffIntentMode; brief?: string }>>({});
   const [diffInitialFile, setDiffInitialFile] = useState<string | null>(null);
@@ -435,6 +446,44 @@ export function App() {
     } catch {
       return import.meta.env.DEV;
     }
+  }, []);
+  /** Craft Lab (ADR 0048 A6): hidden; ⌥⌘⇧L on the Mac, a long press on the title on iPhone. */
+  const [craftLabOpen, setCraftLabOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === "KeyL" && e.altKey && e.metaKey && e.shiftKey && !e.ctrlKey) {
+        e.preventDefault();
+        setCraftLabOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const titleLongPressFired = useRef(false);
+  const titleLongPressTimer = useRef<number | null>(null);
+  const titleLongPress = useMemo(() => {
+    const cancel = () => {
+      if (titleLongPressTimer.current !== null) window.clearTimeout(titleLongPressTimer.current);
+      titleLongPressTimer.current = null;
+    };
+    return {
+      onPointerDown: (e: React.PointerEvent) => {
+        if (e.pointerType !== "touch") return;
+        cancel();
+        titleLongPressFired.current = false;
+        titleLongPressTimer.current = window.setTimeout(() => {
+          titleLongPressFired.current = true;
+          hapticFor("select");
+          setCraftLabOpen(true);
+        }, 650);
+      },
+      onPointerUp: cancel,
+      onPointerLeave: cancel,
+      onPointerCancel: cancel,
+      onContextMenu: (e: React.MouseEvent) => {
+        if (titleLongPressTimer.current !== null || titleLongPressFired.current) e.preventDefault();
+      }
+    };
   }, []);
   const [mascotLabOpen, setMascotLabOpen] = useState(() => {
     try {
@@ -463,6 +512,8 @@ export function App() {
   const [recentlyFinishedThreadId, setRecentlyFinishedThreadId] = useState<string | null>(null);
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
   const [unseenUpdates, setUnseenUpdates] = useState<UnseenThreadUpdate[]>([]);
+  /** The hub's five-state thread status (ADR 0048 A5); absent = idle. */
+  const [threadStatuses, setThreadStatuses] = useState<ReadonlyMap<string, ThreadStatusView>>(() => new Map());
   const [pendingReviewItems, setPendingReviewItems] = useState<PendingReviewSummary[]>([]);
   const pendingReviewRef = useRef(new Set<string>());
   const pendingJumpMessageRef = useRef<{ threadId: string; messageId: string } | null>(null);
@@ -503,7 +554,7 @@ export function App() {
     if (!hasNativeApp()) return;
     const onClick = (e: MouseEvent) => {
       const el = e.target instanceof Element ? e.target.closest('[role^="menuitem"], [role="option"], [role="tab"]') : null;
-      if (el && el.getAttribute("aria-disabled") !== "true") haptic("selection");
+      if (el && el.getAttribute("aria-disabled") !== "true") hapticFor("select");
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
@@ -536,6 +587,7 @@ export function App() {
     navigateToHistory,
     preserveAnchorDuringToggle
   } = useThreadScrollLock(activeViewKey, messages.length > 0);
+  const { density, setDensity } = useThreadDensity(activeViewKey);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
   const activeThreadRun = activeThreadId ? runsByThread[activeThreadId] : undefined;
@@ -746,30 +798,32 @@ export function App() {
     document.documentElement.setAttribute("data-theme", theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute("content", theme === "dark" ? "#0b0b0d" : "#fbfbfa");
-    }
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      // Ignore storage errors
+      // The canvas token as the browser resolves it (theme-color takes any CSS colour).
+      const canvas = getComputedStyle(document.documentElement).getPropertyValue("--color-surface-canvas").trim();
+      if (canvas) metaTheme.setAttribute("content", canvas);
     }
   }, [theme]);
 
+  // With no saved choice the app follows the system, live (a saved theme only comes from the toggle).
   useEffect(() => {
+    let media: MediaQueryList;
     try {
-      localStorage.setItem(INSPECTOR_KEY, desktopInspectorOpen ? "1" : "0");
+      media = window.matchMedia("(prefers-color-scheme: light)");
     } catch {
-      // Ignore storage errors
+      return;
     }
-  }, [desktopInspectorOpen]);
-
-  // Auto-grow the composer up to its max height
-  useEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [prompt, viewMode]);
+    const follow = () => {
+      try {
+        const saved = localStorage.getItem(THEME_KEY);
+        if (saved === "light" || saved === "dark") return;
+      } catch {
+        // Storage unavailable: still follow the system.
+      }
+      setTheme(media.matches ? "light" : "dark");
+    };
+    media.addEventListener("change", follow);
+    return () => media.removeEventListener("change", follow);
+  }, []);
 
   const { prompts, activePrompt, jumpToPrompt } = usePromptJump({
     scrollRef: mainScrollRef,
@@ -787,7 +841,8 @@ export function App() {
       if (key === "k") {
         e.preventDefault();
         setCommandOpen((v) => !v);
-      } else if (key === "b") {
+      } else if (key === "b" || (e.code === "KeyS" && e.metaKey && e.ctrlKey)) {
+        // ⌘B, and ⌃⌘S as in Mac apps (ADR 0048 B4).
         e.preventDefault();
         handleToggleSidebarRail();
       }
@@ -850,7 +905,7 @@ export function App() {
     async (
       wsId: string,
       threadId?: string | null,
-      wsKindHint?: "brain" | "repo",
+      wsKindHint?: WorkspaceKind,
       opts?: { onlyIfStale?: boolean }
     ) => {
       const recentSameWs =
@@ -1142,7 +1197,7 @@ export function App() {
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setAuthBlocked(true);
-          setError("Authentication required: open Inspector → Status → Access token to enter HUB_TOKEN.");
+          setError("Authentication required: open Inspector → Health → Access token to enter HUB_TOKEN.");
           return;
         }
         setError(err instanceof Error ? err.message : "Failed to load hub data");
@@ -1191,6 +1246,7 @@ export function App() {
           runs: current,
           needsReplyThreadIds,
           needsReply: polledQuestions,
+          threadStatuses: polledStatuses,
           threadNames,
           unseenUpdates: polledUnseen,
           batonThreads: polledBatons,
@@ -1214,6 +1270,7 @@ export function App() {
         const sig = JSON.stringify({
           r: current.map((x) => `${x.id}:${x.status}:${x.lastSeq ?? ""}:${x.latestStep?.title ?? ""}:${x.latestNarration?.at ?? ""}`),
           n: nextNeeds,
+          s: (polledStatuses ?? []).map((x) => `${x.threadId}:${x.status}:${x.reason ?? ""}`),
           q: (polledQuestions ?? []).map((x) => `${x.threadId}:${x.question}`),
           p: nextPending.map((x) => x.id),
           u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`),
@@ -1226,6 +1283,7 @@ export function App() {
           setThreadQuestions(new Map((polledQuestions ?? []).map((q) => [q.threadId, { question: q.question, askedAt: q.askedAt }])));
           setPendingReviewItems(nextPending);
           setUnseenUpdates(filteredUpdates);
+          setThreadStatuses(new Map((polledStatuses ?? []).map((x) => [x.threadId, x])));
           if (nextBatons.length > 0) {
             const openTid = activeThreadIdRef.current;
             const prevOpenBaton = openTid ? batonByThreadRef.current[openTid] : undefined;
@@ -1256,7 +1314,7 @@ export function App() {
 
         const runningThreadIds = new Set(current.map((run) => run.threadId));
         const finishedInBackground: string[] = [];
-        for (const { threadId } of previous) {
+        for (const { threadId, startedAt } of previous) {
           if (!threadId || runningThreadIds.has(threadId) || runsByThreadRef.current[threadId]) continue;
 
           void loadThreadMessages(threadId).catch(() => undefined);
@@ -1267,8 +1325,9 @@ export function App() {
           if (shouldFireDesktopNotification({
             permission: getNotificationPermission(),
             enabled: readNotificationsEnabled(),
-            documentHidden: document.hidden,
-            moment: "done"
+            lookingAtThread: false,
+            moment: "done",
+            runMs: Date.now() - Date.parse(startedAt)
           })) {
             showRunNotification({
               title: `${threadTitle} finished`,
@@ -1596,6 +1655,49 @@ export function App() {
     [threads, handleSelectThread, handleNewThread]
   );
 
+  // ADR 0048 B4: pin, archive and move. Optimistic, rolled back with a plain message if the hub says no.
+  const patchThreadFlags = useCallback(
+    async (threadId: string, patch: { pinned?: boolean; archived?: boolean; workspaceId?: string }, failed: string) => {
+      const before = threadsRef.current.find((t) => t.id === threadId);
+      if (!before) return;
+      const at = new Date().toISOString();
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id !== threadId
+            ? t
+            : {
+                ...t,
+                ...(patch.pinned !== undefined ? { pinnedAt: patch.pinned ? at : null } : {}),
+                ...(patch.archived !== undefined ? { archivedAt: patch.archived ? at : null, ...(patch.archived ? { pinnedAt: null } : {}) } : {}),
+                ...(patch.workspaceId ? { workspaceId: patch.workspaceId } : {})
+              }
+        )
+      );
+      try {
+        const saved = await updateThread(threadId, patch);
+        setThreads((prev) => prev.map((t) => (t.id === threadId ? saved : t)));
+        return saved;
+      } catch (err) {
+        setThreads((prev) => prev.map((t) => (t.id === threadId ? before : t)));
+        showToast(`${failed}: ${err instanceof Error ? err.message : "the hub didn't answer"}.`, "error");
+        return undefined;
+      }
+    },
+    [showToast]
+  );
+  const handlePinThread = useCallback(
+    (threadId: string, pinned: boolean) => void patchThreadFlags(threadId, { pinned }, pinned ? "Couldn't pin the thread" : "Couldn't unpin the thread"),
+    [patchThreadFlags]
+  );
+  const handleArchiveThread = useCallback(
+    (threadId: string, archived: boolean) => {
+      void patchThreadFlags(threadId, { archived }, archived ? "Couldn't archive the thread" : "Couldn't restore the thread").then((saved) => {
+        if (saved && archived) showToast(`Archived “${saved.title}”. Filter the sidebar to find it again.`, "success");
+      });
+    },
+    [patchThreadFlags, showToast]
+  );
+
   // Manual rename (ADR 0038): optimistic, rolled back with a plain message if it fails.
   const handleRenameThread = useCallback(
     async (threadId: string, title: string) => {
@@ -1666,7 +1768,7 @@ export function App() {
 
   const handleToggleMode = useCallback(
     async (nextMode: ThreadMode) => {
-      if (!activeThread || activeWorkspace.kind === "brain") return;
+      if (!activeThread || activeWorkspace.kind === "brain" || activeWorkspace.kind === "scratch") return;
       try {
         let updated = await updateThread(activeThread.id, { mode: nextMode });
         if (nextMode === "edit") {
@@ -1837,7 +1939,7 @@ export function App() {
       showToast("Write or dictate something first, then Tidy up.");
       return;
     }
-    haptic("light");
+    hapticFor("tidy");
     void runTidy(startTidy(draftKey, text), {});
   }, [draftKey, runTidy, showToast]);
   const handleStartTidyRef = useRef(handleStartTidy);
@@ -1879,7 +1981,7 @@ export function App() {
       if (cur.phase !== "done") return;
       const next = rerenderTidy(cur, draftsByThreadRef.current[cur.key] ?? "", chip);
       if (!next) return;
-      haptic("light");
+      hapticFor("tidy");
       void runTidy(next.working, next.request);
     },
     [runTidy]
@@ -2362,8 +2464,9 @@ export function App() {
           !shouldFireDesktopNotification({
             permission: getNotificationPermission(),
             enabled: readNotificationsEnabled(),
-            documentHidden: document.hidden,
-            moment
+            lookingAtThread: lookingAtThread(opts.threadId, activeThreadIdRef.current, viewModeRef.current === "thread"),
+            moment,
+            runMs: Date.now() - Date.parse(userMsg.createdAt)
           })
         ) {
           return;
@@ -2718,7 +2821,7 @@ export function App() {
     if (!runId || stoppingRuns.has(targetThreadId)) return;
     stoppingRuns.set(targetThreadId, runId);
     setStoppingThreads(new Set(stoppingRuns.keys()));
-    haptic("light");
+    hapticFor("stop");
 
     if (nextQueuedId) {
       updateQueuedPrompts((prev) => {
@@ -2737,6 +2840,24 @@ export function App() {
       showToast("Couldn’t stop the run. Try again.", "error");
     });
   }
+
+  // Esc stops the running agent from anywhere in the thread (ADR 0048 C6), unless a field, a
+  // card, a menu or a dialog takes it first. The composer handles its own Esc.
+  const stopGenerationRef = useRef(stopGeneration);
+  stopGenerationRef.current = stopGeneration;
+  const escStopsRun = busy && !activeThread?.autoRunId && viewMode === "thread";
+  useEffect(() => {
+    if (!escStopsRun) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper]')) return;
+      stopGenerationRef.current(activeThreadIdRef.current);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [escStopsRun]);
 
   const executePromptInThread = useCallback(
     async (opts: {
@@ -2838,7 +2959,7 @@ export function App() {
     window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
   }
 
-  async function handleSend(e?: FormEvent) {
+  async function handleSend(e?: FormEvent, opts: { steer?: boolean } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
     if (!trimmed || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
@@ -2847,7 +2968,7 @@ export function App() {
       tidyAbortRef.current = null;
       setTidy(TIDY_IDLE);
     }
-    haptic("light");
+    hapticFor("send");
     jumpToLatest();
     if (activeThread?.autoRunId) {
       await steerFromComposer(trimmed);
@@ -2870,7 +2991,9 @@ export function App() {
       updateQueuedPrompts((prev) => [...prev, queuedItem]);
       setPromptForKey(currentThread.id, "");
       clearHandoffDraft();
-      showToast("Follow-up queued");
+      // ⌘⏎ steers (ADR 0048 C6, Luka's choice): stop the run, then send this one first.
+      if (opts.steer) stopGeneration(currentThread.id, queuedItem.id);
+      else showToast("Follow-up queued");
       return;
     }
 
@@ -2976,7 +3099,7 @@ export function App() {
           updateThreadMessages(targetThread.id, (prev) =>
             prev.map((m) =>
               m.id === messageId
-                ? { ...m, metadata: { ...m.metadata, questionAnswers: answers } }
+                ? { ...m, metadata: { ...m.metadata, questionAnswers: answers, questionAnsweredAt: new Date().toISOString() } }
                 : m
             )
           );
@@ -3382,6 +3505,18 @@ export function App() {
     showToast(roles ? `Saved file map for ${updated.name}` : `Reset file map for ${updated.name}`);
   }
 
+  async function handleSetProjectColor(workspaceId: string, color: ProjectColor | null) {
+    // Optimistic: the dot changes at once; a failed save puts the old colour back.
+    const before = workspaces.find((w) => w.id === workspaceId)?.color ?? null;
+    setWorkspaces((prev) => prev.map((w) => (w.id === workspaceId ? { ...w, color } : w)));
+    try {
+      await updateWorkspaceColor(workspaceId, color);
+    } catch (err) {
+      setWorkspaces((prev) => prev.map((w) => (w.id === workspaceId ? { ...w, color: before } : w)));
+      setError(err instanceof Error ? err.message : "Could not save the project colour");
+    }
+  }
+
   async function handleRegisterRepo(repo: DiscoveredRepo) {
     try {
       const created = await registerWorkspace({
@@ -3497,7 +3632,20 @@ export function App() {
     [messages]
   );
 
-  const toggleTheme = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), []);
+  const toggleTheme = useCallback(
+    () =>
+      setTheme((t) => {
+        const next = t === "dark" ? "light" : "dark";
+        try {
+          // Only the toggle saves a theme; until then the app follows the system.
+          localStorage.setItem(THEME_KEY, next);
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      }),
+    []
+  );
   const openDiff = useCallback((filePath: string | null = null) => {
     setDiffInitialFile(filePath);
     setDiffDrawerOpen(true);
@@ -3507,14 +3655,40 @@ export function App() {
       setGitStatus(next);
     }
   }, []);
-  const openInspector = useCallback((tab?: InspectorTab) => {
-    if (tab) setInspectorTab(tab);
-    if (window.matchMedia("(min-width: 1024px)").matches) {
-      setDesktopInspectorOpen(true);
-    } else {
-      setMobileInspectorOpen(true);
-    }
-  }, []);
+  const openInspector = useCallback(
+    (view?: InspectorView) => {
+      if (view) inspector.setView(view);
+      if (inspectorLayoutMode !== "sheet") {
+        inspector.setOpen(true);
+      } else {
+        setMobileInspectorOpen(true);
+      }
+    },
+    [inspector.setView, inspector.setOpen, inspectorLayoutMode]
+  );
+  const toggleInspectorFromKeyboard = useCallback(() => {
+    if (inspectorLayoutMode === "sheet") setMobileInspectorOpen((v) => !v);
+    else inspector.toggle("keyboard");
+  }, [inspector.toggle, inspectorLayoutMode]);
+
+  // ⌥⌘I shows or hides the inspector, instantly; ⌥⌘1–4 open Changes, Files, Context, Health.
+  // On the Mac the View menu's Show Inspector takes ⌥⌘I first and calls __lukaToggleInspector.
+  useEffect(() => {
+    const win = window as Window & { __lukaToggleInspector?: () => void };
+    win.__lukaToggleInspector = () => toggleInspectorFromKeyboard();
+    const onKey = (e: KeyboardEvent) => {
+      const shortcut = inspectorShortcut(e);
+      if (!shortcut) return;
+      e.preventDefault();
+      if (shortcut.kind === "toggle") toggleInspectorFromKeyboard();
+      else openInspector(shortcut.view);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      delete win.__lukaToggleInspector;
+    };
+  }, [toggleInspectorFromKeyboard, openInspector]);
 
   const changedCount =
     activeWorkspace.kind === "repo" ? (gitStatus?.changedCount ?? 0) : 0;
@@ -3765,6 +3939,22 @@ export function App() {
     ]
   );
 
+  /** ADR 0048 A5: the run footer was on screen for a second, so a finished or failed run is reviewed. */
+  const handleRunFooterSeen = useCallback(
+    (threadId: string) => {
+      // The hub decides: a wait or a live run ignores "reviewed".
+      setThreadStatuses((prev) => {
+        const status = prev.get(threadId)?.status;
+        if (status !== "done-unreviewed" && status !== "error") return prev;
+        const next = new Map(prev);
+        next.delete(threadId);
+        return next;
+      });
+      void postThreadStatus(threadId, "reviewed").catch(() => undefined);
+    },
+    []
+  );
+
   const needsYouThreadIds = useMemo(() => {
     const out = new Set(threadsAwaitingReply);
     for (const run of combinedActiveRuns) {
@@ -3772,6 +3962,36 @@ export function App() {
     }
     return out;
   }, [threadsAwaitingReply, combinedActiveRuns]);
+
+  // Needs you and Running from the hub's status store (ADR 0048 B2): ⌘⌥A, Home and the badges.
+  const statusQueue = useMemo(() => {
+    const running = new Map<string, RunSnapshot>();
+    for (const run of combinedActiveRuns) if (run.status === "running" && run.threadId) running.set(run.threadId, run);
+    return statusQueues(visibleThreads, { running, statuses: threadStatuses, questions: threadQuestions });
+  }, [combinedActiveRuns, visibleThreads, threadStatuses, threadQuestions]);
+
+  // ⌘⌥A (Codex's binding): the next thread that needs Luka, oldest wait first, wrapping.
+  const statusQueueRef = useRef(statusQueue);
+  const handleSelectThreadRef = useRef(handleSelectThread);
+  handleSelectThreadRef.current = handleSelectThread;
+  statusQueueRef.current = statusQueue;
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.code !== "KeyA" || !e.altKey || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
+      e.preventDefault();
+      const current = viewModeRef.current === "thread" ? activeThreadIdRef.current : null;
+      const next = nextNeedsYou(statusQueueRef.current.needsYou, current);
+      if (next) void handleSelectThreadRef.current(next);
+      else showToast(statusQueueRef.current.needsYou.length ? "This is the only thread that needs you" : "Nothing needs you right now");
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showToast]);
+
+  // The Dock (Mac) and app icon (iPhone) badge: the Needs-you count, nothing else.
+  useEffect(() => {
+    postNeedsYouBadge(statusQueue.needsYou.length);
+  }, [statusQueue.needsYou.length]);
 
   const worktreesByThread = useMemo(() => {
     const map: Record<string, ThreadWorktreeSummary> = {};
@@ -3806,6 +4026,12 @@ export function App() {
       pendingReviews: pendingReviewsByThread
     });
   }, [viewMode, visibleThreads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates, worktreesByThread, pendingReviewsByThread]);
+
+  // Home's inbox leaves out what the Needs you and Running lists above it already show.
+  const inboxThreads = useMemo(() => {
+    const shown = new Set([...statusQueue.needsYou, ...statusQueue.running].map((r) => r.thread.id));
+    return resumableThreads.filter((r) => !shown.has(r.thread.id) && !r.thread.archivedAt);
+  }, [resumableThreads, statusQueue]);
 
   const openReviewForScope = useCallback(
     async (scope: { workspaceId: string; threadId?: string | null }) => {
@@ -3959,6 +4185,38 @@ export function App() {
       .catch(() => undefined);
   }, [saveCurrentScrollState]);
 
+  // ⌘N starts a thread (ADR 0048 B5: "Start one with ⌘N"): in the open project, else the
+  // first repo. The Mac File menu calls the same function, since its menu sees ⌘N first.
+  const newThreadHereRef = useRef<() => void>(() => undefined);
+  newThreadHereRef.current = () => {
+    const wsId =
+      viewMode === "thread" ? activeWorkspaceId : (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId);
+    if (wsId) void handleNewThread(wsId);
+  };
+  useEffect(() => {
+    const win = window as Window & { __lukaNewThread?: () => void };
+    win.__lukaNewThread = () => newThreadHereRef.current();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "KeyN" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      newThreadHereRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      delete win.__lukaNewThread;
+    };
+  }, []);
+
+  // The Mac View menu's Toggle Sidebar (⌃⌘S) calls this; the menu takes the keystroke first.
+  useEffect(() => {
+    const win = window as Window & { __lukaToggleSidebar?: () => void };
+    win.__lukaToggleSidebar = () => handleToggleSidebarRail();
+    return () => {
+      delete win.__lukaToggleSidebar;
+    };
+  }, [handleToggleSidebarRail]);
+
   useEffect(() => {
     const win = window as Window & { __lukaDeepLink?: (rawUrl: string) => void };
     win.__lukaDeepLink = (rawUrl: string) => {
@@ -4080,9 +4338,7 @@ export function App() {
       workspaces={workspaces}
       threads={visibleThreads}
       activeRuns={combinedActiveRuns}
-      unreadDoneThreadIds={unreadDoneThreadIds}
-      needsYouThreadIds={needsYouThreadIds}
-      unseenUpdates={unseenUpdates}
+      threadStatuses={threadStatuses}
       pendingReviewItems={pendingReviewItems}
       activeWorkspaceId={activeWorkspaceId}
       activeThreadId={activeThreadId}
@@ -4107,6 +4363,25 @@ export function App() {
       onRenameThread={(id, title) => {
         void handleRenameThread(id, title);
       }}
+      onSetProjectColor={(wsId, color) => {
+        void handleSetProjectColor(wsId, color);
+      }}
+      onTrySample={(wsId) => {
+        const ws = workspaces.find((w) => w.id === wsId);
+        if (!ws) return;
+        const task = sampleTask(ws);
+        void handleNewThread(wsId, { draft: task.draft, title: task.title });
+      }}
+      onPinThread={handlePinThread}
+      onArchiveThread={handleArchiveThread}
+      onMoveThread={(id, wsId) => {
+        const name = workspaces.find((w) => w.id === wsId)?.name ?? "the project";
+        void patchThreadFlags(id, { workspaceId: wsId }, `Couldn't move the thread to ${name}`).then((saved) => {
+          if (!saved) return;
+          showToast(`Moved “${saved.title}” to ${name}.`, "success");
+          if (saved.id === activeThreadIdRef.current) void handleSelectThread(saved);
+        });
+      }}
       threadQuestions={threadQuestions}
       worktreesByThread={worktreesByThread}
       onToggleTheme={toggleTheme}
@@ -4122,7 +4397,7 @@ export function App() {
     <Suspense fallback={null}>
       <LazyInspectorPanel
         tab={inspectorTab}
-        onTabChange={setInspectorTab}
+        onTabChange={inspector.setView}
         contextData={contextData}
         decisions={decisions}
         lessons={lessons}
@@ -4167,61 +4442,78 @@ export function App() {
   );
 
   return (
-    <div className="studio-shell flex w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Desktop left rail (>= 1024px) */}
+    <div className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
+      {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
-        className={`safe-pt relative z-20 hidden shrink-0 flex-col bg-[var(--bg-sidebar)] hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] lg:flex ${
-          sidebarCollapsed ? "w-[56px]" : "w-[264px]"
-        }`}
+        style={{ width: sidebarCollapsed ? 56 : sidebarWidth }}
+        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] min-[900px]:flex [[data-resizing]_&]:transition-none"
       >
         {renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
+        {!sidebarCollapsed && (
+          <SidebarResizeHandle
+            width={sidebarWidth}
+            onResize={setSidebarWidth}
+            onResizeEnd={(px) => {
+              setSidebarWidth(px);
+              writeSidebarWidth(px);
+            }}
+          />
+        )}
       </aside>
 
       {/* Center canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="safe-pt shrink-0">
+        <header data-craft="thread-header" className="safe-pt shrink-0">
           <div className="flex h-[52px] items-center gap-1 px-1.5 sm:px-3">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open projects and threads"
-              className="btn-icon lg:hidden"
+              className="btn-icon min-[900px]:hidden"
             >
               <PanelLeft className="h-[18px] w-[18px]" />
             </button>
 
-            {/* Title: tap to jump anywhere (command palette) */}
+            {/* Title: tap to jump anywhere (command palette); a long press on iPhone opens the Craft Lab */}
             <button
               type="button"
-              onClick={() => setCommandOpen(true)}
-              className="hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-[10px] px-1.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] sm:flex-initial sm:px-2"
+              {...titleLongPress}
+              onClick={(e) => {
+                if (titleLongPressFired.current) {
+                  titleLongPressFired.current = false;
+                  e.preventDefault();
+                  return;
+                }
+                setCommandOpen(true);
+              }}
+              className="hit-44 group flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-surface-hover sm:flex-initial sm:px-2"
             >
               {booting ? (
-                <span className="truncate text-[14px] font-semibold text-[var(--text-muted)]">
+                <span className="truncate text-ui font-semibold text-fg-3">
                   Loading…
                 </span>
               ) : viewMode === "hub" ? (
-                <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">Home</span>
+                <span className="truncate text-ui font-semibold text-fg">Home</span>
               ) : (
                 <>
                   <span
-                    className={`truncate text-[14px] ${
-                      activeThread ? "hidden text-[var(--text-muted)] sm:inline" : "font-semibold text-[var(--text-primary)]"
+                    className={`truncate text-ui ${
+                      activeThread ? "hidden text-fg-3 sm:inline" : "font-semibold text-fg"
                     }`}
                   >
                     {activeWorkspace.name}
                   </span>
                   {activeThread && (
                     <>
-                      <span className="hidden text-[var(--text-subtle)] sm:inline">/</span>
-                      <span className="min-w-0 truncate text-[14px] font-semibold text-[var(--text-primary)] sm:max-w-[420px]">
+                      <span className="hidden text-fg-3 sm:inline">/</span>
+                      <span className="min-w-0 truncate text-ui font-semibold text-fg sm:max-w-[420px]">
                         {activeThread.title}
                       </span>
                     </>
                   )}
                 </>
               )}
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-subtle)] transition-colors group-hover:text-[var(--text-muted)]" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3 transition-colors group-hover:text-fg-3" />
             </button>
 
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -4252,26 +4544,30 @@ export function App() {
                 {soundEnabled ? (
                   <Volume2 className="h-[17px] w-[17px]" />
                 ) : (
-                  <VolumeX className="h-[17px] w-[17px] text-[var(--text-subtle)]" />
+                  <VolumeX className="h-[17px] w-[17px] text-fg-3" />
                 )}
               </button>
+
+              {viewMode === "thread" && activeThreadId && messages.length > 0 && (
+                <DensityToggle density={density} onChange={setDensity} />
+              )}
 
               {viewMode === "thread" && changedCount > 0 && (
                 <button
                   type="button"
                   onClick={() => openDiff(null)}
                   title={`Review ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${totalAdditions} −${totalDeletions})`}
-                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-[10px] bg-[var(--bg-card)] px-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:gap-1.5 sm:px-2.5 sm:text-[12.5px]"
+                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg sm:gap-1.5 sm:px-2.5 sm:text-meta"
                 >
                   <GitBranch className="h-3.5 w-3.5 shrink-0" />
                   <span>{changedCount}</span>
                   <span className="hidden sm:inline">
                     {changedCount === 1 ? "file" : "files"}
                   </span>
-                  <span className="font-mono text-[11.5px] text-[var(--diff-add-fg)]">
+                  <span className="font-mono text-caption text-diff-add-fg">
                     +{totalAdditions}
                   </span>
-                  <span className="hidden font-mono text-[11.5px] text-[var(--diff-del-fg)] sm:inline">
+                  <span className="hidden font-mono text-caption text-diff-del-fg sm:inline">
                     −{totalDeletions}
                   </span>
                 </button>
@@ -4283,7 +4579,7 @@ export function App() {
                   onClick={() => openDiff(null)}
                   title={`${aheadCommits} ${aheadCommits === 1 ? "commit" : "commits"} ahead of ${gitStatus?.targetBranch ?? "main"} — review and merge`}
                   aria-label={`Review and merge ${aheadCommits} committed ${aheadCommits === 1 ? "change" : "changes"}`}
-                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--diff-add-bg)] px-2 text-[12px] font-medium text-[var(--status-ok)] transition-colors hover:opacity-90 sm:px-2.5 sm:text-[12.5px]"
+                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-diff-add-bg px-2 text-meta font-medium text-success-fg transition-colors hover:opacity-90 sm:px-2.5 sm:text-meta"
                 >
                   <GitMerge className="h-3.5 w-3.5 shrink-0" />
                   <span>{aheadCommits}</span>
@@ -4325,13 +4621,14 @@ export function App() {
                 {viewMode === "thread" && reviewItems.length > 0 && (
                   <span
                     aria-hidden
-                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-canvas)]"
+                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface-canvas"
                   />
                 )}
               </button>
               <button
                 type="button"
-                onClick={() => setDesktopInspectorOpen((v) => !v)}
+                // A pointer click animates with the spring; Enter or Space on the button is instant.
+                onClick={(e) => inspector.toggle(e.detail > 0 ? "pointer" : "keyboard")}
                 aria-label={
                   viewMode === "thread" && reviewItems.length > 0
                     ? `${desktopInspectorOpen ? "Hide" : "Show"} inspector (${reviewItems.length} to review)`
@@ -4347,13 +4644,13 @@ export function App() {
                       ? "Hide inspector"
                       : "Show inspector"
                 }
-                className={`btn-icon relative hidden lg:inline-flex ${desktopInspectorOpen ? "!text-[var(--text-primary)]" : ""}`}
+                className={`btn-icon relative hidden lg:inline-flex ${desktopInspectorOpen ? "!text-fg" : ""}`}
               >
                 <PanelRight className="h-[18px] w-[18px]" />
                 {viewMode === "thread" && reviewItems.length > 0 && !desktopInspectorOpen && (
                   <span
                     aria-hidden
-                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-canvas)]"
+                    className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent ring-2 ring-surface-canvas"
                   />
                 )}
               </button>
@@ -4364,12 +4661,12 @@ export function App() {
         {/* Auth fallback (only when the server really returns 401) */}
         {authBlocked && (
           <div className="mx-auto mt-1 flex w-full max-w-3xl px-4 sm:px-6">
-            <div className="flex flex-1 flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--bg-card)] px-4 py-3 text-[13px] text-[var(--text-secondary)]">
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-3 rounded-lg bg-surface-raised px-4 py-3 text-ui text-fg-2">
               <span className="flex items-center gap-2">
-                <span className="dot bg-[var(--status-warn)]" />
+                <span className="dot bg-attention" />
                 The server asked for a HUB_TOKEN.
               </span>
-              <button type="button" onClick={() => openInspector("usage")} className="btn btn-primary btn-sm">
+              <button type="button" onClick={() => openInspector("health")} className="btn btn-primary btn-sm">
                 Enter token
               </button>
             </div>
@@ -4378,8 +4675,8 @@ export function App() {
 
         {error && !authBlocked && (
           <div className="mx-auto mt-1 flex w-full max-w-3xl px-4 sm:px-6 anim-rise" role="alert">
-            <div className="flex flex-1 items-start gap-2.5 rounded-xl bg-[var(--bg-card)] py-2.5 pl-3.5 pr-1.5 text-[13px] text-[var(--text-secondary)]">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-err)]" />
+            <div className="flex flex-1 items-start gap-2.5 rounded-lg bg-surface-raised py-2.5 pl-3.5 pr-1.5 text-ui text-fg-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg" />
               <span className="min-w-0 flex-1 break-words pt-px">{error}</span>
               <button
                 type="button"
@@ -4395,10 +4692,10 @@ export function App() {
 
         <div role="status" aria-atomic="true" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
           {toast && (
-            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-2xl bg-[var(--bg-elevated)] px-4 py-2.5 text-[13px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-elevated)] anim-rise">
-              {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-[var(--status-ok)]" aria-hidden />
-                : toast.tone === "error" ? <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--status-err)]" aria-hidden />
-                : <Info className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden />}
+            <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-rise">
+              {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-success-fg" aria-hidden />
+                : toast.tone === "error" ? <AlertTriangle className="h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
+                : <Info className="h-4 w-4 shrink-0 text-fg-3" aria-hidden />}
               <span className="min-w-0 [overflow-wrap:anywhere]">{toast.message}</span>
             </div>
           )}
@@ -4408,11 +4705,11 @@ export function App() {
           <div className="flex-1 overflow-y-auto px-5 pt-10 sm:px-8" aria-busy="true" aria-label="Loading workspace">
             <div className="mx-auto max-w-3xl space-y-6 animate-pulse">
               <div className="space-y-2">
-                <div className="h-7 w-48 rounded-lg bg-[var(--bg-card)]" />
-                <div className="h-4 w-32 rounded-md bg-[var(--bg-surface)]" />
+                <div className="h-7 w-48 rounded-md bg-surface-raised" />
+                <div className="h-4 w-32 rounded-sm bg-surface-raised" />
               </div>
-              <div className="h-28 rounded-2xl bg-[var(--bg-surface)] hairline" />
-              <div className="h-40 rounded-2xl bg-[var(--bg-surface)] hairline" />
+              <div className="h-28 rounded-xl bg-surface-raised hairline" />
+              <div className="h-40 rounded-xl bg-surface-raised hairline" />
             </div>
           </div>
         ) : viewMode === "hub" ? (
@@ -4420,7 +4717,11 @@ export function App() {
             workspaces={workspaces}
             discovered={discovered}
             threads={visibleThreads}
-            resumableThreads={resumableThreads}
+            resumableThreads={inboxThreads}
+            statusQueues={statusQueue}
+            onOpenThread={(t) => {
+              void handleSelectThread(t);
+            }}
             pendingReviewItems={pendingReviewItems}
             openedBriefDate={openedBriefDate}
             autoRunState={autoRunState}
@@ -4455,7 +4756,7 @@ export function App() {
               setActiveWorkspaceId("global");
               setActiveThreadId(null);
               void loadWorkspaceDetails("global", null, "brain");
-              openInspector("brain");
+              openInspector("context");
             }}
           />
         ) : (
@@ -4463,14 +4764,14 @@ export function App() {
             <div className="relative flex min-h-0 flex-1 flex-col">
               {threadLoad?.status === "error" && activeThreadId && (
                 <div className="mx-auto mt-2 w-full max-w-3xl px-4 sm:px-6">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 hairline">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface-raised px-3.5 py-2.5 hairline">
                     <div role="alert" className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-err)]" aria-hidden />
-                      <div className="min-w-0 break-words text-[13px]">
-                        <p className="font-medium text-[var(--text-primary)]">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-fg" aria-hidden />
+                      <div className="min-w-0 break-words text-ui">
+                        <p className="font-medium text-fg">
                           {awaitingHistory ? "Couldn't load this conversation" : "Couldn't refresh this conversation"}
                         </p>
-                        <p className="mt-0.5 text-[var(--text-muted)]">{threadLoad.message}</p>
+                        <p className="mt-0.5 text-fg-3">{threadLoad.message}</p>
                       </div>
                     </div>
                     <button
@@ -4491,11 +4792,11 @@ export function App() {
                 ref={mainScrollRef}
                 aria-label="Conversation"
                 tabIndex={0}
-                className="flex-1 overflow-y-auto outline-offset-[-2px] thin-scroll"
+                className="thread-scroller flex-1 overflow-y-auto outline-offset-[-2px] thin-scroll"
               >
                 <div ref={threadContentRef} className={messages.length === 0 ? "h-full" : undefined}>
                   {awaitingHistory ? (
-                    <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-[14px] text-[var(--text-muted)]">
+                    <div role="status" className="flex h-full items-center justify-center gap-2 px-6 text-ui text-fg-3">
                       {threadLoad?.status === "loading" && (
                         <>
                           <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden />
@@ -4506,6 +4807,8 @@ export function App() {
                   ) : (
                     <MessageList
                       messages={messages}
+                      density={density}
+                      onRunFooterSeen={handleRunFooterSeen}
                       pendingGrokRequests={pendingGrokRequests}
                       personas={personas}
                       busy={busy}
@@ -4517,6 +4820,8 @@ export function App() {
                       worktreePath={activeThread?.worktreePath}
                       agentName={agentDisplayName}
                       canEdit={activeWorkspace.kind === "repo"}
+                      examplePrompts={examplePrompts(activeWorkspace)}
+                      onUseExample={handleEditResend}
                       threadMode={activeThread?.mode ?? "ask"}
                       kickoffBuildAgentLabel={
                         isPersonaSelection(selectedAgent)
@@ -4560,7 +4865,7 @@ export function App() {
                   <button
                     type="button"
                     aria-label="Jump to latest"
-                    className="btn min-h-[44px] min-w-[44px] anim-rise pointer-events-auto !rounded-full bg-[var(--bg-elevated)] px-3.5 shadow-[var(--shadow-elevated)] hairline"
+                    className="btn min-h-[44px] min-w-[44px] anim-rise pointer-events-auto !rounded-full bg-surface-overlay px-3.5 shadow-[var(--shadow-elevated)] hairline"
                     onClick={(event) => jumpToLatest(event.detail === 0)}
                   >
                     <ArrowDown className="h-3.5 w-3.5" aria-hidden />
@@ -4601,73 +4906,31 @@ export function App() {
                   />
                 )}
 
-                {threadQueue.length > 0 && (
-                  <div className="mb-2 max-h-[25dvh] space-y-1.5 overflow-y-auto thin-scroll" aria-label="Follow-up queue" role="region">
-                    {queueWaitingForDecision && (
-                      <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] px-3 text-[12.5px] text-[var(--accent-fg)]">
-                        <span role="status">Follow-ups are waiting for your decision.</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (pendingQuestionCount(messages)) jumpToQuestion(true);
-                            else if (activeThread) void handleSelectThread(activeThread, { focus: true });
-                          }}
-                          className="btn btn-ghost btn-sm min-h-[44px] shrink-0 sm:min-h-8"
-                        >
-                          View decision
-                        </button>
-                      </div>
-                    )}
-                    {threadQueue.map((item, idx) => {
-                      const sendingItem = sendingQueue.get(item.threadId) === item.id;
-                      return (
-                        <div
-                          key={item.id}
-                          className="flex items-center gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12.5px] hairline anim-rise"
-                        >
-                          <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-fg)]">
-                            {sendingItem ? "Sending…" : item.unconfirmed ? "Unconfirmed" : item.paused ? "Paused" : threadQueue.length > 1 ? `Queued #${idx + 1}` : "Queued"}
-                          </span>
-                          <span className="min-w-0 flex-1 text-[var(--text-secondary)]">
-                            <span className="block truncate" title={item.text}>{item.text}</span>
-                            {item.unconfirmed && !sendingItem && (
-                              <span className="block text-[11.5px] text-[var(--text-muted)]" role="status">
-                                Check the thread before retrying.
-                              </span>
-                            )}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={queueWaitingForDecision || queueWaitingForRemoteRun || stopping ||
-                              (busy ? !activeRunId : sendingQueue.has(item.threadId))}
-                            onClick={() => {
-                              if (runsByThreadRef.current[item.threadId]) {
-                                stopGeneration(item.threadId, item.id);
-                              } else {
-                                void sendQueuedPrompt(item);
-                              }
-                            }}
-                            className="btn btn-ghost btn-sm min-h-[44px] shrink-0 !px-2 !text-[11.5px] text-[var(--accent-fg)] sm:min-h-8"
-                          >
-                            <Send aria-hidden className="h-3 w-3" />
-                            {busy && !sendingItem ? "Stop & send" : item.unconfirmed ? "Retry" : "Send now"}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={sendingItem}
-                            aria-label="Remove queued message"
-                            onClick={() =>
-                              updateQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
-                            }
-                            className="btn-icon !h-11 !w-11 shrink-0 sm:!h-8 sm:!w-8"
-                          >
-                            <X aria-hidden className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <QueueChips
+                  items={threadQueue}
+                  sendingId={activeThreadId ? sendingQueue.get(activeThreadId) : undefined}
+                  busy={busy}
+                  stopping={stopping}
+                  canStop={Boolean(activeRunId)}
+                  waitingForDecision={queueWaitingForDecision}
+                  waitingForRemoteRun={queueWaitingForRemoteRun}
+                  onViewDecision={() => {
+                    if (pendingQuestionCount(messages)) jumpToQuestion(true);
+                    else if (activeThread) void handleSelectThread(activeThread, { focus: true });
+                  }}
+                  onSendNow={(chip) => {
+                    const item = threadQueue.find((q) => q.id === chip.id);
+                    if (!item) return;
+                    if (runsByThreadRef.current[item.threadId]) stopGeneration(item.threadId, item.id);
+                    else void sendQueuedPrompt(item);
+                  }}
+                  onEdit={(chip) => {
+                    updateQueuedPrompts((prev) => prev.filter((q) => q.id !== chip.id));
+                    setPromptForKey(chip.threadId, (current) => (current.trim() ? `${chip.text}\n${current}` : chip.text));
+                    window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
+                  }}
+                  onRemove={(chip) => updateQueuedPrompts((prev) => prev.filter((q) => q.id !== chip.id))}
+                />
 
                 <p className="sr-only" aria-live="polite">
                   {tidyAnnouncement}
@@ -4686,10 +4949,10 @@ export function App() {
                   />
                 ) : (
                   voiceNote && (
-                    <div className="mb-2 flex items-center gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1.5 text-[12.5px] text-[var(--text-secondary)]">
-                      <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                    <div className="mb-2 flex items-center gap-2 rounded-lg border border-hairline bg-surface-raised px-3 py-1.5 text-meta text-fg-2">
+                      <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />
                       <span className="min-w-0 flex-1 truncate">Voice note · {voiceNote.raw.split(/\s+/).length} words</span>
-                      <button type="button" className="btn btn-sm hit-44 !h-7 !px-2.5 !text-[12px]" onClick={handleStartTidy}>
+                      <button type="button" className="btn btn-sm hit-44 !h-7 !px-2.5 !text-meta" onClick={handleStartTidy}>
                         Tidy up
                       </button>
                       <button
@@ -4715,16 +4978,16 @@ export function App() {
                 )}
 
                 {showContextNudge && (
-                  <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hairline anim-rise">
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-surface-raised px-3 py-1.5 text-meta text-fg-2 hairline anim-rise">
                     <span className="flex items-center gap-2">
-                      <span className="dot bg-[var(--status-warn)]" />
+                      <span className="dot bg-attention" />
                       Context at {Math.round(Math.min(1, contextFraction) * 100)}% — compact to keep answers fast and sharp.
                     </span>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => void handleCompactSession()}
-                        className="btn btn-sm hit-44 !h-6 !px-2.5 !text-[11.5px]"
+                        className="btn btn-sm hit-44 !h-6 !px-2.5 !text-caption"
                       >
                         <Minimize2 className="h-3 w-3" />
                         Compact session
@@ -4764,6 +5027,7 @@ export function App() {
                 {renderLivingBuddy()}
 
                 <form
+                  data-craft="composer"
                   onSubmit={handleSend}
                   aria-busy={sending}
                   className="composer-card"
@@ -4784,6 +5048,8 @@ export function App() {
                               : activeAutoRun.status === "running"
                                 ? `A${activeAutoRun.slot} is publishing; Stop it to change course.`
                                 : `A${activeAutoRun.slot} is done; start a new run from the supervisor.`
+                        : busy
+                        ? "Queue a follow-up (⏎), send it now (⌘⏎), or Esc to stop…"
                         : isPersonaSelection(selectedAgent)
                         ? `Message ${agentDisplayName}…`
                         : isEditMode
@@ -4793,15 +5059,26 @@ export function App() {
                     value={prompt}
                     onChange={(e) => handlePromptChange(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      const action = composerKeyAction(
+                        { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing },
+                        { running: busy && !activeThread?.autoRunId, hasText: Boolean(prompt.trim()) }
+                      );
+                      if (!action) return;
+                      if (action === "restore-last") {
+                        const last = [...messages].reverse().find((m) => m.role === "user")?.content;
+                        if (!last || prompt) return;
                         e.preventDefault();
-                        void handleSend();
+                        handlePromptChange(last);
+                        return;
                       }
+                      e.preventDefault();
+                      if (action === "stop") stopGeneration(activeThreadId);
+                      else void handleSend(undefined, { steer: action === "steer" });
                     }}
-                    className="block max-h-[200px] min-h-[48px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[16px] leading-[1.5] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)] focus:outline-none sm:text-[15px]"
+                    className="block max-h-[200px] min-h-[48px] w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-input leading-[1.5] text-fg [field-sizing:content] placeholder:text-fg-3 focus:outline-none sm:text-title"
                   />
 
-                  <div className="flex items-center gap-1 px-2 pb-2">
+                  <div data-composer-controls className="flex items-center gap-1 px-2 pb-2">
                     <button
                       type="button"
                       onClick={() => setCommandOpen(true)}
@@ -4883,22 +5160,12 @@ export function App() {
                         workspaceId={activeWorkspaceId}
                         threadId={activeThreadId}
                       />
-                      {busy && !sending && !stopping && prompt.trim() && (
-                        <button
-                          type="submit"
-                          aria-label="Queue follow-up message"
-                          title="Queue follow-up"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent-fg)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95"
-                        >
-                          <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
-                        </button>
-                      )}
                       {sending ? (
                         <button
                           type="button"
                           disabled
                           aria-label="Sending message"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-active)] text-[var(--text-muted)]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface-selected text-fg-3"
                         >
                           <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
                         </button>
@@ -4908,8 +5175,9 @@ export function App() {
                           disabled={!activeRunId || stopping}
                           onClick={() => stopGeneration(activeThreadId)}
                           aria-label={stopping ? "Stopping generation" : "Stop generation"}
-                          title={stopping ? "Stopping…" : "Stop"}
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-muted)]"
+                          title={stopping ? "Stopping…" : "Stop (Esc)"}
+                          aria-keyshortcuts="Escape"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3"
                         >
                           {stopping ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden /> : <Square className="h-3 w-3 fill-current" aria-hidden />}
                         </button>
@@ -4918,7 +5186,7 @@ export function App() {
                           type="submit"
                           disabled={!prompt.trim() || awaitingHistory}
                           aria-label="Send message"
-                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--text-primary)] text-[var(--bg-canvas)] transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-95 disabled:bg-[var(--bg-active)] disabled:text-[var(--text-subtle)] disabled:opacity-100"
+                          className="hit-44 inline-flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface-canvas transition-[opacity,transform] duration-[var(--dur-press)] hover:opacity-85 active:scale-[var(--press-scale)] disabled:bg-surface-selected disabled:text-fg-3 disabled:opacity-100"
                         >
                           <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
                         </button>
@@ -4932,24 +5200,31 @@ export function App() {
         )}
       </div>
 
-      {/* Desktop right inspector (>= 1024px), collapsed by default */}
-      {desktopInspectorOpen && (
-        <aside className="safe-pt hidden w-[340px] shrink-0 flex-col bg-[var(--bg-sidebar)] hairline-l lg:flex">
+      {/* Right inspector from 1024 px: pushes the thread at ≥ 1100 px, overlays below (ADR 0048 D1). */}
+      {inspectorLayoutMode !== "sheet" && (
+        <InspectorShell
+          open={inspector.open}
+          width={inspector.width}
+          layout={inspectorLayoutMode}
+          animate={inspector.animate}
+          onResize={inspector.resize}
+          onResizeEnd={inspector.resizeEnd}
+        >
           {renderInspector()}
-        </aside>
+        </InspectorShell>
       )}
 
       {/* iPad & iPhone: left drawer (companies + threads) */}
       <Dialog.Root open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] lg:hidden" />
+          <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] min-[900px]:hidden" />
           <Dialog.Content
             aria-describedby={undefined}
             // Escape in an inline field (thread rename) cancels the edit, not the drawer.
             onEscapeKeyDown={(e) => {
               if ((e.target as HTMLElement | null)?.closest?.("[data-escape-local]")) e.preventDefault();
             }}
-            className="anim-drawer-left safe-pt fixed inset-y-0 left-0 z-50 w-[300px] max-w-[86vw] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)] lg:hidden"
+            className="anim-drawer-left safe-pt fixed inset-y-0 left-0 z-50 w-[300px] max-w-[86vw] bg-surface-sidebar shadow-[var(--shadow-elevated)] min-[900px]:hidden"
           >
             <Dialog.Title className="sr-only">Companies and threads</Dialog.Title>
             {renderSidebar({ collapsed: false })}
@@ -4963,7 +5238,7 @@ export function App() {
           <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] lg:hidden" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[86dvh] flex-col overflow-hidden rounded-t-[20px] bg-[var(--bg-sidebar)] shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[380px] md:rounded-none md:border-l md:border-[var(--border-hairline)] md:pt-[env(safe-area-inset-top)] lg:hidden"
+            className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[86dvh] flex-col overflow-hidden rounded-t-2xl bg-surface-sidebar shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[380px] md:rounded-none md:border-l md:border-hairline md:pt-[env(safe-area-inset-top)] lg:hidden"
           >
             <SheetGrabber className="shrink-0 md:hidden" />
             <Dialog.Title className="sr-only">Inspector</Dialog.Title>
@@ -5037,7 +5312,7 @@ export function App() {
               setDecisionModalTopic(null);
               setDecisionModalOpen(true);
             }}
-            onOpenOutputs={() => openInspector("outputs")}
+            onOpenOutputs={() => openInspector("files")}
             pendingReviewCount={viewMode === "hub" ? pendingReviewItems.length : reviewItems.length}
             onOpenDiffDrawer={() => openDiff(null)}
             onSyncBrain={() => void handleSyncBrain("sync", false)}
@@ -5048,6 +5323,13 @@ export function App() {
             onStartChain={(preset, goal) => void handleStartChain(preset, goal)}
           />
         )}
+
+        {craftLabOpen && <LazyCraftLabPanel open={craftLabOpen} onClose={() => setCraftLabOpen(false)} />}
+
+        {/* Point-and-note (ADR 0048 A7): ⌥-click, or a two-finger long press on iPhone */}
+        <PointNoteLayer
+          view={viewMode === "thread" ? `${activeWorkspace.name}${activeThread ? ` / ${activeThread.title}` : ""}` : "Home"}
+        />
 
         {mascotLabAllowed && mascotLabOpen && (
           <LazyMascotLabModal

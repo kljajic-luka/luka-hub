@@ -9,7 +9,7 @@
 export default async function ({ page, base, assert, control }) {
   await page.goto(`${base}/`);
   await page.waitFor("#root > *", 10_000);
-  await page.clickText("Rhythm");
+  await page.clickText("Metronome click sound");
   await page.waitFor('textarea[aria-label="Message"]', 10_000);
 
   await control("thread composer stays ready before sending", async () => {

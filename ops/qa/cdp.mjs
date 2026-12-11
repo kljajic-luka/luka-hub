@@ -75,6 +75,11 @@ export async function launchChrome(bin, profileDir, { onSpawn, startTimeoutMs = 
       "--disable-gpu",
       "--hide-scrollbars",
       "--mute-audio",
+      // A fake microphone, granted without a prompt: the composer check dictates (ADR 0048 C6).
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+      // GitHub's Ubuntu runners restrict the user namespaces Chrome's sandbox needs.
+      ...(process.env.CI === "true" ? ["--no-sandbox"] : []),
       "--disable-extensions",
       "--disable-background-networking",
       "about:blank"
@@ -223,15 +228,36 @@ export async function connect(wsUrl) {
       await call("Input.insertText", { text });
       await sleep(150);
     };
-    /** A real key press (Enter and Space activate buttons, Tab moves focus). Shift+Tab: "Shift+Tab". */
+    /**
+     * A real key press (Enter and Space activate buttons, Tab moves focus). Modifiers go first,
+     * joined with "+": "Shift+Tab", "Meta+k", "Alt+Meta+i" (Meta is ⌘ on the Mac).
+     */
     const press = async (combo) => {
-      const shift = combo.startsWith("Shift+");
-      const key = shift ? combo.slice(6) : combo;
-      const [code, keyCode, text] = KEYS[key] ?? [key, 0, key.length === 1 ? key : undefined];
-      const base = { key: key === "Space" ? " " : key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 };
-      await call("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...base, ...(text ? { text, unmodifiedText: text } : {}) });
+      const parts = combo.split("+");
+      const key = parts.pop();
+      const bits = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+      const modifiers = parts.reduce((m, p) => m | (bits[p] ?? 0), 0);
+      const letter = /^[a-z]$/i.test(key);
+      const digit = /^[0-9]$/.test(key);
+      const [code, keyCode, text] = KEYS[key] ?? (letter ? [`Key${key.toUpperCase()}`, key.toUpperCase().charCodeAt(0), key] : digit ? [`Digit${key}`, key.charCodeAt(0), key] : [key, 0, key.length === 1 ? key : undefined]);
+      const typed = text && (modifiers & ~bits.Shift) === 0 ? text : undefined;
+      const base = { key: key === "Space" ? " " : key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers };
+      await call("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", ...base, ...(typed ? { text: typed, unmodifiedText: typed } : {}) });
       await call("Input.dispatchKeyEvent", { type: "keyUp", ...base });
       await sleep(150);
+    };
+
+    /** A real mouse drag in steps (pointer capture and pointermove fire as for a person). */
+    const drag = async (from, to, steps = 8) => {
+      const mouse = (type, x, y, buttons) =>
+        call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
+      await mouse("mouseMoved", from.x, from.y, 0);
+      await mouse("mousePressed", from.x, from.y, 1);
+      for (let i = 1; i <= steps; i += 1) {
+        await mouse("mouseMoved", from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, 1);
+      }
+      await mouse("mouseReleased", to.x, to.y, 0);
+      await sleep(200);
     };
 
     return {
@@ -243,6 +269,7 @@ export async function connect(wsUrl) {
       clickText,
       type,
       press,
+      drag,
       sleep,
       async setViewport({ width, height, mobile, scale }) {
         await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile });
@@ -259,8 +286,12 @@ export async function connect(wsUrl) {
         // set it before the page's own code runs on every load.
         if (themeScript) await call("Page.removeScriptToEvaluateOnNewDocument", { identifier: themeScript }).catch(() => undefined);
         ({ identifier: themeScript } = await call("Page.addScriptToEvaluateOnNewDocument", {
-          source: `try { localStorage.setItem("luka_hub_theme", ${JSON.stringify(theme)}); } catch {}`
+          source: `try { localStorage.setItem("luka_hub_theme_v2", "1"); localStorage.setItem("luka_hub_theme", ${JSON.stringify(theme)}); } catch {}`
         }));
+      },
+      /** Runs `source` in every document this page loads, before the page's own scripts. */
+      async addInitScript(source) {
+        await call("Page.addScriptToEvaluateOnNewDocument", { source });
       },
       async goto(url) {
         const loaded = once("Page.loadEventFired", 20_000);
@@ -271,6 +302,17 @@ export async function connect(wsUrl) {
         const { data } = await call("Page.captureScreenshot", { format: "png" });
         fs.writeFileSync(file, Buffer.from(data, "base64"));
       },
+      /** A PNG of the viewport, or of `clip` ({ x, y, width, height } in CSS px). */
+      async capture(clip) {
+        const { data } = await call("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
+        return Buffer.from(data, "base64");
+      },
+      /** A real mouse-wheel event at (x, y); negative deltaY scrolls up. */
+      async wheel(x, y, deltaY) {
+        await call("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
+      },
+      /** A raw DevTools call on this page, for the rare check no helper covers (CPU metrics, focus). */
+      cdp: (method, params) => call(method, params),
       close: () => send("Target.closeTarget", { targetId }).catch(() => undefined)
     };
   }

@@ -39,27 +39,27 @@ export function PhaseTrack({
                   compact ? "w-2" : "w-3"
                 } ${
                   isStepDone || isCurrent
-                    ? "bg-[var(--border-strong)]"
-                    : "bg-[var(--border-hairline)]"
+                    ? "bg-hairline-strong"
+                    : "bg-hairline"
                 }`}
               />
             )}
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors duration-200 motion-reduce:transition-none ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium transition-colors duration-200 motion-reduce:transition-none ${
                 isCurrent
-                  ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+                  ? "bg-accent-tint text-accent-fg"
                   : isStepDone
-                    ? "bg-[var(--bg-card)] text-[var(--text-primary)]"
-                    : "text-[var(--text-subtle)]"
+                    ? "bg-surface-raised text-fg"
+                    : "text-fg-3"
               }`}
             >
               {isStepDone ? (
-                <Check className="h-2.5 w-2.5 text-[var(--status-ok)]" strokeWidth={2.5} />
+                <Check className="h-2.5 w-2.5 text-success-fg" strokeWidth={2.5} />
               ) : (
                 <span
                   aria-hidden
                   className={`h-1.5 w-1.5 rounded-full ${
-                    isCurrent ? "bg-[var(--accent)]" : "bg-[var(--border-strong)]"
+                    isCurrent ? "bg-accent" : "bg-hairline-strong"
                   }`}
                 />
               )}

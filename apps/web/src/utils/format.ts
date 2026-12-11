@@ -200,10 +200,10 @@ export function getHonestTone(statusLabel: string, available: boolean): HealthTo
 }
 
 export function toneDotClass(tone: HealthTone): string {
-  if (tone === "ok") return "bg-[var(--status-ok)]";
-  if (tone === "warn") return "bg-[var(--status-warn)]";
-  if (tone === "err") return "bg-[var(--status-err)]";
-  return "bg-[var(--status-idle)]";
+  if (tone === "ok") return "bg-success";
+  if (tone === "warn") return "bg-attention";
+  if (tone === "err") return "bg-danger";
+  return "bg-fg-3";
 }
 
 export function getHonestDotClass(statusLabel: string, available: boolean): string {

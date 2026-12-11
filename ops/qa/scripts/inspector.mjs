@@ -1,0 +1,31 @@
+/* global process */
+/**
+ * Inspector gallery (ADR 0048 Phase D): opens a thread with changes and its inspector.
+ *
+ *   npm run craft:gallery -- --slice d1-inspector-shell --route / --script ops/qa/scripts/inspector.mjs
+ *   INSPECTOR_VIEW=changes npm run craft:gallery -- ...   (opens a drill-in with ⌥⌘1–4 after opening)
+ *
+ * Uses only controls that exist on main too (the thread row, the toolbar inspector button), so
+ * the "before" build shows the old inspector in the same place.
+ */
+const VIEW_KEYS = { changes: "1", files: "2", context: "3", health: "4" };
+
+export default async function ({ page, width, base }) {
+  const desktop = width >= 1024;
+  await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector")) localStorage.removeItem(k); return true; })()`);
+  await page.goto(`${base}/`);
+  await page.waitFor("#root > *", 15_000);
+  if (desktop) {
+    await page.clickText("Metronome click sound");
+    await page.waitFor('textarea[aria-label="Message"]', 10_000);
+    await page.click('button[aria-pressed][aria-label*="nspector"]');
+  } else {
+    await page.click('button[aria-label^="Open inspector"]');
+  }
+  await page.sleep(500);
+  const view = process.env.INSPECTOR_VIEW;
+  if (view && VIEW_KEYS[view]) {
+    await page.press(`Alt+Meta+${VIEW_KEYS[view]}`);
+    await page.sleep(500);
+  }
+}

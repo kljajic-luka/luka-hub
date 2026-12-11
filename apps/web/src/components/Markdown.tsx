@@ -1,6 +1,7 @@
 import { Check, Copy, FileText } from "lucide-react";
 import {
   createContext,
+  createElement,
   memo,
   useContext,
   useMemo,
@@ -12,6 +13,7 @@ import { marked } from "marked";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remend from "remend";
 import remarkGfm from "remark-gfm";
+import { Streamdown } from "streamdown";
 import { copyToClipboard } from "../utils/format.ts";
 import {
   isRelativeMarkdownHref,
@@ -141,7 +143,7 @@ function FileChip({ label, title, onClick }: { label: string; title: string; onC
       type="button"
       onClick={onClick}
       title={title}
-      className="md-file-chip mx-0.5 inline-flex items-center gap-1 rounded-md bg-[var(--bg-card)] px-1.5 py-0.5 align-baseline font-mono text-[0.86em] font-medium text-[var(--accent-fg)] no-underline transition-colors hover:bg-[var(--bg-hover)] hairline"
+      className="md-file-chip mx-0.5 inline-flex items-center gap-1 rounded-sm bg-surface-raised px-1.5 py-0.5 align-baseline font-mono text-[0.86em] font-medium text-accent-fg no-underline transition-colors hover:bg-surface-hover hairline"
     >
       <FileText className="h-3 w-3 shrink-0" />
       <span>{label}</span>
@@ -205,13 +207,42 @@ const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
   );
 });
 
+/**
+ * Streamdown's own renderers carry shadcn Tailwind classes; the thread keeps the `.md`
+ * typography instead, so every element it styles renders as the plain tag.
+ */
+const PLAIN_TAGS = [
+  "p", "ul", "ol", "li", "blockquote", "strong", "em", "del", "hr", "img", "sup", "sub",
+  "h1", "h2", "h3", "h4", "h5", "h6", "thead", "tbody", "tr", "th", "td"
+] as const;
+const PLAIN_COMPONENTS = Object.fromEntries(
+  PLAIN_TAGS.map((tag) => [tag, ({ node: _node, ...props }: Record<string, unknown>) => createElement(tag, props)])
+) as Components;
+const NO_PLUGINS: never[] = [];
+const REMARK = [remarkGfm];
+const fileUrlTransform = (url: string, key: string) =>
+  key === "href" && url.startsWith("file://") ? url : defaultUrlTransform(url);
+
+/**
+ * While streaming, a table's header row arrives before its `|---|` row and would paint as a
+ * raw "| Run |" paragraph for a moment. Hold those trailing pipe lines back until the
+ * delimiter row turns them into a table.
+ */
+function holdBackTableHeader(block: string, type: string): string {
+  if (type !== "paragraph") return block;
+  const lines = block.replace(/\n+$/, "").split("\n");
+  let keep = lines.length;
+  while (keep > 0 && /^\s*\|/.test(lines[keep - 1]!)) keep -= 1;
+  return keep === lines.length ? block : lines.slice(0, keep).join("\n");
+}
+
 export function splitMarkdownBlocks(source: string, isStreaming: boolean): string[] {
   const tokens = marked.lexer(source, { gfm: true });
   const blockTokens = tokens.filter((token) => token.type !== "space");
   const blocks = blockTokens.map((token) => token.raw);
   const tailIndex = blocks.length - 1;
   if (isStreaming && tailIndex >= 0) {
-    blocks[tailIndex] = remend(blocks[tailIndex]!, { katex: false, linkMode: "text-only" });
+    blocks[tailIndex] = remend(holdBackTableHeader(blocks[tailIndex]!, blockTokens[tailIndex]!.type), { katex: false, linkMode: "text-only" });
   }
   // Reference links can be defined after the block that uses them.
   const definitions = tokens.filter((token) => token.type === "def").map((token) => token.raw);
@@ -317,10 +348,44 @@ export const Markdown = memo(function Markdown({
     [worktreePath, workspacePath, onOpenWorkspaceFile, headingIds, renderHeadingAction]
   );
 
+  const streamComponents = useMemo(() => ({ ...PLAIN_COMPONENTS, ...components }), [components]);
+  const splitBlocks = useMemo(
+    () => (markdown: string) => splitMarkdownBlocks(markdown, isStreaming),
+    [isStreaming]
+  );
+
   const blocks = useMemo(
-    () => turnId || isStreaming ? splitMarkdownBlocks(children, isStreaming) : [children],
+    () => !turnId && isStreaming ? splitMarkdownBlocks(children, isStreaming) : [children],
     [children, isStreaming, turnId]
   );
+
+  // Thread turns render through Streamdown (ADR 0048 C2): it keeps finished blocks memoized
+  // while the tail streams. Our splitter does the block split and heals only the open tail,
+  // raw HTML is skipped, and file:// links survive for the file chips.
+  if (turnId) {
+    return (
+      <Streamdown
+          // Streamdown's root becomes the `.md` element, so `.md > p` and friends still apply;
+          // tailwind-merge swaps its own `space-y-4` for `space-y-0`.
+          className={`md md-stream space-y-0 ${size === "sm" ? "md-sm" : ""} ${className ?? ""}`}
+          // Always the block renderer: "static" is a different tree, so finishing a turn would
+          // remount every block and lose the reader's scroll anchor (C3). Healing is already
+          // limited to the open tail by splitBlocks; isAnimating carries the live state.
+          mode="streaming"
+          isAnimating={Boolean(isStreaming)}
+          parseIncompleteMarkdown={false}
+          parseMarkdownIntoBlocksFn={splitBlocks}
+          skipHtml
+          remarkPlugins={REMARK}
+          rehypePlugins={NO_PLUGINS}
+          urlTransform={fileUrlTransform}
+          controls={false}
+          components={streamComponents}
+        >
+          {children}
+        </Streamdown>
+    );
+  }
 
   return (
     <div className={`md ${size === "sm" ? "md-sm" : ""} ${className ?? ""}`}>

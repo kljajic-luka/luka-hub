@@ -116,17 +116,17 @@ export function MorningBriefCard({
     return (
       <section
         aria-label={`Morning brief ${openedDate}`}
-        className={`${className} flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-[var(--bg-surface)] px-4 py-3 text-[13px] hairline`}
+        className={`${className} flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface-raised px-4 py-3 text-ui hairline`}
       >
         {loadStatus === "error" ? (
           <>
-            <p role="alert" className="flex-1 text-[var(--status-err)]">Couldn’t load the morning brief for {openedDate}.</p>
+            <p role="alert" className="flex-1 text-danger-fg">Couldn’t load the morning brief for {openedDate}.</p>
             <button type="button" className="btn btn-sm min-h-[44px] md:min-h-0" onClick={() => void load()}>
               Retry
             </button>
           </>
         ) : (
-          <p role="status" className="text-[var(--text-secondary)]">
+          <p role="status" className="text-fg-2">
             {loadStatus === "loading" ? "Loading morning brief…" : `No morning brief for ${openedDate} on this Hub.`}
           </p>
         )}
@@ -176,17 +176,17 @@ export function MorningBriefCard({
   return (
     <section
       aria-label={`Morning brief ${brief.date}`}
-      className={`${className} rounded-xl bg-[var(--bg-surface)] px-3 py-2.5 text-[13px] text-[var(--text-secondary)] hairline anim-rise sm:px-4`}
+      className={`${className} rounded-lg bg-surface-raised px-3 py-2.5 text-ui text-fg-2 hairline anim-rise sm:px-4`}
     >
       <header className="flex items-start gap-2">
-        <Sunrise className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+        <Sunrise className="mt-0.5 h-4 w-4 shrink-0 text-fg-3" />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+          <div className="flex items-center gap-2 text-caption text-fg-3">
             <span className={`dot ${levelDotClass(brief.level)}`} />
             <span>Morning brief · <span className="whitespace-nowrap">{brief.date}</span></span>
           </div>
-          <p className="mt-0.5 font-medium text-[var(--text-primary)]">{brief.headline}</p>
-          {verdict && <p className="mt-0.5 break-words text-[11.5px] text-[var(--text-muted)]">{verdict}</p>}
+          <p className="mt-0.5 font-medium text-fg">{brief.headline}</p>
+          {verdict && <p className="mt-0.5 break-words text-caption text-fg-3">{verdict}</p>}
         </div>
         <button
           type="button"
@@ -218,7 +218,7 @@ export function MorningBriefCard({
         <div className="mt-2 space-y-2.5">
           {(editedText ? [] : sections).map((s) => (
             <div key={s.projectId ?? s.id}>
-              <div className="flex items-center gap-1.5 text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+              <div className="flex items-center gap-1.5 text-caption font-medium uppercase tracking-wide text-fg-3">
                 <span className={`dot ${levelDotClass(s.level)}`} />
                 {s.title}
               </div>
@@ -229,7 +229,7 @@ export function MorningBriefCard({
                     return (
                       <li
                         key={i}
-                        className={`break-words leading-snug ${lvl === "fail" ? "text-[var(--status-err)]" : lvl === "warn" ? "text-[var(--text-primary)]" : ""}`}
+                        className={`break-words leading-snug ${lvl === "fail" ? "text-danger-fg" : lvl === "warn" ? "text-fg" : ""}`}
                       >
                         {line}
                       </li>
@@ -238,17 +238,17 @@ export function MorningBriefCard({
                 </ul>
                 {/* A screenshot the hub took itself, served by the hub: no remote images. */}
                 {s.image?.startsWith("/api/company/") && (
-                  <img src={s.image} alt={`${s.title} screenshot`} loading="lazy" className="w-16 shrink-0 rounded-lg hairline sm:w-20" />
+                  <img src={s.image} alt={`${s.title} screenshot`} loading="lazy" className="w-16 shrink-0 rounded-md hairline sm:w-20" />
                 )}
               </div>
               {s.rollback && <UpdateRollbackButton to={s.rollback} />}
             </div>
           ))}
           {editedText && (
-            <pre className="whitespace-pre-wrap break-words font-sans text-[12.5px] leading-snug">{editedText}</pre>
+            <pre className="whitespace-pre-wrap break-words font-sans text-meta leading-snug">{editedText}</pre>
           )}
           {brief.pushStatus === "failed" && (
-            <p className="text-[11.5px] text-[var(--text-muted)]">Phone push failed: {brief.pushError}</p>
+            <p className="text-caption text-fg-3">Phone push failed: {brief.pushError}</p>
           )}
         </div>
       )}
@@ -267,10 +267,10 @@ export function MorningBriefCard({
               rows={8}
               readOnly={busy}
               aria-label="Edit the brief"
-              className="field w-full pr-9 font-mono text-[16px] md:text-sm"
+              className="field w-full pr-9 font-mono text-input md:text-ui"
             />
           </FieldWithCopy>
-          {error && <p role="alert" className="break-words text-[var(--status-err)]">{error}</p>}
+          {error && <p role="alert" className="break-words text-danger-fg">{error}</p>}
           <div className="flex justify-end gap-1.5">
             <button type="button" className="btn btn-sm btn-ghost min-h-[44px] md:min-h-0" onClick={cancelForm} disabled={busy}>
               Cancel
@@ -295,12 +295,12 @@ export function MorningBriefCard({
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
                 readOnly={busy}
-                className="field min-h-[44px] w-full pr-9 text-[16px] md:min-h-0 md:text-sm"
+                className="field min-h-[44px] w-full pr-9 text-input md:min-h-0 md:text-ui"
                 maxLength={500}
               />
             </FieldWithCopy>
           </label>
-          {error && <p role="alert" className="break-words text-[var(--status-err)]">{error}</p>}
+          {error && <p role="alert" className="break-words text-danger-fg">{error}</p>}
           <div className="flex justify-end gap-1.5">
             <button type="button" className="btn btn-sm btn-ghost min-h-[44px] md:min-h-0" onClick={cancelForm} disabled={busy}>
               Cancel
@@ -313,14 +313,14 @@ export function MorningBriefCard({
       )}
 
       {mode === "idle" && verdictDue.length > 0 && (
-        <div className="mt-2.5 space-y-2 border-t border-[var(--border-hairline)] pt-2" aria-label="Day-14 auto-run verdicts">
-          <div className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+        <div className="mt-2.5 space-y-2 border-t border-hairline pt-2" aria-label="Day-14 auto-run verdicts">
+          <div className="text-caption font-medium uppercase tracking-wide text-fg-3">
             Day-14 auto-run check ({verdictDue.length})
           </div>
           {verdictDue.map((item) => (
-            <div key={item.runId} className="rounded-lg bg-[var(--bg-card)] px-2.5 py-2">
-              <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                <span className="tabular-nums text-[var(--text-muted)]">{item.label}</span> {item.title}
+            <div key={item.runId} className="rounded-md bg-surface-raised px-2.5 py-2">
+              <div className="text-meta font-medium text-fg">
+                <span className="tabular-nums text-fg-3">{item.label}</span> {item.title}
               </div>
               <VerdictButtons
                 findingId={item.findingId}
@@ -343,7 +343,7 @@ export function MorningBriefCard({
 
       {mode === "idle" && (
         <div className="mt-2 space-y-2">
-          {error && <p role="alert" className="break-words text-[var(--status-err)]">{error}</p>}
+          {error && <p role="alert" className="break-words text-danger-fg">{error}</p>}
           <div className="flex flex-wrap items-center justify-end gap-1.5">
             <button
               type="button"

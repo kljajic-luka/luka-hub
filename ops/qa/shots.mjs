@@ -1,20 +1,19 @@
 #!/usr/bin/env node
-/* global console, fetch, setTimeout, document, window, getComputedStyle, NodeFilter */
+/* global console, setTimeout, document, window, getComputedStyle, NodeFilter */
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import { rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { writeApng } from "./apng.mjs";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
 
 // node:sqlite (used to seed the sample data) prints an ExperimentalWarning; keep output short.
 process.removeAllListeners("warning");
-import { seedAccounts, seedAutoRunLedger, seedDatabase, seedProjectRepo } from "./fixtures.mjs";
+import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
 
 /**
  * QA kit: screenshots of this checkout's hub (ADR 0028).
@@ -36,8 +35,10 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --wait SELECTOR      wait for this element before each screenshot
   --click SELECTOR     click it before each screenshot, repeatable, in order
   --click-text TEXT    click the first button or link containing TEXT, repeatable
-  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control }) => {}
-                       page has goto, click, clickText, type, press, waitFor, evaluate, sleep
+  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control, record, agyReplay }) => {}
+                       page has goto, click, clickText, type, press, waitFor, evaluate, sleep, wheel, capture
+  --record DIR         let the script's record(name, { seconds, fps, selector }) write an
+                       animated PNG per width and theme to DIR (a no-op without --record)
   --auto-runs          seed the auto-run supervisor with sample runs
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
   --receipt-shots DIR  use these PNGs as a merged run's visual receipt (with --auto-runs)
@@ -72,6 +73,7 @@ function parseArgs(argv) {
     else if (a === "--click") o.clicks.push({ selector: next() });
     else if (a === "--click-text") o.clicks.push({ text: next() });
     else if (a === "--script") o.script = path.resolve(next());
+    else if (a === "--record") o.record = path.resolve(next());
     else if (a === "--auto-runs") o.autoRuns = true;
     else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--receipt-shots") o.receiptShots = path.resolve(next());
@@ -82,132 +84,6 @@ function parseArgs(argv) {
   }
   if (o.routes.length === 0) o.routes = ["/"];
   return o;
-}
-
-const ROOT = path.resolve(import.meta.dirname, "..", "..");
-
-function newestMtime(dir, includeBuild = false) {
-  let newest = 0;
-  const walk = (d) => {
-    let entries = [];
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.name === "node_modules" || (!includeBuild && e.name === "dist") || e.name.startsWith(".")) continue;
-      const full = path.join(d, e.name);
-      if (e.isDirectory()) walk(full);
-      else newest = Math.max(newest, fs.statSync(full).mtimeMs);
-    }
-  };
-  walk(dir);
-  return newest;
-}
-
-function mtime(file) {
-  try {
-    return fs.statSync(file).mtimeMs;
-  } catch {
-    return 0;
-  }
-}
-
-/** Rebuilds when a source is newer than its build; the log goes next to the shots. */
-function ensureBuild(out) {
-  const pkg = (...p) => path.join(ROOT, ...p);
-  const fresh =
-    mtime(pkg("apps", "web", "dist", "index.html")) >= Math.max(newestMtime(pkg("apps", "web", "src")), mtime(pkg("apps", "web", "index.html"))) &&
-    newestMtime(pkg("apps", "server", "dist"), true) >= newestMtime(pkg("apps", "server", "src")) &&
-    newestMtime(pkg("packages", "core", "dist"), true) >= newestMtime(pkg("packages", "core", "src")) &&
-    fs.existsSync(pkg("apps", "server", "dist", "index.js"));
-  if (fresh) return "up to date";
-  const started = Date.now();
-  const log = path.join(out, "build.log");
-  try {
-    const output = execFileSync("npm", ["run", "build"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    fs.writeFileSync(log, output);
-  } catch (err) {
-    fs.writeFileSync(log, `${err.stdout ?? ""}\n${err.stderr ?? ""}`);
-    throw new Error(`npm run build failed; see ${log}`);
-  }
-  return `built in ${((Date.now() - started) / 1000).toFixed(1)} s`;
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-async function waitHealthy(base, child, ms = 40_000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (child.exitCode !== null) throw new Error(`The throwaway hub exited with code ${child.exitCode}.`);
-    try {
-      const res = await fetch(`${base}/api/health`);
-      if (res.ok) return;
-    } catch {
-      // Not listening yet.
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error("The throwaway hub did not answer /api/health in 40 s.");
-}
-
-/** Starts this checkout's server against a temp state folder. Inert agents: no real CLI runs. */
-async function bootHub(scratch, o) {
-  const stateDir = path.join(scratch, ".hub");
-  fs.mkdirSync(stateDir, { recursive: true });
-  const repo = seedProjectRepo(path.join(scratch, "projects", "rhythm"));
-  const dbPath = path.join(stateDir, "hub.sqlite");
-  await seedDatabase(ROOT, dbPath, repo);
-  if (o.autoRuns) seedAccounts(stateDir);
-  fs.mkdirSync(path.join(scratch, "brain"), { recursive: true });
-  const port = await freePort();
-  const inert = "/usr/bin/false";
-  const logFile = path.join(scratch, "hub.log");
-  const log = fs.openSync(logFile, "a");
-  const env = {
-    PATH: process.env.PATH,
-    HOME: scratch,
-    TMPDIR: os.tmpdir(),
-    PORT: String(port),
-    HOST: "127.0.0.1",
-    HUB_DIR: scratch,
-    HUB_DB_PATH: dbPath,
-    WEB_DIST_DIR: path.join(ROOT, "apps", "web", "dist"),
-    BRAIN_DIR: path.join(scratch, "brain"),
-    PROJECTS_ROOT: path.join(scratch, "projects"),
-    CLAUDE_BIN: inert,
-    AGY_BIN: o.agyReplay ? path.join(ROOT, "ops", "qa", "agy-replay.mjs") : inert,
-    ...(o.agyReplay ? { AGY_REPLAY_FILE: o.agyReplay, AGY_REPLAY_STATE: path.join(scratch, "agy-replay-state.json") } : {}),
-    CLAUDE_CONFIG_DIR: path.join(scratch, ".claude"),
-    WHISPER_SERVER_BIN: inert,
-    HUB_RETRO: "off",
-    HUB_MORNING_BRIEF: "false",
-    PERSONAL_GIT_NAME: "QA Kit",
-    PERSONAL_GIT_EMAIL: "qa@example.invalid"
-  };
-  const child = spawn(process.execPath, [path.join(ROOT, "apps", "server", "dist", "index.js")], { cwd: scratch, env, stdio: ["ignore", log, log] });
-  const base = `http://127.0.0.1:${port}`;
-  try {
-    await waitHealthy(base, child);
-  } catch (err) {
-    child.kill("SIGKILL");
-    const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").slice(-1200) : "";
-    throw new Error(`${err.message}\n${tail}`);
-  }
-  // After the hub is up: its crash recovery marks any "running" run whose owner is not a real
-  // auto-run process as stopped, which would hide the working cards the sample is for.
-  if (o.autoRuns) seedAutoRunLedger(stateDir, { receiptShotsDir: o.receiptShots });
-  return { child, base, logFile };
 }
 
 function slug(route) {
@@ -235,6 +111,17 @@ function auditPageDOM() {
       return { r: parseFloat(rgb[1]), g: parseFloat(rgb[2]), b: parseFloat(rgb[3]), a };
     }
     return null;
+  };
+
+  // Any CSS colour (oklch too) as sRGB, by painting one pixel with it.
+  const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const viaCanvas = (str) => {
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = "#000";
+    pixel.fillStyle = str;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+    return { r, g, b, a: a / 255 };
   };
 
   const blendOver = (fg, bg) => {
@@ -309,8 +196,13 @@ function auditPageDOM() {
     if (hidden) continue;
 
     const elStyle = chain[0].st;
-    const fgRaw = parseColor(elStyle.color);
-    if (!fgRaw) continue;
+    // Text painted through its background (`background-clip: text`, the shimmer) has a
+    // transparent colour: judge it by the weakest colour of its gradient instead.
+    const clippedStops = elStyle.backgroundClip === "text" || elStyle.webkitBackgroundClip === "text"
+      ? (elStyle.backgroundImage.match(/(?:rgba?|color|oklch|oklab)\([^)]*\)/g) ?? []).map(viaCanvas).filter(Boolean)
+      : [];
+    const fgCandidates = clippedStops.length ? clippedStops : [parseColor(elStyle.color)];
+    if (!fgCandidates[0]) continue;
 
     let bg = baseFallback;
     for (let i = chain.length - 1; i >= 0; i -= 1) {
@@ -318,8 +210,13 @@ function auditPageDOM() {
       if (layer && layer.a > 0) bg = blendOver(layer, bg);
     }
 
-    const fg = blendOver({ ...fgRaw, a: fgRaw.a * opacityProduct }, bg);
-    const ratio = contrastRatio(fg, bg);
+    let fg = null;
+    let ratio = Infinity;
+    for (const fgRaw of fgCandidates) {
+      const candidate = blendOver({ ...fgRaw, a: fgRaw.a * opacityProduct }, bg);
+      const r = contrastRatio(candidate, bg);
+      if (r < ratio) [fg, ratio] = [candidate, r];
+    }
     const fontSize = parseFloat(elStyle.fontSize) || 14;
     const fontWeight = parseInt(elStyle.fontWeight, 10) || 400;
     const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
@@ -446,7 +343,7 @@ async function main() {
               await page.waitFor("#root > *", 15_000);
               await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
               if (route === "/thread" && o.clicks.length === 0) {
-                await page.clickText("Rhythm");
+                await page.clickText("Metronome click sound");
                 await page.waitFor('textarea[aria-label="Message"]', 10_000);
               } else if (route.includes("autoRuns=1")) {
                 await page.waitFor('[role="dialog"]', 10_000);
@@ -475,7 +372,30 @@ async function main() {
                   }
                 };
                 try {
-                  await script({ page, width, theme, route, base: hub.base, assert, control });
+                  const record = async (name, { seconds = 5, fps = 10, selector } = {}) => {
+                    if (!o.record) return null;
+                    fs.mkdirSync(o.record, { recursive: true });
+                    const clip = selector
+                      ? await page.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.round(Math.min(r.width, innerWidth)), height: Math.round(Math.min(r.height, innerHeight)) }; })()`)
+                      : undefined;
+                    const frames = [];
+                    const end = Date.now() + seconds * 1000;
+                    let at = Date.now();
+                    while (Date.now() < end) {
+                      const png = await page.capture(clip);
+                      const now = Date.now();
+                      if (frames.length) frames.at(-1).ms = now - at;
+                      frames.push({ png, ms: 1000 / fps });
+                      at = now;
+                      const wait = 1000 / fps - (Date.now() - now);
+                      if (wait > 0) await delay(wait);
+                    }
+                    const outFile = path.join(o.record, `${name}-${width}-${theme}.png`);
+                    const info = writeApng(outFile, frames);
+                    console.log(`  recorded ${path.relative(process.cwd(), outFile)} (${info.frames} frames, ${Math.round(info.bytes / 1024)} KB)`);
+                    return outFile;
+                  };
+                  await script({ page, width, theme, route, base: hub.base, assert, control, record, agyReplay: o.agyReplay });
                 } catch (err) {
                   if (!(err instanceof ControlFailure)) {
                     scriptFailures.push({
@@ -507,7 +427,7 @@ async function main() {
             } finally {
               for (const message of page.errors) consoleErrors.push({ file, route, width, theme, message });
               for (const h of page.httpErrors) httpErrors.push({ file, route, width, theme, ...h });
-              await page.evaluate('try { sessionStorage.clear(); for (const k of Object.keys(localStorage)) if (k !== "luka_hub_theme") localStorage.removeItem(k); } catch {}').catch(() => undefined);
+              await page.evaluate('try { sessionStorage.clear(); for (const k of Object.keys(localStorage)) if (!k.startsWith("luka_hub_theme")) localStorage.removeItem(k); } catch {}').catch(() => undefined);
               await page.close();
             }
           }

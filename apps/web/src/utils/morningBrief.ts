@@ -46,10 +46,10 @@ export function writeDismissedBrief(date: string): void {
 }
 
 export function levelDotClass(level: BriefLevel): string {
-  if (level === "fail") return "bg-[var(--status-err)]";
-  if (level === "warn") return "bg-[var(--status-warn)]";
-  if (level === "ok") return "bg-[var(--status-ok)]";
-  return "bg-[var(--text-muted)]";
+  if (level === "fail") return "bg-danger";
+  if (level === "warn") return "bg-attention";
+  if (level === "ok") return "bg-success";
+  return "bg-fg-3";
 }
 
 export function verdictLabel(brief: MorningBriefRecord): string | null {

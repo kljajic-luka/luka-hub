@@ -9,37 +9,176 @@ This specification defines the single unified PWA frontend (`apps/web`) served o
 
 ## 1. Design System: "Quiet Studio" (revised 2026-12-06)
 
-Supersedes the original "Monochrome Studio" tokens and the per-agent accent colours. The aim is a calm, premium tool: monochrome surfaces, one accent, almost no borders, readable type. Tokens live in `apps/web/src/styles.css` (`:root` / `:root.light`).
+Supersedes the original "Monochrome Studio" tokens and the per-agent accent colours. The aim is a calm, premium tool: monochrome surfaces, one accent, almost no borders, readable type. Tokens live in `apps/web/src/styles.css`; the palette below is v2 (ADR 0048).
 
-### Palette (monochrome + one accent)
-| Token | Dark | Light |
-|---|---|---|
-| Canvas `--bg-canvas` | `#0b0b0d` | `#fbfbfa` |
-| Sidebar `--bg-sidebar` | `#0e0e11` | `#f6f6f4` |
-| Card / tonal surface `--bg-card` | `#1b1b20` | `#f2f2f0` |
-| Hover / active | `#222228` / `#2a2a31` | tonal equivalents |
-| Text primary / secondary / muted / subtle | `#ededef` / `#b4b4bb` / `#8b8b94` / `#5f5f68` | dark equivalents |
-| **Accent (iris)** `--accent` | `#8b8cff` | `#5450e0` |
+### Proof: the craft gate (ADR 0048)
+`npm run craft` checks the design system on every PR (CI step "Craft gate"): the contrast matrix of every text token on every surface it is used on (text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light), a token lint against raw colours and ad-hoc radii in `apps/web/src` (`ops/qa/craft/baseline.json` holds old violations and only shrinks), saturated colour at rest, webfont requests, running animations after keyboard actions, sidebar row height and first-line shift while streaming. Which checks fail the gate is in `ops/qa/craft/config.mjs`; a check for a surface not built yet stays `skip` or `report` until its slice. `npm run craft:gallery -- --slice <name> --publish` takes before/after shots (1440 and 390 px, dark and light) and writes a PR-ready table whose images live on the never-merged `chore/craft-gallery` branch. With `--record`, a script's `record(...)` call adds an animated PNG of the after build for slices that change motion (`ops/qa/apng.mjs` joins CDP frames, no ffmpeg needed); `--agy-replay FILE` lets the Antigravity agent stream a fixture.
 
-- **One accent only**, used for focus rings, the current selection where needed, and **Edit mode** (Edit segment, worktree branch, composer border). Buttons are monochrome; the primary button is text-on-inverse.
-- **Status colour only on 7px dots** (`--status-ok/warn/err/idle`), never on text blocks, pills or borders. The one exception is the amber `unavailableReason` line, which is a warning the user must read.
-- **Agents are monograms** (`C`, `A`, `G`, `L`) on a neutral tile. There are no agent colours.
-- **Borders are rare.** Hierarchy comes from tonal surfaces. Hairlines (`--border-hairline`) only separate list rows and the shell zones.
-- **Honest health dots (ADR-0005) still apply**: Ready → ok, Pending/Cooldown → warn, Rate-limited/Error → err, Unavailable → idle. Never show invented quota percentages.
+### Palette v2: OKLCH, cool iris-tinted greys (ADR 0048 A1, report 4.1)
+Tokens are Tailwind v4 `@theme static` variables in `apps/web/src/styles.css`, dark in `@theme`, light overrides in `[data-theme="light"]`. Components use the utilities (`bg-surface-canvas`, `text-fg-2`, `border-hairline`, `bg-accent`, `text-attention`), never raw values; the default Tailwind palette is switched off (`--color-*: initial`), so `text-red-500` does not exist.
 
-### Type scale
-System SF stack (`-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI"`); mono `ui-monospace, "SF Mono"`.
-- `12` eyebrows, metadata, timestamps
-- `13`–`13.5` UI chrome (rows, menus, buttons)
-- `15 / 1.68` message body (Markdown), `16` inputs on phones (prevents iOS zoom)
-- `17` sheet and panel titles
-- `24–30` page titles (Company Hub greeting)
-- Headings use `-0.01em` to `-0.02em` tracking. Code is `13px` mono.
+| Token (`--color-…`) | Role | Dark | Light |
+|---|---|---|---|
+| `surface-sidebar` | Sidebar, below the canvas | `oklch(16% .006 285)` #0d0d10 | `oklch(96.2% .003 285)` #f2f2f4 |
+| `surface-canvas` | Thread and main background | `oklch(19% .006 285)` #131316 | `oklch(99% .002 285)` #fbfcfd |
+| `surface-raised` | Cards, composer, user message, chips | `oklch(22.5% .007 285)` | `#fff` + hairline |
+| `surface-hover` / `surface-selected` | Row hover / neutral selection | `25.5%` / `28.5%` | `94%` / `91.5%` |
+| `surface-overlay` | Menus, palette, popovers | `oklch(26% .008 285)` | `#fff` |
+| `hairline` / `hairline-strong` | 1 px rings where equal surfaces touch | white 7% / 14% | black 8% / 15% |
+| `fg` / `fg-2` / `fg-3` | Text: body, meta, timestamps and hints | `94%` / `77.5%` / `68%` | `22%` / `44%` / `50%` |
+| `fg-disabled` | Disabled only | `52%` | `68%` |
+| `accent` / `accent-hover` | Filled primary button (white `on-accent` label) | `oklch(55.5% .15 282)` / `51%` | `52% .17 282` / `48%` |
+| `accent-fg` | Links, accent text, **focus ring** | `oklch(79% .105 285)` | `oklch(48% .17 282)` |
+| `accent-tint` | Edit mode, queued chips | accent 16% | accent 16% |
+| `attention` / `attention-tint` | **"Needs you" only**: dot, badge, text, pill | `oklch(84% .15 80)` #fdbe45 | `oklch(50% .11 65)` |
+| `danger` / `danger-fg` / `danger-strong` | Error dot / error text / filled destructive button | `64% .19 25` / `78% .12 22` / `52% .19 25` | `58%` / `52%` / `52%` |
+| `success` / `success-fg` | Tests green, merged | `65% .14 155` / `80% .15 155` | `57%` / `48% .105` |
+| `info` | Optional running dot | `66% .15 245` | `55% .15 245` |
+| `diff-add-bg/fg`, `diff-del-bg/fg` | Diff lines | success / danger 12% | same |
 
-### Spacing, radii, elevation
-- 4px grid; content column `max-w-3xl`, comfortable gutters (`px-4` phone, `px-6`+ larger).
-- Radii: `8` (chips, small buttons), `12` (cards, menus, inputs), `20` (composer, sheets).
-- Two shadows only: `--shadow-soft` (composer, cards on hover) and `--shadow-elevated` (popovers, dialogs, sheets).
+Rules
+- **Colour means state, never decoration (P1).** At rest the only saturated things are the focus ring and amber where something needs Luka; the craft gate's idle check fails anything else (identity art opts out with `data-craft-allow-color`). Done is neutral, a healthy connection is a grey dot, agent marks are monochrome.
+- Use `accent` only as a fill; text and rings on any surface use `accent-fg` (the fill is 2.9:1 on `surface-selected`).
+- No amber text on a selected row in light mode (4.2:1).
+- Every text token passes 4.5:1 and every dot and ring 3:1 on every surface it is used on, in both themes (`npm run craft -- --matrix` prints the table).
+- Changed from the report: `accent-hover` darkens to 51% (the report's 60.5% gave a 4.0:1 white label) and light `attention` is 50% (53% gave 4.4:1 on its own tint).
+- **Honest health dots (ADR-0005) still apply**: Ready → neutral, Pending/Cooldown → attention only when Luka must act, Rate-limited/Error → danger, Unavailable → `fg-3`. Never show invented quota percentages.
+
+### Type scale (ADR 0048 A2, report 4.2)
+The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Apple's optical sizing and tracking and **0 webfont requests**; mono is `ui-monospace` (SF Mono). Sizes are tokens, used as `text-caption`, `text-meta`, … (`text-[13px]` fails the craft gate). iPhone values apply below 768 px.
+
+| Token | Mac | iPhone | Use |
+|---|---|---|---|
+| `caption` | 11 | 12 | Section headers (sentence case, `fg-3`), badges |
+| `meta` | 12 | 13 | Timestamps, counts, "Worked for…" |
+| `ui` | 13 | 15 | Body default: rows, buttons, menus, inspector rows |
+| `title` | 15 | 17 | Thread, card and sheet titles |
+| `reading` | 15 / 24 | 17 / 26 | Agent replies and user messages (`.md`), max **68ch** per paragraph |
+| `code` | 13 / 20 | 14 / 20 | Code blocks and inline code |
+| `input` | 16 | 16 | Phone inputs (stops iOS focus zoom) |
+| `heading` / `display` | 22 / 28 | 28 / 28 | Home and empty-state headlines / the greeting |
+
+- Weights 400, 500 and 600 only, and a weight never changes on hover, focus or selection (the lint rejects `hover:font-…`, `data-[…]:font-…`).
+- The UI uses tabular figures (`body { font-variant-numeric: tabular-nums }`), so ticking timers keep their width; prose in `.md` keeps proportional figures. Paragraphs use `text-wrap: pretty`.
+- Line heights: `--leading-caption` … `--leading-heading` tokens; text tokens carry size only.
+
+### Spacing, radii, elevation (ADR 0048 A2, report 4.3)
+- 4 px grid, 8 px rhythm: 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48 (Tailwind's `--spacing` is 4 px).
+- Layout tokens: `--sidebar-w` 260 (220–360), `--inspector-w` 340 (260–480), `--row-h` 28, `--turn-gap` 32, `--block-gap` 12, `--reading-max` 68ch, `--code-max` 90ch, `--tap-min` 44.
+- Radii, concentric (outer = inner + padding): `rounded-xs` 4 (badges, inline code), `-sm` 6 (selection, chips, small buttons), `-md` 8 (buttons, inputs, menu items), `-lg` 12 (cards, popovers), `-xl` 16 (composer, user message, palette), `-2xl` 20 (phone sheets), `rounded-full` for pills and the send button. Arbitrary `rounded-[…]` fails the gate. No `corner-shape: squircle` (not in stable Safari).
+- Two shadows: `--shadow-soft` (composer, cards on hover) and `--shadow-elevated` (popovers, dialogs, sheets); `--shadow-chip` and `--shadow-pill` for small raised controls.
+
+### Mac conventions in the web layer (ADR 0048 A3, report 6 items 1–4)
+- **Cursor:** the arrow everywhere; the pointing hand only for links that open a browser (`a[href^="http"]`, `target="_blank"`). `cursor-pointer` fails the craft lint.
+- **Selection:** chrome text cannot be selected (`html { user-select: none }`); message content (`[data-message-id]`, `.md`), code, diff lines, inputs and anything marked `data-selectable` can. ⌘A in a thread selects only message text. iPhone: no long-press callout on chrome.
+- **Hover:** filled buttons (`.btn`, `.btn-primary`, `.btn-danger-solid`) have no hover state, only a press; ghost and icon buttons, menu items and rows highlight. Every CSS hover sits in `@media (hover: hover)` (Tailwind's `hover:` already does), so touch never sticks.
+- **No beep:** `apps/web/src/utils/macKeys.ts` swallows printable keys and Backspace pressed outside an editable field (AppKit beeps for unhandled keys). Tab, Enter, Space, arrows, Escape and modifier shortcuts keep their default.
+- **Scroll:** `overscroll-behavior: none` on the page, `contain` on nested scrollers (`.thin-scroll`); one scroll container per pane.
+
+### Launch without a flash (ADR 0048 A4, report 6 item 7)
+- **Background first:** `index.html` paints the canvas colour (#131316 dark, #fbfcfd light) in an inline style before any CSS loads; the Mac window, the iPhone `HubBackground` colour and the splash use the same values.
+- **Reveal on paint:** the page posts `{cmd: "firstPaint"}` two animation frames after the first render (`apps/web/src/utils/firstPaint.ts`) to `lukaMac` or `lukaApp`. The Mac window waits on screen at alpha 0 with WebKit's occlusion detection off (otherwise WebKit pauses rendering and the message never comes), then appears; a 1.5 s timeout is the fallback. The iPhone web view stays at opacity 0 until the same message, with an 800 ms fallback after load; the "Connecting" view appears only if that takes over 1 s.
+- **Proof:** `node ops/qa/launch-probe.mjs --runs 10` compiles the Mac app, cold-launches it 10 times against a throwaway hub and samples every frame for 2.5 s after the window appears. On 2026-12-11: 10/10 launches, 0 light frames, median 300 ms to window.
+- Mac and iPhone apps need OS 26.2 or later.
+
+### Thread status: five states (ADR 0048 A5, report 5.2)
+Every thread is in exactly one state, decided by the hub (`apps/server/src/threadStatus.ts`), stored in `thread_status` so it survives a restart, and served with `GET /api/runs/active` as `threadStatuses` (idle threads are left out).
+
+| State | Enters when | Leaves when | Sidebar group, glyph, title, trailing |
+|---|---|---|---|
+| Working | a run starts | the run ends | Running · 10 px grey ring spinner (1 turn / 1.2 s, still under Reduce Motion) · 400 · elapsed `1m 42s` |
+| Needs you | the run's last reply asks a question or proposes a kickoff plan | Luka replies or answers, or a new run starts | Needs you · 8 px amber dot, one pulse on entry · 600 · none |
+| Done–unreviewed | the run ends cleanly | the run footer is on screen for 1 s (`POST /api/threads/:id/status {event:"reviewed"}`) | Done · 6 px `fg` dot · 600 · relative time |
+| Error | the run fails, or the hub restarts during it | the error is on screen for 1 s, or a new run starts | Needs you · red `!` · 400 · relative time |
+| Idle | Luka stopped the run, or any of the above settled | a run starts | Earlier · no glyph · 400 · relative time |
+
+### Sidebar rows v2 (ADR 0048 B1, report 5.2)
+- **Anatomy:** every thread and project row is `--row-h` (28 px) on the Mac and `--tap-min` (44 px) on touch, marked `data-craft="sidebar-row"`: [12 px status slot] [title, one line, truncated] [trailing meta]. On hover the meta gives way to one **⋯** button (Rename, Delete). Selection is `surface-selected` and never changes the weight.
+- **Status comes only from the hub** (`threadStatuses`, plus a live run from the same endpoint). The client derives nothing: the question, live step, plan progress, agent, worktree changes and proposals are detail in the row's native tooltip and its screen-reader text.
+- **Projects:** names in 600, no icon tiles. An optional 6 px colour dot sits in the status slot when Luka picks one (⋯ on the project row; iris, blue, teal, green, rose, slate; never amber). The trailing glyph shows the project's most urgent thread state. Uncommitted changes, branches to merge, proposals and pending Grok replies are in the tooltip, never in colour.
+- **Colour at rest:** amber marks Needs you; the red `!` and project dots are allowed colour (`data-craft-allow-color`), everything else is grey. The craft gate checks 28 px rows and no other colour at rest against a sample hub that has every state.
+
+### Needs you and Running (ADR 0048 B2, report 5.2)
+- **Top of the sidebar:** a **Needs you** row (amber dot, amber count) and a **Running** row (spinner, grey count) sit above the project tree, each with its threads under it, oldest first. Both hide when empty. Errors are not counted as Needs you; they stay in their project with the red `!`.
+- **Project tree:** a chevron opens or closes a project (remembered). The active project and any project with a non-idle thread start open. A closed project shows its most urgent thread state in the trailing slot, so status bubbles up. An open project lists up to 8 threads, then "Show N older…".
+- **⌘⌥A** opens the next thread that needs you, oldest first, and wraps around. With none it says "Nothing needs you right now".
+- **Dock and iPhone badge:** the number of threads that need you. The Mac shell polls `GET /api/needs-you` every 15 s, so the badge stays right with the window closed; the web app also posts the count over the bridge (`needsYou`). The iPhone app sets the app icon badge when badges are allowed.
+- **Home:** the same Needs you and Running lists open Home, above the inbox (whose chip is now **Follow up**).
+- **`GET /api/needs-you`** returns `{count, items}`; each item has the thread, project, wait (`question` or `plan`), a one-line detail and since when it has waited.
+
+### Menu bar Needs you (ADR 0048 B3)
+- **Count:** the Mac menu bar icon shows the Needs-you count next to it, the same number as the Dock badge. The old `?`/`!` title marks are gone.
+- **Dropdown:** **Needs you** first, oldest first. Each thread row shows its title (amber dot), with the project and one line as the subtitle. One click opens the thread in the app.
+- **One-click answers** sit indented under their thread. Luka's rule: a plan approval (**Approve plan**, repo projects only, as "Start building" in the app) or **one single-choice question with two or three options** (the recommended option is marked). Anything else only opens.
+- **How it answers:** `POST /api/needs-you/:threadId/answer {messageId, choice}` sends the same turn the app sends (the question card's reply, or the Start building prompt with Edit mode and a worktree), so the app never needs to open. A stale message gets 409, and a choice that isn't offered gets 400. If an answer fails, the Mac posts a notification and opens the thread.
+
+### Sidebar behaviours (ADR 0048 B4, report slice 8)
+- **Order:** Home, Needs you, Running, **Pinned**, then **Projects** (Scratch last).
+- **Thread ⋯ menu:** Pin or Unpin, Rename (F2), Move to project…, Archive or Restore, Delete (confirmed in place).
+- **Pinned** threads leave their project's list and stay in pin order. Pinning, archiving and moving never reorder threads by recency.
+- **Archive** takes a thread out of every list (sidebar, Needs you, Running, Home, the Dock and menu bar counts). The filter still finds it, marked "Archived" in its tooltip.
+- **Filter:** the funnel next to Projects opens a field that matches every word of the title (case and accents ignored), live threads first. Escape clears it.
+- **Aging:** an open project shows its 8 newest threads, then "Show N older…".
+- **Width:** drag the right edge between 220 and 360 px. The width is remembered, and a double-click resets it to 264. Arrow keys nudge 8 px.
+- **Show and hide:** **⌃⌘S** (also in the Mac View menu as Toggle Sidebar) or ⌘B folds the sidebar to its rail. Below 900 px window width the sidebar hides and the menu button opens it as a drawer.
+- **Scratch:** a built-in project for brainstorming without a project. It is backed by the hub's own `.hub/scratch` folder, is always Ask, and never touches the Global Brain or a repo. A thread moves out of it with Move to project; a thread with its own worktree can't move.
+
+### First-run and empty states (ADR 0048 B5, report slice 9)
+Each empty surface follows NN/g: say what the thing is, then offer one primary action. The words live in `apps/web/src/utils/firstRun.ts`.
+- **Empty project** (open in the sidebar): "Threads are tasks you give an agent. Start one with ⌘N." Below it are **Start a thread** and a **Try a sample task** link. The sample opens a thread with a safe, read-only task in the message box, unsent. Each kind has its own sample: a repo tour, a Scratch brainstorm, or a Global Brain summary.
+- **Empty thread:** "What should the agent do?", one line saying a thread is one task for the agent, and three example prompts for this kind of project. A click puts the prompt in the message box.
+- **Home:** with nothing waiting or running, one line reads "No agents running. Start a thread from a project."
+- **Inspector:** empty Ideas says what an idea is and where to save one; empty Outputs already says what lands there.
+- **⌘N** starts a thread in the open project, or in the first repo when on Home. On the Mac it is File → New Thread.
+- Needs you and Running stay hidden until they have something in them.
+
+A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
+
+### Thread: turn anatomy and density (ADR 0048 C1, report 5.3)
+One agent turn always has the same shape (`apps/web/src/components/thread/`):
+- **Above the prose, folded:** "Thought for 12s" (thinking, timed from its first to its last chunk), then one activity row for every tool step: "Explored 8 files, 3 searches · Ran 3 commands · Edited 2 files". While the turn runs, the row adds the step running now. Rows are 13/16 `fg-3`, one line, opened by a click (a React collapsible, never `<details>`).
+- **Failed actions break out:** a failed command or edit gets its own red row ("Bash failed · npm test") that stays visible with the group folded, in every density; a failed read or search does not. More than two read "· N more failed" on the activity row.
+- **Edit chips:** "✎ ci.yml +12 −3" per changed file (r-lg, 44 px on touch); a click opens Changes on that file.
+- **Prose** is never folded, in any density. The agent's text arrives as deltas and only ever renders as prose.
+- **Run footer:** "Worked for 4m 12s · 11:42 · 2 files +52 −11 · tests ✓" (12/15, tabular) with **Review changes**, and on the last reply **Save what we learned** until the thread is distilled. Stopped and failed runs read "Stopped after…" / "Failed after…". The run's duration is saved with the reply (`durationMs`), so it survives a reload.
+- **Density** (header **▤ Normal ▾**, **⌃O** cycles): **Summary** hides the thinking and activity rows, **Normal** (default) folds them, **Verbose** opens every step and adds the session summary card and the full changed-files list. Remembered per thread (Luka, 2026-12-11); new threads start Normal.
+- Turns are `--turn-gap` (32 px) apart, with no dividers.
+
+### Craft Lab (ADR 0048 A6)
+A hidden tuning panel for Luka: **⌥⌘⇧L** on the Mac, a **long press on the title** on iPhone (`apps/web/src/components/CraftLabPanel.tsx`).
+- **Colours:** any surface, text, accent or status token, as OKLCH L/C/H sliders for the current theme, with live contrast for the key pairs.
+- **Motion:** press scale (`--press-scale`, used by every press), appear duration (`--dur-appear`) and spring bounce (`--spring-bounce`, turned into a `linear()` easing in `--spring-soft`).
+- **Haptics:** the kind for each named event (`apps/web/src/craft/haptics.json`; call sites use `hapticFor(event)`). Changing one plays it.
+- **Live only:** edits go into one injected stylesheet and an in-memory haptic map. Closing the Lab removes both.
+- **Save:** `POST /api/craft/save`. The hub writes the values into `styles.css` and `haptics.json` in a throwaway worktree from `origin/main`, commits on `style/craft-lab-<time>` and opens a PR on Luka's personal GitHub. The craft gate checks contrast in CI. The live checkout never changes.
+
+### Point-and-note (ADR 0048 A7)
+Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Holding ⌥ outlines the element under the pointer in the accent colour.
+- **What it captures:** a PNG of the element's area, its component name and Luka's note. The Mac and iPhone shells take the PNG with WebKit's `takeSnapshot` (`craftSnapshot` bridge command); a browser draws the element through an SVG `foreignObject`.
+- **Component names:** the name comes from the nearest `data-craft` surface plus what was clicked, for example `composer > button "Send"`. Named surfaces: `sidebar`, `thread-header`, `message-list`, `composer`, `inspector`, `home`, `run-summary`, `question-card`, `kickoff-plan`, `craft-lab`. New major surfaces get a `data-craft` name.
+- **Where it goes:** `POST /api/findings/craft-note` keeps the PNG in `.hub/craft-notes/` and files a finding with invariant `craft`. Craft notes are taste calls, so they wait for Luka (`needs-luka`) and never enter the auto-run queue.
+- **Reading them:** a design session reads `GET /api/findings?invariant=craft` first.
+
+### Companion v2 "Soot" (ADR 0049, ADR 0048 E5, report 5.5)
+- **Character:** Soot, a round soot ball with two tufts, two big eyes and mitten hands, drawn on a 32 grid. Ink body (three UI greys) on both themes; eyes in `accent-text` lilac. No sparkles and no props.
+- **Amber means Needs you:** the eyes turn `attention` amber only in the `waiting` state. Failed eyes are flat and dim (`text-tertiary`).
+- **Expressions:** idle; working (eyes on the work: up for thinking, down for editing with tapping mittens, aside for the terminal, scanning for search); long run (`sitting`: one slow breath every six seconds, slow blinks); needs you (amber eyes, looks up, raised hand); done (happy eyes, hands up, one hop); failed (slumped, dim eyes).
+- **Rendering:** 32 pt on the composer edge, whole multiples of 32 px only, `image-rendering: pixelated`. The rig redraws only when a pose changes and not at all while hidden, off-screen or in a window that is not focused. Reduce Motion: one still pose per state.
+- **Source:** `design/mascot/v2/soot.mjs` is the art; `node design/mascot/v2/build-rig.mjs` writes the rig's `atlas.png` and `parts.ts`. The motion spec is `apps/web/src/mascot/rig/motion.ts`. Try every state in the Mascot Lab (`⌘K → Open Mascot Lab`).
+- **What it says:** only five run events make a pill, each in plain words built from the event (`apps/web/src/utils/companionEvents.ts`): started ("On it"), a change of step ("Reading auth.ts", "Running npm test"), needs you ("Needs you · 2 questions"), failed ("Bash failed · npm test") and done ("Done · 2 files changed"). No word lists, no exclamation marks. A thread that comes into view mid-run says nothing; one that waits says "Needs you".
+- **How often:** one started or step pill per 30 s, and a burst becomes one pill with the latest step. Needs you, Done and Failed show at once. Nothing shows within 1.5 s of a keystroke in the composer; what was held back shows after (`apps/web/src/utils/companionPolicy.ts`).
+- **Needs you is the amber pill:** `attention-tint` with a 1 px `attention` ring; every other pill is neutral with a status dot. Increase Contrast gives pills a 1 px outline.
+- **Long runs:** after 12 s of a run the companion stops walking and sits (`sitting`) until the run ends; progress lives in the waiting line.
+- **On / Quiet / Off:** Settings → Preferences → Companion, and a right-click on the companion (which also has **Hide for this session**). Quiet speaks only for Needs you, Done and Failed. Off removes it from the composer edge. Stored on the device as `hub.companion.mode`; On is the default.
+- **VoiceOver** hears only Needs you, Done and Failed. Hovering the companion shows the last status and "Companion · On · Change in Settings".
+- **Check:** `ops/qa/scripts/companion-behaviour.mjs` replays a 44 s run in headless Chrome and checks all of the above, plus main-thread CPU with the window in the background.
+- **Not built:** the one-time greeting for a first-time user, and the optional flavour line with its "Plain status" switch (the companion is always plain).
+
+### App icon (ADR 0048 E6, report 5.1)
+- **Motif:** the head of Soot, the companion, sitting on the bottom edge of an iris field with amber eyes (the "Peek" variant; Luka picked it from three on 2026-12-11). The amber is `attention`, the same colour as Needs you. No text, no outline ring, no sparkle.
+- **Source:** `node design/icon/build.mjs` draws the icon from the companion's own pixels (`design/mascot/v2/soot.mjs`) and writes `design/icon/AppIcon.icon`, an Icon Composer document with an iris gradient fill, a head layer (eyes cut out) and an amber-eye layer. In Dark the system draws its own dark field, so the head turns iris; in the tinted looks the head is white and the eyes drop out.
+- **Where it goes:** the iPhone target compiles `AppIcon.icon` directly (`apps/ios/project.yml`). `ops/build-mac-app.mjs` compiles it with Xcode's `actool` (layered `Assets.car` plus `AppIcon.icns`), and on a Mac without Xcode falls back to an `.icns` from `design/icon/AppIcon-mac-512.png`. The web icon, favicon and home-screen PNGs in `apps/web/public` are the same layers, flat.
+- **Review sheets:** `node design/icon/review.mjs` renders every appearance at 1024, 32 and 16 px and a Dock mock with Apple's `ictool`. To adjust the glass by hand, open `design/icon/AppIcon.icon` in Icon Composer; a later `build.mjs` run overwrites it.
 
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
@@ -58,10 +197,65 @@ System SF stack (`-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI"`); mono
 - **Access token** (HUB_TOKEN) sits in a `<details>` under Inspector → Status.
 
 ### Markdown
-Assistant messages and STATE.md render through `react-markdown` + `remark-gfm` (no raw HTML). Code blocks get a language label and a copy button, links open in a new tab, and tables scroll horizontally.
+Thread replies render through **Streamdown** (ADR 0048 C2); STATE.md and other documents still use `react-markdown`. Both use `remark-gfm`, never render raw HTML, and share the same `.md` typography: Streamdown's own styled renderers are replaced by the plain tags. Code blocks get a language label and a copy button, links open in a new tab, `file://` links become file chips, and tables scroll horizontally.
+
+### Streaming (ADR 0048 C2, report 5.3)
+- **Blocks:** the reply is split into top-level blocks (`splitMarkdownBlocks`); finished blocks are memoized and only the open tail is healed (`remend`) and re-parsed. A table's header row is held back until its `|---|` row arrives, so no raw `| Run |` line flashes.
+- **Word buffer:** streamed text is released in whole words, at most once per animation frame, at about one word per 10 ms, and faster when behind so the screen is never more than ~250 ms behind the model (`useSmoothText`). An unfinished last word waits for its space. A hidden window gets everything at once.
+- **Finished turns don't re-render** while the next one streams: rows get stable callbacks, and live data (git status, account state) only reaches the turn that uses it.
+- **Proof:** the craft gate's `stream-perf` check streams a fixture turn through the agy replay and fails on any main-thread task over 50 ms or any render of a finished turn (20 s in CI; `npm run craft -- --stream-seconds 120` for the full two minutes). `ops/qa/scripts/streaming.mjs` shoots a Markdown answer mid-stream for the gallery.
+
+### Waiting timeline and run notifications (ADR 0048 C4, report 5.5 and P6)
+A running turn has **one live status line**, at its end (`WaitingLine`, logic in `utils/waitingTimeline.ts`). Its 18 px box is there from the send, so the line appearing never moves the reply. Time counts from the send. Only the model's own events count (thinking, a step, reply text). The hub's run, route and narration events don't, so a stalled model is named even while the hub is busy.
+
+| Since send | The line says |
+|---|---|
+| 0–1 s | nothing (your message and the empty turn are the feedback) |
+| 1 s, no model event yet | "Starting Claude Code…" (shimmer on the text); once shown it stays at least 0.5 s |
+| 1–10 s | the running step in plain words ("Reading package.json", "Running npm test"); nothing while thinking or reply text is visibly arriving, since that already shows progress |
+| over 10 s | `Working · 0:42 · Running npm test · 12 steps` (the clock only goes up; no ETA, no %) |
+| 60 s without a model event | "Still waiting on the model · 1m 02s" |
+
+- It re-renders only itself, exactly when the text changes, so thresholds land within a frame. Screen readers hear the starting line and a stall, not the clock.
+- The turn's rows are the record, not the status: while streaming, the activity row shows the step counts without the current step, and there is no phase track or "last event" heartbeat any more.
+- **Notifications** (Luka's choice, 2026-12-11): **Needs you** and **failed** always notify, **done** only for runs over 60 s, and never while Luka is looking at that thread (window in front and focused, thread open). Inside the Mac and iPhone apps they are on unless switched off in Inspector Preferences. The Mac turns them into native notifications and the iPhone app now does too (`notify`). Tapping one opens the thread (`thread:<id>`). The iPhone only notifies while its page is alive; push for a closed app needs APNs (not built).
+- **Proof:** `ops/qa/scripts/waiting-timeline.mjs` replays fixtures that stay silent for 0.5, 2, 15 and 70 s and checks the line against the table within ±100 ms. Unit tests cover the same table.
+
+### Cards that wait for Luka (ADR 0048 C5, report 5.3 cards)
+A card that needs an answer looks the same everywhere: an amber `attention` 1 px ring and an `attention-tint` header strip (the colour Needs you uses in the sidebar).
+
+- **Question card** (`InteractiveQuestionCard`): each question's options are full-width rows with a number (1–9), then a row for typing your own answer. The typed-answer row is always there, so choosing it never grows the card. Sending, an error and the key hint share one footer line. **The card's height doesn't change from its first paint until it's answered.**
+- **Keyboard:** the card takes focus when it appears, if nothing is being typed (pointer devices only; a phone keeps its focus). Number keys pick in the current question, and a single-choice pick moves to the next question. ⏎ sends once every question has an answer. Esc goes to the composer, and any other letter starts a typed reply there ("type to steer"). On iPhone the numbers are hidden and every row is at least 44 pt.
+- **Answered:** the card collapses to one line, "You chose: Device time zone · Widget · 7:07 PM", with every question and answer in its tooltip and accessible name.
+- **Plan approval** (`KickoffPlanCard`): while waiting it has the same ring and strip and reads "First plan · Waiting for your approval". ⏎ starts building and Esc goes to the composer. It's the target of a Needs-you jump once its questions are answered.
+- The reply text is built in one place (`utils/questionCard.ts#formatAnswerReply`). The menu bar's one-click answer (`menuAnswerTurn`) is pinned to it by a test.
+- **Not built yet:** "generating" and "missing" states on the file card (outputs only arrive when a run ends), and number keys on the approval card.
+- **Proof:** `ops/qa/scripts/question-card.mjs` answers a two-question card with the keyboard alone and checks that the height holds, the record line, Esc and type-to-steer, and the 44 pt rows at 390.
+
+### Composer: queue, steer, stop (ADR 0048 C6, report 5.5)
+- **While an agent runs:** ⏎ queues the message as a chip above the composer. ⌘⏎ (Ctrl+⏎) stops the run and sends the message at once (Luka's choice). Esc stops the run, from the composer or anywhere in the thread unless a field, card, menu or dialog takes the key. The placeholder says all three. Idle: ⏎ and ⌘⏎ send, ⇧⏎ is a new line, and ↑ in an empty composer brings back the last prompt. `utils/composerKeys.ts` holds the mapping.
+- **Queued chips** (`components/composer/QueueChips.tsx`) sit above the composer, accent-tinted, with Stop & send, ✎ and ✕. ✎ moves the text back into the composer. They go out in order when the run ends.
+- **Controls stay put:** one primary slot (Send, Stop or Sending) and no extra Queue button. The mic keeps its 32 px slot while dictating, with the timer and transcription progress floating above it. Recent recordings sit at the start of the right-hand group, so appearing there moves nothing.
+- The field grows with `field-sizing: content` up to 200 px; there's no JS autosize.
+- **Proof:** the craft gate's `composer` check (enforced) records every control's x position while idle, running and dictating (Chrome's fake microphone), and requires them to be equal. It also checks that ⏎ queues an editable chip, that ⌘⏎ steers, and that Esc stops the agent within 300 ms of the keypress (72 ms locally).
+
+### Scroll pinning (ADR 0048 C3, report 5.3 and P11)
+- **Following:** the thread follows a stream only while pinned to the bottom. Any upward intent stops it: a wheel or touch move of 1 px, ↑ / PageUp / Home, or dragging the scrollbar up (`useThreadScrollLock`). Scrolling back within 28 px of the bottom, End, or **Jump to latest** pins it again.
+- **Jump to latest:** a pill above the composer while not pinned ("Streaming…" during a run), committed within 100 ms of leaving the bottom.
+- **Anchoring of our own:** the thread scroller sets `overflow-anchor: none` and keeps the line at the top of the viewport still itself. WKWebView only gains native scroll anchoring in Safari 27, and one implementation everywhere is what the craft gate can prove. The anchor is the small element under the top edge, kept as its offset from the content's top. Any layout change that moves it (edit chips or the thought row appearing, the live header folding when the turn finishes, a fold row opening, an off-screen turn rendering) is taken out of `scrollTop` in a ResizeObserver, before the frame paints. This is the same approach as `use-stick-to-bottom`, without the dependency.
+- **Stable rows:** a finished turn keeps its DOM. Streamdown stays in its block renderer after the stream ends, and a stopped turn's reloaded row keeps its local key, so the anchor survives the finish.
+- **Old turns:** finished turns use `content-visibility: auto; contain-intrinsic-size: auto 500px`. The thread uses no native `<details>` (Safari 18 breaks it under `content-visibility`).
+- **Proof:** the craft gate's `stream-shift` check scrolls up 400 px during a fixture stream that keeps adding rows above the reader's line and fails on any move over half a pixel, including when the run is stopped. It also checks that a 1 px wheel stops following and that the pill comes within 100 ms. `thread-open` times a 500-turn thread from click to its newest turn painted (budget 500 ms).
+
+### Inspector shell (ADR 0048 D1, report 5.4)
+- **Frame:** a right-edge panel, 340 px by default, 260–480 px with a 6 px drag handle on its leading edge (arrow keys nudge 8 px, double-click resets to 340). It pushes the thread when the window is at least 1100 px wide and overlays it (with the elevated shadow) from 1024 to 1099 px. Below 1024 px it stays a sheet (iPhone bottom sheet, iPad right sheet).
+- **Per project:** `{open, width, view}` is saved per project in `localStorage` under `luka_hub_inspector:<projectId>` (`utils/inspectorPrefs.ts`); the WKWebView keeps it across launches. It starts closed.
+- **Keys:** ⌥⌘I shows or hides it, instantly. ⌥⌘1–4 open Changes, Files, Context and Health. On the Mac the View menu's **Show Inspector / Hide Inspector** (⌥⌘I) does the same and its title follows the page.
+- **Motion:** only a pointer click on the toolbar button animates the width, with `--dur-inspector` (0.3 s) and `--ease-inspector`; keys, drags and Reduce Motion are instant. The feel session owns the curve.
+- **Proof:** the craft gate's `inspector` check (enforced): ⌥⌘I opens at 340 px with no running animation, the handle's arrow keys widen it, a reload keeps open and width for the project, ⌥⌘I closes with no animation, and a toolbar click runs the spring.
 
 ### Frontend stack
-- React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown`.
+- React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).
 - iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.
 
 ---
@@ -72,7 +266,7 @@ Assistant messages and STATE.md render through `react-markdown` + `remark-gfm` (
 - **Laptop / Desktop (`>= 1024px`)**:
   - **Left Rail (`248px`)**: Home ("Company Hub") button, Workspace switcher (`Global Brain` + registered repos), `+ New Thread`, thread list, theme toggle, Tailscale identity/connection pill (`/api/me`).
   - **Center Canvas (`flex-1`, `max-w-3xl` stream)**: Active thread header (`workspace · branch/mode`) + unified multi-agent timeline + floating composer with Agent Status Bar.
-  - **Collapsible Right Inspector (`340px`)**: Three tabs:
+  - **Collapsible Right Inspector (`340px`, see "Inspector shell" above)**: Changes, Files, Context and Health (formerly):
     1. **Brain** (`STATE.md`, Ideas, ADRs, manual `Sync Brain` button)
     2. **Diff / Worktree** (changed files, unified hunks, `Discard`, `Local Commit`, `Merge worktree → main`)
     3. **Usage & Tools** (honest agent status, turn counts, context bundle sources, host tools `gh` & Cloudflare)

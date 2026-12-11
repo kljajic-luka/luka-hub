@@ -154,14 +154,14 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-dialog fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--bg-elevated)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-8 sm:rounded-2xl sm:pt-0 sm:pb-0"
+          className="anim-dialog fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface-overlay pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-8 sm:rounded-xl sm:pt-0 sm:pb-0"
         >
-          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-hairline bg-surface-overlay px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
             <div className="min-w-0">
-              <Dialog.Title className="truncate text-[15px] font-semibold text-[var(--text-primary)]">
+              <Dialog.Title className="truncate text-title font-semibold text-fg">
                 {output.title}
               </Dialog.Title>
-              <p className="truncate font-mono text-[11.5px] text-[var(--text-muted)]">
+              <p className="truncate font-mono text-caption text-fg-3">
                 {output.filename} · {output.kind}
                 {output.agent ? ` · ${output.agent}` : ""}
               </p>
@@ -174,7 +174,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                     type="button"
                     data-active={mdMode === "rendered" ? "true" : undefined}
                     onClick={() => setMdMode("rendered")}
-                    className="hit-44 px-2 text-[12px]"
+                    className="hit-44 px-2 text-meta"
                   >
                     Read
                   </button>
@@ -182,7 +182,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                     type="button"
                     data-active={mdMode === "raw" ? "true" : undefined}
                     onClick={() => setMdMode("raw")}
-                    className="hit-44 px-2 text-[12px]"
+                    className="hit-44 px-2 text-meta"
                   >
                     Raw
                   </button>
@@ -232,7 +232,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                   }
                 >
                   {copyStatus === "copied" ? (
-                    <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                    <Check className="h-3.5 w-3.5 text-success-fg" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
@@ -261,7 +261,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                   type="button"
                   disabled={deleting}
                   onClick={() => void handleDelete()}
-                  className={`btn btn-sm ${confirmDelete ? "btn-danger" : "btn-ghost text-[var(--status-err)]"}`}
+                  className={`btn btn-sm ${confirmDelete ? "btn-danger" : "btn-ghost text-danger-fg"}`}
                   aria-label={confirmDelete ? `Tap again to delete ${output.filename}` : `Delete ${output.filename}`}
                   title={confirmDelete ? "Tap again to delete" : "Delete output"}
                 >
@@ -278,9 +278,9 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
             </div>
           </div>
 
-          <div className="flex-1 overflow-auto bg-[var(--bg-canvas)] sm:p-6">
+          <div className="flex-1 overflow-auto bg-surface-canvas sm:p-6">
             {error && (
-              <div className="m-4 rounded-xl bg-[var(--bg-card)] px-4 py-3 text-[13px] text-[var(--status-err)]">
+              <div className="m-4 rounded-lg bg-surface-raised px-4 py-3 text-ui text-danger-fg">
                 {error}
               </div>
             )}
@@ -290,7 +290,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                 <img
                   src={contentUrl}
                   alt={output.title}
-                  className="max-h-full max-w-full rounded-xl object-contain shadow-[var(--shadow-soft)]"
+                  className="max-h-full max-w-full rounded-lg object-contain shadow-[var(--shadow-soft)]"
                 />
               </div>
             )}
@@ -301,7 +301,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                   title={output.title}
                   src={contentUrl}
                   sandbox="allow-scripts"
-                  className={`h-full rounded-xl bg-white shadow-[var(--shadow-soft)] transition-[width] duration-200 ${
+                  className={`h-full rounded-lg bg-white shadow-[var(--shadow-soft)] transition-[width] duration-200 ${
                     viewport === "mobile" ? "w-[390px] max-w-full" : "w-full"
                   }`}
                 />
@@ -309,16 +309,16 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
             )}
 
             {output.kind === "report" && (
-              <div className="min-h-full bg-[var(--bg-surface)] px-4 py-4 sm:mx-auto sm:min-h-0 sm:max-w-3xl sm:rounded-xl sm:p-6 sm:hairline">
+              <div className="min-h-full bg-surface-raised px-4 py-4 sm:mx-auto sm:min-h-0 sm:max-w-3xl sm:rounded-lg sm:p-6 sm:hairline">
                 {loading ? (
-                  <p className="text-[13px] text-[var(--text-muted)]">Loading report…</p>
+                  <p className="text-ui text-fg-3">Loading report…</p>
                 ) : textContent !== null ? (
                   isMarkdown && mdMode === "rendered" ? (
                     <div className="break-words">
                       <Markdown>{textContent}</Markdown>
                     </div>
                   ) : (
-                    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed text-[var(--text-primary)]">
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-meta leading-relaxed text-fg">
                       {textContent}
                     </pre>
                   )
@@ -328,7 +328,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
 
             {output.kind === "file" && (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-                <p className="text-[14px] text-[var(--text-secondary)]">
+                <p className="text-ui text-fg-2">
                   Binary/custom output ({output.mimeType})
                 </p>
                 <a href={contentUrl} download={output.filename} className="btn btn-primary btn-sm">

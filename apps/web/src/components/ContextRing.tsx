@@ -96,10 +96,10 @@ export function ContextRing({
 
   const strokeColor =
     fraction >= 0.9
-      ? "var(--status-err)"
+      ? "var(--color-danger)"
       : fraction >= 0.75
-        ? "var(--status-warn)"
-        : "var(--accent)";
+        ? "var(--color-attention)"
+        : "var(--color-fg-2)";
 
   const radius = 7;
   const circumference = 2 * Math.PI * radius;
@@ -124,7 +124,7 @@ export function ContextRing({
           type="button"
           title={`${headline} · ${detail}`}
           aria-label={`Session context: ${headline}`}
-          className="hit-44 inline-flex h-8 min-w-[32px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] px-1.5 text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] data-[state=open]:bg-[var(--bg-hover)]"
+          className="hit-44 inline-flex h-8 min-w-[32px] shrink-0 items-center justify-center gap-1.5 rounded-md px-1.5 text-caption font-medium text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover"
         >
           <svg
             width="18"
@@ -138,7 +138,7 @@ export function ContextRing({
               cy="9"
               r={radius}
               fill="none"
-              stroke="var(--bg-active)"
+              stroke="var(--color-surface-selected)"
               strokeWidth="2.2"
             />
             <circle
@@ -167,22 +167,22 @@ export function ContextRing({
           className="menu anim-pop w-[min(21rem,calc(100vw-24px))] p-3"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+            <span className="text-meta font-semibold text-fg">
               Session context
             </span>
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5 text-caption text-fg-3">
               <span
-                className={`dot ${sessionId ? "bg-[var(--status-ok)]" : "bg-[var(--text-subtle)]"}`}
+                className={`dot ${sessionId ? "bg-fg-2" : "bg-fg-3"}`}
               />
               {sessionId ? "Resuming CLI session" : "Fresh session"}
             </span>
           </div>
 
           <div className="mt-2.5">
-            <div className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+            <div className="text-meta font-medium text-fg-2">
               {headline}
             </div>
-            <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-[var(--bg-active)]">
+            <div className="mt-1.5 h-[5px] w-full overflow-hidden rounded-full bg-surface-selected">
               <div
                 className="h-full rounded-full transition-[width] duration-300"
                 style={{
@@ -191,11 +191,11 @@ export function ContextRing({
                 }}
               />
             </div>
-            <div className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">{detail}</div>
+            <div className="mt-1.5 text-caption text-fg-3">{detail}</div>
           </div>
 
           {ctxUsage && (ctxUsage.outputTokens || cacheTokens > 0) && (
-            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--text-subtle)]">
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-caption text-fg-3">
               {cacheHitPct !== null && (
                 <span>
                   Cached: {formatTokens(ctxUsage.cacheReadTokens ?? 0)} ({cacheHitPct}%)
@@ -208,7 +208,7 @@ export function ContextRing({
           )}
 
           {contextBudget && (
-            <div className="mt-2.5 border-t border-[var(--border-hairline)] pt-2 text-[11.5px] text-[var(--text-subtle)]">
+            <div className="mt-2.5 border-t border-hairline pt-2 text-caption text-fg-3">
               {contextBudget.injectionMode === "global-only"
                 ? `Layer 1 Global Brain (${formatChars(contextBudget.usedChars)}) + repo AGENTS.md`
                 : contextBudget.injected === false
@@ -245,7 +245,7 @@ export function ContextRing({
                       ? "Wait for the current turn to finish before resetting"
                       : "Drop CLI conversation ID and start blank on next turn"
                   }
-                  className="btn btn-ghost btn-sm min-h-[44px] justify-center text-[var(--text-secondary)] sm:min-h-0"
+                  className="btn btn-ghost btn-sm min-h-[44px] justify-center text-fg-2 sm:min-h-0"
                 >
                   <RotateCcw className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
                   {resetting ? "Resetting…" : "Start fresh"}

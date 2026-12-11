@@ -1,0 +1,174 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  html, body { margin: 0; background: #0d0d10; }
+  canvas { display: block; }
+</style>
+<canvas id="c"></canvas>
+<script src="sprites.js"></script>
+<script>
+  const q = new URLSearchParams(location.search);
+  const which = q.get("sheet") || "A";
+  const W = 1600, H = which === "compare" ? 1180 : 1240, DPR = 2;
+  const cv = document.getElementById("c");
+  cv.width = W * DPR; cv.height = H * DPR; cv.style.width = W + "px"; cv.style.height = H + "px";
+  const ctx = cv.getContext("2d");
+  ctx.scale(DPR, DPR);
+  ctx.imageSmoothingEnabled = false;
+  const T = TOKENS;
+  const font = (px, weight = 400) => `${weight} ${px}px -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif`;
+  const text = (s, x, y, px = 13, color = T.textSecondary, weight = 400, align = "left") => {
+    ctx.font = font(px, weight); ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = "alphabetic"; ctx.fillText(s, x, y);
+  };
+  const rr = (x, y, w, h, r, fill, stroke) => {
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+  };
+  const label = (s, x, y) => text(s.toUpperCase(), x, y, 11, T.textTertiary, 600);
+  const spr = (d, name, way, x, y, scale, eye) => drawSprite(ctx, d.frames[name], way, x, y, scale, eye);
+
+  function iconTile(d, x, y, size) {
+    // Squircle-ish preview only; the real icon is drawn in step 2.
+    const g = ctx.createLinearGradient(0, y, 0, y + size);
+    g.addColorStop(0, "#6a5fd0"); g.addColorStop(1, "#3f358f");
+    rr(x, y, size, size, size * 0.225, g);
+    const s = Math.max(1, Math.floor((size * 0.78) / 16));
+    const off = (size - 16 * s) / 2;
+    // Centre the sprite's ink box, not its 16-grid, so it sits optically centred.
+    const f = d.frames.idle; let top = 16, bot = 0;
+    f.g.forEach((r, j) => { if (/[^.]/.test(r)) { top = Math.min(top, j); bot = Math.max(bot, j); } });
+    const dy = ((15 - bot) - top) / 2 * s;
+    drawSprite(ctx, f, "icon", Math.round(x + off), Math.round(y + off + dy), s);
+  }
+
+  function composer(d, x, y, w, frame, pill, pillAmber, theme = "dark", way = "ink") {
+    const dark = theme === "dark";
+    rr(x - 24, y - 70, w + 48, 170, 12, dark ? T.canvas : T.lightCanvas);
+    rr(x, y, w, 76, 14, dark ? T.raised : T.lightRaised, dark ? "rgba(255,255,255,.07)" : "rgba(0,0,0,.08)");
+    text("Ask, or steer the running agent…", x + 16, y + 30, 15, dark ? T.textTertiary : "#6b6b73");
+    text("Claude Code ▾    Plan ▾    luka-hub ▾", x + 16, y + 58, 12, dark ? T.textTertiary : "#6b6b73");
+    spr(d, frame, way, x + 22, y - 32, 2);
+    if (pill) {
+      ctx.font = font(12, 500);
+      const pw = ctx.measureText(pill).width + 20;
+      rr(x + 64, y - 27, pw, 22, 11, pillAmber ? (dark ? T.attentionTint : "#fff3d6") : (dark ? T.hover : "#ebebee"), pillAmber ? T.attention : null);
+      text(pill, x + 74, y - 12, 12, pillAmber ? (dark ? T.attention : "#8a5a00") : (dark ? T.textSecondary : "#3c3c44"), 500);
+    }
+  }
+
+  function directionSheet(d) {
+    ctx.fillStyle = T.sidebar; ctx.fillRect(0, 0, W, H);
+    text(`${d.key} · ${d.name}`, 48, 70, 34, T.textPrimary, 700);
+    text(d.line, 48, 100, 15, T.textSecondary);
+    text("Companion v2 · character option · 16 × 16 art pixels, whole-number scaling only · palette from the craft tokens", 48, 124, 12, T.textTertiary);
+
+    // Hero
+    rr(48, 150, 420, 420, 16, T.canvas, "rgba(255,255,255,.07)");
+    spr(d, "idle", "ink", 48 + 50, 150 + 50, 20);
+    label("Idle, 20× zoom", 64, 554);
+
+    // Sizes
+    label("Real sizes (16 · 32 · 64 pt) on the dark and light canvas", 500, 166);
+    [["dark", T.canvas], ["light", T.lightCanvas]].forEach(([t, bg], k) => {
+      const x = 500 + k * 280, y = 180;
+      rr(x, y, 260, 120, 12, bg, "rgba(255,255,255,.07)");
+      spr(d, "idle", "ink", x + 24, y + 80, 1);
+      spr(d, "idle", "ink", x + 64, y + 64, 2);
+      spr(d, "idle", "ink", x + 130, y + 32, 4);
+      text("16", x + 24, y + 112, 10, t === "dark" ? T.textTertiary : "#6b6b73");
+      text("32", x + 72, y + 112, 10, t === "dark" ? T.textTertiary : "#6b6b73");
+      text("64", x + 154, y + 112, 10, t === "dark" ? T.textTertiary : "#6b6b73");
+    });
+
+    // Palette
+    label("Palette", 1090, 166);
+    const sw = [["body", WAYS.ink.b], ["shade", WAYS.ink.s], ["light", WAYS.ink.l], ["eye · accent-text", T.accentText], ["needs you · attention", T.attention], ["failed · text-tertiary", T.textTertiary]];
+    sw.push(d.key === "C" ? ["pupil · surface-canvas", T.canvas] : ["glint · white", "#ffffff"]);
+    sw.forEach(([n, c], i) => {
+      const x = 1090 + (i % 2) * 230, y = 182 + Math.floor(i / 2) * 32;
+      rr(x, y, 22, 22, 4, c, "rgba(255,255,255,.12)");
+      text(`${n}  ${c}`, x + 32, y + 16, 12, T.textSecondary);
+    });
+
+    // In place
+    label("Where it lives: on the composer's top edge, 32 pt", 500, 336);
+    composer(d, 524, 420, 460, "work1", "Reading auth.ts · 0:42", false);
+    composer(d, 1068, 420, 460, "needs", "Needs you · approve npm install?", true);
+
+    // Expressions
+    label("Expression set (these six stills are also the Reduce Motion frames: they swap with a 160 ms cross-fade, no movement)", 48, 620);
+    const ex = [["idle", "Idle", "stands, blinks now and then"], ["work1", "Working", "looks at the work, short walks"], ["sit", "Long run", "sits after ~15 s, slow blink"], ["needs", "Needs you", "amber eye, looks up, waves once"], ["done", "Done", "one small hop, happy eye"], ["failed", "Failed", "slumps, dim eye, no joke"]];
+    ex.forEach(([f, n, note], i) => {
+      const x = 48 + i * 254;
+      rr(x, 636, 236, 230, 12, T.canvas, "rgba(255,255,255,.07)");
+      spr(d, f, "ink", x + 54, 652, 8);
+      text(n, x + 16, 826, 14, f === "needs" ? T.attention : T.textPrimary, 600);
+      text(note, x + 16, 848, 12, T.textTertiary);
+    });
+
+    // Motion frames
+    label("Motion frames (normal motion): 2-frame walk, blink, wave, hop. Nothing loops while it sits.", 48, 912);
+    const mf = [["work1", "walk 1"], ["work2", "walk 2"], ["idle", "open"], ["blink", "blink"], ["needs", "wave 1"], ["needs2", "wave 2"], ["done", "hop"]];
+    mf.forEach(([f, n], i) => {
+      const x = 48 + i * 124;
+      rr(x, 928, 108, 108, 10, T.canvas, "rgba(255,255,255,.07)");
+      spr(d, f, "ink", x + 22, 942, 4);
+      text(n, x + 10, 1028, 11, T.textTertiary);
+    });
+
+    // Icon preview
+    label("As the app icon (rough preview; the real icon variants come next)", 960, 912);
+    iconTile(d, 960, 928, 160); iconTile(d, 1150, 928, 64); iconTile(d, 1240, 928, 32); iconTile(d, 1296, 928, 16);
+    text("1024", 960, 1108, 10, T.textTertiary); text("64", 1150, 1008, 10, T.textTertiary); text("32", 1240, 976, 10, T.textTertiary); text("16", 1296, 960, 10, T.textTertiary);
+
+    // Sidebar row
+    label("In a sidebar row, 16 pt", 1150, 1040);
+    rr(1150, 1054, 380, 34, 8, T.selected);
+    spr(d, "work1", "ink", 1162, 1063, 1);
+    text("Fix the login redirect", 1188, 1076, 13, T.textPrimary, 500);
+    text("Running tests · 1:12", 1400, 1076, 11, T.textTertiary);
+
+    text("Luka Hub · ADR 0048 · identity session · 2026-12-11", 48, H - 28, 11, T.textDisabled);
+  }
+
+  function compareSheet() {
+    ctx.fillStyle = T.sidebar; ctx.fillRect(0, 0, W, H);
+    text("Companion v2 · the three characters side by side", 48, 70, 30, T.textPrimary, 700);
+    text("Same size, same place, same states. Top block: the character. Middle: body tone. Bottom: when the eye is amber.", 48, 98, 14, T.textSecondary);
+    DIRECTIONS.forEach((d, i) => {
+      const x = 48 + i * 512;
+      text(`${d.key} · ${d.name}`, x, 150, 20, T.textPrimary, 700);
+      rr(x, 166, 480, 200, 14, T.canvas, "rgba(255,255,255,.07)");
+      ["idle", "work1", "sit", "needs", "done", "failed"].forEach((f, k) => spr(d, f, "ink", x + 20 + k * 76, 190, 4));
+      ["idle", "work", "long run", "needs you", "done", "failed"].forEach((n, k) => text(n, x + 20 + k * 76, 276, 10, T.textTertiary));
+      ["idle", "work1", "sit", "needs", "done", "failed"].forEach((f, k) => spr(d, f, "ink", x + 36 + k * 76, 300, 2));
+      text("32 pt, real size", x + 20, 352, 10, T.textDisabled);
+      composer(d, x + 24, 470, 432, "work1", "Editing 3 files · 0:42", false);
+
+      // Body tone
+      label("Body tone", x, 610);
+      [["ink", "Ink (UI greys)"], ["lilac", "Lilac (icon head colour)"]].forEach(([way, n], k) => {
+        const yy = 624 + k * 108;
+        rr(x, yy, 232, 96, 10, T.canvas, "rgba(255,255,255,.07)");
+        rr(x + 248, yy, 232, 96, 10, T.lightCanvas);
+        ["idle", "needs", "failed"].forEach((f, m) => { spr(d, f, way, x + 14 + m * 72, yy + 8, 4); spr(d, f, way, x + 262 + m * 72, yy + 8, 4); });
+        text(n, x + 12, yy + 88, 10, T.textTertiary); text(n, x + 260, yy + 88, 10, "#6b6b73");
+      });
+
+      // Eye policy
+      label("Eye colour", x, 868);
+      [["Lilac eye; amber only when it needs you", null], ["Amber eye always (same as the icon)", "amber"]].forEach(([n, eye], k) => {
+        const yy = 882 + k * 108;
+        rr(x, yy, 480, 96, 10, T.canvas, "rgba(255,255,255,.07)");
+        ["idle", "work1", "sit", "needs", "done"].forEach((f, m) => spr(d, f, "ink", x + 14 + m * 72, yy + 8, 4, f === "needs" ? "amber" : eye));
+        iconTile(d, x + 400, yy + 16, 64);
+        text(n, x + 12, yy + 88, 10, T.textTertiary);
+      });
+    });
+    text("Luka Hub · ADR 0048 · identity session · 2026-12-11", 48, H - 28, 11, T.textDisabled);
+  }
+
+  if (which === "compare") compareSheet();
+  else directionSheet(DIRECTIONS.find((d) => d.key === which));
+</script>
