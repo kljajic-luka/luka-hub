@@ -8,6 +8,7 @@ import WebKit
 /// |--------|--------------------------------------------------------------|--------------------------------|
 /// | haptic | `kind`: light, medium, rigid, soft, selection, success, warning, error; `intensity` 0–1 for impacts | plays it if Haptics is on (ADR 0048 E3) |
 /// | hapticPrepare | `kind`                                                | wakes the Taptic Engine for that kind (call at touch-down) |
+/// | sounds | `enabled`                                                 | the page's Sounds switch changed: remember it (ADR 0048 E4) |
 /// | theme  | `theme`: light, dark or system (no saved choice)             | status bar and app background  |
 /// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
 /// | needsYou | `count`                                                  | app icon badge (ADR 0048 B2)   |
@@ -16,6 +17,8 @@ import WebKit
 ///
 /// Native → page: `window.__lukaSetNativeA11y(flags)` whenever an accessibility setting
 /// changes (`accessibilityFlags()`, ADR 0048 E2).
+/// `window.__lukaNativeSounds` at load and `window.__lukaSetNativeSounds(on)` when the Sounds
+/// switch in Settings changes (`soundsSource`, ADR 0048 E4). The page plays the sounds.
 ///
 /// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
 /// web app needs no code for it. Unknown commands are ignored.
@@ -105,6 +108,11 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     return "window.__lukaNativeA11y={\(json)};window.__lukaSetNativeA11y&&window.__lukaSetNativeA11y(window.__lukaNativeA11y);"
   }
 
+  /// Tells the page whether Sounds is on (ADR 0048 E4): read at load, pushed on every change.
+  static func soundsSource(_ on: Bool) -> String {
+    "window.__lukaNativeSounds=\(on);window.__lukaSetNativeSounds&&window.__lukaSetNativeSounds(\(on));"
+  }
+
   /// The notifications that mean one of `accessibilityFlags()` changed.
   static let accessibilityNotifications: [Notification.Name] = [
     UIAccessibility.reduceMotionStatusDidChangeNotification,
@@ -124,6 +132,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       play(body["kind"] as? String ?? "light", intensity: (body["intensity"] as? NSNumber)?.doubleValue)
     case "hapticPrepare":
       prepare(body["kind"] as? String ?? "light")
+    case "sounds":
+      if let enabled = body["enabled"] as? Bool, enabled != HubSettings.soundsEnabled { HubSettings.soundsEnabled = enabled }
     case "firstPaint":
       onFirstPaint?()
     case "craftSnapshot":

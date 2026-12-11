@@ -198,12 +198,7 @@ import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
 } from "./utils/dayOne.ts";
-import {
-  isSoundEnabled,
-  playSound,
-  setSoundEnabled as persistSoundEnabled,
-  triggerHaptic
-} from "./utils/feedback.ts";
+import { installSoundsBridge, playSound, setSoundsEnabled, soundsEnabled } from "./utils/sounds.ts";
 import {
   capacityTrigger,
   loadDismissedCapacityKeys,
@@ -511,7 +506,9 @@ export function App() {
       return false;
     }
   });
-  const [soundEnabled, setSoundEnabledState] = useState<boolean>(isSoundEnabled);
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => soundsEnabled());
+  // The iPhone app's Settings → Sounds switch, and this page's own switch, in one state.
+  useEffect(() => installSoundsBridge(setSoundEnabledState), []);
   const [activeRuns, setActiveRuns] = useState<RunSnapshot[]>([]);
   const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
@@ -787,11 +784,10 @@ export function App() {
   );
 
   const toggleSound = useCallback(() => {
-    setSoundEnabledState((prev) => {
-      const next = !prev;
-      persistSoundEnabled(next);
-      return next;
-    });
+    const next = !soundsEnabled();
+    setSoundsEnabled(next);
+    // Turning them on plays one, so the switch says what it does.
+    if (next) playSound("sent", { force: true });
   }, []);
 
   const showToast = useCallback((message: string, tone: "success" | "info" | "error" = "info") => {
@@ -1342,8 +1338,6 @@ export function App() {
         }
         if (finishedInBackground.length > 0) {
           setUnreadDoneThreadIds((previousUnread) => new Set([...previousUnread, ...finishedInBackground]));
-          playSound("success");
-          triggerHaptic("success");
           void fetchWorkspaces(false)
             .then(({ workspaces: wsList }) => {
               if (!cancelled) setWorkspaces(wsList);
@@ -2502,17 +2496,11 @@ export function App() {
           next.add(opts.threadId);
           return next;
         });
-        playSound("error");
-        triggerHaptic("error");
         notifyRunMoment("error", streamErr.slice(0, 140));
       } else if (!ac.signal.aborted) {
         if (hasPendingQuestions) {
-          playSound("attention");
-          triggerHaptic("medium");
           notifyRunMoment("needs_you", "Please answer the pending questions to continue.");
         } else {
-          playSound("success");
-          triggerHaptic("success");
           notifyRunMoment("done", "Finished and ready for review.");
         }
         setRecentlyFinishedThreadId(opts.threadId);
@@ -2975,6 +2963,7 @@ export function App() {
       setTidy(TIDY_IDLE);
     }
     hapticFor("send");
+    playSound("sent");
     jumpToLatest();
     if (activeThread?.autoRunId) {
       await steerFromComposer(trimmed);
@@ -4473,6 +4462,7 @@ export function App() {
       }
     ]);
     hapticFor("send");
+    playSound("sent");
     showToast(running ? "Comments queued for after this turn" : "Comments sent to the agent");
   };
 
@@ -4687,8 +4677,8 @@ export function App() {
               <button
                 type="button"
                 onClick={toggleSound}
-                aria-label={soundEnabled ? "Mute companion sounds" : "Enable companion sounds"}
-                title={soundEnabled ? "Companion sounds: On" : "Companion sounds: Muted"}
+                aria-label={soundEnabled ? "Turn sounds off" : "Turn sounds on"}
+                title={soundEnabled ? "Sounds: On (sent, needs you, done)" : "Sounds: Off"}
                 className="btn-icon hidden sm:inline-flex"
               >
                 {soundEnabled ? (

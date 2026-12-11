@@ -5,7 +5,7 @@ import type { IdleBehaviour } from "../mascot/rig/life.ts";
 import type { Gaze } from "../mascot/rig/motion.ts";
 import type { PixelBuddyControls } from "../mascot/rig/renderer.ts";
 import type { MascotState } from "../types.ts";
-import { playSound, triggerHaptic } from "../utils/feedback.ts";
+import { playSound, SOUND_EVENTS } from "../utils/sounds.ts";
 import { MASCOT_STATE_LABELS, MASCOT_STATES } from "../utils/mascot.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
@@ -302,8 +302,6 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                             type="button"
                             onClick={() => {
                               rigControls.current?.boop();
-                              playSound("pop", true);
-                              triggerHaptic("light");
                             }}
                             className="btn btn-sm"
                           >
@@ -371,11 +369,11 @@ export function MascotLabModal({ open, onOpenChange }: MascotLabModalProps) {
                         <Volume2 className="h-3.5 w-3.5" />
                         Test sounds:
                       </span>
-                      {(["attention", "success", "error"] as const).map((snd) => (
+                      {SOUND_EVENTS.map((snd) => (
                         <button
                           key={snd}
                           type="button"
-                          onClick={() => playSound(snd, true)}
+                          onClick={() => playSound(snd, { force: true })}
                           className="rounded-sm bg-surface-raised px-2 py-0.5 text-caption font-medium text-fg-2 hover:bg-surface-hover"
                         >
                           {snd}

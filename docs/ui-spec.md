@@ -244,6 +244,20 @@ Each system pattern is used for its documented meaning and nothing else. Events 
 - **Reduce Motion** does not turn haptics off.
 - **Proof:** `apps/web/test/haptics.test.ts`.
 
+### Sounds
+Three optional sounds (ADR 0048 E4), **off by default**. They replace the old companion tones, which were on by default.
+
+| Sound | Plays when |
+|---|---|
+| `sent` | A message is sent (with the send haptic) |
+| `needs-you` | The run in the open thread ends with a question for Luka, while the app is in front |
+| `done` | The run in the open thread finishes, while the app is in front and only if it took over 5 s |
+
+- **Same rules as the haptics:** the same moments, nothing in the background (the notification speaks there), no sound for a failure, at most one sound per 100 ms (`apps/web/src/utils/sounds.ts`).
+- **The switch:** the speaker button in the header and "Turn sounds on" in the command palette on the web; the same command in the Mac's View menu; Settings → Sounds in the iPhone app, which is the setting that counts there (`window.__lukaNativeSounds`, `__lukaSetNativeSounds`). Turning it on plays `sent` once.
+- **The files:** `apps/web/public/sounds/{sent,needs-you,done}.wav`, 176 KB together, 16-bit mono. `design/sounds/build.mjs` synthesizes them (set B "Felt", a soft mallet; Luka picked it from three on 2026-12-11). Nothing is fetched while Sounds is off; with it on, the files decode at the first touch or key press. They play at half volume through Web Audio.
+- **Proof:** `apps/web/test/sounds.test.ts`.
+
 ### Iconography
 - lucide-react only, 16px (`h-4 w-4`) in chrome and 14px in dense rows, stroke default, colour `--text-muted` until hover.
 - Icon-only buttons always have `aria-label` and are 32–36px hit targets (40px+ on touch for primary actions).

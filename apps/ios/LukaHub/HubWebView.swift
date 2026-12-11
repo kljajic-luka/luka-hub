@@ -70,6 +70,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     for name in AppBridge.accessibilityNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged(_:)), name: name, object: nil)
     }
+    NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged(_:)), name: UserDefaults.didChangeNotification, object: nil)
 
     startPathMonitor()
     SigningInfo.scheduleExpiryReminderIfNeeded()
@@ -90,7 +91,27 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       injectionTime: .atDocumentStart,
       forMainFrameOnly: true
     ))
+    controller.addUserScript(WKUserScript(
+      source: AppBridge.soundsSource(HubSettings.soundsEnabled),
+      injectionTime: .atDocumentStart,
+      forMainFrameOnly: true
+    ))
   }
+
+  /// The Sounds switch in Settings reaches the open page at once (ADR 0048 E4). UserDefaults
+  /// may post from any thread, so hop to the main actor before touching the web view.
+  @objc nonisolated private func defaultsChanged(_ note: Notification) {
+    Task { @MainActor [weak self] in self?.pushSounds() }
+  }
+
+  private func pushSounds() {
+    let on = HubSettings.soundsEnabled
+    guard on != sentSounds else { return }
+    sentSounds = on
+    Self.installUserScripts(webView.configuration.userContentController)
+    webView.evaluateJavaScript(AppBridge.soundsSource(on), completionHandler: nil)
+  }
+  private var sentSounds = HubSettings.soundsEnabled
 
   /// A Settings → Accessibility change reaches the open page at once, without a reload (ADR 0048 E2).
   @objc private func accessibilityChanged(_ note: Notification) {

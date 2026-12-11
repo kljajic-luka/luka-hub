@@ -46,6 +46,7 @@ import {
   type CompanionPill
 } from "../utils/companionPolicy.ts";
 import { haptic, hapticFor, runEndHaptic } from "../utils/haptics.ts";
+import { playSound, runEndSound } from "../utils/sounds.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { createNarratorHoldState, stepNarratorHold } from "../utils/narrator.ts";
 import { showNativeMenu } from "../commands/nativeMenus.ts";
@@ -390,6 +391,16 @@ export function LivingBuddy({
           recoverable: errorRecoverable
         });
         if (ended) hapticFor(ended);
+      }
+      if (event.kind === "done" || event.kind === "failed" || event.kind === "needs-you") {
+        // The optional sounds follow the haptics: same moments, same rule (ADR 0048 E4).
+        const started = policyRef.current.runStartedAt;
+        const sound = runEndSound({
+          outcome: event.kind,
+          runMs: started === null ? 0 : now - started,
+          foreground: document.visibilityState === "visible" && document.hasFocus()
+        });
+        if (sound) playSound(sound);
       }
       const res = offerCompanionEvent(policyRef.current, event, policyCtx());
       policyRef.current = res.policy;
