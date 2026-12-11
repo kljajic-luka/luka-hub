@@ -76,6 +76,8 @@ export interface ClaudeCodeConfig {
   allowPrWorkflow?: boolean;
   personalGhConfigDir?: string;
   gitGuardHooksDir?: string;
+  /** Load no MCP server or claude.ai connector in any turn (unattended runs, ADR 0053). */
+  strictMcp?: boolean;
   /**
    * Reads `claude --help` for the probe (ADR 0051 decision 4). Default: run the CLI once.
    * Tests pass recorded help text.
@@ -787,6 +789,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly allowPrWorkflow: boolean;
   private readonly personalGhConfigDir?: string;
   private readonly gitGuardHooksDir?: string;
+  private readonly strictMcp: boolean;
 
   constructor(config: ClaudeCodeConfig = {}) {
     this.bin = config.bin || process.env.CLAUDE_BIN || "claude";
@@ -808,6 +811,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this.allowPrWorkflow = Boolean(config.allowPrWorkflow);
     this.personalGhConfigDir = config.personalGhConfigDir;
     this.gitGuardHooksDir = config.gitGuardHooksDir;
+    this.strictMcp = Boolean(config.strictMcp);
     this.readHelp = config.readHelp;
     this.resolveRepoGuard = config.resolveRepoGuard;
     this.onGuardAlerts = config.onGuardAlerts;
@@ -941,6 +945,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       // Reads inside the working folder need no approval; the web tools do.
       if (persona.includes("web")) args.push("--allowedTools", "WebSearch", "WebFetch");
     }
+    if (this.strictMcp && !req.sideQuestion && !persona) args.push("--strict-mcp-config");
     if (req.conversationId) {
       args.push("--resume", req.conversationId);
     }
