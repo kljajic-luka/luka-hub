@@ -1,0 +1,141 @@
+/* global fetch, setTimeout */
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { seedAccounts, seedAutoRunLedger, seedDatabase, seedProjectRepo } from "./fixtures.mjs";
+
+/**
+ * The QA kit's throwaway hub (ADR 0028): rebuilds when sources are newer than the build,
+ * then boots this checkout's server on a free port with its own temp state and sample data.
+ * Shared by `shots.mjs` and the craft gate (`craft.mjs`, ADR 0048).
+ */
+
+export const ROOT = path.resolve(import.meta.dirname, "..", "..");
+
+function newestMtime(dir, includeBuild = false) {
+  let newest = 0;
+  const walk = (d) => {
+    let entries = [];
+    try {
+      entries = fs.readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name === "node_modules" || (!includeBuild && e.name === "dist") || e.name.startsWith(".")) continue;
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) walk(full);
+      else newest = Math.max(newest, fs.statSync(full).mtimeMs);
+    }
+  };
+  walk(dir);
+  return newest;
+}
+
+function mtime(file) {
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/** Rebuilds when a source is newer than its build; the log goes next to the shots. */
+export function ensureBuild(out) {
+  const pkg = (...p) => path.join(ROOT, ...p);
+  const fresh =
+    mtime(pkg("apps", "web", "dist", "index.html")) >= Math.max(newestMtime(pkg("apps", "web", "src")), mtime(pkg("apps", "web", "index.html"))) &&
+    newestMtime(pkg("apps", "server", "dist"), true) >= newestMtime(pkg("apps", "server", "src")) &&
+    newestMtime(pkg("packages", "core", "dist"), true) >= newestMtime(pkg("packages", "core", "src")) &&
+    fs.existsSync(pkg("apps", "server", "dist", "index.js"));
+  if (fresh) return "up to date";
+  const started = Date.now();
+  const log = path.join(out, "build.log");
+  try {
+    const output = execFileSync("npm", ["run", "build"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    fs.writeFileSync(log, output);
+  } catch (err) {
+    fs.writeFileSync(log, `${err.stdout ?? ""}\n${err.stderr ?? ""}`);
+    throw new Error(`npm run build failed; see ${log}`);
+  }
+  return `built in ${((Date.now() - started) / 1000).toFixed(1)} s`;
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitHealthy(base, child, ms = 40_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (child.exitCode !== null) throw new Error(`The throwaway hub exited with code ${child.exitCode}.`);
+    try {
+      const res = await fetch(`${base}/api/health`);
+      if (res.ok) return;
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("The throwaway hub did not answer /api/health in 40 s.");
+}
+
+/** Starts this checkout's server against a temp state folder. Inert agents: no real CLI runs. */
+export async function bootHub(scratch, o) {
+  const stateDir = path.join(scratch, ".hub");
+  fs.mkdirSync(stateDir, { recursive: true });
+  const repo = seedProjectRepo(path.join(scratch, "projects", "rhythm"));
+  const dbPath = path.join(stateDir, "hub.sqlite");
+  await seedDatabase(ROOT, dbPath, repo);
+  if (o.autoRuns) seedAccounts(stateDir);
+  fs.mkdirSync(path.join(scratch, "brain"), { recursive: true });
+  const port = await freePort();
+  const inert = "/usr/bin/false";
+  const logFile = path.join(scratch, "hub.log");
+  const log = fs.openSync(logFile, "a");
+  const env = {
+    PATH: process.env.PATH,
+    HOME: scratch,
+    TMPDIR: os.tmpdir(),
+    PORT: String(port),
+    HOST: "127.0.0.1",
+    HUB_DIR: scratch,
+    HUB_DB_PATH: dbPath,
+    WEB_DIST_DIR: path.join(ROOT, "apps", "web", "dist"),
+    BRAIN_DIR: path.join(scratch, "brain"),
+    PROJECTS_ROOT: path.join(scratch, "projects"),
+    CLAUDE_BIN: inert,
+    AGY_BIN: o.agyReplay ? path.join(ROOT, "ops", "qa", "agy-replay.mjs") : inert,
+    ...(o.agyReplay ? { AGY_REPLAY_FILE: o.agyReplay, AGY_REPLAY_STATE: path.join(scratch, "agy-replay-state.json") } : {}),
+    CLAUDE_CONFIG_DIR: path.join(scratch, ".claude"),
+    WHISPER_SERVER_BIN: inert,
+    HUB_RETRO: "off",
+    HUB_MORNING_BRIEF: "false",
+    PERSONAL_GIT_NAME: "QA Kit",
+    PERSONAL_GIT_EMAIL: "qa@example.invalid"
+  };
+  const child = spawn(process.execPath, [path.join(ROOT, "apps", "server", "dist", "index.js")], { cwd: scratch, env, stdio: ["ignore", log, log] });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    await waitHealthy(base, child);
+  } catch (err) {
+    child.kill("SIGKILL");
+    const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").slice(-1200) : "";
+    throw new Error(`${err.message}\n${tail}`);
+  }
+  // After the hub is up: its crash recovery marks any "running" run whose owner is not a real
+  // auto-run process as stopped, which would hide the working cards the sample is for.
+  if (o.autoRuns) seedAutoRunLedger(stateDir, { receiptShotsDir: o.receiptShots });
+  return { child, base, logFile };
+}
+
