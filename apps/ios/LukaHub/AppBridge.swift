@@ -13,6 +13,7 @@ import WebKit
 /// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
 /// | needsYou | `count`                                                  | app icon badge (ADR 0048 B2)   |
 /// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
+/// | runActivity | `activity` (thread, step, phase, since) or null       | run Live Activity (ADR 0048 F6) |
 /// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
 ///
 /// Native → page: `window.__lukaSetNativeA11y(flags)` whenever an accessibility setting
@@ -31,6 +32,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   /// Called once the page has painted (two animation frames after it mounted).
   var onFirstPaint: (() -> Void)?
 
+  private let runActivity = RunActivityController()
   private let impactLight = UIImpactFeedbackGenerator(style: .light)
   private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
   private let impactRigid = UIImpactFeedbackGenerator(style: .rigid)
@@ -140,6 +142,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       if let webView = message.webView { snapshot(body, in: webView) }
     case "needsYou":
       if let count = body["count"] as? Int { setBadge(count) }
+    case "runActivity":
+      runActivity.receive(body["activity"] as? [String: Any])
     case "theme":
       if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
     case "notify":

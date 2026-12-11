@@ -7,6 +7,7 @@ import WidgetKit
 struct LukaHubWidgetBundle: WidgetBundle {
   var body: some Widget {
     RecordingLiveActivity()
+    RunLiveActivity()
   }
 }
 
