@@ -40,9 +40,9 @@ cap, no `..`, `.git` or `.hub`). Files outside the workspace show a clear messag
 | Option | What | Cost | Risk |
 | --- | --- | --- | --- |
 | B. Inline expand | The chip expands in place into a folded preview inside the message (first section, "show all") | ~0.5 day | Long threads get taller; needs a fold rule |
-| C. Section → composer | "Use in message" per section, and "Run in a new thread" that starts a thread with the section as its prompt | ~0.5–1 day | Low; mostly wiring to the existing new-thread flow |
+| C. Section → composer | **Built 2026-12-11** (`feat/md-section-to-thread`): every heading has Copy · To message · New thread, and the header has New thread for the whole file. Text is sent with a `From \`path\`, section "…":` line. New thread uses the current agent and leaves the text in the message box, unsent. | done | — |
 | D. Annotate and send back (boldest) | Select text in the reader, comment on it, and send the comments to the agent as a revision request; the agent edits the file and the reader shows the change as a rendered diff | ~3–4 days | Medium: conflicts with agent writes, new review model, needs ADR |
 | E. Live doc | The reader follows the file while the agent writes it (file watch or SSE), with a "changed" pulse on edited sections | ~1–2 days | File watching across worktrees; noisy while streaming |
 
 D best fits the north star (it removes the copy-edit-paste loop for plans and kickoffs), and it is the most expensive.
-C is the cheapest next step that removes another manual step.
+C is built. B and E are the cheaper next steps.
