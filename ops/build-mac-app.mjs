@@ -229,7 +229,7 @@ function buildApp() {
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.developer-tools</string>
   <key>LSMinimumSystemVersion</key>
-  <string>14.0</string>
+  <string>26.2</string>
   <key>LukaHubNodeBin</key>
   <string>${escapeXml(process.execPath)}</string>
   <key>LukaHubRepoRoot</key>
