@@ -1240,6 +1240,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
   }
 
+  @objc private func newThread(_ sender: Any?) {
+    showMainWindow(nil)
+    webView?.evaluateJavaScript("window.__lukaNewThread && window.__lukaNewThread();")
+  }
+
   @objc private func toggleSidebar(_ sender: Any?) {
     webView?.evaluateJavaScript("window.__lukaToggleSidebar && window.__lukaToggleSidebar();")
   }
@@ -1300,6 +1305,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "Quit Luka Hub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+    let fileItem = NSMenuItem()
+    mainMenu.addItem(fileItem)
+    let fileMenu = NSMenu(title: "File")
+    fileItem.submenu = fileMenu
+    // ⌘N starts a thread (ADR 0048 B5); the page does the rest.
+    fileMenu.addItem(withTitle: "New Thread", action: #selector(newThread(_:)), keyEquivalent: "n")
 
     let editItem = NSMenuItem()
     mainMenu.addItem(editItem)
