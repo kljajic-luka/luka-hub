@@ -26,7 +26,7 @@ import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
-export type WorkspaceKind = "brain" | "repo";
+export type WorkspaceKind = "brain" | "repo" | "scratch";
 export type ThreadMode = "ask" | "edit";
 export type MessageRole = "user" | "assistant" | "system";
 export type UsageStatus = "ok" | "rate_limited" | "error" | "pending";
@@ -114,6 +114,10 @@ export interface ThreadRecord {
   suggestedBranch?: string | null;
   /** Engine this thread's `@pm`-style persona turns are pinned to; null = fast local (ADR 0041). */
   personaEngine?: PersonaEngine | null;
+  /** Pinned to the sidebar's Pinned section (ADR 0048 B4); null when not pinned. */
+  pinnedAt?: string | null;
+  /** Archived threads leave the sidebar but stay searchable (ADR 0048 B4). */
+  archivedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -410,6 +414,8 @@ interface ThreadRow {
   branch_source?: string | null;
   suggested_branch?: string | null;
   persona_engine?: string | null;
+  pinned_at?: string | null;
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -593,6 +599,8 @@ function mapThread(row: ThreadRow): ThreadRecord {
     branchSource: parseBranchSource(row.branch_source),
     suggestedBranch: row.suggested_branch ?? null,
     personaEngine: isPersonaEngine(row.persona_engine) ? row.persona_engine : null,
+    pinnedAt: row.pinned_at ?? null,
+    archivedAt: row.archived_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -810,13 +818,50 @@ export class HubDatabase {
     }
   }
 
+  /**
+   * Older databases only allow `brain` and `repo`; the Scratch project (ADR 0048 B4) needs
+   * `scratch`. SQLite can't change a CHECK constraint, so the table is rebuilt the way SQLite
+   * documents it: foreign keys off, copy every row into a table with the new rule (built from
+   * the stored schema, so added columns survive), swap the names, check the keys, keys back on.
+   */
+  private widenWorkspaceKinds(): void {
+    const row = this.db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'`)
+      .get() as { sql?: string } | undefined;
+    const sql = row?.sql ?? "";
+    const oldRule = /CHECK\s*\(\s*kind\s+IN\s*\(\s*'brain'\s*,\s*'repo'\s*\)\s*\)/i;
+    if (!oldRule.test(sql)) return;
+    const createNew = sql
+      .replace(oldRule, "CHECK(kind IN ('brain', 'repo', 'scratch'))")
+      .replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`]?workspaces["`]?/i, "CREATE TABLE workspaces_widened");
+    this.db.exec("PRAGMA foreign_keys = OFF;");
+    try {
+      this.db.exec("BEGIN IMMEDIATE;");
+      try {
+        this.db.exec("DROP TABLE IF EXISTS workspaces_widened;");
+        this.db.exec(createNew);
+        this.db.exec("INSERT INTO workspaces_widened SELECT * FROM workspaces;");
+        this.db.exec("DROP TABLE workspaces;");
+        this.db.exec("ALTER TABLE workspaces_widened RENAME TO workspaces;");
+        const broken = this.db.prepare("PRAGMA foreign_key_check").all();
+        if (broken.length > 0) throw new Error(`workspaces rebuild broke ${broken.length} foreign key(s)`);
+        this.db.exec("COMMIT;");
+      } catch (err) {
+        this.db.exec("ROLLBACK;");
+        throw err;
+      }
+    } finally {
+      this.db.exec("PRAGMA foreign_keys = ON;");
+    }
+  }
+
   private migrate(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS workspaces (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         path TEXT NOT NULL UNIQUE,
-        kind TEXT NOT NULL CHECK(kind IN ('brain', 'repo')),
+        kind TEXT NOT NULL CHECK(kind IN ('brain', 'repo', 'scratch')),
         default_agent TEXT NOT NULL DEFAULT 'antigravity',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -1038,6 +1083,7 @@ export class HubDatabase {
 
     this.ensureColumn("workspaces", "role_paths_json", "TEXT");
     this.ensureColumn("workspaces", "color", "TEXT");
+    this.widenWorkspaceKinds();
     this.ensureColumn("threads", "worktree_path", "TEXT");
     this.ensureColumn("threads", "worktree_branch", "TEXT");
     this.ensureColumn("threads", "agent_sessions_json", "TEXT");
@@ -1046,6 +1092,8 @@ export class HubDatabase {
     this.ensureColumn("threads", "compacted_summary", "TEXT");
     this.ensureColumn("threads", "compacted_at", "TEXT");
     this.ensureColumn("threads", "reviewed_at", "TEXT");
+    this.ensureColumn("threads", "pinned_at", "TEXT");
+    this.ensureColumn("threads", "archived_at", "TEXT");
     this.ensureColumn("threads", "auto_run_id", "TEXT");
     this.ensureColumn("threads", "title_source", "TEXT");
     this.ensureColumn("threads", "branch_source", "TEXT");
@@ -1261,14 +1309,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, pinned_at, archived_at, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, pinned_at, archived_at, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -1280,7 +1328,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, pinned_at, archived_at, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -1290,7 +1338,7 @@ export class HubDatabase {
   getThreadByAutoRunId(autoRunId: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, pinned_at, archived_at, created_at, updated_at
          FROM threads WHERE auto_run_id = ? LIMIT 1`
       )
       .get(autoRunId) as unknown as ThreadRow | undefined;
@@ -1370,6 +1418,33 @@ export class HubDatabase {
 
       return this.getThread(id);
     });
+  }
+
+  /** Pin or unpin (ADR 0048 B4). Leaves `updated_at` alone so the list order holds. */
+  setThreadPinned(id: string, pinned: boolean): ThreadRecord | null {
+    this.db.prepare(`UPDATE threads SET pinned_at = ? WHERE id = ?`).run(pinned ? new Date().toISOString() : null, id);
+    return this.getThread(id);
+  }
+
+  /** Archive or restore (ADR 0048 B4). An archived thread also loses its pin. */
+  setThreadArchived(id: string, archived: boolean): ThreadRecord | null {
+    if (archived) {
+      this.db.prepare(`UPDATE threads SET archived_at = ?, pinned_at = NULL WHERE id = ?`).run(new Date().toISOString(), id);
+    } else {
+      this.db.prepare(`UPDATE threads SET archived_at = NULL WHERE id = ?`).run(id);
+    }
+    return this.getThread(id);
+  }
+
+  /**
+   * Move a thread to another project (ADR 0048 B4, e.g. out of Scratch). Agent sessions are
+   * tied to the old folder, so they are dropped; the transcript stays.
+   */
+  moveThread(id: string, workspaceId: string): ThreadRecord | null {
+    this.db
+      .prepare(`UPDATE threads SET workspace_id = ?, agent_sessions_json = NULL WHERE id = ?`)
+      .run(workspaceId, id);
+    return this.getThread(id);
   }
 
   deleteThread(id: string): boolean {

@@ -119,7 +119,7 @@ export interface NeedsYouItem {
 
 export interface NeedsYouSources {
   statuses: readonly ThreadStatusView[];
-  thread: (id: string) => { id: string; title: string; workspaceId: string; autoRunId?: string | null } | null;
+  thread: (id: string) => { id: string; title: string; workspaceId: string; autoRunId?: string | null; archivedAt?: string | null } | null;
   workspaceName: (id: string) => string | undefined;
   questions: ReadonlyMap<string, string>;
   /** The thread's latest assistant message. */
@@ -133,7 +133,7 @@ export function listNeedsYou(src: NeedsYouSources): NeedsYouItem[] {
   for (const s of src.statuses) {
     if (s.status !== "needs-you") continue;
     const t = src.thread(s.threadId);
-    if (!t || t.autoRunId) continue;
+    if (!t || t.autoRunId || t.archivedAt) continue;
     const wait = s.reason === "plan" ? "plan" : "question";
     const question = src.questions.get(t.id);
     const message = src.lastAssistant?.(t.id) ?? null;
