@@ -248,6 +248,13 @@ export function applyStreamEventToMessage(
   if (ACTIVITY_EVENTS.has(ev.type)) {
     msg = { ...msg, metadata: { ...msg.metadata, lastEventAt: receivedAt } };
   }
+  // Only the model's own events move the waiting line (C4): the hub's run, route and
+  // narration events would hide a stalled model.
+  const fromModel = ev.type === "thinking" || ev.type === "tool" || ev.type === "todos" ||
+    (ev.type === "delta" && typeof ev.data.text === "string" && ev.data.text.length > 0);
+  if (fromModel) {
+    msg = { ...msg, metadata: { ...msg.metadata, firstModelEventAt: msg.metadata?.firstModelEventAt ?? receivedAt, lastModelEventAt: receivedAt } };
+  }
   if (ev.type === "done" || ev.type === "error") {
     const elapsed = receivedAt - Date.parse(msg.createdAt);
     if (Number.isFinite(elapsed) && elapsed >= 0) {

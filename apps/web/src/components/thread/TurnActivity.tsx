@@ -11,7 +11,6 @@ import {
   type Density,
   type FooterFile
 } from "../../utils/turnAnatomy.ts";
-import { PhaseTrack } from "../PhaseTrack.tsx";
 import { PlanChecklist } from "../PlanChecklist.tsx";
 
 /** Failed steps shown as their own rows; more are counted on the activity row. */
@@ -21,9 +20,6 @@ interface TurnActivityProps {
   activity: AgentActivityItem[];
   density: Density;
   streaming: boolean;
-  hasError?: boolean;
-  startedAt: string;
-  lastEventAt?: number;
   todos?: PlanTodoItem[];
   /** Files this turn changed (edit chips). */
   files: readonly FooterFile[];
@@ -44,21 +40,6 @@ function formatDurationMs(ms: number): string {
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return `${seconds}s`;
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-function ActivityHeartbeat({ lastEventAt }: { lastEventAt: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const seconds = Math.floor((now - lastEventAt) / 1000);
-  return (
-    <div className="min-h-9 text-meta leading-[18px] text-fg-3">
-      {seconds >= 8 && <div className="tabular-nums">last event {seconds}s ago</div>}
-      {seconds >= 30 && <div role="status">Still running — long reasoning or test pass</div>}
-    </div>
-  );
 }
 
 function ToolOutput({ output }: { output: string }) {
@@ -249,7 +230,7 @@ export function EditChips({ files, onOpenFileDiff, max = 6 }: {
  * row for every tool step, failed steps broken out, and the edit chips.
  */
 export function TurnActivity({
-  activity, density, streaming, hasError, startedAt, lastEventAt, todos, files,
+  activity, density, streaming, todos, files,
   onOpenFileDiff, onOpenWorkspaceFile, preserveAnchorDuringToggle
 }: TurnActivityProps) {
   const verbose = density === "verbose";
@@ -284,24 +265,13 @@ export function TurnActivity({
 
   const activityLabel = (
     <>
-      {summary.toolCount > 0 ? activityLine(summary) : "Working"}
-      {current && (
-        <span className="text-fg-3">
-          {" · "}
-          <span className="font-mono text-caption">{current.title}{current.detail ? ` ${current.detail.split("\n")[0]}` : ""}</span>
-        </span>
-      )}
+      {summary.toolCount > 0 ? activityLine(summary) : "Plan"}
       {hiddenFailed > 0 && <span className="text-danger-fg">{` · ${hiddenFailed} more failed`}</span>}
     </>
   );
 
   return (
     <div ref={panel} data-turn-activity className="mb-3 min-w-0 space-y-1">
-      {streaming && density !== "summary" && (
-        <PhaseTrack activity={activity} streaming={streaming} hasError={hasError} />
-      )}
-      {streaming && <ActivityHeartbeat lastEventAt={lastEventAt ?? Date.parse(startedAt)} />}
-
       {groupsShown && (summary.hasThinking || thinkingNow) && (
         <FoldRow
           kind="thought"
@@ -317,7 +287,7 @@ export function TurnActivity({
         </FoldRow>
       )}
 
-      {groupsShown && (summary.toolCount > 0 || (streaming && !thinkingNow) || Boolean(todos?.length)) && (
+      {groupsShown && (summary.toolCount > 0 || Boolean(todos?.length)) && (
         <FoldRow
           kind="activity"
           tone={streaming ? "live" : "muted"}

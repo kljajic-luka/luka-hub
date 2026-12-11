@@ -767,6 +767,9 @@ export interface MessageMetadata {
   contextUsage?: ContextWindowUsage;
   activity?: AgentActivityItem[];
   lastEventAt?: number;
+  /** Client only (ADR 0048 C4): first and latest model event (thinking, a step, reply text), for the waiting line. */
+  firstModelEventAt?: number;
+  lastModelEventAt?: number;
   activityDurationMs?: number;
   /** Saved with the reply: how long the run took (ADR 0048 C1 run footer). */
   durationMs?: number;
