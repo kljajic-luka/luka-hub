@@ -20,7 +20,7 @@ Run these first and read the output:
 
 ## Read first
 
-`AGENTS.md`, `STATE.md` (Done and Next), `docs/LESSONS.md`, `docs/adr/0042-personal-second-brain-decisions.md`, `docs/ideas/2026-12-10-second-brain.md`, `docs/ideas/2026-12-10-second-brain-execution-plan.md`, `docs/research/2026-12-09-second-brain/ledger.md`, `packages/core/src/store/layeredContextStore.ts`, `packages/core/src/store/repoHubStore.ts`, `packages/core/src/adapters/claudeCodeAdapter.ts`, `packages/core/src/adapters/agentGuards.ts`, `ops/research/research.mjs`, and `apps/server/src/server.ts` (around `/api/context/state`, `buildContextBundleWithMeta`, and `/api/agents/grok/pack`).
+`AGENTS.md`, `STATE.md` (Done and Next), `docs/LESSONS.md`, `docs/adr/0042-personal-second-brain-decisions.md`, `docs/ideas/2026-12-10-second-brain.md`, `docs/ideas/2026-12-10-second-brain-execution-plan.md`, `docs/research/2026-12-09-memory-second-brain/ledger.md`, `packages/core/src/store/layeredContextStore.ts`, `packages/core/src/store/repoHubStore.ts`, `packages/core/src/adapters/claudeCodeAdapter.ts`, `packages/core/src/adapters/agentGuards.ts`, `ops/research/research.mjs`, and `apps/server/src/server.ts` (around `/api/context/state`, `buildContextBundleWithMeta`, and `/api/agents/grok/pack`).
 
 ## Decisions already made (do not re-ask)
 
@@ -86,7 +86,7 @@ Out of scope: local Qwen3.5-9B worker, `brain_fts` SQLite FTS5, End-of-Walk Say-
 
 1. Four checks pass (`npm run typecheck`, `npm run lint`, `npm test`, `npm run build`) plus `npm run research -- check`.
 2. Update `docs/ideas/2026-12-10-second-brain-execution-plan.md`: Slice 1 status row, "What changed from the plan", and "Found for later slices".
-3. Update `docs/research/2026-12-09-second-brain/ledger.md` (`P01`, `P02`, `P08`, `P09`) and `S17` in `docs/research/2026-12-06-hub-architecture-strategy/ledger.md` in the same PR.
+3. Update `docs/research/2026-12-09-memory-second-brain/ledger.md` (`P01`, `P02`, `P08`, `P09`) and `S17` in `docs/research/2026-12-06-strategy-hub-architecture/ledger.md` in the same PR.
 4. Update active `STATE.md` (Done, In flight, Next, Open questions) keeping it <=600 tokens. Add a line to `docs/LESSONS.md` only if Luka corrected you or you repeated a mistake.
 5. Write the PR body to the run's outputs folder. If `git push` or `gh` is denied, stop retrying and give Luka the exact commands to copy.
 6. Write the Slice 2 kickoff prompt to `docs/ideas/2026-12-10-second-brain-slice-2-kickoff.md`, commit it with the slice, and print the whole prompt as one fenced block in your final message so Luka can copy it.

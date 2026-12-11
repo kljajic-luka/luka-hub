@@ -3,7 +3,7 @@
 - Report date: 2026-12-09
 - Decisions: [ADR 0042](../../adr/0042-personal-second-brain-decisions.md)
 - Checked against code: 2026-12-09 (`8c943d0`)
-- Note: Report recommendations R1-R14 are tracked as `P01`-`P14` (`R01`-`R14` are used by `2026-12-08-verified-upgrade-loop`). Primary legal/privacy pages for Anthropic, Google Antigravity, and SpaceXSI/Grok were checked directly on 2026-12-09.
+- Note: Report recommendations R1-R14 are tracked as `P01`-`P14` (`R01`-`R14` are used by `2026-12-08-autorun-verified-upgrade-loop`). Primary legal/privacy pages for Anthropic, Google Antigravity, and SpaceXSI/Grok were checked directly on 2026-12-09.
 
 ## Claims
 

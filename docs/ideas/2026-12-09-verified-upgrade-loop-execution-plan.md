@@ -152,7 +152,7 @@ Route-to-symbol pack from the base SHA, no more 50 KB `STATE.md` read for routin
 - The pack uses line patterns for exports and registered routes, not the TypeScript compiler (the hub runs from `dist`). It has no "red trace" (a fresh fixer has none before its red test) and no "one additional-read request" step.
 - The static part of the prompt is about 3,100 tokens against the report's 1k: it was about 2,800, and the budget section added to it more than the `STATE.md` instruction removed. The pack and finding block are about 300 and 500 to 1,500 tokens, well under the 4k task budget. Sizes are estimated at 4 characters per token.
 - The QA kit's sample runs were stopped by crash recovery because they were seeded before the hub started; `ops/qa/shots.mjs` now seeds them after, so the working card (with the new budget meter) can be screenshotted.
-- The research report was imported (it was in `~/Downloads`): `docs/research/2026-12-08-verified-upgrade-loop/`, one ledger row per R01-R14.
+- The research report was imported (it was in `~/Downloads`): `docs/research/2026-12-08-autorun-verified-upgrade-loop/`, one ledger row per R01-R14.
 
 **Found for later slices:**
 

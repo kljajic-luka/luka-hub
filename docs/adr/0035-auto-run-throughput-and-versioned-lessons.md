@@ -7,7 +7,7 @@
 
 ## Context
 
-Slice 6 is the final slice of the six-slice verified upgrade loop (`docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md`), closing recommendations `R10` and `R14` from `docs/research/2026-12-08-verified-upgrade-loop/ledger.md`.
+Slice 6 is the final slice of the six-slice verified upgrade loop (`docs/ideas/2026-12-09-verified-upgrade-loop-execution-plan.md`), closing recommendations `R10` and `R14` from `docs/research/2026-12-08-autorun-verified-upgrade-loop/ledger.md`.
 
 Before implementing, two decisions were needed:
 
@@ -38,6 +38,6 @@ Before implementing, two decisions were needed:
 
 ## Consequences
 
-- `R10` and `R14` move to `built` in `docs/research/2026-12-08-verified-upgrade-loop/ledger.md`.
-- `B10` (parallel file-scope leases) stays `open` in `docs/research/2026-12-08-ai-native-hub-blueprint/ledger.md` until real cohort metrics show train contention.
+- `R10` and `R14` move to `built` in `docs/research/2026-12-08-autorun-verified-upgrade-loop/ledger.md`.
+- `B10` (parallel file-scope leases) stays `open` in `docs/research/2026-12-08-strategy-ai-native-blueprint/ledger.md` until real cohort metrics show train contention.
 - All six planned slices of ADR 0032 are implemented locally; real-world threshold tuning and remaining deferred items (`R08` scout, first real batch measurement, Hydrogen `high` vs `medium` comparison) wait on live cohort data.
