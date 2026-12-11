@@ -9,7 +9,8 @@ import type {
   AgentTelemetry,
   ContextBudgetMeta,
   EffortLevel,
-  GrokPersonaInfo,
+  PersonaEngine,
+  PersonaInfo,
   PersonalToolsSnapshot,
   ThreadMode,
   WorkspaceKind
@@ -21,11 +22,15 @@ import {
   getToolDotClass,
   toneDotClass
 } from "../utils/format.ts";
+import { PERSONA_AGENT, PERSONA_ENGINE_OPTIONS, isPersonaSelection } from "../utils/personas.ts";
 
 interface AgentStatusBarProps {
   selectedAgent: string;
   selectedPersona: string;
-  personas: GrokPersonaInfo[];
+  personas: PersonaInfo[];
+  /** Where this thread's persona turns run. Null = the fast local default. */
+  personaEngine: PersonaEngine | null;
+  onPickPersonaEngine: (engine: PersonaEngine | null) => void;
   agents: AgentTelemetry[];
   contextBudget: ContextBudgetMeta | null;
   tools: PersonalToolsSnapshot | null;
@@ -67,6 +72,8 @@ export function AgentStatusBar({
   selectedAgent,
   selectedPersona,
   personas,
+  personaEngine,
+  onPickPersonaEngine,
   agents,
   contextBudget,
   tools,
@@ -87,15 +94,7 @@ export function AgentStatusBar({
   onPickEffort,
   compactLabel
 }: AgentStatusBarProps) {
-  const activePersona =
-    personas.find((p) => p.id === selectedPersona) ??
-    personas[0] ?? {
-      id: "grok-pm",
-      handle: "@grok-pm",
-      name: "Grok PM",
-      role: "Product Manager"
-    };
-  const grokChipLabel = activePersona.handle.replace(/^@grok-?/i, "").toUpperCase() || "PM";
+  const grokChipLabel = (selectedPersona || "pm").toUpperCase();
   const isEditLocked = workspaceKind === "brain";
 
   const activeAgentTelemetry = agents.find((a) => a.id === selectedAgent);
@@ -113,7 +112,14 @@ export function AgentStatusBar({
     : "ok";
   const visual = getAgentVisual(selectedAgent);
   const agyAccount = activeAgyAccountLabel(accounts);
-  const chipLabel = selectedAgent === "grok" ? `Grok · ${grokChipLabel}` : visual.shortName;
+  const engineLabel =
+    PERSONA_ENGINE_OPTIONS.find((option) => option.id === personaEngine)?.label ?? "Fast";
+  const chipLabel =
+    selectedAgent === "grok"
+      ? `Grok · ${grokChipLabel}`
+      : selectedAgent === PERSONA_AGENT
+        ? `@${selectedPersona} · ${engineLabel}`
+        : visual.shortName;
   const modeLabel = mode === "edit" ? "Edit" : "Ask";
 
   const rows = AGENT_ORDER.map((id) => ({
@@ -330,35 +336,69 @@ export function AgentStatusBar({
                       </button>
                     )}
                   </div>
-
-                  {id === "grok" && personas.length > 0 && (
-                    <div className="mb-1 ml-[42px] mt-0.5 flex flex-wrap gap-1">
-                      {personas.map((p) => {
-                        const active = selectedAgent === "grok" && selectedPersona === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            title={`${p.name}: ${p.role}${p.webhookConfigured ? " (webhook)" : ""}`}
-                            onClick={() => {
-                              onSelectPersona(p.id);
-                              onSelectAgent("grok");
-                            }}
-                            className={`hit-44 h-7 rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
-                              active
-                                ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
-                                : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                            }`}
-                          >
-                            {p.handle.replace(/^@grok-?/i, "") || p.handle}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               );
             })}
+
+            {personas.length > 0 && (
+              <div className="px-1 pb-1">
+                <div className="menu-sep" />
+                <div className="menu-label">Personas</div>
+                <div className="flex flex-wrap gap-1 px-1.5">
+                  {personas.map((p) => {
+                    const active = isPersonaSelection(selectedAgent) && selectedPersona === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-pressed={active}
+                        title={`${p.name}: ${p.role}`}
+                        onClick={() => {
+                          onSelectPersona(p.id);
+                          onSelectAgent(PERSONA_AGENT);
+                        }}
+                        className={`hit-44 h-7 rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
+                          active
+                            ? "bg-[var(--text-primary)] text-[var(--bg-canvas)]"
+                            : "bg-[var(--bg-card)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        {p.handle}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-1 px-1.5">
+                  <span className="mr-1 text-[12px] text-[var(--text-muted)]">Runs on</span>
+                  <div role="radiogroup" aria-label="Persona engine for this thread" className="contents">
+                    {PERSONA_ENGINE_OPTIONS.map((option) => {
+                      const active = option.id === personaEngine;
+                      const offline =
+                        option.id !== null &&
+                        agents.find((a) => a.id === option.id)?.available === false;
+                      return (
+                        <button
+                          key={option.label}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={offline && !active}
+                          title={offline ? `${option.label} is unavailable` : option.title}
+                          onClick={() => onPickPersonaEngine(option.id)}
+                          className={`hit-44 h-7 rounded-md px-2 text-[11.5px] font-medium transition-colors disabled:opacity-40 ${
+                            active
+                              ? "bg-[var(--accent-soft)] text-[var(--accent-fg)]"
+                              : "bg-[var(--bg-card)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {activeAgentConstrained && hasLastAssistantMessage && (
               <div className="mx-1 mt-1.5 flex items-center justify-between gap-2 rounded-[10px] bg-[var(--bg-card)] px-3 py-2 text-[12.5px]">
