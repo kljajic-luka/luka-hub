@@ -39,11 +39,14 @@ export function composeResearchPrompt(prompt: string, brief?: string | null): st
 
 /**
  * `buildBrief` from `ops/research/research.mjs` ends with its own "How to report back"
- * section, which the contract replaces; its top-level title goes too.
+ * section, which the contract replaces; its top-level title goes too. So does its
+ * "What to research" section: with no question it asks for "the next improvements worth
+ * making to the system", which would compete with the prompt Luka approved above it.
  */
 export function briefForPrompt(brief: string): string {
   return brief
     .replace(/^# .*\n+/, "")
+    .replace(/^## What to research\n[\s\S]*?(?=^## )/m, "")
     .replace(/\n## How to report back[\s\S]*$/, "")
     .replace(/^## /gm, "### ")
     .trim();
