@@ -147,12 +147,29 @@ export function splitAtQuietPoints(
   return pieces;
 }
 
-/** A recording as WAV pieces ready for /api/transcribe, in order. */
+/** Audio the warm mic heard just before the tap (`warmMic.ts`), at its own sample rate. */
+export interface PreRoll {
+  samples: Float32Array;
+  sampleRate: number;
+}
+
+/** `pre` (resampled to `rate`) followed by `main`. */
+export function prependPreRoll(main: Float32Array, pre: PreRoll | null | undefined, rate = TARGET_SAMPLE_RATE): Float32Array {
+  if (!pre || pre.samples.length === 0) return main;
+  const head = resample(pre.samples, pre.sampleRate, rate);
+  const out = new Float32Array(head.length + main.length);
+  out.set(head, 0);
+  out.set(main, head.length);
+  return out;
+}
+
+/** A recording as WAV pieces ready for /api/transcribe, in order (pre-roll first, when there is one). */
 export async function recordingToWavSegments(
-  recording: Blob
+  recording: Blob,
+  preRoll?: PreRoll | null
 ): Promise<{ segments: Blob[]; seconds: number; peak: number }> {
   const decoded = await decode(await recording.arrayBuffer());
-  const mono = resample(downmix(decoded), decoded.sampleRate, TARGET_SAMPLE_RATE);
+  const mono = prependPreRoll(resample(downmix(decoded), decoded.sampleRate, TARGET_SAMPLE_RATE), preRoll);
   return {
     segments: splitAtQuietPoints(mono).map((piece) => encodeWav(piece)),
     seconds: mono.length / TARGET_SAMPLE_RATE,
