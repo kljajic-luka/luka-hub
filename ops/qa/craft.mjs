@@ -73,7 +73,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "changes-review", "review-comments", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -333,6 +333,61 @@ async function runBrowser(chromeBin) {
       else if (!text.includes("Keep the helper pure") || !text.includes("Name it bestStreak") || !text.includes("Review comments on the diff (2 comments)")) problems.push(`the turn doesn't carry both comments: ${text.slice(0, 200)}`);
       await page.evaluate(clean);
       record("review-comments", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "0 turns while drafting, 1 turn with both comments after ⌘↩", problems.length ? problems : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["files-context"].mode !== "skip") {
+      // ADR 0048 D5 (report slice 20): Context by category, an undoable memory edit, Files feedback.
+      const page = await open("dark");
+      const problems = [];
+      const clean = `(() => { for (const k of Object.keys(localStorage)) if (/^luka_hub_inspector:/.test(k)) localStorage.removeItem(k); return true; })()`;
+      await page.evaluate(clean);
+      await page.clickText("Metronome click sound");
+      await page.waitFor('textarea[aria-label="Message"]', 10_000);
+      await page.sleep(500);
+      await page.press("Meta+Alt+3");
+      await page.waitFor('[data-craft="context-bar"]', 10_000).catch(() => problems.push("⌥⌘3 did not open the Context drill-in"));
+      await page.sleep(800);
+      const meter = await page.evaluate(`(() => { const m = document.querySelector('[data-craft="context-meter"]'); const segs = [...document.querySelectorAll('[data-craft="context-segment"]')].map((s) => Number(s.dataset.percent)); return { percent: Number(m?.dataset.percent), segs }; })()`);
+      const sum = meter.segs.reduce((a, b) => a + b, 0);
+      if (!(meter.percent > 0)) problems.push(`meter shows ${meter.percent}%`);
+      if (Math.abs(sum - meter.percent) > 1) problems.push(`segments sum to ${sum}%, the meter says ${meter.percent}%`);
+      if (meter.segs.length < 3) problems.push(`only ${meter.segs.length} category segment(s)`);
+      // Edit a loaded memory file, then undo it, and read the file back through the API each time.
+      const target = await page.evaluate(`(() => { const row = [...document.querySelectorAll('[data-craft="memory-file"]')].find((r) => [...r.querySelectorAll("button")].some((b) => b.textContent.trim() === "Edit")); return row ? { layer: row.dataset.layer, path: row.dataset.path } : null; })()`);
+      let undone = false;
+      if (!target) problems.push("no editable memory file under Loaded now");
+      else {
+        const read = () => page.evaluate(`fetch("/api/context/memory-file?workspaceId=qa-rhythm&layer=${target.layer}&path=${encodeURIComponent(target.path)}").then((r) => r.json()).then((j) => j.content)`);
+        const original = await read();
+        await page.evaluate(`(() => { const row = document.querySelector('[data-craft="memory-file"][data-path="${target.path}"][data-layer="${target.layer}"]'); [...row.querySelectorAll("button")].find((b) => b.textContent.trim() === "Edit").click(); return true; })()`);
+        await page.waitFor('[data-craft="memory-editor"]', 5_000);
+        await page.evaluate(`(() => { const t = document.querySelector('[data-craft="memory-editor"]'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); document.execCommand("insertText", false, "\\n- Craft check note"); return true; })()`);
+        await page.evaluate(`(() => { [...document.querySelectorAll('[data-craft="memory-file"] button')].find((b) => b.textContent.trim().startsWith("Save")).click(); return true; })()`);
+        await page.waitFor('[data-craft="memory-undo"]', 5_000).catch(() => problems.push("no Undo after saving"));
+        const edited = await read();
+        if (!edited.includes("Craft check note")) problems.push("the edit didn't reach the file");
+        const learned = await page.evaluate(`document.querySelector('[data-craft="memory-learned"]')?.innerText ?? ""`);
+        if (!/Edited/.test(learned)) problems.push("Learned this session doesn't list the edit");
+        await page.evaluate(`(() => { [...document.querySelector('[data-craft="memory-undo"]').querySelectorAll("button")].find((b) => b.textContent.trim() === "Undo").click(); return true; })()`);
+        await page.sleep(800);
+        const restored = await read();
+        if (restored !== original) problems.push("Undo did not restore the file");
+        else undone = true;
+      }
+      // Files: grouped by run, and Send feedback pre-fills the composer.
+      await page.press("Escape");
+      await page.press("Meta+Alt+2");
+      await page.waitFor('[data-craft="files-run"]', 10_000).catch(() => problems.push("⌥⌘2 shows no run group"));
+      const run = await page.evaluate(`(() => { const g = document.querySelector('[data-craft="files-run"]'); return g ? { title: g.querySelector("h3")?.textContent ?? "", files: g.querySelectorAll('[data-craft="send-feedback"]').length } : null; })()`);
+      if (run && !/softer click/.test(run.title)) problems.push(`run group titled "${run?.title}", not its prompt`);
+      if (run && run.files !== 2) problems.push(`run group holds ${run.files} file(s), wanted 2`);
+      await page.evaluate(`(() => { document.querySelector('[data-craft="send-feedback"]')?.click(); return true; })()`);
+      await page.sleep(400);
+      const draft = await page.evaluate(`document.querySelector('textarea[aria-label="Message"]')?.value ?? ""`);
+      if (!/^Feedback on .+\(.+\): $/.test(draft)) problems.push(`composer holds "${draft.slice(0, 80)}"`);
+      await page.evaluate(clean);
+      record("files-context", problems.length === 0, problems.length ? `${problems.length} problem(s)` : `segments ${sum}% = meter ${meter.percent}%, memory edit ${undone ? "undone" : "kept"}, feedback pre-filled`, problems.length ? problems : undefined);
       await page.close();
     }
 

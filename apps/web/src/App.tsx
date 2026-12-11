@@ -96,6 +96,7 @@ import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
 import { inspectorShortcut, type InspectorView } from "./utils/inspectorPrefs.ts";
 import { changesSummary, contextSummary, healthSummary, lastTurnChangedFiles } from "./utils/inspectorOverview.ts";
+import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } from "./utils/contextBreakdown.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
@@ -133,6 +134,9 @@ const LazyDistillReviewSheet = lazy(() =>
 );
 const LazyChangesReview = lazy(() =>
   import("./components/inspector/ChangesReview.tsx").then((m) => ({ default: m.ChangesReview }))
+);
+const LazyContextDetail = lazy(() =>
+  import("./components/inspector/ContextDetail.tsx").then((m) => ({ default: m.ContextDetail }))
 );
 const LazyInspectorPanel = lazy(() =>
   import("./components/InspectorPanel.tsx").then((m) => ({ default: m.InspectorPanel }))
@@ -4478,6 +4482,45 @@ export function App() {
       />
     ) : undefined;
 
+  // Context and Files drill-ins (ADR 0048 D5).
+  const contextBudget = telemetry?.contextBudget ?? contextData?.bundleMeta ?? null;
+  const contextSegments = useMemo(() => {
+    const usage = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);
+    return contextBreakdown({
+      usedTokens: usage.usage?.usedTokens ?? null,
+      percent: inspectorOverview.context.percent,
+      sources: contextBudget?.sources ?? [],
+      agent: selectedAgent,
+      filesTokens: filesReadTokens(messages.flatMap((m) => m.metadata?.activity ?? []))
+    });
+  }, [activeThread, selectedAgent, activeAccountModel, inspectorOverview.context.percent, contextBudget, messages]);
+  const contextUsageNow = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);
+  const threadSince = activeThread?.createdAt ?? null;
+  const contextDetail = (
+    <LazyContextDetail
+      key={activeWorkspaceId}
+      workspaceId={activeWorkspaceId}
+      threadId={activeThreadId}
+      since={threadSince}
+      percent={inspectorOverview.context.percent}
+      usedTokens={contextUsageNow.usage?.usedTokens ?? null}
+      windowTokens={contextUsageNow.effectiveWindow ?? null}
+      segments={contextSegments}
+      loaded={loadedMemoryFiles(contextBudget?.sources ?? [])}
+      injected={contextBudget ? contextBudget.injected !== false : false}
+      onChanged={() => void refreshAll()}
+    />
+  );
+  const runTitles = useMemo(() => {
+    const titles = new Map<string, string>();
+    let prompt: string | null = null;
+    for (const m of messages) {
+      if (m.role === "user") prompt = m.content.split("\n")[0]!.trim().slice(0, 80);
+      else if (prompt) titles.set(m.id, prompt);
+    }
+    return titles;
+  }, [messages]);
+
   const renderInspector = (onClose?: () => void) => (
     <Suspense fallback={null}>
       <LazyInspectorPanel
@@ -4485,6 +4528,14 @@ export function App() {
         onViewChange={inspector.setView}
         overview={inspectorOverview}
         changesReview={changesReview}
+        contextDetail={contextDetail}
+        runTitleFor={(out) => (out.messageId ? (runTitles.get(out.messageId) ?? null) : null)}
+        onSendFeedback={(out) => {
+          const draft = (draftsByThreadRef.current[activeThreadIdRef.current ?? "__hub__"] ?? "").trimEnd();
+          const text = feedbackPrompt(out);
+          handleEditResend(draft ? `${draft}\n\n${text}` : text);
+          if (inspectorLayoutMode === "sheet") onClose?.();
+        }}
         onStopRun={(runId) => void cancelRun(runId).catch(() => showToast("Could not stop the run"))}
         contextData={contextData}
         decisions={decisions}

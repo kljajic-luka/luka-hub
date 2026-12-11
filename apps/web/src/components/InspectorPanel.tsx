@@ -22,6 +22,7 @@ import type {
 import {
   formatChars,
   formatRelativeTime,
+  getAgentVisual,
   getHonestDotClass,
   getToolDotClass
 } from "../utils/format.ts";
@@ -34,6 +35,7 @@ import {
 } from "../utils/notifications.ts";
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
 import { CompanionSetting } from "./CompanionSetting.tsx";
+import { groupOutputsByRun } from "../utils/contextBreakdown.ts";
 import type { ChangesSummary, ContextSummary, HealthSummary } from "../utils/inspectorOverview.ts";
 import type { InspectorDetailView, InspectorView } from "../utils/inspectorPrefs.ts";
 import { SessionOverview } from "./inspector/SessionOverview.tsx";
@@ -63,6 +65,11 @@ interface InspectorPanelProps {
   onStopRun?: (runId: string) => void;
   /** The Changes drill-in's review pane (ADR 0048 D3), built by the app around the thread. */
   changesReview?: ReactNode;
+  /** Context drill-in head (ADR 0048 D5): meter by category, loaded memory, learned this session. */
+  contextDetail?: ReactNode;
+  /** Files drill-in (ADR 0048 D5): the prompt that started a run, for its group title. */
+  runTitleFor?: (output: RunOutputRecord) => string | null;
+  onSendFeedback?: (output: RunOutputRecord) => void;
   contextData: ContextPayload | null;
   decisions: DecisionRecord[];
   lessons: LessonRecord[];
@@ -140,6 +147,9 @@ export function InspectorPanel({
   overview,
   onStopRun,
   changesReview,
+  contextDetail,
+  runTitleFor,
+  onSendFeedback,
   contextData,
   decisions,
   lessons,
@@ -310,6 +320,7 @@ export function InspectorPanel({
 
         {view === "context" && (
           <>
+            {contextDetail}
             <button
               type="button"
               onClick={onOpenDistillReview}
@@ -599,9 +610,34 @@ export function InspectorPanel({
                 No outputs recorded yet. Screenshots, HTML mockups, and reports saved by agents during runs appear here.
               </p>
             ) : (
-              <div className="space-y-2.5">
-                {filteredOutputs.map((out) => (
-                  <OutputCard key={out.id} output={out} onOpen={onOpenOutput} />
+              <div className="space-y-5">
+                {groupOutputsByRun(filteredOutputs, (o) => runTitleFor?.(o) ?? null).map((group) => (
+                  <section key={group.runId} data-craft="files-run">
+                    <div className="mb-2 flex items-baseline gap-2">
+                      <h3 className="min-w-0 flex-1 truncate text-meta font-semibold text-fg">{group.title}</h3>
+                      <span className="shrink-0 text-caption text-fg-3">
+                        {formatRelativeTime(group.at)}
+                        {group.agent ? ` · ${getAgentVisual(group.agent).shortName}` : ""}
+                      </span>
+                    </div>
+                    <div className="space-y-2.5">
+                      {group.outputs.map((out) => (
+                        <div key={out.id}>
+                          <OutputCard output={out} onOpen={onOpenOutput} />
+                          {onSendFeedback && (
+                            <button
+                              type="button"
+                              data-craft="send-feedback"
+                              onClick={() => onSendFeedback(out)}
+                              className="btn btn-ghost btn-sm mt-1 min-h-[44px] px-2 lg:min-h-0"
+                            >
+                              Send feedback on this
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
                 ))}
               </div>
             )}
