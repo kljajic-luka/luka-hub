@@ -60,6 +60,7 @@ Push and the brief need no setup: they already run on the mini.
 - Every restart, automatic or tapped, is checked by `ops/update-watchdog.mjs`, copied out of the checkout before the update changes it: one new boot must answer `/api/health` (which now opens the database) four times in a row within 3 minutes. Otherwise it goes back, rebuilds and restarts. Only a rollback that itself fails pushes an alert.
 - A commit that was taken back, or rolled back by hand, is not installed again by itself; the next commit on `main` is.
 - Rollback restores code, not the database. The hub's migrations only add columns and tables.
+- A failed build goes back to the commit that is running, even if something else pulled the folder first (a running commit that is not on `main` is never put there). Like the self-check, it leaves a folder alone that someone changed meanwhile, and says to build by hand.
 - Tried for real under a temporary launchd job: a good update, the one-tap rollback, and a build that dies on start, which was taken back.
 
 ### The project card (2026-12-11)

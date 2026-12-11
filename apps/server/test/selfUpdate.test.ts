@@ -176,6 +176,66 @@ describe("one-tap hub update (ADR 0028)", () => {
     expect(updater.state().canApply).toBe(true);
   });
 
+  /** Starts an update whose first build fails, after `meanwhile` did something to the folder. */
+  async function failingUpdate(opts: { beforeStart?: (work: string) => void; beforeApply?: (work: string) => void; duringBuild?: (work: string) => void }) {
+    let builds = 0;
+    let folder = "";
+    const t = setup({
+      npm: (args) => {
+        if (args[1] !== "build" || ++builds > 1) return 0;
+        opts.duringBuild?.(folder);
+        return 1;
+      }
+    });
+    folder = t.work;
+    const started = git(t.work, "rev-parse", "HEAD");
+    opts.beforeStart?.(t.work);
+    await t.updater.start();
+    t.updater.stop();
+    // The first look at origin is over before anything else touches the folder.
+    await t.updater.refresh(true);
+    opts.beforeApply?.(t.work);
+    await t.updater.apply();
+    await until(() => t.updater.state().status === "failed");
+    return { ...t, started };
+  }
+
+  it("goes back to the commit that is running when someone else had already pulled the folder", async () => {
+    const t = await failingUpdate({ beforeApply: (work) => git(work, "pull", "-q", "--ff-only", "origin", "main") });
+    expect(git(t.work, "rev-parse", "HEAD")).toBe(t.started);
+    expect(t.npmCalls).toEqual([["run", "build"], ["run", "build"]]);
+    expect(t.updater.state().error).toMatch(/Nothing changed/);
+  });
+
+  it("leaves a folder someone switched to another branch during the build alone", async () => {
+    let theirs = "";
+    const t = await failingUpdate({
+      duringBuild: (work) => {
+        git(work, "switch", "-q", "-c", "chore/theirs");
+        commit(work, "theirs.txt", "work in progress\n", "chore: someone else's work");
+        theirs = git(work, "rev-parse", "HEAD");
+      }
+    });
+    expect(git(t.work, "rev-parse", "--abbrev-ref", "HEAD")).toBe("chore/theirs");
+    expect(git(t.work, "rev-parse", "HEAD")).toBe(theirs);
+    expect(t.npmCalls).toEqual([["run", "build"]]);
+    expect(t.updater.state().error).toMatch(/folder changed during the update.*npm run build/);
+  });
+
+  it("never moves main onto a branch commit the hub happened to start from", async () => {
+    let main = "";
+    const t = await failingUpdate({
+      beforeStart: (work) => {
+        main = git(work, "rev-parse", "HEAD");
+        git(work, "switch", "-q", "-c", "chore/theirs");
+        commit(work, "theirs.txt", "work in progress\n", "chore: someone else's work");
+      },
+      beforeApply: (work) => git(work, "switch", "-q", "main")
+    });
+    expect(git(t.work, "rev-parse", "HEAD")).toBe(main);
+    expect(t.updater.state().last).toMatchObject({ status: "failed", from: main });
+  });
+
   it("refuses while work would be cut off, off main, with local edits, or with nothing to restart it", async () => {
     const { updater, state, work } = setup();
     await updater.start();

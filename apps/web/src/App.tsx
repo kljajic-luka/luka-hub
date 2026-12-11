@@ -130,6 +130,9 @@ const LazyInspectorPanel = lazy(() =>
 const LazyMascotLabModal = lazy(() =>
   import("./components/MascotLabModal.tsx").then((m) => ({ default: m.MascotLabModal }))
 );
+const LazyMarkdownFileSheet = lazy(() =>
+  import("./components/MarkdownFileSheet.tsx").then((m) => ({ default: m.MarkdownFileSheet }))
+);
 const LazyOutputPreviewModal = lazy(() =>
   import("./components/OutputPreviewModal.tsx").then((m) => ({ default: m.OutputPreviewModal }))
 );
@@ -188,6 +191,7 @@ import {
   type CapacityOption
 } from "./utils/capacity.ts";
 import { copyToClipboard, getAgentVisual, resolveThreadContextUsage } from "./utils/format.ts";
+import { isMarkdownPath } from "./utils/markdownFile.ts";
 import { handOffReply } from "./utils/handoff.ts";
 import { loadComposerDrafts, saveComposerDrafts } from "./utils/composerDrafts.ts";
 import {
@@ -423,6 +427,7 @@ export function App() {
   } | null>(null);
   const reviewLoadSeqRef = useRef(0);
   const [previewOutput, setPreviewOutput] = useState<RunOutputRecord | null>(null);
+  const [markdownFile, setMarkdownFile] = useState<{ relPath: string; absPath: string } | null>(null);
   const mascotLabAllowed = useMemo(() => {
     try {
       const qs = new URLSearchParams(window.location.search);
@@ -1536,13 +1541,15 @@ export function App() {
   selectThreadRef.current = handleSelectThread;
 
   const handleNewThread = useCallback(
-    async (workspaceId: string) => {
+    /** `draft` starts the thread with that text in its message box, ready to send. */
+    async (workspaceId: string, opts?: { draft?: string; title?: string; agent?: string }) => {
       const ws = workspaces.find((w) => w.id === workspaceId);
       try {
         const created = await createThread({
           workspaceId,
-          title: "New thread",
-          activeAgent: ws?.defaultAgent || "claude",
+          title: opts?.title || "New thread",
+          ...(opts?.title ? { titleSource: "prompt" as const } : {}),
+          activeAgent: opts?.agent || ws?.defaultAgent || "claude",
           mode: "ask"
         });
         saveCurrentScrollState();
@@ -1560,12 +1567,14 @@ export function App() {
         void loadWorkspaceDetails(workspaceId, created.id, ws?.kind, {
           onlyIfStale: true
         }).catch(() => undefined);
-        composerRef.current?.focus();
+        if (opts?.draft) handleEditResend(opts.draft);
+        else composerRef.current?.focus();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to create thread");
       }
     },
     [
+      handleEditResend,
       workspaces,
       loadWorkspaceDetails,
       saveCurrentScrollState,
@@ -3871,7 +3880,11 @@ export function App() {
   }, [combinedActiveRuns, errorThreadIds, needsYouThreadIds, threads, unreadDoneThreadIds]);
 
   const handleOpenWorkspaceFile = useCallback(
-    (relPath: string) => {
+    (relPath: string, absPath?: string) => {
+      if (isMarkdownPath(relPath)) {
+        setMarkdownFile({ relPath, absPath: absPath ?? relPath });
+        return;
+      }
       const hasDiff = gitFilesRef.current?.some((f) => f.path === relPath);
       if (hasDiff) {
         openDiff(relPath);
@@ -3883,6 +3896,11 @@ export function App() {
     },
     [openDiff, showToast]
   );
+
+  // A file opened from one thread should not stay open over another.
+  useEffect(() => {
+    setMarkdownFile(null);
+  }, [activeThreadId, activeWorkspaceId]);
 
   const openMascotLab = useCallback(() => {
     if (mascotLabAllowed) setMascotLabOpen(true);
@@ -5145,6 +5163,35 @@ export function App() {
                 void handleSelectThread(targetThread);
               }
             }}
+          />
+        )}
+
+        {markdownFile && (
+          <LazyMarkdownFileSheet
+            target={markdownFile}
+            workspaceId={activeWorkspaceId}
+            threadId={activeThreadId}
+            hasDiff={(p) => Boolean(gitFilesRef.current?.some((f) => f.path === p))}
+            onClose={() => setMarkdownFile(null)}
+            onOpenDiff={(p) => {
+              setMarkdownFile(null);
+              openDiff(p);
+            }}
+            onStartThread={(text, title) => {
+              setMarkdownFile(null);
+              void handleNewThread(activeWorkspaceId, {
+                draft: text,
+                title,
+                agent: activeThread ? getAgentForThread(activeThread) : undefined
+              });
+            }}
+            onUseInComposer={(text) =>
+              handleEditResend(
+                (draftsByThreadRef.current[activeThreadIdRef.current ?? "__hub__"] ?? "").trim()
+                  ? `${(draftsByThreadRef.current[activeThreadIdRef.current ?? "__hub__"] ?? "").trimEnd()}\n\n${text}`
+                  : text
+              )
+            }
           />
         )}
 
