@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-11T19:40:00.000Z
+Updated: 2026-12-11T18:43:07.000Z
 
 ## Done
 - **Premium craft redesign, Phase C built (ADR 0048, 2026-12-11, Claude Code, PRs #136, #138, #139, #143, #145 and `feat/craft-queue-steer-stop`):**
@@ -17,7 +17,7 @@ Updated: 2026-12-11T19:40:00.000Z
   - *Luka's picks:* character **Soot**, drawn on a 32 grid, ink body, lilac eyes that turn amber only on Needs you; app icon **Peek** (the head rising from the bottom of an iris field).
   - *E6, app icon (#140, merged):* `design/icon/build.mjs` writes the Icon Composer document `design/icon/AppIcon.icon`, the three layer SVGs and the web icons. The Mac build compiles it with `actool` (a flat `.icns` from a 512 px PNG if that fails); the iPhone project takes the same document. Checked: iPhone simulator build and the built Mac app both carry the new icon in all six appearances.
   - *E5 look (#141, auto-merge on):* Soot v2 in the pixel rig from one art source (`design/mascot/v2/soot.mjs` → `build-rig.mjs` → `atlas.png`, `parts.ts`). Nine states with a new `sitting` for long runs, no sparkles or props, and the rig also pauses when the window is not focused.
-  - *E5 behaviour, prepared only:* `apps/web/src/utils/companionPolicy.ts` holds the rules as pure functions with tests (pills only from run events, one per 30 s, never while typing, On / Quiet / Off, sit after 12 s). Nothing uses it yet.
+  - *E5 behaviour (#149):* the companion speaks only on five run events in plain words ("On it", "Reading auth.ts", "Needs you", "Bash failed · npm test", "Done · 2 files changed"), one step pill per 30 s, never within 1.5 s of a keystroke; it sits after 12 s of a run; On / Quiet / Off in Settings → Preferences and on right-click, with Hide for this session. A replayed 44 s run in headless Chrome passes every control (`ops/qa/scripts/companion-behaviour.mjs`); main-thread CPU with the window in the background measured 0.13% there. Not built: the first-run greeting and the optional flavour line.
   - *Not verified:* the icon on a real iPhone home screen and in the Dock of the installed `/Applications/Luka Hub.app` (that needs an app rebuild); the window-focus pause inside the Mac and iPhone shells; no motion recording. The fallback drawing in `MascotSprite.tsx` still has the v1 look.
 - **Premium craft redesign, Phase B built (ADR 0048, 2026-12-11, Claude Code, PRs #130, #131, #132, #133, #134 and `feat/craft-empty-states`):**
   - *B1, sidebar rows v2:* 28 px rows with a 12 px status slot (ring, amber dot, white dot, `!`). `sidebar-row-height` and `idle-chroma` are enforced.
@@ -251,7 +251,6 @@ Updated: 2026-12-11T19:40:00.000Z
 - Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
 
 ## Next
-- **Companion behaviour (ADR 0048 E5, second half): C4 is merged (#143), so it can start.** Paste the "Companion behaviour kickoff" at the end of `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session. It should also replace the companion's random spinner words ("Pondering…", "Whittling…") with real events.
 - **Voice (`feat/voice-instant-start`):** after the hub updates, Luka tries a few taps with AirPods in `/Applications/Luka Hub.app` (say something right before tapping; it should appear in the transcript). The iPhone part needs a new app build (`prepare`, record before the chime). Next model test: NVIDIA Parakeet TDT v3 on the same 17 notes (method and medium.en/turbo results in `docs/voice-input.md`); turbo is out unless its long-note drops are fixed.
 - **Premium craft redesign (ADR 0048), Phase D (inspector) is next:** paste the "Phase D kickoff" from `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session once the C6 PR (`feat/craft-queue-steer-stop`) is merged. Before it, Luka can try Phase C in the app: let a run go for over a minute in another thread (notification), answer a question card with 1 and ⏎, queue with ⏎ and steer with ⌘⏎.
 - **ADR 0044, Deep Research by the Gemini Grok Bot:** (1) Slices 1 and 2 are built (`feat/deep-research-runs` and `feat/deep-research-thread`). (2) Next is Luka's one-time setup in Grok only: paste `docs/grok/gemini-research-bot.md` into the Gemini Grok Bot's instructions, give it a webhook trigger and write access to `kljajic-luka/hub-drop`, put `GROK_BOT_WEBHOOK_URL_GROK_GEMINI` and `HUB_GROK_RESEARCH=on` in `.env`, then tap **Update now** / relaunch `/Applications/Luka Hub.app`. (2b) The first live run failed on placeholder text in `.env` (fixed in `fix/research-webhook-preflight`): Luka still has to paste the real webhook URL, add the `research-check` section to the bot, and run the connection check. (3) Slice 3: run the first real prompt through the bot, verify unedited plan start, whole report copy, claims parsing, and find out what `depth: max` maps to in the app. (4) Later: Venture Sprint (two parallel runs).
@@ -300,6 +299,8 @@ Updated: 2026-12-11T19:40:00.000Z
 - Companion and icon judgement calls Luka can override (ADR 0049):
   - The rate limit is one quiet pill per 30 s and a run's "started" pill counts, so the first step of a run is not narrated. Needs you, Done and Failed always show at once.
   - The companion sits after 12 s of a run.
+  - A thread that waits on Luka says "Needs you" when it comes into view, although nothing new happened.
+  - Off also removes the way into the What's happening card and the "Save what we learned?" offer, which both live on the companion.
   - Codex and Cursor in the Dock mock were placeholders (not installed on the mini); the three-people silhouette test of the icon is Luka's to do.
 - Premium craft Phase A judgement calls Luka can override:
   - Seeing a failed run's error for 1 s clears Error, the same way seeing the footer clears Done. A question or plan wait never clears until it is answered.

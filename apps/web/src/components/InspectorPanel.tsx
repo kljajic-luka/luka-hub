@@ -33,6 +33,7 @@ import {
   writeNotificationsEnabled
 } from "../utils/notifications.ts";
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
+import { CompanionSetting } from "./CompanionSetting.tsx";
 import type { InspectorDetailView } from "../utils/inspectorPrefs.ts";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
@@ -721,6 +722,7 @@ export function InspectorPanel({
                     <ChevronRight className="h-3.5 w-3.5" />
                   </span>
                 </Row>
+                <CompanionSetting />
                 <Row onClick={() => void handleToggleNotifications()}>
                   <span className="text-fg">Desktop notifications</span>
                   <span className="flex items-center gap-1.5 text-meta text-fg-3">

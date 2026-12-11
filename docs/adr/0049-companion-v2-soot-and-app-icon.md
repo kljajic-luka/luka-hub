@@ -39,5 +39,17 @@ How it is built:
 
 - The v1 art pack (`design/mascot/pixel-pack`) and the Rive spike (`design/mascot/rive`) are now an archive. `extract-art.mjs` no longer writes the app's rig files unless run with `--write-rig`. The app does not use Rive; ADR 0016's "Rive file stays buildable from the same spec" no longer holds for the v2 art.
 - The rig tests compare every state's rest pose with the art source pixel for pixel, check that amber appears only in `waiting`, and that there are no effect pieces.
-- `MascotState` has nine values. Nothing sets `sitting` yet: the behaviour slice (event-only pills, about one per 20–30 s, sit after the first 10–15 s of a long run, On / Quiet / Off) is built after Phase C's C4 merges, because it changes how the composer lane reads run events.
+- `MascotState` has nine values. When this was written nothing set `sitting` (see "Behaviour" below): the behaviour slice (event-only pills, about one per 20–30 s, sit after the first 10–15 s of a long run, On / Quiet / Off) is built after Phase C's C4 merges, because it changes how the composer lane reads run events.
 - The no-canvas SVG fallback in `MascotSprite.tsx` still draws the v1 look. It shows only when the canvas or atlas fails to load.
+
+## Behaviour (added 2026-12-11, after Phase C merged)
+
+Luka said go once Phase C's last PR (#146) merged. The behaviour half of ADR 0048 decision 7 is built on top of the look:
+
+- **Events only.** `companionEvents.ts` turns the run in view into five kinds of event (started, a change of step, needs you, failed, done), each with its text built from the event. The whimsical verb lists are no longer shown anywhere.
+- **Policy.** `companionPolicy.ts` decides what shows: one started or step pill per 30 s (a burst becomes its latest step), the three urgent kinds at once, nothing within 1.5 s of a keystroke, Quiet keeps only the urgent kinds, Off shows nothing.
+- **Sitting.** After 12 s of a run the companion sits until the run ends.
+- **Controls.** On / Quiet / Off in Settings and on right-click, with "Hide for this session"; stored as `hub.companion.mode`, On by default.
+- **Judgement calls Luka can change:** 30 s (the report says 20–30 s) and 12 s (the report says 10–15 s). A thread that waits on Luka says "Needs you" when it comes into view, although nothing new happened.
+- **Not built:** the first-run greeting, and the optional flavour line with a "Plain status" switch.
+

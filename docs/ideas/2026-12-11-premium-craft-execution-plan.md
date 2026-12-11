@@ -287,7 +287,7 @@ Then post the phase gallery in a hub thread, write the Phase E kickoff into the 
 
 Ask Luka (interactive questions, recommended option first) only when a decision isn't covered by ADR 0048 or the report. For example: which scope Changes opens on, or whether per-hunk revert asks for confirmation.
 
-## Companion behaviour kickoff (copy everything below the line into a new Claude Code session in this repo, after C4 is merged)
+## Companion behaviour kickoff (done 2026-12-11 in #149; kept for the record)
 
 ---
 
