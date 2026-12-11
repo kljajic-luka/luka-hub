@@ -25,7 +25,7 @@ ADR 0051 decision 4 and ADR 0052 decision 8 (ledger rows A04 and T05). This page
 | `--disallowedTools mcp__x` | The server still starts, so this is not used. |
 | `--setting-sources user` | Drops the repo hooks but also the repo's CLAUDE.md, so it is not used. |
 | `--safe-mode` | Keeps the personal sign-in and the usage events, but switches off CLAUDE.md, skills, plugins, hooks and MCP servers. Not adopted for hub turns: it would drop the repo's own rules. The hub's git guard does not depend on it (it works through git's `core.hooksPath`, not Claude hooks). |
-| `--permission-mode dontAsk --allowedTools Read Edit Write Bash …` | Edits files and runs shell commands. It **denies writes to `.claude/`** even with Write allowed, and denies every tool not listed (MCP tools, web, subagents). Today's Edit mode, `bypassPermissions`, allows them. Not switched; Luka decides. |
+| `--permission-mode dontAsk --allowedTools Read Edit Write Bash …` | Edits files and runs shell commands. It **denies writes to `.claude/`** even with Write allowed, and denies every tool not listed (MCP tools, web, subagents). Today's Edit mode, `bypassPermissions`, allows them. Luka kept `bypassPermissions` on 2026-12-12 (ADR 0051 decision 4a). |
 
 ## The fallback: an API key, prepared and not switched on
 
@@ -43,3 +43,5 @@ The fallback stays inside the $0 rule only if Luka's plan includes those credits
 3. With the key set and no `--no-bare`, turns run bare on the key, and the alarm stays on and says so. Bare mode reads no CLAUDE.md and no hooks. Until second brain Slice 3 compiles the rules into an `--append-system-prompt-file`, a fallback turn knows only what the hub's prompt context carries.
 
 The hub never creates a key, never sets one and never switches to one on its own. Removing the line from `.env` switches the fallback off.
+
+**Luka's decision on 2026-12-12 (ADR 0051 decision 4b): on paper only.** No key exists. If the alarm fires, he checks his plan's credits and decides then.

@@ -11,7 +11,8 @@ Updated: 2026-12-12T00:30:00.000Z
     - repo hooks and `.mcp.json` servers run in `-p` with no approval;
     - `--safe-mode` keeps the sign-in but drops CLAUDE.md, so it is not adopted;
     - `disabledMcpjsonServers` also leaves the claude.ai connectors out of that turn;
-    - `dontAsk` denies writes to `.claude/`, so it is not switched (question below).
+    - `dontAsk` denies writes to `.claude/`.
+  - *Luka's answers (2026-12-12, ADR 0051 decisions 4a and 4b):* Edit turns keep `bypassPermissions`. The API-key fallback stays on paper, with no key until the `--bare` alarm fires.
   - *Verified:* all core, server and web tests (1,327); a real end-to-end run on a throwaway hub from this branch with the real `claude` on the personal login. Turn 1 ran with the fixture's hook and server off and showed the card once, and the usage bars got the 5-hour and weekly windows. After Allow, turn 2 ran both. The Mac app compiles. *Not verified:* the card and the Home alarm in a browser or the Mac app (no gallery shot); a real bare-default CLI (the tests use constructed `--help` texts next to the recorded 2.1.340 one). Craft `keyboard-motion` and `press` fail locally on `main` too (headless Chrome here); CI decides.
 - **Premium craft redesign, the feel: E1 motion, E3 haptics, E4 sounds (ADR 0048, 2026-12-11, Claude Code, PRs #164, #165 and `feat/optional-sounds`):**
   - *E1, motion tokens v2 (#164, merged):* every spring is a duration and a bounce (`--dur-x`, `--bounce-x`, `--spring-x`; script springs through the `motion` package). Press is 100 ms to 0.97 with a 0.2 s release. Nothing animates from a key press (`motion/governor.ts`; the palette opens at once). The inspector, the sidebar and phone sheets keep their speed when turned around or let go. List rows grow in and out; a click on a thread settles the header as a View Transition; Soot hops only after a run of over a minute. The Craft Lab tunes every spring live and Save writes them. Craft checks `keyboard-motion`, `press` and `motion-ceiling` are enforced (no token above 300 ms except sheets, toasts, the pulse and the hop).
@@ -337,7 +338,7 @@ Updated: 2026-12-12T00:30:00.000Z
 - **Personal second brain, Slice 1:** paste `docs/ideas/2026-12-10-second-brain-slice-1-kickoff.md` into a fresh session.
 
 ## Open questions
-- **Claude guard (slice 1), Luka decides:** (1) Edit turns stay on `bypassPermissions`, or move to `dontAsk` with an explicit tool list (it would block writes to `.claude/`, MCP tools and web tools unless listed); (2) which Claude plan he has, and whether to make a fallback API key (Max includes $100 a month of API credits, Ultra $200, Pro none; the page doesn't say whether they cover Claude Code through a key); (3) blocking a repo's MCP server also drops the claude.ai connectors for that repo's turns.
+- **Claude guard (slice 1), a trade-off Luka can override:** blocking a repo's MCP server (or leaving it undecided) also drops the claude.ai connectors for that repo's turns, a Claude Code limit. The card says so.
 - Premium craft feel (E1, E3, E4) judgement calls Luka can override:
   - Appear is 0.3 s, not the report's 0.35 s, so nothing but sheets, toasts, the pulse and the hop is above 300 ms.
   - The 150 ms fade on streamed text is not built: the word buffer already smooths the stream.
