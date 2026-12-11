@@ -608,6 +608,93 @@ describe("ADR 0044 slice 2", () => {
     expect(checkLibrary(verifyClone2)).toEqual([]);
   });
 
+  it("a report that lands while the thread is busy still gets its decision cards once the turn ends (2026-12-11 live run)", async () => {
+    const rootDir = await mkTmp("luka-research-busy-");
+    const hubDir = path.join(rootDir, "hub");
+    await fsp.mkdir(hubDir, { recursive: true });
+    const { bareDir, repoDir } = createRepoWithBareRemote(rootDir, { withResearchReadme: true });
+    const store = new RepoHubStore(hubDir);
+    await store.writeState({ done: [], inFlight: [], next: [], openQuestions: [] });
+    const drop = new InMemoryDropServer();
+    const { runCmd } = createLocalPrRunner(bareDir, repoDir);
+
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let turn = 0;
+    class GatedAdapter extends RecordingAdapter {
+      override async *stream(req: AgentRequest): AsyncIterable<AgentEvent> {
+        turn += 1;
+        const mine = turn;
+        if (mine === 2) await gate; // A long turn in the thread while the report lands.
+        yield* super.stream(req);
+      }
+    }
+    const claude = new GatedAdapter("claude", "Claude Code", (_req, index) =>
+      index === 1 ? SEND_BLOCK : index === 2 ? "Still watching the run." : DECISION_REPLY
+    );
+
+    const { server, db, researchService } = createAppServer({
+      adapters: [claude],
+      contextStore: store,
+      toolsMonitor: new PersonalToolsMonitor(async () => ({ code: 0, stdout: "", stderr: "" })),
+      hubDir,
+      brainDir: path.join(rootDir, "brain"),
+      projectsRoot: rootDir,
+      grokDrop: { repo: "kljajic-luka/hub-drop", token: "github_pat_fake", replies: false, fetch: drop.fetch },
+      research: {
+        webhookUrl: "https://example.invalid/grok-gemini",
+        fetch: async () => ({ ok: true, status: 202, statusText: "Accepted" }),
+        buildBrief: async () => "",
+        runPrCmd: runCmd,
+        decisionRetryMs: 25
+      }
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    cleanups.push(async () => {
+      release();
+      researchService?.stop();
+      await new Promise<void>((r) => server.close(() => r()));
+      db.close();
+    });
+
+    const ws = db.upsertWorkspace({ id: "ws-busy", name: "test-repo", path: repoDir, kind: "repo" });
+    const { thread } = (await (await fetch(`${base}/api/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: ws.id, title: "Busy thread" })
+    })).json()) as { thread: { id: string } };
+    const chat = (prompt: string) =>
+      fetch(`${base}/api/chat/stream`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt })
+      }).then((r) => r.text());
+
+    await chat("send it");
+    const run = await waitFor(() => db.researchRuns.listForThread(thread.id)[0]);
+
+    const busyTurn = chat("watch the run");
+    await waitFor(() => (turn >= 2 ? true : null));
+    drop.seedBotFixture(run.id, "status.json", "status-done.json");
+    drop.seedBotFixture(run.id, "report.md");
+    drop.seedBotFixture(run.id, "sources.md");
+    await researchService!.tick();
+    await waitFor(() => (researchService!.get(run.id)?.status === "ready" ? true : null));
+    await new Promise((r) => setTimeout(r, 150));
+    // Waiting for the thread: no cards and no PR yet (before the fix: no cards, PR right away).
+    expect(researchService!.get(run.id)).toMatchObject({ decisionMessageId: null, prStatus: null });
+
+    release();
+    await busyTurn;
+    const decided = await waitFor(() => {
+      const r = researchService!.get(run.id);
+      return r?.decisionMessageId && r.prStatus === "merged" ? r : null;
+    });
+    expect(db.getMessage(decided.decisionMessageId!)?.content).toContain("Here is the summary");
+    expect(claude.requests[2]?.prompt).toContain(run.title);
+  });
+
   it("drafts docs/research/README.md for the first report in another repo inside the same PR", async () => {
     const rootDir = await mkTmp("luka-first-repo-");
     const hubDir = path.join(rootDir, "hub");

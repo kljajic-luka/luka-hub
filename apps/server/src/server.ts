@@ -355,6 +355,12 @@ export interface AppServerDeps {
     autoPr?: boolean;
     /** Run the automatic decision-cards turn when a report lands (default true). */
     autoDecisionTurn?: boolean;
+    /**
+     * A report that lands while the thread is busy waits for it: the decision turn is
+     * retried every `decisionRetryMs` (default 30 s) for up to `decisionWaitMs` (default 60 min).
+     */
+    decisionRetryMs?: number;
+    decisionWaitMs?: number;
     log?: (msg: string) => void;
   };
   /** Push notification sender (ntfy today, native APNs later; ADR 0039). */
@@ -5409,59 +5415,95 @@ export function createAppServer(deps: AppServerDeps) {
     });
 
     // 3. Automatic decision-cards turn (Adopt / Park / Reject) + docs-only PR.
-    const thread = db.getThread(latest.threadId!);
-    const ws = workspaces.getWorkspace(latest.workspaceId);
-    if (deps.research?.autoDecisionTurn !== false && thread && !latest.decisionMessageId && latest.stagedPath) {
-      const agentId: "claude" | "antigravity" =
-        latest.sentBy === "claude" || latest.sentBy === "antigravity"
-          ? latest.sentBy
-          : thread.activeAgent === "claude" || thread.activeAgent === "antigravity"
-            ? thread.activeAgent
-            : "claude";
-      const needsRepoReadme =
-        ws?.kind === "repo" && !fsSync.existsSync(path.join(ws.path, LIBRARY, "README.md"));
-      const topRecs = topRecommendationsForDecision(latest.stagedPath);
-      const prompt = buildDecisionCardsPrompt({
-        run: latest,
-        stagedDir: latest.stagedPath,
-        needsRepoReadme,
-        repoName: ws?.name ?? "this repository",
-        topRecs
-      });
-      const started = await dispatchBatonToCodingAgent({
-        thread,
-        agentId,
-        fromSpeaker: "hub",
-        replyText: "",
-        note: "Deep Research report ready for decision cards",
-        promptOverride: prompt,
-        bypassBatonBudget: true,
-        skipBatonChaining: true,
-        extraMessageMetadata: { researchDecisionFor: latest.id },
-        onFinalized: async (res) => {
-          const current = researchService.get(latest.id) ?? latest;
-          if (res.ledgerRowsMarkdown && current.claimsError && current.stagedPath) {
-            try {
-              const ledgerFile = path.join(current.stagedPath, "ledger.md");
-              const oldLedger = await fs.readFile(ledgerFile, "utf8");
-              const updatedLedger = populateFallbackLedgerRows(oldLedger, res.ledgerRowsMarkdown);
-              if (updatedLedger !== oldLedger) {
-                await fs.writeFile(ledgerFile, updatedLedger, "utf8");
-              }
-            } catch {
-              // Keep the staged fallback ledger as-is if updating fails.
-            }
-          }
-          if (res.messageId) {
-            researchService.updateMeta(latest.id, { decisionMessageId: res.messageId });
-          }
-          await publishDocsPrForRun(researchService.get(latest.id) ?? current, res.readmeMarkdown);
-        }
-      });
-      if (started) return;
+    if (deps.research?.autoDecisionTurn !== false) {
+      const outcome = await startResearchDecisionTurn(latest.id);
+      if (outcome === "started") return;
+      if (outcome === "busy") {
+        waitThenStartResearchDecisionTurn(latest.id, Date.now());
+        return;
+      }
     }
-
     await publishDocsPrForRun(researchService.get(latest.id) ?? latest, null);
+  }
+
+  /**
+   * The decision-cards turn for a landed report. "busy": someone is working in the thread
+   * right now (the 2026-12-11 run landed during a Claude turn and lost its cards).
+   */
+  async function startResearchDecisionTurn(runId: string): Promise<"started" | "busy" | "skipped"> {
+    const latest = researchService?.get(runId);
+    if (!researchService || !latest?.threadId || latest.decisionMessageId || !latest.stagedPath) return "skipped";
+    const thread = db.getThread(latest.threadId);
+    if (!thread) return "skipped";
+    if (runs.isThreadBusy(thread.id)) return "busy";
+    const ws = workspaces.getWorkspace(latest.workspaceId);
+    const agentId: "claude" | "antigravity" =
+      latest.sentBy === "claude" || latest.sentBy === "antigravity"
+        ? latest.sentBy
+        : thread.activeAgent === "claude" || thread.activeAgent === "antigravity"
+          ? thread.activeAgent
+          : "claude";
+    const needsRepoReadme =
+      ws?.kind === "repo" && !fsSync.existsSync(path.join(ws.path, LIBRARY, "README.md"));
+    const topRecs = topRecommendationsForDecision(latest.stagedPath);
+    const prompt = buildDecisionCardsPrompt({
+      run: latest,
+      stagedDir: latest.stagedPath,
+      needsRepoReadme,
+      repoName: ws?.name ?? "this repository",
+      topRecs
+    });
+    const started = await dispatchBatonToCodingAgent({
+      thread,
+      agentId,
+      fromSpeaker: "hub",
+      replyText: "",
+      note: "Deep Research report ready for decision cards",
+      promptOverride: prompt,
+      bypassBatonBudget: true,
+      skipBatonChaining: true,
+      extraMessageMetadata: { researchDecisionFor: latest.id },
+      onFinalized: async (res) => {
+        const current = researchService.get(latest.id) ?? latest;
+        if (res.ledgerRowsMarkdown && current.claimsError && current.stagedPath) {
+          try {
+            const ledgerFile = path.join(current.stagedPath, "ledger.md");
+            const oldLedger = await fs.readFile(ledgerFile, "utf8");
+            const updatedLedger = populateFallbackLedgerRows(oldLedger, res.ledgerRowsMarkdown);
+            if (updatedLedger !== oldLedger) {
+              await fs.writeFile(ledgerFile, updatedLedger, "utf8");
+            }
+          } catch {
+            // Keep the staged fallback ledger as-is if updating fails.
+          }
+        }
+        if (res.messageId) {
+          researchService.updateMeta(latest.id, { decisionMessageId: res.messageId });
+        }
+        await publishDocsPrForRun(researchService.get(latest.id) ?? current, res.readmeMarkdown);
+      }
+    });
+    if (started) return "started";
+    return runs.isThreadBusy(thread.id) ? "busy" : "skipped";
+  }
+
+  /** Retries the decision turn until the thread is free; gives up (PR without cards) after the wait. */
+  function waitThenStartResearchDecisionTurn(runId: string, since: number) {
+    const retryMs = deps.research?.decisionRetryMs ?? 30_000;
+    const waitMs = deps.research?.decisionWaitMs ?? 60 * 60_000;
+    const timer = setTimeout(() => {
+      void (async () => {
+        const outcome = await startResearchDecisionTurn(runId).catch(() => "skipped" as const);
+        if (outcome === "started") return;
+        if (outcome === "busy" && Date.now() - since < waitMs) {
+          waitThenStartResearchDecisionTurn(runId, since);
+          return;
+        }
+        const current = researchService?.get(runId);
+        if (current) await publishDocsPrForRun(current, null);
+      })();
+    }, retryMs);
+    timer.unref?.();
   }
 
   async function onResearchDecisionAnswered(opts: {
@@ -5608,6 +5650,18 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const run = await researchService.collectAgain(id);
     return c.json({ run, weeklyRuns: researchService.weeklyRunCount() });
+  });
+
+  // Decision cards for a landed report that has none yet (it waits if the thread is busy).
+  app.post("/api/research/runs/:id/decide", async (c) => {
+    if (!researchService) throw new HttpError(404, "Deep Research is disabled");
+    const run = researchService.get(c.req.param("id"));
+    if (!run) throw new HttpError(404, "Unknown research run");
+    if (run.status !== "ready" || !run.stagedPath) throw new HttpError(409, "The report has not landed yet");
+    if (run.decisionMessageId) return c.json({ outcome: "done", decisionMessageId: run.decisionMessageId });
+    const outcome = await startResearchDecisionTurn(run.id);
+    if (outcome === "busy") waitThenStartResearchDecisionTurn(run.id, Date.now());
+    return c.json({ outcome: outcome === "busy" ? "queued" : outcome });
   });
 
   app.get("/api/research/runs/:id/assets/:name", async (c) => {
