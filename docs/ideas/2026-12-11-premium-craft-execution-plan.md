@@ -237,3 +237,27 @@ You're starting Phase C (thread and waiting) of the premium craft redesign of Lu
 Then post the phase gallery in a hub thread, write the Phase D kickoff into the execution plan in this shape, update `STATE.md`, and finish with "Finalized" or the exact next moves.
 
 Ask Luka (interactive questions, recommended option first) only when a decision isn't covered by ADR 0048 or the report. For example: whether ⌃O density is per thread or global, or which completion notifications the iPhone should get.
+
+## Companion behaviour kickoff (copy everything below the line into a new Claude Code session in this repo, after C4 is merged)
+
+---
+
+Build the behaviour half of slice E5 of the premium craft redesign (ADR 0048 decision 7, ADR 0049, ledger row U24, report section 5.5). Phase C's C4 (waiting timeline) must be merged first; check with `gh pr list --state merged --search "C4"` and stop if it is not.
+
+What exists (by Claude Code, 2026-12-11):
+
+- The look: Soot v2 in the pixel rig with a `sitting` state that nothing sets yet (`apps/web/src/mascot/rig/`, `docs/ui-spec.md` "Companion v2").
+- The rules as pure, tested functions in `apps/web/src/utils/companionPolicy.ts` (`offerCompanionEvent`, `flushCompanion`, `nextCompanionWake`, `companionShouldSit`, `parseCompanionMode`, key `hub.companion.mode`). Nothing imports it yet.
+
+Build, in one PR on `feat/craft-companion-behaviour`:
+
+1. In `apps/web/src/components/LivingBuddy.tsx`, replace the current narration with the policy: turn run events (started, phase change, needs you, failed, done) into `CompanionEvent`s with pill text built from the event, feed keystrokes from the composer as `lastKeystrokeAt`, and set one timer for `nextCompanionWake`.
+2. Show the `sitting` state when `companionShouldSit` is true and the run is not waiting on Luka.
+3. Settings → Companion: On / Quiet / Off, stored under `hub.companion.mode`; Off hides the companion. A context menu item "Hide for this session".
+4. VoiceOver hears only pills with `announce: true` (a polite live region); the sprite itself stays hidden from it.
+5. Tests: a recorded five-minute busy run shows at most 12 pills, none while typing; Quiet shows only Needs you, Done and Failed.
+6. Measure web-process CPU with the window in the background (target ≤ 1%) and say how it was measured.
+7. Set ledger row U24 to `built`, update `docs/ui-spec.md`, add before/after shots with `npm run craft:gallery`, run `node ops/qa/checks.mjs`.
+
+Ask Luka (interactive questions, recommended first) before changing the 30 s rate limit or the 12 s sit time.
+
