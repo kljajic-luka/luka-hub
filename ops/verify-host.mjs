@@ -207,13 +207,7 @@ async function main() {
   } else {
     const whisperBin = expandHome(process.env.WHISPER_SERVER_BIN || "whisper-server");
     const whisperModel = path.resolve(
-      expandHome(
-        process.env.WHISPER_MODEL ||
-          [".local/share/whisper/ggml-large-v3-turbo.bin", ".local/share/whisper/ggml-medium.en.bin"]
-            .map((p) => path.join(os.homedir(), p))
-            .find((p) => fs.existsSync(p)) ||
-          path.join(os.homedir(), ".local/share/whisper/ggml-large-v3-turbo.bin")
-      )
+      expandHome(process.env.WHISPER_MODEL || path.join(os.homedir(), ".local/share/whisper/ggml-medium.en.bin"))
     );
     const whisperFound = whisperBin.includes("/") ? fs.existsSync(whisperBin) : tryExec("which", [whisperBin]).ok;
     if (!whisperFound) {

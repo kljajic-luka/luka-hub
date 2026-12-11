@@ -28,17 +28,15 @@ cd ~/.local/src/whisper.cpp && PATH="$HOME/Library/Python/3.9/bin:$PATH" cmake -
 cp ~/.local/src/whisper.cpp/build/bin/whisper-server ~/.local/src/whisper.cpp/build/bin/whisper-cli ~/.local/bin/
 ```
 
-Download the model and check it against the SHA-256 that Hugging Face lists for `ggml-large-v3-turbo.bin` (`1fc70f77…e2bc69`, 1,624,555,275 bytes):
+Download the model and check it against the SHA-256 that Hugging Face lists for `ggml-medium.en.bin` (`cc37e934…da4356`, 1,533,774,781 bytes):
 
 ```bash
-mkdir -p ~/.local/share/whisper && curl -L --fail -o ~/.local/share/whisper/ggml-large-v3-turbo.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
+mkdir -p ~/.local/share/whisper && curl -L --fail -o ~/.local/share/whisper/ggml-medium.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en.bin
 ```
 
 ```bash
-echo "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69  $HOME/.local/share/whisper/ggml-large-v3-turbo.bin" | shasum -a 256 -c -
+echo "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356  $HOME/.local/share/whisper/ggml-medium.en.bin" | shasum -a 256 -c -
 ```
-
-Without it the hub falls back to `ggml-medium.en.bin` (SHA-256 `cc37e934…da4356`, same URL pattern).
 
 Then `npm run verify:host` should print `[PASS] voice`.
 
@@ -48,7 +46,7 @@ Then `npm run verify:host` should print `[PASS] voice`.
 |---|---|---|
 | `HUB_VOICE` | `true` | `false` hides voice (status reports unavailable) |
 | `WHISPER_SERVER_BIN` | `whisper-server` (on `PATH`) | whisper.cpp server binary |
-| `WHISPER_MODEL` | `~/.local/share/whisper/ggml-large-v3-turbo.bin` if present, else `ggml-medium.en.bin` | model file; `small.en` is faster |
+| `WHISPER_MODEL` | `~/.local/share/whisper/ggml-medium.en.bin` | model file; `small.en` is faster, `large-v3-turbo` is faster but dropped words on long notes (below) |
 | `WHISPER_LANGUAGE` | `en` | `auto` to detect (needs a multilingual model) |
 | `WHISPER_PROMPT` | built-in vocabulary hint | empty turns it off |
 | `WHISPER_IDLE_MINUTES` | `15` | `0` keeps the model loaded |
@@ -57,3 +55,12 @@ Then `npm run verify:host` should print `[PASS] voice`.
 
 - Model load: ~1.3 s (`/api/transcribe/warm`).
 - A 4.7 s spoken sentence recorded as AAC: transcribed word for word, ~2 s from Stop to text in the composer.
+
+## medium.en vs large-v3-turbo on Luka's own notes (2026-12-11)
+
+17 notes saved in the hub (about 12 minutes, 2 s to 3.8 min each, 16 from the browser or Mac app and 1 from the iPhone app), the same vocabulary hint, `whisper-cli` with Metal:
+
+- **Speed:** turbo needed 23.7 s of compute, medium.en 38.9 s (39% less). On a 23 s note that is about 1.4 s against 2.0 s once the model is loaded.
+- **Short notes:** about the same; each model fixed a few of the other's slips (turbo heard "you'll be able to merge it" where medium.en wrote "bolt and bridget").
+- **Long notes:** turbo dropped about 75 words at the end of a 3.5-minute note and wrote "there's any more" twice instead. With `-mc 0` that loop went away, but it dropped about 25 words from the 3.8-minute note.
+- **Kept:** medium.en stays the default, because losing words is worse than waiting 0.6 s. The hint now names Mali Ritam and TestFlight, which medium.en misheard ("Molly rhythm") on a test clip and gets right with the hint. Next to try: NVIDIA Parakeet TDT v3, on the same 17 notes.

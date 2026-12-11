@@ -4,7 +4,6 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { defaultWhisperModel } from "../src/config.js";
 import { createAppServer } from "../src/server.js";
 import {
   WhisperServerTranscriber,
@@ -316,12 +315,5 @@ describe("WhisperServerTranscriber", () => {
     });
     expect(t.status()).toMatchObject({ available: false });
     await expect(t.transcribe(makeWav())).rejects.toThrow(/model not found/i);
-  });
-});
-
-describe("default whisper model", () => {
-  it("prefers large-v3-turbo when downloaded and falls back to medium.en", () => {
-    expect(defaultWhisperModel("/m", (f) => f === "/m/ggml-large-v3-turbo.bin")).toBe("/m/ggml-large-v3-turbo.bin");
-    expect(defaultWhisperModel("/m", () => false)).toBe("/m/ggml-medium.en.bin");
   });
 });

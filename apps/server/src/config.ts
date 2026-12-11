@@ -3,18 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { expandHome } from "./workspaces.js";
 
-/**
- * Whisper large-v3-turbo when it is downloaded, else medium.en. Turbo is the large-v3 encoder
- * with 4 decoder layers: more accurate than medium.en on long run-on speech and about as fast.
- */
-export function defaultWhisperModel(
-  dir = path.join(os.homedir(), ".local", "share", "whisper"),
-  exists: (file: string) => boolean = fs.existsSync
-): string {
-  const turbo = path.join(dir, "ggml-large-v3-turbo.bin");
-  return exists(turbo) ? turbo : path.join(dir, "ggml-medium.en.bin");
-}
-
 export interface ServerConfig {
   port: number;
   host: string;
@@ -266,7 +254,12 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     personalGitEmail: process.env.PERSONAL_GIT_EMAIL || undefined,
     cloudflareMcpUrl: process.env.CLOUDFLARE_MCP_URL || undefined,
     whisperBin: expandHome(process.env.WHISPER_SERVER_BIN || "whisper-server"),
-    whisperModel: path.resolve(expandHome(process.env.WHISPER_MODEL || defaultWhisperModel())),
+    whisperModel: path.resolve(
+      expandHome(
+        process.env.WHISPER_MODEL ||
+          path.join(os.homedir(), ".local", "share", "whisper", "ggml-medium.en.bin")
+      )
+    ),
     whisperLanguage: process.env.WHISPER_LANGUAGE || "en",
     whisperPrompt:
       process.env.WHISPER_PROMPT ??
