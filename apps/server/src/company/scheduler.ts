@@ -3,11 +3,13 @@ import path from "node:path";
 import { normalizeText, type FindingInput } from "../autoRun/findings.js";
 import { clipWords } from "../autoRun/prompt.js";
 import { outputTail, realShell, type Shell } from "../autoRun/runner.js";
-import { localDate } from "../watch/brief.js";
+import { nightWindow, type ClockTime } from "../clock.js";
 import { hubLink, type PushOpen, type PushSender } from "../watch/push.js";
 import type { CompanyFindingStore } from "./findings.js";
 import { sweepIosTarget, sweepLockHeld, sweepPaths, type IosSweepResult } from "./iosSweep.js";
 import type { CompanyTarget } from "./targets.js";
+
+export { formatClock, parseClock, type ClockTime } from "../clock.js";
 
 /**
  * The nightly sweeps, inside the hub (ADR 0046): the hub runs each project's sweep itself,
@@ -15,11 +17,6 @@ import type { CompanyTarget } from "./targets.js";
  * is retried once; a second failure pushes "<project> sweep broke" and files a hub finding,
  * so a hub auto-run can fix the sweep code.
  */
-
-export interface ClockTime {
-  hour: number;
-  minute: number;
-}
 
 export const DEFAULT_SWEEP_TIME: ClockTime = { hour: 2, minute: 30 };
 /** A sweep missed at its time (the hub was down) still starts within this long. */
@@ -29,25 +26,9 @@ export const SWEEP_ATTEMPTS = 2;
 /** A retry the hub slept through for this long is dropped; the next night sweeps anyway. */
 const RETRY_EXPIRY_MS = 6 * 60 * 60_000;
 
-/** `HH:MM`, else the fallback. */
-export function parseClock(value: string | undefined, fallback: ClockTime): ClockTime {
-  const m = (value ?? "").trim().match(/^(\d{1,2}):(\d{2})$/);
-  if (m && Number(m[1]) < 24 && Number(m[2]) < 60) return { hour: Number(m[1]), minute: Number(m[2]) };
-  return fallback;
-}
-
-export function formatClock(t: ClockTime): string {
-  return `${String(t.hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}`;
-}
-
 /** The night `now` belongs to (the date the window opened), or null outside the sweep window. */
 export function sweepNight(now: Date, time: ClockTime): string | null {
-  for (const daysBack of [0, 1]) {
-    const opened = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack, time.hour, time.minute);
-    const since = now.getTime() - opened.getTime();
-    if (since >= 0 && since < SWEEP_WINDOW_MS) return localDate(opened);
-  }
-  return null;
+  return nightWindow(now, time, SWEEP_WINDOW_MS);
 }
 
 export interface SweepNight {
