@@ -4442,6 +4442,25 @@ export function App() {
 
   const lastTurnPaths = useMemo(() => lastTurnChangedFiles(messages).map((f) => f.path), [messages]);
   const gitFilesKey = (gitStatus?.files ?? []).map((f) => `${f.path}:${f.additions}:${f.deletions}:${f.staged ? 1 : 0}`).join("|");
+  // Review comments go to the agent as one turn (ADR 0048 D4): through the queue, so they wait
+  // behind a running turn and go out at once when the thread is idle.
+  const sendReviewComments = (text: string) => {
+    if (!activeThread) return;
+    const running = Boolean(runsByThreadRef.current[activeThread.id]);
+    updateQueuedPrompts((prev) => [
+      ...prev,
+      {
+        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text,
+        agent: selectedAgent,
+        persona: turnPersonaFor(selectedAgent, selectedPersona),
+        threadId: activeThread.id
+      }
+    ]);
+    hapticFor("send");
+    showToast(running ? "Comments queued for after this turn" : "Comments sent to the agent");
+  };
+
   const changesReview =
     activeWorkspace.kind === "repo" ? (
       <LazyChangesReview
@@ -4453,6 +4472,9 @@ export function App() {
         refreshKey={`${gitFilesKey}#${reviewFocus.at}`}
         focusFile={reviewFocus.path}
         onOpenCommit={() => openDiffDrawer(null)}
+        canRevert={Boolean(gitStatus?.isWorktree) && !activeThread?.autoRunId}
+        onStatus={applyDiffStatus}
+        onSendComments={activeThread && !activeThread.autoRunId ? sendReviewComments : undefined}
       />
     ) : undefined;
 

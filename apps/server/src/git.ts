@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { scrubPersonalEnv, type FileChangeSummary } from "@luka-ai-hub/core";
@@ -936,6 +937,99 @@ export async function discardGitChanges(
       }
     }
 
+    invalidateGitCache(realDir);
+    return getGitStatus(realDir, { bypassCache: true });
+  });
+}
+
+export type HunkAction = "stage" | "unstage" | "revert";
+
+/** One file's diff split into its header and hunks (text, header line included). */
+export function splitFileDiff(diff: string): { header: string[]; hunks: string[][] } {
+  const header: string[] = [];
+  const hunks: string[][] = [];
+  const lines = diff.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  for (const line of lines) {
+    if (line.startsWith("@@")) hunks.push([line]);
+    else if (hunks.length) hunks.at(-1)!.push(line);
+    else header.push(line);
+  }
+  return { header, hunks };
+}
+
+async function gitApplyPatch(realDir: string, patch: string, args: string[]): Promise<void> {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "luka-hub-hunk-"));
+  const file = path.join(tmp, "hunk.patch");
+  try {
+    await fs.writeFile(file, patch.endsWith("\n") ? patch : `${patch}\n`, "utf8");
+    const res = await runGit(["apply", ...args, file], { cwd: realDir, allowFailure: true });
+    if (res.exitCode !== 0) {
+      throw new GitError(409, `git apply failed: ${res.stderr.trim() || "the patch does not apply"}`);
+    }
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Stage, unstage or revert one hunk (ADR 0048 D4). The server reads the file's diff itself and
+ * finds the hunk by index and header, so a stale view can't apply the wrong change: a mismatch
+ * is a 409. Revert applies the working-tree hunk in reverse, which is what `git checkout -p`
+ * does for that hunk. Returns the patch it applied, so Revert can be undone.
+ */
+export async function applyGitHunk(
+  targetDir: string,
+  opts: { filePath: string; hunkIndex: number; hunkHeader: string; action: HunkAction }
+): Promise<{ status: GitStatusResult; patch: string }> {
+  const realDir = await fs.realpath(targetDir);
+  const rel = validateRepoRelativePath(realDir, opts.filePath);
+  return withRepoGitLock(realDir, async () => {
+    const fromIndex = opts.action === "unstage";
+    const diff = await runGit(
+      ["-c", "core.quotepath=false", "diff", ...(fromIndex ? ["--cached"] : []), "--", rel],
+      { cwd: realDir }
+    );
+    const { header, hunks } = splitFileDiff(diff.stdout);
+    const hunk = hunks[opts.hunkIndex];
+    if (!header.length || !hunk || hunk[0] !== opts.hunkHeader) {
+      throw new GitError(409, "The diff changed since it was shown. Reload and try again.");
+    }
+    const patch = [...header, ...hunk].join("\n");
+    if (opts.action === "stage") await gitApplyPatch(realDir, patch, ["--cached"]);
+    else if (opts.action === "unstage") await gitApplyPatch(realDir, patch, ["--cached", "-R"]);
+    else await gitApplyPatch(realDir, patch, ["-R"]);
+    invalidateGitCache(realDir);
+    return { status: await getGitStatus(realDir, { bypassCache: true }), patch };
+  });
+}
+
+/**
+ * Undo a hunk revert: apply its patch forward to the working tree. Only a patch that touches
+ * `filePath` and nothing else is accepted.
+ */
+export async function reapplyGitPatch(
+  targetDir: string,
+  opts: { filePath: string; patch: string }
+): Promise<GitStatusResult> {
+  const realDir = await fs.realpath(targetDir);
+  const rel = validateRepoRelativePath(realDir, opts.filePath);
+  const lines = opts.patch.split("\n");
+  const named = lines.filter((l) => /^(diff --git |--- |\+\+\+ |rename |copy )/.test(l));
+  const ok =
+    named.length > 0 &&
+    named.every(
+      (l) =>
+        l === `diff --git a/${rel} b/${rel}` ||
+        l === `--- a/${rel}` ||
+        l === `+++ b/${rel}` ||
+        l === "--- /dev/null" ||
+        l === "+++ /dev/null"
+    ) &&
+    lines.filter((l) => l.startsWith("diff --git ")).length === 1;
+  if (!ok) throw new GitError(400, "The patch must change only the named file.");
+  return withRepoGitLock(realDir, async () => {
+    await gitApplyPatch(realDir, opts.patch, []);
     invalidateGitCache(realDir);
     return getGitStatus(realDir, { bypassCache: true });
   });

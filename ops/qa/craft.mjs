@@ -73,7 +73,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "changes-review", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "changes-review", "review-comments", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -292,6 +292,47 @@ async function runBrowser(chromeBin) {
       }
       await page.evaluate(clean);
       record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "Last turn shows only its file, All both, Viewed 1 of 2, split only at ≥ 900 px", problems.length ? problems : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["review-comments"].mode !== "skip") {
+      // ADR 0048 D4 (report slice 19): count chat turns the page starts while comments are drafted.
+      const page = await browser.page();
+      await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+      await page.setMedia({ theme: "dark", reducedMotion: false });
+      await page.addInitScript(`(() => { window.__turns = []; const f = window.fetch; window.fetch = (...a) => { const u = String(a[0] && a[0].url || a[0]); if (u.includes("/api/chat/stream")) { try { window.__turns.push(JSON.parse(a[1].body)); } catch { window.__turns.push({}); } return Promise.resolve(new Response("", { status: 503 })); } return f(...a); }; })()`);
+      await page.goto(`${hub.base}/`);
+      await page.waitFor("#root > *", 15_000);
+      await page.sleep(900);
+      const problems = [];
+      const clean = `(() => { for (const k of Object.keys(localStorage)) if (/^luka_hub_(inspector|viewed|review_comments):/.test(k)) localStorage.removeItem(k); return true; })()`;
+      await page.evaluate(clean);
+      await page.clickText("Practice streaks on the home screen");
+      await page.waitFor('textarea[aria-label="Message"]', 10_000);
+      await page.sleep(500);
+      await page.press("Meta+Shift+d");
+      await page.waitFor('[data-craft="comment-plus"]', 10_000).catch(() => undefined);
+      const comment = async (nth, text) => {
+        await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-craft="changes-review"] [data-craft="comment-plus"]')][${nth}]; b.click(); return true; })()`);
+        await page.waitFor('[data-craft="review-comment"] textarea', 5_000);
+        await page.type('[data-craft="review-comment"] textarea', text);
+        await page.clickText("Add comment");
+      };
+      await comment(1, "Keep the helper pure");
+      await comment(3, "Name it bestStreak");
+      const before = await page.evaluate("window.__turns.length");
+      const batch = await page.evaluate(`document.querySelector('[data-craft="comment-batch"]')?.innerText ?? ""`);
+      if (before !== 0) problems.push(`${before} turn(s) sent before ⌘↩`);
+      if (!/2 comments/.test(batch)) problems.push(`batch bar says "${batch}"`);
+      await page.evaluate(`(() => { document.querySelector('[data-craft="changes-review"] [data-craft="comment-batch"] button').focus(); return true; })()`);
+      await page.press("Meta+Enter");
+      await page.sleep(1500);
+      const turns = await page.evaluate("window.__turns");
+      const text = JSON.stringify(turns[0] ?? {});
+      if (turns.length !== 1) problems.push(`${turns.length} turn(s) after ⌘↩, wanted 1`);
+      else if (!text.includes("Keep the helper pure") || !text.includes("Name it bestStreak") || !text.includes("Review comments on the diff (2 comments)")) problems.push(`the turn doesn't carry both comments: ${text.slice(0, 200)}`);
+      await page.evaluate(clean);
+      record("review-comments", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "0 turns while drafting, 1 turn with both comments after ⌘↩", problems.length ? problems : undefined);
       await page.close();
     }
 

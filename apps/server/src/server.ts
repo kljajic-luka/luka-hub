@@ -164,6 +164,8 @@ import {
   discardGitChanges,
   ensureThreadWorktree,
   getBrainSyncStatus,
+  applyGitHunk,
+  reapplyGitPatch,
   getBranchDiff,
   getGitDiff,
   getGitStatus,
@@ -7719,6 +7721,61 @@ export function createAppServer(deps: AppServerDeps) {
       all: body.all,
       includeUntracked: body.includeUntracked
     });
+    return c.json({ workspaceId: workspace.id, threadId: thread.id, ...status });
+  });
+
+  // Per-hunk stage, unstage and revert, and Undo for a revert (ADR 0048 D4).
+  app.post("/api/git/hunk", async (c) => {
+    const body = await readJsonBody<{
+      workspaceId?: string;
+      threadId?: string;
+      filePath?: string;
+      hunkIndex?: number;
+      hunkHeader?: string;
+      action?: string;
+    }>(c);
+    if (!body.threadId) throw new HttpError(400, "threadId is required");
+    if (!body.filePath || typeof body.hunkIndex !== "number" || !body.hunkHeader) {
+      throw new HttpError(400, "filePath, hunkIndex and hunkHeader are required");
+    }
+    if (body.action !== "stage" && body.action !== "unstage" && body.action !== "revert") {
+      throw new HttpError(400, "action must be stage, unstage or revert");
+    }
+    const { workspace, thread, targetDir } = await resolveRepoGitDir({
+      workspaceId: body.workspaceId,
+      threadId: body.threadId
+    });
+    if (body.action === "revert") {
+      if (runs.activeForThread(body.threadId)) {
+        throw new HttpError(409, "Wait for the active run on this thread to finish before reverting.");
+      }
+      // Like discard: a revert never edits the main checkout, only the thread's own worktree.
+      if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
+        throw new HttpError(400, "Revert works in the thread's own worktree. Switch the thread to Edit first.");
+      }
+    }
+    const res = await applyGitHunk(targetDir, {
+      filePath: body.filePath,
+      hunkIndex: body.hunkIndex,
+      hunkHeader: body.hunkHeader,
+      action: body.action
+    });
+    return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, patch: res.patch, ...res.status });
+  });
+
+  app.post("/api/git/hunk/undo", async (c) => {
+    const body = await readJsonBody<{ workspaceId?: string; threadId?: string; filePath?: string; patch?: string }>(c);
+    if (!body.threadId || !body.filePath || !body.patch) {
+      throw new HttpError(400, "threadId, filePath and patch are required");
+    }
+    const { workspace, thread, targetDir } = await resolveRepoGitDir({
+      workspaceId: body.workspaceId,
+      threadId: body.threadId
+    });
+    if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
+      throw new HttpError(400, "Thread does not have an isolated edit worktree");
+    }
+    const status = await reapplyGitPatch(targetDir, { filePath: body.filePath, patch: body.patch });
     return c.json({ workspaceId: workspace.id, threadId: thread.id, ...status });
   });
 
