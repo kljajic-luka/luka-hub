@@ -21,6 +21,7 @@ import {
   type ThreadBatonRecord
 } from "./baton.js";
 import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
+import { RESEARCH_RUNS_SCHEMA, ResearchRunStore } from "./research/store.js";
 import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
@@ -694,6 +695,7 @@ export class HubDatabase {
   private companyFindingStore: CompanyFindingStore | null = null;
   private outcomeStore: OutcomeStore | null = null;
   private lessonGovernanceStore: LessonGovernanceStore | null = null;
+  private researchRunStore: ResearchRunStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -766,6 +768,12 @@ export class HubDatabase {
   get threadStates(): ThreadStateStore {
     this.threadStateStore ??= new ThreadStateStore(this.db, (fn) => this.withWriteTx(fn));
     return this.threadStateStore;
+  }
+
+  /** Gemini Deep Research runs by the Gemini Grok Bot (ADR 0044). */
+  get researchRuns(): ResearchRunStore {
+    this.researchRunStore ??= new ResearchRunStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.researchRunStore;
   }
 
   get handoffs(): HandoffStore {
@@ -988,6 +996,7 @@ export class HubDatabase {
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
     this.db.exec(OUTCOMES_SCHEMA);
     this.db.exec(LESSON_GOVERNANCE_SCHEMA);
+    this.db.exec(RESEARCH_RUNS_SCHEMA);
     for (const col of [
       "fix_ms",
       "proof_ms",
