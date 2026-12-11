@@ -9,10 +9,23 @@ import { realShell, type Shell } from "../src/autoRun/runner.js";
 import { BOOT_ID, HubUpdater, RESTART_EXIT_CODE, detectSupervisor, parseSubject, registerUpdateRoutes, type HubUpdaterOptions } from "../src/selfUpdate.js";
 import { readReceipt, readSkipped, updatePaths, writeJson } from "../src/updateReceipt.js";
 
+// No background gc or maintenance in the test repos: a detached `git maintenance` started
+// by a fetch kept writing into `.git` while the folder was removed (ENOTEMPTY in CI).
+process.env.GIT_CONFIG_COUNT = "2";
+process.env.GIT_CONFIG_KEY_0 = "gc.auto";
+process.env.GIT_CONFIG_VALUE_0 = "0";
+process.env.GIT_CONFIG_KEY_1 = "maintenance.auto";
+process.env.GIT_CONFIG_VALUE_1 = "false";
+
 const dirs: string[] = [];
 afterEach(() => {
-  // Git's own housekeeping may still be writing for a moment.
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  for (const d of dirs.splice(0)) {
+    try {
+      fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // A temp folder left behind is harmless; a failed cleanup must not fail the test.
+    }
+  }
 });
 
 function git(cwd: string, ...args: string[]) {
