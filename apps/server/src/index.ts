@@ -21,7 +21,7 @@ import { WatchStore } from "./watch/store.js";
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { autoRunDigest } from "./watch/brief.js";
 import type { OutcomeStore } from "./autoRun/outcomes.js";
-import { RESTART_EXIT_CODE } from "./selfUpdate.js";
+import { detectSupervisor, RESTART_EXIT_CODE } from "./selfUpdate.js";
 import { retireSweepLaunchdJobs } from "./company/launchd.js";
 import { DEFAULT_SWEEP_TIME, formatClock, parseClock } from "./company/scheduler.js";
 import { companyTargets } from "./company/targets.js";
@@ -263,7 +263,12 @@ async function main() {
       void autoRun.start().catch((err: unknown) => console.warn(`[luka-ai-hub] auto-run recovery failed: ${String(err)}`));
     }
     if (company) {
-      void retireSweepLaunchdJobs(company.targets, { log: (message) => console.warn(`[luka-ai-hub] ${message}`) })
+      // Only the launchd hub itself touches launchd: a hand-started test hub never does.
+      const retire =
+        detectSupervisor(process.env) === "launchd"
+          ? retireSweepLaunchdJobs(company.targets, { log: (message) => console.warn(`[luka-ai-hub] ${message}`) })
+          : Promise.resolve([]);
+      void retire
         .catch((err: unknown) => console.warn(`[luka-ai-hub] could not remove the old sweep job: ${String(err)}`))
         .finally(() => company.start());
       console.log(`[luka-ai-hub] nightly sweeps at ${formatClock(sweepTime)}: ${company.targets.map((t) => t.name).join(", ")}`);
