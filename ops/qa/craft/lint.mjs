@@ -8,6 +8,8 @@ import path from "node:path";
  *   hex       a raw hex colour (`#8b8cff`, `bg-[#111]`) in a .ts/.tsx file
  *   color-fn  an `rgb()`, `rgba()`, `hsl()` or `oklch()` literal in a .ts/.tsx file
  *   radius    an arbitrary Tailwind radius (`rounded-[10px]`) or an inline `borderRadius`
+ *   type      an arbitrary font size (`text-[12.5px]`) or an inline `fontSize`: use text-caption/meta/ui/…
+ *   weight-shift a font weight that changes on hover, focus or selection (it shifts layout)
  *   css-color a raw colour in styles.css outside the token blocks
  *   css-radius a raw `border-radius` in styles.css that is not a token, 0, 50% or 9999px
  *
@@ -25,7 +27,9 @@ export const BASELINE = path.join("ops", "qa", "craft", "baseline.json");
 const TS_RULES = [
   { id: "hex", re: /(?<![\w&/#-])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])/g },
   { id: "color-fn", re: /\b(?:rgba?|hsla?|oklch|oklab)\(/g },
-  { id: "radius", re: /\brounded(?:-[a-z]{1,2})?-\[[^\]]+\]|\bborderRadius\s*:/g }
+  { id: "radius", re: /\brounded(?:-[a-z]{1,2})?-\[(?!inherit\])[^\]]+\]|\bborderRadius\s*:/g },
+  { id: "type", re: /(?<![\w-])text-\[\d[\d.]*(?:px|rem)\]|\bfontSize\s*:\s*["'\d]/g },
+  { id: "weight-shift", re: /(?:hover|focus|focus-visible|active|aria-[a-z]+|data-\[[^\]]+\]|group-hover|group-data-\[[^\]]+\]):font-(?:normal|medium|semibold|bold)\b/g }
 ];
 
 const TOKEN_SELECTOR = /^(@theme\b|:root\b|\[data-theme=|:root\s*,)/;
@@ -90,6 +94,8 @@ function lintCss(file, text) {
       if (!off.has("css-color")) for (const m of body.matchAll(/(?<![\w&-])#(?:[0-9a-fA-F]{3,8})\b|\b(?:rgba?|hsla?|oklch)\(/g)) hits.push({ file, line: i + 1, rule: "css-color", text: m[0] });
       const r = body.match(/border(?:-[a-z]+)*-radius\s*:\s*([^;]+)/);
       if (r && !off.has("css-radius") && !/^(0|50%|9999px|inherit|var\(--radius-[a-z0-9-]+\)|calc\(var\(--radius)/.test(r[1].trim())) hits.push({ file, line: i + 1, rule: "css-radius", text: r[0].trim() });
+      const f = body.match(/font-size\s*:\s*([^;]+)/);
+      if (f && !off.has("css-type") && /^\d[\d.]*(px|rem)$/.test(f[1].trim())) hits.push({ file, line: i + 1, rule: "css-type", text: f[0].trim() });
     }
     for (const ch of line) {
       if (ch === "{") stack.push(line.slice(0, line.indexOf("{")).trim() || stack.at(-1) || "");

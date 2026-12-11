@@ -37,15 +37,15 @@ export function RunErrorCard({
   return (
     <div
       role="status"
-      className="mt-3 rounded-xl border border-danger/30 bg-surface-raised p-3.5"
+      className="mt-3 rounded-lg border border-danger/30 bg-surface-raised p-3.5"
     >
       <div className="flex items-start gap-3">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface-raised hairline">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-surface-raised hairline">
           <MascotSprite state="dizzy" size={40} mode="still" disableBoop />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-semibold text-fg">{parsed.headline}</div>
-          <p className="mt-0.5 text-[12.5px] leading-snug text-fg-2">{parsed.summary}</p>
+          <div className="text-ui font-semibold text-fg">{parsed.headline}</div>
+          <p className="mt-0.5 text-meta leading-snug text-fg-2">{parsed.summary}</p>
 
           {parsed.actions.length > 0 && (
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -70,7 +70,7 @@ export function RunErrorCard({
               type="button"
               onClick={() => setDetailsOpen((v) => !v)}
               aria-expanded={detailsOpen}
-              className="inline-flex items-center gap-1 text-[11.5px] text-fg-3 transition-colors hover:text-fg"
+              className="inline-flex items-center gap-1 text-caption text-fg-3 transition-colors hover:text-fg"
             >
               {detailsOpen ? (
                 <ChevronDown className="h-3.5 w-3.5" />
@@ -80,7 +80,7 @@ export function RunErrorCard({
               Details
             </button>
             {detailsOpen && (
-              <pre className="mt-1.5 max-h-40 overflow-auto rounded-lg bg-surface-raised p-2.5 font-mono text-[11px] leading-snug text-fg-3 hairline">
+              <pre className="mt-1.5 max-h-40 overflow-auto rounded-md bg-surface-raised p-2.5 font-mono text-caption leading-snug text-fg-3 hairline">
                 {parsed.rawDetail}
               </pre>
             )}

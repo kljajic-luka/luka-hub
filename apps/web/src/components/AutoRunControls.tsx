@@ -35,7 +35,7 @@ export function AutoRunPill({ state, onOpen }: { state: AutoRunState | null; onO
       onClick={onOpen}
       aria-label={`${summary.label}. Open the auto-run supervisor`}
       title={summary.label}
-      className="auto-pill hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] bg-surface-raised px-2.5 text-[12px] font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
+      className="auto-pill hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-surface-raised px-2.5 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
     >
       {summary.tone === "idle" ? (
         <Bot className="h-3.5 w-3.5 text-fg-3" aria-hidden />
@@ -120,7 +120,7 @@ export function ActionError({ actions, keys }: { actions: Actions; keys: string[
   const failed = keys.find((k) => actions.actions[k]?.status === "failed");
   if (!failed) return null;
   return (
-    <div role="alert" className="mt-2 flex items-start gap-2 rounded-[10px] bg-[color-mix(in_srgb,var(--color-danger)_9%,transparent)] px-3 py-2 text-[12.5px] text-fg-2">
+    <div role="alert" className="mt-2 flex items-start gap-2 rounded-md bg-[color-mix(in_srgb,var(--color-danger)_9%,transparent)] px-3 py-2 text-meta text-fg-2">
       <span className="min-w-0 flex-1 break-words">{actions.actions[failed]?.error ?? "That did not work."}</span>
       <button type="button" className="shrink-0 font-medium text-fg underline-offset-2 hover:underline" onClick={() => actions.retry(failed)}>
         Retry
@@ -140,9 +140,9 @@ export function AutoRunThreadBar({ run, onOpenSupervisor, onState }: { run: Auto
   const stopKey = `stop:${run.id}`;
   return (
     <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
-      <div className="flex items-center gap-2.5 rounded-[14px] bg-surface-raised py-1.5 pl-3 pr-1.5">
+      <div className="flex items-center gap-2.5 rounded-lg bg-surface-raised py-1.5 pl-3 pr-1.5">
         <span className={`dot ${live ? "auto-breathe bg-accent" : STATUS_DOT[words.tone]}`} aria-hidden />
-        <button type="button" onClick={onOpenSupervisor} className="min-w-0 flex-1 truncate py-1.5 text-left text-[12.5px] text-fg-2">
+        <button type="button" onClick={onOpenSupervisor} className="min-w-0 flex-1 truncate py-1.5 text-left text-meta text-fg-2">
           <span className="font-semibold text-fg">A{run.slot}</span>
           {" · "}
           {live ? `${PHASES[phaseIndex(run.phase)]?.label ?? "Getting ready"} · ${elapsed(run.startedAt)}` : words.label}

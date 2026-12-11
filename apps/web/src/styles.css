@@ -10,6 +10,38 @@
  */
 
 @theme static {
+  /* Radii (report 4.3): concentric rule, outer = inner + padding. */
+  --radius-*: initial;
+  --radius-xs: 4px; /* badges, inline code, diff line highlights */
+  --radius-sm: 6px; /* sidebar selection, small buttons, chips */
+  --radius-md: 8px; /* buttons, inputs, menu items */
+  --radius-lg: 12px; /* cards, file chips, popovers */
+  --radius-xl: 16px; /* composer, user message, palette window */
+  --radius-2xl: 20px; /* phone cards and web sheets */
+
+  /* Type (report 4.2): the system font on Apple's scale. Mac values here, iPhone below.
+     Sizes only: line heights come from the leading tokens or the context, and weights are
+     400/500/600 and never change on hover or selection. */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --text-*: initial;
+  --text-caption: 11px; /* section headers, badges */
+  --text-meta: 12px; /* timestamps, counts, "Worked for…" */
+  --text-ui: 13px; /* rows, buttons, menus, inspector rows */
+  --text-title: 15px; /* thread title, card and sheet titles */
+  --text-reading: 15px; /* agent replies and user messages */
+  --text-code: 13px;
+  --text-input: 16px; /* phone inputs: 16 px stops iOS focus zoom */
+  --text-heading: 22px; /* Home and empty-state headlines */
+  --text-display: 28px; /* the Home greeting */
+  --leading-caption: 14px;
+  --leading-meta: 15px;
+  --leading-ui: 16px;
+  --leading-title: 20px;
+  --leading-reading: 24px;
+  --leading-code: 20px;
+  --leading-heading: 28px;
+
   --color-*: initial;
   --color-white: #fff; /* craft-allow: only for labels on the accent fill */
   --color-black: #000;
@@ -60,6 +92,20 @@
   --composer-highlight: oklch(100% 0 0 / 0.035);
   --shadow-elevated: 0 24px 64px -16px oklch(0% 0 0 / 0.75), 0 0 0 1px var(--color-hairline);
   --scrim: oklch(0% 0 0 / 0.55);
+
+  /* Layout (report 4.3): 4 px grid, 8 px rhythm. */
+  --sidebar-w: 260px;
+  --sidebar-w-min: 220px;
+  --sidebar-w-max: 360px;
+  --inspector-w: 340px;
+  --inspector-w-min: 260px;
+  --inspector-w-max: 480px;
+  --row-h: 28px;
+  --turn-gap: 32px;
+  --block-gap: 12px;
+  --reading-max: 68ch;
+  --code-max: 90ch;
+  --tap-min: 44px;
   --shadow-chip: 0 1px 2px oklch(0% 0 0 / 0.18);
   --shadow-pill: 0 4px 12px -6px oklch(0% 0 0 / 0.28);
   /*
@@ -79,6 +125,25 @@
   --dur-bubble: 170ms;
   --dur-rail: 220ms;
   --dur-buddy-size: 280ms;
+}
+
+/* iPhone type scale (report 4.2): iOS Footnote/Subhead/Headline/Body. */
+@media (max-width: 767px) {
+  :root {
+    --text-caption: 12px;
+    --text-meta: 13px;
+    --text-ui: 15px;
+    --text-title: 17px;
+    --text-reading: 17px;
+    --text-code: 14px;
+    --text-heading: 28px;
+    --leading-caption: 16px;
+    --leading-meta: 18px;
+    --leading-ui: 20px;
+    --leading-title: 22px;
+    --leading-reading: 26px;
+    --leading-heading: 34px;
+  }
 }
 
 [data-theme="light"] {
@@ -125,9 +190,8 @@
     padding: 0;
     background-color: var(--color-surface-canvas);
     color: var(--color-fg);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto,
-      sans-serif;
-    font-size: 14px;
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -141,8 +205,7 @@
   pre,
   kbd,
   .font-mono {
-    font-family: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas,
-      monospace;
+    font-family: var(--font-mono);
     font-feature-settings: "liga" 0;
   }
 
@@ -168,6 +231,12 @@
     cursor: default;
   }
 
+  /* Numbers that tick or line up never change width (report 4.2): the UI is tabular,
+     prose (.md) keeps proportional figures. */
+  body {
+    font-variant-numeric: tabular-nums;
+  }
+
   ::selection {
     background: var(--color-accent-tint);
   }
@@ -175,7 +244,7 @@
   :focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
-    border-radius: 8px;
+    border-radius: var(--radius-md);
   }
 }
 
@@ -255,7 +324,7 @@
     --composer-border: var(--color-hairline);
     --composer-ring: var(--color-hairline);
     border: 1px solid var(--composer-border);
-    border-radius: 20px;
+    border-radius: var(--radius-2xl);
     background: var(--color-surface-raised);
     box-shadow: inset 0 1px var(--composer-highlight), var(--shadow-soft);
     transition: border-color var(--dur-select) var(--ease-out), box-shadow var(--dur-select) var(--ease-out);
@@ -276,7 +345,7 @@
   }
 
   .eyebrow {
-    font-size: 12px;
+    font-size: var(--text-meta);
     font-weight: 500;
     color: var(--color-fg-3);
     letter-spacing: 0;
@@ -289,8 +358,8 @@
     gap: 6px;
     height: 36px;
     padding: 0 14px;
-    border-radius: 10px;
-    font-size: 13px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-ui);
     font-weight: 500;
     white-space: nowrap;
     color: var(--color-fg);
@@ -314,8 +383,8 @@
   .btn-sm {
     height: 30px;
     padding: 0 10px;
-    border-radius: 8px;
-    font-size: 12.5px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-meta);
   }
   .btn-primary {
     background: var(--color-fg);
@@ -352,7 +421,7 @@
     width: 36px;
     height: 36px;
     flex-shrink: 0;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     color: var(--color-fg-3);
     background: transparent;
     transition:
@@ -373,15 +442,15 @@
   .btn-icon-sm {
     width: 30px;
     height: 30px;
-    border-radius: 8px;
+    border-radius: var(--radius-md);
   }
 
   .field {
     width: 100%;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--color-surface-raised);
     padding: 9px 12px;
-    font-size: 16px; /* >= 16px stops iOS zoom-on-focus */
+    font-size: var(--text-input); /* >= 16px stops iOS zoom-on-focus */
     color: var(--color-fg);
     border: 1px solid transparent;
     transition:
@@ -390,7 +459,7 @@
   }
   @media (min-width: 640px) {
     .field {
-      font-size: 13.5px;
+      font-size: var(--text-ui);
     }
   }
   .field::placeholder {
@@ -406,7 +475,7 @@
     display: inline-flex;
     align-items: center;
     padding: 2px;
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--color-surface-raised);
   }
   .segmented > button {
@@ -415,8 +484,8 @@
     gap: 5px;
     height: 28px;
     padding: 0 10px;
-    border-radius: 8px;
-    font-size: 12.5px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-meta);
     font-weight: 500;
     color: var(--color-fg-3);
     transition:
@@ -446,14 +515,14 @@
   .menu {
     z-index: 60;
     min-width: 200px;
-    border-radius: 14px;
+    border-radius: var(--radius-lg);
     background: var(--color-surface-overlay);
     padding: 6px;
     box-shadow: var(--shadow-elevated);
   }
   .menu-label {
     padding: 6px 10px 4px;
-    font-size: 11.5px;
+    font-size: var(--text-caption);
     font-weight: 500;
     color: var(--color-fg-3);
   }
@@ -464,9 +533,9 @@
     gap: 10px;
     min-height: 36px;
     padding: 6px 10px;
-    border-radius: 9px;
+    border-radius: var(--radius-md);
     text-align: left;
-    font-size: 13px;
+    font-size: var(--text-ui);
     color: var(--color-fg);
     transition: background-color 120ms ease;
   }
@@ -509,10 +578,10 @@
     width: 22px;
     height: 22px;
     flex-shrink: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     background: var(--color-surface-raised);
     color: var(--color-fg-2);
-    font-size: 11px;
+    font-size: var(--text-caption);
     font-weight: 600;
     letter-spacing: 0;
   }
@@ -522,9 +591,9 @@
     align-items: center;
     height: 20px;
     padding: 0 6px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: var(--color-surface-raised);
-    font-size: 11px;
+    font-size: var(--text-caption);
     color: var(--color-fg-3);
   }
 }
@@ -569,13 +638,14 @@
 /* ---------- Markdown (assistant messages, STATE.md) ---------- */
 
 .md {
-  font-size: 15px;
-  line-height: 1.68;
+  font-variant-numeric: normal;
+  font-size: var(--text-reading);
+  line-height: var(--leading-reading);
   color: var(--color-fg);
   overflow-wrap: anywhere;
 }
 .md-sm {
-  font-size: 13px;
+  font-size: var(--text-ui);
   line-height: 1.6;
 }
 .md > :first-child {
@@ -585,7 +655,19 @@
   margin-bottom: 0;
 }
 .md p {
-  margin: 0 0 0.85em;
+  margin: 0 0 0.75em;
+  text-wrap: pretty;
+}
+/* Prose keeps a readable measure (report 4.2: at most 68ch); code and tables may run wider. */
+.md > p,
+.md > ul,
+.md > ol,
+.md > blockquote,
+.md > h1,
+.md > h2,
+.md > h3,
+.md > h4 {
+  max-width: var(--reading-max);
 }
 .md h1,
 .md h2,
@@ -660,14 +742,14 @@
 }
 .md :not(pre) > code {
   padding: 0.12em 0.38em;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--color-surface-raised);
   font-size: 0.86em;
   color: var(--color-fg);
 }
 .md .md-pre {
   margin: 0 0 1em;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--color-surface-sidebar);
   border: 1px solid var(--color-hairline);
   overflow: hidden;
@@ -678,7 +760,7 @@
   justify-content: space-between;
   height: 34px;
   padding: 0 6px 0 12px;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   color: var(--color-fg-3);
   border-bottom: 1px solid var(--color-hairline);
 }
@@ -687,18 +769,18 @@
   padding: 12px 14px;
   overflow-x: auto;
   overscroll-behavior-y: auto;
-  font-size: 12.5px;
+  font-size: var(--text-meta);
   line-height: 1.6;
   color: var(--color-fg-2);
 }
 .md-sm pre {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .md .md-table {
   margin: 0 0 1em;
   overflow-x: auto;
   overscroll-behavior-y: auto;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-hairline);
 }
 .md table {
@@ -1165,7 +1247,7 @@
   height: 40px;
   align-items: flex-end;
   justify-content: center;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: transparent;
   touch-action: manipulation;
   -webkit-touch-callout: none;
@@ -1222,7 +1304,7 @@
 }
 
 .buddy-timer {
-  font-size: 11px;
+  font-size: var(--text-caption);
   line-height: 1;
   color: var(--color-fg-3);
 }
@@ -1239,7 +1321,7 @@
   box-shadow:
     0 0 0 1px var(--color-hairline),
     var(--shadow-pill);
-  font-size: 12px;
+  font-size: var(--text-meta);
   font-weight: 500;
   line-height: 1;
   color: var(--color-fg-2);
@@ -1399,7 +1481,7 @@
   gap: 2px;
   margin-left: 10px;
   padding: 1px;
-  border-radius: 999px;
+  border-radius: 9999px;
   vertical-align: middle;
   background: var(--color-surface-raised);
   box-shadow: inset 0 0 0 1px var(--color-hairline);
@@ -1418,8 +1500,8 @@
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 11px;
+  border-radius: 9999px;
+  font-size: var(--text-caption);
   font-weight: 500;
   letter-spacing: 0;
   line-height: 1.5;
@@ -1449,7 +1531,7 @@
 }
 
 .mdfile-article .md {
-  font-size: 15.5px;
+  font-size: var(--text-input);
   line-height: 1.72;
 }
 .mdfile-article .md h1 {
@@ -1492,9 +1574,9 @@
   padding-top: 5px;
   padding-bottom: 5px;
   padding-right: 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   text-align: left;
-  font-size: 12.5px;
+  font-size: var(--text-meta);
   line-height: 1.35;
   color: var(--color-fg-2);
   overflow: hidden;
@@ -1518,7 +1600,7 @@
   padding: 18px 0;
   counter-reset: mdline;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12.5px;
+  font-size: var(--text-meta);
   line-height: 1.65;
   color: var(--color-fg);
   white-space: pre-wrap;
@@ -1544,7 +1626,7 @@
 }
 
 .mdfile-skeleton {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: linear-gradient(90deg, var(--color-surface-raised) 0%, var(--color-surface-hover) 50%, var(--color-surface-raised) 100%);
   background-size: 200% 100%;
   animation: mdfile-shimmer 1.3s ease-in-out infinite;

@@ -28,7 +28,7 @@ function Section({ title, items, ordered = false }: { title: string; items: stri
   const List = ordered ? "ol" : "ul";
   return (
     <div>
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-fg-3">{title}</div>
+      <div className="text-caption font-semibold uppercase tracking-wide text-fg-3">{title}</div>
       <List className={`mt-0.5 space-y-0.5 pl-4 ${ordered ? "list-decimal" : "list-disc"}`}>
         {items.map((item, index) => (
           <li key={`${index}-${item}`} className="break-words text-fg-2">
@@ -42,7 +42,7 @@ function Section({ title, items, ordered = false }: { title: string; items: stri
 
 export function ThreadStateDetails({ state }: { state: ThreadStateView }) {
   return (
-    <div className="space-y-2 text-[12px] leading-snug">
+    <div className="space-y-2 text-meta leading-snug">
       <Section title="Goal" items={state.goal ? [state.goal] : []} />
       <Section title="Decisions" items={state.decisions.map((d) => d.text)} />
       <Section title="Plan" items={state.plan} ordered />
@@ -75,12 +75,12 @@ export function ThreadStatePanel({ threadId, refreshKey }: { threadId: string; r
   if (!hasThreadState(state)) return null;
 
   return (
-    <div className="mb-2 rounded-2xl bg-surface-raised px-3 hairline" data-testid="thread-state">
+    <div className="mb-2 rounded-xl bg-surface-raised px-3 hairline" data-testid="thread-state">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex min-h-[44px] w-full items-center gap-2 text-left text-[13px] sm:min-h-9"
+        className="flex min-h-[44px] w-full items-center gap-2 text-left text-ui sm:min-h-9"
       >
         {open ? (
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden />
@@ -89,7 +89,7 @@ export function ThreadStatePanel({ threadId, refreshKey }: { threadId: string; r
         )}
         <span className="shrink-0 font-medium text-fg">Thread state</span>
         <span className="min-w-0 flex-1 truncate text-fg-3">{formatThreadStateSummary(state)}</span>
-        <span className="shrink-0 text-[11px] text-fg-3">
+        <span className="shrink-0 text-caption text-fg-3">
           {formatBatonSpeakerLabel(state.holder)}&rsquo;s turn · v{state.version}
         </span>
       </button>

@@ -126,13 +126,13 @@ export function ResearchCard({
       data-research-card={run.id}
       data-research-state={displayState}
       aria-label={`Deep Research: ${run.title}`}
-      className="my-3 rounded-2xl bg-surface-raised p-4 shadow-[var(--shadow-soft)] hairline"
+      className="my-3 rounded-xl bg-surface-raised p-4 shadow-[var(--shadow-soft)] hairline"
     >
       {/* Top bar: status pill, depth, weekly counter */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-0.5 text-[11.5px] font-semibold hairline ${badge.textClass}`}
+            className={`inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-0.5 text-caption font-semibold hairline ${badge.textClass}`}
           >
             {displayState === "researching" ? (
               <Loader2 className="h-3 w-3 motion-safe:animate-spin text-attention" aria-hidden />
@@ -145,16 +145,16 @@ export function ResearchCard({
             )}
             <span>{badge.label}</span>
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2 py-0.5 text-[11px] font-medium text-fg-2 hairline">
+          <span className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2 py-0.5 text-caption font-medium text-fg-2 hairline">
             <Sparkles className="h-3 w-3 text-accent-fg" aria-hidden />
             <span>{run.depth === "max" ? "Max" : "Standard"}</span>
           </span>
-          <span className="font-mono text-[11px] text-fg-2">{run.area}</span>
+          <span className="font-mono text-caption text-fg-2">{run.area}</span>
         </div>
 
         <span
           data-research-weekly-count={weeklyRuns}
-          className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2.5 py-0.5 text-[11px] font-medium text-fg-2 hairline"
+          className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2.5 py-0.5 text-caption font-medium text-fg-2 hairline"
         >
           <Clock className="h-3 w-3 text-fg-3" aria-hidden />
           <span>
@@ -164,14 +164,14 @@ export function ResearchCard({
       </div>
 
       {/* Title */}
-      <h3 className="mt-2.5 break-words text-[14.5px] font-semibold leading-snug text-fg">
+      <h3 className="mt-2.5 break-words text-ui font-semibold leading-snug text-fg">
         {run.title}
       </h3>
 
       {/* 4-step progress strip */}
       <ol
         aria-label="Research progress"
-        className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px]"
+        className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption"
       >
         {STEPS.map((step, idx) => {
           const done = displayState !== "failed" && (stepIndex > idx || displayState === "ready");
@@ -201,20 +201,20 @@ export function ResearchCard({
 
       {/* State-specific details */}
       {displayState === "sent" && (
-        <p className="mt-3 text-[13px] leading-relaxed text-fg-2">
+        <p className="mt-3 text-ui leading-relaxed text-fg-2">
           Waiting for the Gemini Grok Bot to open Deep Research and save the plan.
         </p>
       )}
 
       {displayState === "plan_started" && (
-        <p className="mt-3 text-[13px] leading-relaxed text-fg-2">
+        <p className="mt-3 text-ui leading-relaxed text-fg-2">
           Proposed research plan saved unedited. Deep Research is starting in Gemini.
         </p>
       )}
 
       {displayState === "researching" && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-raised px-3 py-2 hairline">
-          <p className="min-w-0 flex-1 break-words text-[12.5px] leading-relaxed text-fg">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-raised px-3 py-2 hairline">
+          <p className="min-w-0 flex-1 break-words text-meta leading-relaxed text-fg">
             {run.note}
           </p>
           {run.chatUrl && (
@@ -222,7 +222,7 @@ export function ResearchCard({
               href={run.chatUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 text-[12px] font-medium text-accent-fg hover:underline"
+              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 text-meta font-medium text-accent-fg hover:underline"
             >
               <span>Open in Gemini</span>
               <ExternalLink className="h-3 w-3" aria-hidden />
@@ -238,7 +238,7 @@ export function ResearchCard({
             type="button"
             aria-expanded={planOpen}
             onClick={() => setPlanOpen((v) => !v)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-surface-raised px-3 py-1.5 text-[12px] font-medium text-fg transition-colors hover:bg-surface-hover hairline sm:min-h-0"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-surface-raised px-3 py-1.5 text-meta font-medium text-fg transition-colors hover:bg-surface-hover hairline sm:min-h-0"
           >
             {planOpen ? (
               <ChevronDown className="h-3.5 w-3.5 text-fg-2" aria-hidden />
@@ -249,7 +249,7 @@ export function ResearchCard({
             <span>Plan started</span>
           </button>
           {planOpen && (
-            <div className="mt-2 rounded-xl bg-surface-raised px-3.5 py-2.5 hairline">
+            <div className="mt-2 rounded-lg bg-surface-raised px-3.5 py-2.5 hairline">
               <Markdown size="sm">{run.planText}</Markdown>
             </div>
           )}
@@ -259,9 +259,9 @@ export function ResearchCard({
       {/* Ready state: summary + OutputCard + PR chip */}
       {displayState === "ready" && (
         <div className="mt-3 space-y-3">
-          <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-2">
+          <div className="flex flex-wrap items-center gap-2 text-meta text-fg-2">
             {run.folder && (
-              <span className="rounded-md bg-surface-raised px-2 py-0.5 font-mono text-[11.5px] text-fg hairline">
+              <span className="rounded-sm bg-surface-raised px-2 py-0.5 font-mono text-caption text-fg hairline">
                 {run.folder}
               </span>
             )}
@@ -276,7 +276,7 @@ export function ResearchCard({
                   href={run.prUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2.5 py-0.5 text-[11.5px] font-medium text-accent-fg hover:bg-surface-hover hairline"
+                  className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2.5 py-0.5 text-caption font-medium text-accent-fg hover:bg-surface-hover hairline"
                 >
                   <GitPullRequest className="h-3 w-3" aria-hidden />
                   <span>{prLabel}</span>
@@ -284,7 +284,7 @@ export function ResearchCard({
               ) : (
                 <span
                   title={run.prError ?? undefined}
-                  className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2.5 py-0.5 text-[11.5px] font-medium text-fg-2 hairline"
+                  className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2.5 py-0.5 text-caption font-medium text-fg-2 hairline"
                 >
                   <GitPullRequest className="h-3 w-3" aria-hidden />
                   <span>{prLabel}</span>
@@ -301,7 +301,7 @@ export function ResearchCard({
       {/* Failed state: plain reason + Collect again + Copy prompt for the Gemini app */}
       {displayState === "failed" && (
         <div className="mt-3 space-y-3">
-          <p className="rounded-xl bg-surface-raised px-3 py-2 text-[12.5px] leading-relaxed text-fg hairline">
+          <p className="rounded-lg bg-surface-raised px-3 py-2 text-meta leading-relaxed text-fg hairline">
             {run.error || "Deep Research did not finish."}
           </p>
           <div className="flex flex-wrap items-center gap-2">

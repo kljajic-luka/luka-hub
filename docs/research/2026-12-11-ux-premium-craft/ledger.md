@@ -10,7 +10,7 @@
 | ID | Recommendation | Status | Evidence / why |
 |---|---|---|---|
 | U01 | Colour tokens v2: OKLCH dark/light scale hued to the iris accent, fill and text accent tones (slice 1) | built | `apps/web/src/styles.css#--color-surface-canvas`, `ops/qa/craft/tokens.mjs#export function contrastMatrix`. OKLCH `@theme static` tokens, components moved to token utilities, accent split into fill and text, amber reserved for Needs you; the craft gate enforces the contrast matrix and no colour at rest (ADR 0048 A1). |
-| U02 | Type, spacing and radius tokens: system-ui on Apple's 13/16 scale, tabular numbers, concentric radii (slice 2) | open | Adopted in ADR 0048 (Phase A), not built. |
+| U02 | Type, spacing and radius tokens: system-ui on Apple's 13/16 scale, tabular numbers, concentric radii (slice 2) | built | `apps/web/src/styles.css#--text-caption`, `apps/web/src/styles.css#--radius-xs`, `ops/qa/craft/lint.mjs#weight-shift`. System font, Mac and iPhone type scales, tabular UI figures, 68ch reading measure, radius scale; the craft gate rejects arbitrary sizes, radii and weight shifts and counts webfont requests (ADR 0048 A2). |
 | U03 | Mac conventions in CSS: default cursor, non-selectable chrome, hover gating, no keydown beep (slice 3) | open | Adopted in ADR 0048 (Phase A), not built. |
 | U04 | Launch without a flash: inline background, transparent web view, reveal on firstPaint (slice 4) | open | Adopted in ADR 0048 (Phase A), not built. |
 | U05 | Five-state thread status model (Working, Needs you, Done-unreviewed, Error, Idle) (slice 5) | open | Adopted in ADR 0048 (Phase A), not built. |

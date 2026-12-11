@@ -41,7 +41,7 @@ export function FinishedStamp({ atMs, kind }: { atMs: number; kind: FinishKind }
       dateTime={iso}
       title={new Date(atMs).toLocaleString(undefined, { dateStyle: "full", timeStyle: "medium" })}
       data-finished-stamp=""
-      className="mt-2 block text-[11.5px] tabular-nums text-fg-3"
+      className="mt-2 block text-caption tabular-nums text-fg-3"
     >
       {finishedLine(kind, atMs, Math.max(nowMs, atMs))}
     </time>

@@ -45,7 +45,7 @@ export function PhaseTrack({
               />
             )}
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors duration-200 motion-reduce:transition-none ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium transition-colors duration-200 motion-reduce:transition-none ${
                 isCurrent
                   ? "bg-accent-tint text-accent-fg"
                   : isStepDone

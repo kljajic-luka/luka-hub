@@ -54,12 +54,12 @@ export function FrictionButton({ route, view }: { route: string; view: string })
       <Dialog.Portal>
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
-          className="anim-sheet fixed inset-x-3 top-[calc(env(safe-area-inset-top)+60px)] z-50 rounded-[16px] bg-surface-overlay p-4 shadow-[var(--shadow-elevated)] outline-none md:left-auto md:right-4 md:w-[400px]"
+          className="anim-sheet fixed inset-x-3 top-[calc(env(safe-area-inset-top)+60px)] z-50 rounded-xl bg-surface-overlay p-4 shadow-[var(--shadow-elevated)] outline-none md:left-auto md:right-4 md:w-[400px]"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <Dialog.Title className="text-[15px] font-semibold text-fg">What got in your way?</Dialog.Title>
-              <Dialog.Description className="mt-0.5 truncate text-[12px] text-fg-3">
+              <Dialog.Title className="text-title font-semibold text-fg">What got in your way?</Dialog.Title>
+              <Dialog.Description className="mt-0.5 truncate text-meta text-fg-3">
                 On {view}
                 {width ? ` · ${width} px` : ""}. It goes to the auto-run queue.
               </Dialog.Description>
@@ -71,7 +71,7 @@ export function FrictionButton({ route, view }: { route: string; view: string })
             </Dialog.Close>
           </div>
           {phase.kind === "done" ? (
-            <p role="status" className="mt-3 text-[13.5px] leading-snug text-fg">
+            <p role="status" className="mt-3 text-ui leading-snug text-fg">
               {phase.text}
             </p>
           ) : (
@@ -91,11 +91,11 @@ export function FrictionButton({ route, view }: { route: string; view: string })
                   }}
                   placeholder="Had to scroll to find Resume after coming back"
                   aria-label="What got in your way"
-                  className="w-full resize-none rounded-[12px] bg-surface-raised py-2.5 pl-3 pr-9 text-[14px] leading-snug text-fg outline-none placeholder:text-fg-3 focus-visible:shadow-[0_0_0_2px_var(--color-accent-tint)]"
+                  className="w-full resize-none rounded-lg bg-surface-raised py-2.5 pl-3 pr-9 text-ui leading-snug text-fg outline-none placeholder:text-fg-3 focus-visible:shadow-[0_0_0_2px_var(--color-accent-tint)]"
                 />
               </FieldWithCopy>
               {phase.kind === "error" && (
-                <p role="alert" className="mt-2 text-[12.5px] text-danger-fg">
+                <p role="alert" className="mt-2 text-meta text-danger-fg">
                   {phase.text}
                 </p>
               )}

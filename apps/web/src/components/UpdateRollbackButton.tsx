@@ -52,12 +52,12 @@ export function UpdateRollbackButton({ to }: { to: string }) {
         Roll back
       </button>
       {step && (
-        <p role="status" className="mt-1 text-[12px] text-fg-3">
+        <p role="status" className="mt-1 text-meta text-fg-3">
           {step}…
         </p>
       )}
       {error && (
-        <p role="alert" className="mt-1 break-words text-[12.5px] text-danger-fg">
+        <p role="alert" className="mt-1 break-words text-meta text-danger-fg">
           {error}
         </p>
       )}

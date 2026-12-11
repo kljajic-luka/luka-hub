@@ -59,7 +59,7 @@ interface WorkspaceSidebarProps {
 }
 
 function rowClass(active: boolean): string {
-  return `relative flex w-full min-h-[44px] lg:min-h-[36px] items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[13.5px] transition-colors ${
+  return `relative flex w-full min-h-[44px] lg:min-h-[36px] items-center gap-2.5 rounded-md px-2.5 text-left text-ui transition-colors ${
     active
       ? "bg-surface-hover text-fg font-medium"
       : "text-fg-2 hover:bg-surface-hover hover:text-fg"
@@ -185,7 +185,7 @@ export function WorkspaceSidebar({
               <ChevronsRight className="h-4 w-4" />
             </button>
           ) : (
-            <img src="/icon.svg" alt="Luka Hub" className="h-6 w-6 rounded-[7px]" />
+            <img src="/icon.svg" alt="Luka Hub" className="h-6 w-6 rounded-sm" />
           )}
           <RailTooltip label="Expand sidebar (⌘B)" />
         </div>
@@ -198,7 +198,7 @@ export function WorkspaceSidebar({
               onClick={onGoHome}
               aria-label="Home"
               title="Home"
-              className={`flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
+              className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                 viewMode === "hub"
                   ? "bg-surface-hover text-fg"
                   : "text-fg-3 hover:bg-surface-hover hover:text-fg"
@@ -222,14 +222,14 @@ export function WorkspaceSidebar({
                   onClick={() => onSelectWorkspace(ws.id)}
                   aria-label={wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name}
                   title={wsReviewCount > 0 ? `${ws.name} · ${wsReviewCount} to review` : ws.name}
-                  className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                     active
                       ? "bg-surface-hover text-fg"
                       : "hover:bg-surface-hover"
                   }`}
                 >
                   <span
-                    className={`flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-semibold ${
+                    className={`flex h-6 w-6 items-center justify-center rounded-sm text-caption font-semibold ${
                       active
                         ? "bg-fg text-surface-canvas"
                         : "bg-surface-raised text-fg-3"
@@ -264,7 +264,7 @@ export function WorkspaceSidebar({
                       aria-label={label}
                       aria-current={active ? "page" : undefined}
                       title={label}
-                      className={`relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors ${
+                      className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                         active ? "bg-surface-hover" : "hover:bg-surface-hover"
                       }`}
                     >
@@ -277,14 +277,14 @@ export function WorkspaceSidebar({
                         />
                       ) : row.state === "asks" ? (
                         <>
-                          <span aria-hidden className="text-[13px] font-semibold text-attention">?</span>
+                          <span aria-hidden className="text-ui font-semibold text-attention">?</span>
                           <span aria-hidden className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-attention ring-2 ring-surface-sidebar" />
                         </>
                       ) : (
                         <StateGlyph row={row} size={16} />
                       )}
                       {row.progress && (
-                        <span className="absolute -bottom-0.5 right-0 rounded-[4px] bg-surface-sidebar px-0.5 font-mono text-[9px] leading-[11px] tabular-nums text-fg-3">
+                        <span className="absolute -bottom-0.5 right-0 rounded-xs bg-surface-sidebar px-0.5 font-mono text-caption leading-[11px] tabular-nums text-fg-3">
                           {row.progress.done}/{row.progress.total}
                         </span>
                       )}
@@ -333,8 +333,8 @@ export function WorkspaceSidebar({
       {/* Brand + search */}
       <div className="px-3 pb-2 pt-3">
         <div className="flex h-9 items-center gap-2.5 pl-1.5">
-          <img src="/icon.svg" alt="" className="h-6 w-6 shrink-0 rounded-[7px]" />
-          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold tracking-[-0.01em] text-fg">
+          <img src="/icon.svg" alt="" className="h-6 w-6 shrink-0 rounded-sm" />
+          <span className="min-w-0 flex-1 truncate text-ui font-semibold tracking-[-0.01em] text-fg">
             Luka Hub
           </span>
           {onToggleCollapse && (
@@ -352,7 +352,7 @@ export function WorkspaceSidebar({
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="mt-2 flex min-h-[44px] w-full items-center gap-2 rounded-[10px] bg-surface-raised px-2.5 text-[13px] text-fg-3 transition-colors hover:bg-surface-hover lg:h-9 lg:min-h-0"
+          className="mt-2 flex min-h-[44px] w-full items-center gap-2 rounded-md bg-surface-raised px-2.5 text-ui text-fg-3 transition-colors hover:bg-surface-hover lg:h-9 lg:min-h-0"
         >
           <Search className="h-4 w-4 shrink-0" />
           <span className="flex-1 truncate text-left">Search or jump to…</span>
@@ -396,7 +396,7 @@ export function WorkspaceSidebar({
                   className={rowClass(active)}
                 >
                   <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10.5px] font-semibold ${
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-caption font-semibold ${
                       active
                         ? "bg-fg text-surface-canvas"
                         : "bg-surface-raised text-fg-3"
@@ -416,7 +416,7 @@ export function WorkspaceSidebar({
                   )}
                   {wsReviewCount > 0 && (
                     <span
-                      className="inline-flex items-center gap-0.5 font-mono text-[11px] text-accent-fg"
+                      className="inline-flex items-center gap-0.5 font-mono text-caption text-accent-fg"
                       title={`${wsReviewCount} ${wsReviewCount === 1 ? "proposal" : "proposals"} to review`}
                     >
                       <Sparkles className="h-3 w-3" aria-hidden />
@@ -424,12 +424,12 @@ export function WorkspaceSidebar({
                     </span>
                   )}
                   {ws.gitChangedCount > 0 ? (
-                    <span className="font-mono text-[11px] text-fg-3" title="Uncommitted changes">
+                    <span className="font-mono text-caption text-fg-3" title="Uncommitted changes">
                       {ws.gitChangedCount}
                     </span>
                   ) : (ws.unmergedWorktreeCount ?? 0) > 0 ? (
                     <span
-                      className="inline-flex items-center gap-0.5 font-mono text-[11px] text-success-fg"
+                      className="inline-flex items-center gap-0.5 font-mono text-caption text-success-fg"
                       title={`${ws.unmergedWorktreeCount} branch ready to merge`}
                     >
                       <GitMerge className="h-3 w-3" />
@@ -461,7 +461,7 @@ export function WorkspaceSidebar({
             <button
               type="button"
               onClick={() => onNewThread(defaultNewThreadWsId)}
-              className="min-h-[44px] w-full rounded-[10px] px-2.5 py-2 text-left text-[13px] text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:min-h-0"
+              className="min-h-[44px] w-full rounded-md px-2.5 py-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:min-h-0"
             >
               Start the first thread
             </button>
@@ -481,7 +481,7 @@ export function WorkspaceSidebar({
 
       {/* Identity + theme */}
       <div className="safe-pb flex items-center justify-between gap-2 px-3 pt-2">
-        <div className="flex min-w-0 items-center gap-2 px-1.5 text-[12px] text-fg-3">
+        <div className="flex min-w-0 items-center gap-2 px-1.5 text-meta text-fg-3">
           <span
             className={`dot ${identity?.authenticated ? "bg-fg-3" : "bg-attention"}`}
           />

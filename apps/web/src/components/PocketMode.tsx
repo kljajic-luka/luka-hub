@@ -77,16 +77,16 @@ export function PocketMode({
       onTouchMove={(e) => e.preventDefault()}
     >
       <div
-        className="absolute -translate-x-1/2 -translate-y-1/2 text-center text-[13px] tabular-nums text-[#3a3a3a] transition-all duration-[2000ms]"
+        className="absolute -translate-x-1/2 -translate-y-1/2 text-center text-ui tabular-nums text-[#3a3a3a] transition-all duration-[2000ms]"
         style={{ left: `${drift.x}%`, top: `${drift.y}%` }}
       >
         <div className="flex items-center justify-center gap-2">
           <span className="voice-dot h-1.5 w-1.5 rounded-full bg-[#5a1a1a]" aria-hidden />
           Recording {formatElapsed(elapsed)}
         </div>
-        {remaining < 120 && <div className="mt-1 text-[11px]">Stops in {formatElapsed(remaining)}</div>}
+        {remaining < 120 && <div className="mt-1 text-caption">Stops in {formatElapsed(remaining)}</div>}
         {!wakeLockHeld && (
-          <div className="mt-1 max-w-[220px] text-[11px] leading-snug">
+          <div className="mt-1 max-w-[220px] text-caption leading-snug">
             Screen may auto-lock: set Settings → Display → Auto-Lock to Never while walking
           </div>
         )}
@@ -124,7 +124,7 @@ export function PocketMode({
             />
           </svg>
         </button>
-        <div className="mt-2 text-[11px] text-[#3a3a3a]">Hold to come back</div>
+        <div className="mt-2 text-caption text-[#3a3a3a]">Hold to come back</div>
       </div>
     </div>,
     document.body

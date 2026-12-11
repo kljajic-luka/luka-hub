@@ -56,9 +56,9 @@ export function LessonGovernancePreview({
   if (provenance?.regressionFixtureRef) provParts.push(`fixture ${provenance.regressionFixtureRef}`);
 
   return (
-    <div className="space-y-2 rounded-lg bg-surface-raised px-3 py-2.5 text-[12px] hairline">
+    <div className="space-y-2 rounded-md bg-surface-raised px-3 py-2.5 text-meta hairline">
       {provParts.length > 0 && (
-        <p className="break-words text-[11.5px] text-fg-3">
+        <p className="break-words text-caption text-fg-3">
           <span className="font-medium text-fg-2">Provenance:</span> {provParts.join(" · ")}
         </p>
       )}
@@ -66,7 +66,7 @@ export function LessonGovernancePreview({
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-fg ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium text-fg ${
                 evaluation.passed
                   ? "bg-diff-add-bg"
                   : "bg-diff-del-bg"
@@ -79,22 +79,22 @@ export function LessonGovernancePreview({
               )}
               {evaluation.passed ? "Frozen eval pass" : "Blocked by eval"}
             </span>
-            <span className="text-[11px] tabular-nums text-fg-3">
+            <span className="text-caption tabular-nums text-fg-3">
               {evaluation.budgetCheck.activeRules}/{evaluation.budgetCheck.maxRules} rules · ~{evaluation.budgetCheck.activeTokens}/{evaluation.budgetCheck.maxTokens} tokens
             </span>
           </div>
-          <p className={`break-words text-[11.5px] leading-snug ${evaluation.passed ? "text-fg-2" : "text-danger-fg"}`}>
+          <p className={`break-words text-caption leading-snug ${evaluation.passed ? "text-fg-2" : "text-danger-fg"}`}>
             {evaluation.summary}
           </p>
           {(evaluation.beforeDiff.length > 0 || evaluation.afterDiff.length > 0) && (
-            <div className="space-y-1 rounded-md bg-surface-raised px-2.5 py-1.5 font-mono text-[11px] leading-snug">
+            <div className="space-y-1 rounded-sm bg-surface-raised px-2.5 py-1.5 font-mono text-caption leading-snug">
               {evaluation.beforeDiff.map((line, i) => (
-                <div key={`b-${i}`} className="break-words rounded border-l-2 border-danger bg-diff-del-bg px-1.5 py-0.5 text-fg">
+                <div key={`b-${i}`} className="break-words rounded-xs border-l-2 border-danger bg-diff-del-bg px-1.5 py-0.5 text-fg">
                   {line}
                 </div>
               ))}
               {evaluation.afterDiff.map((line, i) => (
-                <div key={`a-${i}`} className="break-words rounded border-l-2 border-success bg-diff-add-bg px-1.5 py-0.5 text-fg">
+                <div key={`a-${i}`} className="break-words rounded-xs border-l-2 border-success bg-diff-add-bg px-1.5 py-0.5 text-fg">
                   {line}
                 </div>
               ))}
@@ -108,7 +108,7 @@ export function LessonGovernancePreview({
             type="button"
             disabled={evaluating}
             onClick={onEvaluate}
-            className="btn btn-ghost btn-sm min-h-[44px] text-[11.5px] sm:min-h-0"
+            className="btn btn-ghost btn-sm min-h-[44px] text-caption sm:min-h-0"
           >
             <RefreshCw className={`h-3 w-3 ${evaluating ? "animate-spin" : ""}`} aria-hidden />
             {evaluating ? "Evaluating…" : "Re-evaluate"}
@@ -176,7 +176,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
   return (
     <section aria-label="Session retro" className="space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-[11.5px] font-medium uppercase tracking-wide text-fg-3">
+        <span className="text-caption font-medium uppercase tracking-wide text-fg-3">
           Session retro · {safeIndex + 1} of {items.length}
         </span>
         {items.length > 1 && (
@@ -203,13 +203,13 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
         )}
       </div>
 
-      <article className="space-y-3 rounded-xl bg-surface-raised p-4 hairline">
+      <article className="space-y-3 rounded-lg bg-surface-raised p-4 hairline">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-accent-tint px-2.5 py-0.5 text-[11px] font-medium text-fg">
+          <span className="rounded-full bg-accent-tint px-2.5 py-0.5 text-caption font-medium text-fg">
             {FORM_LABEL[form]}
           </span>
           {item.proposedBy && (
-            <span className="text-[11.5px] text-fg-3">{item.proposedBy}</span>
+            <span className="text-caption text-fg-3">{item.proposedBy}</span>
           )}
         </div>
 
@@ -253,9 +253,9 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
           </div>
         ) : (
           <div className="space-y-1.5">
-            <p className="text-[13px] text-fg-3">{trigger}</p>
-            <p className="text-[15px] font-semibold leading-snug text-fg">{rule}</p>
-            {why && <p className="text-[12.5px] leading-relaxed text-fg-3">{why}</p>}
+            <p className="text-ui text-fg-3">{trigger}</p>
+            <p className="text-title font-semibold leading-snug text-fg">{rule}</p>
+            {why && <p className="text-meta leading-relaxed text-fg-3">{why}</p>}
           </div>
         )}
 
@@ -277,7 +277,7 @@ export function RetroDeck({ items, busyId, isRepo, onAccept, onDrop, onEvaluate,
                 title={r.summary}
                 disabled={!onJumpToMessage || !r.messageId}
                 onClick={() => r.messageId && onJumpToMessage?.(r.messageId, item.threadId)}
-                className="hit-44 max-w-full truncate rounded-full bg-surface-selected px-2.5 py-1 text-left text-[11.5px] text-fg hover:bg-surface-hover"
+                className="hit-44 max-w-full truncate rounded-full bg-surface-selected px-2.5 py-1 text-left text-caption text-fg hover:bg-surface-hover"
               >
                 <span className="font-medium">{RECEIPT_LABEL[r.kind] ?? r.kind}</span>
                 <span className="text-fg-3"> · {r.summary}</span>

@@ -288,7 +288,7 @@ export function MarkdownFileSheet({
       type="button"
       disabled={!ready}
       onClick={copyAll}
-      className={`btn btn-sm ${copied === "all" ? "btn-ghost text-success-fg" : "btn-primary"} ${big ? "min-h-[44px] flex-1 justify-center text-[14px]" : ""}`}
+      className={`btn btn-sm ${copied === "all" ? "btn-ghost text-success-fg" : "btn-primary"} ${big ? "min-h-[44px] flex-1 justify-center text-ui" : ""}`}
       aria-label={copied === "all" ? `Copied ${fileName}` : `Copy ${fileName}`}
       title="Copy the whole file (C)"
     >
@@ -305,7 +305,7 @@ export function MarkdownFileSheet({
         onClick={() => {
           if (load.status === "ready") sendToComposer(composeFromFile(relPath, load.content));
         }}
-        className={`btn btn-ghost btn-sm ${big ? "min-h-[44px] flex-1 justify-center text-[14px] hairline" : ""}`}
+        className={`btn btn-ghost btn-sm ${big ? "min-h-[44px] flex-1 justify-center text-ui hairline" : ""}`}
         title="Put the whole file in the message box"
       >
         <CornerDownLeft className="h-3.5 w-3.5" />
@@ -336,7 +336,7 @@ export function MarkdownFileSheet({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)] md:bg-[color-mix(in_srgb,var(--scrim)_55%,transparent)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="mdfile-sheet anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[92dvh] flex-col rounded-t-[20px] bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[min(1040px,94vw)] md:rounded-none md:border-l md:border-hairline"
+          className="mdfile-sheet anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[92dvh] flex-col rounded-t-2xl bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[min(1040px,94vw)] md:rounded-none md:border-l md:border-hairline"
         >
           <SheetGrabber className="md:hidden" />
 
@@ -352,17 +352,17 @@ export function MarkdownFileSheet({
                 <ArrowLeft className="h-4 w-4" />
               </button>
             )}
-            <div className="mt-0.5 hidden h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-accent-tint text-accent-fg sm:flex hairline">
+            <div className="mt-0.5 hidden h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent-tint text-accent-fg sm:flex hairline">
               <FileText className="h-4.5 w-4.5" />
             </div>
             <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate text-[15px] font-semibold leading-tight text-fg">
+              <Dialog.Title className="truncate text-title font-semibold leading-tight text-fg">
                 {fileName}
               </Dialog.Title>
               <button
                 type="button"
                 onClick={() => void copy("path", relPath)}
-                className="group/path flex max-w-full items-center gap-1 truncate font-mono text-[11.5px] text-fg-3 hover:text-fg-2"
+                className="group/path flex max-w-full items-center gap-1 truncate font-mono text-caption text-fg-3 hover:text-fg-2"
                 title="Copy path"
               >
                 <span className="truncate">{dirName ? `${dirName}/` : "./"}</span>
@@ -373,7 +373,7 @@ export function MarkdownFileSheet({
                 )}
               </button>
               {ready && (
-                <p className="mt-0.5 text-[11.5px] text-fg-3">
+                <p className="mt-0.5 text-caption text-fg-3">
                   {stats.words.toLocaleString()} words · {stats.minutes} min read · {formatBytes(load.sizeBytes)}
                 </p>
               )}
@@ -385,7 +385,7 @@ export function MarkdownFileSheet({
                   type="button"
                   data-active={mode === "read" ? "true" : undefined}
                   onClick={() => setMode("read")}
-                  className="hit-44 px-2 text-[12px]"
+                  className="hit-44 px-2 text-meta"
                   title="Rendered (R)"
                 >
                   Read
@@ -394,7 +394,7 @@ export function MarkdownFileSheet({
                   type="button"
                   data-active={mode === "raw" ? "true" : undefined}
                   onClick={() => setMode("raw")}
-                  className="hit-44 px-2 text-[12px]"
+                  className="hit-44 px-2 text-meta"
                   title="Markdown source (R)"
                 >
                   Raw
@@ -442,7 +442,7 @@ export function MarkdownFileSheet({
                 data-open={outlineOpen ? "true" : undefined}
                 className="mdfile-outline thin-scroll"
               >
-                <p className="mb-1.5 px-2 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-fg-3">
+                <p className="mb-1.5 px-2 text-caption font-semibold uppercase tracking-[0.08em] text-fg-3">
                   On this page
                 </p>
                 {outline.map((h) => (
@@ -472,8 +472,8 @@ export function MarkdownFileSheet({
 
               {load.status === "error" && (
                 <div className="mx-auto max-w-md px-5 py-12 text-center">
-                  <p className="text-[14px] font-medium text-fg">Couldn't open {fileName}</p>
-                  <p className="mt-1 text-[13px] text-fg-2">{load.message}</p>
+                  <p className="text-ui font-medium text-fg">Couldn't open {fileName}</p>
+                  <p className="mt-1 text-ui text-fg-2">{load.message}</p>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm mt-4 hairline"

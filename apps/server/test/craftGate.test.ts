@@ -113,6 +113,20 @@ describe("craft token lint", () => {
     expect(hits.sort()).toEqual(["color-fn A.tsx:2", "css-color styles.css:2", "css-radius styles.css:2", "hex A.tsx:1", "radius A.tsx:1", "radius A.tsx:2"].sort());
   });
 
+  it("flags ad-hoc font sizes and weights that change on hover or selection", async () => {
+    const { lintTokens } = await load<LintMod>("lint.mjs");
+    const root = fakeRepo({
+      "apps/web/src/B.tsx": [
+        `const a = <p className="text-[12.5px] text-meta" />;`,
+        `const b = <p className="hover:font-semibold data-[active=true]:font-medium font-semibold" />;`,
+        `const c = <p className="rounded-[inherit]" />;`
+      ].join("\n"),
+      "apps/web/src/styles.css": `.x { font-size: 13px; }\n.y { font-size: var(--text-ui); }`
+    });
+    const hits = lintTokens(root).map((h) => `${h.rule} ${path.basename(h.file)}:${h.line}`);
+    expect(hits.sort()).toEqual(["css-type styles.css:1", "type B.tsx:1", "weight-shift B.tsx:2", "weight-shift B.tsx:2"].sort());
+  });
+
   it("fails only on files that grew past the baseline", async () => {
     const { lintTokens, compareToBaseline } = await load<LintMod>("lint.mjs");
     const root = fakeRepo({ "apps/web/src/A.tsx": `const a = "#111";\nconst b = "#222";` });

@@ -40,7 +40,7 @@ export function StateGlyph({ row, size = 14 }: { row: Pick<SidebarRow, "state">;
       return (
         <span
           aria-hidden
-          className="flex shrink-0 items-center justify-center rounded-full border border-danger text-[9px] font-bold leading-none text-danger-fg"
+          className="flex shrink-0 items-center justify-center rounded-full border border-danger text-caption font-bold leading-none text-danger-fg"
           style={box}
         >
           !
@@ -73,13 +73,13 @@ function PlanBar({ done, total }: { done: number; total: number }) {
         {Array.from({ length: segments }, (_, i) => (
           <span
             key={i}
-            className={`h-[6px] w-[5px] rounded-[1.5px] ${
+            className={`h-[6px] w-[5px] rounded-full ${
               i < filled ? "bg-accent-fg" : "border border-fg-3 opacity-60"
             }`}
           />
         ))}
       </span>
-      <span className="font-mono text-[10.5px] tabular-nums text-fg-3">
+      <span className="font-mono text-caption tabular-nums text-fg-3">
         <span className="sr-only">Plan </span>
         {done}/{total}
         <span className="sr-only"> steps done</span>
@@ -152,7 +152,7 @@ function ThreadRow({
 
   return (
     <div
-      className={`group relative flex items-start rounded-[10px] transition-colors ${
+      className={`group relative flex items-start rounded-md transition-colors ${
         active ? "bg-surface-hover" : "hover:bg-surface-hover"
       }`}
     >
@@ -177,7 +177,7 @@ function ThreadRow({
                 }
               }}
               onBlur={() => finish(draft)}
-              className="field !h-8 !min-h-0 w-full min-w-0 !py-0 !pl-2 !pr-8 text-[13.5px]"
+              className="field !h-8 !min-h-0 w-full min-w-0 !py-0 !pl-2 !pr-8 text-ui"
             />
           </FieldWithCopy>
         </div>
@@ -188,14 +188,14 @@ function ThreadRow({
           onKeyDown={onRowKey}
           aria-current={active ? "page" : undefined}
           aria-keyshortcuts="F2"
-          className="min-h-[44px] min-w-0 flex-1 rounded-[10px] py-2 pl-2.5 pr-1 text-left lg:min-h-0 lg:py-[7px]"
+          className="min-h-[44px] min-w-0 flex-1 rounded-md py-2 pl-2.5 pr-1 text-left lg:min-h-0 lg:py-[7px]"
         >
           <span className="flex items-center gap-2">
             <StateGlyph row={row} />
             <span className="sr-only">{row.stateLabel}: </span>
             <span
               key={t.title}
-              className={`min-w-0 animate-[fade-in_240ms_ease-out] flex-1 truncate text-[13.5px] ${
+              className={`min-w-0 animate-[fade-in_240ms_ease-out] flex-1 truncate text-ui ${
                 active ? "font-medium text-fg" : "text-fg-2"
               }`}
             >
@@ -203,7 +203,7 @@ function ThreadRow({
             </span>
             {row.readOnly && (
               <span
-                className="shrink-0 rounded-[5px] border border-hairline px-1 text-[10px] leading-[15px] text-fg-3"
+                className="shrink-0 rounded-xs border border-hairline px-1 text-caption leading-[15px] text-fg-3"
                 title="Read-only: the agent can read files but not change them"
               >
                 Read-only
@@ -211,7 +211,7 @@ function ThreadRow({
             )}
             {time && (
               <span
-                className="shrink-0 font-mono text-[11px] tabular-nums text-fg-3 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
+                className="shrink-0 font-mono text-caption tabular-nums text-fg-3 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
                 aria-hidden={row.live ? true : undefined}
               >
                 {time}
@@ -219,7 +219,7 @@ function ThreadRow({
             )}
           </span>
           {row.line && (
-            <span className="mt-0.5 flex items-center gap-2 pl-[22px] text-[11.5px]">
+            <span className="mt-0.5 flex items-center gap-2 pl-[22px] text-caption">
               <span
                 className={`min-w-0 flex-1 truncate ${
                   row.group === "needs" ? "text-fg-2" : "text-fg-3"
@@ -231,7 +231,7 @@ function ThreadRow({
               {row.progress && <PlanBar done={row.progress.done} total={row.progress.total} />}
               {agent && (
                 <span
-                  className="shrink-0 rounded-[4px] bg-surface-raised px-1 font-mono text-[10px] leading-[15px] text-fg-3"
+                  className="shrink-0 rounded-xs bg-surface-raised px-1 font-mono text-caption leading-[15px] text-fg-3"
                   title={agent.name}
                 >
                   <span aria-hidden>{agent.short}</span>
@@ -239,7 +239,7 @@ function ThreadRow({
                 </span>
               )}
               {row.diff && (
-                <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
+                <span className="shrink-0 font-mono text-caption tabular-nums">
                   <span className="text-success-fg">+{row.diff.additions}</span>{" "}
                   <span className="text-danger-fg">−{row.diff.deletions}</span>
                   <span className="sr-only">
@@ -254,12 +254,12 @@ function ThreadRow({
       )}
 
       {!renaming && confirmingDelete && (
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-[8px] bg-surface-sidebar pl-1">
+        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-md bg-surface-sidebar pl-1">
           <button
             type="button"
             onClick={onConfirmDelete}
             aria-label={`Confirm delete thread ${t.title}`}
-            className="min-h-[32px] rounded-md bg-diff-del-bg px-2 text-[11px] font-medium text-danger-fg hover:opacity-90 [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
+            className="min-h-[32px] rounded-sm bg-diff-del-bg px-2 text-caption font-medium text-danger-fg hover:opacity-90 [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
           >
             Delete
           </button>
@@ -267,7 +267,7 @@ function ThreadRow({
             type="button"
             onClick={onCancelDelete}
             aria-label="Cancel delete"
-            className="min-h-[32px] rounded-md px-1.5 text-[11px] text-fg-3 hover:bg-surface-selected [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
+            className="min-h-[32px] rounded-sm px-1.5 text-caption text-fg-3 hover:bg-surface-selected [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
           >
             No
           </button>
@@ -275,18 +275,18 @@ function ThreadRow({
       )}
 
       {!renaming && !confirmingDelete && menuOpen && (
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-[8px] bg-surface-sidebar pl-1 shadow-[var(--shadow-elevated)]">
+        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-md bg-surface-sidebar pl-1 shadow-[var(--shadow-elevated)]">
           <button
             type="button"
             onClick={onStartRename}
-            className="min-h-[44px] rounded-md px-3 text-[12px] font-medium text-fg hover:bg-surface-selected"
+            className="min-h-[44px] rounded-sm px-3 text-meta font-medium text-fg hover:bg-surface-selected"
           >
             Rename
           </button>
           <button
             type="button"
             onClick={onAskDelete}
-            className="min-h-[44px] rounded-md px-3 text-[12px] font-medium text-danger-fg hover:bg-surface-selected"
+            className="min-h-[44px] rounded-sm px-3 text-meta font-medium text-danger-fg hover:bg-surface-selected"
           >
             Delete
           </button>
@@ -423,7 +423,7 @@ export function SidebarThreadList({
                 aria-controls={listId}
                 title={isFolded ? `Show ${group.label}` : `Fold ${group.label}`}
                 onClick={() => toggleGroup(group.id)}
-                className="flex min-h-[44px] w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.06em] text-fg-3 transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-fg motion-reduce:transition-none sm:min-h-[24px]"
+                className="flex min-h-[44px] w-full items-center gap-1.5 rounded-sm px-1.5 text-left text-caption font-semibold uppercase tracking-[0.06em] text-fg-3 transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-fg motion-reduce:transition-none sm:min-h-[24px]"
               >
                 <ChevronDown
                   aria-hidden

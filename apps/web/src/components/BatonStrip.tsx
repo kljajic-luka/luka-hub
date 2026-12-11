@@ -82,18 +82,18 @@ export function BatonStrip({
 
   return (
     <div
-      className="mb-2 rounded-2xl bg-surface-raised px-3 py-2.5 hairline anim-rise"
+      className="mb-2 rounded-xl bg-surface-raised px-3 py-2.5 hairline anim-rise"
       data-testid="baton-strip"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-ui">
           {isLive ? (
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent-fg" aria-hidden />
           ) : (
             <PauseCircle className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden />
           )}
           <span className="truncate font-medium text-fg">{summary}</span>
-          <span className="shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-[11px] font-medium tabular-nums text-fg-3 hairline">
+          <span className="shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-caption font-medium tabular-nums text-fg-3 hairline">
             {baton.turnsUsed}/{baton.turnBudget} turns
           </span>
         </div>
@@ -123,7 +123,7 @@ export function BatonStrip({
                     key={preset}
                     type="button"
                     onClick={() => onChangeBudget(preset)}
-                    className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium tabular-nums transition-colors min-h-[44px] sm:min-h-7 ${
+                    className={`rounded-full px-2.5 py-1 text-caption font-medium tabular-nums transition-colors min-h-[44px] sm:min-h-7 ${
                       active
                         ? "bg-accent-tint text-accent-fg"
                         : "bg-surface-raised text-fg-3 hover:bg-surface-hover hover:text-fg hairline"
@@ -163,7 +163,7 @@ export function BatonStrip({
       </div>
 
       {baton.lastNote && (
-        <div className="mt-1 truncate pl-[22px] text-[12px] text-fg-3">
+        <div className="mt-1 truncate pl-[22px] text-meta text-fg-3">
           Note: {baton.lastNote}
         </div>
       )}
