@@ -1,4 +1,4 @@
-import { Check, ChevronDown, MoreHorizontal, Pencil, Sparkles, Trash2, X } from "lucide-react";
+import { ChevronDown, MoreHorizontal, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadRecord } from "../types.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
@@ -11,7 +11,8 @@ import {
   type SidebarGroup,
   type SidebarGroupId,
   type SidebarPlacement,
-  type SidebarRow
+  type SidebarRow,
+  type SidebarRowState
 } from "../utils/sidebarGroups.ts";
 import { readFoldedGroups, toggleFolded, writeFoldedGroups } from "../utils/sidebarFold.ts";
 
@@ -26,66 +27,61 @@ function useNow(live: boolean): number {
   return now;
 }
 
-/** State marks differ in shape as well as colour, so they read without colour. */
-export function StateGlyph({ row, size = 14 }: { row: Pick<SidebarRow, "state">; size?: number }) {
-  const box = { width: size, height: size };
-  switch (row.state) {
-    case "asks":
+/**
+ * The 12 px status slot (ADR 0048 B1, report 5.2). Marks differ in shape as well as colour,
+ * so they read without colour: a grey ring spinner, an amber dot, a white dot, a red "!", none.
+ */
+export function StateGlyph({ state }: { state: SidebarRowState }) {
+  switch (state) {
+    case "working":
       return (
-        <span aria-hidden className="flex shrink-0 items-center justify-center" style={box}>
-          <span className="h-[8px] w-[8px] rounded-full bg-attention" />
+        <span aria-hidden className="status-slot">
+          <span className="status-spinner" />
         </span>
       );
-    case "stopped":
+    case "needs-you":
       return (
-        <span
-          aria-hidden
-          className="flex shrink-0 items-center justify-center rounded-full border border-danger text-caption font-bold leading-none text-danger-fg"
-          style={box}
-        >
+        <span aria-hidden className="status-slot">
+          <span className="status-dot-needs" />
+        </span>
+      );
+    case "done-unreviewed":
+      return (
+        <span aria-hidden className="status-slot">
+          <span className="status-dot-done" />
+        </span>
+      );
+    case "error":
+      // Red means error (principle P1): a state colour, not decoration.
+      return (
+        <span aria-hidden className="status-slot status-error" data-craft-allow-color="error">
           !
         </span>
       );
-    case "review":
-      return <Sparkles aria-hidden className="shrink-0 text-accent-fg" style={box} />;
-    case "working":
-      return (
-        <svg aria-hidden viewBox="0 0 16 16" className="shrink-0 animate-spin text-accent-fg [animation-duration:2.4s]" style={box}>
-          <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
-          <path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor" />
-        </svg>
-      );
-    case "finished":
-    case "changes":
-    case "ready":
-      return <Check aria-hidden className="shrink-0 text-fg-2" style={box} strokeWidth={2.4} />;
     default:
-      return <span aria-hidden className="shrink-0" style={box} />;
+      return <span aria-hidden className="status-slot" />;
   }
 }
 
-function PlanBar({ done, total }: { done: number; total: number }) {
-  const segments = Math.min(total, 6);
-  const filled = total <= 6 ? done : Math.round((done / total) * segments);
-  return (
-    <span className="flex shrink-0 items-center gap-1" title={`Plan: ${done} of ${total} steps done`}>
-      <span aria-hidden className="flex items-center gap-[2px]">
-        {Array.from({ length: segments }, (_, i) => (
-          <span
-            key={i}
-            className={`h-[6px] w-[5px] rounded-full ${
-              i < filled ? "bg-accent-fg" : "border border-fg-3 opacity-60"
-            }`}
-          />
-        ))}
-      </span>
-      <span className="font-mono text-caption tabular-nums text-fg-3">
-        <span className="sr-only">Plan </span>
-        {done}/{total}
-        <span className="sr-only"> steps done</span>
-      </span>
-    </span>
-  );
+/** Needs you and Done–unreviewed titles are 600; selection never changes the weight. */
+export function rowTitleClass(state: SidebarRowState): string {
+  return state === "needs-you" || state === "done-unreviewed" ? "font-semibold text-fg" : "font-normal text-fg-2";
+}
+
+/** The native tooltip: the full title, then the state and its detail. */
+export function rowTooltip(row: SidebarRow): string {
+  const parts = [row.stateLabel, row.line, row.progress ? `Plan ${row.progress.done}/${row.progress.total}` : undefined];
+  const agent = agentShortName(row.agent);
+  if (agent) parts.push(agent.name);
+  if (row.diff) parts.push(`+${row.diff.additions} −${row.diff.deletions}`);
+  if (row.readOnly) parts.push("Read-only");
+  return `${row.thread.title}\n${parts.filter(Boolean).join(" · ")}`;
+}
+
+/** Trailing meta: elapsed while working, nothing while it waits on Luka, else relative time. */
+export function rowMeta(row: SidebarRow, now: number): string {
+  if (row.state === "needs-you") return "";
+  return row.live ? formatElapsed(row.since, now) : formatShortAge(row.since, now);
 }
 
 interface RowProps {
@@ -104,6 +100,7 @@ interface RowProps {
   onCancelDelete: () => void;
 }
 
+/** One 28 px row on the Mac (44 px on touch): [status slot] [title] [meta or ⋯]. */
 function ThreadRow({
   row,
   now,
@@ -134,8 +131,7 @@ function ThreadRow({
     // Only when rename starts; a new model title must not reset what Luka is typing.
   }, [renaming]);
 
-  const time = row.live ? formatElapsed(row.since, now) : formatShortAge(row.since, now);
-  const agent = agentShortName(row.agent);
+  const meta = rowMeta(row, now);
 
   const finish = (value: string | null) => {
     if (finished.current) return;
@@ -152,13 +148,15 @@ function ThreadRow({
 
   return (
     <div
-      className={`group relative flex items-start rounded-md transition-colors ${
-        active ? "bg-surface-hover" : "hover:bg-surface-hover"
+      data-craft="sidebar-row"
+      data-state={row.state}
+      className={`group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors lg:h-[var(--row-h)] ${
+        active ? "bg-surface-selected" : "hover:bg-surface-hover"
       }`}
     >
       {renaming ? (
-        <div className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 py-1.5 pl-2.5 pr-1 lg:min-h-[36px]">
-          <StateGlyph row={row} />
+        <div className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 pr-1">
+          <StateGlyph state={row.state} />
           <FieldWithCopy value={draft} label="thread name" className="min-w-0 flex-1">
             <input
               ref={inputRef}
@@ -177,7 +175,7 @@ function ThreadRow({
                 }
               }}
               onBlur={() => finish(draft)}
-              className="field !h-8 !min-h-0 w-full min-w-0 !py-0 !pl-2 !pr-8 text-ui"
+              className="field !h-6 !min-h-0 w-full min-w-0 !py-0 !pl-2 !pr-8 text-ui"
             />
           </FieldWithCopy>
         </div>
@@ -188,78 +186,33 @@ function ThreadRow({
           onKeyDown={onRowKey}
           aria-current={active ? "page" : undefined}
           aria-keyshortcuts="F2"
-          className="min-h-[44px] min-w-0 flex-1 rounded-md py-2 pl-2.5 pr-1 text-left lg:min-h-0 lg:py-[7px]"
+          title={rowTooltip(row)}
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm pl-2 pr-2 text-left"
         >
-          <span className="flex items-center gap-2">
-            <StateGlyph row={row} />
-            <span className="sr-only">{row.stateLabel}: </span>
-            <span
-              key={t.title}
-              className={`min-w-0 animate-[fade-in_240ms_ease-out] flex-1 truncate text-ui ${
-                active ? "font-medium text-fg" : "text-fg-2"
-              }`}
-            >
-              {t.title}
-            </span>
-            {row.readOnly && (
-              <span
-                className="shrink-0 rounded-xs border border-hairline px-1 text-caption leading-[15px] text-fg-3"
-                title="Read-only: the agent can read files but not change them"
-              >
-                Read-only
-              </span>
-            )}
-            {time && (
-              <span
-                className="shrink-0 font-mono text-caption tabular-nums text-fg-3 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
-                aria-hidden={row.live ? true : undefined}
-              >
-                {time}
-              </span>
-            )}
+          <StateGlyph state={row.state} />
+          <span className="sr-only">{row.stateLabel}: </span>
+          <span key={t.title} className={`min-w-0 flex-1 animate-[fade-in_240ms_ease-out] truncate text-ui ${rowTitleClass(row.state)}`}>
+            {t.title}
           </span>
-          {row.line && (
-            <span className="mt-0.5 flex items-center gap-2 pl-[22px] text-caption">
-              <span
-                className={`min-w-0 flex-1 truncate ${
-                  row.group === "needs" ? "text-fg-2" : "text-fg-3"
-                }`}
-                title={row.line}
-              >
-                {row.line}
-              </span>
-              {row.progress && <PlanBar done={row.progress.done} total={row.progress.total} />}
-              {agent && (
-                <span
-                  className="shrink-0 rounded-xs bg-surface-raised px-1 font-mono text-caption leading-[15px] text-fg-3"
-                  title={agent.name}
-                >
-                  <span aria-hidden>{agent.short}</span>
-                  <span className="sr-only">, {agent.name}</span>
-                </span>
-              )}
-              {row.diff && (
-                <span className="shrink-0 font-mono text-caption tabular-nums">
-                  <span className="text-success-fg">+{row.diff.additions}</span>{" "}
-                  <span className="text-danger-fg">−{row.diff.deletions}</span>
-                  <span className="sr-only">
-                    {" "}
-                    lines: {row.diff.additions} added, {row.diff.deletions} removed
-                  </span>
-                </span>
-              )}
+          {row.line && <span className="sr-only">. {row.line}</span>}
+          {meta && (
+            <span
+              className="shrink-0 font-mono text-meta tabular-nums text-fg-3 transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0"
+              aria-hidden={row.live ? true : undefined}
+            >
+              {meta}
             </span>
           )}
         </button>
       )}
 
       {!renaming && confirmingDelete && (
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-md bg-surface-sidebar pl-1">
+        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-surface-sidebar pl-1">
           <button
             type="button"
             onClick={onConfirmDelete}
             aria-label={`Confirm delete thread ${t.title}`}
-            className="min-h-[32px] rounded-sm bg-diff-del-bg px-2 text-caption font-medium text-danger-fg hover:opacity-90 [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
+            className="h-6 rounded-sm bg-diff-del-bg px-2 text-caption font-medium text-danger-fg hover:opacity-90 [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
           >
             Delete
           </button>
@@ -267,7 +220,7 @@ function ThreadRow({
             type="button"
             onClick={onCancelDelete}
             aria-label="Cancel delete"
-            className="min-h-[32px] rounded-sm px-1.5 text-caption text-fg-3 hover:bg-surface-selected [@media(hover:none)]:min-h-[44px] [@media(hover:none)]:px-3"
+            className="h-6 rounded-sm px-1.5 text-caption text-fg-3 hover:bg-surface-selected [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
           >
             No
           </button>
@@ -275,60 +228,44 @@ function ThreadRow({
       )}
 
       {!renaming && !confirmingDelete && menuOpen && (
-        <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-1 rounded-md bg-surface-sidebar pl-1 shadow-[var(--shadow-elevated)]">
+        <div className="absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-surface-overlay pl-1 shadow-[var(--shadow-elevated)]">
           <button
             type="button"
             onClick={onStartRename}
-            className="min-h-[44px] rounded-sm px-3 text-meta font-medium text-fg hover:bg-surface-selected"
+            className="h-6 rounded-sm px-2 text-meta font-medium text-fg hover:bg-surface-selected [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
           >
             Rename
           </button>
           <button
             type="button"
             onClick={onAskDelete}
-            className="min-h-[44px] rounded-sm px-3 text-meta font-medium text-danger-fg hover:bg-surface-selected"
+            className="h-6 rounded-sm px-2 text-meta font-medium text-danger-fg hover:bg-surface-selected [@media(hover:none)]:h-11 [@media(hover:none)]:px-3"
           >
             Delete
           </button>
-          <button type="button" onClick={onToggleMenu} aria-label="Close thread actions" className="btn-icon !h-11 !w-9">
-            <X className="h-4 w-4" />
+          <button
+            type="button"
+            onClick={onToggleMenu}
+            aria-label="Close thread actions"
+            className="btn-icon btn-icon-sm !h-6 !w-6 [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9"
+          >
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
       {!renaming && !confirmingDelete && !menuOpen && (
-        <>
-          {/* Pointer: icons on hover or focus. */}
-          <div className="pointer-events-none absolute right-1 top-[5px] flex items-center gap-0.5 opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 lg:top-[3px] [@media(hover:none)]:hidden">
-            <button
-              type="button"
-              onClick={onStartRename}
-              aria-label={`Rename thread ${t.title}`}
-              title="Rename (F2)"
-              className="btn-icon btn-icon-sm !h-7 !w-7 bg-surface-hover"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onAskDelete}
-              aria-label={`Delete thread ${t.title}`}
-              className="btn-icon btn-icon-sm !h-7 !w-7 bg-surface-hover hover:!text-danger-fg"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          {/* Touch: one quiet button that opens Rename and Delete. */}
-          <button
-            type="button"
-            onClick={onToggleMenu}
-            aria-label={`Actions for thread ${t.title}`}
-            aria-expanded={false}
-            className="btn-icon !hidden !h-11 !w-9 shrink-0 self-center opacity-70 [@media(hover:none)]:!inline-flex"
-          >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-        </>
+        // Hover (or focus) swaps the meta for one ⋯ button; on touch it is always there.
+        <button
+          type="button"
+          onClick={onToggleMenu}
+          aria-label={`Actions for thread ${t.title}`}
+          aria-expanded={false}
+          title="Rename or delete"
+          className="btn-icon btn-icon-sm pointer-events-none absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 opacity-0 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:!h-11 [@media(hover:none)]:!w-9 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-70"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
       )}
     </div>
   );

@@ -318,7 +318,7 @@ async function main() {
               await page.waitFor("#root > *", 15_000);
               await page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
               if (route === "/thread" && o.clicks.length === 0) {
-                await page.clickText("Rhythm");
+                await page.clickText("Metronome click sound");
                 await page.waitFor('textarea[aria-label="Message"]', 10_000);
               } else if (route.includes("autoRuns=1")) {
                 await page.waitFor('[role="dialog"]', 10_000);

@@ -50,8 +50,18 @@ export interface WorkspaceRecord {
   defaultAgent: string;
   /** Saved role map, or null when the workspace uses its preset/defaults. */
   rolePaths: WorkspaceRolePaths | null;
+  /** Optional 6 px sidebar dot (ADR 0048 B1), one of `PROJECT_COLORS`; null when unset. */
+  color: ProjectColor | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** The project dot colours Luka can pick (tokens `--color-project-*`). Never amber: that means "Needs you". */
+export const PROJECT_COLORS = ["iris", "blue", "teal", "green", "rose", "slate"] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
+export function isProjectColor(value: unknown): value is ProjectColor {
+  return typeof value === "string" && (PROJECT_COLORS as readonly string[]).includes(value);
 }
 
 export interface UpsertWorkspaceInput {
@@ -377,6 +387,7 @@ interface WorkspaceRow {
   kind: WorkspaceKind;
   default_agent: string;
   role_paths_json: string | null;
+  color: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -497,6 +508,7 @@ function mapWorkspace(row: WorkspaceRow): WorkspaceRecord {
     kind: row.kind,
     defaultAgent: row.default_agent,
     rolePaths: parseRolePaths(row.role_paths_json),
+    color: isProjectColor(row.color) ? row.color : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -1025,6 +1037,7 @@ export class HubDatabase {
     }
 
     this.ensureColumn("workspaces", "role_paths_json", "TEXT");
+    this.ensureColumn("workspaces", "color", "TEXT");
     this.ensureColumn("threads", "worktree_path", "TEXT");
     this.ensureColumn("threads", "worktree_branch", "TEXT");
     this.ensureColumn("threads", "agent_sessions_json", "TEXT");
@@ -1145,7 +1158,7 @@ export class HubDatabase {
   listWorkspaces(): WorkspaceRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT id, name, path, kind, default_agent, role_paths_json, created_at, updated_at
+        `SELECT id, name, path, kind, default_agent, role_paths_json, color, created_at, updated_at
          FROM workspaces
          ORDER BY CASE WHEN id = 'global' THEN 0 ELSE 1 END, lower(name) ASC`
       )
@@ -1156,7 +1169,7 @@ export class HubDatabase {
   getWorkspace(id: string): WorkspaceRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, name, path, kind, default_agent, role_paths_json, created_at, updated_at
+        `SELECT id, name, path, kind, default_agent, role_paths_json, color, created_at, updated_at
          FROM workspaces WHERE id = ?`
       )
       .get(id) as unknown as WorkspaceRow | undefined;
@@ -1170,6 +1183,15 @@ export class HubDatabase {
     const res = this.db
       .prepare(`UPDATE workspaces SET role_paths_json = ?, updated_at = ? WHERE id = ?`)
       .run(rolePaths ? JSON.stringify(rolePaths) : null, new Date().toISOString(), id);
+    if (Number(res.changes) === 0) return null;
+    return this.getWorkspace(id);
+  }
+
+  /** Sets (or clears, with null) the project's sidebar dot colour. */
+  updateWorkspaceColor(id: string, color: ProjectColor | null): WorkspaceRecord | null {
+    const res = this.db
+      .prepare(`UPDATE workspaces SET color = ?, updated_at = ? WHERE id = ?`)
+      .run(color, new Date().toISOString(), id);
     if (Number(res.changes) === 0) return null;
     return this.getWorkspace(id);
   }

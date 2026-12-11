@@ -109,6 +109,17 @@ export async function seedDatabase(root, dbPath, repoDir) {
         ]
       }
     });
+    // Every thread state (ADR 0048 A5/B1), so the gallery and the craft gate see each glyph.
+    const t4 = db.createThread({ workspaceId: ws.id, title: "Lesson plan for week two", activeAgent: "claude", mode: "edit", titleSource: "model" });
+    db.addMessage({ threadId: t4.id, role: "user", content: "Plan week two of the beginner lessons." });
+    db.addMessage({ threadId: t4.id, role: "assistant", agent: "claude", content: "Here is a plan for week two: rudiments on Monday, a first groove on Wednesday, a recap on Friday. Approve it and I'll write the lessons." });
+    const t5 = db.createThread({ workspaceId: ws.id, title: "Sync the practice log to iCloud", activeAgent: "antigravity", mode: "edit", titleSource: "model" });
+    db.addMessage({ threadId: t5.id, role: "user", content: "Sync the practice log to iCloud." });
+    const at = (min) => new Date(Date.now() - min * 60_000).toISOString();
+    db.threadStatus.apply(t1.id, { type: "run-finished", outcome: "done" }, at(6));
+    db.threadStatus.apply(t3.id, { type: "run-finished", outcome: "done", wait: "question" }, at(3));
+    db.threadStatus.apply(t4.id, { type: "run-finished", outcome: "done", wait: "plan" }, at(9));
+    db.threadStatus.apply(t5.id, { type: "run-finished", outcome: "error", error: "The model rate-limited the run" }, at(14));
   } finally {
     db.close();
   }

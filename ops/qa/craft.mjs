@@ -135,7 +135,8 @@ async function runBrowser(chromeBin) {
       await page.evaluate(`(() => { document.activeElement?.blur?.(); window.__craftKey = null; window.addEventListener("keydown", (e) => { setTimeout(() => { window.__craftKey = e.defaultPrevented; }, 0); }, { once: true }); return true; })()`);
       await page.press("x");
       if ((await page.evaluate("window.__craftKey")) !== true) problems.push("a stray key press outside a field is not swallowed (macOS beeps)");
-      await page.clickText("Rhythm");
+      // The thread with the sample conversation (the newest Rhythm thread is a seeded error).
+      await page.clickText("Metronome click sound");
       await page.waitFor('textarea[aria-label="Message"]', 10_000);
       await page.sleep(500);
       const selected = await page.evaluate(fn(selectAllTextInPage));

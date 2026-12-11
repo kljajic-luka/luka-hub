@@ -1,24 +1,46 @@
 /**
- * Status-first sidebar (ADR 0038, decision 6). Every thread row lands in one group:
- * Needs you, Working, Done or Earlier. Rows carry only real data: the run's live step
- * and plan, the open question, the unseen result, the worktree's changes.
+ * Status-first sidebar (ADR 0038, decision 6; rows v2 in ADR 0048 B1). Every thread row is in
+ * one of the hub's five states (`threadStatuses` from `GET /api/runs/active`, ADR 0048 A5)
+ * and lands in one group: Needs you, Running, Done or Earlier. The client never derives a
+ * status itself: only a live run (same endpoint) beats a stored status. Everything else
+ * (the live step, the question, worktree changes, proposals) is detail for the tooltip.
  */
 import type { PendingReviewSummary, PlanTodoItem, RunSnapshot, ThreadRecord, ThreadWorktreeSummary } from "../types.ts";
-import type { ThreadStatusView } from "../api.ts";
+import type { ThreadStatus, ThreadStatusView } from "../api.ts";
 import { formatPendingReviewHeadline } from "./resumableThreads.ts";
 
 export type SidebarGroupId = "needs" | "working" | "done" | "earlier";
 
 export const SIDEBAR_GROUP_LABELS: Record<SidebarGroupId, string> = {
   needs: "Needs you",
-  working: "Working",
+  working: "Running",
   done: "Done",
   earlier: "Earlier"
 };
 
 const GROUP_ORDER: SidebarGroupId[] = ["needs", "working", "done", "earlier"];
 
-export type SidebarRowState = "asks" | "stopped" | "review" | "working" | "finished" | "changes" | "ready" | "idle";
+/** The row's state is the thread's five-state status (report 5.2). */
+export type SidebarRowState = ThreadStatus;
+
+export const STATE_LABELS: Record<SidebarRowState, string> = {
+  working: "Working",
+  "needs-you": "Needs you",
+  "done-unreviewed": "Done, not reviewed",
+  error: "Error",
+  idle: "Idle"
+};
+
+const GROUP_OF: Record<SidebarRowState, SidebarGroupId> = {
+  "needs-you": "needs",
+  error: "needs",
+  working: "working",
+  "done-unreviewed": "done",
+  idle: "earlier"
+};
+
+/** Most urgent first: what a collapsed project or a badge shows. */
+export const STATE_URGENCY: readonly SidebarRowState[] = ["needs-you", "error", "working", "done-unreviewed", "idle"];
 
 export interface SidebarRow {
   thread: ThreadRecord;
@@ -26,7 +48,7 @@ export interface SidebarRow {
   state: SidebarRowState;
   /** Words for the state, read by screen readers and shown in tooltips. */
   stateLabel: string;
-  /** Second line; absent for Earlier rows. */
+  /** Detail for the tooltip and screen readers: the live step, the question, the error. */
   line?: string;
   /** When the state began (ISO): question asked, run started, turn finished. */
   since: string;
@@ -47,12 +69,9 @@ export interface SidebarGroup {
 
 export interface SidebarSignals {
   running: ReadonlyMap<string, RunSnapshot>;
-  needsYou: ReadonlySet<string>;
-  /** The hub's five-state status (ADR 0048 A5); it wins over the older client-side signals. */
+  /** The hub's five-state status (ADR 0048 A5). Idle threads are left out. */
   statuses?: ReadonlyMap<string, ThreadStatusView>;
   questions?: ReadonlyMap<string, { question: string; askedAt: string }>;
-  unseen?: ReadonlyMap<string, { kind: "review" | "stopped"; headline: string; finishedAt?: string }>;
-  unreadDone?: ReadonlySet<string>;
   reviews?: ReadonlyMap<string, readonly PendingReviewSummary[]>;
   worktrees?: ReadonlyMap<string, ThreadWorktreeSummary>;
   now?: number;
@@ -82,120 +101,89 @@ export function liveStepLine(run: RunSnapshot): string {
   );
 }
 
+/** The thread's state: a live run, else the hub's stored status, else idle. */
+export function threadStateOf(
+  threadId: string,
+  running: ReadonlyMap<string, RunSnapshot> | undefined,
+  statuses: ReadonlyMap<string, ThreadStatusView> | undefined
+): SidebarRowState {
+  if (running?.has(threadId)) return "working";
+  return statuses?.get(threadId)?.status ?? "idle";
+}
+
+function worktreeLine(wt: ThreadWorktreeSummary | undefined, updatedAt: string, now: number): string | undefined {
+  if (!wt) return undefined;
+  if (wt.changedCount > 0) return `Changes to commit · ${wt.changedCount} ${wt.changedCount === 1 ? "file" : "files"}`;
+  const updatedMs = Date.parse(updatedAt);
+  if (wt.aheadCommits > 0 && Number.isFinite(updatedMs) && now - updatedMs <= READY_TO_MERGE_WINDOW_MS) {
+    return `Ready to merge · ${wt.aheadCommits} ${wt.aheadCommits === 1 ? "commit" : "commits"}`;
+  }
+  return undefined;
+}
+
 export function classifySidebarRow(thread: ThreadRecord, s: SidebarSignals): SidebarRow {
   const id = thread.id;
   const now = s.now ?? Date.now();
   const readOnly = thread.mode === "ask";
-  const base = { thread, readOnly };
   const run = s.running.get(id);
-  if (run) {
-    const progress = planProgress(run.todos);
-    return {
-      ...base,
-      group: "working",
-      state: "working",
-      stateLabel: "Working",
-      line: liveStepLine(run),
-      since: run.startedAt,
-      live: true,
-      ...(progress ? { progress } : {}),
-      agent: run.agent
-    };
-  }
   const status = s.statuses?.get(id);
-  if (status?.status === "needs-you" && status.reason === "plan" && !s.needsYou.has(id)) {
-    return {
-      ...base,
-      group: "needs",
-      state: "asks",
-      stateLabel: "Needs you",
-      line: "Plan waiting for your approval",
-      since: status.since
-    };
-  }
-  if (status?.status === "error") {
-    return {
-      ...base,
-      group: "needs",
-      state: "stopped",
-      stateLabel: "Error",
-      line: clean(status.reason) || "The run failed",
-      since: status.since
-    };
-  }
-  if (s.needsYou.has(id) || status?.status === "needs-you") {
-    const q = s.questions?.get(id);
-    return {
-      ...base,
-      group: "needs",
-      state: "asks",
-      stateLabel: "Needs you",
-      line: q?.question ? `Asks: ${clean(q.question)}` : "Asks you a question",
-      since: q?.askedAt ?? thread.updatedAt
-    };
-  }
-  const unseen = s.unseen?.get(id);
-  if (unseen?.kind === "stopped") {
-    return {
-      ...base,
-      group: "needs",
-      state: "stopped",
-      stateLabel: "Stopped",
-      line: clean(unseen.headline) || "Stopped before finishing",
-      since: unseen.finishedAt ?? thread.updatedAt
-    };
-  }
-  const reviews = s.reviews?.get(id);
-  if (reviews && reviews.length > 0) {
-    return {
-      ...base,
-      group: "needs",
-      state: "review",
-      stateLabel: "To review",
-      line: formatPendingReviewHeadline(reviews),
-      since: reviews[0]!.createdAt ?? thread.updatedAt
-    };
-  }
+  const state = threadStateOf(id, s.running, s.statuses);
+  const base = { thread, readOnly, state, group: GROUP_OF[state], stateLabel: STATE_LABELS[state] };
   const wt = s.worktrees?.get(id);
   const diff =
     wt && wt.changedCount > 0 && (wt.totalAdditions > 0 || wt.totalDeletions > 0)
       ? { additions: wt.totalAdditions, deletions: wt.totalDeletions }
       : undefined;
-  if (unseen?.kind === "review" || s.unreadDone?.has(id) || status?.status === "done-unreviewed") {
-    return {
-      ...base,
-      group: "done",
-      state: "finished",
-      stateLabel: "Done",
-      line: clean(unseen?.headline) || "Not opened yet",
-      since: unseen?.finishedAt ?? (status?.status === "done-unreviewed" ? status.since : thread.updatedAt),
-      ...(diff ? { diff } : {})
-    };
+  const reviews = s.reviews?.get(id);
+  const extras = [worktreeLine(wt, thread.updatedAt, now), reviews?.length ? formatPendingReviewHeadline(reviews) : undefined].filter(
+    (x): x is string => Boolean(x)
+  );
+  const withExtras = (line: string | undefined) => [line, ...extras].filter(Boolean).join(" · ") || undefined;
+
+  switch (state) {
+    case "working": {
+      const progress = planProgress(run?.todos);
+      return {
+        ...base,
+        line: run ? liveStepLine(run) : "Working",
+        since: run?.startedAt ?? status?.since ?? thread.updatedAt,
+        live: true,
+        ...(progress ? { progress } : {}),
+        ...(run?.agent ? { agent: run.agent } : {})
+      };
+    }
+    case "needs-you": {
+      const q = s.questions?.get(id);
+      const line =
+        status?.reason === "plan"
+          ? "Plan waiting for your approval"
+          : q?.question
+            ? `Asks: ${clean(q.question)}`
+            : "Asks you a question";
+      return { ...base, line, since: status?.since ?? q?.askedAt ?? thread.updatedAt };
+    }
+    case "error":
+      return { ...base, line: withExtras(clean(status?.reason) || "The run failed"), since: status?.since ?? thread.updatedAt };
+    case "done-unreviewed":
+      return {
+        ...base,
+        line: withExtras("Finished, not opened yet"),
+        since: status?.since ?? thread.updatedAt,
+        ...(diff ? { diff } : {})
+      };
+    default:
+      return { ...base, line: withExtras(undefined), since: thread.updatedAt, ...(diff ? { diff } : {}) };
   }
-  if (wt && wt.changedCount > 0) {
-    const files = `${wt.changedCount} ${wt.changedCount === 1 ? "file" : "files"}`;
-    return {
-      ...base,
-      group: "done",
-      state: "changes",
-      stateLabel: "Done",
-      line: `Changes to commit · ${files}`,
-      since: thread.updatedAt,
-      ...(diff ? { diff } : {})
-    };
+}
+
+/** Counts of every state across threads (Needs you, Running, badges). */
+export function countStates(threads: readonly ThreadRecord[], s: Pick<SidebarSignals, "running" | "statuses">): Record<SidebarRowState, number> {
+  const out: Record<SidebarRowState, number> = { working: 0, "needs-you": 0, "done-unreviewed": 0, error: 0, idle: 0 };
+  for (const t of threads) {
+    if (t.autoRunId) continue;
+    out[threadStateOf(t.id, s.running, s.statuses)] += 1;
   }
-  const updatedMs = Date.parse(thread.updatedAt);
-  if (wt && wt.aheadCommits > 0 && Number.isFinite(updatedMs) && now - updatedMs <= READY_TO_MERGE_WINDOW_MS) {
-    return {
-      ...base,
-      group: "done",
-      state: "ready",
-      stateLabel: "Done",
-      line: `Ready to merge · ${wt.aheadCommits} ${wt.aheadCommits === 1 ? "commit" : "commits"}`,
-      since: thread.updatedAt
-    };
-  }
-  return { ...base, group: "earlier", state: "idle", stateLabel: "Earlier", since: thread.updatedAt };
+  return out;
 }
 
 function byRecent(a: SidebarRow, b: SidebarRow): number {

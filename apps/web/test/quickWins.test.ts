@@ -93,7 +93,7 @@ describe("sidebar rail persistence", () => {
             lastSeq: 1
           }
         ],
-        unreadDoneThreadIds: new Set(["t-done"]),
+        threadStatuses: new Map([["t-done", { threadId: "t-done", status: "done-unreviewed" as const, reason: null, since: "2026-12-07T10:06:00.000Z" }]]),
         activeWorkspaceId: "ws-1",
         activeThreadId: "t-run",
         viewMode: "thread",
@@ -114,7 +114,7 @@ describe("sidebar rail persistence", () => {
     expect(html).toContain('aria-label="Expand sidebar (⌘B)"');
     expect(html).toContain('aria-label="Rhythm"');
     expect(html).toContain("Running feature:");
-    expect(html).toContain('aria-label="Finished review: Done. Not opened yet"');
+    expect(html).toContain('aria-label="Finished review: Done, not reviewed. Finished, not opened yet"');
     expect(html).toContain('aria-label="Search or jump to (⌘K)"');
     expect(html).toContain('aria-label="Switch to light theme"');
   });

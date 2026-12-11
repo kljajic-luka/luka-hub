@@ -52,6 +52,7 @@ import {
   packGrokPrompt,
   pollGrokDrop,
   registerWorkspace,
+  updateWorkspaceColor,
   updateWorkspaceRoles,
   resetThreadSession,
   setSavedToken,
@@ -158,6 +159,7 @@ import type {
   KickoffPlanData,
   LessonRecord,
   PendingReviewSummary,
+  ProjectColor,
   ResearchRunRecord,
   ReviewItemRecord,
   RoleSourceView,
@@ -3432,6 +3434,18 @@ export function App() {
     showToast(roles ? `Saved file map for ${updated.name}` : `Reset file map for ${updated.name}`);
   }
 
+  async function handleSetProjectColor(workspaceId: string, color: ProjectColor | null) {
+    // Optimistic: the dot changes at once; a failed save puts the old colour back.
+    const before = workspaces.find((w) => w.id === workspaceId)?.color ?? null;
+    setWorkspaces((prev) => prev.map((w) => (w.id === workspaceId ? { ...w, color } : w)));
+    try {
+      await updateWorkspaceColor(workspaceId, color);
+    } catch (err) {
+      setWorkspaces((prev) => prev.map((w) => (w.id === workspaceId ? { ...w, color: before } : w)));
+      setError(err instanceof Error ? err.message : "Could not save the project colour");
+    }
+  }
+
   async function handleRegisterRepo(repo: DiscoveredRepo) {
     try {
       const created = await registerWorkspace({
@@ -4146,10 +4160,7 @@ export function App() {
       workspaces={workspaces}
       threads={visibleThreads}
       activeRuns={combinedActiveRuns}
-      unreadDoneThreadIds={unreadDoneThreadIds}
-      needsYouThreadIds={needsYouThreadIds}
       threadStatuses={threadStatuses}
-      unseenUpdates={unseenUpdates}
       pendingReviewItems={pendingReviewItems}
       activeWorkspaceId={activeWorkspaceId}
       activeThreadId={activeThreadId}
@@ -4173,6 +4184,9 @@ export function App() {
       }}
       onRenameThread={(id, title) => {
         void handleRenameThread(id, title);
+      }}
+      onSetProjectColor={(wsId, color) => {
+        void handleSetProjectColor(wsId, color);
       }}
       threadQuestions={threadQuestions}
       worktreesByThread={worktreesByThread}

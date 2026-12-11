@@ -1,20 +1,20 @@
 import {
   ChevronsLeft,
   ChevronsRight,
-  GitMerge,
   Home,
   Loader2,
   Moon,
+  MoreHorizontal,
   Plus,
   Search,
-  Sparkles,
   Sun
 } from "lucide-react";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
   AuthIdentity,
   MascotState,
   PendingReviewSummary,
+  ProjectColor,
   RunSnapshot,
   ThreadRecord,
   ThreadWorktreeSummary,
@@ -23,7 +23,8 @@ import type {
 import type { ThreadStatusView } from "../api.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { usePullToRefresh } from "../utils/pullToRefresh.ts";
-import { buildSidebarGroups, type SidebarRow } from "../utils/sidebarGroups.ts";
+import { PROJECT_COLORS } from "../types.ts";
+import { buildSidebarGroups, STATE_LABELS, STATE_URGENCY, threadStateOf, type SidebarRow, type SidebarRowState } from "../utils/sidebarGroups.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 import { SidebarThreadList, StateGlyph } from "./SidebarThreadList.tsx";
 
@@ -31,11 +32,8 @@ interface WorkspaceSidebarProps {
   workspaces: WorkspaceWithMeta[];
   threads: ThreadRecord[];
   activeRuns?: RunSnapshot[];
-  unreadDoneThreadIds?: ReadonlySet<string>;
-  needsYouThreadIds?: ReadonlySet<string>;
-  /** The hub's five-state status per thread (ADR 0048 A5). */
+  /** The hub's five-state status per thread (ADR 0048 A5): the only source of row status. */
   threadStatuses?: ReadonlyMap<string, ThreadStatusView>;
-  unseenUpdates?: ReadonlyArray<{ threadId: string; kind: "review" | "stopped"; headline: string; finishedAt?: string }>;
   pendingReviewItems?: ReadonlyArray<PendingReviewSummary>;
   /** The first open question per thread waiting for Luka ("Asks: …"). */
   threadQuestions?: ReadonlyMap<string, { question: string; askedAt: string }>;
@@ -55,18 +53,54 @@ interface WorkspaceSidebarProps {
   onDeleteThread: (threadId: string) => void;
   /** Manual rename (ADR 0038): a typed name is never replaced by a model name. */
   onRenameThread?: (threadId: string, title: string) => void;
+  /** The optional 6 px project dot (ADR 0048 B1); null clears it. */
+  onSetProjectColor?: (workspaceId: string, color: ProjectColor | null) => void;
   onToggleTheme: () => void;
   onOpenCommandPalette: () => void;
   /** Touch pull at the top of the list (phone). Resolves when the lists are fresh. */
   onRefresh?: () => Promise<unknown>;
 }
 
+/** Nav and project rows share the thread rows' 28 px (44 px on touch); selection never changes weight. */
 function rowClass(active: boolean): string {
-  return `relative flex w-full min-h-[44px] lg:min-h-[36px] items-center gap-2.5 rounded-md px-2.5 text-left text-ui transition-colors ${
-    active
-      ? "bg-surface-hover text-fg font-medium"
-      : "text-fg-2 hover:bg-surface-hover hover:text-fg"
+  return `relative flex w-full h-[var(--tap-min)] lg:h-[var(--row-h)] items-center gap-2 rounded-sm px-2 text-left text-ui transition-colors ${
+    active ? "bg-surface-selected text-fg" : "text-fg-2 hover:bg-surface-hover hover:text-fg"
   }`;
+}
+
+const PROJECT_DOT_CLASS: Record<ProjectColor, string> = {
+  iris: "bg-project-iris",
+  blue: "bg-project-blue",
+  teal: "bg-project-teal",
+  green: "bg-project-green",
+  rose: "bg-project-rose",
+  slate: "bg-project-slate"
+};
+
+/** The optional project dot, set only when Luka picks a colour (report 5.2: no per-project icons). */
+function ProjectDot({ color }: { color: ProjectColor | null | undefined }) {
+  return (
+    <span aria-hidden className="status-slot">
+      {color && <span data-craft-allow-color="project" className={`project-dot ${PROJECT_DOT_CLASS[color]}`} />}
+    </span>
+  );
+}
+
+/** What the project row's tooltip lists: neutral counts, never a colour (principle P1). */
+function projectNotes(ws: WorkspaceWithMeta, reviewCount: number): string[] {
+  const notes: string[] = [];
+  if (ws.gitChangedCount > 0) notes.push(`${ws.gitChangedCount} uncommitted ${ws.gitChangedCount === 1 ? "change" : "changes"}`);
+  const branches = ws.unmergedWorktreeCount ?? 0;
+  if (branches > 0) notes.push(`${branches} ${branches === 1 ? "branch" : "branches"} ready to merge`);
+  if (reviewCount > 0) notes.push(`${reviewCount} ${reviewCount === 1 ? "proposal" : "proposals"} to review`);
+  if (ws.pendingGrokCount > 0) notes.push(`${ws.pendingGrokCount} Grok ${ws.pendingGrokCount === 1 ? "reply" : "replies"} pending`);
+  return notes;
+}
+
+/** Most urgent state among a project's threads (idle when nothing is going on). */
+function mostUrgent(states: readonly SidebarRowState[]): SidebarRowState {
+  for (const s of STATE_URGENCY) if (states.includes(s)) return s;
+  return "idle";
 }
 
 function RailTooltip({ label: _label }: { label: string }) {
@@ -93,10 +127,7 @@ export function WorkspaceSidebar({
   workspaces,
   threads,
   activeRuns = [],
-  unreadDoneThreadIds,
-  needsYouThreadIds,
   threadStatuses,
-  unseenUpdates,
   pendingReviewItems,
   threadQuestions,
   worktreesByThread,
@@ -113,11 +144,13 @@ export function WorkspaceSidebar({
   onNewThread,
   onDeleteThread,
   onRenameThread,
+  onSetProjectColor,
   onToggleTheme,
   onOpenCommandPalette,
   onRefresh
 }: WorkspaceSidebarProps) {
   const listRef = useRef<HTMLDivElement>(null);
+  const [colorMenuFor, setColorMenuFor] = useState<string | null>(null);
   const pull = usePullToRefresh(listRef, collapsed ? undefined : onRefresh);
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
   const threadsHeading =
@@ -126,13 +159,9 @@ export function WorkspaceSidebar({
     viewMode === "hub"
       ? (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId)
       : activeWorkspaceId;
-  const runningWorkspaceIds = new Set<string>();
   const reviewCountByWorkspace = new Map<string, number>();
   for (const item of pendingReviewItems ?? []) {
     reviewCountByWorkspace.set(item.workspaceId, (reviewCountByWorkspace.get(item.workspaceId) ?? 0) + 1);
-  }
-  for (const run of activeRuns) {
-    if (run.status === "running" && run.workspaceId) runningWorkspaceIds.add(run.workspaceId);
   }
 
   const allGroups = useMemo(() => {
@@ -140,8 +169,6 @@ export function WorkspaceSidebar({
     for (const run of activeRuns) {
       if (run.status === "running" && run.threadId) running.set(run.threadId, run);
     }
-    const unseen = new Map<string, { kind: "review" | "stopped"; headline: string; finishedAt?: string }>();
-    for (const update of unseenUpdates ?? []) unseen.set(update.threadId, update);
     const reviews = new Map<string, PendingReviewSummary[]>();
     for (const item of pendingReviewItems ?? []) {
       if (!item.threadId) continue;
@@ -153,16 +180,25 @@ export function WorkspaceSidebar({
       running,
       signals: {
         running,
-        needsYou: needsYouThreadIds ?? new Set<string>(),
         ...(threadStatuses ? { statuses: threadStatuses } : {}),
         questions: threadQuestions,
-        unseen,
-        unreadDone: unreadDoneThreadIds,
         reviews,
         worktrees: new Map(Object.entries(worktreesByThread ?? {}))
       }
     };
-  }, [activeRuns, unseenUpdates, pendingReviewItems, needsYouThreadIds, threadStatuses, threadQuestions, unreadDoneThreadIds, worktreesByThread]);
+  }, [activeRuns, pendingReviewItems, threadStatuses, threadQuestions, worktreesByThread]);
+
+  /** Each project's most urgent thread state, from the same status store as the rows. */
+  const projectState = useMemo(() => {
+    const byWs = new Map<string, SidebarRowState[]>();
+    for (const t of threads) {
+      if (t.autoRunId) continue;
+      const list = byWs.get(t.workspaceId) ?? [];
+      list.push(threadStateOf(t.id, allGroups.running, threadStatuses));
+      byWs.set(t.workspaceId, list);
+    }
+    return new Map([...byWs].map(([id, states]) => [id, mostUrgent(states)]));
+  }, [threads, allGroups.running, threadStatuses]);
 
   const groups = useMemo(() => {
     const scoped = viewMode === "hub" ? threads : threads.filter((t) => t.workspaceId === activeWorkspaceId);
@@ -172,8 +208,7 @@ export function WorkspaceSidebar({
   if (collapsed) {
     // The rail shows what needs attention across every project, in the same groups.
     const railGroups = buildSidebarGroups(threads, allGroups.signals).filter((g) => g.id !== "earlier");
-    const railLabel = (row: SidebarRow) =>
-      `${row.thread.title}: ${row.stateLabel}${row.line ? `. ${row.line}` : ""}`;
+    const railLabel = (row: SidebarRow) => `${row.thread.title}: ${row.stateLabel}${row.line ? `. ${row.line}` : ""}`;
 
     return (
       <div className="flex h-full w-[56px] flex-col items-center bg-surface-sidebar py-3">
@@ -218,35 +253,32 @@ export function WorkspaceSidebar({
 
           {workspaces.map((ws) => {
             const active = ws.id === activeWorkspaceId && viewMode === "thread";
-            const isRunning = runningWorkspaceIds.has(ws.id);
+            const wsState = projectState.get(ws.id) ?? "idle";
             const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
+            const wsLabel = wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name;
             return (
               <div key={ws.id} className="group/rail relative">
                 <button
                   type="button"
                   onClick={() => onSelectWorkspace(ws.id)}
-                  aria-label={wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name}
-                  title={wsReviewCount > 0 ? `${ws.name} · ${wsReviewCount} to review` : ws.name}
-                  className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
-                    active
-                      ? "bg-surface-hover text-fg"
-                      : "hover:bg-surface-hover"
+                  aria-label={wsLabel}
+                  title={wsLabel}
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-md text-ui transition-colors ${
+                    active ? "bg-surface-selected text-fg" : "text-fg-3 hover:bg-surface-hover"
                   }`}
                 >
-                  <span
-                    className={`flex h-6 w-6 items-center justify-center rounded-sm text-caption font-semibold ${
-                      active
-                        ? "bg-fg text-surface-canvas"
-                        : "bg-surface-raised text-fg-3"
-                    }`}
-                  >
-                    {ws.name.slice(0, 1).toUpperCase()}
-                  </span>
-                  {isRunning ? (
-                    <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent ring-2 ring-surface-sidebar" />
-                  ) : wsReviewCount > 0 ? (
-                    <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent ring-2 ring-surface-sidebar" />
-                  ) : null}
+                  {/* A plain initial, no icon tile (report 5.2); the rail has no room for the name. */}
+                  <span aria-hidden className="font-semibold">{ws.name.slice(0, 1).toUpperCase()}</span>
+                  {ws.color && (
+                    <span aria-hidden className="absolute bottom-1 left-1/2 -translate-x-1/2">
+                      <ProjectDot color={ws.color} />
+                    </span>
+                  )}
+                  {wsState !== "idle" && (
+                    <span aria-hidden className="absolute right-0 top-0">
+                      <StateGlyph state={wsState} />
+                    </span>
+                  )}
                 </button>
                 <RailTooltip label={wsReviewCount > 0 ? `${ws.name} (${wsReviewCount} to review)` : ws.name} />
               </div>
@@ -280,13 +312,8 @@ export function WorkspaceSidebar({
                           mode={active ? "still" : "mini"}
                           disableBoop
                         />
-                      ) : row.state === "asks" ? (
-                        <>
-                          <span aria-hidden className="text-ui font-semibold text-attention">?</span>
-                          <span aria-hidden className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-attention ring-2 ring-surface-sidebar" />
-                        </>
                       ) : (
-                        <StateGlyph row={row} size={16} />
+                        <StateGlyph state={row.state} />
                       )}
                       {row.progress && (
                         <span className="absolute -bottom-0.5 right-0 rounded-xs bg-surface-sidebar px-0.5 font-mono text-caption leading-[11px] tabular-nums text-fg-3">
@@ -381,67 +408,95 @@ export function WorkspaceSidebar({
         <div className="space-y-5">
         <nav className="space-y-0.5">
           <button type="button" onClick={onGoHome} className={rowClass(viewMode === "hub")}>
-            <Home className="h-4 w-4 shrink-0 text-fg-3" />
+            <Home aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />
             Home
           </button>
         </nav>
 
-        {/* Projects */}
+        {/* Projects: names only, an optional colour dot, the most urgent thread state on the right. */}
         <section>
-          <div className="eyebrow px-2.5 pb-1.5">Projects</div>
+          <div className="eyebrow px-2 pb-1.5">Projects</div>
           <div className="space-y-0.5">
             {workspaces.map((ws) => {
               const active = ws.id === activeWorkspaceId && viewMode === "thread";
-              const wsReviewCount = reviewCountByWorkspace.get(ws.id) ?? 0;
+              const wsState = projectState.get(ws.id) ?? "idle";
+              const notes = projectNotes(ws, reviewCountByWorkspace.get(ws.id) ?? 0);
+              const menuOpen = colorMenuFor === ws.id;
               return (
-                <button
+                <div
                   key={ws.id}
-                  type="button"
-                  onClick={() => onSelectWorkspace(ws.id)}
-                  className={rowClass(active)}
+                  data-craft="sidebar-row"
+                  className={`group relative flex h-[var(--tap-min)] items-center rounded-sm transition-colors lg:h-[var(--row-h)] ${
+                    active ? "bg-surface-selected" : "hover:bg-surface-hover"
+                  }`}
                 >
-                  <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-caption font-semibold ${
-                      active
-                        ? "bg-fg text-surface-canvas"
-                        : "bg-surface-raised text-fg-3"
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => onSelectWorkspace(ws.id)}
+                    aria-current={active ? "page" : undefined}
+                    title={[ws.name, ...notes].join("\n")}
+                    className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-left text-ui"
                   >
-                    {ws.name.slice(0, 1).toUpperCase()}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{ws.name}</span>
-                  {runningWorkspaceIds.has(ws.id) && (
-                    <span
-                      className="dot animate-pulse bg-accent"
-                      title="Agent actively running in this workspace"
-                    />
-                  )}
-                  {ws.pendingGrokCount > 0 && (
-                    <span className="dot bg-attention" title={`${ws.pendingGrokCount} Grok replies pending`} />
-                  )}
-                  {wsReviewCount > 0 && (
-                    <span
-                      className="inline-flex items-center gap-0.5 font-mono text-caption text-accent-fg"
-                      title={`${wsReviewCount} ${wsReviewCount === 1 ? "proposal" : "proposals"} to review`}
+                    <ProjectDot color={ws.color} />
+                    <span className={`min-w-0 flex-1 truncate font-semibold ${active ? "text-fg" : "text-fg-2"}`}>{ws.name}</span>
+                    {notes.length > 0 && <span className="sr-only">. {notes.join(". ")}</span>}
+                    {wsState !== "idle" && (
+                      <span className="transition-opacity [@media(hover:hover)]:group-hover:opacity-0">
+                        <span className="sr-only">, {STATE_LABELS[wsState]}</span>
+                        <StateGlyph state={wsState} />
+                      </span>
+                    )}
+                  </button>
+                  {onSetProjectColor && !menuOpen && (
+                    <button
+                      type="button"
+                      onClick={() => setColorMenuFor(ws.id)}
+                      aria-label={`Colour for project ${ws.name}`}
+                      title="Project colour"
+                      className="btn-icon btn-icon-sm pointer-events-none absolute right-1 top-1/2 !h-6 !w-6 -translate-y-1/2 opacity-0 transition-opacity focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:hidden"
                     >
-                      <Sparkles className="h-3 w-3" aria-hidden />
-                      {wsReviewCount}
-                    </span>
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
                   )}
-                  {ws.gitChangedCount > 0 ? (
-                    <span className="font-mono text-caption text-fg-3" title="Uncommitted changes">
-                      {ws.gitChangedCount}
-                    </span>
-                  ) : (ws.unmergedWorktreeCount ?? 0) > 0 ? (
-                    <span
-                      className="inline-flex items-center gap-0.5 font-mono text-caption text-success-fg"
-                      title={`${ws.unmergedWorktreeCount} branch ready to merge`}
+                  {onSetProjectColor && menuOpen && (
+                    <div
+                      role="group"
+                      aria-label={`Colour for project ${ws.name}`}
+                      data-craft-allow-color="project"
+                      className="absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-0.5 rounded-sm bg-surface-overlay p-0.5 shadow-[var(--shadow-elevated)]"
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setColorMenuFor(null);
+                      }}
                     >
-                      <GitMerge className="h-3 w-3" />
-                      {ws.unmergedWorktreeCount}
-                    </span>
-                  ) : null}
-                </button>
+                      {PROJECT_COLORS.map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          aria-label={color}
+                          aria-pressed={ws.color === color}
+                          title={color}
+                          onClick={() => {
+                            setColorMenuFor(null);
+                            onSetProjectColor(ws.id, color);
+                          }}
+                          className={`flex h-6 w-6 items-center justify-center rounded-xs hover:bg-surface-selected ${ws.color === color ? "bg-surface-selected" : ""}`}
+                        >
+                          <span className={`project-dot ${PROJECT_DOT_CLASS[color]}`} />
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setColorMenuFor(null);
+                          onSetProjectColor(ws.id, null);
+                        }}
+                        className="h-6 rounded-xs px-1.5 text-caption text-fg-3 hover:bg-surface-selected"
+                      >
+                        None
+                      </button>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>

@@ -69,6 +69,13 @@
   --color-accent-tint: color-mix(in oklab, var(--color-accent) 16%, transparent);
 
   --color-attention: oklch(84% 0.15 80);
+  /* Project dots (ADR 0048 B1): optional, 6 px, only when Luka picks one. Never amber. */
+  --color-project-iris: oklch(66% 0.12 285);
+  --color-project-blue: oklch(66% 0.12 245);
+  --color-project-teal: oklch(68% 0.1 190);
+  --color-project-green: oklch(68% 0.12 150);
+  --color-project-rose: oklch(66% 0.13 5);
+  --color-project-slate: oklch(62% 0.02 285);
   --color-attention-tint: color-mix(in oklab, var(--color-attention) 14%, transparent);
   --color-danger: oklch(64% 0.19 25);
   --color-danger-fg: oklch(78% 0.12 22);
@@ -101,6 +108,13 @@
   --inspector-w-min: 260px;
   --inspector-w-max: 480px;
   --row-h: 28px;
+  /* Sidebar rows v2 (ADR 0048 B1, report 5.2). */
+  --status-slot: 12px;
+  --status-spinner: 10px;
+  --status-dot-needs: 8px;
+  --status-dot-done: 6px;
+  --project-dot: 6px;
+  --dur-spin: 1.2s;
   --turn-gap: 32px;
   --block-gap: 12px;
   --reading-max: 68ch;
@@ -601,6 +615,55 @@
     background: var(--color-hairline);
   }
 
+  /* Sidebar status slot (ADR 0048 B1): one glyph per state, shape as well as colour. */
+  .status-slot {
+    display: inline-flex;
+    width: var(--status-slot);
+    height: var(--status-slot);
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+  }
+  .status-spinner {
+    width: var(--status-spinner);
+    height: var(--status-spinner);
+    border-radius: 9999px;
+    border: 1.5px solid color-mix(in oklab, var(--color-fg-3) 35%, transparent);
+    border-top-color: var(--color-fg-3);
+    animation: status-spin var(--dur-spin) linear infinite;
+  }
+  .status-dot-needs {
+    width: var(--status-dot-needs);
+    height: var(--status-dot-needs);
+    border-radius: 9999px;
+    background: var(--color-attention);
+    animation: status-pulse 600ms var(--ease-out) 1;
+  }
+  .status-dot-done {
+    width: var(--status-dot-done);
+    height: var(--status-dot-done);
+    border-radius: 9999px;
+    background: var(--color-fg);
+  }
+  .status-error {
+    font-size: var(--text-caption);
+    line-height: 1;
+    font-weight: 700;
+    color: var(--color-danger-fg);
+  }
+  .project-dot {
+    width: var(--project-dot);
+    height: var(--project-dot);
+    flex-shrink: 0;
+    border-radius: 9999px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .status-spinner,
+    .status-dot-needs {
+      animation: none;
+    }
+  }
+
   .dot {
     display: inline-block;
     width: 7px;
@@ -850,6 +913,26 @@
 }
 
 /* ---------- Motion ---------- */
+
+@keyframes status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes status-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--color-attention-tint);
+    transform: scale(0.6);
+  }
+  60% {
+    box-shadow: 0 0 0 4px var(--color-attention-tint);
+    transform: scale(1);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
 
 @keyframes fade-in {
   from {
