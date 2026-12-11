@@ -94,7 +94,8 @@ import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
-import { inspectorShortcut, type InspectorDetailView, type InspectorView } from "./utils/inspectorPrefs.ts";
+import { inspectorShortcut, type InspectorView } from "./utils/inspectorPrefs.ts";
+import { changesSummary, contextSummary, healthSummary, lastTurnChangedFiles } from "./utils/inspectorOverview.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
@@ -419,7 +420,6 @@ export function App() {
   const desktopInspectorOpen = inspector.open && inspectorLayoutMode !== "sheet";
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const inspectorTab: InspectorDetailView = inspector.view === "overview" ? "changes" : inspector.view;
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const [handoffDrafts, setHandoffDrafts] = useState<Record<string, { intent: HandoffIntentMode; brief?: string }>>({});
   const [diffInitialFile, setDiffInitialFile] = useState<string | null>(null);
@@ -4393,11 +4393,46 @@ export function App() {
     />
   );
 
+  // The Session overview's headlines (ADR 0048 D2): computed from data the app already polls.
+  const inspectorOverview = useMemo(() => {
+    const isRepo = activeWorkspace.kind === "repo";
+    const usage = resolveThreadContextUsage(activeThread ?? null, selectedAgent, activeAccountModel);
+    const context = contextSummary({
+      usedTokens: usage.usage?.usedTokens ?? null,
+      windowTokens: usage.effectiveWindow ?? null,
+      fraction: usage.fraction,
+      memoryFiles: telemetry?.contextBudget?.sources.length ?? 0
+    });
+    const runningRuns = activeRuns.filter((r) => r.status === "running" && r.workspaceId === activeWorkspaceId);
+    const running = runningRuns.length;
+    const threadStatus = activeThreadId ? threadStatuses.get(activeThreadId) : undefined;
+    return {
+      changes: isRepo ? (gitStatus ? changesSummary(gitStatus, lastTurnChangedFiles(messages)) : null) : changesSummary(null),
+      context,
+      health: healthSummary({
+        agents: telemetry?.agents ?? [],
+        tools: telemetry?.tools ?? null,
+        activeAgentId: selectedAgent,
+        runningCount: running,
+        threadError: threadStatus?.status === "error" ? (threadStatus.reason ?? "unknown error") : null,
+        contextPercent: context.percent
+      }),
+      running: runningRuns.map((r) => ({
+        id: r.id,
+        agent: getAgentVisual(r.agent).shortName,
+        title: threads.find((t) => t.id === r.threadId)?.title ?? "Untitled thread",
+        startedAt: r.startedAt
+      }))
+    };
+  }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, gitStatus, messages, threads]);
+
   const renderInspector = (onClose?: () => void) => (
     <Suspense fallback={null}>
       <LazyInspectorPanel
-        tab={inspectorTab}
-        onTabChange={inspector.setView}
+        view={inspector.view}
+        onViewChange={inspector.setView}
+        overview={inspectorOverview}
+        onStopRun={(runId) => void cancelRun(runId).catch(() => showToast("Could not stop the run"))}
         contextData={contextData}
         decisions={decisions}
         lessons={lessons}
@@ -5232,7 +5267,7 @@ export function App() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* iPhone bottom sheet / iPad right sheet: Brain, Changes, Status */}
+      {/* iPhone bottom sheet / iPad right sheet: the Session overview and its drill-ins */}
       <Dialog.Root open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] lg:hidden" />

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* global console, setTimeout, URL */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { rm } from "node:fs/promises";
 import os from "node:os";
@@ -72,7 +73,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -212,6 +213,43 @@ async function runBrowser(chromeBin) {
       if (springing < 1) problems.push(springing < 0 ? "no toolbar inspector button" : "the toolbar button opened it without the spring");
       await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
       record("inspector", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "⌥⌘I instant, toolbar springs, width and open state kept per project", problems.length ? problems : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["inspector-overview"].mode !== "skip") {
+      // ADR 0048 D2 (report slice 17). The QA hub has no signed-in agent CLI, which Health rightly
+      // reports; for the "all OK" line the page sees every agent as available.
+      const page = await browser.page();
+      await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+      await page.setMedia({ theme: "dark", reducedMotion: false });
+      await page.addInitScript(`(() => { const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a); const u = String(a[0] && a[0].url || a[0]); if (!u.includes("/api/telemetry")) return r; const j = await r.clone().json(); for (const g of j.agents || []) { g.available = true; delete g.unavailableReason; } return new Response(JSON.stringify(j), { status: r.status, headers: { "content-type": "application/json" } }); }; })()`);
+      await page.goto(`${hub.base}/`);
+      await page.waitFor("#root > *", 15_000);
+      await page.sleep(900);
+      const problems = [];
+      await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
+      await page.clickText("Metronome click sound");
+      await page.waitFor('textarea[aria-label="Message"]', 10_000);
+      await page.press("Alt+Meta+i");
+      await page.waitFor('[data-craft="session-overview"]', 10_000);
+      await page.sleep(1500);
+      const cards = await page.evaluate(`(() => [...document.querySelectorAll('[data-craft="overview-card"]')].map((c) => { const r = c.getBoundingClientRect(); return { card: c.dataset.card, text: c.innerText.replace(/\\s+/g, " ").trim(), top: r.top, bottom: r.bottom, lines: Math.round(c.querySelector("span.truncate")?.getBoundingClientRect().height ?? 0) }; }))()`);
+      if (cards.map((c) => c.card).join() !== "changes,files,context,health") problems.push(`cards: ${cards.map((c) => c.card).join() || "none"}`);
+      if (cards.length) {
+        const span = cards[cards.length - 1].bottom - cards[0].top;
+        if (span > 600) problems.push(`the four cards take ${Math.round(span)} px (budget 600)`);
+      }
+      const repo = path.join(scratch, "projects", "rhythm");
+      const numstat = execFileSync("git", ["diff", "HEAD", "--numstat"], { cwd: repo, encoding: "utf8" }).trim().split("\n").filter(Boolean);
+      const add = numstat.reduce((a, l) => a + Number(l.split("\t")[0]), 0);
+      const del = numstat.reduce((a, l) => a + Number(l.split("\t")[1]), 0);
+      const changes = cards.find((c) => c.card === "changes")?.text ?? "";
+      if (!changes.includes(`+${add} −${del}`) || !changes.includes(`${numstat.length} file`)) problems.push(`Changes says "${changes}", git diff --numstat says +${add} −${del} in ${numstat.length} file(s)`);
+      const health = cards.find((c) => c.card === "health");
+      if (!/Health All OK/.test(health?.text ?? "")) problems.push(`Health says "${health?.text}"`);
+      if ((health?.lines ?? 99) > 24) problems.push(`Health's line wraps (${health?.lines} px)`);
+      await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
+      record("inspector-overview", problems.length === 0, problems.length ? `${problems.length} problem(s)` : `Changes +${add} −${del} matches numstat, Health one line, cards ${Math.round(cards[cards.length - 1].bottom - cards[0].top)} px tall`, problems.length ? problems : undefined);
       await page.close();
     }
 

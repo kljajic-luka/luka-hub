@@ -16,8 +16,13 @@ export default async function ({ page, width, base }) {
   await page.goto(`${base}/`);
   await page.waitFor("#root > *", 15_000);
   if (desktop) {
-    await page.clickText("Metronome click sound");
-    await page.waitFor('textarea[aria-label="Message"]', 10_000);
+    // The first click can land while the sidebar is still settling: try a few times.
+    for (let i = 0; i < 4; i += 1) {
+      await page.clickText("Metronome click sound");
+      const opened = await page.waitFor('textarea[aria-label="Message"]', 4_000).then(() => true, () => false);
+      if (opened) break;
+      if (i === 3) throw new Error("the thread did not open");
+    }
     await page.click('button[aria-pressed][aria-label*="nspector"]');
   } else {
     await page.click('button[aria-label^="Open inspector"]');

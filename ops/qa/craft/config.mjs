@@ -13,6 +13,7 @@ export const CHECKS = {
   "mac-conventions": { mode: "enforce", title: "Arrow cursor on controls, no beep on stray keys, ⌘A selects message text only" },
   "keyboard-motion": { mode: "report", until: "E1", title: "No running animations after ⌘K, ↑/↓ and ⌥⌘I" },
   "inspector": { mode: "enforce", title: "Inspector: ⌥⌘I opens and closes it with no animation, the toolbar button animates, width and open state survive a reload per project" },
+  "inspector-overview": { mode: "enforce", title: "Session overview: Changes equals git diff --numstat on the fixture repo, Health is one line when OK, all four cards fit in 600 px" },
   "sidebar-row-height": { mode: "enforce", title: "Sidebar thread and project rows are 28 px" },
   "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
   "thread-open": { mode: "report", until: "a windowed thread (CI runner: 859 ms; local 228 ms)", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
