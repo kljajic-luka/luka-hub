@@ -1,0 +1,74 @@
+{
+  "id": "2026-12-11-ai-subscription-terms-market-26bf4b",
+  "request_id": "2026-12-11-ai-subscription-terms-market-26bf4b",
+  "title": "AI subscription terms and market: what a workspace over every AI subscription may do, and who else is building it",
+  "area": "strategy",
+  "topic": "ai-subscription-terms-market",
+  "depth": "max",
+  "parent": null,
+  "sent_by": "claude",
+  "thread_id": "19be9a7e-829a-4870-b941-1f08e35619c2",
+  "workspace_id": "hub",
+  "chat_url": "https://gemini.google.com/u/3/app/6deb244d05911a53",
+  "drop_repo": "kljajic-luka/hub-drop",
+  "request_path": "research/2026-12-11-ai-subscription-terms-market-26bf4b/request.md",
+  "wakes": [
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T20:45:04.075Z",
+      "ok": true
+    },
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T20:52:17.280Z",
+      "ok": true
+    },
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T20:52:42.493Z",
+      "ok": true
+    },
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T20:53:49.087Z",
+      "ok": true
+    },
+    {
+      "kind": "research-start",
+      "at": "2026-12-11T20:55:16.226Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-11T21:10:26.100Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-11T21:21:26.098Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-11T21:32:26.186Z",
+      "ok": true
+    },
+    {
+      "kind": "research-collect",
+      "at": "2026-12-11T21:43:26.210Z",
+      "ok": true
+    }
+  ],
+  "brief_included": true,
+  "started_at": "2026-12-11T20:45:04.656Z",
+  "research_seen_at": "2026-12-11T20:55:25.735Z",
+  "finished_at": "2026-12-11T21:54:29.132Z",
+  "ledger_prefix": "T",
+  "claims": {
+    "count": 24,
+    "recommendations": 0,
+    "skipped": []
+  },
+  "assets_skipped": [],
+  "secrets_removed": 0
+}
