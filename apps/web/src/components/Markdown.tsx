@@ -1,10 +1,26 @@
 import { Check, Copy, FileText } from "lucide-react";
-import { memo, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useMemo,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode
+} from "react";
 import { marked } from "marked";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remend from "remend";
 import remarkGfm from "remark-gfm";
 import { copyToClipboard } from "../utils/format.ts";
+import {
+  isRelativeMarkdownHref,
+  looksLikeMarkdownFilePath,
+  stripLineSuffix
+} from "../utils/markdownFile.ts";
+
+/** Set inside fenced code so the inline-code path chip never fires there. */
+const InPreContext = createContext(false);
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -44,7 +60,7 @@ function CodeBlock({ children, ...rest }: ComponentPropsWithoutRef<"pre">) {
         </button>
       </div>
       <pre className="thin-scroll" {...rest}>
-        {children}
+        <InPreContext.Provider value={true}>{children}</InPreContext.Provider>
       </pre>
     </div>
   );
@@ -107,7 +123,66 @@ interface MarkdownProps {
   className?: string;
   workspacePath?: string | null;
   worktreePath?: string | null;
-  onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
+  onOpenWorkspaceFile?: (relPath: string, absPath: string, opts?: OpenFileOpts) => void;
+  /** Anchor ids for headings, keyed by their 1-based source line (whole-document render only). */
+  headingIds?: ReadonlyMap<number, string>;
+  /** Extra controls after a heading's text, such as "copy this section". */
+  renderHeadingAction?: (line: number) => ReactNode;
+}
+
+export interface OpenFileOpts {
+  /** The path came from a relative link inside a document, so resolve it against that document. */
+  relativeToDocument?: boolean;
+}
+
+function FileChip({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className="md-file-chip mx-0.5 inline-flex items-center gap-1 rounded-md bg-[var(--bg-card)] px-1.5 py-0.5 align-baseline font-mono text-[0.86em] font-medium text-[var(--accent-fg)] no-underline transition-colors hover:bg-[var(--bg-hover)] hairline"
+    >
+      <FileText className="h-3 w-3 shrink-0" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function InlineCode({
+  children,
+  className,
+  onOpen,
+  worktreePath,
+  workspacePath,
+  ...rest
+}: ComponentPropsWithoutRef<"code"> & {
+  onOpen?: MarkdownProps["onOpenWorkspaceFile"];
+  worktreePath?: string | null;
+  workspacePath?: string | null;
+}) {
+  const inPre = useContext(InPreContext);
+  const text = textOf(children);
+  if (!inPre && !className && onOpen && looksLikeMarkdownFilePath(text)) {
+    const clean = stripLineSuffix(text.trim());
+    const resolved = clean.startsWith("/")
+      ? resolveWorkspaceFileLink(`file://${clean}`, worktreePath, workspacePath)
+      : { absPath: clean, relPath: clean.replace(/^\.\//, "") };
+    if (resolved) {
+      return (
+        <FileChip
+          label={text.trim()}
+          title={`Open ${resolved.relPath}`}
+          onClick={() => onOpen(resolved.relPath, resolved.absPath)}
+        />
+      );
+    }
+  }
+  return (
+    <code className={className} {...rest}>
+      {children}
+    </code>
+  );
 }
 
 const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
@@ -159,7 +234,9 @@ export const Markdown = memo(function Markdown({
   className,
   workspacePath,
   worktreePath,
-  onOpenWorkspaceFile
+  onOpenWorkspaceFile,
+  headingIds,
+  renderHeadingAction
 }: MarkdownProps) {
   const components = useMemo<Components>(
     () => ({
@@ -177,27 +254,67 @@ export const Markdown = memo(function Markdown({
               ? `${base}${resolved.lineLabel}`
               : base;
           return (
-            <button
-              type="button"
+            <FileChip
+              label={display}
+              title={`Open ${resolved.relPath}`}
               onClick={() => onOpenWorkspaceFile(resolved.relPath, resolved.absPath)}
-              title={`${resolved.relPath} (click to open in Diff Drawer or copy path)`}
-              className="mx-0.5 inline-flex items-center gap-1 rounded-md bg-[var(--bg-card)] px-1.5 py-0.5 align-baseline font-mono text-[0.86em] font-medium text-[var(--accent-fg)] no-underline transition-colors hover:bg-[var(--bg-hover)] hairline"
+            />
+          );
+        }
+        if (href && onOpenWorkspaceFile && isRelativeMarkdownHref(href)) {
+          return (
+            <a
+              href={href}
+              {...props}
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenWorkspaceFile(href, href, { relativeToDocument: true });
+              }}
             >
-              <FileText className="h-3 w-3 shrink-0" />
-              <span>{display}</span>
-            </button>
+              {linkChildren}
+            </a>
           );
         }
         if (resolved) return <span>{linkChildren}</span>;
         return <a href={href} {...props} target="_blank" rel="noopener noreferrer">{linkChildren}</a>;
       },
+      code: ({ node: _node, ...props }) => (
+        <InlineCode
+          {...props}
+          onOpen={onOpenWorkspaceFile}
+          worktreePath={worktreePath}
+          workspacePath={workspacePath}
+        />
+      ),
+      ...(headingIds
+        ? Object.fromEntries(
+            (["h1", "h2", "h3", "h4", "h5", "h6"] as const).map((Tag) => [
+              Tag,
+              ({ node, children: hChildren, ...props }: ComponentPropsWithoutRef<"h1"> & { node?: { position?: { start: { line: number } } } }) => {
+                const line = node?.position?.start.line ?? 0;
+                const id = headingIds.get(line);
+                return (
+                  <Tag id={id} data-line={line} className="md-heading group" {...props}>
+                    {id ? (
+                      <span className="md-anchor" aria-hidden="true">
+                        #
+                      </span>
+                    ) : null}
+                    {hChildren}
+                    {renderHeadingAction ? renderHeadingAction(line) : null}
+                  </Tag>
+                );
+              }
+            ])
+          )
+        : {}),
       table: ({ node: _node, ...props }) => (
         <div className="md-table thin-scroll">
           <table {...props} />
         </div>
       )
     }),
-    [worktreePath, workspacePath, onOpenWorkspaceFile]
+    [worktreePath, workspacePath, onOpenWorkspaceFile, headingIds, renderHeadingAction]
   );
 
   const blocks = useMemo(
