@@ -1037,7 +1037,8 @@ export function createAppServer(deps: AppServerDeps) {
           repoHasLibrary:
             opts.workspace.kind === "repo" &&
             fsSync.existsSync(path.join(opts.workspace.path, LIBRARY, "README.md")),
-          repoName: opts.workspace.name
+          repoName: opts.workspace.name,
+          problem: researchService.problem
         })
       : undefined;
     const augmentation = buildTurnAugmentation({ outputDir, isIosProject, researchHint });
@@ -5575,9 +5576,25 @@ export function createAppServer(deps: AppServerDeps) {
     if (!threadId) throw new HttpError(400, "threadId is required");
     return c.json({
       enabled: true,
+      problem: researchService.problem,
       runs: researchService.list(threadId),
       weeklyRuns: researchService.weeklyRunCount()
     });
+  });
+
+  // Connection check (no research, no Gemini usage): wake, then poll the bot's status.json.
+  app.post("/api/research/check", async (c) => {
+    if (!researchService) throw new HttpError(404, "Deep Research is disabled");
+    return c.json(await researchService.startCheck());
+  });
+
+  app.get("/api/research/check/:id", async (c) => {
+    if (!researchService) throw new HttpError(404, "Deep Research is disabled");
+    const id = c.req.param("id");
+    if (!/^check-[A-Za-z0-9-]+$/.test(id)) throw new HttpError(400, "Invalid connection check id");
+    const read = await researchService.readCheck(id);
+    if (!read) return c.json({ id, answered: false });
+    return read.ok ? c.json({ id, answered: true, status: read.status }) : c.json({ id, answered: true, error: read.reason });
   });
 
   app.post("/api/research/runs/:id/collect", async (c) => {

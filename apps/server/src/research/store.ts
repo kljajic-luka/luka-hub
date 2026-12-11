@@ -381,10 +381,10 @@ export class ResearchRunStore {
     return row ? mapRow(row) : null;
   }
 
-  /** Total runs started on or after `isoUtc`, across all threads/workspaces. */
+  /** Runs the bot was woken for since `isoUtc`: a run stopped before it left the hub spent no Gemini usage. */
   countSince(isoUtc: string): number {
     const row = this.db
-      .prepare(`SELECT COUNT(*) AS n FROM research_runs WHERE COALESCE(started_at, created_at) >= ?`)
+      .prepare(`SELECT COUNT(*) AS n FROM research_runs WHERE COALESCE(started_at, created_at) >= ? AND wakes_json LIKE '%"ok":true%'`)
       .get(isoUtc) as unknown as { n: number } | undefined;
     return Number(row?.n ?? 0);
   }

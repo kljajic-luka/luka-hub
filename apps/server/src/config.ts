@@ -46,6 +46,13 @@ export interface ServerConfig {
   grokResearchEnabled: boolean;
   /** GROK_BOT_WEBHOOK_URL_GROK_GEMINI: the Gemini Grok Bot's webhook. */
   grokGeminiWebhookUrl?: string;
+  /**
+   * GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI / GROK_BOT_WEBHOOK_AUTH_HEADER_GROK_GEMINI: the Gemini
+   * bot's own webhook key and auth mode, when its automation has a key of its own. Unset: the
+   * shared GROK_BOT_WEBHOOK_SECRET / GROK_BOT_WEBHOOK_AUTH_HEADER.
+   */
+  grokGeminiWebhookSecret?: string;
+  grokGeminiWebhookAuthHeader?: string;
   /** First collect wake after the start (default 15), then every N minutes (default 10). */
   researchCollectFirstMinutes: number;
   researchCollectEveryMinutes: number;
@@ -228,6 +235,8 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     hubDropGithubToken: process.env.HUB_DROP_GITHUB_TOKEN?.trim() || undefined,
     grokResearchEnabled: process.env.HUB_GROK_RESEARCH?.trim().toLowerCase() === "on",
     grokGeminiWebhookUrl: process.env.GROK_BOT_WEBHOOK_URL_GROK_GEMINI?.trim() || undefined,
+    grokGeminiWebhookSecret: process.env.GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI?.trim() || undefined,
+    grokGeminiWebhookAuthHeader: process.env.GROK_BOT_WEBHOOK_AUTH_HEADER_GROK_GEMINI?.trim() || undefined,
     researchCollectFirstMinutes: minutes(process.env.HUB_RESEARCH_COLLECT_FIRST_MINUTES, 15),
     researchCollectEveryMinutes: minutes(process.env.HUB_RESEARCH_COLLECT_EVERY_MINUTES, 10),
     researchTimeoutMinutes: minutes(process.env.HUB_RESEARCH_TIMEOUT_MINUTES, 90),
