@@ -494,6 +494,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   }
 
   private var needsYouItems: [NeedsYouEntry] = []
+  /// View → Show/Hide Inspector (ADR 0048 D1); its title follows the page's `inspector` message.
+  private var inspectorMenuItem: NSMenuItem?
   private var answeringThreads = Set<String>()
 
   nonisolated func menuNeedsUpdate(_ menu: NSMenu) {
@@ -989,6 +991,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
       applyTheme(theme)
     } else if cmd == "needsYou", let count = body["count"] as? Int {
       setNeedsYouCount(count)
+    } else if cmd == "inspector", let open = body["open"] as? Bool {
+      inspectorMenuItem?.title = open ? "Hide Inspector" : "Show Inspector"
     } else if cmd == "notify", isBundledApp {
       let title = (body["title"] as? String) ?? "Luka Hub"
       let text = (body["body"] as? String) ?? ""
@@ -1245,6 +1249,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     webView?.evaluateJavaScript("window.__lukaNewThread && window.__lukaNewThread();")
   }
 
+  @objc private func toggleInspector(_ sender: Any?) {
+    webView?.evaluateJavaScript("window.__lukaToggleInspector && window.__lukaToggleInspector();")
+  }
+
   @objc private func toggleSidebar(_ sender: Any?) {
     webView?.evaluateJavaScript("window.__lukaToggleSidebar && window.__lukaToggleSidebar();")
   }
@@ -1345,6 +1353,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     // ⌃⌘S, the Mac convention for the sidebar (ADR 0048 B4).
     let sidebarItem = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar(_:)), keyEquivalent: "s")
     sidebarItem.keyEquivalentModifierMask = [.command, .control]
+    // ⌥⌘I, Apple's Show Inspector (ADR 0048 D1, report 5.4). Instant, like every keyboard toggle.
+    let inspectorItem = viewMenu.addItem(withTitle: "Show Inspector", action: #selector(toggleInspector(_:)), keyEquivalent: "i")
+    inspectorItem.keyEquivalentModifierMask = [.command, .option]
+    inspectorMenuItem = inspectorItem
     let fs = viewMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     fs.keyEquivalentModifierMask = [.command, .control]
 

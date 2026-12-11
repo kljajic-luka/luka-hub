@@ -72,7 +72,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -168,6 +168,50 @@ async function runBrowser(chromeBin) {
       await after("↑", ["ArrowUp"]);
       await after("⌥⌘I", ["Alt+Meta+i"]);
       record("keyboard-motion", found.length === 0, `${found.length} running animation(s) after keyboard actions`, found.length ? found.slice(0, 10) : undefined);
+      await page.close();
+    }
+
+    if (CHECKS.inspector.mode !== "skip") {
+      // ADR 0048 D1 (report slice 16): the shell's keyboard toggle is instant, the toolbar's animates,
+      // and {open, width} are remembered per project across a reload.
+      const page = await open("dark");
+      const problems = [];
+      // Earlier checks share this profile's storage (keyboard-motion presses ⌥⌘I): start clean.
+      await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); setTimeout(() => location.reload(), 0); return true; })()`);
+      await page.sleep(1500);
+      await page.waitFor("#root > *", 15_000);
+      await page.clickText("Metronome click sound");
+      await page.waitFor('textarea[aria-label="Message"]', 10_000);
+      await page.sleep(400);
+      const shell = () => page.evaluate(`(() => { const el = document.querySelector('[data-craft="inspector-shell"]'); if (!el) return null; return { open: el.dataset.open, width: Math.round(el.getBoundingClientRect().width), layout: el.dataset.layout, moving: el.getAnimations().filter((a) => a.playState === "running").length }; })()`);
+      if ((await shell())?.open !== "false") problems.push("the inspector is not closed at first");
+      await page.press("Alt+Meta+i");
+      await page.sleep(40);
+      let s = await shell();
+      if (s?.open !== "true") problems.push("⌥⌘I did not open the inspector");
+      if (s?.moving) problems.push(`⌥⌘I opened it with ${s.moving} running animation(s)`);
+      if (s && s.width !== 340) problems.push(`opened at ${s.width} px, not 340`);
+      if (s?.layout !== "push") problems.push(`layout at 1440 px is ${s?.layout}, not push`);
+      await page.evaluate(`(() => { document.querySelector('[data-craft="inspector-resize"]')?.focus(); return true; })()`);
+      for (let i = 0; i < 5; i += 1) await page.press("ArrowLeft");
+      s = await shell();
+      if (s?.width !== 380) problems.push(`arrow keys on the handle gave ${s?.width} px, not 380`);
+      await page.evaluate("(setTimeout(() => location.reload(), 0), true)");
+      await page.sleep(1500);
+      await page.waitFor('[data-craft="inspector-shell"]', 10_000).catch(() => undefined);
+      s = await shell();
+      if (s?.open !== "true" || s?.width !== 380) problems.push(`after a reload: open ${s?.open}, ${s?.width} px (wanted open at 380)`);
+      const saved = await page.evaluate(`localStorage.getItem("luka_hub_inspector:qa-rhythm")`);
+      if (!saved || !/"open":true/.test(saved)) problems.push(`not saved for the project: ${saved}`);
+      await page.press("Alt+Meta+i");
+      await page.sleep(40);
+      s = await shell();
+      if (s?.open !== "false" || s?.moving) problems.push(`⌥⌘I close: open ${s?.open}, ${s?.moving} running animation(s)`);
+      // A pointer click (detail 1), measured two frames later while the spring runs.
+      const springing = await page.evaluate(`new Promise((done) => { const b = document.querySelector('button[aria-pressed][aria-label*="nspector"]'); if (!b) return done(-1); b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector('[data-craft="inspector-shell"]').getAnimations().filter((a) => a.playState === "running").length))); })`);
+      if (springing < 1) problems.push(springing < 0 ? "no toolbar inspector button" : "the toolbar button opened it without the spring");
+      await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
+      record("inspector", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "⌥⌘I instant, toolbar springs, width and open state kept per project", problems.length ? problems : undefined);
       await page.close();
     }
 

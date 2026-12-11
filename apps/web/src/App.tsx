@@ -92,7 +92,9 @@ import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
-import type { InspectorTab } from "./components/InspectorPanel.tsx";
+import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
+import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
+import { inspectorShortcut, type InspectorDetailView, type InspectorView } from "./utils/inspectorPrefs.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
@@ -298,16 +300,6 @@ function getInitialTheme(): "dark" | "light" {
   return "dark";
 }
 
-const INSPECTOR_KEY = "luka_hub_inspector_open";
-
-function getInitialInspectorOpen(): boolean {
-  try {
-    return localStorage.getItem(INSPECTOR_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 function getSavedLastThreadId(): string | null {
   try {
     return localStorage.getItem(LAST_THREAD_KEY);
@@ -421,10 +413,13 @@ export function App() {
   // Adaptive Layout Drawers & Modals
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
-  const [desktopInspectorOpen, setDesktopInspectorOpen] = useState(getInitialInspectorOpen);
+  // The inspector (ADR 0048 D1): open state, width and view remembered per project.
+  const inspector = useInspectorShell(activeWorkspaceId);
+  const inspectorLayoutMode = useInspectorLayout();
+  const desktopInspectorOpen = inspector.open && inspectorLayoutMode !== "sheet";
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("brain");
+  const inspectorTab: InspectorDetailView = inspector.view === "overview" ? "changes" : inspector.view;
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const [handoffDrafts, setHandoffDrafts] = useState<Record<string, { intent: HandoffIntentMode; brief?: string }>>({});
   const [diffInitialFile, setDiffInitialFile] = useState<string | null>(null);
@@ -830,14 +825,6 @@ export function App() {
     return () => media.removeEventListener("change", follow);
   }, []);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(INSPECTOR_KEY, desktopInspectorOpen ? "1" : "0");
-    } catch {
-      // Ignore storage errors
-    }
-  }, [desktopInspectorOpen]);
-
   const { prompts, activePrompt, jumpToPrompt } = usePromptJump({
     scrollRef: mainScrollRef,
     threadKey: activeViewKey,
@@ -1210,7 +1197,7 @@ export function App() {
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setAuthBlocked(true);
-          setError("Authentication required: open Inspector → Status → Access token to enter HUB_TOKEN.");
+          setError("Authentication required: open Inspector → Health → Access token to enter HUB_TOKEN.");
           return;
         }
         setError(err instanceof Error ? err.message : "Failed to load hub data");
@@ -3668,14 +3655,40 @@ export function App() {
       setGitStatus(next);
     }
   }, []);
-  const openInspector = useCallback((tab?: InspectorTab) => {
-    if (tab) setInspectorTab(tab);
-    if (window.matchMedia("(min-width: 1024px)").matches) {
-      setDesktopInspectorOpen(true);
-    } else {
-      setMobileInspectorOpen(true);
-    }
-  }, []);
+  const openInspector = useCallback(
+    (view?: InspectorView) => {
+      if (view) inspector.setView(view);
+      if (inspectorLayoutMode !== "sheet") {
+        inspector.setOpen(true);
+      } else {
+        setMobileInspectorOpen(true);
+      }
+    },
+    [inspector.setView, inspector.setOpen, inspectorLayoutMode]
+  );
+  const toggleInspectorFromKeyboard = useCallback(() => {
+    if (inspectorLayoutMode === "sheet") setMobileInspectorOpen((v) => !v);
+    else inspector.toggle("keyboard");
+  }, [inspector.toggle, inspectorLayoutMode]);
+
+  // ⌥⌘I shows or hides the inspector, instantly; ⌥⌘1–4 open Changes, Files, Context, Health.
+  // On the Mac the View menu's Show Inspector takes ⌥⌘I first and calls __lukaToggleInspector.
+  useEffect(() => {
+    const win = window as Window & { __lukaToggleInspector?: () => void };
+    win.__lukaToggleInspector = () => toggleInspectorFromKeyboard();
+    const onKey = (e: KeyboardEvent) => {
+      const shortcut = inspectorShortcut(e);
+      if (!shortcut) return;
+      e.preventDefault();
+      if (shortcut.kind === "toggle") toggleInspectorFromKeyboard();
+      else openInspector(shortcut.view);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      delete win.__lukaToggleInspector;
+    };
+  }, [toggleInspectorFromKeyboard, openInspector]);
 
   const changedCount =
     activeWorkspace.kind === "repo" ? (gitStatus?.changedCount ?? 0) : 0;
@@ -4384,7 +4397,7 @@ export function App() {
     <Suspense fallback={null}>
       <LazyInspectorPanel
         tab={inspectorTab}
-        onTabChange={setInspectorTab}
+        onTabChange={inspector.setView}
         contextData={contextData}
         decisions={decisions}
         lessons={lessons}
@@ -4614,7 +4627,8 @@ export function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setDesktopInspectorOpen((v) => !v)}
+                // A pointer click animates with the spring; Enter or Space on the button is instant.
+                onClick={(e) => inspector.toggle(e.detail > 0 ? "pointer" : "keyboard")}
                 aria-label={
                   viewMode === "thread" && reviewItems.length > 0
                     ? `${desktopInspectorOpen ? "Hide" : "Show"} inspector (${reviewItems.length} to review)`
@@ -4652,7 +4666,7 @@ export function App() {
                 <span className="dot bg-attention" />
                 The server asked for a HUB_TOKEN.
               </span>
-              <button type="button" onClick={() => openInspector("usage")} className="btn btn-primary btn-sm">
+              <button type="button" onClick={() => openInspector("health")} className="btn btn-primary btn-sm">
                 Enter token
               </button>
             </div>
@@ -4742,7 +4756,7 @@ export function App() {
               setActiveWorkspaceId("global");
               setActiveThreadId(null);
               void loadWorkspaceDetails("global", null, "brain");
-              openInspector("brain");
+              openInspector("context");
             }}
           />
         ) : (
@@ -5186,11 +5200,18 @@ export function App() {
         )}
       </div>
 
-      {/* Desktop right inspector (>= 1024px), collapsed by default */}
-      {desktopInspectorOpen && (
-        <aside className="safe-pt hidden w-[340px] shrink-0 flex-col bg-surface-sidebar hairline-l lg:flex">
+      {/* Right inspector from 1024 px: pushes the thread at ≥ 1100 px, overlays below (ADR 0048 D1). */}
+      {inspectorLayoutMode !== "sheet" && (
+        <InspectorShell
+          open={inspector.open}
+          width={inspector.width}
+          layout={inspectorLayoutMode}
+          animate={inspector.animate}
+          onResize={inspector.resize}
+          onResizeEnd={inspector.resizeEnd}
+        >
           {renderInspector()}
-        </aside>
+        </InspectorShell>
       )}
 
       {/* iPad & iPhone: left drawer (companies + threads) */}
@@ -5291,7 +5312,7 @@ export function App() {
               setDecisionModalTopic(null);
               setDecisionModalOpen(true);
             }}
-            onOpenOutputs={() => openInspector("outputs")}
+            onOpenOutputs={() => openInspector("files")}
             pendingReviewCount={viewMode === "hub" ? pendingReviewItems.length : reviewItems.length}
             onOpenDiffDrawer={() => openDiff(null)}
             onSyncBrain={() => void handleSyncBrain("sync", false)}
