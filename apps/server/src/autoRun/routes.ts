@@ -218,8 +218,12 @@ export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDataba
   app.get("/api/findings", (c) => {
     const status = c.req.query("status");
     const statuses = status ? (status.split(",").filter((s) => (FINDING_STATUSES as readonly string[]).includes(s)) as FindingStatus[]) : undefined;
-    const list = db.findings.list({ ...(statuses ? { statuses } : {}), limit: Number(c.req.query("limit")) || 100 });
-    return c.json({ findings: list.map(findingView) });
+    const invariant = c.req.query("invariant");
+    const limit = Number(c.req.query("limit")) || 100;
+    // `?invariant=craft`: the point-and-note queue a design session reads first (ADR 0048 A7).
+    const list = db.findings.list({ ...(statuses ? { statuses } : {}), limit: invariant ? 1000 : limit });
+    const picked = invariant ? list.filter((f) => f.invariant === invariant).slice(0, limit) : list;
+    return c.json({ findings: picked.map(findingView) });
   });
 
   app.get("/api/findings/:id", (c) => {

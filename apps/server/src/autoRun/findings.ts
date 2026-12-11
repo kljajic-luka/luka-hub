@@ -213,6 +213,60 @@ export function frictionFinding(input: FrictionInput): FindingInput | { error: s
   };
 }
 
+/** Point-and-note (ADR 0048 A7): ⌥-click (two-finger long press on iPhone) on any element. */
+export interface CraftNoteInput {
+  note: string;
+  route: string;
+  /** The nearest `data-craft` name, or a tag-and-class summary. */
+  component: string;
+  view?: string;
+  width?: number;
+  theme?: string;
+  /** Where the screenshot was saved, relative to the hub folder. */
+  screenshot?: string;
+  rect?: { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * A craft note is a finding tagged `craft` (its invariant) for the next design session to read
+ * first. It is a taste call, so it goes to Luka, never to the auto-run queue.
+ */
+export function craftNoteFinding(input: CraftNoteInput): FindingInput | { error: string } {
+  const note = input.note.replace(/\s+/g, " ").trim();
+  if (note.length < 3) return { error: "Say in a few words what to change." };
+  if (note.length > 600) return { error: "Keep it under 600 characters." };
+  const component = input.component.replace(/[^\w .:#>"=[\]-]/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || "page";
+  const action = normalizeText(`${component} ${note}`);
+  if (!action) return { error: "Say in a few words what to change." };
+  const r = input.rect;
+  return {
+    source: "luka",
+    journey: normalizePath(input.route || "/"),
+    action,
+    stateClass: input.theme === "light" ? "light" : input.theme === "dark" ? "dark" : "any",
+    invariant: "craft",
+    title: clipWords(`${component}: ${note}`, 120),
+    route: (input.route || "/").slice(0, 300),
+    evidence: [
+      `Luka: ${note}`,
+      `Component: ${component}`,
+      input.view ? `On screen: ${input.view}` : "",
+      `Route: ${input.route || "/"}`,
+      input.width ? `Width: ${input.width}px${input.theme ? `, ${input.theme}` : ""}` : "",
+      r ? `Element: ${Math.round(r.width)}×${Math.round(r.height)} at ${Math.round(r.x)},${Math.round(r.y)}` : "",
+      input.screenshot ? `Screenshot: ${input.screenshot}` : ""
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    proofKind: "browser",
+    impact: 3,
+    confidence: 5,
+    effort: 2,
+    lukaCategory: "taste",
+    invariantHint: `Luka's craft note on ${component}: "${clipWords(note, 160)}"`
+  };
+}
+
 /** The parts of `ops/qa/shots.mjs`'s `shots.json` the queue reads. */
 export interface ShotsManifest {
   consoleErrors?: (string | { message?: string; text?: string; route?: string; width?: number; theme?: string })[];
