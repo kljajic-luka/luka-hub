@@ -39,6 +39,18 @@ export interface ServerConfig {
   hubDropRepo?: string;
   hubDropGithubToken?: string;
   hubDropPollSeconds: number;
+  /**
+   * Gemini Deep Research by the Gemini Grok Bot (ADR 0044 decision 13). Off unless
+   * HUB_GROK_RESEARCH=on; independent of HUB_GROK_BOT, so the personas stay off.
+   */
+  grokResearchEnabled: boolean;
+  /** GROK_BOT_WEBHOOK_URL_GROK_GEMINI: the Gemini Grok Bot's webhook. */
+  grokGeminiWebhookUrl?: string;
+  /** First collect wake after the start (default 15), then every N minutes (default 10). */
+  researchCollectFirstMinutes: number;
+  researchCollectEveryMinutes: number;
+  /** A run with no report this long after its start fails (default 90). */
+  researchTimeoutMinutes: number;
   /** ADR 0040: default autonomous turn budget per Luka message (1..20, default 8). */
   autonomousTurnBudget: number;
   xaiApiKey?: string;
@@ -89,6 +101,24 @@ export interface ServerConfig {
   autoRunDailyCap?: number;
   /** How often a run polls its PR's `verify` check (default 30 s). */
   autoRunCiPollSeconds: number;
+}
+
+function minutes(raw: string | undefined, fallback: number): number {
+  const v = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(v) && v >= 1 ? Math.min(v, 24 * 60) : fallback;
+}
+
+/**
+ * What the `hub-drop` client serves: persona replies (`HUB_GROK_BOT`), research runs
+ * (`HUB_GROK_RESEARCH`), or both. Null when neither is on or the repo isn't set.
+ */
+export function grokDropMode(config: Pick<ServerConfig, "grokBotEnabled" | "grokResearchEnabled" | "hubDropRepo" | "hubDropGithubToken">): {
+  personas: boolean;
+  research: boolean;
+} | null {
+  if (!config.hubDropRepo || !config.hubDropGithubToken) return null;
+  if (!config.grokBotEnabled && !config.grokResearchEnabled) return null;
+  return { personas: config.grokBotEnabled, research: config.grokResearchEnabled };
 }
 
 /**
@@ -196,6 +226,11 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     grokPersonaWebhookUrls,
     hubDropRepo: process.env.HUB_DROP_REPO?.trim() || undefined,
     hubDropGithubToken: process.env.HUB_DROP_GITHUB_TOKEN?.trim() || undefined,
+    grokResearchEnabled: process.env.HUB_GROK_RESEARCH?.trim().toLowerCase() === "on",
+    grokGeminiWebhookUrl: process.env.GROK_BOT_WEBHOOK_URL_GROK_GEMINI?.trim() || undefined,
+    researchCollectFirstMinutes: minutes(process.env.HUB_RESEARCH_COLLECT_FIRST_MINUTES, 15),
+    researchCollectEveryMinutes: minutes(process.env.HUB_RESEARCH_COLLECT_EVERY_MINUTES, 10),
+    researchTimeoutMinutes: minutes(process.env.HUB_RESEARCH_TIMEOUT_MINUTES, 90),
     hubDropPollSeconds: (() => {
       const v = Number.parseInt(process.env.HUB_DROP_POLL_SECONDS || "10", 10);
       return Number.isFinite(v) && v >= 1 ? Math.min(v, 300) : 10;

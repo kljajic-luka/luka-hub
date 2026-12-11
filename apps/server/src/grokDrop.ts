@@ -69,6 +69,11 @@ export interface GrokDropPollerOptions {
   repo: string;
   token: string;
   db: HubDatabase;
+  /**
+   * Poll `replies/` for Grok persona replies (default true). False when only
+   * `HUB_GROK_RESEARCH` is on: the client then only serves `research/` (ADR 0044 decision 13).
+   */
+  replies?: boolean;
   onReply: (input: {
     id: string;
     reply: string;
@@ -85,6 +90,9 @@ export interface GrokDropPollerOptions {
   fetch?: GrokDropFetchLike;
   log?: (msg: string) => void;
 }
+
+const RESEARCH_FILE = /^research\/[A-Za-z0-9_-]+\/(?:assets\/)?[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+const RESEARCH_DIR = /^research\/[A-Za-z0-9_-]+(?:\/assets)?$/;
 
 export function normalizeGrokPersonaId(value: string): string {
   return value.trim().replace(/^@/, "").toLowerCase();
@@ -195,8 +203,17 @@ export class GrokDropPoller {
     };
   }
 
+  get repo(): string {
+    return this.opts.repo;
+  }
+
+  /** True when this client polls persona replies (`HUB_GROK_BOT`). */
+  get handlesReplies(): boolean {
+    return this.opts.replies !== false;
+  }
+
   start(): void {
-    if (this.timer) return;
+    if (this.timer || !this.handlesReplies) return;
     this.timer = setInterval(() => {
       void this.pollOnce().catch((err: unknown) => {
         this.opts.log?.(
@@ -213,10 +230,12 @@ export class GrokDropPoller {
   }
 
   private async getJson<T>(
-    pathAndQuery: string
+    pathAndQuery: string,
+    opts: { cache?: boolean } = {}
   ): Promise<{ data: T | null; notModified: boolean; notFound: boolean }> {
     const url = `${this.apiBase}${pathAndQuery}`;
-    const cached = this.opts.db.getHttpEtagCache(url);
+    const useCache = opts.cache !== false;
+    const cached = useCache ? this.opts.db.getHttpEtagCache(url) : null;
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
@@ -269,7 +288,7 @@ export class GrokDropPoller {
 
     const data = (await res.json()) as T;
     const etag = res.headers.get("etag");
-    if (etag) {
+    if (etag && useCache) {
       this.opts.db.putHttpEtagCache(url, etag, data);
     }
     return { data, notModified: false, notFound: false };
@@ -302,6 +321,46 @@ export class GrokDropPoller {
       throw new Error(`Invalid Grok request sidecar path: ${input.path}`);
     }
     await this.putFile(input.path, input.markdown, `hub: ${name}`);
+  }
+
+  /** Writes `research/<id>/request.md` (ADR 0044). Only that file: the bot writes the rest. */
+  async writeResearchRequest(input: { id: string; markdown: string; title?: string }): Promise<{ repo: string; requestPath: string }> {
+    const safeId = input.id.replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!safeId || safeId !== input.id) {
+      throw new Error(`Invalid research run id: ${input.id}`);
+    }
+    const requestPath = `research/${safeId}/request.md`;
+    await this.putFile(requestPath, input.markdown, `hub: research ${safeId}${input.title ? ` (${input.title.slice(0, 60)})` : ""}`);
+    this.stats.requestsWritten += 1;
+    return { repo: this.opts.repo, requestPath };
+  }
+
+  /**
+   * Reads one file under `research/` as bytes; null when it is not there (yet).
+   * `cache` keeps the ETag for files read on every tick (`status.json`).
+   */
+  async readResearchFile(filePath: string, opts: { cache?: boolean } = {}): Promise<Buffer | null> {
+    if (!RESEARCH_FILE.test(filePath)) {
+      throw new Error(`Invalid research file path: ${filePath}`);
+    }
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    const res = await this.getJson<GitHubFileResponse>(`/repos/${this.opts.repo}/contents/${encodedPath}`, opts);
+    if (res.notFound || !res.data) return null;
+    if (res.data.type !== "file" || res.data.encoding !== "base64" || typeof res.data.content !== "string") {
+      // The contents API leaves `content` empty for files over 1 MB.
+      throw new Error(`${filePath} is not a readable file (over 1 MB?)`);
+    }
+    return Buffer.from(res.data.content, "base64");
+  }
+
+  /** Lists a folder under `research/`; empty when it does not exist. */
+  async listResearchDir(dirPath: string): Promise<GitHubDirEntry[]> {
+    if (!RESEARCH_DIR.test(dirPath)) {
+      throw new Error(`Invalid research folder path: ${dirPath}`);
+    }
+    const encodedPath = dirPath.split("/").map(encodeURIComponent).join("/");
+    const res = await this.getJson<GitHubDirEntry[]>(`/repos/${this.opts.repo}/contents/${encodedPath}`, { cache: false });
+    return !res.notFound && Array.isArray(res.data) ? res.data : [];
   }
 
   private async putFile(filePath: string, markdown: string, message: string): Promise<void> {
@@ -384,6 +443,10 @@ export class GrokDropPoller {
   }
 
   private async runPollOnce(opts?: { force?: boolean }): Promise<GrokDropPollResult> {
+    // Research only (HUB_GROK_BOT off): persona replies are never read, even old pending ones.
+    if (!this.handlesReplies) {
+      return { polled: false, ingested: 0, skipped: 0, notModified: false };
+    }
     const pending = this.opts.db.listGrokRequests({ status: "pending" });
     if (pending.length === 0 && !opts?.force) {
       return { polled: false, ingested: 0, skipped: 0, notModified: false };

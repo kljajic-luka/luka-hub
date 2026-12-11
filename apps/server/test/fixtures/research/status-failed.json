@@ -1,0 +1,7 @@
+{
+  "request_id": "{{id}}",
+  "state": "failed",
+  "chat_url": "https://gemini.google.com/app/1a2b3c4d5e6f",
+  "error": "Gemini showed: Something went wrong. Deep Research is unavailable right now.",
+  "updated_at": "2026-12-14T09:12:00Z"
+}

@@ -1,7 +1,7 @@
 # ADR 0044 — Gemini Deep Research from a thread, run by the Gemini Grok Bot
 
 - Date: 2026-12-10, rewritten 2026-12-11 before merge
-- Status: Accepted, not built. The six existing report folders were renamed to the new layout in the same PR. Drafted as 0042 and renumbered, because #83 took 0042 and 0043.
+- Status: Accepted. Slice 1 (the server side on recorded `hub-drop` files) is built; slices 2 and 3 are not. The six existing report folders were renamed to the new layout in the same PR. Drafted as 0042 and renumbered, because #83 took 0042 and 0043.
 - Deciders: Luka (16 interactive answers in four rounds), Claude Code
 - Amends: nothing. The first draft (2026-12-10) amended ADR 0013 decision 6 for a research-only Gemini API key. Luka dropped the API route on 2026-12-11, so ADR 0013 stands as written: no paid Google key anywhere.
 

@@ -56,6 +56,19 @@ Any agent (Claude Code or Antigravity) ends its reply with this block, and only 
   - A bad block gets one repair.
 - **Done when:** typecheck, lint, test and build pass, and a fixture run writes a folder that passes `npm run research -- check`.
 
+#### Slice 1 as built (2026-12-11, `feat/deep-research-runs`)
+
+Built as planned, with these choices for slice 2 to build on:
+
+- **Landed folders wait in staging.** `library.ts` writes the folder to `.hub/research/<run id>/<folder>/`, never into a checkout, so the live hub's main checkout stays clean for the quiet-hour update. `installReportFolder(repoRoot, stagedDir, indexRowFor(...))` copies it into a repo's `docs/research/` and adds the index row; slice 2's docs PR calls it on its `docs/research-<area>-<topic>` branch. `research_runs.staged_path` and `folder` point at it.
+- **The send gate is checked by the hub too.** A block is only sent when the reply answers a Luka message directly (or answers the hub's repair request). A block from an autonomous baton turn gets a notice and is not sent.
+- **The repair** reuses the turn-card path: a system notice with `researchRepair: true`, then `dispatchBatonToCodingAgent` with the repair prompt. A second bad block ends with a notice; nothing is sent.
+- **Thread notices, not a card.** Each step (`sent`, `researching`, `ready`, `failed`) adds one short system message with `metadata.researchRun` and `researchEvent`. Slice 2's card can key off them or replace them. `GET /api/research/runs?threadId=` lists a thread's runs.
+- **Timeouts count from Wake A**: 10 minutes with no `researching` status, 90 minutes with no `done`. A collect wake that fails is tried again at the next slot.
+- **`status.json`** is `{ request_id, state: researching | done | failed, chat_url, note, error, updated_at }`. Only a `https://gemini.google.com/` link is kept as the chat link. `request.md` carries the steps for both wakes and ends with the prompt after a `<!-- prompt -->` marker; slice 2's bot instructions must match these names.
+- **The brief** is `buildBrief` from `ops/research/research.mjs` without its title and its "How to report back" section, which the contract replaces.
+- **Ledger rows** get IDs `<prefix>01…`, and the report's own ID stays in the evidence ("Report C03: …"). `research.mjs` now accepts 1–2 letter prefixes.
+
 ### Slice 2: the thread experience, the bot's instructions and the PR
 
 - **Agent instructions:** a `HUB DEEP RESEARCH` section in the shared hub context for both agents: when to emit the block (only after Luka says to send), the format, the area list, the depth rule, and how to build the prompt from the thread state.
@@ -100,4 +113,28 @@ Branch: feat/deep-research-runs from the latest origin/main. Small Conventional 
 Before pushing: npm run typecheck, npm run lint, npm test, npm run build, npm run research -- check.
 Then push, open the PR (template in .github/), wait for CI, squash-merge (ADR 0039), update STATE.md,
 and end with the slice 2 kickoff prompt.
+```
+
+## Kickoff prompt for slice 2
+
+```text
+Build slice 2 of ADR 0044 (Gemini Deep Research from a thread, run by the Gemini Grok Bot) in luka-ai-hub.
+
+Read first: AGENTS.md, docs/LESSONS.md, STATE.md, docs/adr/0044-gemini-deep-research-from-threads.md,
+docs/ideas/2026-12-10-gemini-deep-research-build-plan.md ("Slice 1 as built" and "Slice 2"), ADR 0039,
+ADR 0041 (turn cards, hub-questions, ADR autopilot) and ADR 0043 (ArtifactViewer). Read
+apps/server/src/research/ (block, contract, drop, service, library, reply), the research hooks in
+apps/server/src/server.ts (onResearchReply, announceResearch, GET /api/research/runs), gitPr.ts,
+outputs.ts and watch/push.ts.
+
+Scope: the "Slice 2" section of the plan, nothing from slice 3. Still behind HUB_GROK_RESEARCH
+(off by default; Grok personas stay off). No Google API, no Google key, no browser on the Mac.
+CI and tests never call the network or a webhook: replay the recorded hub-drop files in
+apps/server/test/fixtures/research/.
+
+Branch: feat/deep-research-thread from the latest origin/main. Small Conventional Commits.
+Before pushing: npm run typecheck, npm run lint, npm test, npm run build, npm run research -- check.
+Screenshots at 1440 and 390 px, light and dark, for every card state from a replayed fixture run.
+Then push, open the PR (template in .github/), wait for CI, squash-merge (ADR 0039), update STATE.md,
+and end with the slice 3 steps for Luka.
 ```

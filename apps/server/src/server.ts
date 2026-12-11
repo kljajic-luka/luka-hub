@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { bodyLimit } from "hono/body-limit";
 import { createAdaptorServer, type HttpBindings } from "@hono/node-server";
 import {
@@ -80,6 +81,10 @@ import {
   type ThreadStateView
 } from "./threadState.js";
 import { GrokDropPoller, type GrokDropFetchLike } from "./grokDrop.js";
+import { ResearchDrop, type WebhookFetch } from "./research/drop.js";
+import { handleResearchReply } from "./research/reply.js";
+import { ResearchService, type ResearchEvent } from "./research/service.js";
+import type { ResearchRunRecord } from "./research/store.js";
 import {
   buildPersonaRoleBlock,
   PERSONA_TRANSCRIPT,
@@ -306,9 +311,33 @@ export interface AppServerDeps {
   grokDrop?: {
     repo: string;
     token: string;
+    /** Poll `replies/` for persona replies (`HUB_GROK_BOT`); false serves `research/` only. */
+    replies?: boolean;
     pollMs?: number;
     apiBase?: string;
     fetch?: GrokDropFetchLike;
+    log?: (msg: string) => void;
+  };
+  /**
+   * Gemini Deep Research by the Gemini Grok Bot (ADR 0044, `HUB_GROK_RESEARCH`). Needs
+   * `grokDrop`; absent: a `hub-research` block in a reply does nothing.
+   */
+  research?: {
+    webhookUrl?: string;
+    webhookSecret?: string;
+    webhookAuthHeader?: string;
+    /** Webhook fetch (tests); the real one otherwise. */
+    fetch?: WebhookFetch;
+    /** Default `<hubDir>/.hub/research`. */
+    stagingDir?: string;
+    collectFirstMs?: number;
+    collectEveryMs?: number;
+    startTimeoutMs?: number;
+    timeoutMs?: number;
+    tickMs?: number;
+    now?: () => number;
+    /** Default: `buildBrief` from `ops/research/research.mjs` in the hub checkout. */
+    buildBrief?: (repoRoot: string) => Promise<string>;
     log?: (msg: string) => void;
   };
   /** Push notification sender (ntfy today, native APNs later; ADR 0039). */
@@ -1254,6 +1283,29 @@ export function createAppServer(deps: AppServerDeps) {
             }
       });
       savedMessageId = saved.id;
+    }
+
+    // A `hub-research` block from Claude Code or Antigravity starts a Deep Research run (ADR 0044).
+    if (
+      researchService &&
+      opts.thread &&
+      savedMessageId &&
+      !opts.errorMsg &&
+      !opts.pending &&
+      !opts.cancelled &&
+      !opts.personaEngine &&
+      (opts.agentId === "claude" || opts.agentId === "antigravity") &&
+      cleanedText.includes("hub-research")
+    ) {
+      const replyThread = opts.thread;
+      const replyMessageId = savedMessageId;
+      const replyAgent: "claude" | "antigravity" = opts.agentId;
+      // After the turn has finished, so a repair turn can take the thread.
+      setTimeout(() => {
+        void onResearchReply(replyThread, replyMessageId, replyAgent, cleanedText).catch((err: unknown) => {
+          console.warn("[research] reply handling failed:", err instanceof Error ? err.message : err);
+        });
+      }, 0);
     }
 
     const currentThread = threadId ? db.getThread(threadId) : null;
@@ -5059,6 +5111,7 @@ export function createAppServer(deps: AppServerDeps) {
         apiBase: deps.grokDrop.apiBase,
         fetch: deps.grokDrop.fetch,
         log: deps.grokDrop.log,
+        replies: deps.grokDrop.replies,
         onReply: async (input) => {
           await ingestGrokReply({
             id: input.id,
@@ -5103,6 +5156,98 @@ export function createAppServer(deps: AppServerDeps) {
       }
     });
   }
+
+  const researchService: ResearchService | undefined =
+    deps.research && grokDropPoller
+      ? new ResearchService({
+          store: db.researchRuns,
+          drop: new ResearchDrop({
+            files: grokDropPoller,
+            webhookUrl: deps.research.webhookUrl,
+            webhookSecret: deps.research.webhookSecret,
+            webhookAuthHeader: deps.research.webhookAuthHeader,
+            fetch: deps.research.fetch,
+            now: deps.research.now
+          }),
+          stagingDir: deps.research.stagingDir ?? path.join(hubDir, ".hub", "research"),
+          repoFor: (workspaceId) => {
+            const ws = workspaces.getWorkspace(workspaceId);
+            return ws && ws.kind === "repo" ? { root: ws.path, name: ws.name } : null;
+          },
+          buildBrief:
+            deps.research.buildBrief ??
+            (async (repoRoot) => {
+              const script = pathToFileURL(path.join(hubDir, "ops", "research", "research.mjs")).href;
+              const mod = (await import(script)) as { buildBrief: (root: string) => string };
+              return mod.buildBrief(repoRoot);
+            }),
+          onChange: (run, event) => announceResearch(run, event),
+          now: deps.research.now,
+          tickMs: deps.research.tickMs,
+          collectFirstMs: deps.research.collectFirstMs,
+          collectEveryMs: deps.research.collectEveryMs,
+          startTimeoutMs: deps.research.startTimeoutMs,
+          timeoutMs: deps.research.timeoutMs,
+          log: deps.research.log
+        })
+      : undefined;
+
+  /** A short notice in the thread for each step of a run; slice 2 turns these into a card. */
+  function announceResearch(run: ResearchRunRecord, event: ResearchEvent) {
+    if (!run.threadId || !db.getThread(run.threadId)) return;
+    const text: Record<ResearchEvent, string> = {
+      sent: `Deep Research sent to the Gemini Grok Bot: ${run.title} (${run.depth}).`,
+      researching: `Deep Research started${run.planSeen ? " with its plan saved" : ""}: ${run.title}.`,
+      ready: `Deep Research report ready: ${run.title}. Filed as \`${run.folder ?? "?"}\` with ${run.claimsCount ?? 0} claims${run.claimsError ? ` (${run.claimsError})` : ""}; it waits for its docs PR.`,
+      failed: `Deep Research failed: ${run.title}. ${run.error ?? ""}`.trim()
+    };
+    db.addMessage({
+      threadId: run.threadId,
+      role: "system",
+      agent: "hub",
+      content: text[event],
+      metadata: { researchRun: run.id, researchEvent: event, researchStatus: run.status }
+    });
+  }
+
+  async function onResearchReply(
+    thread: ThreadRecord,
+    messageId: string,
+    agent: "claude" | "antigravity",
+    text: string
+  ) {
+    if (!researchService) return;
+    await handleResearchReply({
+      service: researchService,
+      text,
+      threadId: thread.id,
+      workspaceId: thread.workspaceId,
+      messageId,
+      agent,
+      messages: db.listMessages(thread.id),
+      addNotice: (content, metadata) => {
+        db.addMessage({ threadId: thread.id, role: "system", agent: "hub", content, metadata });
+      },
+      requestRepair: async (prompt) => {
+        const current = db.getThread(thread.id) ?? thread;
+        await dispatchBatonToCodingAgent({
+          thread: current,
+          agentId: agent,
+          fromSpeaker: "hub",
+          replyText: text,
+          note: null,
+          promptOverride: prompt
+        });
+      }
+    });
+  }
+
+  app.get("/api/research/runs", (c) => {
+    const threadId = c.req.query("threadId")?.trim();
+    if (!researchService) return c.json({ enabled: false, runs: [] });
+    if (!threadId) throw new HttpError(400, "threadId is required");
+    return c.json({ enabled: true, runs: researchService.list(threadId) });
+  });
 
   app.post("/api/agents/grok/poll", async (c) => {
     if (!grokDropPoller) {
@@ -7274,5 +7419,20 @@ export function createAppServer(deps: AppServerDeps) {
     clearInterval(stallTimer);
   });
 
-  return { app, server, db, workspaces, orchestrator, adapterMap, runs, autoRun, updater, company, builder, stopRetroScheduler, grokDropPoller };
+  return {
+    app,
+    server,
+    db,
+    workspaces,
+    orchestrator,
+    adapterMap,
+    runs,
+    autoRun,
+    updater,
+    company,
+    builder,
+    stopRetroScheduler,
+    grokDropPoller,
+    researchService
+  };
 }

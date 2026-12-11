@@ -13,7 +13,11 @@ import { gzipSync } from "node:zlib";
  *
  *   npm run research -- check                      ledgers still match the code
  *   npm run research -- brief ["the question"]     prompt for the next deep research
- *   npm run research -- add <file> --slug <slug> --title <title> [--date YYYY-MM-DD]
+ *   npm run research -- add <file> --slug <area>-<topic> --title <title> [--date YYYY-MM-DD]
+ *
+ * Folders are named `<date>-<area>-<topic>` (ADR 0044). A report sent from a thread holds
+ * `report.md` (the original and the searchable text at once) and `claims.json`; older ones
+ * keep `report.pdf` or `report.md.gz` beside `text.md`.
  */
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -25,6 +29,11 @@ const TICKED = /`([^`]+)`/g;
 /** `path#text`: the file must exist and contain the text. */
 const CODE_REF = /^((?:[\w.-]+\/)*[\w.-]*\.[A-Za-z0-9]+)#(.+)$/;
 const REPO_PATH = /^(?:apps|packages|ops|docs|design|\.github)\/[\w./-]+$/;
+/** `<date>-<area>-<topic>`: one area word, then a topic of at least two words. */
+const FOLDER = /^(\d{4}-\d{2}-\d{2})-([a-z]+)-([a-z0-9]+(?:-[a-z0-9]+)+)$/;
+export const MAX_FOLDER_CHARS = 60;
+/** Ledger IDs: a 1–2 letter prefix that no other ledger uses, then two digits. */
+export const LEDGER_ID = /^[A-Z]{1,2}\d{2}$/;
 
 function read(file) {
   return fs.readFileSync(file, "utf8");
@@ -47,6 +56,62 @@ function cells(line) {
     .replace(/^\||\|$/g, "")
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\\\|/g, "|"));
+}
+
+/** The area words from the `| Area |` table in the library's README (ADR 0044). */
+export function parseAreas(readme) {
+  const areas = [];
+  let inTable = false;
+  for (const line of readme.split("\n")) {
+    if (!line.startsWith("|")) {
+      inTable = false;
+      continue;
+    }
+    const row = cells(line);
+    if (row[0] === "Area") {
+      inTable = true;
+      continue;
+    }
+    const area = inTable ? /^`([a-z]+)`$/.exec(row[0])?.[1] : undefined;
+    if (area) areas.push(area);
+  }
+  return areas;
+}
+
+export function areaList(root = ROOT) {
+  const file = path.join(root, LIBRARY, "README.md");
+  return fs.existsSync(file) ? parseAreas(read(file)) : [];
+}
+
+/** Problems with a folder name; an empty area list skips the area check. */
+export function checkFolderName(folder, areas = []) {
+  const m = FOLDER.exec(folder);
+  if (!m) return ["folder name must be <date>-<area>-<topic>, lowercase, with a topic of at least two words"];
+  const problems = [];
+  if (folder.length > MAX_FOLDER_CHARS) problems.push(`folder name is longer than ${MAX_FOLDER_CHARS} characters`);
+  if (areas.length > 0 && !areas.includes(m[2])) problems.push(`area "${m[2]}" is not in the README's area list`);
+  return problems;
+}
+
+/** `claims.json` as the hub writes it: `{ claims: [{ id, text, kind, confidence, sources }], recommendations }`. */
+export function checkClaimsJson(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return ["claims.json is not valid JSON"];
+  }
+  if (!data || !Array.isArray(data.claims)) return ["claims.json has no claims list"];
+  const problems = [];
+  for (const [i, c] of data.claims.entries()) {
+    if (typeof c?.id !== "string" || typeof c?.text !== "string" || !c.text.trim()) {
+      problems.push(`claims.json: claim ${i + 1} needs an id and text`);
+    }
+  }
+  if (data.recommendations !== undefined && !Array.isArray(data.recommendations)) {
+    problems.push("claims.json: recommendations must be a list");
+  }
+  return problems;
 }
 
 export function parseLedger(text) {
@@ -80,7 +145,7 @@ function refsIn(text) {
 function checkClaim(root, claim, files) {
   const problems = [];
   if (claim.columns !== 4) problems.push("needs exactly 4 columns (escape a pipe as \\|)");
-  if (!/^[A-Z]\d{2}$/.test(claim.id)) problems.push("ID must be a capital letter and two digits");
+  if (!LEDGER_ID.test(claim.id)) problems.push("ID must be one or two capital letters and two digits");
   if (!claim.claim) problems.push("has no recommendation text");
   if (!STATUSES.includes(claim.status)) problems.push(`status "${claim.status}" is not one of ${STATUSES.join(", ")}`);
 
@@ -122,14 +187,21 @@ export function checkLibrary(root = ROOT) {
   const problems = [];
   const indexFile = path.join(root, LIBRARY, "README.md");
   const index = fs.existsSync(indexFile) ? read(indexFile) : "";
+  const areas = parseAreas(index);
   const ids = new Map();
   const files = new Map();
   for (const folder of reportFolders(root)) {
     const dir = path.join(root, LIBRARY, folder);
     const where = `${LIBRARY}/${folder}`;
+    for (const p of checkFolderName(folder, areas)) problems.push(`${where}: ${p}`);
     if (!index.includes(`](${folder}/ledger.md)`)) problems.push(`${where}: not listed in ${LIBRARY}/README.md`);
-    if (!fs.readdirSync(dir).some((f) => f.startsWith("report."))) problems.push(`${where}: the original report is missing`);
-    if (!fs.existsSync(path.join(dir, "text.md"))) problems.push(`${where}: text.md is missing`);
+    const names = fs.readdirSync(dir);
+    if (!names.some((f) => f.startsWith("report."))) problems.push(`${where}: the original report is missing`);
+    // `report.md` is the original and the searchable text at once (ADR 0044).
+    if (!names.includes("text.md") && !names.includes("report.md")) problems.push(`${where}: text.md is missing`);
+    if (names.includes("claims.json")) {
+      for (const p of checkClaimsJson(read(path.join(dir, "claims.json")))) problems.push(`${where}/${p}`);
+    }
     const ledgerFile = path.join(dir, "ledger.md");
     if (!fs.existsSync(ledgerFile)) {
       problems.push(`${where}: ledger.md is missing`);
@@ -250,6 +322,23 @@ export function stripInlineImages(text) {
   return text.replace(/data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/g, "data:image-removed");
 }
 
+/** One row of the README's report index: `| Report | Date | Area | Depth | About |`. */
+export function indexRow({ title, folder, date, area, depth = "—", about = "" }) {
+  const esc = (v) => String(v).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ").trim();
+  return `| [${esc(title)}](${folder}/ledger.md) | ${date} | ${area} | ${depth} | ${esc(about)} |`.replace(/ {2}\|$/, " |");
+}
+
+/** Puts `row` at the end of the report index (the table headed `| Report |`), not after the last table. */
+export function insertIndexRow(readme, row) {
+  const lines = readme.split("\n");
+  const header = lines.findIndex((l) => /^\|\s*Report\s*\|/.test(l));
+  if (header < 0) throw new Error(`${LIBRARY}/README.md has no report index (a table headed "| Report |")`);
+  let last = header;
+  while (last + 1 < lines.length && lines[last + 1].startsWith("|")) last += 1;
+  lines.splice(last + 1, 0, row);
+  return lines.join("\n");
+}
+
 export function addReport(root, { file, slug, title, date }) {
   if (!file || !fs.existsSync(file)) throw new Error(`No such file: ${file}`);
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug ?? "")) throw new Error("--slug must be kebab-case");
@@ -257,6 +346,8 @@ export function addReport(root, { file, slug, title, date }) {
   const day = date ?? new Date().toISOString().slice(0, 10);
   if (!ISO_DATE.test(day)) throw new Error("--date must be YYYY-MM-DD");
   const folder = `${day}-${slug}`;
+  const naming = checkFolderName(folder, areaList(root));
+  if (naming.length) throw new Error(`--slug must be <area>-<topic> (ADR 0044): ${naming.join("; ")}`);
   const dir = path.join(root, LIBRARY, folder);
   if (fs.existsSync(dir)) throw new Error(`${LIBRARY}/${folder} already exists`);
 
@@ -295,11 +386,8 @@ export function addReport(root, { file, slug, title, date }) {
 `
   );
   const indexFile = path.join(root, LIBRARY, "README.md");
-  const row = `| [${title.trim()}](${folder}/ledger.md) | ${day} | |`;
-  const lines = read(indexFile).split("\n");
-  const last = lines.map((l) => l.startsWith("|")).lastIndexOf(true);
-  lines.splice(last + 1, 0, row);
-  fs.writeFileSync(indexFile, lines.join("\n"));
+  const area = FOLDER.exec(folder)[2];
+  fs.writeFileSync(indexFile, insertIndexRow(read(indexFile), indexRow({ title: title.trim(), folder, date: day, area })));
   return folder;
 }
 
@@ -327,7 +415,7 @@ function main([command, ...argv]) {
     console.log(`Added ${LIBRARY}/${folder}. Now fill ledger.md, checking each claim against the code, then run: npm run research -- check`);
     return 0;
   }
-  console.log('Usage: npm run research -- check | brief ["question"] | add <file> --slug <slug> --title <title> [--date YYYY-MM-DD]');
+  console.log('Usage: npm run research -- check | brief ["question"] | add <file> --slug <area>-<topic> --title <title> [--date YYYY-MM-DD]');
   return command ? 1 : 0;
 }
 
