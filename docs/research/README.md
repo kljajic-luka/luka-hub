@@ -2,16 +2,16 @@
 
 Deep research reports about this hub, and what happened to every recommendation in them (ADR 0030). A report about another project goes into that project's own `docs/research/` (ADR 0044).
 
-| Report | Date | About |
-|---|---|---|
-| [Personal AI Hub Architecture Strategy](2026-12-06-strategy-hub-architecture/ledger.md) | 2026-12-06 | Durability, security, the learning loop, subscriptions, project management, UI, mascot, skills, competitors |
-| [Mac Mini Local Agent Architecture](2026-12-07-infra-mac-mini-local-agent/ledger.md) | 2026-12-07 | An always-on local agent on the Mac mini: models, runtimes, escalation, containment, terms (Serbian) |
-| [AI-Native Personal Hub Blueprint](2026-12-08-strategy-ai-native-blueprint/ledger.md) | 2026-12-08 | Harness engineering, context and quota efficiency, speed, the inbox, native shells |
-| [A Verified Upgrade Loop for a One-Person AI Hub](2026-12-08-autorun-verified-upgrade-loop/ledger.md) | 2026-12-08 | Frozen proofs, a finding queue, per-stage budgets and quota, fail-closed review, outcomes, throughput, lessons |
-| [Seamless Cross-Agent Handoff Architecture](2026-12-09-agents-seamless-handoff/ledger.md) | 2026-12-09 | Switching a thread between Claude and Antigravity mid-task: cursors, a deterministic ledger, compaction, the switch router |
-| [Personal AI Second Brain Design](2026-12-09-memory-second-brain/ledger.md) | 2026-12-09 | Two-tier Markdown second brain, Taste Triplets, local 9B capture & Say-Back, FTS5, BELIEFMEM conflict resolution, brainstorm mode, privacy/ToS, paired replay |
+| Report | Date | Area | Depth | About |
+|---|---|---|---|---|
+| [Personal AI Hub Architecture Strategy](2026-12-06-strategy-hub-architecture/ledger.md) | 2026-12-06 | strategy | — | Durability, security, the learning loop, subscriptions, project management, UI, mascot, skills, competitors |
+| [Mac Mini Local Agent Architecture](2026-12-07-infra-mac-mini-local-agent/ledger.md) | 2026-12-07 | infra | — | An always-on local agent on the Mac mini: models, runtimes, escalation, containment, terms (Serbian) |
+| [AI-Native Personal Hub Blueprint](2026-12-08-strategy-ai-native-blueprint/ledger.md) | 2026-12-08 | strategy | — | Harness engineering, context and quota efficiency, speed, the inbox, native shells |
+| [A Verified Upgrade Loop for a One-Person AI Hub](2026-12-08-autorun-verified-upgrade-loop/ledger.md) | 2026-12-08 | autorun | — | Frozen proofs, a finding queue, per-stage budgets and quota, fail-closed review, outcomes, throughput, lessons |
+| [Seamless Cross-Agent Handoff Architecture](2026-12-09-agents-seamless-handoff/ledger.md) | 2026-12-09 | agents | — | Switching a thread between Claude and Antigravity mid-task: cursors, a deterministic ledger, compaction, the switch router |
+| [Personal AI Second Brain Design](2026-12-09-memory-second-brain/ledger.md) | 2026-12-09 | memory | — | Two-tier Markdown second brain, Taste Triplets, local 9B capture & Say-Back, FTS5, BELIEFMEM conflict resolution, brainstorm mode, privacy/ToS, paired replay |
 
-Each folder holds the original (`report.pdf` or `report.md.gz`), a searchable copy (`text.md`) and the ledger (`ledger.md`). Reports sent from a thread (ADR 0044) will use the fuller layout in that ADR: `report.md`, `plan.md`, `prompt.md`, `sources.md`, `assets/`, `ledger.md`, `run.json`.
+Older folders hold the original (`report.pdf` or `report.md.gz`), a searchable copy (`text.md`) and the ledger (`ledger.md`). Reports sent from a thread (ADR 0044) use the fuller layout in that ADR: `report.md` (the original and the searchable text at once), `plan.md`, `prompt.md`, `sources.md`, `assets/`, `ledger.md`, `claims.json`, `run.json`. `Depth` is `standard` or `max` for those; `—` means the report was run by hand.
 
 ## Names (ADR 0044)
 

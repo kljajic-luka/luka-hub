@@ -15,6 +15,7 @@ type Research = {
   buildBrief(root?: string, opts?: { question?: string; today?: string }): string;
   scrub(text: string): string;
   addReport(root: string, opts: { file: string; slug: string; title: string; date?: string }): string;
+  checkFolderName(folder: string, areas?: string[]): string[];
 };
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -26,14 +27,31 @@ afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
+const SAMPLE = "2027-01-01-ux-sample-report";
+const README = [
+  "| Report | Date | Area | Depth | About |",
+  "|---|---|---|---|---|",
+  `| [S](${SAMPLE}/ledger.md) | 2027-01-01 | ux | — | |`,
+  "",
+  "| Area | What goes there |",
+  "|---|---|",
+  "| `ux` | Look and feel |",
+  "| `infra` | Machines |",
+  "",
+  "| Status | Meaning |",
+  "|---|---|",
+  "| `built` | In the code |",
+  ""
+].join("\n");
+
 function library(rows: string[]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "research-"));
   dirs.push(root);
-  const report = path.join(root, "docs/research/2027-01-01-sample");
+  const report = path.join(root, "docs/research", SAMPLE);
   fs.mkdirSync(report, { recursive: true });
   fs.mkdirSync(path.join(root, "src"));
   fs.writeFileSync(path.join(root, "src/a.ts"), "export const alive = true;\n");
-  fs.writeFileSync(path.join(root, "docs/research/README.md"), "| Report |\n|---|\n| [S](2027-01-01-sample/ledger.md) |\n");
+  fs.writeFileSync(path.join(root, "docs/research/README.md"), README);
   fs.writeFileSync(path.join(report, "report.pdf"), "pdf");
   fs.writeFileSync(path.join(report, "text.md"), "text\n");
   fs.writeFileSync(
@@ -91,14 +109,38 @@ describe("research library", () => {
     const root = library(["| X01 | Kept | built | `src/a.ts#alive` |"]);
     const file = path.join(root, "new.md");
     fs.writeFileSync(file, "# New\n![x](data:image/png;base64,AAAABBBB)\n");
-    const folder = addReport(root, { file, slug: "new-one", title: "New one", date: "2027-02-01" });
+    const folder = addReport(root, { file, slug: "infra-new-one", title: "New one", date: "2027-02-01" });
     const dir = path.join(root, "docs/research", folder);
     expect(fs.readFileSync(path.join(dir, "text.md"), "utf8")).toContain("data:image-removed");
     expect(gunzipSync(fs.readFileSync(path.join(dir, "report.md.gz"))).toString()).toContain("AAAABBBB");
     // Listed and complete, but not accepted until its claims are filled in.
     expect(checkLibrary(root)).toEqual([`docs/research/${folder}/ledger.md: no claims yet`]);
+    // The row goes at the end of the report index, not under the last table in the README.
+    const readme = fs.readFileSync(path.join(root, "docs/research/README.md"), "utf8").split("\n");
+    expect(readme[3]).toBe(`| [New one](${folder}/ledger.md) | 2027-02-01 | infra | — | |`);
+    expect(readme.at(-2)).toBe("| `built` | In the code |");
 
+    expect(() => addReport(root, { file, slug: "space-new-one", title: "Off list" })).toThrow(/area "space"/);
     fs.writeFileSync(file, `token ghp_${"a".repeat(36)}\n`);
-    expect(() => addReport(root, { file, slug: "leaky", title: "Leaky" })).toThrow(/secret key/);
+    expect(() => addReport(root, { file, slug: "ux-leaky-one", title: "Leaky" })).toThrow(/secret key/);
+  });
+
+  it("checks folder names, two-letter IDs, report.md without text.md, and claims.json", async () => {
+    const { checkLibrary, checkFolderName } = await load();
+    expect(checkFolderName("2027-01-01-ux-premium-motion-feel", ["ux"])).toEqual([]);
+    expect(checkFolderName("2027-01-01-sample", ["ux"])[0]).toMatch(/<date>-<area>-<topic>/);
+    expect(checkFolderName("2027-01-01-mobile-premium-motion", ["ux"])).toEqual(['area "mobile" is not in the README\'s area list']);
+    expect(checkFolderName(`2027-01-01-ux-${"long-".repeat(10)}end`, ["ux"])[0]).toMatch(/longer than 60/);
+
+    const root = library(["| UX01 | Two letters | open | |", "| X1 | Short | open | |"]);
+    const dir = path.join(root, "docs/research", SAMPLE);
+    fs.rmSync(path.join(dir, "text.md"));
+    fs.rmSync(path.join(dir, "report.pdf"));
+    fs.writeFileSync(path.join(dir, "report.md"), "---\ntitle: S\n---\n# Report\n");
+    fs.writeFileSync(path.join(dir, "claims.json"), JSON.stringify({ claims: [{ id: "C01", text: "" }] }));
+    const problems = checkLibrary(root).join("\n");
+    expect(problems).not.toMatch(/UX01|text\.md|original report/);
+    expect(problems).toContain("X1: ID must be one or two capital letters");
+    expect(problems).toContain("claims.json: claim 1 needs an id and text");
   });
 });
