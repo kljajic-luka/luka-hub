@@ -294,6 +294,32 @@ export class HubNotificationService {
     });
   }
 
+  async notifyResearchReady(input: {
+    threadId: string;
+    title: string;
+    claimsCount: number;
+    claimsError?: string | null;
+  }): Promise<boolean> {
+    const url = this.threadUrl(input.threadId);
+    const body = input.claimsError
+      ? `${input.claimsError} — ready to review in the thread.`
+      : `${input.claimsCount} claim${input.claimsCount === 1 ? "" : "s"} parsed — ready for Adopt / Park / Reject.`;
+    return this.dispatch({
+      eventKey: "done",
+      urgent: false,
+      threadId: input.threadId,
+      suppressIfViewing: true,
+      message: {
+        title: `Report ready: ${input.title}`,
+        body,
+        clickUrl: url,
+        actions: url ? [{ action: "view", label: "Open thread", url, clear: true }] : undefined,
+        priority: 3,
+        tags: ["memo"]
+      }
+    });
+  }
+
   async notifyRunError(input: {
     threadId?: string | null;
     threadTitle?: string;
