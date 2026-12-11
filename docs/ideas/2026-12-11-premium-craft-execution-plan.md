@@ -16,6 +16,16 @@
 6. Treat the report's [I] values as starting points. Where a value looks wrong on the real device, change it and say so in the PR.
 7. End of phase: post a short gallery in a hub thread (screenshots of every slice), write the next phase's kickoff into this file (replace its "Kickoff: not written yet" line), update `STATE.md`, and say Finalized or list exact next moves.
 
+## Focused sessions (decided 2026-12-11)
+
+Luka wants the pieces that shape how the app feels every day built in their own sessions on **Fable 5.2**, not inside a long phase session. Phases still run one at a time. A phase session **skips** the slices below; the focused session owns them, in the same one-PR-per-slice way with galleries and the craft gate.
+
+| Focused session | Owns | Starts |
+|---|---|---|
+| **Icon + mascot identity** | E6 (app icon) and E5 (companion v2): the companion's look, palette, expressions, movement, and the icon built from it. Event-only narration (E5's behaviour part) waits until C4's waiting timeline is merged. | Now, alongside Phase C. It stays out of the composer and thread files until Phase C is merged. |
+| **Motion, haptics & sound ("feel")** | E1 (motion tokens), E3 (haptic map), E4 (sounds): one owner for every spring, press, slide, haptic and sound. | After Phase C is merged. Phase E then holds only E2 (accessibility bridge). |
+| **iPhone typing & sheets** | F4 (native iPhone composer) and F5 (native sheets and Home root). | After Phases C and D are merged. |
+
 ## Phases and slices
 
 Report slice numbers are in brackets. Added slices (not in the report) are marked ✚.
@@ -76,12 +86,12 @@ Kickoff: not written yet.
 
 | # | Slice |
 |---|---|
-| E1 | Motion tokens v2 with `motion`, keyboard-instant rule, palette instant [21] |
+| E1 → feel session | Motion tokens v2 with `motion`, keyboard-instant rule, palette instant [21] |
 | E2 | Accessibility bridge and focus ring [22] |
-| E3 | Haptic map v2 [23] |
-| E4 ✚ | Sound design: sent, needs you, done; off by default; same events and rate limit as haptics |
-| E5 | Companion v2, On by default, event-only [24] |
-| E6 | App icon: 3 SVG layer variants, mock Dock render at 16/32/1024 in six appearances; Luka picks and drags layers into Icon Composer [25] |
+| E3 → feel session | Haptic map v2 [23] |
+| E4 ✚ → feel session | Sound design: sent, needs you, done; off by default; same events and rate limit as haptics |
+| E5 → identity session | Companion v2, On by default, event-only [24] |
+| E6 → identity session | App icon: 3 SVG layer variants, mock Dock render at 16/32/1024 in six appearances; Luka picks and drags layers into Icon Composer [25] |
 
 Kickoff: not written yet.
 
@@ -92,8 +102,8 @@ Kickoff: not written yet.
 | F1 | Native menus and context menus [26] |
 | F2 | Window chrome and drag region [27] |
 | F3 | Native sidebar container with vibrancy (2–3 PRs) [28] |
-| F4 | Native iPhone composer (2–3 PRs) [29] |
-| F5 | Native iPhone sheets and Home root (2–3 PRs) [30] |
+| F4 → iPhone session | Native iPhone composer (2–3 PRs) [29] |
+| F5 → iPhone session | Native iPhone sheets and Home root (2–3 PRs) [30] |
 | F6 ✚ | iPhone Live Activity: current step, elapsed time, Needs-you state with tap to open. Local updates while the app runs; remote updates wait for APNs. |
 
 Kickoff: not written yet.

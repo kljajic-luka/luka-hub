@@ -34,6 +34,8 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **iPhone Live Activity:** a long run shows its current step and elapsed time on the Lock Screen and Dynamic Island, and a Needs-you state with tap to open (Phase F). Remote updates need APNs; until the app has them, it updates while the app runs.
     - **Sound design:** three tiny optional sounds (sent, needs you, done), off by default, on the same events as haptics (Phase E).
 
+13. **Focused sessions (added 2026-12-11):** the icon and mascot (E5, E6), motion/haptics/sound (E1, E3, E4) and iPhone typing and sheets (F4, F5) are built in their own sessions on Fable 5.2, not inside the phase sessions. Phases still run one at a time. See "Focused sessions" in the execution plan.
+
 ## Consequences
 
 - Every phase is reviewable on its own and the app keeps working between PRs; no big-bang branch.
