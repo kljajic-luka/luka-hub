@@ -4,6 +4,7 @@ import {
   agentShortName,
   buildSidebarGroups,
   classifySidebarRow,
+  countStates,
   formatElapsed,
   formatShortAge,
   holdSidebarPlacement,
@@ -57,12 +58,15 @@ function wt(threadId: string, extra: Partial<ThreadWorktreeSummary> = {}): Threa
 }
 
 function signals(extra: Partial<SidebarSignals> = {}): SidebarSignals {
-  return { running: new Map(), needsYou: new Set(), now: NOW, ...extra };
+  return { running: new Map(), now: NOW, ...extra };
 }
 
-describe("sidebar groups (ADR 0038)", () => {
-  it("puts each thread in one group, in a fixed group order, hiding empty groups", () => {
-    const threads = [thread("old"), thread("asks"), thread("work"), thread("merge"), thread("pending")];
+const st = (threadId: string, s: "needs-you" | "done-unreviewed" | "error" | "working", reason: string | null = null, since = "2026-12-10T11:30:00.000Z") =>
+  [threadId, { threadId, status: s, reason, since }] as const;
+
+describe("sidebar groups (ADR 0038, rows v2 in ADR 0048 B1)", () => {
+  it("puts each thread in one group by its hub status, in a fixed group order, hiding empty groups", () => {
+    const threads = [thread("old"), thread("asks"), thread("work"), thread("fresh"), thread("merge"), thread("pending")];
     const groups = buildSidebarGroups(threads, signals({
       running: new Map([["work", run("work", { todos: [
         { content: "a", status: "completed" },
@@ -70,18 +74,18 @@ describe("sidebar groups (ADR 0038)", () => {
         { content: "c", status: "completed" },
         { content: "Run the tests", activeForm: "Running tests", status: "in_progress" }
       ] })]]),
-      needsYou: new Set(["asks"]),
+      statuses: new Map([st("asks", "needs-you", "question"), st("fresh", "done-unreviewed")]),
       questions: new Map([["asks", { question: "Rotate the old\n secret?", askedAt: "2026-12-10T11:58:00.000Z" }]]),
       worktrees: new Map([["merge", wt("merge", { aheadCommits: 2 })], ["pending", wt("pending", { changedCount: 3, totalAdditions: 120, totalDeletions: 8 })]])
     }));
     expect(groups.map((g) => [g.id, g.label, g.rows.map((r) => r.thread.id)])).toEqual([
       ["needs", "Needs you", ["asks"]],
-      ["working", "Working", ["work"]],
-      ["done", "Done", ["merge", "pending"]],
-      ["earlier", "Earlier", ["old"]]
+      ["working", "Running", ["work"]],
+      ["done", "Done", ["fresh"]],
+      ["earlier", "Earlier", ["old", "merge", "pending"]]
     ]);
-    const [needs, working, done] = groups;
-    expect(needs.rows[0]).toMatchObject({ state: "asks", line: "Asks: Rotate the old secret?", stateLabel: "Needs you" });
+    const [needs, working, , earlier] = groups;
+    expect(needs.rows[0]).toMatchObject({ state: "needs-you", line: "Asks: Rotate the old secret?", stateLabel: "Needs you" });
     expect(working.rows[0]).toMatchObject({
       state: "working",
       line: "Running tests",
@@ -89,12 +93,13 @@ describe("sidebar groups (ADR 0038)", () => {
       progress: { done: 3, total: 4 },
       agent: "antigravity"
     });
-    expect(done.rows.find((r) => r.thread.id === "pending")).toMatchObject({
-      state: "changes",
+    // Worktree changes are detail for the tooltip, never a status of their own.
+    expect(earlier.rows.find((r) => r.thread.id === "pending")).toMatchObject({
+      state: "idle",
       line: "Changes to commit · 3 files",
       diff: { additions: 120, deletions: 8 }
     });
-    expect(done.rows.find((r) => r.thread.id === "merge")).toMatchObject({ state: "ready", line: "Ready to merge · 2 commits" });
+    expect(earlier.rows.find((r) => r.thread.id === "merge")).toMatchObject({ state: "idle", line: "Ready to merge · 2 commits" });
     expect(buildSidebarGroups([thread("only")], signals()).map((g) => g.id)).toEqual(["earlier"]);
   });
 
@@ -106,24 +111,26 @@ describe("sidebar groups (ADR 0038)", () => {
     expect(line(run("w"))).toBe("Starting");
   });
 
-  it("sends stopped runs and proposals to Needs you, and unseen results to Done", () => {
+  it("never derives a status in the client: proposals and worktrees only add detail", () => {
     const s = signals({
-      unseen: new Map([
-        ["stop", { kind: "stopped" as const, headline: "Claude hit its usage limit", finishedAt: "2026-12-10T11:50:00.000Z" }],
-        ["fresh", { kind: "review" as const, headline: "Added the HMAC header" }]
-      ]),
-      unreadDone: new Set(["unread"]),
       reviews: new Map([["lesson", [{ id: "r1", workspaceId: "hub", threadId: "lesson", kind: "lesson" as const, source: "retro" as const, title: "Quote globs", createdAt: "2026-12-10T11:00:00.000Z" }]]])
     });
-    expect(classifySidebarRow(thread("stop"), s)).toMatchObject({ group: "needs", state: "stopped", stateLabel: "Stopped" });
-    expect(classifySidebarRow(thread("lesson"), s)).toMatchObject({ group: "needs", state: "review", line: "Retro lesson: Quote globs" });
-    expect(classifySidebarRow(thread("fresh"), s)).toMatchObject({ group: "done", state: "finished", line: "Added the HMAC header" });
-    expect(classifySidebarRow(thread("unread"), s)).toMatchObject({ group: "done", line: "Not opened yet" });
+    expect(classifySidebarRow(thread("lesson"), s)).toMatchObject({ group: "earlier", state: "idle", line: "Retro lesson: Quote globs" });
+    expect(classifySidebarRow(thread("plain"), s).line).toBeUndefined();
   });
 
-  it("treats a branch with commits but no activity for 3 days as Earlier (likely squash-merged)", () => {
+  it("treats a branch with commits but no activity for 3 days as plain idle (likely squash-merged)", () => {
     const old = thread("stale", { updatedAt: "2026-12-06T11:00:00.000Z" });
-    expect(classifySidebarRow(old, signals({ worktrees: new Map([["stale", wt("stale", { aheadCommits: 4 })]]) })).group).toBe("earlier");
+    expect(classifySidebarRow(old, signals({ worktrees: new Map([["stale", wt("stale", { aheadCommits: 4 })]]) })).line).toBeUndefined();
+  });
+
+  it("counts every state for badges and the Needs you / Running rows", () => {
+    const threads = [thread("a"), thread("b"), thread("c"), thread("d"), thread("auto", { autoRunId: "x" })];
+    const counts = countStates(threads, {
+      running: new Map([["d", run("d")]]),
+      statuses: new Map([st("a", "needs-you", "plan"), st("b", "needs-you", "question"), st("c", "error", "x"), st("auto", "needs-you")])
+    });
+    expect(counts).toEqual({ working: 1, "needs-you": 2, "done-unreviewed": 0, error: 1, idle: 0 });
   });
 
   it("marks only read-only threads, skips auto-run threads, and caps Earlier when asked", () => {
@@ -144,7 +151,7 @@ describe("holding rows in place while pointing at the list", () => {
     // "a" finishes, "b" starts working, "c" is deleted, "d" is new and working.
     const after = buildSidebarGroups([thread("a"), thread("b"), thread("d")], signals({
       running: new Map([["b", run("b")], ["d", run("d")]]),
-      unreadDone: new Set(["a"])
+      statuses: new Map([st("a", "done-unreviewed")])
     }));
     const shown = holdSidebarPlacement(held, after);
     expect(shown.map((g) => [g.id, g.rows.map((r) => r.thread.id)])).toEqual([
@@ -152,7 +159,7 @@ describe("holding rows in place while pointing at the list", () => {
       ["earlier", ["b"]]
     ]);
     // Contents are live even though the place is held.
-    expect(shown[0].rows[0].state).toBe("finished");
+    expect(shown[0].rows[0].state).toBe("done-unreviewed");
     expect(shown[1].rows[0].state).toBe("working");
     // Released: the real order returns.
     expect(after.map((g) => g.id)).toEqual(["working", "done"]);
@@ -197,17 +204,17 @@ describe("hub thread status in the sidebar (ADR 0048 A5)", () => {
 
   it("a plan waiting for approval is Needs you, never Done", () => {
     const row = classifySidebarRow(thread("p"), signals({ statuses: status("p", "needs-you", "plan") }));
-    expect(row).toMatchObject({ group: "needs", state: "asks", line: "Plan waiting for your approval" });
+    expect(row).toMatchObject({ group: "needs", state: "needs-you", line: "Plan waiting for your approval" });
   });
 
   it("an error shows its reason under Needs you", () => {
     const row = classifySidebarRow(thread("e"), signals({ statuses: status("e", "error", "Rate limited") }));
-    expect(row).toMatchObject({ group: "needs", state: "stopped", stateLabel: "Error", line: "Rate limited" });
+    expect(row).toMatchObject({ group: "needs", state: "error", stateLabel: "Error", line: "Rate limited" });
   });
 
   it("done-unreviewed is Done even before the client saw the run finish", () => {
     const row = classifySidebarRow(thread("d"), signals({ statuses: status("d", "done-unreviewed") }));
-    expect(row).toMatchObject({ group: "done", state: "finished", since: "2026-12-10T11:30:00.000Z" });
+    expect(row).toMatchObject({ group: "done", state: "done-unreviewed", since: "2026-12-10T11:30:00.000Z" });
   });
 
   it("a live run still wins over a stored status", () => {

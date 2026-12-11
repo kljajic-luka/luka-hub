@@ -51,6 +51,7 @@ function workspaceRecord(overrides: Partial<WorkspaceRecord>): WorkspaceRecord {
     kind: "repo",
     defaultAgent: "claude",
     rolePaths: null,
+    color: null,
     createdAt: "2026-12-06T00:00:00.000Z",
     updatedAt: "2026-12-06T00:00:00.000Z",
     ...overrides
@@ -417,6 +418,30 @@ describe("workspace map: persistence and API", () => {
     const reset = (await resetRes.json()) as { workspace: { roles: unknown; rolesSource: string } };
     expect(reset.workspace.rolesSource).toBe("preset");
     expect(reset.workspace.roles).toEqual(RHYTHM_ROLE_PATHS);
+  });
+
+  it("sets, validates and clears the optional project dot colour (ADR 0048 B1)", async () => {
+    const { req, registerRepo } = await createTestApp(async () => ({ agent: "claude", text: "ok" }));
+    const { id } = await registerRepo("Rhythm");
+    type WsList = { workspaces: Array<{ id: string; color?: string | null }> };
+    const colorOf = async () => ((await (await req("/api/workspaces")).json()) as WsList).workspaces.find((w) => w.id === id)!.color;
+    expect(await colorOf()).toBeNull();
+
+    const set = await req(`/api/workspaces/${id}`, { method: "PATCH", body: JSON.stringify({ color: "teal" }) });
+    expect(set.status).toBe(200);
+    expect(((await set.json()) as { workspace: { color: string } }).workspace.color).toBe("teal");
+    expect(await colorOf()).toBe("teal");
+
+    // Amber means "Needs you", so it is not a project colour; nor is anything made up.
+    for (const color of ["amber", "#ff0000", 3]) {
+      const bad = await req(`/api/workspaces/${id}`, { method: "PATCH", body: JSON.stringify({ color }) });
+      expect(bad.status).toBe(400);
+    }
+    expect(await colorOf()).toBe("teal");
+
+    const cleared = await req(`/api/workspaces/${id}`, { method: "PATCH", body: JSON.stringify({ color: null }) });
+    expect(cleared.status).toBe(200);
+    expect(await colorOf()).toBeNull();
   });
 });
 

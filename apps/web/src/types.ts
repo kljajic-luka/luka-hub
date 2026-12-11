@@ -243,6 +243,10 @@ export interface ThreadWorktreeSummary {
   aheadCommits: number;
 }
 
+/** Project dot colours (tokens `--color-project-*`); never amber, which means "Needs you". */
+export const PROJECT_COLORS = ["iris", "blue", "teal", "green", "rose", "slate"] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
 export interface WorkspaceWithMeta {
   id: string;
   name: string;
@@ -254,6 +258,8 @@ export interface WorkspaceWithMeta {
   /** Effective role map (saved, preset or defaults). */
   roles?: WorkspaceRolePaths;
   rolesSource?: WorkspaceRolesSource;
+  /** Optional 6 px sidebar dot (ADR 0048 B1). */
+  color?: ProjectColor | null;
   summary: WorkspaceContextSummary;
   pendingGrokCount: number;
   gitChangedCount: number;

@@ -1,6 +1,7 @@
 import type { IntentCard, TidyChip } from "./utils/promptTidy.ts";
 import type {
   AccountAgentId,
+  ProjectColor,
   InteractiveQuestion,
   AccountSnapshot,
   AddAgyAccountResult,
@@ -194,6 +195,15 @@ export async function updateWorkspaceRoles(
       body: JSON.stringify({ roles })
     }
   );
+  return data.workspace;
+}
+
+/** Sets the project's optional sidebar dot (ADR 0048 B1); `null` clears it. */
+export async function updateWorkspaceColor(id: string, color: ProjectColor | null): Promise<WorkspaceWithMeta> {
+  const data = await apiJson<{ workspace: WorkspaceWithMeta }>(`/api/workspaces/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ color })
+  });
   return data.workspace;
 }
 

@@ -112,7 +112,9 @@ import {
 } from "./capture.js";
 import {
   HubDatabase,
+  isProjectColor,
   MAX_BOT_TURNS_PER_USER_MESSAGE,
+  PROJECT_COLORS,
   type MessageRecord,
   type ReviewItemStatus,
   type RunOutputKind,
@@ -6834,10 +6836,19 @@ export function createAppServer(deps: AppServerDeps) {
    */
   app.patch("/api/workspaces/:id", async (c) => {
     const id = c.req.param("id");
-    const body = await readJsonBody<{ roles?: unknown }>(c);
+    const body = await readJsonBody<{ roles?: unknown; color?: unknown }>(c);
     const workspace = workspaces.getWorkspace(id);
     if (!workspace) {
       throw new HttpError(404, `Unknown workspace: ${id}`);
+    }
+    if ("color" in body && !("roles" in body)) {
+      // The optional sidebar dot (ADR 0048 B1): one of the project colours, or null to clear.
+      if (body.color !== null && !isProjectColor(body.color)) {
+        throw new HttpError(400, `color must be one of ${PROJECT_COLORS.join(", ")}, or null`);
+      }
+      const updated = db.updateWorkspaceColor(id, body.color ?? null)!;
+      const { roles, source: rolesSource } = resolveWorkspaceRoles(updated);
+      return c.json({ workspace: { ...updated, roles, rolesSource } });
     }
     if (workspace.kind !== "repo") {
       throw new HttpError(400, "The Global Brain layout is fixed; only repo workspaces have a file map");

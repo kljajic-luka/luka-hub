@@ -55,7 +55,7 @@ export default async function ({ page, base, assert, control }) {
   await page.goto(`${base}/`);
   await page.waitFor("#root > *", 15_000);
   await page.evaluate(`(() => { sessionStorage.removeItem("luka-hub-composer-drafts-v1"); return true; })()`);
-  await page.clickText("Rhythm");
+  await page.clickText("Metronome click sound");
   await page.waitFor(COMPOSER, 10_000);
 
   const value = () => page.evaluate(`document.querySelector(${JSON.stringify(COMPOSER)}).value`);

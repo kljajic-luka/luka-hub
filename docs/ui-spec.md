@@ -84,13 +84,19 @@ The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Appl
 ### Thread status: five states (ADR 0048 A5, report 5.2)
 Every thread is in exactly one state, decided by the hub (`apps/server/src/threadStatus.ts`), stored in `thread_status` so it survives a restart, and served with `GET /api/runs/active` as `threadStatuses` (idle threads are left out).
 
-| State | Enters when | Leaves when | Sidebar |
+| State | Enters when | Leaves when | Sidebar group, glyph, title, trailing |
 |---|---|---|---|
-| Working | a run starts | the run ends | Working, live step |
-| Needs you | the run's last reply asks a question or proposes a kickoff plan | Luka replies or answers, or a new run starts | Needs you, amber dot ("Asks: …" or "Plan waiting for your approval") |
-| Done–unreviewed | the run ends cleanly | the run footer is on screen for 1 s (`POST /api/threads/:id/status {event:"reviewed"}`) | Done |
-| Error | the run fails, or the hub restarts during it | the error is on screen for 1 s, or a new run starts | Needs you, `!` with the error in a line |
-| Idle | Luka stopped the run, or any of the above settled | a run starts | Earlier or Done (worktree changes) |
+| Working | a run starts | the run ends | Running · 10 px grey ring spinner (1 turn / 1.2 s, still under Reduce Motion) · 400 · elapsed `1m 42s` |
+| Needs you | the run's last reply asks a question or proposes a kickoff plan | Luka replies or answers, or a new run starts | Needs you · 8 px amber dot, one pulse on entry · 600 · none |
+| Done–unreviewed | the run ends cleanly | the run footer is on screen for 1 s (`POST /api/threads/:id/status {event:"reviewed"}`) | Done · 6 px `fg` dot · 600 · relative time |
+| Error | the run fails, or the hub restarts during it | the error is on screen for 1 s, or a new run starts | Needs you · red `!` · 400 · relative time |
+| Idle | Luka stopped the run, or any of the above settled | a run starts | Earlier · no glyph · 400 · relative time |
+
+### Sidebar rows v2 (ADR 0048 B1, report 5.2)
+- **Anatomy:** every thread and project row is `--row-h` (28 px) on the Mac and `--tap-min` (44 px) on touch, marked `data-craft="sidebar-row"`: [12 px status slot] [title, one line, truncated] [trailing meta]. On hover the meta gives way to one **⋯** button (Rename, Delete). Selection is `surface-selected` and never changes the weight.
+- **Status comes only from the hub** (`threadStatuses`, plus a live run from the same endpoint). The client derives nothing: the question, live step, plan progress, agent, worktree changes and proposals are detail in the row's native tooltip and its screen-reader text.
+- **Projects:** names in 600, no icon tiles. An optional 6 px colour dot sits in the status slot when Luka picks one (⋯ on the project row; iris, blue, teal, green, rose, slate; never amber). The trailing glyph shows the project's most urgent thread state. Uncommitted changes, branches to merge, proposals and pending Grok replies are in the tooltip, never in colour.
+- **Colour at rest:** amber marks Needs you; the red `!` and project dots are allowed colour (`data-craft-allow-color`), everything else is grey. The craft gate checks 28 px rows and no other colour at rest against a sample hub that has every state.
 
 A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
 
