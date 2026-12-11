@@ -2,8 +2,8 @@
 
 - Date: 2026-12-11
 - Agent: Claude Code
-- Status: Run 1 sent at Max depth and landed 2026-12-11 (`docs/research/2026-12-11-strategy-unified-ai-workspace/`, decisions in [ADR 0051](../adr/0051-unified-workspace-engineering-decisions.md)). Run 2 is sharpened with run 1's routes below and goes at Max when Luka says to send it.
-- Decisions: [ADR 0050](../adr/0050-one-product-over-every-ai-subscription.md), [ADR 0051](../adr/0051-unified-workspace-engineering-decisions.md)
+- Status: Run 1 sent at Max depth and landed 2026-12-11 (`docs/research/2026-12-11-strategy-unified-ai-workspace/`, decisions in [ADR 0051](../adr/0051-unified-workspace-engineering-decisions.md)). Run 2 was sharpened with run 1's routes, sent at Max and landed 2026-12-11 (`docs/research/2026-12-11-strategy-ai-subscription-terms-market/`, decisions in [ADR 0052](../adr/0052-unified-workspace-terms-and-open-core.md)).
+- Decisions: [ADR 0050](../adr/0050-one-product-over-every-ai-subscription.md), [ADR 0051](../adr/0051-unified-workspace-engineering-decisions.md), [ADR 0052](../adr/0052-unified-workspace-terms-and-open-core.md)
 - Based on: Luka's brief (2026-12-11). The hub and the brain become one product that unifies the big AI products (Claude Code, Codex, Antigravity, Grok Bot, Claude's own apps) by combining every subscription a person has into one environment: any engine per thread or inside the same thread, shared data, one brain. He named Tidy up as the kind of feature no vendor has.
 - Luka's answers (brainstorm, 2026-12-11):
   - **Who it is for:** me first, built so others can install it later.
