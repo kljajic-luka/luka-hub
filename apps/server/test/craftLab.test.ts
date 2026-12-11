@@ -23,7 +23,7 @@ const CSS = `@theme static {
 
 :root {
   --press-scale: 0.97;
-  --spring-soft: cubic-bezier(0.34, 1.18, 0.64, 1);
+  --spring-appear: linear(0, 1);
 }
 
 [data-theme="light"] {
@@ -65,8 +65,12 @@ describe("Craft Lab token edits", () => {
     expect(() => validateCraftSave({ motion: { "--press-scale": "0.5" } })).toThrow();
     expect(() => validateCraftSave({ motion: { "--anything": "1" } })).toThrow();
     expect(() => validateCraftSave({ haptics: { send: "explode" } })).toThrow();
-    expect(validateCraftSave({ motion: { "--spring-soft": "linear(0, 0.5, 1)" }, haptics: { send: "medium" } })).toEqual({
-      motion: { "--spring-soft": "linear(0, 0.5, 1)" },
+    // Motion tokens v2 (E1): nothing above 300 ms except the hop, which is a moment.
+    expect(() => validateCraftSave({ motion: { "--dur-appear": "320ms" } })).toThrow(/300ms/);
+    expect(() => validateCraftSave({ motion: { "--spring-soft": "linear(0, 1)" } })).toThrow(/Not a motion token/);
+    expect(validateCraftSave({ motion: { "--moment-hop": "450ms", "--bounce-hop": "0.3" } }).motion).toEqual({ "--moment-hop": "450ms", "--bounce-hop": "0.3" });
+    expect(validateCraftSave({ motion: { "--spring-appear": "linear(0, 0.5, 1)" }, haptics: { send: "medium" } })).toEqual({
+      motion: { "--spring-appear": "linear(0, 0.5, 1)" },
       haptics: { send: "medium" }
     });
   });
@@ -86,11 +90,23 @@ describe("Craft Lab edits on the real styles.css", () => {
         { theme: "light", name: "--color-fg-3", value: "oklch(45% 0.01 285)" },
         { theme: "dark", name: "--color-surface-canvas", value: "oklch(19% 0.004 285)" }
       ],
-      motion: { "--press-scale": "0.96", "--dur-appear": "320ms", "--spring-bounce": "0.2", "--spring-soft": "linear(0, 0.5, 1)" }
+      motion: {
+        "--press-scale": "0.96",
+        "--dur-appear": "280ms",
+        "--bounce-appear": "0.2",
+        "--spring-appear": "linear(0, 0.5, 1)",
+        "--dur-slide": "260ms",
+        "--moment-hop": "450ms",
+        "--bounce-hop": "0.25"
+      }
     });
     expect(out).toContain("--press-scale: 0.96;");
-    expect(out).toContain("--dur-appear: 320ms;");
-    expect(out).toContain("--spring-soft: linear(0, 0.5, 1);");
+    expect(out).toContain("--dur-appear: 280ms;");
+    expect(out).toContain("--bounce-appear: 0.2;");
+    expect(out).toContain("--spring-appear: linear(0, 0.5, 1);");
+    expect(out).toContain("--dur-slide: 260ms;");
+    expect(out).toContain("--moment-hop: 450ms;");
+    expect(out).toContain("--bounce-hop: 0.25;");
     expect(out).toContain("--color-fg-3: oklch(70% 0.01 285);");
     expect(out).toContain("--color-fg-3: oklch(45% 0.01 285);");
     // Nothing else moved.

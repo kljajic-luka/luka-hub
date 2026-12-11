@@ -69,6 +69,9 @@ export function springValue(initial: number, onChange: (v: number) => void, defa
         running += 1;
         const controls = animate(value, target, {
           ...springToken(opts.spring ?? defaultSpring),
+          // Pixels: done within half a pixel, so the tail does not run on unseen.
+          restDelta: 0.5,
+          restSpeed: 10,
           // Without an explicit velocity Motion carries the value's own, so a retarget is seamless.
           ...(opts.velocity !== undefined ? { velocity: opts.velocity } : {}),
           onComplete: () => {

@@ -11,6 +11,7 @@ import { armEscTimerInPage, backdropFiltersInPage, composerControlsInPage, focus
 import { writeLongStream } from "./fixtures/longStream.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
+import { CEILING_MS, motionCeiling } from "./craft/motion.mjs";
 import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
 import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
 
@@ -77,8 +78,14 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
   record("token-lint", cmp.over.length === 0, `${cmp.total} known (baseline ${cmp.baselineTotal}), ${cmp.over.reduce((a, o) => a + o.count - o.baseline, 0)} new`, details.length ? details : undefined);
 }
 
+// ---- static: motion ceiling (ADR 0048 E1) ----
+if (CHECKS["motion-ceiling"].mode !== "skip") {
+  const hits = motionCeiling(ROOT);
+  record("motion-ceiling", hits.length === 0, `${hits.length} duration(s) above ${CEILING_MS} ms outside sheets, toasts, moments and loops`, hits.length ? hits.slice(0, 10).map((h) => `${h.file}:${h.line} ${h.text}`) : undefined);
+}
+
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "press", "inspector", "inspector-overview", "changes-review", "review-comments", "files-context", "a11y-modes", "focus-ring", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -161,19 +168,71 @@ async function runBrowser(chromeBin) {
     if (CHECKS["keyboard-motion"].mode !== "skip") {
       const page = await open("dark");
       const found = [];
-      const after = async (label, keys) => {
+      // Headless Chrome stops producing frames after a real Escape key press, and then nothing
+      // could animate or be seen to. So the palette is closed with a synthetic Escape, which
+      // the dialog takes the same way.
+      const after = async (label, keys, closeWithEscape = false) => {
         for (const k of keys) await page.press(k);
-        await page.sleep(40);
+        // The palette's code loads on first use: measure once it is on screen.
+        if (closeWithEscape) await page.waitFor('[role="dialog"]', 5_000).catch(() => found.push(`${label}: nothing opened`));
+        else await page.sleep(40);
         for (const a of await page.evaluate(fn(runningAnimationsInPage))) found.push(`${label}: ${a}`);
-        await page.press("Escape").catch(() => undefined);
+        // Script springs (motion/spring.ts) are not in getAnimations(): they report themselves.
+        const springs = await page.evaluate("window.__lukaMotion ? window.__lukaMotion.running() : 0");
+        if (springs > 0) found.push(`${label}: ${springs} script spring(s)`);
+        if (closeWithEscape) await page.evaluate(`((document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true })), true)`);
         await page.sleep(400);
       };
-      await after("⌘K", ["Meta+k"]);
+      const frames = () => page.evaluate(`new Promise((done) => { let n = 0; const t = () => { n += 1; requestAnimationFrame(t); }; requestAnimationFrame(t); setTimeout(() => done(n), 200); })`);
+      await after("⌘K", ["Meta+k"], true);
+      if (await page.evaluate(`Boolean(document.querySelector('[role="dialog"]'))`)) found.push("⌘K: the palette did not close");
       await page.evaluate(`(() => { const el = document.querySelector('aside button, aside a'); el && el.focus(); return true; })()`);
       await after("↓", ["ArrowDown"]);
       await after("↑", ["ArrowUp"]);
       await after("⌥⌘I", ["Alt+Meta+i"]);
+      await after("⌥⌘I again", ["Alt+Meta+i"]);
+      // In a thread too: ↓ and ⏎ on the sidebar rows (the header must not animate from a key).
+      await page.clickText("Metronome click sound").catch(() => undefined);
+      await page.sleep(600);
+      await page.evaluate(`(() => { const el = document.querySelector('[data-craft="sidebar-row"] button, button[data-craft="sidebar-row"]'); el && el.focus(); return true; })()`);
+      await after("↓ in a thread", ["ArrowDown"]);
+      await after("⏎ on a thread", ["Enter"]);
+      // The page must still be drawing, or "nothing is animating" would prove nothing.
+      if ((await frames()) < 5) found.push("the page stopped producing frames during the check");
       record("keyboard-motion", found.length === 0, `${found.length} running animation(s) after keyboard actions`, found.length ? found.slice(0, 10) : undefined);
+      await page.close();
+    }
+
+    if (CHECKS.press.mode !== "skip") {
+      // ADR 0048 E1 (report 4.6): a mouse press scales to --press-scale within 100 ms and
+      // springs back on release; Space on the same button never scales.
+      const page = await open("dark");
+      const problems = [];
+      const target = await page.evaluate(`(() => { const b = [...document.querySelectorAll(".btn, .btn-icon")].find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.top > 0 && !el.disabled; }); if (!b) return null; b.setAttribute("data-press-probe", ""); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, want: Number(getComputedStyle(document.documentElement).getPropertyValue("--press-scale")) }; })()`);
+      const scale = () => page.evaluate(`(() => { const s = getComputedStyle(document.querySelector("[data-press-probe]")).scale; return s === "none" ? 1 : Number(s.split(" ")[0]); })()`);
+      if (!target) problems.push("no button to press");
+      else {
+        if (target.want !== 0.97) problems.push(`--press-scale is ${target.want}, not 0.97`);
+        await page.mouseDown(target.x, target.y);
+        await page.sleep(160);
+        const down = await scale();
+        if (Math.abs(down - target.want) > 0.004) problems.push(`160 ms after mouse down the scale is ${down}, not ${target.want}`);
+        await page.mouseUp(target.x + 400, target.y + 300);
+        await page.sleep(40);
+        const mid = await scale();
+        if (!(mid > target.want && mid < 1)) problems.push(`40 ms after release the scale is ${mid}: no release spring`);
+        await page.sleep(400);
+        const rest = await scale();
+        if (rest !== 1) problems.push(`at rest the scale is ${rest}`);
+        await page.evaluate(`(document.querySelector("[data-press-probe]").focus(), true)`);
+        await page.keyDown("Space");
+        await page.sleep(160);
+        const key = await scale();
+        await page.evaluate(`(document.querySelector("[data-press-probe]").blur(), true)`);
+        await page.keyUp("Space");
+        if (key !== 1) problems.push(`holding Space scaled the button to ${key}`);
+      }
+      record("press", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "mouse press 0.97 in 100 ms with a release spring; Space never scales", problems.length ? problems : undefined);
       await page.close();
     }
 
@@ -213,9 +272,20 @@ async function runBrowser(chromeBin) {
       await page.sleep(40);
       s = await shell();
       if (s?.open !== "false" || s?.moving) problems.push(`⌥⌘I close: open ${s?.open}, ${s?.moving} running animation(s)`);
-      // A pointer click (detail 1), measured two frames later while the spring runs.
-      const springing = await page.evaluate(`new Promise((done) => { const b = document.querySelector('button[aria-pressed][aria-label*="nspector"]'); if (!b) return done(-1); b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector('[data-craft="inspector-shell"]').getAnimations().filter((a) => a.playState === "running").length))); })`);
-      if (springing < 1) problems.push(springing < 0 ? "no toolbar inspector button" : "the toolbar button opened it without the spring");
+      // A pointer click (detail 1) after the key press has settled (the keyboard-instant
+      // window is 300 ms), measured a few frames later while the width spring is in flight.
+      await page.sleep(450);
+      const springing = await page.evaluate(`new Promise((done) => { const b = document.querySelector('button[aria-pressed][aria-label*="nspector"]'); if (!b) return done(null); b.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); setTimeout(() => done({ width: document.querySelector('[data-craft="inspector-shell"]').getBoundingClientRect().width, springs: window.__lukaMotion ? window.__lukaMotion.running() : 0 }), 60); })`);
+      if (!springing) problems.push("no toolbar inspector button");
+      else if (springing.springs < 1 || !(springing.width > 0 && springing.width < 380)) problems.push(`the toolbar button opened it without the spring (60 ms in: ${Math.round(springing.width)} px, ${springing.springs} spring(s))`);
+      // 0.3 s is when the spring visually arrives; its last half pixel settles a little later.
+      await page.sleep(300);
+      s = await shell();
+      if (s?.open !== "true" || Math.abs(s.width - 380) > 12) problems.push(`360 ms after the click: open ${s?.open}, ${s?.width} px (wanted within 12 px of 380)`);
+      await page.sleep(400);
+      s = await shell();
+      const left = await page.evaluate("window.__lukaMotion ? window.__lukaMotion.running() : 0");
+      if (s?.width !== 380 || left !== 0) problems.push(`760 ms after the click: ${s?.width} px, ${left} spring(s) still running`);
       await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
       record("inspector", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "⌥⌘I instant, toolbar springs, width and open state kept per project", problems.length ? problems : undefined);
       await page.close();

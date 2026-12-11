@@ -45,6 +45,13 @@ export function keyboardTriggered(at: number = now()): boolean {
   return at - lastCommandKeyAt < KEY_WINDOW_MS;
 }
 
+let lastPointerAt = Number.NEGATIVE_INFINITY;
+
+/** True while the result of a click or tap is still arriving (and no key press came after it). */
+export function pointerTriggered(at: number = now()): boolean {
+  return at - lastPointerAt < KEY_WINDOW_MS && lastPointerAt > lastCommandKeyAt;
+}
+
 /** Tests and the rare caller that handles a key outside the DOM (a native menu command). */
 export function markKeyboardAction(at: number = now()): void {
   lastCommandKeyAt = at;
@@ -52,6 +59,11 @@ export function markKeyboardAction(at: number = now()): void {
 
 export function clearKeyboardAction(): void {
   lastCommandKeyAt = Number.NEGATIVE_INFINITY;
+}
+
+/** Tests: as if a click just happened. */
+export function markPointerAction(at: number = now()): void {
+  lastPointerAt = at;
 }
 
 /** Reduce Motion from the system query or the native flag the shells set (`data-reduce-motion`, E2). */
@@ -72,9 +84,12 @@ function isTextField(target: EventTarget | null): boolean {
   return !["checkbox", "radio", "button", "submit", "range", "color", "file"].includes(type);
 }
 
+/** Motion no key press caused: opted out by attribute, plus the "needs you" dot's one pulse. */
+const AMBIENT = '[data-motion="ambient"], [data-craft-allow-motion], .status-dot-needs';
+
 function isAmbient(target: EventTarget | null | undefined): boolean {
   const el = target as Element | null | undefined;
-  return Boolean(el && typeof el.closest === "function" && el.closest('[data-motion="ambient"], [data-craft-allow-motion]'));
+  return Boolean(el && typeof el.closest === "function" && el.closest(AMBIENT));
 }
 
 function finishIfKeyboard(animation: Animation): void {
@@ -124,6 +139,7 @@ export function installMotionGovernor(win: Window = window): () => void {
     if (e.type === "pointermove" && e.movementX === 0 && e.movementY === 0) return;
     if (root.dataset.input !== "pointer") root.dataset.input = "pointer";
     if (e.type === "pointerdown") lastCommandKeyAt = Number.NEGATIVE_INFINITY;
+    if (e.type !== "pointermove" && e.isTrusted) lastPointerAt = now();
   };
   const onStart = (e: Event) => {
     if (!keyboardTriggered() || isAmbient(e.target)) return;
@@ -134,6 +150,7 @@ export function installMotionGovernor(win: Window = window): () => void {
   win.addEventListener("keydown", onKey, true);
   win.addEventListener("keyup", onKey, true);
   win.addEventListener("pointerdown", onPointer, true);
+  win.addEventListener("pointerup", onPointer, true);
   win.addEventListener("pointermove", onPointer, { capture: true, passive: true });
   doc.addEventListener("animationstart", onStart, true);
   doc.addEventListener("transitionrun", onStart, true);
@@ -141,6 +158,7 @@ export function installMotionGovernor(win: Window = window): () => void {
     win.removeEventListener("keydown", onKey, true);
     win.removeEventListener("keyup", onKey, true);
     win.removeEventListener("pointerdown", onPointer, true);
+    win.removeEventListener("pointerup", onPointer, true);
     win.removeEventListener("pointermove", onPointer, true);
     doc.removeEventListener("animationstart", onStart, true);
     doc.removeEventListener("transitionrun", onStart, true);

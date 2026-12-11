@@ -72,3 +72,9 @@ export function springToken(name: SpringName, opts: { reduced?: boolean; read?: 
 export function durationToken(name: string, fallbackMs: number, read: ReadVar = cssReader()): number {
   return (parseMs(read(name)) ?? fallbackMs) / 1000;
 }
+
+/** A finished run earns Soot's hop only when it took over a minute (report 4.6: a rare moment). */
+export const HOP_MIN_RUN_MS = 60_000;
+export function hopsForRun(runMs: number): boolean {
+  return Number.isFinite(runMs) && runMs > HOP_MIN_RUN_MS;
+}

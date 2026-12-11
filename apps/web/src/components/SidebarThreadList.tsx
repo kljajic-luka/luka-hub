@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ChevronDown, FolderInput, MoreHorizontal, Penc
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ThreadRecord } from "../types.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
+import { MotionList } from "../motion/MotionList.tsx";
 import {
   agentShortName,
   formatElapsed,
@@ -514,7 +515,7 @@ export function SidebarThreadList({
                 >
                   <ChevronDown
                     aria-hidden
-                    className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${isFolded ? "-rotate-90" : ""}`}
+                    className={`h-3 w-3 shrink-0 transition-transform duration-[var(--dur-hover)] ${isFolded ? "-rotate-90" : ""}`}
                   />
                   {group.label}
                   {(group.id !== "earlier" || isFolded) && (
@@ -527,10 +528,10 @@ export function SidebarThreadList({
                 </button>
               </h3>
             )}
-            <div id={listId} hidden={isFolded} className="space-y-0.5">
-              {visibleRows.map((row) => (
+            <div id={listId} hidden={isFolded}>
+              <MotionList items={visibleRows} keyOf={(row) => row.thread.id} itemClassName="[&:not(:first-child)]:pt-0.5">
+                {(row) => (
                 <ThreadRow
-                  key={row.thread.id}
                   row={row}
                   now={now}
                   active={isThreadView && row.thread.id === activeThreadId}
@@ -565,13 +566,14 @@ export function SidebarThreadList({
                   moveTargets={moveTargets}
                   onMove={onMoveThread ? (ws) => onMoveThread(row.thread.id, ws) : undefined}
                 />
-              ))}
+                )}
+              </MotionList>
               {hiddenCount > 0 && (
                 <button
                   type="button"
                   data-craft="sidebar-row"
                   onClick={() => setShowAll(true)}
-                  className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)]"
+                  className="mt-0.5 flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)]"
                 >
                   <span aria-hidden className="status-slot" />
                   Show {hiddenCount} older…

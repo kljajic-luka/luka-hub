@@ -1346,11 +1346,71 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
 }
 
 /*
+ * List insert and remove (report 4.6, motion/MotionList.tsx): a row grows in and collapses out
+ * over 220 ms; rows arriving together start 40 ms apart (the first five). The row's height
+ * animates through a one-row grid, so the rows below slide instead of jumping.
+ */
+.list-item {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.list-item-body {
+  min-width: 0;
+}
+@keyframes list-in {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+@keyframes list-out {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+.anim-list-in {
+  animation: list-in var(--dur-list) var(--ease-out) both;
+  animation-delay: calc(var(--list-i, 0) * var(--stagger-list));
+}
+.anim-list-out {
+  animation: list-out var(--dur-list) var(--ease-out) both;
+  pointer-events: none;
+}
+.anim-list-in > .list-item-body,
+.anim-list-out > .list-item-body {
+  min-height: 0;
+  overflow: hidden;
+}
+/* Reduce Motion: no height change, a fade (the row appears or goes at once in the layout). */
+:root[data-reduce-motion] .anim-list-in {
+  animation-name: fade-in !important;
+  animation-duration: var(--dur-fade-rm) !important;
+  animation-delay: 0s !important;
+}
+:root[data-reduce-motion] .anim-list-out {
+  animation-name: fade-out !important;
+  animation-duration: var(--dur-fade-rm) !important;
+}
+
+/*
  * Thread switch (report 4.6): only the thread header takes part in the view transition, for
  * 250 ms on the header spring. The rest of the page is never captured, so it stays live.
  */
 :root {
   view-transition-name: none;
+}
+/* The overlay must never eat a click while the header settles. */
+::view-transition {
+  pointer-events: none;
 }
 .thread-header-vt {
   view-transition-name: thread-header;

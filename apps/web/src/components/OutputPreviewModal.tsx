@@ -301,7 +301,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
                   title={output.title}
                   src={contentUrl}
                   sandbox="allow-scripts"
-                  className={`h-full rounded-lg bg-white shadow-[var(--shadow-soft)] transition-[width] duration-200 ${
+                  className={`h-full rounded-lg bg-white shadow-[var(--shadow-soft)] transition-[width] duration-[var(--dur-select)] ease-[var(--ease-out)] ${
                     viewport === "mobile" ? "w-[390px] max-w-full" : "w-full"
                   }`}
                 />
