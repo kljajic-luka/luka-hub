@@ -53,3 +53,7 @@ Follow `docs/ideas/2026-12-10-second-brain-slice-1-kickoff.md` (ADR 0042), with 
 - Branch `<type>/<slug>`; check `git branch --show-current` before pushing. Small Conventional Commits. `node ops/qa/checks.mjs` before pushing, then `gh pr create` and `gh pr merge --squash --auto --delete-branch`.
 - Every question to Luka is a clickable card with the recommended option first.
 - End with `STATE.md` (Done, In flight, Next, Open questions) and say which slice is next.
+
+## Slice 2 progress (paused 2026-12-12)
+
+Slice 2 is half built on `feat/unified-workspace-slice-2`. The `STATE.md` In flight entry lists what exists and the remaining steps in order. To continue, start a session and say "Continue slice 2 of `docs/ideas/2026-12-11-unified-workspace-build-kickoff.md` from `STATE.md`". Check out the branch, run `npm ci`, and start with the handoff store migration. Luka's answers are already given (`gpt-6.2-sol` at `medium`, pick by hand, full access for Edit); don't ask again.

@@ -1,6 +1,7 @@
 import {
   AntigravityAdapter,
   ClaudeCodeAdapter,
+  CodexAdapter,
   buildAntigravityChildEnv,
   buildClaudeChildEnv,
   ensurePersonalGhWrapper,
@@ -92,6 +93,22 @@ async function main() {
     getSelection: () => late.accounts?.getSelection("antigravity") ?? {}
   });
 
+  // ADR 0051 A01: Codex on Luka's own ChatGPT sign-in, one app-server per turn. Pick-by-hand
+  // only (not in the router's automatic choices). The binary is checked, never its auth file.
+  const codexAdapter = config.codexEnabled
+    ? new CodexAdapter({
+        bin: config.codexBin,
+        cwd: config.hubDir,
+        allowPrWorkflow: true,
+        personalGhConfigDir,
+        gitGuardHooksDir,
+        ghShimDir: ghShimPath ? ghShimDir : undefined,
+        getSelection: () => late.accounts?.getSelection("codex") ?? {},
+        onRateLimit: (snapshot) => late.accounts?.recordCodexRateLimit(snapshot)
+      })
+    : undefined;
+  const codexInstalled = codexAdapter ? await codexAdapter.available() : false;
+
   const claudeIsolated = !claudeAdapter.configError();
   const accounts = new AccountsService({
     stateDir,
@@ -119,7 +136,24 @@ async function main() {
           });
           if (res.error) throw new Error(res.error);
         }
-      : undefined
+      : undefined,
+    codexRead:
+      codexAdapter && codexInstalled
+        ? () =>
+            codexAdapter.withServer(async (server) => {
+              const [limits, models, account] = (await Promise.all([
+                server.request("account/rateLimits/read"),
+                server.request("model/list", {}),
+                server.request("account/read", {})
+              ])) as [{ rateLimits?: unknown } | undefined, unknown, { account?: { type?: string; planType?: string } | null } | undefined];
+              return {
+                rateLimits: limits?.rateLimits,
+                models,
+                accountType: account?.account?.type ?? null,
+                planType: account?.account?.planType ?? null
+              };
+            }, stateDir)
+        : undefined
   });
   late.accounts = accounts;
 
@@ -195,7 +229,13 @@ async function main() {
     console.warn("[luka-ai-hub] HUB_GROK_RESEARCH is on, but HUB_DROP_REPO and HUB_DROP_GITHUB_TOKEN are not set: research runs are off");
   }
   const { server, db, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService } = createAppServer({
-    adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
+    adapters: [
+      claudeAdapter,
+      antigravityAdapter,
+      ...(codexAdapter ? [codexAdapter] : []),
+      ...(grokBotAdapter ? [grokBotAdapter] : []),
+      grokModelAdapter
+    ],
     repoGuard,
     contextStore,
     commands: { personalGhConfigDir, gitGuardHooksDir, claudeConfigDir: config.claudeConfigDir },

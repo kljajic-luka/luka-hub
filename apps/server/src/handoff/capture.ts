@@ -4,13 +4,13 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentEvent } from "@luka-ai-hub/core";
 import type { MessageRecord } from "../db.js";
-import type { AgentSessionCursor, GitHandoffFile, GitHandoffTruth, HandoffPointer, LivingHandoffLedger, VerificationReceipt } from "./types.js";
+import type { AgentSessionCursor, GitHandoffFile, HandoffAgent, GitHandoffTruth, HandoffPointer, LivingHandoffLedger, VerificationReceipt } from "./types.js";
 
 const OFFLOAD_BYTES = 4096;
 const EMPTY_GIT: GitHandoffTruth = { branch: null, base: null, head: null, treeHash: null, commits: [], files: [] };
 
-export function isHandoffAgent(agent: unknown): agent is "claude" | "antigravity" {
-  return agent === "claude" || agent === "antigravity";
+export function isHandoffAgent(agent: unknown): agent is HandoffAgent {
+  return agent === "claude" || agent === "antigravity" || agent === "codex";
 }
 
 export function getThreadHandoffDir(hubDir: string, threadId: string): string {
