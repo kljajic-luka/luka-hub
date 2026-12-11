@@ -31,7 +31,8 @@ Luka Hub is a project, app and product accelerator. Judge every feature by three
    - `main` changes only through a pull request. Never commit on `main`, push to it directly or force-push it.
    - Work on a branch named `<type>/<slug>` (types from ADR 0011). Commit with Conventional Commits (`feat(web): ...`), in small logical commits.
    - Before pushing, run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`; CI runs the same on every PR.
-   - Agents and the hub have permission (ADR 0039) to push `<type>/<slug>` branches, open PRs (template in `.github/`), wait for checks/CI to pass, and squash-merge + delete the branch on personal `kljajic-luka` repos. Never push or force-push `main`.
+   - Agents and the hub have permission (ADR 0039) to push `<type>/<slug>` branches, open PRs (template in `.github/`), and squash-merge + delete the branch on personal `kljajic-luka` repos. Never push or force-push `main`.
+   - Merge without waiting: right after `gh pr create`, run `gh pr merge --squash --auto --delete-branch`. GitHub merges the PR once the required `verify` check passes; the branch does not have to be up to date with `main`. Don't poll CI or rebase just to merge. If `verify` fails, fix it and push again; auto-merge stays on.
    - Commit as Luka's personal git identity; `gh` signed in as `kljajic-luka`.
 8. **Personal Claude profile**
    - Claude Code sessions in this repo and in `~/projects/MaliRitam` run with `CLAUDE_CONFIG_DIR=~/.claude-personal` (Luka's personal login, no company plugins). The work profile `~/.claude` is not used here.
