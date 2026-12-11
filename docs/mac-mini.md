@@ -36,6 +36,10 @@ The plist hard-codes `HOST=127.0.0.1`, `KeepAlive`, the personal `CLAUDE_CONFIG_
 
 The hub runs them itself at `HUB_SWEEP_TIME` (02:30), on wherever the brief runs (`HUB_COMPANY_SWEEPS=on|off` overrides). It needs the clone (`~/projects/MaliRitam`, or `HUB_MALIRITAM_DIR`), Xcode.app, `brew install xcodegen` and `xcodebuild -downloadComponent MetalToolchain`. A sweep the machine breaks is retried once after 10 minutes, then pushed as "Mali Ritam sweep broke" and filed as a hub finding. By hand: `npm run company -- sweep maliritam --force`; the log is `.hub/company/maliritam/sweep/sweep.log`. The old `com.luka.company-sweep.*` launchd job is removed by the hub when it takes over.
 
+### Quiet-hour updates (ADR 0046)
+
+From `HUB_UPDATE_TIME` (01:30) for 45 minutes the hub installs what merged into `main`, once no chat turn, auto-run or sweep is running (`HUB_AUTO_UPDATE=on|off` overrides). After any update, `ops/update-watchdog.mjs` waits for the restarted hub to answer `/api/health` with its database open; if it does not within 3 minutes, the checkout goes back to the previous commit, is rebuilt and restarted. The 07:15 brief says what changed and offers **Roll back**. Files: `.hub/update/` (receipt, watchdog log), `.hub/update.log` (the build). Rolling back restores code, not the database.
+
 ## 2. Collector inputs
 
 - **GitHub:** create a fine-grained PAT on `kljajic-luka`, scoped to the watched repos only, with read-only **Actions**, **Contents**, **Pull requests** and **Metadata**, valid for 90 days. Contents is for `STATE.md`: the drift check reads it from `main` on GitHub, so it never lags the Mac mini's checkout. Put it in `.env` as `HUB_GITHUB_READ_TOKEN`. Every poll sends `If-None-Match`, so an unchanged answer is a 304 that costs no rate limit. The token is stripped from every agent's environment.
