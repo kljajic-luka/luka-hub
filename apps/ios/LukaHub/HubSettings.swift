@@ -27,6 +27,13 @@ enum HubSettings {
   }
   static let hapticsKey = "hapticsEnabled"
 
+  /// The Sounds switch in Settings (off by default, ADR 0048 E4): sent, needs you, done.
+  static var soundsEnabled: Bool {
+    get { UserDefaults.standard.object(forKey: soundsKey) as? Bool ?? false }
+    set { UserDefaults.standard.set(newValue, forKey: soundsKey) }
+  }
+  static let soundsKey = "soundsEnabled"
+
   /// The page's last theme ("light" or "dark"), so the next launch starts in the same colours.
   static var lastTheme: String? {
     get { UserDefaults.standard.string(forKey: "hubTheme") }

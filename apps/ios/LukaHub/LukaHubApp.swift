@@ -180,6 +180,7 @@ struct SettingsView: View {
   @State private var address = HubSettings.hubURL.absoluteString
   @State private var invalid = false
   @AppStorage(HubSettings.hapticsKey) private var haptics = true
+  @AppStorage(HubSettings.soundsKey) private var sounds = false
 
   var body: some View {
     NavigationStack {
@@ -210,6 +211,12 @@ struct SettingsView: View {
           Toggle("Haptics", isOn: $haptics)
         } footer: {
           Text("Light taps when you send, pick from a menu, and when a run finishes or hits a snag.")
+        }
+
+        Section {
+          Toggle("Sounds", isOn: $sounds)
+        } footer: {
+          Text("Three quiet sounds: a message sent, a thread that needs you, and a long run that finished while you watched.")
         }
 
         Section("Voice notes") {
