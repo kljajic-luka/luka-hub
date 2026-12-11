@@ -1,4 +1,5 @@
 import { ChevronRight } from "lucide-react";
+import { HOME_IDLE } from "../utils/firstRun.ts";
 import { useEffect, useState } from "react";
 import type { ThreadRecord, WorkspaceWithMeta } from "../types.ts";
 import type { StatusQueues } from "../utils/needsYou.ts";
@@ -14,7 +15,7 @@ interface HomeStatusListsProps {
 /**
  * Home's first answer to "what needs me, what's running" (ADR 0048 B2, report 5.6): the
  * same rows as the sidebar's Needs you and Running, with the project and the detail on a
- * second line. Each list is hidden while empty.
+ * second line. Each list is hidden while empty; with both empty, one line says nothing is running.
  */
 export function HomeStatusLists({ queues, workspaces, onOpenThread }: HomeStatusListsProps) {
   const [now, setNow] = useState(() => Date.now());
@@ -23,7 +24,14 @@ export function HomeStatusLists({ queues, workspaces, onOpenThread }: HomeStatus
     const id = window.setInterval(() => setNow(Date.now()), live ? 1000 : 30_000);
     return () => window.clearInterval(id);
   }, [live]);
-  if (queues.needsYou.length === 0 && queues.running.length === 0) return null;
+  // Nothing waiting or running: say so in one calm line (report 5.6, ADR 0048 B5).
+  if (queues.needsYou.length === 0 && queues.running.length === 0) {
+    return (
+      <p data-craft="home-idle" className="px-1 text-ui text-fg-3">
+        {HOME_IDLE}
+      </p>
+    );
+  }
   const projectName = (id: string) => workspaces.find((w) => w.id === id)?.name ?? "";
 
   const list = (key: "needs" | "running", title: string, rows: SidebarRow[]) =>

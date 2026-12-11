@@ -123,6 +123,15 @@ Every thread is in exactly one state, decided by the hub (`apps/server/src/threa
 - **Show and hide:** **⌃⌘S** (also in the Mac View menu as Toggle Sidebar) or ⌘B folds the sidebar to its rail. Below 900 px window width the sidebar hides and the menu button opens it as a drawer.
 - **Scratch:** a built-in project for brainstorming without a project. It is backed by the hub's own `.hub/scratch` folder, is always Ask, and never touches the Global Brain or a repo. A thread moves out of it with Move to project; a thread with its own worktree can't move.
 
+### First-run and empty states (ADR 0048 B5, report slice 9)
+Each empty surface follows NN/g: say what the thing is, then offer one primary action. The words live in `apps/web/src/utils/firstRun.ts`.
+- **Empty project** (open in the sidebar): "Threads are tasks you give an agent. Start one with ⌘N." Below it are **Start a thread** and a **Try a sample task** link. The sample opens a thread with a safe, read-only task in the message box, unsent. Each kind has its own sample: a repo tour, a Scratch brainstorm, or a Global Brain summary.
+- **Empty thread:** "What should the agent do?", one line saying a thread is one task for the agent, and three example prompts for this kind of project. A click puts the prompt in the message box.
+- **Home:** with nothing waiting or running, one line reads "No agents running. Start a thread from a project."
+- **Inspector:** empty Ideas says what an idea is and where to save one; empty Outputs already says what lands there.
+- **⌘N** starts a thread in the open project, or in the first repo when on Home. On the Mac it is File → New Thread.
+- Needs you and Running stay hidden until they have something in them.
+
 A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
 
 ### Craft Lab (ADR 0048 A6)
