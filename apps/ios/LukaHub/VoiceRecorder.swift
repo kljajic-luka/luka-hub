@@ -58,6 +58,10 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
   private var tick: Timer?
   private var activity: Activity<RecordingActivityAttributes>?
   private var isStopping = false
+  /// Closes the audio session a while after the last note (see `keepWarm`).
+  private var coolDown: Task<Void, Never>?
+  /// How long the session stays open after a finger-down or a finished note.
+  static let warmSeconds: Double = 60
 
   private override init() {
     super.init()
@@ -160,6 +164,42 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     try? FileManager.default.removeItem(at: Self.metaURL(id))
   }
 
+  // MARK: - Warm session
+
+  /// Opens the audio session when the finger lands on the mic button, so a Bluetooth headset is
+  /// already switching to its call profile (1-2 s on AirPods) before the tap ends. Never asks for
+  /// permission: the first ever tap does that in `start`.
+  func prepare() {
+    guard state == .idle, !isStopping, AVAudioApplication.shared.recordPermission == .granted else { return }
+    do {
+      try activateSession()
+      keepWarm()
+    } catch {
+      log.error("Could not prepare the audio session: \(error.localizedDescription, privacy: .public)")
+    }
+  }
+
+  private func activateSession() throws {
+    let session = AVAudioSession.sharedInstance()
+    if session.category != .playAndRecord || !session.categoryOptions.contains(.allowBluetoothHFP) {
+      try session.setCategory(.playAndRecord, mode: .default,
+                              options: [.allowBluetoothHFP, .defaultToSpeaker])
+    }
+    try session.setActive(true)
+    updateInputName()
+  }
+
+  /// Keeps the session (and the headset's mic route) open for the next note, then lets other
+  /// audio resume. The cost: AirPods play in call quality, and music stays paused, for that minute.
+  private func keepWarm() {
+    coolDown?.cancel()
+    coolDown = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(Self.warmSeconds * 1_000_000_000))
+      guard !Task.isCancelled, let self, self.state == .idle, !self.isStopping else { return }
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+  }
+
   // MARK: - Recording
 
   func start() async throws -> NativeRecording {
@@ -169,15 +209,14 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     let part0 = Self.segmentURL(id, index: 0)
     do {
       guard await AVAudioApplication.requestRecordPermission() else { throw VoiceError.micDenied }
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playAndRecord, mode: .default,
-                              options: [.allowBluetoothHFP, .defaultToSpeaker])
-      try session.setActive(true)
-      updateInputName()
-      await Chime.start()
+      coolDown?.cancel()
+      coolDown = nil
+      try activateSession()
 
+      // Record first, chime alongside: waiting for the chime (~0.3 s) lost the first words.
       let rec = try makeRecorder(url: part0)
       guard rec.record() else { throw VoiceError.failed("The recorder did not start") }
+      Task { await Chime.start() }
       recorder = rec
       segmentURLs = [part0]
       segmentIndex = 1
@@ -239,7 +278,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     await endActivity()
     await Chime.stop()
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    keepWarm()
     onChange?(reason)
     return rec
   }

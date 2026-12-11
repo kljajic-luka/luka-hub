@@ -8,7 +8,7 @@ import UIKit
 enum Chime {
   private static var player: AVAudioPlayer?
 
-  /// Rising two-note chime. Returns after it has played, so it isn't recorded over the start.
+  /// Rising two-note chime. The recorder is already running while it plays, so no words are lost.
   static func start() async {
     if HubSettings.hapticsEnabled {
       UIImpactFeedbackGenerator(style: .medium).impactOccurred()
