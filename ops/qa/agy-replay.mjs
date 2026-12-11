@@ -11,7 +11,9 @@ import fs from "node:fs";
  * - `--help` / `--version` / `models` answer what `AntigravityAdapter` probes.
  * - Turn 1 replays `AGY_REPLAY_FILE` (NDJSON). If the fixture ends without a `result`
  *   event, this exits 1 so the hub exercises mid-stream interruption + error recovery.
- * - Turn 2+ emits a clean `SUCCESS` completion so a follow-up or retry finishes cleanly.
+ * - Turn 2+ emits a clean `SUCCESS` completion so a follow-up or retry finishes cleanly,
+ *   unless the fixture's first line is `{"replay":{"everyTurn":true}}` (gallery shots that
+ *   send one prompt per shot to the same hub).
  */
 
 const args = process.argv.slice(2);
@@ -75,8 +77,11 @@ if (stateFile) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const replayFile = process.env.AGY_REPLAY_FILE;
 
-if (count === 1 && replayFile && fs.existsSync(replayFile)) {
-  const lines = fs.readFileSync(replayFile, "utf8").split("\n").filter((l) => l.trim());
+const replayLines = replayFile && fs.existsSync(replayFile) ? fs.readFileSync(replayFile, "utf8").split("\n").filter((l) => l.trim()) : [];
+const everyTurn = /"everyTurn"\s*:\s*true/.test(replayLines[0] ?? "");
+
+if (replayLines.length && (count === 1 || everyTurn)) {
+  const lines = everyTurn ? replayLines.slice(1) : replayLines;
   let hasResult = false;
   for (const line of lines) {
     try {

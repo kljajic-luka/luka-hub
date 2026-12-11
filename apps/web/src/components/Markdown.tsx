@@ -223,13 +223,26 @@ const REMARK = [remarkGfm];
 const fileUrlTransform = (url: string, key: string) =>
   key === "href" && url.startsWith("file://") ? url : defaultUrlTransform(url);
 
+/**
+ * While streaming, a table's header row arrives before its `|---|` row and would paint as a
+ * raw "| Run |" paragraph for a moment. Hold those trailing pipe lines back until the
+ * delimiter row turns them into a table.
+ */
+function holdBackTableHeader(block: string, type: string): string {
+  if (type !== "paragraph") return block;
+  const lines = block.replace(/\n+$/, "").split("\n");
+  let keep = lines.length;
+  while (keep > 0 && /^\s*\|/.test(lines[keep - 1]!)) keep -= 1;
+  return keep === lines.length ? block : lines.slice(0, keep).join("\n");
+}
+
 export function splitMarkdownBlocks(source: string, isStreaming: boolean): string[] {
   const tokens = marked.lexer(source, { gfm: true });
   const blockTokens = tokens.filter((token) => token.type !== "space");
   const blocks = blockTokens.map((token) => token.raw);
   const tailIndex = blocks.length - 1;
   if (isStreaming && tailIndex >= 0) {
-    blocks[tailIndex] = remend(blocks[tailIndex]!, { katex: false, linkMode: "text-only" });
+    blocks[tailIndex] = remend(holdBackTableHeader(blocks[tailIndex]!, blockTokens[tailIndex]!.type), { katex: false, linkMode: "text-only" });
   }
   // Reference links can be defined after the block that uses them.
   const definitions = tokens.filter((token) => token.type === "def").map((token) => token.raw);

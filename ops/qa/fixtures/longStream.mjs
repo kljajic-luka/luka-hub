@@ -51,3 +51,34 @@ export function writeLongStream(file, opts) {
   fs.writeFileSync(file, `${longStreamLines(opts).map((l) => JSON.stringify(l)).join("\n")}\n`);
   return file;
 }
+
+/** A Markdown-heavy answer (heading, list, code, table) for mid-stream gallery shots. */
+export const MARKDOWN_ANSWER = [
+  "## Why the cache misses",
+  "The cache key hashes the **whole repository**, so any commit changes it and every run starts cold.",
+  "- `actions/cache` restores nothing when the key is new\n- the restore keys never match a partial prefix\n- the install step then takes 2m 40s",
+  "```yaml\n- uses: actions/cache@v4\n  with:\n    path: ~/.npm\n    key: npm-${{ hashFiles('package-lock.json') }}\n    restore-keys: npm-\n```",
+  "| Run | Before | After |\n|---|---|---|\n| Cold | 2m 40s | 2m 38s |\n| Warm | 2m 40s | 0m 21s |",
+  "Hashing only the lockfile keeps the key stable until a dependency changes, and the restore keys still give a partial hit when it does. Tests and lint pass after the change."
+].join("\n\n");
+
+/** Streams MARKDOWN_ANSWER a few characters at a time over `seconds`, on every turn. */
+export function writeMarkdownStream(file, { seconds = 30 } = {}) {
+  const conv = "conv-md-1";
+  const text = MARKDOWN_ANSWER;
+  const lines = [
+    { replay: { everyTurn: true } },
+    { event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "plan" } },
+    { event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } }
+  ];
+  const size = 6;
+  const chunks = Math.ceil(text.length / size);
+  const gap = Math.max(0, Math.round((seconds * 1000) / chunks) - 15);
+  for (let i = 0; i < text.length; i += size) {
+    lines.push({ event: "step_update", step_update: { conversation_id: conv, step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: text.slice(i, i + size) } });
+    lines.push({ replay: { sleep: gap } });
+  }
+  lines.push({ event: "result", result: { conversation_id: conv, status: "SUCCESS", response: text, duration_seconds: seconds, num_turns: 1, usage: { input_tokens: 1000, output_tokens: 400, total_tokens: 1400 } } });
+  fs.writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+  return file;
+}

@@ -67,4 +67,14 @@ describe("thread Markdown through Streamdown (ADR 0048 C2)", () => {
     const settled = renderToStaticMarkup(createElement(Markdown, { turnId: "t", children: "The **answer" }));
     expect(settled).not.toContain("<strong>");
   });
+
+  it("holds a table header back until its delimiter row arrives", () => {
+    const md = (children: string) => renderToStaticMarkup(createElement(Markdown, { turnId: "t", isStreaming: true, children }));
+    const early = md("Timings:\n\n| Run | Before |");
+    expect(early).toContain("Timings:");
+    expect(early).not.toContain("| Run |");
+    expect(md("Timings:\n\n| Run | Before |\n|---|---|\n| Cold | 2m |")).toContain("<table");
+    const settled = renderToStaticMarkup(createElement(Markdown, { turnId: "t", children: "| just | pipes |" }));
+    expect(settled).toContain("| just | pipes |");
+  });
 });

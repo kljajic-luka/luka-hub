@@ -15,6 +15,7 @@ import process from "node:process";
  *   --base REF       "before" build (default origin/main); --no-before skips it
  *   --route PATH     page(s) to shoot, repeatable (default / and /thread)
  *   --script FILE    a QA kit script run before each shot (see ops/qa/shots.mjs --help)
+ *   --agy-replay FILE  agy stream-json fixture the QA hub's Antigravity agent replays
  *   --widths LIST    default 1440,390     --themes LIST   default dark,light
  *   --publish        push the PNGs to the never-merged `chore/craft-gallery` branch
  *
@@ -36,6 +37,7 @@ function parse(argv) {
     else if (a === "--base") o.base = next();
     else if (a === "--route") o.routes.push(next());
     else if (a === "--script") o.script = path.resolve(next());
+    else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--widths") o.widths = next();
     else if (a === "--themes") o.themes = next();
     else if (a === "--no-before") o.before = false;
@@ -80,6 +82,7 @@ function shoot(cwd, outDir, o) {
   const args = [path.join(cwd, "ops", "qa", "shots.mjs"), "--out", outDir, "--widths", o.widths, "--themes", o.themes, "--no-fail"];
   for (const r of o.routes) args.push("--route", r);
   if (o.script) args.push("--script", o.script);
+  if (o.agyReplay) args.push("--agy-replay", o.agyReplay);
   const res = spawnSync(process.execPath, args, { cwd, stdio: "inherit" });
   return res.status === 0;
 }
