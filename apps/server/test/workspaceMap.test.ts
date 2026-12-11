@@ -158,11 +158,13 @@ describe("workspace map: role paths", () => {
       decisions: "ios/DECISIONS.md",
       lessons: "docs/LESSONS.md"
     });
-    expect(
-      resolveWorkspaceRoles(
-        workspaceRecord({ id: "mali", path: path.join(os.homedir(), "Desktop", "MaliRitam") })
-      ).roles
-    ).toEqual(RHYTHM_ROLE_PATHS);
+    for (const where of ["projects", "Desktop"]) {
+      expect(
+        resolveWorkspaceRoles(
+          workspaceRecord({ id: "mali", path: path.join(os.homedir(), where, "MaliRitam") })
+        ).roles
+      ).toEqual(RHYTHM_ROLE_PATHS);
+    }
 
     const saved = { state: "S.md", handoff: null, decisions: "D.md", lessons: "L.md" };
     expect(resolveWorkspaceRoles(workspaceRecord({ id: "rhythm", rolePaths: saved }))).toEqual({

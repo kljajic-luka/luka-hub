@@ -16,7 +16,7 @@ import {
   sweepIosTarget,
   sweepPaths
 } from "../src/company/iosSweep.js";
-import { companyTargets, findTarget, maliRitamDir, type CompanyTarget } from "../src/company/targets.js";
+import { companyTargets, findTarget, maliRitamDir, xcodeEnv, XCODE_DEVELOPER_DIR, type CompanyTarget } from "../src/company/targets.js";
 // @ts-expect-error -- plain ESM script without types
 import { renderCompanySweepPlist } from "../../../ops/setup-launchd.mjs";
 
@@ -62,13 +62,23 @@ function input(over: Partial<CompanyFindingInput> = {}): CompanyFindingInput {
 
 describe("company targets", () => {
   it("pilots Mali Ritam, with the clone path from HUB_MALIRITAM_DIR or ~/Desktop/MaliRitam", () => {
-    expect(maliRitamDir({}, "/Users/x")).toBe("/Users/x/Desktop/MaliRitam");
+    expect(maliRitamDir({}, "/Users/x")).toBe("/Users/x/projects/MaliRitam");
     expect(maliRitamDir({ HUB_MALIRITAM_DIR: "/srv/mr" }, "/Users/x")).toBe("/srv/mr");
     const [t] = companyTargets({}, "/Users/x");
     expect(t).toMatchObject({ id: "maliritam", repo: "kljajic-luka/MaliRitam", kind: "ios" });
     expect(t.ios.tests).toContain("LittleRhythmUITests/LittleRhythmVisualQATests");
     expect(findTarget("Mali Ritam", companyTargets({}, "/Users/x"))?.id).toBe("maliritam");
     expect(findTarget("nope", companyTargets({}, "/Users/x"))).toBeUndefined();
+  });
+});
+
+describe("Xcode selection", () => {
+  it("picks Xcode.app when xcode-select points elsewhere, unless DEVELOPER_DIR is set", () => {
+    expect(xcodeEnv({ PATH: "/bin" }, () => true)).toEqual({ PATH: "/bin", DEVELOPER_DIR: XCODE_DEVELOPER_DIR });
+    expect(xcodeEnv({ DEVELOPER_DIR: "/Applications/Xcode-beta.app/Contents/Developer" }, () => true).DEVELOPER_DIR).toBe(
+      "/Applications/Xcode-beta.app/Contents/Developer"
+    );
+    expect(xcodeEnv({ PATH: "/bin" }, () => false)).toEqual({ PATH: "/bin" });
   });
 });
 
@@ -194,11 +204,11 @@ describe("iOS sweep parsers", () => {
 function fakeShell(o: {
   sha?: string;
   test?: "pass" | "fail" | "no-build" | "no-bundle";
-  calls: { cmd: string; args: string[]; cwd: string }[];
+  calls: { cmd: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv }[];
 }): Shell {
   const sha = o.sha ?? "abc1234def";
   return async (cmd: string, args: string[], opts: ShellOptions): Promise<ShellResult> => {
-    o.calls.push({ cmd, args, cwd: opts.cwd });
+    o.calls.push({ cmd, args, cwd: opts.cwd, env: opts.env });
     const ok = (stdout = ""): ShellResult => ({ code: 0, stdout, stderr: "" });
     if (cmd === "git" && args[0] === "rev-parse") return ok(`${sha}\n`);
     if (cmd === "git" && args[0] === "worktree" && args[1] === "add") {
@@ -256,8 +266,9 @@ function setup() {
 describe("iOS sweep", () => {
   it("sweeps main on a fresh worktree, keeps the screenshots as the baseline, and skips the same main next time", async () => {
     const { stateDir, target, db } = setup();
-    const calls: { cmd: string; args: string[]; cwd: string }[] = [];
-    const state = await sweepIosTarget(target, { shell: fakeShell({ test: "pass", calls }), stateDir, store: db.companyFindings, now: () => t0 });
+    const calls: { cmd: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv }[] = [];
+    const env = { PATH: "/bin", DEVELOPER_DIR: "/Applications/Xcode.app/Contents/Developer" };
+    const state = await sweepIosTarget(target, { shell: fakeShell({ test: "pass", calls }), stateDir, store: db.companyFindings, now: () => t0, env });
     expect(state).toMatchObject({ status: "done", sha: "abc1234def", issues: 0, created: 0, screenshots: 2 });
     const p = sweepPaths(stateDir, "maliritam");
     expect(fs.readdirSync(path.join(p.baselines, "abc1234def")).sort()).toEqual(["01-onboarding-light.png", "03-home-populated-dark.png", "shots.json"]);
@@ -274,6 +285,7 @@ describe("iOS sweep", () => {
       ])
     );
     expect(xb?.cwd).toBe(p.tree);
+    expect(xb?.env?.DEVELOPER_DIR).toBe("/Applications/Xcode.app/Contents/Developer");
     expect(calls.some((c) => c.cmd === "bash" && c.args[0] === "scripts/gen-xcodeproj.sh" && c.cwd === p.tree)).toBe(true);
 
     const again = await sweepIosTarget(target, { shell: fakeShell({ test: "pass", calls: [] }), stateDir, store: db.companyFindings, now: () => later(60) });

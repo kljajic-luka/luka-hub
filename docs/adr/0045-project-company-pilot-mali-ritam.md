@@ -49,7 +49,7 @@ Most of the self-improvement machinery already exists, but it only improves the 
 
 ## Slice 1 as built
 
-- `apps/server/src/company/targets.ts`: the projects the hub improves (Mali Ritam first; its clone path is `HUB_MALIRITAM_DIR`, else `~/Desktop/MaliRitam`).
+- `apps/server/src/company/targets.ts`: the projects the hub improves (Mali Ritam first; its clone path is `HUB_MALIRITAM_DIR`, else `~/projects/MaliRitam`).
 - `apps/server/src/company/findings.ts`: the `company_findings` table, apart from the hub's auto-run queue so the hub's runner can never claim a project finding. Statuses `proposed`, `approved` (Go), `later`, `never` (a tombstone), `building`, `resolved`; a resolved finding seen again is proposed again as a regression.
 - `apps/server/src/company/iosSweep.ts`: the nightly sweep. On a fresh worktree of `origin/main` it runs XcodeGen, picks an available iPhone simulator, runs the visual QA matrix, the app tour and the standard-size accessibility audit, proposes failing tests (read from `xcresulttool get test-results summary`, as Mali Ritam's own CI does) and a main that does not build, and keeps the attached screenshots as that commit's baseline (`.hub/company/maliritam/baselines/<sha>/`, a week kept).
 - `npm run company -- sweep|list|status|targets` and `npm run setup:launchd -- --company --install` (every night at 02:37).
@@ -58,7 +58,7 @@ Not verified yet: no Mac with Xcode and a Mali Ritam clone was available, so the
 
 To switch it on, on the Mac mini after the cutover:
 
-1. Clone `kljajic-luka/MaliRitam` to `~/Desktop/MaliRitam` (or set `HUB_MALIRITAM_DIR` in the hub's `.env`).
+1. Clone `kljajic-luka/MaliRitam` to `~/projects/MaliRitam` (done by the Mac mini move; or set `HUB_MALIRITAM_DIR` in the hub's `.env`). The sweep runs `xcodebuild` with `DEVELOPER_DIR` set to Xcode.app when that is not set already, because the mini's `xcode-select` points at the Command Line Tools.
 2. `brew install xcodegen`, then `xcodebuild -downloadComponent MetalToolchain` once (Mali Ritam's Metal shader needs it).
 3. `npm run company -- sweep maliritam` once by hand, and check `npm run company -- list maliritam` and the screenshots in `.hub/company/maliritam/baselines/`.
 4. `npm run setup:launchd -- --company --install`, then load it as the command prints.

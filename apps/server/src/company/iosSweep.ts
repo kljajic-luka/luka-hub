@@ -5,7 +5,7 @@ import { clipWords } from "../autoRun/prompt.js";
 import { outputTail, type Shell } from "../autoRun/runner.js";
 import { killStrays } from "../autoRun/strays.js";
 import type { CompanyFindingInput, CompanyFindingStore } from "./findings.js";
-import type { CompanyTarget } from "./targets.js";
+import { xcodeEnv, type CompanyTarget } from "./targets.js";
 
 /**
  * The nightly QA sweep of an iOS project's main (ADR 0045, slice 1). On a fresh worktree of
@@ -43,6 +43,8 @@ export interface IosSweepOptions {
   force?: boolean;
   /** `xcodebuild test`'s limit (default 45 minutes). */
   testTimeoutMs?: number;
+  /** Environment for the commands (default: this process's, with Xcode.app picked by `xcodeEnv`). */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** Baselines kept per target (one per swept commit). */
@@ -274,7 +276,8 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
   const now = o.now ?? (() => new Date());
   const log = o.log ?? (() => undefined);
   const p = sweepPaths(o.stateDir, target.id);
-  const sh = (cmd: string, args: string[], cwd: string, timeoutMs = 10 * 60_000) => o.shell(cmd, args, { cwd, logFile: p.log, timeoutMs });
+  const env = o.env ?? xcodeEnv();
+  const sh = (cmd: string, args: string[], cwd: string, timeoutMs = 10 * 60_000) => o.shell(cmd, args, { cwd, env, logFile: p.log, timeoutMs });
 
   if (!fs.existsSync(path.join(target.repoDir, ".git"))) {
     const reason = `No clone of ${target.repo} at ${target.repoDir}. Clone it there, or set HUB_MALIRITAM_DIR.`;
