@@ -7,6 +7,7 @@ import WebKit
 /// |--------|--------------------------------------------------------------|--------------------------------|
 /// | haptic | `kind`: light, medium, selection, success, warning, error    | plays it if Haptics is on      |
 /// | theme  | `theme`: light or dark                                       | status bar and app background  |
+/// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
 ///
 /// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
 /// web app needs no code for it. Unknown commands are ignored.
@@ -16,6 +17,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
 
   /// Called with "light" or "dark" when the page's theme changes.
   var onTheme: ((String) -> Void)?
+  /// Called once the page has painted (two animation frames after it mounted).
+  var onFirstPaint: (() -> Void)?
 
   private let impactLight = UIImpactFeedbackGenerator(style: .light)
   private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
@@ -54,6 +57,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     switch cmd {
     case "haptic":
       play(body["kind"] as? String ?? "light")
+    case "firstPaint":
+      onFirstPaint?()
     case "theme":
       if let theme = body["theme"] as? String, theme == "light" || theme == "dark" { onTheme?(theme) }
     default:

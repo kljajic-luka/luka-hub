@@ -75,6 +75,12 @@ The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Appl
 - **No beep:** `apps/web/src/utils/macKeys.ts` swallows printable keys and Backspace pressed outside an editable field (AppKit beeps for unhandled keys). Tab, Enter, Space, arrows, Escape and modifier shortcuts keep their default.
 - **Scroll:** `overscroll-behavior: none` on the page, `contain` on nested scrollers (`.thin-scroll`); one scroll container per pane.
 
+### Launch without a flash (ADR 0048 A4, report 6 item 7)
+- **Background first:** `index.html` paints the canvas colour (#131316 dark, #fbfcfd light) in an inline style before any CSS loads; the Mac window, the iPhone `HubBackground` colour and the splash use the same values.
+- **Reveal on paint:** the page posts `{cmd: "firstPaint"}` two animation frames after the first render (`apps/web/src/utils/firstPaint.ts`) to `lukaMac` or `lukaApp`. The Mac window waits on screen at alpha 0 with WebKit's occlusion detection off (otherwise WebKit pauses rendering and the message never comes), then appears; a 1.5 s timeout is the fallback. The iPhone web view stays at opacity 0 until the same message, with an 800 ms fallback after load; the "Connecting" view appears only if that takes over 1 s.
+- **Proof:** `node ops/qa/launch-probe.mjs --runs 10` compiles the Mac app, cold-launches it 10 times against a throwaway hub and samples every frame for 2.5 s after the window appears. On 2026-12-11: 10/10 launches, 0 light frames, median 300 ms to window.
+- Mac and iPhone apps need OS 26.2 or later.
+
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
 - Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).

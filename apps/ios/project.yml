@@ -5,7 +5,7 @@ name: LukaHub
 options:
   bundleIdPrefix: com.kljajicluka
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.2"
   createIntermediateGroups: true
 settings:
   base:

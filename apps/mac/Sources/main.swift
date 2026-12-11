@@ -3,7 +3,12 @@ import IOKit.pwr_mgt
 import UserNotifications
 import WebKit
 
-private let hubPort = 3001
+/// 3001 unless `LUKA_HUB_PORT` says otherwise (the QA launch probe uses a throwaway hub).
+private let hubPort = Int(ProcessInfo.processInfo.environment["LUKA_HUB_PORT"] ?? "") ?? 3001
+/// When set, the app records what its web view shows from reveal on, writes it here as JSON
+/// and quits (`ops/qa/launch-probe.mjs`, ADR 0048 A4).
+private let launchProbePath = ProcessInfo.processInfo.environment["LUKA_HUB_LAUNCH_PROBE"]
+private let launchStart = Date()
 private let hubBaseURL = URL(string: "http://127.0.0.1:\(hubPort)/")!
 private let hubHealthURL = URL(string: "http://127.0.0.1:\(hubPort)/api/health")!
 private let hubActiveRunsURL = URL(string: "http://127.0.0.1:\(hubPort)/api/runs/active")!
@@ -308,6 +313,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   private var pendingDeepLink: String?
   private var sleepAssertionID: IOPMAssertionID = 0
   private var findQuery: String = ""
+  /// The window stays hidden until a page posts `firstPaint` (ADR 0048 A4), so a cold
+  /// launch never shows a white or unstyled frame.
+  private var revealed = false
 
   private var repoRoot: String {
     if let envRoot = ProcessInfo.processInfo.environment["LUKA_HUB_ROOT"], !envRoot.isEmpty {
@@ -460,6 +468,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   }
 
   @objc private func showMainWindow(_ sender: Any?) {
+    revealed = true
+    window.alphaValue = 1
+    webView?.setValue(true, forKey: "windowOcclusionDetectionEnabled")
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
@@ -512,6 +523,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.setValue(false, forKey: "drawsBackground")
+    // WebKit pauses rendering in a window it thinks nobody can see, which includes the invisible
+    // window below; switched back on at reveal so a covered window still saves power.
+    webView.setValue(false, forKey: "windowOcclusionDetectionEnabled")
 
     applyTheme(UserDefaults.standard.string(forKey: "hubTheme") ?? "dark")
 
@@ -527,8 +541,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     window.contentView?.addSubview(webView)
+    // On screen but invisible: WebKit only runs requestAnimationFrame for a visible window, so the
+    // page can paint (and send `firstPaint`) before anyone sees it.
+    window.alphaValue = 0
+    window.orderFront(nil)
     showSplash(message: "Starting Luka Hub...")
+    // Revealed by the first page's `firstPaint` message; this only guards a page that never sends it.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.revealWindow(by: "timeout") }
+  }
+
+  private var revealedBy = ""
+
+  private func revealWindow(by reason: String) {
+    guard !revealed else { return }
+    revealedBy = reason
+    revealed = true
+    window.alphaValue = 1
+    webView.setValue(true, forKey: "windowOcclusionDetectionEnabled")
     window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    if let path = launchProbePath { startLaunchProbe(path: path) }
+  }
+
+  // MARK: - Launch probe (QA only)
+
+  /// Snapshots the web view every frame for 2.5 s after reveal. Each frame samples nine points
+  /// (transparent pixels count as the window background, which is what the screen shows) and
+  /// counts the ones lighter than the dark canvas could ever be. Then it writes JSON and quits.
+  private func startLaunchProbe(path: String) {
+    let revealMs = Int(Date().timeIntervalSince(launchStart) * 1000)
+    let theme = UserDefaults.standard.string(forKey: "hubTheme") ?? "dark"
+    let end = Date().addingTimeInterval(2.5)
+    var frames: [[String: Any]] = []
+    func tick() {
+      let cfg = WKSnapshotConfiguration()
+      cfg.afterScreenUpdates = false
+      webView.takeSnapshot(with: cfg) { [weak self] image, _ in
+        guard let self else { return }
+        frames.append([
+          "ms": Int(Date().timeIntervalSince(launchStart) * 1000),
+          "page": self.webView.url?.scheme == "http" ? "hub" : "splash",
+          "light": self.lightSamples(image)
+        ])
+        if Date() < end {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { tick() }
+        } else {
+          let out: [String: Any] = ["revealMs": revealMs, "revealedBy": self.revealedBy, "theme": theme, "frames": frames]
+          if let data = try? JSONSerialization.data(withJSONObject: out) {
+            try? data.write(to: URL(fileURLWithPath: path))
+          }
+          exit(0)
+        }
+      }
+    }
+    tick()
+  }
+
+  private func lightSamples(_ image: NSImage?) -> Int {
+    guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return -1 }
+    let rep = NSBitmapImageRep(cgImage: cg)
+    let bg = window.backgroundColor.usingColorSpace(.sRGB) ?? .black
+    var light = 0
+    for fx in [0.1, 0.5, 0.9] {
+      for fy in [0.1, 0.5, 0.9] {
+        let x = Int(Double(rep.pixelsWide - 1) * fx)
+        let y = Int(Double(rep.pixelsHigh - 1) * fy)
+        guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+        let a = c.alphaComponent
+        let rr = c.redComponent * a + bg.redComponent * (1 - a)
+        let gg = c.greenComponent * a + bg.greenComponent * (1 - a)
+        let bb = c.blueComponent * a + bg.blueComponent * (1 - a)
+        if 0.2126 * rr + 0.7152 * gg + 0.0722 * bb > 0.5 { light += 1 }
+      }
+    }
+    return light
   }
 
   private func updateDockBadge(forTitle title: String) {
@@ -569,22 +655,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     <style>
       body {
         margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-        background: \(light ? "#fbfbfa" : "#0b0b0d"); color: \(light ? "#1a1a1e" : "#ededef");
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        background: \(light ? "#fbfcfd" : "#131316"); color: \(light ? "#1a1a1e" : "#ebebee");
+        font-family: system-ui, -apple-system, sans-serif; cursor: default; user-select: none;
       }
       .card { text-align: center; max-width: 380px; padding: 24px; }
-      .dot {
-        width: 14px; height: 14px; border-radius: 50%; background: #8b8cff;
-        margin: 0 auto 14px; opacity: 0.9;
-      }
-      p { margin: 0; font-size: 13px; color: #9a9aa3; }
+      p { margin: 0; font-size: 13px; color: \(light ? "#62626a" : "#97979e"); }
     </style>
     </head>
     <body>
       <div class="card">
-        <div class="dot"></div>
         <p>\(escaped)</p>
       </div>
+      <script>\(firstPaintScript)</script>
     </body>
     </html>
     """
@@ -602,20 +684,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     <style>
       body {
         margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-        background: \(light ? "#fbfbfa" : "#0b0b0d"); color: \(light ? "#18181b" : "#ededef");
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        background: \(light ? "#fbfcfd" : "#131316"); color: \(light ? "#1a1a1e" : "#ebebee");
+        font-family: system-ui, -apple-system, sans-serif; cursor: default; user-select: none;
       }
       .box {
         max-width: 440px;
-        background: \(light ? "#ffffff" : "#141418");
-        border: 1px solid \(light ? "rgba(20,20,24,0.1)" : "rgba(255,255,255,0.1)");
-        border-radius: 16px; padding: 24px;
+        background: \(light ? "#ffffff" : "#1b1b1f");
+        border: 1px solid \(light ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.07)");
+        border-radius: 12px; padding: 24px;
       }
       h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
-      p { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: \(light ? "#565660" : "#a8a8b2"); white-space: pre-wrap; }
+      p { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: \(light ? "#525259" : "#b5b5bb"); white-space: pre-wrap; user-select: text; }
       button {
-        border: 0; border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 600;
-        background: \(light ? "#5450e0" : "#8b8cff"); color: \(light ? "#ffffff" : "#0b0b0d"); cursor: pointer;
+        border: 0; border-radius: 8px; padding: 9px 14px; font-size: 13px; font-weight: 600;
+        background: \(light ? "#5d55c6" : "#6764c7"); color: #ffffff; cursor: default;
       }
     </style>
     </head>
@@ -625,11 +707,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         <p>\(escapeHTML(detail))</p>
         <button onclick="window.webkit.messageHandlers.lukaMac.postMessage('restart')">Restart Server</button>
       </div>
+      <script>\(firstPaintScript)</script>
     </body>
     </html>
     """
     webView.loadHTMLString(html, baseURL: nil)
   }
+
+  /// Posts `firstPaint` after two animation frames, when the page has really painted (report 6 item 7).
+  private let firstPaintScript = "requestAnimationFrame(function(){requestAnimationFrame(function(){window.webkit.messageHandlers.lukaMac.postMessage({cmd:'firstPaint'});});});"
 
   private let bridgeScript = WKUserScript(
     source: """
@@ -669,9 +755,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   private func applyTheme(_ theme: String) {
     let light = theme == "light"
+    // The canvas token (`--color-surface-canvas`, ADR 0048 A1): #fbfcfd light, #131316 dark.
     let bgColor = light
-      ? NSColor(srgbRed: 251.0 / 255.0, green: 251.0 / 255.0, blue: 250.0 / 255.0, alpha: 1.0)
-      : NSColor(srgbRed: 11.0 / 255.0, green: 11.0 / 255.0, blue: 13.0 / 255.0, alpha: 1.0)
+      ? NSColor(srgbRed: 251.0 / 255.0, green: 252.0 / 255.0, blue: 253.0 / 255.0, alpha: 1.0)
+      : NSColor(srgbRed: 19.0 / 255.0, green: 19.0 / 255.0, blue: 22.0 / 255.0, alpha: 1.0)
     window.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
     window.backgroundColor = bgColor
     webView?.underPageBackgroundColor = bgColor
@@ -682,6 +769,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let originHost = message.frameInfo.securityOrigin.host.lowercased()
     let fromLocalHost = originHost == "127.0.0.1" || originHost == "localhost"
     let fromErrorPage = message.frameInfo.securityOrigin.protocol == "about" || originHost.isEmpty
+
+    if let body = message.body as? [String: Any], body["cmd"] as? String == "firstPaint",
+       message.frameInfo.isMainFrame, fromErrorPage || fromLocalHost {
+      revealWindow(by: fromLocalHost ? "hub firstPaint" : "splash firstPaint")
+      return
+    }
 
     if let cmd = message.body as? String, cmd == "restart", fromErrorPage || fromLocalHost {
       pendingErrorShown = false
