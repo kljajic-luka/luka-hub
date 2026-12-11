@@ -4,6 +4,7 @@
  * and plan, the open question, the unseen result, the worktree's changes.
  */
 import type { PendingReviewSummary, PlanTodoItem, RunSnapshot, ThreadRecord, ThreadWorktreeSummary } from "../types.ts";
+import type { ThreadStatusView } from "../api.ts";
 import { formatPendingReviewHeadline } from "./resumableThreads.ts";
 
 export type SidebarGroupId = "needs" | "working" | "done" | "earlier";
@@ -47,6 +48,8 @@ export interface SidebarGroup {
 export interface SidebarSignals {
   running: ReadonlyMap<string, RunSnapshot>;
   needsYou: ReadonlySet<string>;
+  /** The hub's five-state status (ADR 0048 A5); it wins over the older client-side signals. */
+  statuses?: ReadonlyMap<string, ThreadStatusView>;
   questions?: ReadonlyMap<string, { question: string; askedAt: string }>;
   unseen?: ReadonlyMap<string, { kind: "review" | "stopped"; headline: string; finishedAt?: string }>;
   unreadDone?: ReadonlySet<string>;
@@ -99,7 +102,28 @@ export function classifySidebarRow(thread: ThreadRecord, s: SidebarSignals): Sid
       agent: run.agent
     };
   }
-  if (s.needsYou.has(id)) {
+  const status = s.statuses?.get(id);
+  if (status?.status === "needs-you" && status.reason === "plan" && !s.needsYou.has(id)) {
+    return {
+      ...base,
+      group: "needs",
+      state: "asks",
+      stateLabel: "Needs you",
+      line: "Plan waiting for your approval",
+      since: status.since
+    };
+  }
+  if (status?.status === "error") {
+    return {
+      ...base,
+      group: "needs",
+      state: "stopped",
+      stateLabel: "Error",
+      line: clean(status.reason) || "The run failed",
+      since: status.since
+    };
+  }
+  if (s.needsYou.has(id) || status?.status === "needs-you") {
     const q = s.questions?.get(id);
     return {
       ...base,
@@ -137,14 +161,14 @@ export function classifySidebarRow(thread: ThreadRecord, s: SidebarSignals): Sid
     wt && wt.changedCount > 0 && (wt.totalAdditions > 0 || wt.totalDeletions > 0)
       ? { additions: wt.totalAdditions, deletions: wt.totalDeletions }
       : undefined;
-  if (unseen?.kind === "review" || s.unreadDone?.has(id)) {
+  if (unseen?.kind === "review" || s.unreadDone?.has(id) || status?.status === "done-unreviewed") {
     return {
       ...base,
       group: "done",
       state: "finished",
       stateLabel: "Done",
       line: clean(unseen?.headline) || "Not opened yet",
-      since: unseen?.finishedAt ?? thread.updatedAt,
+      since: unseen?.finishedAt ?? (status?.status === "done-unreviewed" ? status.since : thread.updatedAt),
       ...(diff ? { diff } : {})
     };
   }

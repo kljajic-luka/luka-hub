@@ -16,6 +16,7 @@ import {
   Square
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSeenFor } from "../utils/seenFor.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
   AgyAccountInfo,
@@ -47,6 +48,8 @@ import { TurnCardChip } from "./TurnCardChip.tsx";
 
 interface MessageListProps {
   messages: ThreadMessage[];
+  /** The last reply's footer was on screen for a second (ADR 0048 A5: clears Done–unreviewed). */
+  onRunFooterSeen?: (threadId: string) => void;
   pendingGrokRequests: GrokRequestRecord[];
   personas: PersonaInfo[];
   busy: boolean;
@@ -741,6 +744,7 @@ const MessageRow = memo(function MessageRow({
 
 export function MessageList({
   messages,
+  onRunFooterSeen,
   pendingGrokRequests,
   personas,
   busy,
@@ -976,6 +980,24 @@ export function MessageList({
           onCollectAgain={onCollectResearchAgain}
         />
       ))}
+      <RunFooterSentinel messages={messages} busy={busy} onSeen={onRunFooterSeen} />
     </div>
   );
+}
+
+/** Sits under the last reply; reports when it has been on screen for a second. */
+function RunFooterSentinel({
+  messages,
+  busy,
+  onSeen
+}: {
+  messages: ThreadMessage[];
+  busy: boolean;
+  onSeen?: (threadId: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const last = messages[messages.length - 1];
+  const ready = !busy && last?.role === "assistant" && onSeen;
+  useSeenFor(ref, 1000, ready ? () => onSeen(last.threadId) : undefined, last?.id);
+  return <div ref={ref} aria-hidden data-run-footer-sentinel className="h-px" />;
 }

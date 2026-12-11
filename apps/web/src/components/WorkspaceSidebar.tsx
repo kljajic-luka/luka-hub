@@ -20,6 +20,7 @@ import type {
   ThreadWorktreeSummary,
   WorkspaceWithMeta
 } from "../types.ts";
+import type { ThreadStatusView } from "../api.ts";
 import { deriveMascotMood } from "../utils/mascot.ts";
 import { usePullToRefresh } from "../utils/pullToRefresh.ts";
 import { buildSidebarGroups, type SidebarRow } from "../utils/sidebarGroups.ts";
@@ -32,6 +33,8 @@ interface WorkspaceSidebarProps {
   activeRuns?: RunSnapshot[];
   unreadDoneThreadIds?: ReadonlySet<string>;
   needsYouThreadIds?: ReadonlySet<string>;
+  /** The hub's five-state status per thread (ADR 0048 A5). */
+  threadStatuses?: ReadonlyMap<string, ThreadStatusView>;
   unseenUpdates?: ReadonlyArray<{ threadId: string; kind: "review" | "stopped"; headline: string; finishedAt?: string }>;
   pendingReviewItems?: ReadonlyArray<PendingReviewSummary>;
   /** The first open question per thread waiting for Luka ("Asks: …"). */
@@ -92,6 +95,7 @@ export function WorkspaceSidebar({
   activeRuns = [],
   unreadDoneThreadIds,
   needsYouThreadIds,
+  threadStatuses,
   unseenUpdates,
   pendingReviewItems,
   threadQuestions,
@@ -150,6 +154,7 @@ export function WorkspaceSidebar({
       signals: {
         running,
         needsYou: needsYouThreadIds ?? new Set<string>(),
+        ...(threadStatuses ? { statuses: threadStatuses } : {}),
         questions: threadQuestions,
         unseen,
         unreadDone: unreadDoneThreadIds,
@@ -157,7 +162,7 @@ export function WorkspaceSidebar({
         worktrees: new Map(Object.entries(worktreesByThread ?? {}))
       }
     };
-  }, [activeRuns, unseenUpdates, pendingReviewItems, needsYouThreadIds, threadQuestions, unreadDoneThreadIds, worktreesByThread]);
+  }, [activeRuns, unseenUpdates, pendingReviewItems, needsYouThreadIds, threadStatuses, threadQuestions, unreadDoneThreadIds, worktreesByThread]);
 
   const groups = useMemo(() => {
     const scoped = viewMode === "hub" ? threads : threads.filter((t) => t.workspaceId === activeWorkspaceId);

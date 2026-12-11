@@ -60,6 +60,7 @@ import {
   fetchActiveRun,
   fetchRunActivity,
   markThreadReviewed,
+  postThreadStatus,
   streamChat,
   streamRun,
   submitGrokReply,
@@ -172,7 +173,7 @@ import type {
   WorkspaceWithMeta,
   InteractiveQuestion
 } from "./types.ts";
-import type { UnseenThreadUpdate } from "./api.ts";
+import type { ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
 import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
@@ -463,6 +464,8 @@ export function App() {
   const [recentlyFinishedThreadId, setRecentlyFinishedThreadId] = useState<string | null>(null);
   const [unreadDoneThreadIds, setUnreadDoneThreadIds] = useState<Set<string>>(() => new Set());
   const [unseenUpdates, setUnseenUpdates] = useState<UnseenThreadUpdate[]>([]);
+  /** The hub's five-state thread status (ADR 0048 A5); absent = idle. */
+  const [threadStatuses, setThreadStatuses] = useState<ReadonlyMap<string, ThreadStatusView>>(() => new Map());
   const [pendingReviewItems, setPendingReviewItems] = useState<PendingReviewSummary[]>([]);
   const pendingReviewRef = useRef(new Set<string>());
   const pendingJumpMessageRef = useRef<{ threadId: string; messageId: string } | null>(null);
@@ -1193,6 +1196,7 @@ export function App() {
           runs: current,
           needsReplyThreadIds,
           needsReply: polledQuestions,
+          threadStatuses: polledStatuses,
           threadNames,
           unseenUpdates: polledUnseen,
           batonThreads: polledBatons,
@@ -1216,6 +1220,7 @@ export function App() {
         const sig = JSON.stringify({
           r: current.map((x) => `${x.id}:${x.status}:${x.lastSeq ?? ""}:${x.latestStep?.title ?? ""}:${x.latestNarration?.at ?? ""}`),
           n: nextNeeds,
+          s: (polledStatuses ?? []).map((x) => `${x.threadId}:${x.status}:${x.reason ?? ""}`),
           q: (polledQuestions ?? []).map((x) => `${x.threadId}:${x.question}`),
           p: nextPending.map((x) => x.id),
           u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`),
@@ -1228,6 +1233,7 @@ export function App() {
           setThreadQuestions(new Map((polledQuestions ?? []).map((q) => [q.threadId, { question: q.question, askedAt: q.askedAt }])));
           setPendingReviewItems(nextPending);
           setUnseenUpdates(filteredUpdates);
+          setThreadStatuses(new Map((polledStatuses ?? []).map((x) => [x.threadId, x])));
           if (nextBatons.length > 0) {
             const openTid = activeThreadIdRef.current;
             const prevOpenBaton = openTid ? batonByThreadRef.current[openTid] : undefined;
@@ -3767,6 +3773,22 @@ export function App() {
     ]
   );
 
+  /** ADR 0048 A5: the run footer was on screen for a second, so a finished or failed run is reviewed. */
+  const handleRunFooterSeen = useCallback(
+    (threadId: string) => {
+      // The hub decides: a wait or a live run ignores "reviewed".
+      setThreadStatuses((prev) => {
+        const status = prev.get(threadId)?.status;
+        if (status !== "done-unreviewed" && status !== "error") return prev;
+        const next = new Map(prev);
+        next.delete(threadId);
+        return next;
+      });
+      void postThreadStatus(threadId, "reviewed").catch(() => undefined);
+    },
+    []
+  );
+
   const needsYouThreadIds = useMemo(() => {
     const out = new Set(threadsAwaitingReply);
     for (const run of combinedActiveRuns) {
@@ -4084,6 +4106,7 @@ export function App() {
       activeRuns={combinedActiveRuns}
       unreadDoneThreadIds={unreadDoneThreadIds}
       needsYouThreadIds={needsYouThreadIds}
+      threadStatuses={threadStatuses}
       unseenUpdates={unseenUpdates}
       pendingReviewItems={pendingReviewItems}
       activeWorkspaceId={activeWorkspaceId}
@@ -4508,6 +4531,7 @@ export function App() {
                   ) : (
                     <MessageList
                       messages={messages}
+                      onRunFooterSeen={handleRunFooterSeen}
                       pendingGrokRequests={pendingGrokRequests}
                       personas={personas}
                       busy={busy}

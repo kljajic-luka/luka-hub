@@ -384,11 +384,33 @@ class AgentRun {
   }
 }
 
+/** A thread run started or ended (ADR 0048 A5: the thread status follows these). */
+export type RunLifecycleEvent =
+  | { phase: "start"; threadId: string; runId: string; startedAt: string }
+  | { phase: "end"; threadId: string; runId: string; startedAt: string; status: Exclude<RunStatus, "running"> };
+
 export class RunManager {
   private readonly runs = new Map<string, AgentRun>();
   private readonly reservedThreads = new Set<string>();
+  private readonly lifecycleListeners = new Set<(event: RunLifecycleEvent) => void>();
 
   constructor(private readonly retainFinishedMs = 15 * 60 * 1000) {}
+
+  /** Called on every thread run's start and end; a listener that throws never breaks the run. */
+  onLifecycle(listener: (event: RunLifecycleEvent) => void): () => void {
+    this.lifecycleListeners.add(listener);
+    return () => this.lifecycleListeners.delete(listener);
+  }
+
+  private notifyLifecycle(event: RunLifecycleEvent): void {
+    for (const listener of this.lifecycleListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Status bookkeeping must not fail a run.
+      }
+    }
+  }
 
   /** Synchronously reserves a thread before pre-run awaits to block duplicate concurrent runs. */
   tryReserveThread(threadId: string): boolean {
@@ -417,17 +439,24 @@ export class RunManager {
     }
     const run = new AgentRun(meta);
     this.runs.set(run.id, run);
+    const threadId = meta.threadId;
+    const startedAt = run.startedAt;
+    if (threadId) this.notifyLifecycle({ phase: "start", threadId, runId: run.id, startedAt });
+    const end = (status: Exclude<RunStatus, "running">) => {
+      run.finish(status);
+      if (threadId) this.notifyLifecycle({ phase: "end", threadId, runId: run.id, startedAt, status });
+    };
     void (async () => {
       try {
         await executor((event, data) => run.emit(event, data), run.controller.signal);
-        run.finish(run.controller.signal.aborted ? "cancelled" : "done");
+        end(run.controller.signal.aborted ? "cancelled" : "done");
       } catch (err) {
         run.emit("error", {
           type: "error",
           agent: meta.agent,
           error: err instanceof Error ? err.message : "Run failed"
         });
-        run.finish(run.controller.signal.aborted ? "cancelled" : "error");
+        end(run.controller.signal.aborted ? "cancelled" : "error");
       }
     })();
     return run.snapshot();

@@ -1470,7 +1470,8 @@ export function createAppServer(deps: AppServerDeps) {
           workspaceName: opts.workspace.name,
           agentName: agentLabel,
           questionCount: Math.max(1, questions.length),
-          firstQuestion: questions[0]?.question
+          firstQuestion: questions[0]?.question,
+          wait: questions.length > 0 ? "question" : "plan"
         });
       } else if (cleanedText && !opts.suppressDoneNotification) {
         void notifications.notifyRunDone({
@@ -1704,6 +1705,22 @@ export function createAppServer(deps: AppServerDeps) {
 
   const app = new Hono<AppEnv>();
   const runs = deps.runs ?? new RunManager();
+  // Five-state thread status (ADR 0048 A5): a restart ends every live run, and each run's
+  // start and end move its thread. The end reads the reply the run saved.
+  db.threadStatus.settleAfterRestart();
+  runs.onLifecycle((event) => {
+    if (event.phase === "start") {
+      db.threadStatus.apply(event.threadId, { type: "run-started" });
+      return;
+    }
+    const error = event.status === "error" ? "The run failed" : db.threadStatus.lastError(event.threadId, event.startedAt);
+    db.threadStatus.apply(event.threadId, {
+      type: "run-finished",
+      outcome: event.status === "cancelled" ? "cancelled" : error ? "error" : "done",
+      wait: event.status === "done" ? db.threadStatus.waitOf(event.threadId) : null,
+      ...(error ? { error } : {})
+    });
+  });
   const autoRun = deps.autoRun
     ? new AutoRunService({
         ...deps.autoRun,
@@ -3153,6 +3170,7 @@ export function createAppServer(deps: AppServerDeps) {
       runs: runs.listActive().filter((r) => !isAutoRun(r.threadId)),
       needsReplyThreadIds: db.listThreadsAwaitingReply().filter((id) => !isAutoRun(id)),
       needsReply: db.listThreadQuestionPreviews().filter((q) => !isAutoRun(q.threadId)),
+      threadStatuses: db.threadStatus.list().filter((s) => !isAutoRun(s.threadId)),
       // Current values, not the namer's snapshot: a later manual rename must win.
       threadNames: threadNamer.recent().flatMap((e) => {
         const t = db.getThread(e.threadId);
@@ -5764,6 +5782,7 @@ export function createAppServer(deps: AppServerDeps) {
       questionAnswers: body.answers,
       questionAnsweredAt: new Date().toISOString()
     });
+    db.threadStatus.apply(existing.threadId, { type: "answered" });
     const msgQuestions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
     if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
       const thread = db.getThread(existing.threadId);
@@ -6974,6 +6993,18 @@ export function createAppServer(deps: AppServerDeps) {
       { turnBudget: defaultAutonomousTurnBudget }
     );
     return c.json({ baton, cancelledRun });
+  });
+
+  /** Thread status events from the client (ADR 0048 A5): the run footer was seen, or Luka dismissed it. */
+  app.post("/api/threads/:id/status", async (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) throw new HttpError(404, `Unknown thread: ${id}`);
+    const body = await readJsonBody<{ event?: string }>(c);
+    if (body.event !== "reviewed" && body.event !== "dismissed") {
+      throw new HttpError(400, "event must be reviewed or dismissed");
+    }
+    db.threadStatus.apply(id, { type: body.event });
+    return c.json({ threadId: id, ...db.threadStatus.get(id) });
   });
 
   app.post("/api/threads/:id/reviewed", (c) => {

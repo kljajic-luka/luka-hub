@@ -1319,12 +1319,32 @@ export interface ThreadNameUpdate {
   at: number;
 }
 
+/** Five-state thread status from the hub (ADR 0048 A5); threads not listed are idle. */
+export type ThreadStatus = "working" | "needs-you" | "done-unreviewed" | "error" | "idle";
+
+export interface ThreadStatusView {
+  threadId: string;
+  status: ThreadStatus;
+  /** The wait kind ("question" or "plan") or the error in a line. */
+  reason: string | null;
+  since: string;
+}
+
+export async function postThreadStatus(threadId: string, event: "reviewed" | "dismissed"): Promise<void> {
+  await apiJson(`/api/threads/${encodeURIComponent(threadId)}/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event })
+  });
+}
+
 export async function fetchRunActivity() {
   return apiJson<{
     runs: RunSnapshot[];
     needsReplyThreadIds: string[];
     /** The first open question per thread waiting for Luka (ADR 0038 sidebar). */
     needsReply?: ThreadQuestionPreview[];
+    threadStatuses?: ThreadStatusView[];
     /** Names the background namer wrote in the last few minutes (ADR 0038). */
     threadNames?: ThreadNameUpdate[];
     unseenUpdates: UnseenThreadUpdate[];

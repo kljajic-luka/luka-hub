@@ -23,6 +23,7 @@ import {
 import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
 import { migrateResearchRunsSchema, RESEARCH_RUNS_SCHEMA, ResearchRunStore } from "./research/store.js";
 import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
+import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo";
@@ -696,6 +697,7 @@ export class HubDatabase {
   private outcomeStore: OutcomeStore | null = null;
   private lessonGovernanceStore: LessonGovernanceStore | null = null;
   private researchRunStore: ResearchRunStore | null = null;
+  private threadStatusStore: ThreadStatusStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -768,6 +770,12 @@ export class HubDatabase {
   get threadStates(): ThreadStateStore {
     this.threadStateStore ??= new ThreadStateStore(this.db, (fn) => this.withWriteTx(fn));
     return this.threadStateStore;
+  }
+
+  /** Five-state thread status (ADR 0048 A5). */
+  get threadStatus(): ThreadStatusStore {
+    this.threadStatusStore ??= new ThreadStatusStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.threadStatusStore;
   }
 
   /** Gemini Deep Research runs by the Gemini Grok Bot (ADR 0044). */
@@ -991,6 +999,7 @@ export class HubDatabase {
     // The finding queue & outcome ledger for auto-runs (ADR 0032, slices 2, 5 & 6).
     this.db.exec(HANDOFF_SCHEMA);
     this.db.exec(THREAD_STATE_SCHEMA);
+    this.db.exec(THREAD_STATUS_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
@@ -1370,6 +1379,7 @@ export class HubDatabase {
       const message = mapMessage(row);
       // Same transaction: a saved turn card and its state ops never drift apart.
       this.threadStates.recordMessage(message, now);
+      if (message.role === "user") this.threadStatus.apply(message.threadId, { type: "answered" }, now);
       return message;
     });
   }
