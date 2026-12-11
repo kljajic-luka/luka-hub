@@ -7,3 +7,4 @@ dist/
 *.tsbuildinfo
 .claude/launch.json
 qa-shots/
+qa-gallery/

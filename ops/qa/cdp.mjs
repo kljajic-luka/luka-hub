@@ -75,6 +75,8 @@ export async function launchChrome(bin, profileDir, { onSpawn, startTimeoutMs = 
       "--disable-gpu",
       "--hide-scrollbars",
       "--mute-audio",
+      // GitHub's Ubuntu runners restrict the user namespaces Chrome's sandbox needs.
+      ...(process.env.CI === "true" ? ["--no-sandbox"] : []),
       "--disable-extensions",
       "--disable-background-networking",
       "about:blank"
@@ -223,13 +225,20 @@ export async function connect(wsUrl) {
       await call("Input.insertText", { text });
       await sleep(150);
     };
-    /** A real key press (Enter and Space activate buttons, Tab moves focus). Shift+Tab: "Shift+Tab". */
+    /**
+     * A real key press (Enter and Space activate buttons, Tab moves focus). Modifiers go first,
+     * joined with "+": "Shift+Tab", "Meta+k", "Alt+Meta+i" (Meta is ⌘ on the Mac).
+     */
     const press = async (combo) => {
-      const shift = combo.startsWith("Shift+");
-      const key = shift ? combo.slice(6) : combo;
-      const [code, keyCode, text] = KEYS[key] ?? [key, 0, key.length === 1 ? key : undefined];
-      const base = { key: key === "Space" ? " " : key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 };
-      await call("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...base, ...(text ? { text, unmodifiedText: text } : {}) });
+      const parts = combo.split("+");
+      const key = parts.pop();
+      const bits = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+      const modifiers = parts.reduce((m, p) => m | (bits[p] ?? 0), 0);
+      const letter = /^[a-z]$/i.test(key);
+      const [code, keyCode, text] = KEYS[key] ?? (letter ? [`Key${key.toUpperCase()}`, key.toUpperCase().charCodeAt(0), key] : [key, 0, key.length === 1 ? key : undefined]);
+      const typed = text && (modifiers & ~bits.Shift) === 0 ? text : undefined;
+      const base = { key: key === "Space" ? " " : key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers };
+      await call("Input.dispatchKeyEvent", { type: typed ? "keyDown" : "rawKeyDown", ...base, ...(typed ? { text: typed, unmodifiedText: typed } : {}) });
       await call("Input.dispatchKeyEvent", { type: "keyUp", ...base });
       await sleep(150);
     };

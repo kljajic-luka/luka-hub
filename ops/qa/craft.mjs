@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+/* global console, setTimeout, URL */
+import fs from "node:fs";
+import { rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { connect, findChrome, launchChrome } from "./cdp.mjs";
+import { idleChromaInPage, runningAnimationsInPage, sidebarRowHeightsInPage, webfontsInPage } from "./craft/browser.mjs";
+import { CHECKS } from "./craft/config.mjs";
+import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
+import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
+import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
+
+process.removeAllListeners("warning");
+
+/**
+ * The craft gate (ADR 0048): the report's acceptance checks as one command, run in CI.
+ *
+ *   npm run craft                      every check (boots a throwaway hub in headless Chrome)
+ *   npm run craft -- --static          contrast and token lint only, no browser (a second)
+ *   npm run craft -- --matrix          also print the full contrast matrix as Markdown
+ *   npm run craft -- --json FILE       write every result as JSON
+ *   npm run craft -- --update-baseline shrink ops/qa/craft/baseline.json to today's counts
+ *
+ * Which checks fail the gate lives in `ops/qa/craft/config.mjs`.
+ */
+
+const args = process.argv.slice(2);
+const has = (f) => args.includes(f);
+const valueOf = (f) => (args.includes(f) ? args[args.indexOf(f) + 1] : undefined);
+if (has("--help") || has("-h")) {
+  console.log(fs.readFileSync(new URL(import.meta.url)).toString().match(/\/\*\*\n \* The craft gate[\s\S]*?\*\//)[0]);
+  process.exit(0);
+}
+
+const results = [];
+function record(id, pass, summary, details) {
+  const cfg = CHECKS[id];
+  results.push({ id, mode: cfg.mode, until: cfg.until, pass, summary, ...(details ? { details } : {}) });
+}
+
+// ---- static: contrast matrix ----
+if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
+  const rows = contrastMatrix(ROOT);
+  const failing = rows.filter((r) => !r.pass);
+  const worst = failing.slice(0, 6).map((r) => `${r.theme} ${r.token} on ${r.surface}: ${r.missing ? `missing ${r.missing}` : `${r.ratio} < ${r.min}`}`);
+  record("contrast", failing.length === 0, `${rows.length - failing.length}/${rows.length} pairs pass`, worst.length ? worst : undefined);
+  if (has("--matrix")) console.log(`\n${matrixMarkdown(rows)}`);
+}
+
+// ---- static: token lint ----
+{
+  const hits = lintTokens(ROOT);
+  const baseline = readBaseline(ROOT);
+  if (has("--update-baseline")) {
+    const counts = countByKey(hits);
+    const raised = Object.entries(counts).filter(([k, n]) => n > (baseline[k] ?? 0));
+    if (raised.length && Object.keys(baseline).length && !has("--allow-raise")) {
+      console.error(`craft: refusing to raise the baseline for ${raised.map(([k]) => k).join(", ")}; fix them or pass --allow-raise with a reason in the PR.`);
+      process.exit(1);
+    }
+    fs.writeFileSync(path.join(ROOT, BASELINE), `${JSON.stringify({ note: "Token-lint violations that existed before their slice cleaned them (ADR 0048). Only ever shrinks.", counts }, null, 2)}\n`);
+    console.log(`craft: baseline now ${hits.length} known violation(s).`);
+  }
+  const cmp = compareToBaseline(hits, has("--update-baseline") ? countByKey(hits) : baseline);
+  const details = cmp.over.flatMap((o) => o.hits.slice(0, 4).map((h) => `${h.file}:${h.line} ${h.rule} ${h.text}`));
+  record("token-lint", cmp.over.length === 0, `${cmp.total} known (baseline ${cmp.baselineTotal}), ${cmp.over.reduce((a, o) => a + o.count - o.baseline, 0)} new`, details.length ? details : undefined);
+}
+
+// ---- browser checks ----
+const browserIds = ["idle-chroma", "webfonts", "keyboard-motion", "sidebar-row-height", "stream-shift"];
+const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
+if (wantBrowser) {
+  const chromeBin = findChrome();
+  if (!chromeBin) {
+    if (process.env.CI === "true") {
+      console.error("craft: no Chrome found in CI.");
+      process.exit(1);
+    }
+    for (const id of browserIds) if (CHECKS[id].mode !== "skip") record(id, true, "not run: no Chrome on this machine (set CHROME_BIN)");
+  } else {
+    await runBrowser(chromeBin);
+  }
+}
+
+async function runBrowser(chromeBin) {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-craft-out-"));
+  console.log(`craft: build ${ensureBuild(out)}`);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-craft-"));
+  let hub;
+  let chrome;
+  let browser;
+  const stop = () => {
+    hub?.child.kill("SIGKILL");
+    chrome?.kill("SIGKILL");
+  };
+  process.on("exit", stop);
+  try {
+    hub = await bootHub(scratch, {});
+    const { wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c) });
+    browser = await connect(wsUrl);
+    const open = async (theme) => {
+      const page = await browser.page();
+      await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+      await page.setMedia({ theme, reducedMotion: false });
+      await page.goto(`${hub.base}/`);
+      await page.waitFor("#root > *", 15_000);
+      await page.sleep(900);
+      return page;
+    };
+    const fn = (f) => `(${f.toString()})()`;
+
+    if (CHECKS["idle-chroma"].mode !== "skip") {
+      const found = [];
+      for (const theme of ["dark", "light"]) {
+        const page = await open(theme);
+        for (const h of await page.evaluate(fn(idleChromaInPage))) found.push(`${theme} ${h.what} C=${h.chroma} ${h.el} "${h.text}"`);
+        await page.close();
+      }
+      record("idle-chroma", found.length === 0, `${found.length} saturated region(s) at rest`, found.length ? found.slice(0, 12) : undefined);
+    }
+
+    if (CHECKS.webfonts.mode !== "skip") {
+      const page = await open("dark");
+      const { requests, faces } = await page.evaluate(fn(webfontsInPage));
+      record("webfonts", requests.length === 0, `${requests.length} webfont request(s)`, requests.length || faces.length ? [...requests, ...faces.map((f) => `face ${f}`)] : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["keyboard-motion"].mode !== "skip") {
+      const page = await open("dark");
+      const found = [];
+      const after = async (label, keys) => {
+        for (const k of keys) await page.press(k);
+        await page.sleep(40);
+        for (const a of await page.evaluate(fn(runningAnimationsInPage))) found.push(`${label}: ${a}`);
+        await page.press("Escape").catch(() => undefined);
+        await page.sleep(400);
+      };
+      await after("⌘K", ["Meta+k"]);
+      await page.evaluate(`(() => { const el = document.querySelector('aside button, aside a'); el && el.focus(); return true; })()`);
+      await after("↓", ["ArrowDown"]);
+      await after("↑", ["ArrowUp"]);
+      await after("⌥⌘I", ["Alt+Meta+i"]);
+      record("keyboard-motion", found.length === 0, `${found.length} running animation(s) after keyboard actions`, found.length ? found.slice(0, 10) : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["sidebar-row-height"].mode !== "skip") {
+      const page = await open("dark");
+      const heights = await page.evaluate(fn(sidebarRowHeightsInPage));
+      const off = heights.filter((h) => Math.abs(h - 28) > 0.5);
+      record("sidebar-row-height", heights.length > 0 && off.length === 0, heights.length ? `${heights.length} row(s), ${off.length} not 28 px` : "no [data-craft=sidebar-row] rows found", off.length ? [`heights: ${[...new Set(off)].join(", ")}`] : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["stream-shift"].mode !== "skip") {
+      record("stream-shift", false, "not implemented yet (Phase C adds the fixture stream)");
+    }
+  } catch (err) {
+    for (const id of browserIds) {
+      if (CHECKS[id].mode !== "skip" && !results.some((r) => r.id === id)) record(id, false, `browser run failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+    }
+  } finally {
+    await browser?.shutdown();
+    browser?.close();
+    stop();
+    await new Promise((r) => setTimeout(r, 200));
+    await rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }).catch(() => undefined);
+    await rm(out, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+// ---- summary ----
+for (const [id, cfg] of Object.entries(CHECKS)) {
+  if (cfg.mode === "skip" && !results.some((r) => r.id === id)) results.push({ id, mode: "skip", until: cfg.until, pass: true, summary: `turns on in ${cfg.until}` });
+}
+results.sort((a, b) => Object.keys(CHECKS).indexOf(a.id) - Object.keys(CHECKS).indexOf(b.id));
+let failed = false;
+for (const r of results) {
+  const status = r.mode === "skip" ? "skip" : r.pass ? "ok" : r.mode === "enforce" ? "FAIL" : "note";
+  if (status === "FAIL") failed = true;
+  const tag = r.mode === "report" ? ` (report until ${r.until})` : "";
+  console.log(`${status.padEnd(4)} ${r.id.padEnd(19)} ${r.summary}${tag}`);
+  if (r.details && status !== "skip") for (const d of r.details) console.log(`       ${d}`);
+}
+if (valueOf("--json")) fs.writeFileSync(path.resolve(valueOf("--json")), `${JSON.stringify({ at: new Date().toISOString(), results }, null, 2)}\n`);
+console.log(failed ? "craft: FAILED" : "craft: passed");
+process.exit(failed ? 1 : 0);

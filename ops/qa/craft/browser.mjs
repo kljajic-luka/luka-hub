@@ -1,0 +1,97 @@
+/* global document, window, getComputedStyle, performance, SVGElement */
+
+/**
+ * In-page craft checks (ADR 0048). Each function runs inside the hub page through CDP
+ * `evaluate`, so it must be self-contained (no imports, no closures).
+ */
+
+/**
+ * Saturated colour at rest (principle P1): every visible element's text, background, border
+ * and SVG paint, converted to OKLCH. Anything with chroma > 0.08 counts, except inside
+ * `[data-craft-allow-color]` (identity art such as the companion, the attention colour where
+ * something needs Luka) and the focused element's ring.
+ */
+export function idleChromaInPage() {
+  const toLin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const chroma = (str) => {
+    const m = str && str.match(/rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?/);
+    const s = str && str.match(/color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)(?:\s*\/\s*([\d.]+))?/);
+    const o = str && str.match(/oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?/);
+    if (o) {
+      const a = o[4] === undefined ? 1 : o[4].endsWith("%") ? parseFloat(o[4]) / 100 : parseFloat(o[4]);
+      return { C: parseFloat(o[2]), a };
+    }
+    let r;
+    let g;
+    let b;
+    let a;
+    if (m) [r, g, b, a] = [m[1] / 255, m[2] / 255, m[3] / 255, m[4] === undefined ? 1 : +m[4]];
+    else if (s) [r, g, b, a] = [+s[1], +s[2], +s[3], s[4] === undefined ? 1 : +s[4]];
+    else return null;
+    const [lr, lg, lb] = [r, g, b].map(toLin);
+    const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+    const mm = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+    const ss = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+    const A = 1.9779984951 * l - 2.428592205 * mm + 0.4505937099 * ss;
+    const B = 0.0259040371 * l + 0.7827717662 * mm - 0.808675766 * ss;
+    return { C: Math.hypot(A, B), a };
+  };
+  const hits = [];
+  for (const el of document.querySelectorAll("body *")) {
+    if (el.closest("[data-craft-allow-color]")) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1 || rect.bottom < 0 || rect.top > window.innerHeight) continue;
+    const st = getComputedStyle(el);
+    if (st.visibility === "hidden" || parseFloat(st.opacity) < 0.05) continue;
+    const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+    const paints = [["background", st.backgroundColor]];
+    if (hasText) paints.push(["text", st.color]);
+    if (parseFloat(st.borderTopWidth) > 0 || parseFloat(st.borderLeftWidth) > 0) paints.push(["border", st.borderTopColor]);
+    if (el instanceof SVGElement) {
+      if (st.fill && st.fill !== "none") paints.push(["fill", st.fill]);
+      if (st.stroke && st.stroke !== "none") paints.push(["stroke", st.stroke]);
+    }
+    for (const [what, value] of paints) {
+      const c = chroma(value);
+      if (c && c.a > 0.1 && c.C > 0.08) {
+        hits.push({ what, value, chroma: Math.round(c.C * 1000) / 1000, el: `${el.tagName.toLowerCase()}${el.className && typeof el.className === "string" ? `.${el.className.trim().split(/\s+/).slice(0, 3).join(".")}` : ""}`, text: (el.textContent || el.getAttribute("aria-label") || "").trim().slice(0, 40) });
+        break;
+      }
+    }
+    if (hits.length >= 40) break;
+  }
+  return hits;
+}
+
+/** Webfont requests and non-system faces in use (report 4.2: 0 webfont requests). */
+export function webfontsInPage() {
+  const requests = performance
+    .getEntriesByType("resource")
+    .map((e) => e.name)
+    .filter((n) => /\.(woff2?|ttf|otf)(\?|$)/i.test(n) || /fonts\.(googleapis|gstatic)\.com/.test(n));
+  const faces = [...(document.fonts || [])].filter((f) => f.status === "loaded").map((f) => f.family);
+  return { requests, faces };
+}
+
+/** Running animations right now, minus the ones in `ignore` (spinners already on screen). */
+export function runningAnimationsInPage() {
+  return document
+    .getAnimations()
+    .filter((a) => a.playState === "running")
+    .filter((a) => {
+      const t = a.effect && a.effect.target;
+      const timing = a.effect && a.effect.getTiming ? a.effect.getTiming() : {};
+      return timing.iterations !== Infinity && !(t && t.closest && t.closest("[data-craft-allow-motion]"));
+    })
+    .map((a) => {
+      const t = a.effect && a.effect.target;
+      return `${a.constructor.name}:${a.animationName || a.transitionProperty || "waapi"} on ${t ? t.tagName.toLowerCase() + (t.getAttribute("aria-label") ? `[${t.getAttribute("aria-label")}]` : "") : "?"}`;
+    });
+}
+
+/** Heights of the sidebar's thread rows (`[data-craft="sidebar-row"]`, report 5.2: 28 px). */
+export function sidebarRowHeightsInPage() {
+  return [...document.querySelectorAll('[data-craft="sidebar-row"]')]
+    .map((el) => Math.round(el.getBoundingClientRect().height * 10) / 10)
+    .filter((h) => h > 0);
+}

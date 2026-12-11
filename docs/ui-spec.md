@@ -11,6 +11,9 @@ This specification defines the single unified PWA frontend (`apps/web`) served o
 
 Supersedes the original "Monochrome Studio" tokens and the per-agent accent colours. The aim is a calm, premium tool: monochrome surfaces, one accent, almost no borders, readable type. Tokens live in `apps/web/src/styles.css` (`:root` / `:root.light`).
 
+### Proof: the craft gate (ADR 0048)
+`npm run craft` checks the design system on every PR (CI step "Craft gate"): the contrast matrix of every text token on every surface it is used on (text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light), a token lint against raw colours and ad-hoc radii in `apps/web/src` (`ops/qa/craft/baseline.json` holds old violations and only shrinks), saturated colour at rest, webfont requests, running animations after keyboard actions, sidebar row height and first-line shift while streaming. Which checks fail the gate is in `ops/qa/craft/config.mjs`; a check for a surface not built yet stays `skip` or `report` until its slice. `npm run craft:gallery -- --slice <name> --publish` takes before/after shots (1440 and 390 px, dark and light) and writes a PR-ready table whose images live on the never-merged `chore/craft-gallery` branch.
+
 ### Palette (monochrome + one accent)
 | Token | Dark | Light |
 |---|---|---|

@@ -12,6 +12,7 @@
 - [ ] `npm run lint`
 - [ ] `npm test`
 - [ ] `npm run build`
+- [ ] `npm run craft` (UI changes: paste the `npm run craft:gallery -- --slice <name> --publish` table below)
 - [ ] Checked in the browser (say what), or not needed
 
 ## Notes for review
