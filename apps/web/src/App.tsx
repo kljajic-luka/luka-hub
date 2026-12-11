@@ -131,6 +131,9 @@ const LazyDiffDrawer = lazy(() =>
 const LazyDistillReviewSheet = lazy(() =>
   import("./components/DistillReviewSheet.tsx").then((m) => ({ default: m.DistillReviewSheet }))
 );
+const LazyChangesReview = lazy(() =>
+  import("./components/inspector/ChangesReview.tsx").then((m) => ({ default: m.ChangesReview }))
+);
 const LazyInspectorPanel = lazy(() =>
   import("./components/InspectorPanel.tsx").then((m) => ({ default: m.InspectorPanel }))
 );
@@ -3646,7 +3649,7 @@ export function App() {
       }),
     []
   );
-  const openDiff = useCallback((filePath: string | null = null) => {
+  const openDiffDrawer = useCallback((filePath: string | null = null) => {
     setDiffInitialFile(filePath);
     setDiffDrawerOpen(true);
   }, []);
@@ -3666,6 +3669,16 @@ export function App() {
     },
     [inspector.setView, inspector.setOpen, inspectorLayoutMode]
   );
+  // Edit chips, the run footer, the changes pill and ⌘⇧D land in the Changes drill-in (ADR 0048 D3).
+  const [reviewFocus, setReviewFocus] = useState<{ path: string | null; at: number }>({ path: null, at: 0 });
+  const openChanges = useCallback(
+    (filePath: string | null = null) => {
+      setReviewFocus({ path: filePath, at: Date.now() });
+      openInspector("changes");
+    },
+    [openInspector]
+  );
+
   const toggleInspectorFromKeyboard = useCallback(() => {
     if (inspectorLayoutMode === "sheet") setMobileInspectorOpen((v) => !v);
     else inspector.toggle("keyboard");
@@ -3681,6 +3694,7 @@ export function App() {
       if (!shortcut) return;
       e.preventDefault();
       if (shortcut.kind === "toggle") toggleInspectorFromKeyboard();
+      else if (shortcut.kind === "changes") openChanges(null);
       else openInspector(shortcut.view);
     };
     window.addEventListener("keydown", onKey);
@@ -3688,7 +3702,7 @@ export function App() {
       window.removeEventListener("keydown", onKey);
       delete win.__lukaToggleInspector;
     };
-  }, [toggleInspectorFromKeyboard, openInspector]);
+  }, [toggleInspectorFromKeyboard, openInspector, openChanges]);
 
   const changedCount =
     activeWorkspace.kind === "repo" ? (gitStatus?.changedCount ?? 0) : 0;
@@ -4113,14 +4127,14 @@ export function App() {
       }
       const hasDiff = gitFilesRef.current?.some((f) => f.path === relPath);
       if (hasDiff) {
-        openDiff(relPath);
+        openChanges(relPath);
         return;
       }
       void copyToClipboard(relPath).then((ok) => {
         showToast(ok ? `Copied path: ${relPath}` : relPath, ok ? "success" : "info");
       });
     },
-    [openDiff, showToast]
+    [openChanges, showToast]
   );
 
   // A file opened from one thread should not stay open over another.
@@ -4327,7 +4341,7 @@ export function App() {
         onJumpToBottom={jumpToLatest}
         onJumpToQuestions={() => jumpToQuestion()}
         composerTyping={composerTyping}
-        onOpenFileDiff={(filePath) => openDiff(filePath)}
+        onOpenFileDiff={(filePath) => openChanges(filePath)}
         onOpenMascotLab={mascotLabAllowed ? openMascotLab : undefined}
       />
     );
@@ -4426,12 +4440,29 @@ export function App() {
     };
   }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, gitStatus, messages, threads]);
 
+  const lastTurnPaths = useMemo(() => lastTurnChangedFiles(messages).map((f) => f.path), [messages]);
+  const gitFilesKey = (gitStatus?.files ?? []).map((f) => `${f.path}:${f.additions}:${f.deletions}:${f.staged ? 1 : 0}`).join("|");
+  const changesReview =
+    activeWorkspace.kind === "repo" ? (
+      <LazyChangesReview
+        key={activeThreadId ?? activeWorkspaceId}
+        workspaceId={activeWorkspaceId}
+        threadId={activeThreadId}
+        lastTurnPaths={lastTurnPaths}
+        changedPaths={(gitStatus?.files ?? []).map((f) => f.path)}
+        refreshKey={`${gitFilesKey}#${reviewFocus.at}`}
+        focusFile={reviewFocus.path}
+        onOpenCommit={() => openDiffDrawer(null)}
+      />
+    ) : undefined;
+
   const renderInspector = (onClose?: () => void) => (
     <Suspense fallback={null}>
       <LazyInspectorPanel
         view={inspector.view}
         onViewChange={inspector.setView}
         overview={inspectorOverview}
+        changesReview={changesReview}
         onStopRun={(runId) => void cancelRun(runId).catch(() => showToast("Could not stop the run"))}
         contextData={contextData}
         decisions={decisions}
@@ -4450,7 +4481,7 @@ export function App() {
         alwaysEdit={alwaysEdit}
         savedToken={getSavedToken()}
         onSyncBrain={handleSyncBrain}
-        onOpenDiffDrawer={(filePath) => openDiff(filePath ?? null)}
+        onOpenDiffDrawer={(filePath) => openDiffDrawer(filePath ?? null)}
         onOpenCapture={(kind) => {
           setCaptureDraft({ kind });
           setCaptureModalOpen(true);
@@ -4590,7 +4621,7 @@ export function App() {
               {viewMode === "thread" && changedCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => openDiff(null)}
+                  onClick={() => openChanges(null)}
                   title={`Review ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${totalAdditions} −${totalDeletions})`}
                   className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg sm:gap-1.5 sm:px-2.5 sm:text-meta"
                 >
@@ -4611,7 +4642,7 @@ export function App() {
               {viewMode === "thread" && changedCount === 0 && aheadCommits > 0 && (
                 <button
                   type="button"
-                  onClick={() => openDiff(null)}
+                  onClick={() => openChanges(null)}
                   title={`${aheadCommits} ${aheadCommits === 1 ? "commit" : "commits"} ahead of ${gitStatus?.targetBranch ?? "main"} — review and merge`}
                   aria-label={`Review and merge ${aheadCommits} committed ${aheadCommits === 1 ? "change" : "changes"}`}
                   className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-diff-add-bg px-2 text-meta font-medium text-success-fg transition-colors hover:opacity-90 sm:px-2.5 sm:text-meta"
@@ -4771,7 +4802,7 @@ export function App() {
               forgetScrollPosition(thread.id);
               focusResumedThreadRef.current = false;
               void handleSelectThread(thread);
-              openDiff(null);
+              openDiffDrawer(null);
             }}
             onReviewProposals={(scope) => void openReviewForScope(scope)}
             brainSyncStatus={brainSyncStatus}
@@ -4874,7 +4905,7 @@ export function App() {
                       onCaptureFromMessage={handleCaptureFromMessage}
                       onCopyForGrok={grokBotOff ? undefined : handleCopyForGrok}
                       onSubmitGrokReply={handleSubmitGrokReply}
-                      onOpenFileDiff={openDiff}
+                      onOpenFileDiff={openChanges}
                       onOpenOutput={openOutputPreview}
                       gitFiles={gitStatus?.files}
                       agyAccounts={agyAccountSnap?.agyAccounts}
@@ -5145,7 +5176,7 @@ export function App() {
                       onSelectPersona={(pid) => setSelectedPersona(pid)}
                       onToggleMode={(m) => void handleToggleMode(m)}
                       onQuickHandoff={(to) => void handleQuickHandoff(to)}
-                      onOpenWorktreeDiff={() => openDiff(null)}
+                      onOpenWorktreeDiff={() => openChanges(null)}
                       accounts={accountsState.accounts ?? []}
                       compactLabel={showAccountControls ? compactSelectionLabel(accountsState, selectedAgent) : null}
                       onPickModel={(agent, model) => void accountsState.select(agent, { model })}
@@ -5242,6 +5273,7 @@ export function App() {
           width={inspector.width}
           layout={inspectorLayoutMode}
           animate={inspector.animate}
+          wide={inspector.view === "changes" && activeWorkspace.kind === "repo"}
           onResize={inspector.resize}
           onResizeEnd={inspector.resizeEnd}
         >
@@ -5349,7 +5381,7 @@ export function App() {
             }}
             onOpenOutputs={() => openInspector("files")}
             pendingReviewCount={viewMode === "hub" ? pendingReviewItems.length : reviewItems.length}
-            onOpenDiffDrawer={() => openDiff(null)}
+            onOpenDiffDrawer={() => openChanges(null)}
             onSyncBrain={() => void handleSyncBrain("sync", false)}
             onToggleTheme={toggleTheme}
             soundEnabled={soundEnabled}
@@ -5492,7 +5524,7 @@ export function App() {
             onClose={() => setMarkdownFile(null)}
             onOpenDiff={(p) => {
               setMarkdownFile(null);
-              openDiff(p);
+              openChanges(p);
             }}
             onStartThread={(text, title) => {
               setMarkdownFile(null);

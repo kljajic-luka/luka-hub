@@ -68,5 +68,7 @@ describe("inspector prefs (ADR 0048 D1)", () => {
     expect(inspectorShortcut(key("Digit5", { altKey: true, metaKey: true }))).toBeNull();
     expect(inspectorShortcut(key("KeyI", { metaKey: true }))).toBeNull();
     expect(inspectorShortcut(key("KeyI", { altKey: true, metaKey: true, shiftKey: true }))).toBeNull();
+    expect(inspectorShortcut(key("KeyD", { metaKey: true, shiftKey: true }))).toEqual({ kind: "changes" });
+    expect(inspectorShortcut(key("KeyD", { metaKey: true }))).toBeNull();
   });
 });

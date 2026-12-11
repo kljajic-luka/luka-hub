@@ -7488,6 +7488,26 @@ export function createAppServer(deps: AppServerDeps) {
     const filePath = c.req.query("filePath") || undefined;
     const staged = c.req.query("staged") === "1" || c.req.query("staged") === "true";
     const { workspace, thread, targetDir } = await resolveRepoGitDir({ workspaceId, threadId });
+    // Branch scope (ADR 0048 D3): everything committed on this branch since it left the default branch.
+    if (c.req.query("scope") === "branch") {
+      const baseBranch = await getHeadBranch(workspace.path);
+      const sourceBranch =
+        thread?.worktreePath && thread.worktreeBranch && targetDir === thread.worktreePath
+          ? thread.worktreeBranch
+          : (await getGitStatus(targetDir)).branch;
+      const same = !sourceBranch || sourceBranch === baseBranch || sourceBranch === "HEAD";
+      const committed = same
+        ? { diff: "", files: [] as FileChangeSummary[], truncated: false }
+        : await getBranchDiff({ repoPath: workspace.path, targetBranch: baseBranch, sourceBranch, filePath });
+      return c.json({
+        workspaceId: workspace.id,
+        threadId: thread?.id ?? null,
+        scope: "branch",
+        baseBranch,
+        sourceBranch: sourceBranch ?? null,
+        ...committed
+      });
+    }
     const diff = await getGitDiff(targetDir, { filePath, staged });
     const hasActiveWorktree = Boolean(
       thread?.worktreePath && thread?.worktreeBranch && targetDir === thread.worktreePath

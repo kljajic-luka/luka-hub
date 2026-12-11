@@ -1,6 +1,7 @@
 import type { IntentCard, TidyChip } from "./utils/promptTidy.ts";
 import type {
   AccountAgentId,
+  FileChangeSummary,
   ProjectColor,
   InteractiveQuestion,
   AccountSnapshot,
@@ -736,6 +737,20 @@ export async function fetchGitDiff(opts: {
   if (opts.filePath) params.set("filePath", opts.filePath);
   if (opts.staged) params.set("staged", "1");
   return apiJson<GitDiffResult>(`/api/git/diff?${params.toString()}`);
+}
+
+/** Everything committed on the thread's branch since it left the default branch (ADR 0048 D3). */
+export async function fetchBranchDiff(opts: { workspaceId?: string; threadId?: string }): Promise<{
+  diff: string;
+  files: FileChangeSummary[];
+  truncated: boolean;
+  baseBranch: string;
+  sourceBranch: string | null;
+}> {
+  const params = new URLSearchParams({ scope: "branch" });
+  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
+  if (opts.threadId) params.set("threadId", opts.threadId);
+  return apiJson(`/api/git/diff?${params.toString()}`);
 }
 
 export async function fetchGitFile(opts: {
