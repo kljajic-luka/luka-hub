@@ -220,6 +220,7 @@ import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
 import { CompanySweeps, type CompanySweepsOptions } from "./company/scheduler.js";
+import { registerCompanyRoutes } from "./company/routes.js";
 import { AutoRunService, type AutoRunServiceOptions } from "./autoRun/service.js";
 import {
   getBranchPrStatus,
@@ -7105,6 +7106,7 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   registerWatchRoutes(app, deps.watch);
+  registerCompanyRoutes(app, deps.companySweeps);
   registerAutoRunRoutes(app, autoRun, { heartbeatMs });
   registerFindingRoutes(app, db, autoRun);
 
