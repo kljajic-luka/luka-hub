@@ -98,6 +98,14 @@ Every thread is in exactly one state, decided by the hub (`apps/server/src/threa
 - **Projects:** names in 600, no icon tiles. An optional 6 px colour dot sits in the status slot when Luka picks one (⋯ on the project row; iris, blue, teal, green, rose, slate; never amber). The trailing glyph shows the project's most urgent thread state. Uncommitted changes, branches to merge, proposals and pending Grok replies are in the tooltip, never in colour.
 - **Colour at rest:** amber marks Needs you; the red `!` and project dots are allowed colour (`data-craft-allow-color`), everything else is grey. The craft gate checks 28 px rows and no other colour at rest against a sample hub that has every state.
 
+### Needs you and Running (ADR 0048 B2, report 5.2)
+- **Top of the sidebar:** a **Needs you** row (amber dot, amber count) and a **Running** row (spinner, grey count) sit above the project tree, each with its threads under it, oldest first. Both hide when empty. Errors are not counted as Needs you; they stay in their project with the red `!`.
+- **Project tree:** a chevron opens or closes a project (remembered). The active project and any project with a non-idle thread start open. A closed project shows its most urgent thread state in the trailing slot, so status bubbles up. An open project lists up to 8 threads, then "Show N older…".
+- **⌘⌥A** opens the next thread that needs you, oldest first, and wraps around. With none it says "Nothing needs you right now".
+- **Dock and iPhone badge:** the number of threads that need you. The Mac shell polls `GET /api/needs-you` every 15 s, so the badge stays right with the window closed; the web app also posts the count over the bridge (`needsYou`). The iPhone app sets the app icon badge when badges are allowed.
+- **Home:** the same Needs you and Running lists open Home, above the inbox (whose chip is now **Follow up**).
+- **`GET /api/needs-you`** returns `{count, items}`; each item has the thread, project, wait (`question` or `plan`), a one-line detail and since when it has waited.
+
 A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
 
 ### Craft Lab (ADR 0048 A6)

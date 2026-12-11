@@ -151,7 +151,7 @@ You're starting Phase B (clarity) of the premium craft redesign of Luka Hub: the
 
 **Lessons from Phase A:**
 - WebKit doesn't run `requestAnimationFrame` in a window it thinks nobody can see, including a window at alpha 0. The Mac shell turns occlusion detection off until reveal. Anything native that waits on the page must be measured, not assumed.
-- There's no Xcode on this MacBook (Command Line Tools only), so the iPhone changes from A4 and A7 were never compiled. Before B2 touches `apps/ios`, build the iPhone app on the Mac mini or in a simulator, and fix whatever A4 and A7 broke, in its own PR.
+- Sessions run on the Mac mini, which has Xcode 27.2 (selected with `xcode-select`), the iOS 27.2 simulator and `xcodegen`, so the iPhone app builds and runs in a simulator here. Phase A wrongly assumed there was no Xcode and never compiled the iPhone changes from A4 and A7. Phase B built them: both compiled, and the build exposed a real bug where the iPhone app stayed light in dark mode (fixed in #131).
 - File-rewriting code needs a test against the real file. The Craft Lab writer passed on a toy stylesheet and failed on `:root,\n[data-theme="dark"] {`. Run one real end-to-end before calling a slice done.
 - The gallery's sample hub shows the "Done" group only after its async worktree poll. If before and after differ there, it's timing, not your change.
 - Locally, `apps/server/test/researchSlice2.test.ts` sometimes times out under load. It passes on its own and in CI.

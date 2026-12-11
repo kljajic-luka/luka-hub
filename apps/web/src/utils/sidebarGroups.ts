@@ -62,7 +62,8 @@ export interface SidebarRow {
 }
 
 export interface SidebarGroup {
-  id: SidebarGroupId;
+  /** A status group (`needs`, `working`, …) or a project (`project:<id>`). */
+  id: string;
   label: string;
   rows: SidebarRow[];
 }
@@ -210,19 +211,20 @@ export function buildSidebarGroups(threads: readonly ThreadRecord[], s: SidebarS
 /** Where each row sat when the pointer or keyboard focus entered the list. */
 export interface SidebarPlacement {
   order: string[];
-  groupOf: Record<string, SidebarGroupId>;
+  groupOf: Record<string, string>;
+  groups: Array<{ id: string; label: string }>;
 }
 
 export function placementOf(groups: readonly SidebarGroup[]): SidebarPlacement {
   const order: string[] = [];
-  const groupOf: Record<string, SidebarGroupId> = {};
+  const groupOf: Record<string, string> = {};
   for (const g of groups) {
     for (const r of g.rows) {
       order.push(r.thread.id);
       groupOf[r.thread.id] = g.id;
     }
   }
-  return { order, groupOf };
+  return { order, groupOf, groups: groups.map((g) => ({ id: g.id, label: g.label })) };
 }
 
 /**
@@ -233,25 +235,30 @@ export function placementOf(groups: readonly SidebarGroup[]): SidebarPlacement {
 export function holdSidebarPlacement(held: SidebarPlacement, next: readonly SidebarGroup[]): SidebarGroup[] {
   const rows = new Map<string, SidebarRow>();
   for (const g of next) for (const r of g.rows) rows.set(r.thread.id, r);
-  const buckets: Record<SidebarGroupId, SidebarRow[]> = { needs: [], working: [], done: [], earlier: [] };
+  const labels = new Map<string, string>();
+  for (const g of held.groups) labels.set(g.id, g.label);
+  for (const g of next) labels.set(g.id, g.label);
+  const order = [...held.groups.map((g) => g.id), ...next.map((g) => g.id).filter((id) => !held.groups.some((h) => h.id === id))];
+  const buckets = new Map<string, SidebarRow[]>(order.map((id) => [id, []]));
   const placed = new Set<string>();
   for (const id of held.order) {
     const row = rows.get(id);
     const group = held.groupOf[id];
     if (!row || !group) continue;
-    buckets[group].push(row);
+    buckets.get(group)!.push(row);
     placed.add(id);
   }
   for (const g of next) {
     for (const r of g.rows) {
-      if (!placed.has(r.thread.id)) buckets[g.id].push(r);
+      if (!placed.has(r.thread.id)) buckets.get(g.id)!.push(r);
     }
   }
-  return GROUP_ORDER.filter((id) => buckets[id].length > 0).map((id) => ({
-    id,
-    label: SIDEBAR_GROUP_LABELS[id],
-    rows: buckets[id]
-  }));
+  return order.filter((id) => buckets.get(id)!.length > 0).map((id) => ({ id, label: labels.get(id) ?? id, rows: buckets.get(id)! }));
+}
+
+/** Newest first, for a project's own thread list. */
+export function sortByRecent(rows: SidebarRow[]): SidebarRow[] {
+  return rows.sort(byRecent);
 }
 
 /** "2m", "1h", "3d"; under a minute "now". */

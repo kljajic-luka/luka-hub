@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 import WebKit
 
 /// `window.webkit.messageHandlers.lukaApp` (ADR 0023): small fire-and-forget calls from the page.
@@ -8,6 +9,7 @@ import WebKit
 /// | haptic | `kind`: light, medium, selection, success, warning, error    | plays it if Haptics is on      |
 /// | theme  | `theme`: light, dark or system (no saved choice)             | status bar and app background  |
 /// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
+/// | needsYou | `count`                                                  | app icon badge (ADR 0048 B2)   |
 /// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
 ///
 /// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
@@ -67,10 +69,21 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       onFirstPaint?()
     case "craftSnapshot":
       if let webView = message.webView { snapshot(body, in: webView) }
+    case "needsYou":
+      if let count = body["count"] as? Int { setBadge(count) }
     case "theme":
       if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
     default:
       break
+    }
+  }
+
+  /// The app icon badge is the Needs-you count (ADR 0048 B2), only when Luka allowed badges.
+  private func setBadge(_ count: Int) {
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+      guard settings.badgeSetting == .enabled else { return }
+      center.setBadgeCount(max(0, count)) { _ in }
     }
   }
 

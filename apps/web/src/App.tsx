@@ -97,6 +97,7 @@ import type { InspectorTab } from "./components/InspectorPanel.tsx";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
+import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.ts";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
 import { CopyFieldButton } from "./components/CopyFieldButton.tsx";
@@ -3882,6 +3883,36 @@ export function App() {
     return out;
   }, [threadsAwaitingReply, combinedActiveRuns]);
 
+  // Needs you and Running from the hub's status store (ADR 0048 B2): ⌘⌥A, Home and the badges.
+  const statusQueue = useMemo(() => {
+    const running = new Map<string, RunSnapshot>();
+    for (const run of combinedActiveRuns) if (run.status === "running" && run.threadId) running.set(run.threadId, run);
+    return statusQueues(visibleThreads, { running, statuses: threadStatuses, questions: threadQuestions });
+  }, [combinedActiveRuns, visibleThreads, threadStatuses, threadQuestions]);
+
+  // ⌘⌥A (Codex's binding): the next thread that needs Luka, oldest wait first, wrapping.
+  const statusQueueRef = useRef(statusQueue);
+  const handleSelectThreadRef = useRef(handleSelectThread);
+  handleSelectThreadRef.current = handleSelectThread;
+  statusQueueRef.current = statusQueue;
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.code !== "KeyA" || !e.altKey || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
+      e.preventDefault();
+      const current = viewModeRef.current === "thread" ? activeThreadIdRef.current : null;
+      const next = nextNeedsYou(statusQueueRef.current.needsYou, current);
+      if (next) void handleSelectThreadRef.current(next);
+      else showToast(statusQueueRef.current.needsYou.length ? "This is the only thread that needs you" : "Nothing needs you right now");
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showToast]);
+
+  // The Dock (Mac) and app icon (iPhone) badge: the Needs-you count, nothing else.
+  useEffect(() => {
+    postNeedsYouBadge(statusQueue.needsYou.length);
+  }, [statusQueue.needsYou.length]);
+
   const worktreesByThread = useMemo(() => {
     const map: Record<string, ThreadWorktreeSummary> = {};
     for (const ws of workspaces) {
@@ -3915,6 +3946,12 @@ export function App() {
       pendingReviews: pendingReviewsByThread
     });
   }, [viewMode, visibleThreads, draftsByThread, needsYouThreadIds, unreadDoneThreadIds, combinedActiveRuns, unseenUpdates, worktreesByThread, pendingReviewsByThread]);
+
+  // Home's inbox leaves out what the Needs you and Running lists above it already show.
+  const inboxThreads = useMemo(() => {
+    const shown = new Set([...statusQueue.needsYou, ...statusQueue.running].map((r) => r.thread.id));
+    return resumableThreads.filter((r) => !shown.has(r.thread.id));
+  }, [resumableThreads, statusQueue]);
 
   const openReviewForScope = useCallback(
     async (scope: { workspaceId: string; threadId?: string | null }) => {
@@ -4538,7 +4575,11 @@ export function App() {
             workspaces={workspaces}
             discovered={discovered}
             threads={visibleThreads}
-            resumableThreads={resumableThreads}
+            resumableThreads={inboxThreads}
+            statusQueues={statusQueue}
+            onOpenThread={(t) => {
+              void handleSelectThread(t);
+            }}
             pendingReviewItems={pendingReviewItems}
             openedBriefDate={openedBriefDate}
             autoRunState={autoRunState}

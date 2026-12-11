@@ -59,4 +59,30 @@ export default async function ({ page, width, assert, control }) {
     assert.ok(rows.some((r) => r.state === "needs-you" && /Plan waiting for your approval/.test(r.title)), "plan wait is Needs you");
     for (const r of rows) assert.equal(r.height, desktop ? 28 : 44, `${r.state} row height`);
   });
+
+  await control("Needs you and Running counts match the hub's status store (B2)", async () => {
+    const counts = await page.evaluate(`(() => {
+      const head = (label) => [...document.querySelectorAll(${JSON.stringify(`${scope} h3 button`)})].find((b) => b.innerText.trim().startsWith(label));
+      const n = (label) => { const b = head(label); return b ? Number((b.innerText.match(/(\\d+)\\s*$/) || [])[1]) : 0; };
+      return { needs: n("Needs you"), running: n("Running") };
+    })()`);
+    const hub = await page.evaluate(`fetch("/api/needs-you").then((r) => r.json())`);
+    assert.equal(counts.needs, hub.count, "Needs you count equals /api/needs-you");
+    assert.equal(counts.needs, 2, "the seeded question and plan wait");
+    assert.equal(counts.running, 1, "the faked live run");
+  });
+  if (desktop) {
+    await control("⌘⌥A visits waiting threads oldest first, then wraps", async () => {
+      const current = () => page.evaluate(`(document.querySelector('aside [aria-current="page"]') || {}).innerText || ""`);
+      const visited = [];
+      for (let i = 0; i < 3; i += 1) {
+        await page.press("Alt+Meta+a");
+        await page.sleep(700);
+        visited.push((await current()).trim());
+      }
+      assert.match(visited[0], /Lesson plan for week two/);
+      assert.match(visited[1], /Metronome click sound/);
+      assert.match(visited[2], /Lesson plan for week two/);
+    });
+  }
 }

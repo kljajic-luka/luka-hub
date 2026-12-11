@@ -1,12 +1,11 @@
 /**
- * Which sidebar status groups Luka has folded (Needs you, Working, Done, Earlier).
- * Kept in localStorage so the choice survives reloads and applies in every project.
+ * Which sidebar sections Luka has folded (Needs you, Running, …) and which projects he
+ * has opened. Kept in localStorage so the choice survives reloads.
  */
-import type { SidebarGroupId } from "./sidebarGroups.ts";
-
 export const SIDEBAR_FOLDED_KEY = "luka_hub_sidebar_folded_groups";
+export const SIDEBAR_OPEN_PROJECTS_KEY = "luka_hub_sidebar_open_projects";
 
-const GROUP_IDS: readonly SidebarGroupId[] = ["needs", "working", "done", "earlier"];
+const GROUP_IDS: readonly string[] = ["needs", "working", "done", "earlier"];
 
 export type FoldStorage = Pick<Storage, "getItem" | "setItem">;
 
@@ -19,19 +18,19 @@ function storageOrNull(storage?: FoldStorage | null): FoldStorage | null {
   }
 }
 
-export function readFoldedGroups(storage?: FoldStorage | null): Set<SidebarGroupId> {
+export function readFoldedGroups(storage?: FoldStorage | null): Set<string> {
   const store = storageOrNull(storage);
   if (!store) return new Set();
   try {
     const parsed: unknown = JSON.parse(store.getItem(SIDEBAR_FOLDED_KEY) ?? "[]");
     if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((id): id is SidebarGroupId => GROUP_IDS.includes(id as SidebarGroupId)));
+    return new Set(parsed.filter((id): id is string => typeof id === "string" && GROUP_IDS.includes(id)));
   } catch {
     return new Set();
   }
 }
 
-export function writeFoldedGroups(folded: Set<SidebarGroupId>, storage?: FoldStorage | null): void {
+export function writeFoldedGroups(folded: Set<string>, storage?: FoldStorage | null): void {
   const store = storageOrNull(storage);
   if (!store) return;
   try {
@@ -41,9 +40,33 @@ export function writeFoldedGroups(folded: Set<SidebarGroupId>, storage?: FoldSto
   }
 }
 
-export function toggleFolded(folded: Set<SidebarGroupId>, id: SidebarGroupId): Set<SidebarGroupId> {
+export function toggleFolded(folded: Set<string>, id: string): Set<string> {
   const next = new Set(folded);
   if (next.has(id)) next.delete(id);
   else next.add(id);
   return next;
+}
+
+/** Projects open in the sidebar tree (B2); null when Luka never chose, so the caller opens the active one. */
+export function readOpenProjects(storage?: FoldStorage | null): Set<string> | null {
+  const store = storageOrNull(storage);
+  if (!store) return null;
+  try {
+    const raw = store.getItem(SIDEBAR_OPEN_PROJECTS_KEY);
+    if (raw === null) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((id): id is string => typeof id === "string")) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeOpenProjects(open: Set<string>, storage?: FoldStorage | null): void {
+  const store = storageOrNull(storage);
+  if (!store) return;
+  try {
+    store.setItem(SIDEBAR_OPEN_PROJECTS_KEY, JSON.stringify([...open]));
+  } catch {
+    // Private mode or a full quota: the tree still opens for this visit.
+  }
 }
