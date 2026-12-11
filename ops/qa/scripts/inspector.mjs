@@ -15,18 +15,19 @@ export default async function ({ page, width, base }) {
   await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector")) localStorage.removeItem(k); return true; })()`);
   await page.goto(`${base}/`);
   await page.waitFor("#root > *", 15_000);
-  if (desktop) {
-    // The first click can land while the sidebar is still settling: try a few times.
-    for (let i = 0; i < 4; i += 1) {
-      await page.clickText("Metronome click sound");
-      const opened = await page.waitFor('textarea[aria-label="Message"]', 4_000).then(() => true, () => false);
-      if (opened) break;
-      if (i === 3) throw new Error("the thread did not open");
+  // The first click can land while the sidebar is still settling: try a few times.
+  for (let i = 0; i < 4; i += 1) {
+    if (!desktop) {
+      await page.click('button[aria-label="Open projects and threads"]');
+      await page.sleep(400);
     }
-    await page.click('button[aria-pressed][aria-label*="nspector"]');
-  } else {
-    await page.click('button[aria-label^="Open inspector"]');
+    await page.clickText("Metronome click sound");
+    const opened = await page.waitFor('textarea[aria-label="Message"]', 4_000).then(() => true, () => false);
+    if (opened) break;
+    if (i === 3) throw new Error("the thread did not open");
   }
+  await page.sleep(400);
+  await page.click(desktop ? 'button[aria-pressed][aria-label*="nspector"]' : 'button[aria-label^="Open inspector"]');
   await page.sleep(500);
   const view = process.env.INSPECTOR_VIEW;
   if (view && VIEW_KEYS[view]) {

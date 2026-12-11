@@ -1,4 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+
+function useWindowWidth(): number {
+  const [w, setW] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
+  useEffect(() => {
+    const on = () => setW(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return w;
+}
 import {
   INSPECTOR_WIDTH_DEFAULT,
   INSPECTOR_WIDTH_MAX,
@@ -18,6 +28,7 @@ export function InspectorShell({
   width,
   layout,
   animate,
+  wide = false,
   onResize,
   onResizeEnd,
   children
@@ -26,10 +37,18 @@ export function InspectorShell({
   width: number;
   layout: Exclude<InspectorLayout, "sheet">;
   animate: boolean;
+  /**
+   * The Changes drill-in (report 5.4): at least half the window when the inspector pushes, and
+   * the whole window (in place of the thread) below 1100 px.
+   */
+  wide?: boolean;
   onResize: (px: number) => void;
   onResizeEnd: (px: number) => void;
   children: ReactNode;
 }) {
+  const windowWidth = useWindowWidth();
+  const shownWidth = !wide ? width : layout === "push" ? Math.max(width, Math.round(windowWidth / 2)) : windowWidth;
+
   // Keep the content mounted while an animated close runs, so it slides out instead of vanishing.
   const [mounted, setMounted] = useState(open);
   useEffect(() => {
@@ -53,7 +72,8 @@ export function InspectorShell({
       data-animate={animate ? "spring" : undefined}
       data-open={open ? "true" : "false"}
       inert={!open}
-      style={{ width: open ? width : 0 }}
+      data-wide={wide ? "true" : undefined}
+      style={{ width: open ? shownWidth : 0 }}
       onTransitionEnd={(e) => {
         if (e.target === e.currentTarget && !open) setMounted(false);
       }}
@@ -65,11 +85,11 @@ export function InspectorShell({
     >
       <aside
         aria-label="Inspector"
-        style={{ width }}
+        style={{ width: shownWidth }}
         className="safe-pt relative flex h-full shrink-0 flex-col bg-surface-sidebar hairline-l"
       >
         {mounted && children}
-        {open && <InspectorResizeHandle width={width} onResize={onResize} onResizeEnd={onResizeEnd} />}
+        {open && !wide && <InspectorResizeHandle width={width} onResize={onResize} onResizeEnd={onResizeEnd} />}
       </aside>
     </div>
   );

@@ -61,6 +61,8 @@ interface InspectorPanelProps {
     running: { id: string; agent: string; title: string; startedAt: string }[];
   };
   onStopRun?: (runId: string) => void;
+  /** The Changes drill-in's review pane (ADR 0048 D3), built by the app around the thread. */
+  changesReview?: ReactNode;
   contextData: ContextPayload | null;
   decisions: DecisionRecord[];
   lessons: LessonRecord[];
@@ -137,6 +139,7 @@ export function InspectorPanel({
   onViewChange,
   overview,
   onStopRun,
+  changesReview,
   contextData,
   decisions,
   lessons,
@@ -607,7 +610,9 @@ export function InspectorPanel({
 
         {view === "changes" && (
           <>
-            {contextData?.workspace.kind !== "repo" ? (
+            {contextData?.workspace.kind === "repo" && changesReview ? (
+              changesReview
+            ) : contextData?.workspace.kind !== "repo" ? (
               <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
                 The Global Brain is Markdown only. Open a repository to review code changes and worktrees.
               </p>

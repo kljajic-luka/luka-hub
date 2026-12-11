@@ -73,7 +73,7 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "inspector", "inspector-overview", "changes-review", "sidebar-row-height", "stream-perf", "stream-shift", "composer", "thread-open"];
 const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
@@ -250,6 +250,48 @@ async function runBrowser(chromeBin) {
       if ((health?.lines ?? 99) > 24) problems.push(`Health's line wraps (${health?.lines} px)`);
       await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
       record("inspector-overview", problems.length === 0, problems.length ? `${problems.length} problem(s)` : `Changes +${add} −${del} matches numstat, Health one line, cards ${Math.round(cards[cards.length - 1].bottom - cards[0].top)} px tall`, problems.length ? problems : undefined);
+      await page.close();
+    }
+
+    if (CHECKS["changes-review"].mode !== "skip") {
+      // ADR 0048 D3 (report slice 18). "Practice streaks" last changed src/streaks.ts; the fixture
+      // repo also has an uncommitted src/summary.ts that no turn made.
+      const page = await open("dark");
+      const problems = [];
+      const clean = `(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:") || k.startsWith("luka_hub_viewed:")) localStorage.removeItem(k); return true; })()`;
+      await page.evaluate(clean);
+      await page.clickText("Practice streaks on the home screen");
+      await page.waitFor('textarea[aria-label="Message"]', 10_000);
+      await page.sleep(600);
+      await page.press("Meta+Shift+d");
+      await page.waitFor('[data-craft="changes-review"] [data-review-file]', 10_000).catch(() => undefined);
+      await page.sleep(600);
+      const state = () => page.evaluate(`(() => { const r = document.querySelector('[data-craft="changes-review"]'); if (!r) return null; return { scope: r.querySelector('[role=tab][aria-selected=true]')?.textContent, files: [...r.querySelectorAll('[data-review-file]')].map((f) => f.dataset.reviewFile), split: r.dataset.split, width: Math.round(r.getBoundingClientRect().width), viewed: r.querySelector('[data-craft="viewed-count"]')?.textContent }; })()`);
+      let s = await state();
+      if (!s) problems.push("⌘⇧D did not open the Changes review");
+      else {
+        if (s.scope !== "Last turn") problems.push(`opened on "${s.scope}", not Last turn`);
+        if (s.files.join() !== "work:src/streaks.ts") problems.push(`Last turn shows ${s.files.join() || "nothing"}, wanted only src/streaks.ts`);
+        if (s.split !== (s.width >= 900 ? "true" : "false")) problems.push(`split ${s.split} at a ${s.width} px pane`);
+        await page.clickText("All");
+        await page.sleep(800);
+        s = await state();
+        if (s.files.length !== 2) problems.push(`All shows ${s.files.join()}`);
+        await page.evaluate(`(() => { document.querySelector('[data-craft="changes-review"] input[type=checkbox]').click(); return true; })()`);
+        await page.sleep(200);
+        s = await state();
+        if (s.viewed !== "1 of 2 viewed") problems.push(`after one Viewed: "${s.viewed}"`);
+        await page.setViewport({ width: 2200, height: 900, mobile: false, scale: 1 });
+        await page.sleep(500);
+        s = await state();
+        if (s.width < 900 || s.split !== "true") problems.push(`at a ${s.width} px pane split is ${s.split}`);
+        await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+        await page.sleep(500);
+        s = await state();
+        if (s.width >= 900 || s.split !== "false") problems.push(`at a ${s.width} px pane split is ${s.split}`);
+      }
+      await page.evaluate(clean);
+      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "Last turn shows only its file, All both, Viewed 1 of 2, split only at ≥ 900 px", problems.length ? problems : undefined);
       await page.close();
     }
 

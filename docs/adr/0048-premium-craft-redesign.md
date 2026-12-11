@@ -41,6 +41,10 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **iPhone and Mac notifications:** Needs you and failed always notify. Done notifies only for runs over 60 s. Nothing notifies while Luka is looking at that thread.
     - **⌘⏎ while an agent runs** stops it, then sends the message at once (⏎ alone queues it).
 
+15. **Phase D decisions (Luka, 2026-12-11):**
+    - **The Changes drill-in opens on Last turn**, or on All when the last turn left nothing still uncommitted.
+    - **Per-hunk Revert doesn't ask first.** It reverts at once and offers Undo for about 8 s, which re-applies the hunk.
+
 ## Consequences
 
 - Every phase is reviewable on its own and the app keeps working between PRs; no big-bang branch.

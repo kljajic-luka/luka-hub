@@ -264,6 +264,14 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **States:** while loading, the cards keep their height and only the Changes number shimmers. With nothing at all: "Nothing yet. Changes, files and context from this thread appear here."
 - **Proof:** the craft gate's `inspector-overview` check (enforced) compares the Changes card with `git diff HEAD --numstat` on the fixture repo, wants Health to be one line reading "All OK" when every agent is available, and the four cards to fit in 600 px (276 px at 1440).
 
+### Changes review (ADR 0048 D3, report 5.4)
+- **Where:** the Changes drill-in (`components/inspector/ChangesReview.tsx`). Edit chips, the run footer's files, the header's changes pill, the composer's worktree button, ⌘K's Review changes and **⌘⇧D** all land here, scrolled to the file they name. The old diff drawer stays behind **Commit…** for commit, merge and PR.
+- **Wide pane:** while Changes is open, the inspector is at least half the window when it pushes (≥ 1100 px), and takes the whole window below that. Its drag handle hides; the remembered width comes back on the overview. On the phone it is the sheet.
+- **Scopes:** Last turn · All · Branch. Last turn is the newest finished turn's `changedFiles` that are still changed. It opens on Last turn, or on All when that would be empty (Luka, ADR 0048 decision 15). All is the staged diff (each file marked **Staged**) plus the working-tree diff, untracked files included. Branch is `git diff <default>...<branch>` (`GET /api/git/diff?scope=branch`).
+- **Files:** each file has a header (path, `+a −d`, a **Viewed** checkbox) and folds. The header row reads "N of M viewed". Viewed is kept per thread with a fingerprint of the file's diff, so it lapses when the file changes again. Ticking Viewed folds the file.
+- **Diff:** unified, with old and new line numbers. When the pane itself is at least 900 px wide (`splitViewFor`), it switches to split view, pairing deletions with the additions after them. The parser is `utils/diffParse.ts`.
+- **Proof:** the craft gate's `changes-review` check (enforced). ⌘⇧D opens on Last turn showing only the last turn's file, All shows both fixture files, one Viewed reads "1 of 2 viewed", and split view appears at a 1100 px pane and not at a 720 px one.
+
 ### Frontend stack
 - React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).
 - iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.
