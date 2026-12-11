@@ -1068,6 +1068,7 @@ export function App() {
             setError(null);
             setBooting(false);
 
+            void loadThreadResearch(t.id);
             void loadWorkspaceDetails(t.workspaceId, t.id).catch(() => undefined);
             const [{ workspaces: wsList, discovered: discList }, threadList] = await Promise.all([
               workspacesPromise,
