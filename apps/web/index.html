@@ -25,6 +25,13 @@
       // Apply the saved (or system) theme before first paint to avoid a flash.
       (function () {
         try {
+          // Older builds saved the theme on every launch, so a "saved" theme was rarely a choice
+          // and the iPhone app stayed light after one light launch. Forget it once; from now on
+          // only the theme toggle saves one, and the app follows the system until then.
+          if (!localStorage.getItem("luka_hub_theme_v2")) {
+            localStorage.removeItem("luka_hub_theme");
+            localStorage.setItem("luka_hub_theme_v2", "1");
+          }
           var t = localStorage.getItem("luka_hub_theme");
           if (t !== "light" && t !== "dark") {
             t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";

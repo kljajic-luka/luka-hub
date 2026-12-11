@@ -379,7 +379,7 @@ async function main() {
             } finally {
               for (const message of page.errors) consoleErrors.push({ file, route, width, theme, message });
               for (const h of page.httpErrors) httpErrors.push({ file, route, width, theme, ...h });
-              await page.evaluate('try { sessionStorage.clear(); for (const k of Object.keys(localStorage)) if (k !== "luka_hub_theme") localStorage.removeItem(k); } catch {}').catch(() => undefined);
+              await page.evaluate('try { sessionStorage.clear(); for (const k of Object.keys(localStorage)) if (!k.startsWith("luka_hub_theme")) localStorage.removeItem(k); } catch {}').catch(() => undefined);
               await page.close();
             }
           }

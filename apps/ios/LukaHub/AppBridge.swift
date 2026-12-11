@@ -6,7 +6,7 @@ import WebKit
 /// | cmd    | args                                                         | effect                         |
 /// |--------|--------------------------------------------------------------|--------------------------------|
 /// | haptic | `kind`: light, medium, selection, success, warning, error    | plays it if Haptics is on      |
-/// | theme  | `theme`: light or dark                                       | status bar and app background  |
+/// | theme  | `theme`: light, dark or system (no saved choice)             | status bar and app background  |
 /// | firstPaint | —                                                        | reveals the web view (ADR 0048 A4) |
 /// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
 ///
@@ -33,15 +33,20 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       var root = document.documentElement;
       if (!root || !window.webkit || !window.webkit.messageHandlers.lukaApp) return;
       var last = null;
+      // Only a theme Luka picked pins the app's colour scheme. A page that follows the system
+      // sends "system": pinning that one would freeze the app in whatever iOS showed last.
       function send() {
         var attr = root.getAttribute("data-theme");
         if (attr !== "light" && attr !== "dark") return;
-        var t = attr;
+        var saved = null;
+        try { saved = localStorage.getItem("luka_hub_theme"); } catch (e) {}
+        var t = saved === "light" || saved === "dark" ? attr : "system";
         if (t === last) return;
         last = t;
         window.webkit.messageHandlers.lukaApp.postMessage({ cmd: "theme", theme: t });
       }
-      new MutationObserver(send).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+      // The toggle may write localStorage just after it flips the attribute: read it a tick later.
+      new MutationObserver(function () { setTimeout(send, 0); }).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
       send();
     })();
     """,
@@ -63,7 +68,7 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     case "craftSnapshot":
       if let webView = message.webView { snapshot(body, in: webView) }
     case "theme":
-      if let theme = body["theme"] as? String, theme == "light" || theme == "dark" { onTheme?(theme) }
+      if let theme = body["theme"] as? String, ["light", "dark", "system"].contains(theme) { onTheme?(theme) }
     default:
       break
     }
