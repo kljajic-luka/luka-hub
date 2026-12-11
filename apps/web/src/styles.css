@@ -1369,46 +1369,57 @@
 .md-heading:hover .md-anchor {
   opacity: 1;
 }
-.md-section-copy {
+.md-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 10px;
+  padding: 1px;
+  border-radius: 999px;
+  vertical-align: middle;
+  background: var(--bg-card);
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
+  user-select: none;
+  opacity: 0;
+  transform: translateY(1px);
+  transition: opacity var(--dur-select, 120ms) ease;
+}
+.md-heading:hover .md-section-actions,
+.md-section-actions:focus-within,
+.md-section-actions[data-done="true"] {
+  opacity: 1;
+}
+.md-section-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: 10px;
   padding: 2px 7px;
   border-radius: 999px;
-  vertical-align: middle;
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0;
   line-height: 1.5;
+  white-space: nowrap;
   color: var(--text-muted);
-  background: var(--bg-card);
-  box-shadow: inset 0 0 0 1px var(--border-hairline);
-  opacity: 0;
-  user-select: none;
-  transform: translateY(1px);
   transition:
-    opacity var(--dur-select, 120ms) ease,
     color var(--dur-select, 120ms) ease,
     background var(--dur-select, 120ms) ease;
 }
-.md-heading:hover .md-section-copy,
-.md-section-copy:focus-visible,
-.md-section-copy[data-done="true"] {
-  opacity: 1;
-}
-.md-section-copy:hover {
+.md-section-btn:hover {
   color: var(--accent-fg);
   background: var(--bg-hover);
 }
-.md-section-copy[data-done="true"] {
+.md-section-actions[data-done="true"] .md-section-btn:first-child {
   color: var(--status-ok);
 }
 @media (hover: none) {
-  .md-section-copy {
-    opacity: 0.85;
+  .md-section-actions {
+    opacity: 0.9;
   }
-  .md-section-copy > span {
+  .md-section-btn {
+    padding: 4px 8px;
+  }
+  .md-section-btn > span {
     display: none;
   }
 }

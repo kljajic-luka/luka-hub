@@ -8,6 +8,7 @@ import {
   GitCompare,
   Link2,
   ListTree,
+  MessageSquarePlus,
   X
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -15,11 +16,13 @@ import { fetchGitFile } from "../api.ts";
 import { copyToClipboard } from "../utils/format.ts";
 import { haptic } from "../utils/haptics.ts";
 import {
+  composeFromFile,
   extractOutline,
   formatBytes,
   readingStats,
   resolveRelativePath,
-  sliceSection
+  sliceSection,
+  threadTitleFor
 } from "../utils/markdownFile.ts";
 import { Markdown, type OpenFileOpts } from "./Markdown.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
@@ -38,6 +41,8 @@ interface MarkdownFileSheetProps {
   onOpenDiff?: (relPath: string) => void;
   /** Puts text into the thread's composer, so a copied instruction needs no paste. */
   onUseInComposer?: (text: string) => void;
+  /** Starts a new thread with this text in its message box, on the same agent. */
+  onStartThread?: (text: string, title: string) => void;
 }
 
 type LoadState =
@@ -59,7 +64,8 @@ export function MarkdownFileSheet({
   hasDiff,
   onClose,
   onOpenDiff,
-  onUseInComposer
+  onUseInComposer,
+  onStartThread
 }: MarkdownFileSheetProps) {
   const [stack, setStack] = useState<MarkdownFileTarget[]>(() => (target ? [target] : []));
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
@@ -196,28 +202,80 @@ export function MarkdownFileSheet({
     [copy, relPath]
   );
 
+  const sendToComposer = useCallback(
+    (text: string) => {
+      if (!onUseInComposer) return;
+      onUseInComposer(text);
+      haptic("selection");
+      onClose();
+    },
+    [onClose, onUseInComposer]
+  );
+
+  const startThread = useCallback(
+    (text: string, title: string) => {
+      if (!onStartThread) return;
+      haptic("selection");
+      onStartThread(text, title);
+    },
+    [onStartThread]
+  );
+
   const renderHeadingAction = useCallback(
     (line: number): ReactNode => {
       const key = `section:${line}`;
       const done = copied === key;
+      const heading = outline.find((h) => h.line === line)?.text;
+      const section = () => sliceSection(content, line, outline);
       return (
-        <button
-          type="button"
-          className="md-section-copy"
-          data-done={done ? "true" : undefined}
-          aria-label={done ? "Section copied" : "Copy this section"}
-          title="Copy this section"
-          onClick={(e) => {
-            e.stopPropagation();
-            void copy(key, sliceSection(content, line, outline));
-          }}
-        >
-          {done ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          <span>{done ? "Copied" : "Copy section"}</span>
-        </button>
+        <span className="md-section-actions" data-done={done ? "true" : undefined}>
+          <button
+            type="button"
+            className="md-section-btn"
+            aria-label={done ? "Section copied" : `Copy section ${heading ?? ""}`.trim()}
+            title="Copy this section"
+            onClick={(e) => {
+              e.stopPropagation();
+              void copy(key, section());
+            }}
+          >
+            {done ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+            <span>{done ? "Copied" : "Copy"}</span>
+          </button>
+          {onUseInComposer && (
+            <button
+              type="button"
+              className="md-section-btn"
+              aria-label={`Put section ${heading ?? ""} in the message box`}
+              title="Put this section in the message box"
+              onClick={(e) => {
+                e.stopPropagation();
+                sendToComposer(composeFromFile(relPath, section(), heading));
+              }}
+            >
+              <CornerDownLeft className="h-3 w-3" />
+              <span>To message</span>
+            </button>
+          )}
+          {onStartThread && (
+            <button
+              type="button"
+              className="md-section-btn"
+              aria-label={`Start a new thread from section ${heading ?? ""}`}
+              title="Start a new thread with this section, ready to send"
+              onClick={(e) => {
+                e.stopPropagation();
+                startThread(composeFromFile(relPath, section(), heading), threadTitleFor(relPath, heading));
+              }}
+            >
+              <MessageSquarePlus className="h-3 w-3" />
+              <span>New thread</span>
+            </button>
+          )}
+        </span>
       );
     },
-    [content, copied, copy, outline]
+    [content, copied, copy, outline, onStartThread, onUseInComposer, relPath, sendToComposer, startThread]
   );
 
   if (!target || !current) return null;
@@ -245,16 +303,30 @@ export function MarkdownFileSheet({
         type="button"
         disabled={!ready}
         onClick={() => {
-          if (load.status !== "ready") return;
-          onUseInComposer(load.content);
-          haptic("selection");
-          onClose();
+          if (load.status === "ready") sendToComposer(composeFromFile(relPath, load.content));
         }}
         className={`btn btn-ghost btn-sm ${big ? "min-h-[44px] flex-1 justify-center text-[14px] hairline" : ""}`}
         title="Put the whole file in the message box"
       >
         <CornerDownLeft className="h-3.5 w-3.5" />
         <span className={big ? "" : "hidden lg:inline"}>Use in message</span>
+      </button>
+    ) : null;
+
+  const threadButton = (big = false) =>
+    onStartThread ? (
+      <button
+        type="button"
+        disabled={!ready}
+        onClick={() => {
+          if (load.status === "ready") startThread(composeFromFile(relPath, load.content), threadTitleFor(relPath));
+        }}
+        className={`btn btn-ghost btn-sm ${big ? "min-h-[44px] justify-center px-3 hairline" : ""}`}
+        aria-label="Start a new thread with this file"
+        title="Start a new thread with this file, ready to send"
+      >
+        <MessageSquarePlus className="h-3.5 w-3.5" />
+        <span className={big ? "sr-only" : "hidden lg:inline"}>New thread</span>
       </button>
     ) : null;
 
@@ -351,6 +423,7 @@ export function MarkdownFileSheet({
                 </button>
               )}
               <div className="hidden items-center gap-1 sm:flex">
+                {threadButton()}
                 {composerButton()}
                 {copyButton()}
               </div>
@@ -439,6 +512,7 @@ export function MarkdownFileSheet({
 
           {/* Thumb-reach actions on phones. */}
           <div className="flex gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 pb-[max(10px,env(safe-area-inset-bottom))] pt-2.5 sm:hidden">
+            {threadButton(true)}
             {composerButton(true)}
             {copyButton(true)}
           </div>

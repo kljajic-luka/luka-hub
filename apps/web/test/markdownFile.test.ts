@@ -3,13 +3,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "../src/components/Markdown.tsx";
 import {
+  composeFromFile,
   extractOutline,
   isMarkdownPath,
   isRelativeMarkdownHref,
   looksLikeMarkdownFilePath,
   readingStats,
   resolveRelativePath,
-  sliceSection
+  sliceSection,
+  threadTitleFor
 } from "../src/utils/markdownFile.ts";
 
 const doc = [
@@ -117,5 +119,20 @@ describe("Markdown file chips in a thread", () => {
     });
     expect(html).toContain('<h2 id="goal" data-line="3"');
     expect(html).toContain('<button data-line="3">copy</button>');
+  });
+});
+
+describe("Sending a file or section to an agent", () => {
+  it("names the source so the agent can open the file itself", () => {
+    expect(composeFromFile("docs/ideas/a.md", "## Goal\nShip it.\n\n", "Goal")).toBe(
+      'From `docs/ideas/a.md`, section "Goal":\n\n## Goal\nShip it.'
+    );
+    expect(composeFromFile("STATE.md", "# State\n")).toBe("From `STATE.md`:\n\n# State");
+  });
+
+  it("titles the new thread after the section, or the file without its extension", () => {
+    expect(threadTitleFor("docs/ideas/kickoff.md", "Slice 1 kickoff")).toBe("Slice 1 kickoff");
+    expect(threadTitleFor("docs/ideas/2026-12-11-kickoff.md")).toBe("2026-12-11-kickoff");
+    expect(threadTitleFor("a.md", "x".repeat(80))).toHaveLength(58);
   });
 });
