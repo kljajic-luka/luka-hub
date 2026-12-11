@@ -81,6 +81,19 @@ The system font (`--font-sans`: `system-ui, -apple-system`), so SF Pro with Appl
 - **Proof:** `node ops/qa/launch-probe.mjs --runs 10` compiles the Mac app, cold-launches it 10 times against a throwaway hub and samples every frame for 2.5 s after the window appears. On 2026-12-11: 10/10 launches, 0 light frames, median 300 ms to window.
 - Mac and iPhone apps need OS 26.2 or later.
 
+### Thread status: five states (ADR 0048 A5, report 5.2)
+Every thread is in exactly one state, decided by the hub (`apps/server/src/threadStatus.ts`), stored in `thread_status` so it survives a restart, and served with `GET /api/runs/active` as `threadStatuses` (idle threads are left out).
+
+| State | Enters when | Leaves when | Sidebar |
+|---|---|---|---|
+| Working | a run starts | the run ends | Working, live step |
+| Needs you | the run's last reply asks a question or proposes a kickoff plan | Luka replies or answers, or a new run starts | Needs you, amber dot ("Asks: …" or "Plan waiting for your approval") |
+| Done–unreviewed | the run ends cleanly | the run footer is on screen for 1 s (`POST /api/threads/:id/status {event:"reviewed"}`) | Done |
+| Error | the run fails, or the hub restarts during it | the error is on screen for 1 s, or a new run starts | Needs you, `!` with the error in a line |
+| Idle | Luka stopped the run, or any of the above settled | a run starts | Earlier or Done (worktree changes) |
+
+A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
+
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
 - Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).
