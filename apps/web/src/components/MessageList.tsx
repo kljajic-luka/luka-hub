@@ -63,6 +63,9 @@ interface MessageListProps {
   worktreePath?: string | null;
   agentName?: string;
   canEdit?: boolean;
+  /** ADR 0048 B5: example prompts for an empty thread; a click puts one in the message box. */
+  examplePrompts?: readonly string[];
+  onUseExample?: (text: string) => void;
   threadMode?: ThreadMode;
   kickoffBuildAgentLabel?: string;
   onStartKickoffStep?: (kickoffMessage: ThreadMessage, plan: KickoffPlanData) => Promise<void> | void;
@@ -756,6 +759,8 @@ export function MessageList({
   worktreePath,
   agentName,
   canEdit,
+  examplePrompts,
+  onUseExample,
   threadMode,
   kickoffBuildAgentLabel,
   onStartKickoffStep,
@@ -878,15 +883,30 @@ export function MessageList({
     return (
       <div className="mx-auto flex h-full w-full max-w-2xl flex-col items-center justify-center px-6 pb-24 text-center">
         <h2 className="text-heading font-semibold tracking-[-0.015em] text-fg sm:text-display">
-          What are we working on?
+          What should the agent do?
         </h2>
         <p className="mt-2 max-w-md text-ui leading-relaxed text-fg-3">
-          Ask {agentName ?? "an agent"}
-          {workspaceName ? ` about ${workspaceName}` : ""}.{" "}
+          A thread is one task for {agentName ?? "an agent"}
+          {workspaceName ? ` in ${workspaceName}` : ""}.{" "}
           {canEdit
             ? "Switch to Edit to let it work in an isolated worktree; you review the diff before anything merges."
             : "Pick another agent or a Grok persona from the composer at any time."}
         </p>
+        {examplePrompts && examplePrompts.length > 0 && onUseExample && (
+          <ul aria-label="Example tasks" className="mt-6 flex w-full max-w-md flex-col gap-1.5">
+            {examplePrompts.map((text) => (
+              <li key={text}>
+                <button
+                  type="button"
+                  onClick={() => onUseExample(text)}
+                  className="w-full rounded-md bg-surface-raised px-3 py-2 text-left text-ui text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg"
+                >
+                  {text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     );
   }

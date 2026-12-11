@@ -30,6 +30,7 @@ import { PROJECT_COLORS } from "../types.ts";
 import { readOpenProjects, writeOpenProjects } from "../utils/sidebarFold.ts";
 import { statusQueues } from "../utils/needsYou.ts";
 import { filterThreads, orderProjects, pinnedThreads, sidebarThreads } from "../utils/sidebarSections.ts";
+import { THREAD_CUE } from "../utils/firstRun.ts";
 import {
   buildSidebarGroups,
   classifySidebarRow,
@@ -76,6 +77,8 @@ interface WorkspaceSidebarProps {
   onPinThread?: (threadId: string, pinned: boolean) => void;
   onArchiveThread?: (threadId: string, archived: boolean) => void;
   onMoveThread?: (threadId: string, workspaceId: string) => void;
+  /** ADR 0048 B5: an empty project offers a sample task, ready to send. */
+  onTrySample?: (workspaceId: string) => void;
   onToggleTheme: () => void;
   onOpenCommandPalette: () => void;
   /** Touch pull at the top of the list (phone). Resolves when the lists are fresh. */
@@ -172,6 +175,7 @@ export function WorkspaceSidebar({
   onPinThread,
   onArchiveThread,
   onMoveThread,
+  onTrySample,
   onToggleTheme,
   onOpenCommandPalette,
   onRefresh
@@ -707,15 +711,24 @@ export function WorkspaceSidebar({
                 {isOpen && (
                   <div className="pl-3">
                     {rows.length === 0 ? (
-                      <button
-                        type="button"
-                        data-craft="sidebar-row"
-                        onClick={() => onNewThread(ws.id)}
-                        className="flex h-[var(--tap-min)] w-full items-center gap-2 rounded-sm px-2 text-left text-ui text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg lg:h-[var(--row-h)]"
-                      >
-                        <span aria-hidden className="status-slot" />
-                        No threads yet · Start one
-                      </button>
+                      // First run (report 5.2, NN/g): a learning cue, one primary action, a sample task.
+                      <div data-craft="empty-project" className="px-2 pb-2 pt-1">
+                        <p className="text-meta leading-snug text-fg-3">{THREAD_CUE}</p>
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <button type="button" onClick={() => onNewThread(ws.id)} className="btn btn-primary btn-sm min-h-[44px] lg:min-h-0">
+                            Start a thread
+                          </button>
+                          {onTrySample && (
+                            <button
+                              type="button"
+                              onClick={() => onTrySample(ws.id)}
+                              className="min-h-[44px] text-meta text-fg-2 underline decoration-hairline-strong underline-offset-2 hover:text-fg lg:min-h-0"
+                            >
+                              Try a sample task
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     ) : (
                       <SidebarThreadList
                         groups={[{ id: `project:${ws.id}`, label: `${ws.name} threads`, rows }]}

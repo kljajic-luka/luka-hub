@@ -247,6 +247,7 @@ import {
 import { type RunErrorAction } from "./utils/runErrors.ts";
 import { readSidebarCollapsed, readSidebarWidth, toggleSidebarCollapsed, writeSidebarWidth } from "./utils/sidebarRail.ts";
 import { SidebarResizeHandle } from "./components/SidebarResizeHandle.tsx";
+import { examplePrompts, sampleTask } from "./utils/firstRun.ts";
 import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
 import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
@@ -4152,6 +4153,29 @@ export function App() {
       .catch(() => undefined);
   }, [saveCurrentScrollState]);
 
+  // ⌘N starts a thread (ADR 0048 B5: "Start one with ⌘N"): in the open project, else the
+  // first repo. The Mac File menu calls the same function, since its menu sees ⌘N first.
+  const newThreadHereRef = useRef<() => void>(() => undefined);
+  newThreadHereRef.current = () => {
+    const wsId =
+      viewMode === "thread" ? activeWorkspaceId : (workspaces.find((w) => w.kind === "repo")?.id ?? activeWorkspaceId);
+    if (wsId) void handleNewThread(wsId);
+  };
+  useEffect(() => {
+    const win = window as Window & { __lukaNewThread?: () => void };
+    win.__lukaNewThread = () => newThreadHereRef.current();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "KeyN" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      newThreadHereRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      delete win.__lukaNewThread;
+    };
+  }, []);
+
   // The Mac View menu's Toggle Sidebar (⌃⌘S) calls this; the menu takes the keystroke first.
   useEffect(() => {
     const win = window as Window & { __lukaToggleSidebar?: () => void };
@@ -4309,6 +4333,12 @@ export function App() {
       }}
       onSetProjectColor={(wsId, color) => {
         void handleSetProjectColor(wsId, color);
+      }}
+      onTrySample={(wsId) => {
+        const ws = workspaces.find((w) => w.id === wsId);
+        if (!ws) return;
+        const task = sampleTask(ws);
+        void handleNewThread(wsId, { draft: task.draft, title: task.title });
       }}
       onPinThread={handlePinThread}
       onArchiveThread={handleArchiveThread}
@@ -4752,6 +4782,8 @@ export function App() {
                       worktreePath={activeThread?.worktreePath}
                       agentName={agentDisplayName}
                       canEdit={activeWorkspace.kind === "repo"}
+                      examplePrompts={examplePrompts(activeWorkspace)}
+                      onUseExample={handleEditResend}
                       threadMode={activeThread?.mode ?? "ask"}
                       kickoffBuildAgentLabel={
                         isPersonaSelection(selectedAgent)

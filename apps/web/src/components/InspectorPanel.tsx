@@ -314,7 +314,9 @@ export function InspectorPanel({
 
             <Section title="Ideas" aside={contextData?.ideas.length ?? 0}>
               {(contextData?.ideas.length ?? 0) === 0 ? (
-                <p className="text-ui text-fg-3">Nothing captured yet.</p>
+                <p className="text-ui leading-relaxed text-fg-3">
+                  Ideas are notes worth keeping. Save one with New idea above, or from a reply's ⋯ menu.
+                </p>
               ) : (
                 <Group>
                   {(showAllIdeas ? (contextData?.ideas ?? []) : (contextData?.ideas ?? []).slice(0, 8)).map((idea) => (
