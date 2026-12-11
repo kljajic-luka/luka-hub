@@ -222,9 +222,16 @@ export function buildHmacTv1Signature(
 }
 
 /**
- * Headers for a Grok Bot webhook POST: `hmac_t_v1` signs the body
- * (`X-Hub-Webhook-Signature`), any other auth header carries the secret as is.
- * Returns an error when signing is asked for without a secret.
+ * A secret pasted as a whole header line, as the automation's **Copy auth header** button
+ * gives it: `Authorization: Bearer <key>`. Automation webhooks take only this header.
+ */
+const AUTH_HEADER_LINE = /^authorization:\s*(bearer\s+\S+)\s*$/i;
+
+/**
+ * Headers for a Grok Bot webhook POST. A secret that is a whole `Authorization: Bearer …`
+ * line (or `Bearer …`) is sent as that header whatever the auth mode. Otherwise
+ * `hmac_t_v1` signs the body (`X-Hub-Webhook-Signature`), and any other auth header
+ * carries the secret as is. Returns an error when signing is asked for without a secret.
  */
 export function grokWebhookHeaders(opts: {
   rawBody: string;
@@ -233,6 +240,12 @@ export function grokWebhookHeaders(opts: {
   nowMs: number;
 }): { headers: Record<string, string>; error?: undefined } | { headers?: undefined; error: string } {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const secret = opts.secret?.trim();
+  const line = secret ? AUTH_HEADER_LINE.exec(secret) : null;
+  if (line || (secret && /^bearer\s+\S+$/i.test(secret))) {
+    headers.Authorization = (line ? line[1] : secret!).replace(/^bearer\s+/i, "Bearer ");
+    return { headers };
+  }
   const authMode = opts.authHeader?.trim().toLowerCase();
   if (authMode === "hmac_t_v1") {
     if (!opts.secret) {

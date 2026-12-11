@@ -232,6 +232,8 @@ export class ResearchDrop {
   async wake(kind: ResearchWakeKind, run: ResearchRunRecord, extra: { parentChatUrl?: string | null } = {}): Promise<void> {
     const p = researchPaths(run.id);
     await this.post(JSON.stringify({
+      // An automation webhook hands a string `context` to the agent with its prompt.
+      context: `Gemini Deep Research wake: ${kind} for research/${run.id}/. Follow the "${kind === "research-start" ? "Wake A" : "Wake B"}" steps in your instructions.`,
       kind,
       id: run.id,
       request_id: run.id,
@@ -254,6 +256,7 @@ export class ResearchDrop {
     const p = researchPaths(id);
     await this.post(
       JSON.stringify({
+        context: `Gemini Deep Research connection check ${id}. Follow the "Connection check" steps in your instructions; never start research.`,
         kind: "research-check",
         id,
         request_id: id,
@@ -288,8 +291,8 @@ export class ResearchDrop {
     }
     if (res.ok) return;
     const auth =
-      res.status === 401 || res.status === 403
-        ? ": the webhook refused the hub's signature. Set GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI (and GROK_BOT_WEBHOOK_AUTH_HEADER_GROK_GEMINI) to this automation's own webhook key"
+      res.status === 401 || res.status === 403 || res.status === 400
+        ? `: the webhook ${res.status === 400 ? "rejected the request (a wrong key for this automation answers 400 too)" : "refused the hub's key"}. In the automation's webhook trigger, click Generate auth header, then Copy auth header, and paste that whole line after GROK_BOT_WEBHOOK_SECRET_GROK_GEMINI= in .env`
         : "";
     throw new Error(`the Gemini Grok Bot webhook answered ${res.status} ${res.statusText}`.trim() + auth);
   }
