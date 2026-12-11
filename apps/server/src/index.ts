@@ -168,7 +168,7 @@ async function main() {
   const sweepTime = parseClock(config.sweepTime, DEFAULT_SWEEP_TIME);
   const updateTime = config.autoUpdate ? parseClock(config.updateTime, DEFAULT_UPDATE_TIME) : undefined;
   const targets = companyTargets();
-  const { server, db, autoRun, updater, company, stopRetroScheduler, grokDropPoller } = createAppServer({
+  const { server, db, autoRun, updater, company, builder, stopRetroScheduler, grokDropPoller } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
     contextStore,
     grokBotAdapter,
@@ -237,6 +237,18 @@ async function main() {
           }
         }
       : {}),
+    ...(config.companySweeps && config.companyRuns
+      ? {
+          companyRuns: {
+            agyBin: config.agyBin,
+            push,
+            publicUrl: config.publicUrl,
+            pushOpen: config.pushOpen,
+            ciPollMs: config.autoRunCiPollSeconds * 1000,
+            log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
+          }
+        }
+      : {}),
     ...(config.selfUpdate
       ? {
           selfUpdate: {
@@ -283,7 +295,10 @@ async function main() {
           : Promise.resolve([]);
       void retire
         .catch((err: unknown) => console.warn(`[luka-ai-hub] could not remove the old sweep job: ${String(err)}`))
-        .finally(() => company.start());
+        .finally(() => {
+          company.start();
+          builder?.start();
+        });
       console.log(`[luka-ai-hub] nightly sweeps at ${formatClock(sweepTime)}: ${company.targets.map((t) => t.name).join(", ")}`);
     }
     if (watch) {
@@ -314,7 +329,7 @@ async function main() {
     updater?.stop();
     stopRetroScheduler?.();
     // Running agents are killed and recorded as stopped before the hub exits (ADR 0027).
-    void Promise.allSettled([autoRun?.shutdown(8_000), company?.stop(8_000)]).finally(() => {
+    void Promise.allSettled([autoRun?.shutdown(8_000), company?.stop(8_000), builder?.stop(8_000)]).finally(() => {
       // Open SSE streams would keep close() waiting; the exit can't wait for them.
       server.close(() => undefined);
       (server as { closeAllConnections?: () => void }).closeAllConnections?.();
