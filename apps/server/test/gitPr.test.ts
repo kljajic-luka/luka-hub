@@ -157,6 +157,68 @@ describe("gitPr helpers", () => {
     expect(calls.some((c) => c.includes("gh pr merge 81 --squash --delete-branch"))).toBe(true);
   });
 
+  it("hands a PR whose checks haven't registered yet to auto-merge (docs PR #115, 2026-12-11)", async () => {
+    // GitHub's answer when a required check blocks a direct merge.
+    const policy = "X Pull request kljajic-luka/luka-hub#115 is not mergeable: the base branch policy prohibits the merge.";
+    const merges: string[][] = [];
+    const run = (opts: { autoAllowed: boolean; rollup: unknown[] }): PrCommandRunner => async (bin, args) => {
+      if (bin === "gh" && args[0] === "api") return { stdout: "kljajic-luka\n", stderr: "", exitCode: 0 };
+      if (bin === "git" && args[0] === "fetch") return { stdout: "", stderr: "", exitCode: 0 };
+      if (bin === "git" && args[0] === "rev-parse") return { stdout: "docs/research-x\n", stderr: "", exitCode: 0 };
+      if (bin === "git" && args[0] === "remote") {
+        return { stdout: "https://github.com/kljajic-luka/luka-hub.git\n", stderr: "", exitCode: 0 };
+      }
+      if (bin === "gh" && args[0] === "pr" && args[1] === "view") {
+        return {
+          stdout: JSON.stringify({
+            number: 115,
+            url: "https://github.com/kljajic-luka/luka-hub/pull/115",
+            title: "docs(research): report",
+            state: "OPEN",
+            isDraft: false,
+            mergeable: "MERGEABLE",
+            headRefName: "docs/research-x",
+            baseRefName: "main",
+            statusCheckRollup: opts.rollup
+          }),
+          stderr: "",
+          exitCode: 0
+        };
+      }
+      if (bin === "gh" && args[0] === "pr" && args[1] === "merge") {
+        merges.push(args);
+        if (args.includes("--auto")) {
+          return opts.autoAllowed
+            ? { stdout: "auto merge enabled\n", stderr: "", exitCode: 0 }
+            : { stdout: "", stderr: "Pull request is in clean status", exitCode: 1 };
+        }
+        return opts.autoAllowed ? { stdout: "", stderr: policy, exitCode: 1 } : { stdout: "merged\n", stderr: "", exitCode: 0 };
+      }
+      return { stdout: "", stderr: "", exitCode: 1 };
+    };
+
+    // No checks registered yet, branch protection on: auto-merge, never a refused direct merge.
+    const fresh = await mergeBranchPr("/tmp", { expectedUser: "kljajic-luka", prNumber: 115, runCmd: run({ autoAllowed: true, rollup: [] }) });
+    expect(fresh.status).toBe("auto_merge_enabled");
+    expect(merges).toHaveLength(1);
+    expect(merges[0]).toContain("--auto");
+
+    // No checks and no protection (auto-merge refused because the PR is clean): merged now.
+    merges.length = 0;
+    const clean = await mergeBranchPr("/tmp", { expectedUser: "kljajic-luka", prNumber: 115, runCmd: run({ autoAllowed: false, rollup: [] }) });
+    expect(clean.status).toBe("merged");
+
+    // Checks reported passing but the policy still refuses (e.g. a check not in the rollup yet): auto-merge.
+    merges.length = 0;
+    const passing = await mergeBranchPr("/tmp", {
+      expectedUser: "kljajic-luka",
+      prNumber: 115,
+      runCmd: run({ autoAllowed: true, rollup: [{ name: "GitGuardian", status: "COMPLETED", conclusion: "SUCCESS" }] })
+    });
+    expect(passing.status).toBe("auto_merge_enabled");
+    expect(merges.map((m) => m.includes("--auto"))).toEqual([false, true]);
+  });
+
   it("exposes /api/git/pr, /publish, and /merge routes and pushes PR notifications", async () => {
     const root = await makeTempDir("luka-pr-srv-");
     const repo = path.join(root, "projects", "demo");

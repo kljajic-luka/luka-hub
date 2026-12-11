@@ -399,6 +399,11 @@ export class RunManager {
     return true;
   }
 
+  /** True while a run is active in the thread or one is about to start. */
+  isThreadBusy(threadId: string): boolean {
+    return this.reservedThreads.has(threadId) || Boolean(this.activeForThread(threadId));
+  }
+
   /** Releases an earlier pre-run reservation. */
   releaseReservation(threadId: string): void {
     this.reservedThreads.delete(threadId);

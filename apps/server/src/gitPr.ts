@@ -334,12 +334,13 @@ export async function mergeBranchPr(
     );
   }
 
-  if (pr.checkStatus === "pending" && opts.waitForChecks !== false) {
-    const autoRes = await runCmd(
-      "gh",
-      ["pr", "merge", String(pr.number), "--squash", "--delete-branch", "--auto"],
-      cwd
-    );
+  const enableAutoMerge = () =>
+    runCmd("gh", ["pr", "merge", String(pr.number), "--squash", "--delete-branch", "--auto"], cwd);
+
+  // Right after `gh pr create` GitHub has not registered the checks yet ("none"), so a
+  // required check (branch protection) would refuse a direct merge: hand it to auto-merge.
+  if ((pr.checkStatus === "pending" || pr.checkStatus === "none") && opts.waitForChecks !== false) {
+    const autoRes = await enableAutoMerge();
     if (autoRes.exitCode === 0) {
       return {
         status: "auto_merge_enabled",
@@ -348,12 +349,15 @@ export async function mergeBranchPr(
         message: `Checks are running on PR #${pr.number}; auto-merge (squash) is enabled.`
       };
     }
-    return {
-      status: "pending",
-      branch,
-      pr,
-      message: `Checks are still running on PR #${pr.number}. Try Merge again once checks pass.`
-    };
+    // "none" and auto-merge refused (no required checks: the PR is already clean): merge now.
+    if (pr.checkStatus === "pending") {
+      return {
+        status: "pending",
+        branch,
+        pr,
+        message: `Checks are still running on PR #${pr.number}. Try Merge again once checks pass.`
+      };
+    }
   }
 
   const mergeRes = await runCmd(
@@ -362,7 +366,20 @@ export async function mergeBranchPr(
     cwd
   );
   if (mergeRes.exitCode !== 0) {
-    throw new GitError(502, `gh pr merge failed: ${mergeRes.stderr.trim() || mergeRes.stdout.trim()}`);
+    const why = mergeRes.stderr.trim() || mergeRes.stdout.trim();
+    // A branch policy (required check or review) refuses the merge: leave it to auto-merge.
+    if (/base branch policy|not mergeable|required status check/i.test(why) && opts.waitForChecks !== false) {
+      const autoRes = await enableAutoMerge();
+      if (autoRes.exitCode === 0) {
+        return {
+          status: "auto_merge_enabled",
+          branch,
+          pr,
+          message: `PR #${pr.number} waits for its required checks; auto-merge (squash) is enabled.`
+        };
+      }
+    }
+    throw new GitError(502, `gh pr merge failed: ${why}`);
   }
 
   await runCmd("git", ["fetch", "origin", pr.baseRefName || "main"], cwd).catch(() => undefined);
