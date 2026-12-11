@@ -202,10 +202,10 @@ export function CommandPalette({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
+        <Dialog.Overlay className="anim-palette-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-dialog fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-2xl bg-surface-overlay shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-17.5rem)] sm:top-[14vh] sm:max-h-[68vh] sm:w-[35rem] sm:rounded-xl"
+          className="anim-palette fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-2xl bg-surface-overlay shadow-[var(--shadow-elevated)] sm:inset-x-auto sm:bottom-auto sm:left-[calc(50%-17.5rem)] sm:top-[14vh] sm:max-h-[68vh] sm:w-[35rem] sm:rounded-xl"
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <SheetGrabber className="sm:hidden" />

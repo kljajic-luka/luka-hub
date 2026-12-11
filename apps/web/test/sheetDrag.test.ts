@@ -12,7 +12,8 @@ describe("sheet drag", () => {
   });
 
   it("closes on a long drag or a quick flick, not on a nudge", () => {
-    expect(shouldDismissSheet(150, 0, 700)).toBe(true);
+    expect(shouldDismissSheet(180, 0, 700)).toBe(true);
+    expect(shouldDismissSheet(150, 0, 700)).toBe(false);
     expect(shouldDismissSheet(60, 0, 700)).toBe(false);
     expect(shouldDismissSheet(30, 0.9, 700)).toBe(true);
     expect(shouldDismissSheet(10, 2, 700)).toBe(false);

@@ -10,6 +10,9 @@
  */
 
 @theme static {
+  /* Tailwind's `transition-*` utilities: the hover token (motion tokens v2, below). */
+  --default-transition-duration: 120ms;
+  --default-transition-timing-function: ease;
   /* Radii (report 4.3): concentric rule, outer = inner + padding. */
   --radius-*: initial;
   --radius-xs: 4px; /* badges, inline code, diff line highlights */
@@ -114,7 +117,6 @@
   --status-dot-needs: 8px;
   --status-dot-done: 6px;
   --project-dot: 6px;
-  --dur-spin: 1.2s;
   --turn-gap: 32px;
   --block-gap: 12px;
   --reading-max: 68ch;
@@ -125,28 +127,61 @@
   --shadow-chip: 0 1px 2px oklch(0% 0 0 / 0.18);
   --shadow-pill: 0 4px 12px -6px oklch(0% 0 0 / 0.28);
   /*
-   * Motion tokens (ADR 0023, adapted from MaliRitam ADR-025): no bouncy defaults.
-   * press 80 ms scale 0.97; select 220 ms zero bounce; appear 350 ms light spring
-   * (bounce ~0.16); exit 180 ms ease-out; Reduce Motion: 160 ms cross-fades.
+   * Motion tokens v2 (ADR 0048 E1, report 4.6; replaces the ADR 0023 set).
+   * A spring is a duration and a bounce, as in SwiftUI: `--dur-x` and `--bounce-x`. `--spring-x`
+   * is the same spring as a CSS linear() easing, made by craft/spring.ts from the bounce (a test
+   * keeps them in step). Script springs read the pair (motion/tokens.ts) and hand Motion
+   * `{ type: "spring", visualDuration, bounce }`.
+   * Ceiling (principle P7, `npm run craft` checks it): no token above 300 ms except sheets
+   * (`--dur-sheet*`), the toast (`--dur-toast`), one-off moments nobody triggers by hand
+   * (`--moment-*`) and loops (`--loop-*`).
+   * Nothing here runs after a key press: motion/governor.ts makes keyboard actions instant.
    */
-  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
-  --spring-soft: cubic-bezier(0.34, 1.18, 0.64, 1);
-  /* Tuned in the Craft Lab (ADR 0048 A6): bounce feeds --spring-soft; press scale for every press. */
-  --spring-bounce: 0.16;
+  /* Press: in over 100 ms to 0.97, release on a 0.2 s spring. */
   --press-scale: 0.97;
-  --dur-press: 80ms;
-  --dur-select: 220ms;
-  --dur-appear: 350ms;
+  --dur-press: 100ms;
+  --dur-release: 200ms;
+  --bounce-release: 0;
+  --spring-release: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
+  /* Select (pointer only): row and tab highlights, focus rings on fields. */
+  --dur-select: 200ms;
+  --bounce-select: 0;
+  --spring-select: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
+  /* Appear: from scale 0.97, opacity 0, y +6 px. Exit is shorter and has no bounce. */
+  --dur-appear: 300ms;
+  --bounce-appear: 0.1;
+  --spring-appear: linear(0, 0.017, 0.061, 0.122, 0.194, 0.27, 0.347, 0.422, 0.494, 0.561, 0.622, 0.677, 0.726, 0.769, 0.807, 0.84, 0.868, 0.893, 0.913, 0.93, 0.944, 0.956, 0.966, 0.974, 0.98, 0.986, 0.99, 0.993, 0.995, 0.997, 0.999, 1, 1);
   --dur-exit: 180ms;
+  /* Sidebar and inspector slides (toolbar click only). */
+  --dur-slide: 300ms;
+  --bounce-slide: 0;
+  --spring-slide: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
+  /* Thread switch: the header's view transition. */
+  --dur-header: 250ms;
+  --bounce-header: 0;
+  --spring-header: linear(0, 0.017, 0.06, 0.118, 0.186, 0.258, 0.329, 0.399, 0.466, 0.527, 0.584, 0.636, 0.682, 0.723, 0.76, 0.793, 0.821, 0.846, 0.868, 0.887, 0.903, 0.917, 0.929, 0.94, 0.949, 0.956, 0.963, 0.969, 0.973, 0.977, 0.981, 0.984, 1);
+  --dur-hover: 120ms;
+  --dur-menu-in: 160ms;
+  --dur-menu-out: 120ms;
+  --menu-scale: 0.96;
+  --dur-list: 220ms;
+  --stagger-list: 40ms;
+  --dur-status: 200ms;
+  --dur-meter: 300ms;
   --dur-fade-rm: 160ms;
-  --dur-bubble: 170ms;
-  --dur-rail: 220ms;
   --dur-buddy-size: 280ms;
-  /* Inspector open/close from the toolbar (report 5.4: the 0.3 s spring); the feel session tunes it. */
-  --dur-inspector: 300ms;
-  --ease-inspector: var(--ease-sheet);
+  --dur-sheet: 500ms;
+  --dur-sheet-out: 350ms;
+  --dur-toast: 400ms;
+  /* Moments: the amber dot's single pulse, and Soot's hop after a run over 60 s. */
+  --moment-pulse: 600ms;
+  --moment-hop: 400ms;
+  --bounce-hop: 0.3;
+  --spring-hop: linear(0, 0.018, 0.064, 0.131, 0.21, 0.298, 0.387, 0.476, 0.561, 0.641, 0.713, 0.778, 0.834, 0.883, 0.924, 0.957, 0.984, 1.005, 1.021, 1.032, 1.04, 1.044, 1.046, 1.046, 1.044, 1.041, 1.038, 1.034, 1.03, 1.026, 1.022, 1.018, 1);
+  --loop-spin: 1.2s;
 }
 
 /* iPhone type scale (report 4.2): iOS Footnote/Subhead/Headline/Body. */
@@ -415,7 +450,7 @@
     border-radius: var(--radius-2xl);
     background: var(--color-surface-raised);
     box-shadow: inset 0 1px var(--composer-highlight), var(--shadow-soft);
-    transition: border-color var(--dur-select) var(--ease-out), box-shadow var(--dur-select) var(--ease-out);
+    transition: border-color var(--dur-select) var(--spring-select), box-shadow var(--dur-select) var(--spring-select);
   }
 
   .composer-card[data-mode="edit"] {
@@ -453,14 +488,10 @@
     color: var(--color-fg);
     background: var(--color-surface-raised);
     transition:
-      background-color 150ms ease,
-      color 150ms ease,
-      opacity 150ms ease,
-      transform 120ms ease;
-  }
-  .btn:active:not(:disabled) {
-    transform: scale(var(--press-scale));
-    transition-duration: var(--dur-press);
+      background-color var(--dur-hover) ease,
+      color var(--dur-hover) ease,
+      opacity var(--dur-hover) ease,
+      scale var(--dur-release) var(--spring-release);
   }
   .btn:disabled {
     opacity: 0.4;
@@ -510,18 +541,16 @@
     color: var(--color-fg-3);
     background: transparent;
     transition:
-      background-color 150ms ease,
-      color 150ms ease,
-      scale var(--dur-press) ease-out;
+      background-color var(--dur-hover) ease,
+      color var(--dur-hover) ease,
+      opacity var(--dur-hover) ease,
+      scale var(--dur-release) var(--spring-release);
   }
   @media (hover: hover) {
   .btn-icon:hover:not(:disabled) {
     background: var(--color-surface-hover);
     color: var(--color-fg);
   }
-  }
-  .btn-icon:active:not(:disabled) {
-    scale: 0.94;
   }
   .btn-icon:disabled {
     opacity: 0.35;
@@ -541,8 +570,8 @@
     color: var(--color-fg);
     border: 1px solid transparent;
     transition:
-      border-color 150ms ease,
-      background-color 150ms ease;
+      border-color var(--dur-hover) ease,
+      background-color var(--dur-hover) ease;
   }
   @media (min-width: 640px) {
     .field {
@@ -576,8 +605,8 @@
     font-weight: 500;
     color: var(--color-fg-3);
     transition:
-      background-color 150ms ease,
-      color 150ms ease;
+      background-color var(--dur-select) var(--spring-select),
+      color var(--dur-select) var(--spring-select);
   }
   @media (hover: hover) {
   .segmented > button:hover:not(:disabled) {
@@ -626,7 +655,7 @@
     text-align: left;
     font-size: var(--text-ui);
     color: var(--color-fg);
-    transition: background-color 120ms ease;
+    transition: background-color var(--dur-hover) ease;
   }
   @media (hover: hover) {
   .menu-item:hover:not(:disabled),
@@ -671,14 +700,14 @@
     border-radius: 9999px;
     border: 1.5px solid color-mix(in oklab, var(--color-fg-3) 35%, transparent);
     border-top-color: var(--color-fg-3);
-    animation: status-spin var(--dur-spin) linear infinite;
+    animation: status-spin var(--loop-spin) linear infinite;
   }
   .status-dot-needs {
     width: var(--status-dot-needs);
     height: var(--status-dot-needs);
     border-radius: 9999px;
     background: var(--color-attention);
-    animation: status-pulse 600ms var(--ease-out) 1;
+    animation: status-pulse var(--moment-pulse) var(--ease-out) 1;
   }
   .status-dot-done {
     width: var(--status-dot-done);
@@ -767,7 +796,7 @@
 @media (hover: hover) and (pointer: fine) {
   .reveal-on-hover {
     opacity: 0;
-    transition: opacity 150ms ease;
+    transition: opacity var(--dur-hover) ease;
   }
   @media (hover: hover) {
   .group:hover .reveal-on-hover,
@@ -867,7 +896,7 @@
   text-decoration: underline;
   text-decoration-color: var(--color-hairline-strong);
   text-underline-offset: 3px;
-  transition: text-decoration-color 150ms ease;
+  transition: text-decoration-color var(--dur-hover) ease;
 }
 @media (hover: hover) {
 .md a:hover {
@@ -960,17 +989,19 @@
   }
 }
 
+/* The amber dot's one pulse when a thread starts needing you (report 4.6): 1 → 1.3 → 1, once. */
 @keyframes status-pulse {
   0% {
     box-shadow: 0 0 0 0 var(--color-attention-tint);
-    transform: scale(0.6);
-  }
-  60% {
-    box-shadow: 0 0 0 4px var(--color-attention-tint);
     transform: scale(1);
+  }
+  40% {
+    box-shadow: 0 0 0 4px var(--color-attention-tint);
+    transform: scale(1.3);
   }
   100% {
     box-shadow: 0 0 0 6px transparent;
+    transform: scale(1);
   }
 }
 
@@ -1000,10 +1031,22 @@
     transform: none;
   }
 }
+/* Menus and popovers grow from their trigger (the origin is set on .anim-pop). */
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: scale(0.97) translateY(4px);
+    transform: scale(var(--menu-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Appear (report 4.6): from scale 0.97, opacity 0, y +6 px. Never from scale 0. */
+@keyframes appear-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -1066,56 +1109,97 @@
   }
 }
 
+/*
+ * Overlay classes. Every duration and curve is a token; exits are shorter than entrances and
+ * never ease-in. motion/governor.ts finishes these at once when a key press opened or closed
+ * the surface, and Reduce Motion turns them into cross-fades (below).
+ */
 .anim-overlay[data-state="open"] {
-  animation: fade-in 200ms ease-out;
+  animation: fade-in var(--dur-select) var(--ease-out);
 }
 .anim-overlay[data-state="closed"] {
-  animation: fade-out 180ms ease-in;
+  animation: fade-out var(--dur-exit) var(--ease-out);
+}
+.anim-pop {
+  transform-origin: var(
+    --radix-popover-content-transform-origin,
+    var(--radix-dropdown-menu-content-transform-origin, var(--pop-origin, 50% 0%))
+  );
 }
 .anim-pop[data-state="open"] {
-  animation: pop-in 180ms var(--ease-out);
+  animation: pop-in var(--dur-menu-in) var(--ease-out);
 }
 .anim-pop[data-state="closed"] {
-  animation: pop-out 120ms ease-in;
+  animation: pop-out var(--dur-menu-out) var(--ease-out);
 }
 .anim-drawer-left[data-state="open"] {
-  animation: slide-in-left 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: slide-in-left var(--dur-slide) var(--spring-slide);
 }
 .anim-drawer-left[data-state="closed"] {
-  animation: slide-out-left 220ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: slide-out-left var(--dur-slide) var(--spring-slide);
 }
 /* Bottom sheet on phones, right drawer from md up */
 .anim-sheet[data-state="open"] {
-  animation: slide-up 300ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: slide-up var(--dur-sheet) var(--ease-sheet);
 }
 .anim-sheet[data-state="closed"] {
-  animation: slide-down 240ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: slide-down var(--dur-sheet-out) var(--ease-sheet);
 }
 @media (min-width: 768px) {
   .anim-sheet[data-state="open"] {
-    animation: slide-in-right 280ms cubic-bezier(0.32, 0.72, 0, 1);
+    animation: slide-in-right var(--dur-slide) var(--spring-slide);
   }
   .anim-sheet[data-state="closed"] {
-    animation: slide-out-right 220ms cubic-bezier(0.32, 0.72, 0, 1);
+    animation: slide-out-right var(--dur-slide) var(--spring-slide);
   }
 }
 /* Bottom sheet on phones, centered dialog from sm up */
 .anim-dialog[data-state="open"] {
-  animation: slide-up 300ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: slide-up var(--dur-sheet) var(--ease-sheet);
 }
 .anim-dialog[data-state="closed"] {
-  animation: slide-down 220ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: slide-down var(--dur-sheet-out) var(--ease-sheet);
 }
 @media (min-width: 640px) {
   .anim-dialog[data-state="open"] {
-    animation: pop-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation: appear-in var(--dur-appear) var(--spring-appear);
   }
   .anim-dialog[data-state="closed"] {
-    animation: pop-out 140ms ease-in;
+    animation: pop-out var(--dur-exit) var(--ease-out);
   }
 }
+/* The command palette (report 4.6): no animation, ever. On a phone it is a sheet and slides. */
+@media (max-width: 639px) {
+  .anim-palette-overlay[data-state="open"] {
+    animation: fade-in var(--dur-select) var(--ease-out);
+  }
+  .anim-palette-overlay[data-state="closed"] {
+    animation: fade-out var(--dur-exit) var(--ease-out);
+  }
+  .anim-palette[data-state="open"] {
+    animation: slide-up var(--dur-sheet) var(--ease-sheet);
+  }
+  .anim-palette[data-state="closed"] {
+    animation: slide-down var(--dur-sheet-out) var(--ease-sheet);
+  }
+}
+/* A flicked sheet leaves on a spring at the finger's speed (SheetGrabber); CSS only holds it mounted. */
+@keyframes sheet-hold {
+  from,
+  to {
+    opacity: 1;
+  }
+}
+[data-flick][data-state="closed"] {
+  animation: sheet-hold var(--dur-sheet-out) linear !important;
+}
+/* Cards and banners that arrive in the page rise 6 px; they are too wide to scale. */
 .anim-rise {
-  animation: rise-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: rise-in var(--dur-appear) var(--spring-appear);
+}
+/* The toast (report 4.6): 400 ms ease, one of the two things allowed past 300 ms. */
+.anim-toast {
+  animation: rise-in var(--dur-toast) ease;
 }
 
 @keyframes bubble-swap {
@@ -1130,7 +1214,7 @@
 }
 
 .anim-bubble-swap {
-  animation: bubble-swap var(--dur-bubble) var(--ease-out);
+  animation: bubble-swap var(--dur-menu-in) var(--ease-out);
 }
 
 .sheet-grabber {
@@ -1149,7 +1233,7 @@
   margin-block-end: 0 !important;
   padding-bottom: 6px;
   color: var(--color-fg-3);
-  transition: height var(--dur-select) var(--ease-sheet);
+  transition: height var(--dur-select) var(--spring-select);
 }
 
 @layer components {
@@ -1213,6 +1297,10 @@
   background-color: var(--color-danger);
 }
 /* Sheets, drawers, dialogs and menus cross-fade instead of sliding (160 ms). */
+:root[data-reduce-motion] .anim-rise,
+:root[data-reduce-motion] .anim-toast,
+:root[data-reduce-motion] .anim-palette[data-state="open"],
+:root[data-reduce-motion] .anim-palette-overlay[data-state="open"],
 :root[data-reduce-motion] .anim-sheet[data-state="open"],
 :root[data-reduce-motion] .anim-dialog[data-state="open"],
 :root[data-reduce-motion] .anim-drawer-left[data-state="open"],
@@ -1221,12 +1309,67 @@
   animation-name: fade-in !important;
   animation-duration: var(--dur-fade-rm) !important;
 }
+:root[data-reduce-motion] .anim-palette[data-state="closed"],
+:root[data-reduce-motion] .anim-palette-overlay[data-state="closed"],
 :root[data-reduce-motion] .anim-sheet[data-state="closed"],
 :root[data-reduce-motion] .anim-dialog[data-state="closed"],
 :root[data-reduce-motion] .anim-drawer-left[data-state="closed"],
 :root[data-reduce-motion] .anim-pop[data-state="closed"],
 :root[data-reduce-motion] .anim-overlay[data-state="closed"] {
   animation-name: fade-out !important;
+  animation-duration: var(--dur-fade-rm) !important;
+}
+
+/*
+ * Press (ADR 0048 E1, report 4.6): in over 100 ms to 0.97, back on the release spring. `scale`
+ * (not `transform`) so it composes with whatever else moves the element. Rows and menu items
+ * don't scale: on the Mac they highlight. Space and ⏎ never scale (data-input comes from
+ * motion/governor.ts). Reduce Motion: a fill or dim instead of a size change.
+ */
+.press {
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease,
+    opacity var(--dur-hover) ease,
+    scale var(--dur-release) var(--spring-release);
+}
+:is(.btn, .btn-icon, .press, .buddy-button, .buddy-pill.is-action):active:not(:disabled) {
+  scale: var(--press-scale);
+  transition: scale var(--dur-press) var(--ease-out);
+}
+html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-pill.is-action):active {
+  scale: none;
+}
+/* Reduce Motion (E2): no scale; .btn shows a fill change, the rest dim. */
+:root[data-reduce-motion] :is(.press, .buddy-button, .buddy-pill.is-action):active:not(:disabled) {
+  opacity: 0.72;
+}
+
+/*
+ * Thread switch (report 4.6): only the thread header takes part in the view transition, for
+ * 250 ms on the header spring. The rest of the page is never captured, so it stays live.
+ */
+:root {
+  view-transition-name: none;
+}
+.thread-header-vt {
+  view-transition-name: thread-header;
+}
+::view-transition-group(thread-header) {
+  animation-duration: var(--dur-header);
+  animation-timing-function: var(--spring-header);
+}
+::view-transition-old(thread-header),
+::view-transition-new(thread-header) {
+  animation-duration: var(--dur-header);
+  animation-timing-function: var(--spring-header);
+  height: 100%;
+  object-fit: none;
+  object-position: left center;
+}
+:root[data-reduce-motion]::view-transition-group(*),
+:root[data-reduce-motion]::view-transition-old(*),
+:root[data-reduce-motion]::view-transition-new(*) {
   animation-duration: var(--dur-fade-rm) !important;
 }
 
@@ -1245,25 +1388,6 @@
 }
 
 /* ---------- Obsidian Soot-Sprite Mascot & Tactile Feedback ---------- */
-
-@keyframes spring-in {
-  0% {
-    opacity: 0;
-    transform: translateY(10px) scale(0.92);
-  }
-  65% {
-    opacity: 1;
-    transform: translateY(-2px) scale(1.02);
-  }
-  100% {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.anim-spring-in {
-  animation: spring-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
 
 @keyframes mascot-float {
   0%,
@@ -1437,10 +1561,7 @@
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  transition: scale var(--dur-press) ease-out;
-}
-.buddy-button:active {
-  scale: 0.94;
+  transition: scale var(--dur-release) var(--spring-release);
 }
 .buddy-button:focus-visible {
   outline-offset: 0;
@@ -1510,7 +1631,7 @@
   line-height: 1;
   color: var(--color-fg-2);
   transform-origin: 0% 100%;
-  animation: buddy-pill-in var(--dur-appear) var(--spring-soft) both;
+  animation: buddy-pill-in var(--dur-appear) var(--spring-appear) both;
 }
 .pill-left .buddy-pill {
   transform-origin: 100% 100%;
@@ -1560,7 +1681,7 @@
   box-shadow: var(--shadow-elevated);
   font-size: var(--text-ui);
   color: var(--color-fg);
-  animation: fade-in var(--dur-appear) ease-out both;
+  animation: fade-in var(--dur-menu-in) var(--ease-out) both;
 }
 .buddy-menu-item {
   display: flex;
@@ -1590,25 +1711,22 @@
 .buddy-pill.is-action {
   color: var(--color-fg);
   transition:
-    background-color 150ms ease,
-    scale var(--dur-press) ease-out;
+    background-color var(--dur-hover) ease,
+    scale var(--dur-release) var(--spring-release);
 }
 @media (hover: hover) {
 .buddy-pill.is-action:hover {
   background: var(--color-surface-hover);
 }
 }
-.buddy-pill.is-action:active {
-  scale: 0.97;
-}
 .buddy-pill.is-leaving {
-  animation: buddy-pill-out var(--dur-exit) ease-out forwards;
+  animation: buddy-pill-out var(--dur-exit) var(--ease-out) forwards;
 }
 
 @keyframes buddy-pill-in {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.94);
+    transform: translateY(4px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -1687,7 +1805,7 @@
 .activity-body {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 220ms cubic-bezier(0.2, 0, 0, 1);
+  transition: grid-template-rows var(--dur-list) var(--ease-out);
 }
 
 .activity-body[data-expanded="true"] {
@@ -1715,7 +1833,7 @@
   font-size: var(--text-meta);
   line-height: 16px;
   color: var(--color-fg-3);
-  transition: color var(--dur-select) var(--ease-out), background-color var(--dur-select) var(--ease-out);
+  transition: color var(--dur-select) var(--spring-select), background-color var(--dur-select) var(--spring-select);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1748,7 +1866,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--color-fg-2);
-  transition: color var(--dur-select) var(--ease-out), background-color var(--dur-select) var(--ease-out);
+  transition: color var(--dur-select) var(--spring-select), background-color var(--dur-select) var(--spring-select);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1800,7 +1918,7 @@
   text-decoration: none;
   user-select: none;
   opacity: 0;
-  transition: opacity var(--dur-select, 120ms) ease;
+  transition: opacity var(--dur-hover) ease;
 }
 @media (hover: hover) {
 .md-heading:hover .md-anchor {
@@ -1820,7 +1938,7 @@
   user-select: none;
   opacity: 0;
   transform: translateY(1px);
-  transition: opacity var(--dur-select, 120ms) ease;
+  transition: opacity var(--dur-hover) ease;
 }
 @media (hover: hover) {
 .md-heading:hover .md-section-actions,
@@ -1842,8 +1960,8 @@
   white-space: nowrap;
   color: var(--color-fg-3);
   transition:
-    color var(--dur-select, 120ms) ease,
-    background var(--dur-select, 120ms) ease;
+    color var(--dur-hover) ease,
+    background var(--dur-hover) ease;
 }
 @media (hover: hover) {
 .md-section-btn:hover {
@@ -1898,7 +2016,7 @@
     background: var(--color-surface-overlay);
     box-shadow: var(--shadow-elevated);
     transform: translateX(-104%);
-    transition: transform 220ms var(--ease-out, ease);
+    transition: transform var(--dur-slide) var(--spring-slide);
   }
   .mdfile-outline[data-open="true"] {
     transform: none;
@@ -1984,14 +2102,5 @@
   animation: none;
 }
 
-/* Inspector shell (ADR 0048 D1): only a toolbar click animates; keys and drags are instant. */
-.inspector-shell[data-animate="spring"] {
-  transition: width var(--dur-inspector) var(--ease-inspector);
-}
-[data-resizing] .inspector-shell {
-  transition: none;
-}
-/* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
-:root[data-reduce-motion] .inspector-shell[data-animate="spring"] {
-  transition: none;
-}
+/* Inspector shell (ADR 0048 D1, E1): a toolbar click springs the width from script
+   (motion/useSpringSize.ts, `--dur-slide` and `--bounce-slide`); keys and drags are instant. */

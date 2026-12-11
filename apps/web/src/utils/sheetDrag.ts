@@ -1,7 +1,7 @@
 /**
  * Swipe-down-to-close for phone bottom sheets (ADR 0023). Pure maths so the feel is
  * tested: the sheet follows the finger 1:1 downwards, rubber-bands upwards, and closes
- * on a long enough drag or a quick flick.
+ * once dragged past a quarter of its height or on a quick flick.
  */
 
 /** Upward drags move the sheet a little, with resistance, then spring back. */
@@ -19,7 +19,8 @@ export function rubberBand(dy: number, resistance = 0.55, limit = 60): number {
  */
 export function shouldDismissSheet(dy: number, velocity: number, sheetHeight: number): boolean {
   if (dy <= 0) return false;
-  const distance = Math.min(140, Math.max(72, sheetHeight * 0.25));
+  // A quarter of the sheet (report 4.6, Vaul's constant); never less than a thumb's travel.
+  const distance = Math.max(72, sheetHeight * 0.25);
   if (dy >= distance) return true;
   return velocity > 0.5 && dy >= 24;
 }

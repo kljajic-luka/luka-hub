@@ -16,12 +16,14 @@ import {
   clampInspectorWidth,
   type InspectorLayout
 } from "../../utils/inspectorPrefs.ts";
+import { useSpringSize } from "../../motion/useSpringSize.ts";
 
 /**
  * The inspector's frame on the Mac and wide windows (ADR 0048 D1, report 5.4): a right-edge
  * panel 260–480 px wide with a 6 px leading drag handle (double-click resets to 340). It pushes
- * the thread at ≥ 1100 px and overlays it below. Opening and closing animate with the 0.3 s
- * spring only when `animate` is set (the toolbar button); from the keyboard it is instant.
+ * the thread at ≥ 1100 px and overlays it below. Opening and closing run the slide spring
+ * (`--dur-slide`, `--bounce-slide`) only when `animate` is set (the toolbar button); from the
+ * keyboard it is instant. A second click mid-slide turns it around without losing its speed.
  */
 export function InspectorShell({
   open,
@@ -51,32 +53,26 @@ export function InspectorShell({
 
   // Keep the content mounted while an animated close runs, so it slides out instead of vanishing.
   const [mounted, setMounted] = useState(open);
-  useEffect(() => {
-    if (open) {
-      setMounted(true);
-      return;
+  if (open && !mounted) setMounted(true);
+  const shell = useRef<HTMLDivElement | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+  useSpringSize(shell, open ? shownWidth : 0, open, {
+    animate,
+    onSettled: () => {
+      if (!openRef.current) setMounted(false);
     }
-    if (!animate) {
-      setMounted(false);
-      return;
-    }
-    // Reduce Motion has no width transition, so no transitionend: unmount after the spring anyway.
-    const t = window.setTimeout(() => setMounted(false), 400);
-    return () => window.clearTimeout(t);
-  }, [open, animate]);
+  });
 
   return (
     <div
+      ref={shell}
       data-craft="inspector-shell"
       data-layout={layout}
       data-animate={animate ? "spring" : undefined}
       data-open={open ? "true" : "false"}
       inert={!open}
       data-wide={wide ? "true" : undefined}
-      style={{ width: open ? shownWidth : 0 }}
-      onTransitionEnd={(e) => {
-        if (e.target === e.currentTarget && !open) setMounted(false);
-      }}
       className={`inspector-shell hidden justify-end overflow-hidden lg:flex ${
         layout === "push"
           ? "relative shrink-0"

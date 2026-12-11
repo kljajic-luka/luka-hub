@@ -93,6 +93,7 @@ import { ChainStrip } from "./components/ChainStrip.tsx";
 import { CompanyHub } from "./components/CompanyHub.tsx";
 import { ContextRing } from "./components/ContextRing.tsx";
 import { InspectorShell } from "./components/inspector/InspectorShell.tsx";
+import { useSpringSize } from "./motion/useSpringSize.ts";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
 import type { InspectorView } from "./utils/inspectorPrefs.ts";
 import { changesSummary, contextSummary, healthSummary, lastTurnChangedFiles } from "./utils/inspectorOverview.ts";
@@ -425,6 +426,9 @@ export function App() {
   // Adaptive Layout Drawers & Modals
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
+  // The rail toggle springs the width (ADR 0048 E1); dragging the edge and key presses are instant.
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  useSpringSize(sidebarRef, sidebarCollapsed ? 56 : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
   const inspector = useInspectorShell(activeWorkspaceId);
   const inspectorLayoutMode = useInspectorLayout();
@@ -4582,8 +4586,8 @@ export function App() {
     <div className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
       {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
-        style={{ width: sidebarCollapsed ? 56 : sidebarWidth }}
-        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] min-[900px]:flex [[data-resizing]_&]:transition-none"
+        ref={sidebarRef}
+        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r min-[900px]:flex"
       >
         {renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
         {!sidebarCollapsed && (
