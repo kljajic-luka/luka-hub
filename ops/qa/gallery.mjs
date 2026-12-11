@@ -24,6 +24,8 @@ import process from "node:process";
  * which starts Chrome only through `launchChrome`). "Before" is shot from a temporary git
  * worktree of the base ref that borrows this checkout's node_modules. `gallery.md` holds a
  * PR-ready table whose images point at the gallery branch, so main never stores PNGs.
+ * Shots of the real Mac or iPhone app are taken by hand; put them in qa-gallery/<slice>/native/
+ * and `--publish` takes them along.
  */
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -140,7 +142,7 @@ function publish(dir, o) {
     if (exists) git(["worktree", "add", "--detach", wt, `origin/${GALLERY_BRANCH}`]);
     else git(["worktree", "add", "--orphan", wt]);
     fs.writeFileSync(path.join(wt, "README.md"), "# Craft gallery\n\nBefore/after screenshots for premium-craft PRs (ADR 0048). Never merged; PR bodies link here.\n");
-    for (const side of ["before", "after", "recording"]) {
+    for (const side of ["before", "after", "recording", "native"]) {
       const src = path.join(dir, side);
       if (!fs.existsSync(src)) continue;
       const dest = path.join(wt, o.slice, side);
