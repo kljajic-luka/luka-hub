@@ -1677,8 +1677,15 @@ export function createAppServer(deps: AppServerDeps) {
     prompt: string
   ): boolean => {
     if (/@(grok-[a-z0-9_-]+|pm|critic|ops)\b/i.test(prompt)) return true;
+    // Only a live loop keeps the baton on. A single session-agent reply sets
+    // turnsUsed to 1, and counting that made every later plain message engage it.
     const existing = db.getThreadBatonIfExists(threadId);
-    if (existing && (existing.turnsUsed > 0 || existing.status !== "idle")) return true;
+    if (
+      existing &&
+      (existing.turnsUsed > 1 || existing.status === "waiting_grok" || existing.status === "running")
+    ) {
+      return true;
+    }
     return priorMessages.some(
       (m) =>
         m.agent === "grok" ||
