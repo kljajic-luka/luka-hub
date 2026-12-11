@@ -13,6 +13,9 @@ import WebKit
 /// | craftSnapshot | `id`, `x`, `y`, `w`, `h` in CSS px                    | PNG of that area back to `window.__lukaCraftSnapshot` (ADR 0048 A7) |
 /// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
 ///
+/// Native → page: `window.__lukaSetNativeA11y(flags)` whenever an accessibility setting
+/// changes (`accessibilityFlags()`, ADR 0048 E2).
+///
 /// The page sends `theme` from an injected script that watches `<html data-theme>`, so the
 /// web app needs no code for it. Unknown commands are ignored.
 @MainActor
@@ -80,6 +83,32 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
     injectionTime: .atDocumentEnd,
     forMainFrameOnly: true
   )
+
+  /// The system's accessibility settings as page flags (ADR 0048 E2, report 4.7): Reduce Motion,
+  /// Reduce Transparency (Safari has no CSS query for it), Increase Contrast and Prefer
+  /// Cross-Fade Transitions. The page reads `window.__lukaNativeA11y` at load and
+  /// `window.__lukaSetNativeA11y(flags)` on every change.
+  static func accessibilityFlags() -> [String: Bool] {
+    [
+      "reduceMotion": UIAccessibility.isReduceMotionEnabled,
+      "reduceTransparency": UIAccessibility.isReduceTransparencyEnabled,
+      "increaseContrast": UIAccessibility.isDarkerSystemColorsEnabled,
+      "crossFade": UIAccessibility.prefersCrossFadeTransitions
+    ]
+  }
+
+  static func accessibilitySource(_ flags: [String: Bool]) -> String {
+    let json = flags.keys.sorted().map { "\"\($0)\":\(flags[$0] == true)" }.joined(separator: ",")
+    return "window.__lukaNativeA11y={\(json)};window.__lukaSetNativeA11y&&window.__lukaSetNativeA11y(window.__lukaNativeA11y);"
+  }
+
+  /// The notifications that mean one of `accessibilityFlags()` changed.
+  static let accessibilityNotifications: [Notification.Name] = [
+    UIAccessibility.reduceMotionStatusDidChangeNotification,
+    UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+    UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
+    UIAccessibility.prefersCrossFadeTransitionsStatusDidChange
+  ]
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.frameInfo.isMainFrame,

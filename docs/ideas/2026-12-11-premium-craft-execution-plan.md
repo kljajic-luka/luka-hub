@@ -4,7 +4,7 @@
 - Agent: Claude Code
 - Decisions: [ADR 0048](../adr/0048-premium-craft-redesign.md)
 - Report: [docs/research/2026-12-11-ux-premium-craft/](../research/2026-12-11-ux-premium-craft/ledger.md). Full text in `text.md`; slice N of its section 7 is ledger row `U` + N.
-- Status: Phases A to D built. Phase D shipped D1 #148, D2 #150, D3 #151, D4 #152 and the D5 PR. Phase E proper (E2, accessibility bridge) is ready to start; its kickoff is after the Phase D kickoff. The feel session (E1, E3, E4) is not started.
+- Status: Phases A to D built. Phase E proper (E2, accessibility bridge and focus ring) built in the `feat/craft-a11y-bridge` PR; the identity session built E5 and E6, and the feel session owns E1, E3 and E4. Phase F proper (F1–F3, F6) is ready to start; its kickoff is at the end, after the Phase E kickoff. F4 and F5 belong to the iPhone session.
 
 ## How every phase session works
 
@@ -106,7 +106,7 @@ Kickoff: below, after the Phase D kickoff. Phase E proper is E2 only; E1, E3 and
 | F5 → iPhone session | Native iPhone sheets and Home root (2–3 PRs) [30] |
 | F6 ✚ | iPhone Live Activity: current step, elapsed time, Needs-you state with tap to open. Local updates while the app runs; remote updates wait for APNs. |
 
-Kickoff: not written yet.
+Kickoff: at the end of this file, after the Phase E kickoff. Phase F proper is F1, F2, F3 and F6; F4 and F5 belong to the iPhone session.
 
 ## Phase A kickoff (copy everything below the line into a new Claude Code session in this repo)
 
@@ -334,6 +334,53 @@ You're building Phase E of the premium craft redesign of Luka Hub. Phase E prope
 Then post the phase gallery in a hub thread, write the Phase F kickoff into this plan (F4 and F5 belong to the iPhone session; F1–F3 and F6 are Phase F proper), update `STATE.md`, and finish with "Finalized" or the exact next moves.
 
 Ask Luka (interactive questions, recommended option first) only about decisions ADR 0048 and the report don't cover. For example: whether Increase Contrast also thickens the focus ring, or whether the web build reads `prefers-reduced-transparency` where a browser supports it.
+
+## Phase F kickoff: native Mac chrome and the Live Activity (copy everything below the line into a new Claude Code session in this repo)
+
+---
+
+You're starting Phase F (native) of the premium craft redesign of Luka Hub: the React web app in `apps/web`, wrapped by the Mac app in `apps/mac` and the iPhone app in `apps/ios`. Phases A to E are built. Phase F proper is **F1, F2, F3 and F6** (report slices 26, 27, 28 and the added Live Activity). The iPhone session owns F4 (native composer) and F5 (native sheets and Home root): stay out of the iPhone composer and sheet code. Use what earlier phases left you rather than rebuilding it.
+
+**Read first, in this order:**
+1. `AGENTS.md`, `docs/LESSONS.md`, and `docs/adr/0048-premium-craft-redesign.md` (decision 16 holds the Phase E choices).
+2. In `docs/ideas/2026-12-11-premium-craft-execution-plan.md`: the "How every phase session works" rules, the focused-sessions table and the Phase F table.
+3. In `docs/research/2026-12-11-ux-premium-craft/text.md`: section 6 (the Mac checklist, items 5–9 on menus, toolbar, drag region and materials), section 4.4 (materials and glass), and slices 26–28 in section 7 Phase F with their acceptance checks.
+4. `docs/ui-spec.md`, especially "Accessibility modes and the focus ring": F3's vibrancy has to switch off under Reduce Transparency.
+5. **Luka's craft notes, before anything else you change.** With the hub running, open `GET /api/findings?invariant=craft`. Act on the ones about menus, the window, the sidebar or the iPhone lock screen, and say in the PR which notes a slice settles.
+
+**What exists today:**
+- **Mac shell:** one file, `apps/mac/Sources/main.swift` (about 1,400 lines). The page talks to it through `window.webkit.messageHandlers.lukaMac` (`theme`, `firstPaint`, `notify`, `craftSnapshot`, …) and the shell calls back with `evaluateJavaScript` (`__lukaDeepLink`, `__lukaNewThread`, `__lukaToggleInspector`, `__lukaToggleSidebar`). The main menu is built in `setupMainMenu`; D1 added View → Show Inspector, B5 File → New Thread. The window is titled with `titlebarAppearsTransparent` and no separator; there is no `NSToolbar` and no native drag strip.
+- **Commands:** the web command palette (`CommandPalette.tsx`, ⌘K) is the list F1 mirrors into `NSMenu`. Keep one source of truth: send the palette's command list over the bridge, don't hand-copy it into Swift.
+- **Accessibility flags:** `NativeA11y` in `main.swift` reads Reduce Motion, Reduce Transparency and Increase Contrast and pushes them to the page (`window.__lukaSetNativeA11y`). F3's `NSVisualEffectView`/`NSGlassEffectView` must read the same `accessibilityDisplayShouldReduceTransparency` and go solid `surface-sidebar` when it is on. The web side already makes every surface solid under `data-reduce-transparency`.
+- **iPhone shell:** `apps/ios/LukaHub` (`HubWebView.swift`, `AppBridge.swift` with `lukaApp` commands `haptic`, `theme`, `needsYou`, `notify`, …). Run status per thread comes from `threadStatuses` in `GET /api/runs/active` and `GET /api/needs-you` (A5, B2), which F6's Live Activity should read. The app has no widget extension yet; F6 adds one (ActivityKit) to `apps/ios/project.yml`.
+- **Craft gate:** `npm run craft` (`ops/qa/craft/config.mjs`; `--only a,b` runs a subset). `a11y-modes` and `focus-ring` are enforced and every Phase D check stays enforced. Native menus and the Live Activity can't be seen headless; prove them with unit tests on the logic plus a short recording, and say what was not seen.
+- **Launch probe:** `node ops/qa/launch-probe.mjs --runs 10` after any change to `apps/mac` (0 flash frames, median reveal about 290 ms at the end of Phase E).
+
+**Lessons from Phase E:**
+- The iPhone app can't load a plain-http QA hub: App Transport Security blocks it. To check a web change inside the simulator, add `NSAllowsLocalNetworking` to the **scratch build's** `Info.plist`, re-sign it with `codesign -f -s -`, install it, and point it at the QA hub with `xcrun simctl spawn booted defaults write com.kljajicluka.lukahub hubURL http://127.0.0.1:PORT`. Never commit that key.
+- `xcrun simctl ui booted increase_contrast enabled` flips a real accessibility setting in the simulator; screenshots before and after show the page react live. The Mac's settings can only be flipped by Luka in System Settings.
+- Headless Chrome fires a `change` event when the emulated `prefers-contrast` flips but not for `prefers-reduced-motion`: test Reduce Motion by loading the page with it on.
+- A Tailwind `w-0.5` measured 1.625 px in the QA browser. Size a ring or line that a check measures with the token (`w-[var(--focus-ring-width)]`), not the spacing scale.
+- A Bash line that loops over `${(k)parameters[(I)GIT_CONFIG_*]}` to unset variables is refused by the safety check. Check with `env | grep` and use `env -u NAME` instead.
+
+**Goal:** make the Mac app behave like a native Mac app in its menus, window and sidebar, and put a running task on the iPhone lock screen. One PR per slice, in this order:
+- **F1: native menus and context menus.** Every palette command gets an `NSMenu` item with its shortcut, from a command list the page sends over the bridge (so the two never drift); right-click lists use `NSMenu` through the bridge; Help-menu search finds commands; no command fires twice (the web key handler stands down when the menu handled it).
+- **F2: window chrome and drag region.** A `.unified` toolbar or a native drag strip, so dragging any empty pixel in the top 52 px moves the window and double-click follows System Settings; a traffic-light inset CSS variable so nothing overlaps the traffic lights at any width; native sidebar and inspector toggles.
+- **F3: native sidebar container with vibrancy (2–3 PRs).** An `NSSplitViewController` sidebar item hosting a transparent web view, native collapse animation and material, state sync between the web views under 50 ms, added memory ≤ 150 MB. Solid under Reduce Transparency. Start with a spike PR that measures memory and sync before committing to the design; ask Luka if the numbers miss.
+- **F6: iPhone Live Activity.** The current step, elapsed time and the Needs-you state, with a tap that opens the thread. Local updates while the app runs; remote updates wait for APNs (say so in the PR).
+
+**Done means:**
+- 100 % of palette commands have a menu item with the right shortcut, a test proves the menu list equals the palette list, and no command fires twice.
+- Dragging the top 52 px moves the window, double-click zooms or minimises as System Settings says, and nothing overlaps the traffic lights from 420 px to full width (shots at 420, 1024 and 1440 px).
+- The native sidebar collapses with the system animation, sync stays under 50 ms, memory grows ≤ 150 MB, and the sidebar goes solid with Reduce Transparency on (recorded).
+- A run on the iPhone shows a Live Activity that updates its step and elapsed time, turns amber on Needs you, and opens the thread on tap (recorded in the simulator).
+- `node ops/qa/launch-probe.mjs --runs 10` shows 0 flash frames after every Mac PR.
+- Every PR has before/after shots at 1440 and 390 px, dark and light (`npm run craft:gallery`), and a recording where motion changes.
+- Ledger rows U26–U28 (and the Live Activity's row, added if missing) are updated, `docs/ui-spec.md` reflects the native chrome, and the craft notes a slice settles are marked resolved.
+
+Then post the phase gallery in a hub thread, write a short "after the redesign" note into this plan (what is left, which checks are still reports), update `STATE.md`, and finish with "Finalized" or the exact next moves.
+
+Ask Luka (interactive questions, recommended option first) only about decisions ADR 0048 and the report don't cover. For example: whether F2 uses a real `NSToolbar` or a drag strip under the web toolbar, or whether the Live Activity shows the agent's name.
 
 ## Companion behaviour kickoff (done 2026-12-11 in #149; kept for the record)
 

@@ -120,6 +120,8 @@
   --reading-max: 68ch;
   --code-max: 90ch;
   --tap-min: 44px;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
   --shadow-chip: 0 1px 2px oklch(0% 0 0 / 0.18);
   --shadow-pill: 0 4px 12px -6px oklch(0% 0 0 / 0.28);
   /*
@@ -197,6 +199,39 @@
   --composer-highlight: oklch(100% 0 0 / 0.7);
   --shadow-elevated: 0 24px 64px -20px oklch(22% 0.008 285 / 0.22), 0 0 0 1px var(--color-hairline);
   --scrim: oklch(22% 0.008 285 / 0.28);
+}
+
+/*
+ * Accessibility modes (ADR 0048 E2, report 4.7). The flags on <html> come from the media
+ * queries and from the Mac and iPhone settings over the bridge (`utils/a11yFlags.ts`).
+ * Reduce Motion rules sit next to the animations they change, under `:root[data-reduce-motion]`.
+ */
+
+/* Increase Contrast: rings use text-tertiary (≥ 3:1) and every divider is visible. */
+:root[data-increase-contrast] {
+  --color-hairline: color-mix(in oklab, var(--color-fg-3) 70%, transparent);
+  --color-hairline-strong: var(--color-fg-3);
+}
+
+/* Reduce Transparency: no backdrop blur anywhere, solid surfaces, a denser scrim. Safari has
+   no media query for it, so the shells send the setting (report 4.7, [S55]). */
+:root[data-reduce-transparency] *,
+:root[data-reduce-transparency] *::before,
+:root[data-reduce-transparency] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:root[data-reduce-transparency] [class*="backdrop-blur"] {
+  background-color: var(--color-surface-raised) !important;
+}
+:root[data-reduce-transparency] [data-craft="sidebar"] {
+  background-color: var(--color-surface-sidebar);
+}
+:root[data-reduce-transparency] {
+  --scrim: oklch(0% 0 0 / 0.72);
+}
+:root[data-reduce-transparency][data-theme="light"] {
+  --scrim: oklch(22% 0.008 285 / 0.5);
 }
 
 @layer base {
@@ -291,9 +326,12 @@
     background: var(--color-accent-tint);
   }
 
+  /* The focus ring (ADR 0048 E2, report 4.1): 2 px accent-text at a 2 px offset, so the ring
+     sits on the surface around the control (9.4:1 on the dark canvas, ≥ 3:1 on every surface).
+     `npm run craft` (focus-ring) tabs through the app and checks it is drawn and never covered. */
   :focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 2px;
+    outline: var(--focus-ring-width) solid var(--color-accent-fg);
+    outline-offset: var(--focus-ring-offset);
     border-radius: var(--radius-md);
   }
 }
@@ -660,11 +698,10 @@
     flex-shrink: 0;
     border-radius: 9999px;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .status-spinner,
-    .status-dot-needs {
-      animation: none;
-    }
+  /* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
+  :root[data-reduce-motion] .status-spinner,
+  :root[data-reduce-motion] .status-dot-needs {
+    animation: none;
   }
 
   .dot {
@@ -1146,32 +1183,51 @@
   animation-delay: 0.3s;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 1ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
-    scroll-behavior: auto !important;
-  }
-  /* Sheets, drawers, dialogs and menus cross-fade instead of sliding (160 ms). */
-  .anim-sheet[data-state="open"],
-  .anim-dialog[data-state="open"],
-  .anim-drawer-left[data-state="open"],
-  .anim-pop[data-state="open"],
-  .anim-overlay[data-state="open"] {
-    animation-name: fade-in !important;
-    animation-duration: var(--dur-fade-rm) !important;
-  }
-  .anim-sheet[data-state="closed"],
-  .anim-dialog[data-state="closed"],
-  .anim-drawer-left[data-state="closed"],
-  .anim-pop[data-state="closed"],
-  .anim-overlay[data-state="closed"] {
-    animation-name: fade-out !important;
-    animation-duration: var(--dur-fade-rm) !important;
-  }
+/* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
+:root[data-reduce-motion] *,
+:root[data-reduce-motion] *::before,
+:root[data-reduce-motion] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  /* Colour and opacity still fade (report 4.7); size, position and scale snap. */
+  transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, opacity, box-shadow !important;
+  transition-duration: var(--dur-fade-rm) !important;
+  scroll-behavior: auto !important;
+}
+/* Press shows a background change instead of a scale (report 4.7). */
+:root[data-reduce-motion] :active {
+  scale: none !important;
+}
+:root[data-reduce-motion] .btn:active:not(:disabled) {
+  transform: none;
+  background-color: var(--color-surface-selected);
+}
+:root[data-reduce-motion] .btn-icon:active:not(:disabled) {
+  background-color: var(--color-surface-selected);
+}
+:root[data-reduce-motion] .btn-primary:active:not(:disabled),
+:root[data-reduce-motion] .btn-danger-solid:active:not(:disabled) {
+  background-color: color-mix(in oklab, var(--color-fg) 80%, var(--color-surface-canvas));
+}
+:root[data-reduce-motion] .btn-danger-solid:active:not(:disabled) {
+  background-color: var(--color-danger);
+}
+/* Sheets, drawers, dialogs and menus cross-fade instead of sliding (160 ms). */
+:root[data-reduce-motion] .anim-sheet[data-state="open"],
+:root[data-reduce-motion] .anim-dialog[data-state="open"],
+:root[data-reduce-motion] .anim-drawer-left[data-state="open"],
+:root[data-reduce-motion] .anim-pop[data-state="open"],
+:root[data-reduce-motion] .anim-overlay[data-state="open"] {
+  animation-name: fade-in !important;
+  animation-duration: var(--dur-fade-rm) !important;
+}
+:root[data-reduce-motion] .anim-sheet[data-state="closed"],
+:root[data-reduce-motion] .anim-dialog[data-state="closed"],
+:root[data-reduce-motion] .anim-drawer-left[data-state="closed"],
+:root[data-reduce-motion] .anim-pop[data-state="closed"],
+:root[data-reduce-motion] .anim-overlay[data-state="closed"] {
+  animation-name: fade-out !important;
+  animation-duration: var(--dur-fade-rm) !important;
 }
 
 /* Voice dictation: recording indicator (status colour on the dot only). */
@@ -1488,10 +1544,8 @@
     var(--shadow-pill);
   color: var(--color-fg);
 }
-@media (prefers-contrast: more) {
-  .buddy-pill {
-    outline: 1px solid var(--color-fg-3);
-  }
+:root[data-increase-contrast] .buddy-pill {
+  outline: 1px solid var(--color-fg-3);
 }
 /* Right-click on the companion: On / Quiet / Off, Hide for this session. */
 .buddy-menu {
@@ -1568,21 +1622,20 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .buddy-walker {
-    transition: none !important;
-  }
-  .buddy-body.is-walking {
-    animation: none !important;
-  }
-  .buddy-pill {
-    animation: fade-in var(--dur-fade-rm) ease-out both !important;
-    animation-duration: var(--dur-fade-rm) !important;
-  }
-  .buddy-pill.is-leaving {
-    animation: fade-out var(--dur-fade-rm) ease-out forwards !important;
-    animation-duration: var(--dur-fade-rm) !important;
-  }
+/* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
+:root[data-reduce-motion] .buddy-walker {
+  transition: none !important;
+}
+:root[data-reduce-motion] .buddy-body.is-walking {
+  animation: none !important;
+}
+:root[data-reduce-motion] .buddy-pill {
+  animation: fade-in var(--dur-fade-rm) ease-out both !important;
+  animation-duration: var(--dur-fade-rm) !important;
+}
+:root[data-reduce-motion] .buddy-pill.is-leaving {
+  animation: fade-out var(--dur-fade-rm) ease-out forwards !important;
+  animation-duration: var(--dur-fade-rm) !important;
 }
 
 /* Auto-run supervisor (ADR 0027): the dot breathes only while an agent is working. */
@@ -1600,10 +1653,9 @@
 .auto-breathe {
   animation: auto-breathe 2.4s var(--ease-in-out) infinite;
 }
-@media (prefers-reduced-motion: reduce) {
-  .auto-breathe {
-    animation: none !important;
-  }
+/* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
+:root[data-reduce-motion] .auto-breathe {
+  animation: none !important;
 }
 /* Supervisor controls are real 44 pt targets on touch; the header pill keeps its look. */
 @media (pointer: coarse) {
@@ -1642,10 +1694,9 @@
   grid-template-rows: 1fr;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .activity-body {
-    transition: none;
-  }
+/* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
+:root[data-reduce-motion] .activity-body {
+  transition: none;
 }
 
 /* ---------- Turn anatomy (ADR 0048 C1, report 5.3) ----------
@@ -1728,12 +1779,11 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .shimmer-text {
-    animation: none;
-    color: var(--color-fg-2);
-    background: none;
-  }
+/* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
+:root[data-reduce-motion] .shimmer-text {
+  animation: none;
+  color: var(--color-fg-2);
+  background: none;
 }
 
 /* ---------- Markdown file reader (MarkdownFileSheet) ---------- */
@@ -1929,10 +1979,9 @@
     background-position: -100% 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .mdfile-skeleton {
-    animation: none;
-  }
+/* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
+:root[data-reduce-motion] .mdfile-skeleton {
+  animation: none;
 }
 
 /* Inspector shell (ADR 0048 D1): only a toolbar click animates; keys and drags are instant. */
@@ -1942,8 +1991,7 @@
 [data-resizing] .inspector-shell {
   transition: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  .inspector-shell[data-animate="spring"] {
-    transition: none;
-  }
+/* Reduce Motion: media query or native setting (data-reduce-motion, ADR 0048 E2). */
+:root[data-reduce-motion] .inspector-shell[data-animate="spring"] {
+  transition: none;
 }

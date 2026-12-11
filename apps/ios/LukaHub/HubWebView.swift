@@ -36,8 +36,7 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     config.applicationNameForUserAgent = "LukaHubApp/1.0"
     config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: VoiceBridge.name)
     config.userContentController.add(appBridge, contentWorld: .page, name: AppBridge.name)
-    config.userContentController.addUserScript(AppBridge.themeScript)
-    config.userContentController.addUserScript(AppBridge.notifyScript)
+    Self.installUserScripts(config.userContentController)
     webView = WKWebView(frame: .zero, configuration: config)
     super.init()
 
@@ -68,6 +67,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     settingsGesture.cancelsTouchesInView = false
     webView.addGestureRecognizer(settingsGesture)
 
+    for name in AppBridge.accessibilityNotifications {
+      NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged(_:)), name: name, object: nil)
+    }
+
     startPathMonitor()
     SigningInfo.scheduleExpiryReminderIfNeeded()
     load()
@@ -75,6 +78,24 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   deinit {
     pathMonitor.cancel()
+  }
+
+  /// The bridge scripts, plus the accessibility flags as they are now, before the page's own code.
+  private static func installUserScripts(_ controller: WKUserContentController) {
+    controller.removeAllUserScripts()
+    controller.addUserScript(AppBridge.themeScript)
+    controller.addUserScript(AppBridge.notifyScript)
+    controller.addUserScript(WKUserScript(
+      source: AppBridge.accessibilitySource(AppBridge.accessibilityFlags()),
+      injectionTime: .atDocumentStart,
+      forMainFrameOnly: true
+    ))
+  }
+
+  /// A Settings → Accessibility change reaches the open page at once, without a reload (ADR 0048 E2).
+  @objc private func accessibilityChanged(_ note: Notification) {
+    Self.installUserScripts(webView.configuration.userContentController)
+    webView.evaluateJavaScript(AppBridge.accessibilitySource(AppBridge.accessibilityFlags()), completionHandler: nil)
   }
 
   private func startPathMonitor() {
@@ -116,6 +137,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   func onSceneActive() {
     SigningInfo.scheduleExpiryReminderIfNeeded()
+    // A setting changed while the app was suspended: resend it (the page ignores no-op updates).
+    if hasLoaded { accessibilityChanged(Notification(name: UIAccessibility.reduceMotionStatusDidChangeNotification)) }
     if loadError != nil {
       load()
       return

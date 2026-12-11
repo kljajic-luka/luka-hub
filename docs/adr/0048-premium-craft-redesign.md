@@ -46,6 +46,11 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **Per-hunk Revert doesn't ask first.** It reverts at once and offers Undo for about 8 s, which re-applies the hunk.
     - **The Context bar measures what it can, estimates the rest, and always adds up.** The hub measures instructions and memory from the files it injects. Tools and files read are marked estimates (≈). Conversation is what remains, so the categories always sum to the meter's %.
     - **"Learned this session" is a server journal of every hub memory write**, with each file's previous content. That covers panel edits, STATE.md, ideas, ADRs, decisions, lessons, captures and approved review items. Undo restores the previous content and refuses when the file changed since.
+16. **Phase E (E2) choices (Claude Code, 2026-12-11; recorded as defaults for Luka to confirm):**
+    - **A flag is on when either source says so:** the media query or the native setting. The web build also reads `prefers-reduced-transparency` where a browser supports it; Safari doesn't, so the shells send it.
+    - **Increase Contrast keeps the focus ring at 2 px.** It already measures ≥ 5.38:1 next to every control; the setting strengthens rings and dividers instead.
+    - **Reduce Motion keeps colour and opacity fades** (160 ms) and snaps size, position and scale, as report 4.7 says; a press shows `surface-selected` instead of shrinking.
+    - **Focus is never fully hidden:** a small script scrolls a keyboard-focused element out from under sticky UI, rather than padding every scroller.
 
 ## Consequences
 

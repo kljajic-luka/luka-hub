@@ -183,7 +183,7 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 ### Motion
 - 120–180ms ease for hover and colour changes; 220–280ms `cubic-bezier(.32,.72,0,1)` for sheets and drawers.
 - Radix `data-state` drives enter and exit: `anim-pop` (popovers), `anim-dialog` (bottom on phone, centred pop from `sm`), `anim-sheet` (bottom on phone, right slide from `md`), `anim-drawer-left`, `anim-overlay`, `anim-rise` (new messages).
-- `prefers-reduced-motion` turns all of it off.
+- Reduce Motion (`data-reduce-motion`, see Accessibility modes) turns the slides into 160 ms cross-fades; colour and opacity still fade.
 
 ### Iconography
 - lucide-react only, 16px (`h-4 w-4`) in chrome and 14px in dense rows, stroke default, colour `--text-muted` until hover.
@@ -290,6 +290,21 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Proof:**
   - The craft gate's `files-context` check (enforced) opens Context with ⌥⌘3 and wants the segments to add up to the meter's % (±1). It edits a loaded memory file, reads it back through the API, undoes it and reads the original back. On Files it wants the run titled by its prompt, holding both of its files, and Send feedback to pre-fill the composer.
   - `apps/web/test/contextBreakdown.test.ts` and `apps/server/test/memoryJournal.test.ts` cover the maths and the journal.
+
+### Accessibility modes and the focus ring (ADR 0048 E2, report 4.7, slice 22)
+- **Flags on `<html>`** (`apps/web/src/utils/a11yFlags.ts`, installed in `main.tsx` before the first render). Each one is present (`="true"`) only while its setting is on:
+  - `data-reduce-motion`: `prefers-reduced-motion` or the native Reduce Motion setting.
+  - `data-reduce-transparency`: the native setting (Safari has no CSS query for it); `prefers-reduced-transparency` where a browser has it.
+  - `data-increase-contrast`: `prefers-contrast: more` or the native Increase Contrast setting.
+  - `data-cross-fade`: iPhone "Prefer Cross-Fade Transitions", and always while Reduce Motion is on.
+  - Script reads them with `reduceMotion()` / `a11yFlags()` and `onA11yChange(fn)` (a `luka:a11y` window event). The feel session's motion, haptics and sound code reads `data-reduce-motion` from here.
+- **Native bridge.** The Mac app (`NativeA11y` in `apps/mac/Sources/main.swift`) reads `NSWorkspace.accessibilityDisplayShould…`; the iPhone app (`AppBridge.accessibilityFlags()`) reads `UIAccessibility`. Both inject `window.__lukaNativeA11y` at document start and call `window.__lukaSetNativeA11y(flags)` on the system's change notification, so a change in Settings reaches the open page without a reload. A flag is on when either source says so.
+- **Reduce Motion:** animations run 1 ms, except sheets, dialogs, drawers and popovers, which cross-fade in 160 ms. Transitions keep only colour, opacity and shadow (160 ms); size, position and scale snap. A press shows `surface-selected` instead of shrinking. The companion holds one pose. Haptics stay.
+- **Reduce Transparency:** no element has a computed `backdrop-filter`; anything that used `backdrop-blur` gets the solid `surface-raised`; the sidebar is solid `surface-sidebar`; the scrim is denser (72 % dark, 50 % light). On the iPhone the signing banner swaps `.ultraThinMaterial` for a solid card. The Mac app has no native glass yet (F3 adds it and must gate it on this flag).
+- **Increase Contrast:** `hairline-strong` (rings, control borders) becomes `text-tertiary` (≥ 3:1) and `hairline` (dividers) 70 % of it; companion pills get a 1 px `text-tertiary` outline.
+- **Focus ring:** `:focus-visible` draws `--focus-ring-width` (2 px) of `accent-text` (`--color-accent-fg`) at `--focus-ring-offset` (2 px), so the ring sits on the surface around the control: 9.37:1 on the dark canvas, 6.77:1 on the light one, and at least 5.38:1 next to any control the gate reaches. Resize handles (`data-focus-indicator="line"`) show a 2 px `accent-text` line instead. Text fields show the caret.
+- **Focus not obscured (SC 2.4.11):** after each keyboard focus, `utils/focusUnobscured.ts` checks the element's centre and corners; when sticky or fixed UI (toolbar, composer, inspector header, batch bar) covers all of them, it scrolls the element's scroller just past it.
+- **Proof:** the craft gate's `a11y-modes` check (enforced) flips the native and media sources and wants the attributes without a reload, no `backdrop-filter` with Reduce Transparency, no transform animation under Reduce Motion, and text-tertiary rings with Increase Contrast. `focus-ring` (enforced) tabs through Home, a thread and its Changes review in both themes (about 100 stops each) and wants a 2 px ring ≥ 3:1 against its surroundings at every stop, with none hidden. `apps/web/test/a11yFlags.test.ts` covers the flag logic and the scroll maths.
 
 ### Frontend stack
 - React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).

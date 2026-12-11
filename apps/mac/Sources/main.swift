@@ -310,6 +310,25 @@ actor ServerSupervisor {
   }
 }
 
+/// The system's accessibility display settings, sent to the page as `data-*` flags on `<html>`
+/// (ADR 0048 E2, report 4.7). Reduce Transparency matters most: Safari has no CSS query for it.
+/// The page reads `window.__lukaNativeA11y` at load and `window.__lukaSetNativeA11y(flags)` on change.
+enum NativeA11y {
+  @MainActor static func current() -> [String: Bool] {
+    let ws = NSWorkspace.shared
+    return [
+      "reduceMotion": ws.accessibilityDisplayShouldReduceMotion,
+      "reduceTransparency": ws.accessibilityDisplayShouldReduceTransparency,
+      "increaseContrast": ws.accessibilityDisplayShouldIncreaseContrast
+    ]
+  }
+
+  static func script(_ flags: [String: Bool]) -> String {
+    let json = flags.keys.sorted().map { "\"\($0)\":\(flags[$0] == true)" }.joined(separator: ",")
+    return "window.__lukaNativeA11y={\(json)};window.__lukaSetNativeA11y&&window.__lukaSetNativeA11y(window.__lukaNativeA11y);"
+  }
+}
+
 final class WindowController: NSObject, NSWindowDelegate {
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     sender.orderOut(nil)
@@ -643,7 +662,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     let config = WKWebViewConfiguration()
     config.preferences.isElementFullscreenEnabled = true
     config.userContentController.add(self, name: "lukaMac")
-    config.userContentController.addUserScript(bridgeScript)
+    installUserScripts(config.userContentController)
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self,
+      selector: #selector(accessibilityDisplayOptionsChanged(_:)),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+      object: nil
+    )
 
     let initialFrame = NSRect(x: 0, y: 0, width: 1360, height: 860)
     window = NSWindow(
@@ -920,6 +945,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     injectionTime: .atDocumentEnd,
     forMainFrameOnly: true
   )
+
+  /// The bridge script, plus the accessibility flags as they are now, before the page's own code.
+  private func installUserScripts(_ controller: WKUserContentController) {
+    controller.removeAllUserScripts()
+    controller.addUserScript(bridgeScript)
+    controller.addUserScript(WKUserScript(source: NativeA11y.script(NativeA11y.current()), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+  }
+
+  /// A change in System Settings → Accessibility → Display reaches the open page at once, with no
+  /// reload; the next page load gets it from the refreshed user script.
+  @objc private func accessibilityDisplayOptionsChanged(_ note: Notification) {
+    guard let webView else { return }
+    let flags = NativeA11y.current()
+    installUserScripts(webView.configuration.userContentController)
+    webView.evaluateJavaScript(NativeA11y.script(flags))
+    NSLog("LukaHub a11y flags: %@", NativeA11y.script(flags))
+  }
 
   private func applyTheme(_ theme: String) {
     let light = theme == "light"

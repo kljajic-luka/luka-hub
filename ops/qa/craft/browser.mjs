@@ -324,3 +324,125 @@ export function armEscTimerInPage() {
   return true;
 }
 
+
+/**
+ * The focused element's ring, measured (ADR 0048 E2, report slice 22). Colours go through a
+ * 1×1 canvas so `oklch(…)` and alpha are read the way the screen shows them; the ring sits at a
+ * 2 px offset, so the colour next to it is the parent's composited background. "Hidden" means
+ * every probe point (centre and four inset corners) hits sticky or fixed UI that is not inside
+ * the element (WCAG 2.2 SC 2.4.11).
+ */
+export function focusStopInPage() {
+  const el = document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return null;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 1;
+  const cx = cv.getContext("2d", { willReadFrequently: true });
+  const paint = (colors) => {
+    cx.clearRect(0, 0, 1, 1);
+    for (const c of colors) {
+      cx.fillStyle = "#000";
+      cx.fillStyle = c;
+      cx.fillRect(0, 0, 1, 1);
+    }
+    const d = cx.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2]];
+  };
+  const lum = ([r, g, b]) => {
+    const f = (v) => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const ratio = (a, b) => {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+    return Math.round(((x + 0.05) / (y + 0.05)) * 100) / 100;
+  };
+  const chain = [];
+  for (let n = el.parentElement; n; n = n.parentElement) chain.unshift(getComputedStyle(n).backgroundColor);
+  const canvasColor = getComputedStyle(document.documentElement).getPropertyValue("--color-surface-canvas").trim();
+  const around = paint([canvasColor, ...chain]);
+  const cs = getComputedStyle(el);
+  const label = (el.getAttribute("aria-label") || el.innerText || el.getAttribute("title") || el.tagName).replace(/\s+/g, " ").trim().slice(0, 40);
+  const id = `${el.tagName.toLowerCase()}${el.getAttribute("role") ? `[${el.getAttribute("role")}]` : ""} "${label}"`;
+  const isText = el.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, [contenteditable=true]");
+  // A resize handle marks itself `data-focus-indicator`: its child line turns accent-text instead.
+  const line = el.hasAttribute("data-focus-indicator") ? el.firstElementChild : null;
+  const lineWidth = line ? Math.min(line.getBoundingClientRect().width, line.getBoundingClientRect().height) : 0;
+  const outline = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || lineWidth >= 2;
+  const ringColor = line ? getComputedStyle(line).backgroundColor : cs.outlineColor;
+  const ring = outline ? paint([canvasColor, ...chain, ringColor]) : null;
+  const r = el.getBoundingClientRect();
+  const inset = 2;
+  const pts = [
+    [(r.left + r.right) / 2, (r.top + r.bottom) / 2],
+    [r.left + inset, r.top + inset],
+    [r.right - inset, r.top + inset],
+    [r.left + inset, r.bottom - inset],
+    [r.right - inset, r.bottom - inset]
+  ].filter(([x, y]) => x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight);
+  const stickyOf = (n) => {
+    for (; n && n !== document.body; n = n.parentElement) {
+      if (n.contains(el)) return null;
+      const p = getComputedStyle(n).position;
+      if (p === "sticky" || p === "fixed") return n;
+    }
+    return null;
+  };
+  let hiddenBy = null;
+  if (pts.length && r.width > 0 && r.height > 0) {
+    hiddenBy = "";
+    for (const [x, y] of pts) {
+      const hit = document.elementFromPoint(x, y);
+      const s = hit && hit !== el && !el.contains(hit) ? stickyOf(hit) : null;
+      if (!s) {
+        hiddenBy = null;
+        break;
+      }
+      hiddenBy = s.getAttribute("data-craft") || s.getAttribute("aria-label") || s.tagName.toLowerCase();
+    }
+  }
+  return {
+    id,
+    isText,
+    visible: r.width > 0 && r.height > 0,
+    offscreen: pts.length === 0,
+    outline,
+    width: line ? lineWidth : parseFloat(cs.outlineWidth) || 0,
+    offset: parseFloat(cs.outlineOffset) || 0,
+    boxShadow: cs.boxShadow !== "none",
+    ringVsAround: ring ? ratio(ring, around) : null,
+    hiddenBy,
+    debug: line ? `line ${lineWidth} px ${ringColor} fv=${el.matches(":focus-visible")}` : el.hasAttribute("data-focus-indicator") ? "indicator without line" : undefined
+  };
+}
+
+/** Contrast of the ring token on the canvas, in this theme (report 4.1: 9.4:1 in dark). */
+export function ringOnCanvasInPage() {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 1;
+  const cx = cv.getContext("2d", { willReadFrequently: true });
+  const rgb = (c) => {
+    cx.clearRect(0, 0, 1, 1);
+    cx.fillStyle = c;
+    cx.fillRect(0, 0, 1, 1);
+    const d = cx.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2]];
+  };
+  const lum = ([r, g, b]) => [r, g, b].map((v) => v / 255).map((s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const root = getComputedStyle(document.documentElement);
+  const a = lum(rgb(root.getPropertyValue("--color-accent-fg").trim()));
+  const b = lum(rgb(root.getPropertyValue("--color-surface-canvas").trim()));
+  return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 100) / 100;
+}
+
+/** Elements whose computed backdrop-filter is not "none". */
+export function backdropFiltersInPage() {
+  return [...document.querySelectorAll("*")]
+    .filter((e) => {
+      const s = getComputedStyle(e);
+      return (s.backdropFilter && s.backdropFilter !== "none") || (s.webkitBackdropFilter && s.webkitBackdropFilter !== "none");
+    })
+    .map((e) => `${e.tagName.toLowerCase()}.${String(e.className).split(" ").slice(0, 3).join(".")}`);
+}
