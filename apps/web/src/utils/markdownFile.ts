@@ -133,3 +133,18 @@ export function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/**
+ * Text handed to an agent from the reader: a one-line source note (so the agent can open
+ * the file itself) followed by the Markdown, unchanged.
+ */
+export function composeFromFile(relPath: string, text: string, heading?: string): string {
+  const source = heading ? `From \`${relPath}\`, section "${heading}":` : `From \`${relPath}\`:`;
+  return `${source}\n\n${text.trim()}`;
+}
+
+/** A short thread title for a section or a whole file. */
+export function threadTitleFor(relPath: string, heading?: string): string {
+  const base = heading?.trim() || (relPath.split("/").pop() ?? relPath).replace(/\.(md|markdown|mdx)$/i, "");
+  return base.length > 60 ? `${base.slice(0, 57).trimEnd()}…` : base;
+}

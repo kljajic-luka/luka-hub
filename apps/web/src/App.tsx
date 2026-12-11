@@ -1457,13 +1457,15 @@ export function App() {
   selectThreadRef.current = handleSelectThread;
 
   const handleNewThread = useCallback(
-    async (workspaceId: string) => {
+    /** `draft` starts the thread with that text in its message box, ready to send. */
+    async (workspaceId: string, opts?: { draft?: string; title?: string; agent?: string }) => {
       const ws = workspaces.find((w) => w.id === workspaceId);
       try {
         const created = await createThread({
           workspaceId,
-          title: "New thread",
-          activeAgent: ws?.defaultAgent || "claude",
+          title: opts?.title || "New thread",
+          ...(opts?.title ? { titleSource: "prompt" as const } : {}),
+          activeAgent: opts?.agent || ws?.defaultAgent || "claude",
           mode: "ask"
         });
         saveCurrentScrollState();
@@ -1481,12 +1483,14 @@ export function App() {
         void loadWorkspaceDetails(workspaceId, created.id, ws?.kind, {
           onlyIfStale: true
         }).catch(() => undefined);
-        composerRef.current?.focus();
+        if (opts?.draft) handleEditResend(opts.draft);
+        else composerRef.current?.focus();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to create thread");
       }
     },
     [
+      handleEditResend,
       workspaces,
       loadWorkspaceDetails,
       saveCurrentScrollState,
@@ -5041,6 +5045,14 @@ export function App() {
             onOpenDiff={(p) => {
               setMarkdownFile(null);
               openDiff(p);
+            }}
+            onStartThread={(text, title) => {
+              setMarkdownFile(null);
+              void handleNewThread(activeWorkspaceId, {
+                draft: text,
+                title,
+                agent: activeThread ? getAgentForThread(activeThread) : undefined
+              });
             }}
             onUseInComposer={(text) =>
               handleEditResend(
