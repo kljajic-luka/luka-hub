@@ -2042,6 +2042,15 @@ describe("HTTP/SSE Hono server", () => {
     expect(midData?.activeRun?.state.model).toBe("claude-sonnet-4-6");
     expect(midData?.activeRun?.state.activity[0]).toMatchObject({ kind: "thinking", title: "Comparing options" });
 
+    // Thread status (ADR 0048 A5): Working while live, Needs you when it ends on a question.
+    const statusOf = async () => {
+      const active = (await (await fetch(`${baseUrl}/api/runs/active`)).json()) as {
+        threadStatuses: Array<{ threadId: string; status: string; reason: string | null }>;
+      };
+      return active.threadStatuses.find((s) => s.threadId === thread.id);
+    };
+    expect((await statusOf())?.status).toBe("working");
+
     release();
     const sseText = await (await streamReq).text();
     const runMatch = /event: run\ndata: ([^\n]+)/.exec(sseText);
@@ -2053,6 +2062,7 @@ describe("HTTP/SSE Hono server", () => {
     expect(runPayload.userMessageId).toBe(midData?.messages[0]?.id);
     expect(donePayload.messageId).toBeTruthy();
     expect(donePayload.questions).toHaveLength(1);
+    expect(await statusOf()).toMatchObject({ status: "needs-you", reason: "question" });
 
     // Persisted messageId from done event immediately saves answers in SQLite
     const ansRes = await fetch(`${baseUrl}/api/messages/${donePayload.messageId}/answers`, {
@@ -2061,6 +2071,7 @@ describe("HTTP/SSE Hono server", () => {
       body: JSON.stringify({ answers: { q1: ["Fast"] } })
     });
     expect(ansRes.status).toBe(200);
+    expect(await statusOf()).toBeUndefined();
   });
 
   it("saves answers with the accepted follow-up, and rejects duplicate submissions", async () => {
