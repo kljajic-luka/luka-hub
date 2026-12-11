@@ -52,6 +52,22 @@ import { PocketMode } from "./PocketMode.tsx";
 
 type Phase = "idle" | "starting" | "recording" | "transcribing";
 
+export interface VoiceRemoteState {
+  phase: Phase;
+  elapsed: number;
+  /** False while the hub's transcriber is unknown or off. */
+  usable: boolean;
+  /** Saved or recent recordings exist. */
+  hasSaved: boolean;
+}
+
+export interface VoiceRemoteApi {
+  toggle: () => void;
+  /** Finger down on the mic: open the audio session ahead of the tap. */
+  prepare: () => void;
+  openRecent: () => void;
+}
+
 const MAX_SECONDS = 30 * 60;
 /** Below this peak level the automatic pass treats the recording as silent (manual retry bypasses it). */
 const SILENCE_PEAK = 0.01;
@@ -109,13 +125,19 @@ export function VoiceButton({
   onError,
   onBusyChange,
   workspaceId,
-  threadId
+  threadId,
+  remote
 }: {
   onTranscript: (text: string) => void;
   onError: (message: string) => void;
   onBusyChange?: (busy: boolean) => void;
   workspaceId?: string;
   threadId?: string | null;
+  /**
+   * The iPhone app's native mic (ADR 0048 F4): told the recorder's state on every change,
+   * with the calls its button needs. The web button stays mounted, out of sight.
+   */
+  remote?: (state: VoiceRemoteState, api: VoiceRemoteApi) => void;
 }) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -724,6 +746,22 @@ export function VoiceButton({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggle, usable]);
+
+  const savedCount = pending.length + recent.length;
+  useEffect(() => {
+    remote?.(
+      { phase, elapsed, usable, hasSaved: savedCount > 0 },
+      {
+        toggle,
+        prepare: () => (native ? native.prepare() : mic?.arm()),
+        openRecent: () => {
+          void refreshPending();
+          void refreshRecent();
+          setRecentOpen(true);
+        }
+      }
+    );
+  }, [remote, phase, elapsed, usable, savedCount, toggle, native, mic, refreshPending, refreshRecent]);
 
   if (status === null && !browserReason) return null;
 

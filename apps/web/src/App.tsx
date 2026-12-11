@@ -107,6 +107,9 @@ import { nextNeedsYou, postNeedsYouBadge, statusQueues } from "./utils/needsYou.
 import { useRunActivity } from "./hooks/useRunActivity.ts";
 import { POLL_RUNS_EVENT } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
+import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
+import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
+import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
 import { QueueChips } from "./components/composer/QueueChips.tsx";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
@@ -197,6 +200,7 @@ import type {
   WorkspaceKind
 } from "./types.ts";
 import type { ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
+import type { EffortLevel } from "./types.ts";
 import {
   buildKickoffBuildPrompt,
   pickCodingTeammate
@@ -791,6 +795,7 @@ export function App() {
   const handleEditResend = useCallback(
     (content: string) => {
       setPrompt(content);
+      focusNativeComposer();
       window.setTimeout(() => {
         const el = composerRef.current;
         if (!el) return;
@@ -4192,6 +4197,39 @@ export function App() {
       : (telemetry?.agents.find((a) => a.id === selectedAgent)?.displayName ??
         (selectedAgent === "antigravity" ? "Antigravity" : "Claude"));
   const isEditMode = activeThread?.mode === "edit" && activeWorkspace.kind === "repo";
+  // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
+  const nativeComposer = hasNativeComposer();
+  const composerRunning = busy && !activeThread?.autoRunId;
+  const composerPlaceholderText = composerPlaceholder({
+    autoRun: !activeThread?.autoRunId
+      ? null
+      : !activeAutoRun
+        ? { loaded: false }
+        : {
+            loaded: true,
+            canSteer: activeAutoRun.canSteer,
+            steerPlaceholder: steerCopy(activeAutoRun).placeholder,
+            status: activeAutoRun.status,
+            slot: activeAutoRun.slot
+          },
+    busy,
+    persona: isPersonaSelection(selectedAgent),
+    agentName: agentDisplayName,
+    editMode: isEditMode,
+    workspaceName: activeWorkspace.name,
+    touch: nativeComposer
+  });
+  const handleNativeComposerMenu = (id: string) => {
+    const [kind, value] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
+    if (id === "tidy") handleStartTidy();
+    else if (id === "copy") void navigator.clipboard?.writeText(prompt).then(() => showToast("Message copied"), () => undefined);
+    else if (id === "compact") void handleCompactSession();
+    else if (id === "actions") setCommandOpen(true);
+    else if (kind === "agent") void handleSelectAgent(value);
+    else if (kind === "mode" && (value === "ask" || value === "edit")) void handleToggleMode(value);
+    else if (kind === "model" && isAccountAgent(selectedAgent)) void accountsState.select(selectedAgent, { model: value });
+    else if (kind === "effort" && isAccountAgent(selectedAgent)) void accountsState.select(selectedAgent, { effort: value as EffortLevel });
+  };
 
   const goHome = useCallback(() => {
     saveCurrentScrollState();
@@ -5066,7 +5104,7 @@ export function App() {
             </div>
 
             {/* Composer */}
-            <footer className="safe-pb shrink-0 px-3 sm:px-6">
+            <footer className={`${nativeComposer ? "" : "safe-pb "}shrink-0 px-3 sm:px-6`}>
               <div className="relative mx-auto max-w-3xl">
 
                 {activeThreadId && (
@@ -5118,6 +5156,7 @@ export function App() {
                   onEdit={(chip) => {
                     updateQueuedPrompts((prev) => prev.filter((q) => q.id !== chip.id));
                     setPromptForKey(chip.threadId, (current) => (current.trim() ? `${chip.text}\n${current}` : chip.text));
+                    focusNativeComposer();
                     window.requestAnimationFrame(() => composerRef.current?.focus({ preventScroll: true }));
                   }}
                   onRemove={(chip) => updateQueuedPrompts((prev) => prev.filter((q) => q.id !== chip.id))}
@@ -5217,6 +5256,43 @@ export function App() {
 
                 {renderLivingBuddy()}
 
+                {nativeComposer ? (
+                  <NativeComposerDock
+                    draftKey={draftKey}
+                    text={prompt}
+                    placeholder={composerPlaceholderText}
+                    running={composerRunning}
+                    canStop={Boolean(activeRunId)}
+                    stopping={stopping}
+                    sending={sending}
+                    canSend={!awaitingHistory}
+                    menu={{
+                      agents: (["claude", "antigravity", "grok"] as const)
+                        .map((id) => ({ id, telemetry: telemetry?.agents.find((a) => a.id === id) }))
+                        .filter((row) => row.id !== "grok" || row.telemetry)
+                        .map((row) => ({ id: row.id, name: getAgentVisual(row.id).shortName, available: row.telemetry?.available ?? true })),
+                      selectedAgent,
+                      account: accountsState.accounts?.find((a) => a.agent === selectedAgent) ?? null,
+                      mode: alwaysEdit ? "edit" : (activeThread?.mode ?? "ask"),
+                      alwaysEdit,
+                      editLocked: activeWorkspace.kind === "brain" || activeWorkspace.kind === "scratch",
+                      tidyWorking: tidyHere?.phase === "working",
+                      contextFraction: activeThread && messages.length > 0 && contextFraction >= 0.01 ? contextFraction : null
+                    }}
+                    onText={handlePromptChange}
+                    onSubmit={({ steer }) => void handleSend(undefined, { steer })}
+                    onStop={() => stopGeneration(activeThreadId)}
+                    onMenu={handleNativeComposerMenu}
+                    onTyping={markComposerTyping}
+                    voice={{
+                      onTranscript: handleVoiceTranscript,
+                      onError: showToast,
+                      onBusyChange: setVoiceBusy,
+                      workspaceId: activeWorkspaceId,
+                      threadId: activeThreadId
+                    }}
+                  />
+                ) : (
                 <form
                   data-craft="composer"
                   onSubmit={handleSend}
@@ -5228,31 +5304,13 @@ export function App() {
                     ref={composerRef}
                     rows={1}
                     aria-label="Message"
-                    placeholder={
-                      activeThread?.autoRunId
-                        ? !activeAutoRun
-                          ? "Steer this run…"
-                          : activeAutoRun.canSteer
-                            ? steerCopy(activeAutoRun).placeholder
-                            : activeAutoRun.status === "merged"
-                              ? "Merged. Revert it from the supervisor."
-                              : activeAutoRun.status === "running"
-                                ? `${laneLabel(activeAutoRun.slot)} is publishing; Stop it to change course.`
-                                : `${laneLabel(activeAutoRun.slot)} is done; start a new run from the supervisor.`
-                        : busy
-                        ? "Queue a follow-up (⏎), send it now (⌘⏎), or Esc to stop…"
-                        : isPersonaSelection(selectedAgent)
-                        ? `Message ${agentDisplayName}…`
-                        : isEditMode
-                          ? `Describe the change for ${activeWorkspace.name}…`
-                          : `Ask ${agentDisplayName} anything…`
-                    }
+                    placeholder={composerPlaceholderText}
                     value={prompt}
                     onChange={(e) => handlePromptChange(e.target.value)}
                     onKeyDown={(e) => {
                       const action = composerKeyAction(
                         { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing },
-                        { running: busy && !activeThread?.autoRunId, hasText: Boolean(prompt.trim()) }
+                        { running: composerRunning, hasText: Boolean(prompt.trim()) }
                       );
                       if (!action) return;
                       if (action === "restore-last") {
@@ -5387,6 +5445,7 @@ export function App() {
                     </div>
                   </div>
                 </form>
+                )}
               </div>
             </footer>
           </>
