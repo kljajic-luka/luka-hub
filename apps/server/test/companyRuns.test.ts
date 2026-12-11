@@ -254,6 +254,17 @@ describe("a Go", () => {
     void s.builder.stop();
   });
 
+  it("never opens a second pull request after a restart", () => {
+    const s = setup();
+    s.db.companyFindings.mark(s.finding.id, "building", "", new Date());
+    s.builder.runs.save({ id: "r-open", project: "maliritam", findingId: s.finding.id, title: "t", status: "working", prNumber: 7, startedAt: new Date().toISOString() });
+    s.builder.start();
+    expect(s.run()).toMatchObject({ status: "ready", reason: expect.stringContaining("checks before merging") });
+    expect(s.current().status).toBe("building");
+    expect(s.prompts).toEqual([]);
+    void s.builder.stop();
+  });
+
   it("merges by itself only markdown that is not the site", () => {
     expect(docsOnly(["docs/HANDOFF.md", "README.md"])).toBe(true);
     expect(docsOnly(["site/index.md"])).toBe(false);

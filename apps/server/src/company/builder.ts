@@ -136,6 +136,12 @@ export class CompanyBuilder {
   }
 
   private interrupt(run: CompanyRun, reason: string): void {
+    // With the pull request open there is nothing to redo: running again would open a second one.
+    if (run.prNumber) {
+      this.finish(run, "ready", `${reason} Look at the pull request's checks before merging.`);
+      this.opts.store.mark(run.findingId, "building", `Pull request #${run.prNumber} waits for your merge.`, this.now());
+      return;
+    }
     const again = !this.runs.list(run.project).some((r) => r.id !== run.id && r.findingId === run.findingId && r.interrupted);
     this.runs.save({ ...run, status: "failed", interrupted: again, reason, step: undefined, finishedAt: this.now().toISOString() });
     this.opts.store.mark(run.findingId, again ? "approved" : "proposed", again ? `${reason} It will start again.` : reason, this.now());
@@ -306,6 +312,7 @@ export class CompanyBuilder {
       if ((await sh("git", ["diff", "--cached", "--quiet"])).code !== 0) {
         await must("git", ["-c", `user.name=${identity.name}`, "-c", `user.email=${identity.email}`, "commit", "--quiet", "-m", `fix: ${clipWords(finding.title, 60)}`]);
       }
+      if ((await sh("git", ["merge-base", "--is-ancestor", base, "HEAD"])).code !== 0) throw new RunFailed("The agent's commits are no longer on top of main.");
       if (Number(await must("git", ["rev-list", "--count", `${base}..HEAD`])) === 0) {
         throw new RunFailed(turn.errors[0] ? `The agent made no change: ${turn.errors[0].slice(0, 200)}` : "The agent made no change.");
       }
@@ -354,7 +361,8 @@ export class CompanyBuilder {
 
       // 5. The pull request.
       this.step(run, "Opening the pull request");
-      await must("git", ["push", "--quiet", "-u", "origin", run.branch]);
+      // HEAD, not the branch name: what was tested is what goes up, wherever the agent left it.
+      await must("git", ["push", "--quiet", "origin", `HEAD:refs/heads/${run.branch}`]);
       const docs = docsOnly(files);
       fs.writeFileSync(p.prBody, prBody(finding, run, checks, docs));
       const url = await must("gh", ["pr", "create", "--repo", target.repo, "--base", "main", "--head", run.branch, "--title", `${docs ? "docs" : "fix(ios)"}: ${clipWords(finding.title.replace(/^[^:]+:\s*/, ""), 60)}`, "--body-file", p.prBody]);
@@ -461,6 +469,8 @@ export class CompanyBuilder {
   /** Null when every check passed, else what went wrong. */
   private async waitForCi(target: CompanyTarget, pr: number, signal: AbortSignal): Promise<string | null> {
     const started = Date.now();
+    const poll = this.opts.ciPollMs ?? 30_000;
+    let settled = "";
     while (Date.now() - started < CI_TIMEOUT_MS) {
       if (signal.aborted) return "stopped";
       // `gh pr checks` exits non-zero while checks are pending or failed; its JSON says which.
@@ -473,9 +483,12 @@ export class CompanyBuilder {
       }
       const failed = checks.filter((c) => c.bucket === "fail" || c.bucket === "cancel");
       if (failed.length) return `${failed[0].name} failed.`;
-      if (checks.length && !checks.some((c) => c.bucket === "pending")) return null;
+      // Checks register one by one (a bot's can pass before CI's appear): the same finished set twice.
+      const seen = checks.length && !checks.some((c) => c.bucket === "pending") ? checks.map((c) => c.name).sort().join("\n") : "";
+      if (seen && seen === settled && Date.now() - started >= 3 * poll) return null;
+      settled = seen;
       if (!checks.length && Date.now() - started > CI_APPEAR_MS) return "no checks appeared.";
-      await new Promise((r) => setTimeout(r, this.opts.ciPollMs ?? 30_000));
+      await new Promise((r) => setTimeout(r, poll));
     }
     return "still running after 30 minutes.";
   }
