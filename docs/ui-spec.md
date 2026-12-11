@@ -214,6 +214,17 @@ A running turn has **one live status line**, at its end (`WaitingLine`, logic in
 - **Notifications** (Luka's choice, 2026-12-11): **Needs you** and **failed** always notify, **done** only for runs over 60 s, and never while Luka is looking at that thread (window in front and focused, thread open). Inside the Mac and iPhone apps they are on unless switched off in Inspector Preferences. The Mac turns them into native notifications and the iPhone app now does too (`notify`). Tapping one opens the thread (`thread:<id>`). The iPhone only notifies while its page is alive; push for a closed app needs APNs (not built).
 - **Proof:** `ops/qa/scripts/waiting-timeline.mjs` replays fixtures that stay silent for 0.5, 2, 15 and 70 s and checks the line against the table within ±100 ms. Unit tests cover the same table.
 
+### Cards that wait for Luka (ADR 0048 C5, report 5.3 cards)
+A card that needs an answer looks the same everywhere: an amber `attention` 1 px ring and an `attention-tint` header strip (the colour Needs you uses in the sidebar).
+
+- **Question card** (`InteractiveQuestionCard`): each question's options are full-width rows with a number (1–9), then a row for typing your own answer. The typed-answer row is always there, so choosing it never grows the card. Sending, an error and the key hint share one footer line. **The card's height doesn't change from its first paint until it's answered.**
+- **Keyboard:** the card takes focus when it appears, if nothing is being typed (pointer devices only; a phone keeps its focus). Number keys pick in the current question, and a single-choice pick moves to the next question. ⏎ sends once every question has an answer. Esc goes to the composer, and any other letter starts a typed reply there ("type to steer"). On iPhone the numbers are hidden and every row is at least 44 pt.
+- **Answered:** the card collapses to one line, "You chose: Device time zone · Widget · 7:07 PM", with every question and answer in its tooltip and accessible name.
+- **Plan approval** (`KickoffPlanCard`): while waiting it has the same ring and strip and reads "First plan · Waiting for your approval". ⏎ starts building and Esc goes to the composer. It's the target of a Needs-you jump once its questions are answered.
+- The reply text is built in one place (`utils/questionCard.ts#formatAnswerReply`). The menu bar's one-click answer (`menuAnswerTurn`) is pinned to it by a test.
+- **Not built yet:** "generating" and "missing" states on the file card (outputs only arrive when a run ends), and number keys on the approval card.
+- **Proof:** `ops/qa/scripts/question-card.mjs` answers a two-question card with the keyboard alone and checks that the height holds, the record line, Esc and type-to-steer, and the 44 pt rows at 390.
+
 ### Scroll pinning (ADR 0048 C3, report 5.3 and P11)
 - **Following:** the thread follows a stream only while pinned to the bottom. Any upward intent stops it: a wheel or touch move of 1 px, ↑ / PageUp / Home, or dragging the scrollbar up (`useThreadScrollLock`). Scrolling back within 28 px of the bottom, End, or **Jump to latest** pins it again.
 - **Jump to latest:** a pill above the composer while not pinned ("Streaming…" during a run), committed within 100 ms of leaving the bottom.

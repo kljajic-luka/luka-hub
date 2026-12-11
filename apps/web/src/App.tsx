@@ -3099,7 +3099,7 @@ export function App() {
           updateThreadMessages(targetThread.id, (prev) =>
             prev.map((m) =>
               m.id === messageId
-                ? { ...m, metadata: { ...m.metadata, questionAnswers: answers } }
+                ? { ...m, metadata: { ...m.metadata, questionAnswers: answers, questionAnsweredAt: new Date().toISOString() } }
                 : m
             )
           );
