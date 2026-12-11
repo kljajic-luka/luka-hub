@@ -90,6 +90,12 @@ export function wireMenu(entries: readonly MenuEntry[], prefix = ""): { items: W
 
 let nextMenuId = 1;
 
+/** Which web view the last press was in: menus open at a point in that one (ADR 0048 F3). */
+let surface: "page" | "sidebar" = "page";
+export function setMenuSurface(next: "page" | "sidebar"): void {
+  surface = next;
+}
+
 /**
  * Opens a native menu at a point in the page (CSS px). Returns false when there is no Mac
  * shell, so the caller can open its own menu instead.
@@ -108,7 +114,7 @@ export function showNativeMenu(
     delete win.__lukaContextMenu;
     if (choice) runs.get(choice)?.();
   };
-  shell.postMessage({ cmd: "contextMenu", id, x: at.x, y: at.y, items });
+  shell.postMessage({ cmd: "contextMenu", id, x: at.x, y: at.y, items, surface });
   return true;
 }
 

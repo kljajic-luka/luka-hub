@@ -400,6 +400,67 @@
 :root[data-mac-chrome] [data-craft="inspector-shell"] .inspector-titlebar {
   padding-right: var(--mac-inset-right);
 }
+/* The native sidebar lies over the page's left side (ADR 0048 F3). What is placed by the window's
+   width moves into the part that shows: centred dialogs by half the sidebar, the rest by all. */
+@media (min-width: 900px) {
+  :root[data-native-sidebar] :is(.anim-palette, .anim-dialog) {
+    margin-left: calc(var(--content-left) / 2);
+    max-width: calc(100vw - var(--content-left) - 24px);
+  }
+  :root[data-native-sidebar] .anim-dialog.inset-0 {
+    margin-left: var(--content-left);
+  }
+  :root[data-native-sidebar] .content-lane {
+    left: var(--content-left);
+  }
+  :root[data-native-sidebar] [data-craft="inspector-shell"][data-layout="overlay"][data-wide] > aside {
+    max-width: calc(100vw - var(--content-left));
+  }
+  :root[data-native-sidebar] [data-craft="inspector-shell"][data-layout="overlay"][data-wide] .inspector-titlebar {
+    padding-left: max(12px, calc(var(--mac-inset-left) - var(--content-left)));
+  }
+}
+/* The native sidebar's own document (ADR 0048 F3). macOS draws its material, so it is clear
+   except under Reduce Transparency. It is 220-360 px wide, which the width rules take for a
+   phone, but always on a Mac: rows and type keep their pointer sizes. */
+:root[data-surface="sidebar"] {
+  --tap-min: var(--row-h);
+  --text-caption: 11px;
+  --text-meta: 12px;
+  --text-ui: 13px;
+  background: transparent;
+}
+:root[data-surface="sidebar"] :is(#root, [data-craft="sidebar"]) {
+  background: transparent;
+}
+/* Enough of the sidebar colour over the material that grey text keeps 4.5:1 on any wallpaper. */
+:root[data-surface="sidebar"] body {
+  background: color-mix(in srgb, var(--color-surface-sidebar) 70%, transparent);
+}
+:root[data-surface="sidebar"] :is(body, #root) {
+  height: 100%;
+}
+/* Rows tint the material instead of covering it. */
+:root[data-surface="sidebar"] {
+  --color-surface-hover: color-mix(in srgb, var(--color-fg) 6%, transparent);
+  --color-surface-selected: color-mix(in srgb, var(--color-fg) 12%, transparent);
+}
+:root[data-surface="sidebar"] .bg-surface-selected {
+  --color-fg-3: var(--color-fg-2);
+}
+:root[data-surface="sidebar"] .min-h-\[44px\] {
+  min-height: var(--row-h);
+}
+:root[data-surface="sidebar"] .kbd {
+  display: inline-flex;
+}
+:root[data-surface="sidebar"][data-reduce-transparency] body {
+  background: var(--color-surface-sidebar);
+}
+:root[data-surface="sidebar"][data-page-modal] #root {
+  opacity: 0.5;
+  pointer-events: none;
+}
 /* A narrow Mac window has less room between the native controls: what the menus also offer
    (sound, transcript detail) goes first. Widths are of the space between the insets. */
 :root[data-mac-chrome] .titlebar-row {

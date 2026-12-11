@@ -344,6 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   private let commandMenus = CommandMenus()
   /// Toolbar, traffic-light insets and dragging (ADR 0048 F2).
   private(set) var chrome: WindowChrome!
+  private(set) var sidebar: NativeSidebar?
   /// QA only (`ops/qa/native-probe.mjs`): drives the real menus and writes what happened.
   private var nativeProbe: NativeProbe?
   private let windowController = WindowController()
@@ -691,7 +692,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     let initialFrame = NSRect(x: 0, y: 0, width: 1360, height: 860)
     window = NSWindow(
       contentRect: initialFrame,
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
@@ -710,6 +711,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     // window below; switched back on at reveal so a covered window still saves power.
     webView.setValue(false, forKey: "windowOcclusionDetectionEnabled")
 
+    // The toolbar below changes the frame macOS just restored; put it back, or the window would
+    // come out 32 pt shorter on every launch.
+    let restoredFrame = window.frame
     chrome = WindowChrome(window: window, webView: webView) { [weak self] id in self?.runCommand(id, via: "pointer") }
     chrome.insetsChanged = { [weak self] in self.map { $0.installUserScripts($0.webView.configuration.userContentController) } }
 
@@ -725,7 +729,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
       }
     }
 
-    window.contentView?.addSubview(webView)
+    if NativeSidebar.enabled {
+      sidebar = NativeSidebar(window: window, page: webView)
+    } else {
+      window.contentView?.addSubview(webView)
+    }
+    window.setFrame(restoredFrame, display: false)
     window.layoutIfNeeded()
     chrome.publishInsets()
     // On screen but invisible: WebKit only runs requestAnimationFrame for a visible window, so the
@@ -891,6 +900,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     </body>
     </html>
     """
+    // The page that drew the sidebar is gone; the next one opens it again.
+    sidebar?.close()
     webView.loadHTMLString(html, baseURL: nil)
   }
 
@@ -932,6 +943,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     </body>
     </html>
     """
+    // The page that drew the sidebar is gone; the next one opens it again.
+    sidebar?.close()
     webView.loadHTMLString(html, baseURL: nil)
   }
 
@@ -980,7 +993,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     controller.addUserScript(bridgeScript)
     // Tells the page that the menu bar owns the shortcuts (ADR 0048 F1), so it leaves them alone.
     let probe = NativeProbe.path == nil ? "" : "window.__lukaCommandLog=[];"
-    controller.addUserScript(WKUserScript(source: "window.__lukaMacMenus=true;\(probe)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    controller.addUserScript(WKUserScript(source: "window.__lukaMacMenus=true;window.__lukaNativeSidebar=\(NativeSidebar.enabled);\(probe)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     if let chrome {
       controller.addUserScript(WKUserScript(source: chrome.script(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
@@ -1080,7 +1093,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     } else if cmd == "contextMenu", let id = body["id"] as? Int,
               let x = body["x"] as? Double, let y = body["y"] as? Double,
               let items = body["items"] as? [[String: Any]] {
-      openContextMenu(id: id, x: x, y: y, items: items)
+      openContextMenu(id: id, x: x, y: y, items: items, in: body["surface"] as? String == "sidebar" ? sidebar?.child ?? webView : webView)
+    } else if cmd == "sidebar", let collapsed = body["collapsed"] as? Bool, let width = body["width"] as? Double {
+      sidebar?.apply(collapsed: collapsed, width: width, animated: body["animated"] as? Bool ?? false)
+    } else if cmd == "focusPage" {
+      window.makeFirstResponder(webView)
     } else if cmd == "notify", isBundledApp {
       let title = (body["title"] as? String) ?? "Luka Hub"
       let text = (body["body"] as? String) ?? ""
@@ -1256,6 +1273,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     for navigationAction: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
+    if let sidebar, navigationAction.targetFrame == nil, navigationAction.request.url?.absoluteString == "about:blank#\(NativeSidebar.windowName)" {
+      return sidebar.open(configuration, delegate: self)
+    }
     if let url = navigationAction.request.url {
       if url.scheme?.lowercased() == "lukahub" {
         dispatchDeepLink(url.absoluteString)
@@ -1332,6 +1352,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
   }
 
+  /// The way back to the sidebar the page draws itself (ADR 0048 F3).
+  @objc private func toggleNativeSidebar(_ sender: NSMenuItem) {
+    NativeSidebar.setting.toggle()
+    sender.state = NativeSidebar.setting ? .on : .off
+    let alert = NSAlert()
+    alert.messageText = NativeSidebar.setting ? "The native sidebar is on." : "The native sidebar is off."
+    alert.informativeText = "This takes effect the next time you open Luka Hub."
+    alert.addButton(withTitle: "OK")
+    alert.beginSheetModal(for: window) { _ in }
+  }
+
   /// Runs one of the page's commands; the window comes back first if it was closed.
   private func runCommand(_ id: String, via: String = "keyboard") {
     if !window.isVisible { showMainWindow(nil) }
@@ -1339,14 +1370,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
   }
 
   /// The page gives CSS px from its top left; the web view is flipped, so only the zoom differs.
-  private func openContextMenu(id: Int, x: Double, y: Double, items: [[String: Any]]) {
+  private func openContextMenu(id: Int, x: Double, y: Double, items: [[String: Any]], in view: WKWebView) {
     let menu = ContextMenu(items: items)
     let zoom = webView.pageZoom
     // Out of WebKit's message callback first: the menu runs its own event loop until it closes.
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.nativeProbe?.contextMenuWillOpen(menu.menu)
-      menu.popUp(at: NSPoint(x: x * zoom, y: y * zoom), in: self.webView) { choice in
+      menu.popUp(at: NSPoint(x: x * zoom, y: y * zoom), in: view) { choice in
         self.webView.evaluateJavaScript("window.__lukaContextMenu && window.__lukaContextMenu(\(id), \(jsLiteral(choice)))")
       }
     }
@@ -1381,16 +1412,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
 
   @objc private func zoomIn(_ sender: Any?) {
     webView.pageZoom = min(2.0, webView.pageZoom + 0.1)
+    sidebar?.rezoom()
     chrome.publishInsets()
   }
 
   @objc private func zoomOut(_ sender: Any?) {
     webView.pageZoom = max(0.6, webView.pageZoom - 0.1)
+    sidebar?.rezoom()
     chrome.publishInsets()
   }
 
   @objc private func resetZoom(_ sender: Any?) {
     webView.pageZoom = 1.0
+    sidebar?.rezoom()
     chrome.publishInsets()
   }
 
@@ -1444,6 +1478,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
     viewMenu.addItem(withTitle: "Actual Size", action: #selector(resetZoom(_:)), keyEquivalent: "0")
     viewMenu.addItem(.separator())
+    let nativeSidebar = viewMenu.addItem(withTitle: "Use Native Sidebar", action: #selector(toggleNativeSidebar(_:)), keyEquivalent: "")
+    nativeSidebar.state = NativeSidebar.setting ? .on : .off
     let fs = viewMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     fs.keyEquivalentModifierMask = [.command, .control]
 

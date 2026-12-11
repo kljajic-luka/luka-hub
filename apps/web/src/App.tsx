@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
@@ -254,7 +255,7 @@ import {
   type NotificationMoment
 } from "./utils/notifications.ts";
 import { isRecoverableRunError, type RunErrorAction } from "./utils/runErrors.ts";
-import { readSidebarCollapsed, readSidebarWidth, toggleSidebarCollapsed, writeSidebarWidth } from "./utils/sidebarRail.ts";
+import { readSidebarCollapsed, readSidebarWidth, toggleSidebarCollapsed, writeSidebarCollapsed, writeSidebarWidth } from "./utils/sidebarRail.ts";
 import { SidebarResizeHandle } from "./components/SidebarResizeHandle.tsx";
 import { examplePrompts, sampleTask } from "./utils/firstRun.ts";
 import { hapticFor, hasNativeApp, prepareHaptic } from "./utils/haptics.ts";
@@ -264,6 +265,7 @@ import { useThreadDensity } from "./hooks/useThreadDensity.ts";
 import type { CommandSource } from "./commands/appCommands.ts";
 import { useAppCommands } from "./hooks/useAppCommands.ts";
 import { useMediaQuery } from "./hooks/useMediaQuery.ts";
+import { useNativeSidebar } from "./hooks/useNativeSidebar.ts";
 import { useTitlebarRow } from "./hooks/useTitlebarRow.ts";
 import { nextDensity } from "./utils/turnAnatomy.ts";
 import { CHAIN_PRESETS } from "./utils/format.ts";
@@ -427,7 +429,20 @@ export function App() {
   // The rail toggle springs the width (ADR 0048 E1); dragging the edge and key presses are instant.
   const sidebarRef = useRef<HTMLElement | null>(null);
   const titlebarRow = useTitlebarRow();
-  useSpringSize(sidebarRef, sidebarCollapsed ? 56 : sidebarWidth, sidebarCollapsed);
+  const narrow = useMediaQuery("(max-width: 899.98px)");
+  // In the Mac app macOS draws the sidebar and this page leaves its width free (ADR 0048 F3).
+  const nativeSidebar = useNativeSidebar({
+    collapsed: sidebarCollapsed || narrow,
+    width: sidebarWidth,
+    onChange: (collapsed, width) => {
+      setSidebarCollapsed(collapsed);
+      writeSidebarCollapsed(collapsed);
+      if (collapsed) return;
+      setSidebarWidth(width);
+      writeSidebarWidth(width);
+    }
+  });
+  useSpringSize(sidebarRef, sidebarCollapsed ? (nativeSidebar.native ? 0 : 56) : sidebarWidth, sidebarCollapsed);
   // The inspector (ADR 0048 D1): open state, width and view remembered per project.
   const inspector = useInspectorShell(activeWorkspaceId);
   const inspectorLayoutMode = useInspectorLayout();
@@ -4173,7 +4188,6 @@ export function App() {
   };
 
   // Every command once: the palette, the shortcuts and the Mac menu bar (ADR 0048 F1).
-  const narrow = useMediaQuery("(max-width: 899.98px)");
   const touchOnly = useMediaQuery("(hover: none)");
   const commands = useAppCommands(
     {
@@ -4589,10 +4603,12 @@ export function App() {
       {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
         ref={sidebarRef}
-        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r min-[900px]:flex"
+        className={`safe-pt relative z-20 hidden shrink-0 flex-col min-[900px]:flex ${nativeSidebar.native ? "" : "bg-surface-sidebar hairline-r"}`}
       >
-        {renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
-        {!sidebarCollapsed && (
+        {nativeSidebar.native
+          ? nativeSidebar.root && createPortal(renderSidebar({ collapsed: false }), nativeSidebar.root)
+          : renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
+        {!nativeSidebar.native && !sidebarCollapsed && (
           <SidebarResizeHandle
             width={sidebarWidth}
             onResize={setSidebarWidth}
@@ -4837,7 +4853,7 @@ export function App() {
           </div>
         )}
 
-        <div role="status" aria-atomic="true" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
+        <div role="status" aria-atomic="true" className="content-lane pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+60px)] z-[70] flex justify-center px-4">
           {toast && (
             <div className="flex min-w-0 max-w-md items-center gap-2.5 rounded-xl bg-surface-overlay px-4 py-2.5 text-ui font-medium text-fg shadow-[var(--shadow-elevated)] anim-toast" data-motion="ambient">
               {toast.tone === "success" ? <Check className="h-4 w-4 shrink-0 text-success-fg" aria-hidden />
