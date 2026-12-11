@@ -297,6 +297,7 @@ export interface ThreadRecord {
   mode: ThreadMode;
   worktreePath: string | null;
   worktreeBranch: string | null;
+  modelSelections?: Partial<Record<AccountAgentId, AccountSnapshot["selection"]>>;
   agentSessions?: Record<string, string>;
   contextUsage?: ThreadContextUsage | null;
   agentContextUsage?: Record<string, ThreadContextUsage>;
@@ -1318,7 +1319,7 @@ export interface AccountSnapshot {
     refreshCost?: string;
   };
   models: AccountModelOption[];
-  selection: { model: string; effort: EffortLevel | null };
+  selection: { model: string; effort: EffortLevel | null; revision?: number };
   cliDefault: { model: string; label: string; effort: EffortLevel | null } | null;
   modelsError?: string;
   /**

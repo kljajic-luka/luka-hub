@@ -781,7 +781,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   /** The model/effort for this turn: the request's own, else the user's saved pick. */
   resolveSelection(req: Pick<AgentRequest, "model" | "effort">): { model?: string; effort?: EffortLevel } {
     const saved = this.getSelection?.() ?? {};
-    return { model: req.model || saved.model || undefined, effort: req.effort ?? saved.effort };
+    return { model: req.model || saved.model || undefined, effort: req.effort === null ? undefined : req.effort ?? saved.effort };
   }
 
   configError(): string | undefined {

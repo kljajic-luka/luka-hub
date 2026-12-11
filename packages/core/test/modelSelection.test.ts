@@ -171,6 +171,13 @@ describe("Antigravity model/effort flags", () => {
     expect(args.at(-2)).toBe("-p");
   });
 
+  it("omits effort for a fixed-level thread model even when the account default has one", () => {
+    const adapter = new AntigravityAdapter({ getSelection: () => ({ model: "gemini-4-neon", effort: "low" }) });
+    const args = adapter.buildArgs({ prompt: "Continue", model: "gemini-pro-orchestrator-neon", effort: null }, "json");
+    expect(args).toContain("gemini-pro-orchestrator-neon");
+    expect(args).not.toContain("--effort");
+  });
+
   it("drops --effort when this agy has no such flag", () => {
     const adapter = new AntigravityAdapter({ getSelection: () => ({ model: "gemini-4-neon", effort: "low" }) });
     const args = adapter.buildArgs({ prompt: "Audit" }, "json", parseAgyHelp(HELP.replace("  --effort <level>\n", "")));

@@ -1628,6 +1628,36 @@ describe("HTTP/SSE Hono server", () => {
       return { ...srv, accounts, thread, agyRequests, claudeRequests, switchCapacity };
     }
 
+    it("keeps each thread's Claude model when switching back and executing", async () => {
+      const { baseUrl, db, thread, claudeRequests, accounts } = await setup();
+      const other = db.createThread({ workspaceId: "global", title: "Second thread" });
+      for (const [id, model] of [[thread.id, "haiku"], [other.id, "sonnet"]]) {
+        const res = await fetch(`${baseUrl}/api/accounts/claude/selection`, {
+          method: "PUT", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ threadId: id, model })
+        });
+        expect(res.status).toBe(200);
+      }
+      const pick = (await (await fetch(`${baseUrl}/api/threads/${thread.id}`)).json()).thread
+        .modelSelections?.claude ?? (await accounts.snapshot("claude")).selection;
+      expect(pick.model).toBe("haiku");
+      for (const [id, model] of [[thread.id, "haiku"], [other.id, "sonnet"]]) {
+        const res = await fetch(`${baseUrl}/api/chat`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ threadId: id, agent: "claude", prompt: "Continue" })
+        });
+        expect(res.status).toBe(200);
+        expect(claudeRequests.at(-1)?.model).toBe(model);
+      }
+      const plan = await fetch(`${baseUrl}/api/plan`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: thread.id, steps: [{ agent: "claude", prompt: "Plan step" }] })
+      });
+      expect(plan.status).toBe(200);
+      expect(claudeRequests.at(-1)?.model).toBe("haiku");
+      expect(accounts.getSelection("claude")).toEqual({});
+    });
+
     type SwitchBody = {
       switchType: "pool_hop" | "cross_agent" | "account_switch";
       fromAgent: string;
@@ -1642,7 +1672,7 @@ describe("HTTP/SSE Hono server", () => {
     };
 
     it("hops agy quota pools in place, keeping the same agy --conversation session", async () => {
-      const { switchCapacity, accounts, agyRequests, baseUrl, thread, db } = await setup();
+      const { switchCapacity, agyRequests, baseUrl, thread, db } = await setup();
       const res = await switchCapacity({ targetAgent: "antigravity", model: "claude-opus-5-5", effort: "medium" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as SwitchBody;
@@ -1652,7 +1682,7 @@ describe("HTTP/SSE Hono server", () => {
       expect(body.thread.agentSessions.antigravity).toBe("agy-conv-1");
       expect(body.account?.selection.model).toBe("claude-opus-5-5");
       expect(body.account?.quota.activeGroup).toBe("Claude and GPT models");
-      expect(accounts.getSelection("antigravity")).toEqual({ model: "claude-opus-5-5", effort: "medium" });
+      expect(db.getThread(thread.id)?.modelSelections?.antigravity).toMatchObject({ model: "claude-opus-5-5", effort: "medium" });
       // No compaction divider was added.
       expect(db.listMessages(thread.id).some((m) => m.metadata?.compacted)).toBe(false);
 
@@ -1662,7 +1692,7 @@ describe("HTTP/SSE Hono server", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ threadId: thread.id, agent: "antigravity", prompt: "Keep going" })
       });
-      expect(agyRequests.at(-1)?.conversationId).toBe("agy-conv-1");
+      expect(agyRequests.at(-1)).toMatchObject({ conversationId: "agy-conv-1", model: "claude-opus-5-5", effort: "medium" });
       expect(agyRequests.at(-1)?.context ?? "").not.toContain("=== COMPACTED SESSION HANDOFF ===");
       // A brief rides along, used only if agy refuses the resume.
       expect(agyRequests.at(-1)?.resumeFallbackContext).toContain("=== COMPACTED SESSION HANDOFF ===");
@@ -1715,7 +1745,7 @@ describe("HTTP/SSE Hono server", () => {
     });
 
     it("hands off across agents: compiles the deterministic ledger, switches activeAgent, injects the brief", async () => {
-      const { switchCapacity, claudeRequests, agyRequests, db, thread, baseUrl, accounts } = await setup();
+      const { switchCapacity, claudeRequests, agyRequests, db, thread, baseUrl } = await setup();
       // A stale Claude session from earlier in the thread must not swallow the handoff brief.
       db.updateThread(thread.id, {
         agentSessions: { ...db.getThread(thread.id)!.agentSessions, claude: "claude-stale" }
@@ -1735,7 +1765,7 @@ describe("HTTP/SSE Hono server", () => {
       expect(body.message?.role).toBe("system");
       expect(body.message?.metadata.compacted).toBe(true);
       expect(body.account?.agent).toBe("claude");
-      expect(accounts.getSelection("claude")).toEqual({ model: "sonnet", effort: "high" });
+      expect(db.getThread(thread.id)?.modelSelections?.claude).toMatchObject({ model: "sonnet", effort: "high" });
       expect(claudeRequests).toHaveLength(0);
       // Neither agent was called to compile the ledger.
       expect(agyRequests.length).toBe(agyCallsBefore);

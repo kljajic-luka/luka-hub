@@ -724,7 +724,7 @@ export class AntigravityAdapter implements AgentAdapter {
     const saved = this.getSelection?.() ?? {};
     return {
       model: req.model || saved.model || this.model || undefined,
-      effort: req.effort ?? saved.effort
+      effort: req.effort === null ? undefined : req.effort ?? saved.effort
     };
   }
 
