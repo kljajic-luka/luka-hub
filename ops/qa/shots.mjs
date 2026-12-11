@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { writeApng } from "./apng.mjs";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
 
 // node:sqlite (used to seed the sample data) prints an ExperimentalWarning; keep output short.
@@ -34,8 +35,10 @@ const HELP = `Usage: node ops/qa/shots.mjs [options]
   --wait SELECTOR      wait for this element before each screenshot
   --click SELECTOR     click it before each screenshot, repeatable, in order
   --click-text TEXT    click the first button or link containing TEXT, repeatable
-  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control }) => {}
-                       page has goto, click, clickText, type, press, waitFor, evaluate, sleep
+  --script FILE        an ES module: export default async ({ page, width, theme, route, base, assert, control, record }) => {}
+                       page has goto, click, clickText, type, press, waitFor, evaluate, sleep, wheel, capture
+  --record DIR         let the script's record(name, { seconds, fps, selector }) write an
+                       animated PNG per width and theme to DIR (a no-op without --record)
   --auto-runs          seed the auto-run supervisor with sample runs
   --agy-replay FILE    replay an agy stream-json JSONL fixture instead of /usr/bin/false
   --receipt-shots DIR  use these PNGs as a merged run's visual receipt (with --auto-runs)
@@ -70,6 +73,7 @@ function parseArgs(argv) {
     else if (a === "--click") o.clicks.push({ selector: next() });
     else if (a === "--click-text") o.clicks.push({ text: next() });
     else if (a === "--script") o.script = path.resolve(next());
+    else if (a === "--record") o.record = path.resolve(next());
     else if (a === "--auto-runs") o.autoRuns = true;
     else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--receipt-shots") o.receiptShots = path.resolve(next());
@@ -347,7 +351,30 @@ async function main() {
                   }
                 };
                 try {
-                  await script({ page, width, theme, route, base: hub.base, assert, control });
+                  const record = async (name, { seconds = 5, fps = 10, selector } = {}) => {
+                    if (!o.record) return null;
+                    fs.mkdirSync(o.record, { recursive: true });
+                    const clip = selector
+                      ? await page.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.round(Math.min(r.width, innerWidth)), height: Math.round(Math.min(r.height, innerHeight)) }; })()`)
+                      : undefined;
+                    const frames = [];
+                    const end = Date.now() + seconds * 1000;
+                    let at = Date.now();
+                    while (Date.now() < end) {
+                      const png = await page.capture(clip);
+                      const now = Date.now();
+                      if (frames.length) frames.at(-1).ms = now - at;
+                      frames.push({ png, ms: 1000 / fps });
+                      at = now;
+                      const wait = 1000 / fps - (Date.now() - now);
+                      if (wait > 0) await delay(wait);
+                    }
+                    const outFile = path.join(o.record, `${name}-${width}-${theme}.png`);
+                    const info = writeApng(outFile, frames);
+                    console.log(`  recorded ${path.relative(process.cwd(), outFile)} (${info.frames} frames, ${Math.round(info.bytes / 1024)} KB)`);
+                    return outFile;
+                  };
+                  await script({ page, width, theme, route, base: hub.base, assert, control, record });
                 } catch (err) {
                   if (!(err instanceof ControlFailure)) {
                     scriptFailures.push({

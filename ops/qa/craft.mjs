@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { connect, findChrome, launchChrome } from "./cdp.mjs";
-import { idleChromaInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, webfontsInPage } from "./craft/browser.mjs";
+import { idleChromaInPage, pointerCursorsInPage, runningAnimationsInPage, selectAllTextInPage, sidebarRowHeightsInPage, streamPerfInPage, webfontsInPage } from "./craft/browser.mjs";
+import { writeLongStream } from "./fixtures/longStream.mjs";
 import { CHECKS } from "./craft/config.mjs";
 import { BASELINE, compareToBaseline, countByKey, lintTokens, readBaseline } from "./craft/lint.mjs";
 import { contrastMatrix, matrixMarkdown } from "./craft/tokens.mjs";
@@ -22,6 +23,8 @@ process.removeAllListeners("warning");
  *   npm run craft -- --matrix          also print the full contrast matrix as Markdown
  *   npm run craft -- --json FILE       write every result as JSON
  *   npm run craft -- --update-baseline shrink ops/qa/craft/baseline.json to today's counts
+ *   npm run craft -- --stream-seconds N watch the fixture stream for N s (default 20; the
+ *                                      acceptance run for ADR 0048 C2/C3 uses 120 and 60)
  *
  * Which checks fail the gate lives in `ops/qa/craft/config.mjs`.
  */
@@ -69,7 +72,8 @@ if (CHECKS.contrast.mode !== "skip" || has("--matrix")) {
 }
 
 // ---- browser checks ----
-const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "sidebar-row-height", "stream-shift"];
+const browserIds = ["idle-chroma", "webfonts", "mac-conventions", "keyboard-motion", "sidebar-row-height", "stream-perf", "stream-shift"];
+const streamSeconds = Number(valueOf("--stream-seconds") ?? 20);
 const wantBrowser = !has("--static") && browserIds.some((id) => CHECKS[id].mode !== "skip");
 if (wantBrowser) {
   const chromeBin = findChrome();
@@ -97,7 +101,9 @@ async function runBrowser(chromeBin) {
   };
   process.on("exit", stop);
   try {
-    hub = await bootHub(scratch, {});
+    // The agy replay streams a long fixture turn for the stream checks (ADR 0048 C2/C3).
+    const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: streamSeconds + 25, wordsPerSecond: 30 });
+    hub = await bootHub(scratch, { agyReplay });
     const { wsUrl } = await launchChrome(chromeBin, path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c) });
     browser = await connect(wsUrl);
     const open = async (theme) => {
@@ -173,8 +179,25 @@ async function runBrowser(chromeBin) {
       await page.close();
     }
 
+    if (CHECKS["stream-perf"].mode !== "skip") {
+      const page = await open("dark");
+      const res = await sendFixtureStream(page);
+      const out = await page.evaluate(`(${streamPerfInPage.toString()})(${streamSeconds}, ${JSON.stringify(res.finishedIds)})`);
+      if (out.error) record("stream-perf", false, out.error);
+      else {
+        const rerendered = Object.entries(out.finishedRenders);
+        const problems = [
+          ...out.longTasks.map((ms) => `main-thread task ${ms} ms`),
+          ...rerendered.map(([id, n]) => `finished turn ${id} rendered ${n}×`),
+          ...(out.grewBy <= 0 ? ["the streaming turn did not grow"] : [])
+        ];
+        record("stream-perf", problems.length === 0, `${out.seconds} s: ${out.longTasks.length} task(s) > 50 ms, ${rerendered.length} finished turn(s) re-rendered, ${out.fps} fps, +${out.grewBy} chars`, problems.length ? problems.slice(0, 10) : undefined);
+      }
+      await page.close();
+    }
+
     if (CHECKS["stream-shift"].mode !== "skip") {
-      record("stream-shift", false, "not implemented yet (Phase C adds the fixture stream)");
+      record("stream-shift", false, "not implemented yet (C3 adds it)");
     }
   } catch (err) {
     for (const id of browserIds) {
@@ -188,6 +211,21 @@ async function runBrowser(chromeBin) {
     await rm(scratch, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }).catch(() => undefined);
     await rm(out, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/** Opens the antigravity thread and sends a prompt; the agy replay answers with the long stream. */
+async function sendFixtureStream(page) {
+  await page.evaluate(`(() => {
+    const row = [...document.querySelectorAll('aside [data-craft="sidebar-row"] button')].find((b) => b.textContent.includes("Practice streaks on the home screen"));
+    row?.click();
+    return Boolean(row);
+  })()`);
+  await page.waitFor('textarea[aria-label="Message"]', 10_000);
+  await page.waitFor("article[data-message-id]", 10_000);
+  const finishedIds = await page.evaluate(`[...document.querySelectorAll("[data-message-id]")].map((el) => el.dataset.messageId)`);
+  await page.type('textarea[aria-label="Message"]', "Explain the streak helper in detail");
+  await page.press("Enter");
+  return { finishedIds };
 }
 
 // ---- summary ----

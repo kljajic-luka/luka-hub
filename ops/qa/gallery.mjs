@@ -15,6 +15,8 @@ import process from "node:process";
  *   --base REF       "before" build (default origin/main); --no-before skips it
  *   --route PATH     page(s) to shoot, repeatable (default / and /thread)
  *   --script FILE    a QA kit script run before each shot (see ops/qa/shots.mjs --help)
+ *   --agy-replay FILE  agy stream-json fixture the QA hub's Antigravity agent replays
+ *   --record         the after build's script may record(...) animated PNGs (recording/)
  *   --widths LIST    default 1440,390     --themes LIST   default dark,light
  *   --publish        push the PNGs to the never-merged `chore/craft-gallery` branch
  *
@@ -36,10 +38,12 @@ function parse(argv) {
     else if (a === "--base") o.base = next();
     else if (a === "--route") o.routes.push(next());
     else if (a === "--script") o.script = path.resolve(next());
+    else if (a === "--agy-replay") o.agyReplay = path.resolve(next());
     else if (a === "--widths") o.widths = next();
     else if (a === "--themes") o.themes = next();
     else if (a === "--no-before") o.before = false;
     else if (a === "--publish") o.publish = true;
+    else if (a === "--record") o.record = true;
     else if (a === "--help" || a === "-h") o.help = true;
     else throw new Error(`Unknown option ${a}`);
   }
@@ -76,10 +80,12 @@ function borrowNodeModules(base) {
   }
 }
 
-function shoot(cwd, outDir, o) {
+function shoot(cwd, outDir, o, recordDir) {
   const args = [path.join(cwd, "ops", "qa", "shots.mjs"), "--out", outDir, "--widths", o.widths, "--themes", o.themes, "--no-fail"];
   for (const r of o.routes) args.push("--route", r);
   if (o.script) args.push("--script", o.script);
+  if (o.agyReplay) args.push("--agy-replay", o.agyReplay);
+  if (recordDir) args.push("--record", recordDir);
   const res = spawnSync(process.execPath, args, { cwd, stdio: "inherit" });
   return res.status === 0;
 }
@@ -110,6 +116,11 @@ function writeMarkdown(dir, o) {
     const b = before.has(f) ? `<img src="${url("before", f)}" width="${f.includes("-390-") ? 180 : 360}">` : "—";
     lines.push(`| \`${label}\` | ${b} | <img src="${url("after", f)}" width="${f.includes("-390-") ? 180 : 360}"> |`);
   }
+  const recordings = fs.existsSync(path.join(dir, "recording")) ? fs.readdirSync(path.join(dir, "recording")).filter((f) => f.endsWith(".png")).sort() : [];
+  if (recordings.length) {
+    lines.push("", "### Recording", "", "Animated PNG of the after build, recorded by the QA kit (`--record`).", "");
+    for (const f of recordings) lines.push(`<img src="${url("recording", f)}" width="${f.includes("-390-") ? 260 : 560}">`);
+  }
   fs.writeFileSync(path.join(dir, "gallery.md"), `${lines.join("\n")}\n`);
 }
 
@@ -129,7 +140,7 @@ function publish(dir, o) {
     if (exists) git(["worktree", "add", "--detach", wt, `origin/${GALLERY_BRANCH}`]);
     else git(["worktree", "add", "--orphan", wt]);
     fs.writeFileSync(path.join(wt, "README.md"), "# Craft gallery\n\nBefore/after screenshots for premium-craft PRs (ADR 0048). Never merged; PR bodies link here.\n");
-    for (const side of ["before", "after"]) {
+    for (const side of ["before", "after", "recording"]) {
       const src = path.join(dir, side);
       if (!fs.existsSync(src)) continue;
       const dest = path.join(wt, o.slice, side);
@@ -189,7 +200,8 @@ function main() {
   }
   console.log("gallery: after (this checkout)");
   fs.rmSync(path.join(dir, "after"), { recursive: true, force: true });
-  if (!shoot(ROOT, path.join(dir, "after"), o)) console.error("gallery: the after shots reported problems (kept what was taken)");
+  fs.rmSync(path.join(dir, "recording"), { recursive: true, force: true });
+  if (!shoot(ROOT, path.join(dir, "after"), o, o.record ? path.join(dir, "recording") : undefined)) console.error("gallery: the after shots reported problems (kept what was taken)");
   writeMarkdown(dir, o);
   if (o.publish) publish(dir, o);
   console.log(`gallery: ${path.relative(ROOT, path.join(dir, "gallery.md"))}`);

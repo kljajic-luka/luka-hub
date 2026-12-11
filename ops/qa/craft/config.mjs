@@ -13,5 +13,6 @@ export const CHECKS = {
   "mac-conventions": { mode: "enforce", title: "Arrow cursor on controls, no beep on stray keys, ⌘A selects message text only" },
   "keyboard-motion": { mode: "report", until: "E1", title: "No running animations after ⌘K, ↑/↓ and ⌥⌘I" },
   "sidebar-row-height": { mode: "enforce", title: "Sidebar thread and project rows are 28 px" },
+  "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
   "stream-shift": { mode: "skip", until: "C3", title: "0 px shift of the first visible line while streaming" }
 };

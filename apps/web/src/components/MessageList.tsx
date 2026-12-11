@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSeenFor } from "../utils/seenFor.ts";
+import { useSmoothText } from "../hooks/useSmoothText.ts";
+import { noteTurnRender } from "../craft/renderProbe.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
   AgyAccountInfo,
@@ -210,6 +212,7 @@ const MessageRow = memo(function MessageRow({
   onStartKickoffStep,
   onAnswerQuestions
 }: MessageRowProps) {
+  noteTurnRender(msg.id);
   const isUser = msg.role === "user";
   const visual = getAgentVisual(msg.agent);
   const meta = msg.metadata ?? {};
@@ -233,9 +236,11 @@ const MessageRow = memo(function MessageRow({
   const msgAdd = changedFiles.reduce((sum, f) => sum + (f.additions ?? 0), 0);
   const msgDel = changedFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
+  // Streamed prose is released in whole words, once per frame (ADR 0048 C2).
+  const streamedText = useSmoothText(msg.content, isStreamingThis);
   const { displayText, preparingQuestions } = useMemo(
-    () => maskStreamingHubQuestions(msg.content, isStreamingThis),
-    [msg.content, isStreamingThis]
+    () => maskStreamingHubQuestions(streamedText, isStreamingThis),
+    [streamedText, isStreamingThis]
   );
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   const finishedAt =
@@ -771,6 +776,17 @@ const MessageRow = memo(function MessageRow({
   );
 });
 
+/**
+ * A callback whose identity never changes while it stays defined, so memoized turns don't
+ * re-render when the parent passes a fresh closure (ADR 0048 C2: finished turns render once).
+ */
+function useStable<A extends unknown[], R>(fn: ((...args: A) => R) | undefined): ((...args: A) => R) | undefined {
+  const ref = useRef(fn);
+  ref.current = fn;
+  const stable = useCallback((...args: A) => ref.current!(...args), []);
+  return fn ? stable : undefined;
+}
+
 export function MessageList({
   messages,
   density = DEFAULT_DENSITY,
@@ -824,6 +840,20 @@ export function MessageList({
   const [expandedCompacts, setExpandedCompacts] = useState<Record<string, boolean>>({});
   const prevStreamingIdRef = useRef<string | null>(null);
   const prevThreadIdRef = useRef<string | null | undefined>(threadId);
+  const stablePreserveAnchor = useStable(preserveAnchorDuringToggle)!;
+  const stableEditResend = useStable(onEditResend);
+  const stableOpenWorkspaceFile = useStable(onOpenWorkspaceFile);
+  const stableContinueInterrupted = useStable(onContinueInterrupted);
+  const stableHandoff = useStable(onHandoff)!;
+  const stableCaptureFromMessage = useStable(onCaptureFromMessage)!;
+  const stableCopyForGrok = useStable(onCopyForGrok);
+  const stableSubmitGrokReply = useStable(onSubmitGrokReply)!;
+  const stableOpenFileDiff = useStable(onOpenFileDiff)!;
+  const stableOpenOutput = useStable(onOpenOutput)!;
+  const stableRunErrorAction = useStable(onRunErrorAction);
+  const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
+  const stableStartKickoffStep = useStable(onStartKickoffStep);
+  const stableAnswerQuestions = useStable(onAnswerQuestions)!;
 
   const pendingById = useMemo(
     () => new Map(pendingGrokRequests.map((r) => [r.id, r])),
@@ -890,12 +920,12 @@ export function MessageList({
     async (msg: ThreadMessage, kind: "idea" | "adr" | "state") => {
       setCapturingState({ messageId: msg.id, kind });
       try {
-        await onCaptureFromMessage(msg, kind);
+        await stableCaptureFromMessage(msg, kind);
       } finally {
         setCapturingState(null);
       }
     },
-    [onCaptureFromMessage]
+    [stableCaptureFromMessage]
   );
 
   const handleToggleCompact = useCallback((msgId: string) => {
@@ -972,7 +1002,7 @@ export function MessageList({
             density={density}
             isStreamingThis={isStreamingThis}
             isSettled={idx < messages.length - 1 && !isStreamingThis}
-            preserveAnchorDuringToggle={preserveAnchorDuringToggle}
+            preserveAnchorDuringToggle={stablePreserveAnchor}
             isLastAssistant={msg.id === lastAssistantId}
             recentlyFinished={celebratingMessageId === msg.id}
             animateRise={Boolean(
@@ -988,32 +1018,33 @@ export function MessageList({
             copiedPack={copiedId === `pack-${msg.id}`}
             compactOpen={Boolean(expandedCompacts[msg.id])}
             capturingKind={capturingState?.messageId === msg.id ? capturingState.kind : null}
-            onEditResend={onEditResend}
-            onOpenWorkspaceFile={onOpenWorkspaceFile}
-            onContinueInterrupted={onContinueInterrupted}
-            onHandoff={onHandoff}
+            onEditResend={stableEditResend}
+            onOpenWorkspaceFile={stableOpenWorkspaceFile}
+            onContinueInterrupted={stableContinueInterrupted}
+            onHandoff={stableHandoff}
             onCapture={handleCapture}
-            onCopyForGrok={onCopyForGrok}
+            onCopyForGrok={stableCopyForGrok}
             onCopyText={handleCopy}
             onToggleCompact={handleToggleCompact}
             onGrokDraftChange={handleGrokDraftChange}
-            onSubmitGrokReply={onSubmitGrokReply}
-            onOpenFileDiff={onOpenFileDiff}
-            onOpenOutput={onOpenOutput}
-            gitFiles={gitFiles}
-            agyAccounts={agyAccounts}
-            activeAgySlot={activeAgySlot}
+            onSubmitGrokReply={stableSubmitGrokReply}
+            onOpenFileDiff={stableOpenFileDiff}
+            onOpenOutput={stableOpenOutput}
+            // Live data only reaches the turns that use it, so polls don't re-render finished turns.
+            gitFiles={isStreamingThis ? gitFiles : undefined}
+            agyAccounts={msg.metadata?.error || msg.metadata?.interrupted ? agyAccounts : undefined}
+            activeAgySlot={msg.metadata?.error || msg.metadata?.interrupted ? activeAgySlot : undefined}
             alreadyDistilled={alreadyDistilled}
             distilling={distilling}
-            onRunErrorAction={onRunErrorAction}
-            onSaveWhatWeLearned={onSaveWhatWeLearned}
+            onRunErrorAction={stableRunErrorAction}
+            onSaveWhatWeLearned={stableSaveWhatWeLearned}
             threadMode={threadMode}
             kickoffBuildStarted={
               msg.metadata?.kickoffPlan ? hasKickoffBuildStarted(messages, msg.id) : false
             }
             kickoffBuildAgentLabel={kickoffBuildAgentLabel}
-            onStartKickoffStep={onStartKickoffStep}
-            onAnswerQuestions={onAnswerQuestions}
+            onStartKickoffStep={stableStartKickoffStep}
+            onAnswerQuestions={stableAnswerQuestions}
           />
         );
       })}

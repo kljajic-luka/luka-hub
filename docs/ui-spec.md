@@ -12,7 +12,7 @@ This specification defines the single unified PWA frontend (`apps/web`) served o
 Supersedes the original "Monochrome Studio" tokens and the per-agent accent colours. The aim is a calm, premium tool: monochrome surfaces, one accent, almost no borders, readable type. Tokens live in `apps/web/src/styles.css`; the palette below is v2 (ADR 0048).
 
 ### Proof: the craft gate (ADR 0048)
-`npm run craft` checks the design system on every PR (CI step "Craft gate"): the contrast matrix of every text token on every surface it is used on (text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light), a token lint against raw colours and ad-hoc radii in `apps/web/src` (`ops/qa/craft/baseline.json` holds old violations and only shrinks), saturated colour at rest, webfont requests, running animations after keyboard actions, sidebar row height and first-line shift while streaming. Which checks fail the gate is in `ops/qa/craft/config.mjs`; a check for a surface not built yet stays `skip` or `report` until its slice. `npm run craft:gallery -- --slice <name> --publish` takes before/after shots (1440 and 390 px, dark and light) and writes a PR-ready table whose images live on the never-merged `chore/craft-gallery` branch.
+`npm run craft` checks the design system on every PR (CI step "Craft gate"): the contrast matrix of every text token on every surface it is used on (text ≥ 4.5:1, dots and rings ≥ 3:1, dark and light), a token lint against raw colours and ad-hoc radii in `apps/web/src` (`ops/qa/craft/baseline.json` holds old violations and only shrinks), saturated colour at rest, webfont requests, running animations after keyboard actions, sidebar row height and first-line shift while streaming. Which checks fail the gate is in `ops/qa/craft/config.mjs`; a check for a surface not built yet stays `skip` or `report` until its slice. `npm run craft:gallery -- --slice <name> --publish` takes before/after shots (1440 and 390 px, dark and light) and writes a PR-ready table whose images live on the never-merged `chore/craft-gallery` branch. With `--record`, a script's `record(...)` call adds an animated PNG of the after build for slices that change motion (`ops/qa/apng.mjs` joins CDP frames, no ffmpeg needed); `--agy-replay FILE` lets the Antigravity agent stream a fixture.
 
 ### Palette v2: OKLCH, cool iris-tinted greys (ADR 0048 A1, report 4.1)
 Tokens are Tailwind v4 `@theme static` variables in `apps/web/src/styles.css`, dark in `@theme`, light overrides in `[data-theme="light"]`. Components use the utilities (`bg-surface-canvas`, `text-fg-2`, `border-hairline`, `bg-accent`, `text-attention`), never raw values; the default Tailwind palette is switched off (`--color-*: initial`), so `text-red-500` does not exist.
@@ -176,10 +176,16 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 - **Access token** (HUB_TOKEN) sits in a `<details>` under Inspector → Status.
 
 ### Markdown
-Assistant messages and STATE.md render through `react-markdown` + `remark-gfm` (no raw HTML). Code blocks get a language label and a copy button, links open in a new tab, and tables scroll horizontally.
+Thread replies render through **Streamdown** (ADR 0048 C2); STATE.md and other documents still use `react-markdown`. Both use `remark-gfm`, never render raw HTML, and share the same `.md` typography: Streamdown's own styled renderers are replaced by the plain tags. Code blocks get a language label and a copy button, links open in a new tab, `file://` links become file chips, and tables scroll horizontally.
+
+### Streaming (ADR 0048 C2, report 5.3)
+- **Blocks:** the reply is split into top-level blocks (`splitMarkdownBlocks`); finished blocks are memoized and only the open tail is healed (`remend`) and re-parsed. A table's header row is held back until its `|---|` row arrives, so no raw `| Run |` line flashes.
+- **Word buffer:** streamed text is released in whole words, at most once per animation frame, at about one word per 10 ms, and faster when behind so the screen is never more than ~250 ms behind the model (`useSmoothText`). An unfinished last word waits for its space. A hidden window gets everything at once.
+- **Finished turns don't re-render** while the next one streams: rows get stable callbacks, and live data (git status, account state) only reaches the turn that uses it.
+- **Proof:** the craft gate's `stream-perf` check streams a fixture turn through the agy replay and fails on any main-thread task over 50 ms or any render of a finished turn (20 s in CI; `npm run craft -- --stream-seconds 120` for the full two minutes). `ops/qa/scripts/streaming.mjs` shoots a Markdown answer mid-stream for the gallery.
 
 ### Frontend stack
-- React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown`.
+- React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).
 - iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.
 
 ---

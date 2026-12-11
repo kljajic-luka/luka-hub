@@ -294,6 +294,15 @@ export async function connect(wsUrl) {
         const { data } = await call("Page.captureScreenshot", { format: "png" });
         fs.writeFileSync(file, Buffer.from(data, "base64"));
       },
+      /** A PNG of the viewport, or of `clip` ({ x, y, width, height } in CSS px). */
+      async capture(clip) {
+        const { data } = await call("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
+        return Buffer.from(data, "base64");
+      },
+      /** A real mouse-wheel event at (x, y); negative deltaY scrolls up. */
+      async wheel(x, y, deltaY) {
+        await call("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
+      },
       close: () => send("Target.closeTarget", { targetId }).catch(() => undefined)
     };
   }
