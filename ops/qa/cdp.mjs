@@ -311,6 +311,8 @@ export async function connect(wsUrl) {
       async wheel(x, y, deltaY) {
         await call("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
       },
+      /** A raw DevTools call on this page, for the rare check no helper covers (CPU metrics, focus). */
+      cdp: (method, params) => call(method, params),
       close: () => send("Target.closeTarget", { targetId }).catch(() => undefined)
     };
   }
