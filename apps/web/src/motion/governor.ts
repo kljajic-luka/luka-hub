@@ -134,6 +134,14 @@ export function installMotionGovernor(win: Window = window): () => void {
     frames = 6;
     if (!raf) raf = win.requestAnimationFrame(sweep);
   };
+  // While the keyboard is the input in use, a focus move is the result of a key press even
+  // when it lands late (the palette's code loading on first use): its ring must not fade.
+  const onFocus = () => {
+    if (root.dataset.input !== "keyboard") return;
+    lastCommandKeyAt = now();
+    frames = 3;
+    if (!raf) raf = win.requestAnimationFrame(sweep);
+  };
   const onPointer = (e: PointerEvent) => {
     // A real pointer only: layout moving under a resting cursor also fires pointermove.
     if (e.type === "pointermove" && e.movementX === 0 && e.movementY === 0) return;
@@ -149,6 +157,7 @@ export function installMotionGovernor(win: Window = window): () => void {
 
   win.addEventListener("keydown", onKey, true);
   win.addEventListener("keyup", onKey, true);
+  win.addEventListener("focusin", onFocus, true);
   win.addEventListener("pointerdown", onPointer, true);
   win.addEventListener("pointerup", onPointer, true);
   win.addEventListener("pointermove", onPointer, { capture: true, passive: true });
@@ -157,6 +166,7 @@ export function installMotionGovernor(win: Window = window): () => void {
   return () => {
     win.removeEventListener("keydown", onKey, true);
     win.removeEventListener("keyup", onKey, true);
+    win.removeEventListener("focusin", onFocus, true);
     win.removeEventListener("pointerdown", onPointer, true);
     win.removeEventListener("pointerup", onPointer, true);
     win.removeEventListener("pointermove", onPointer, true);
