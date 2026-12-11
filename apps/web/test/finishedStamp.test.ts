@@ -1,0 +1,53 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { FinishedStamp } from "../src/components/FinishedStamp.tsx";
+import {
+  finishedAtMs,
+  finishKind,
+  formatAgo,
+  formatClock,
+  finishedLine
+} from "../src/utils/finishedStamp.ts";
+
+const at = new Date(2026, 11, 11, 14, 32, 0).getTime();
+const min = 60_000;
+
+describe("finished stamp under an agent reply", () => {
+  it("uses the later of the saved time and the last stream event", () => {
+    expect(finishedAtMs(new Date(at).toISOString(), at + 5 * min)).toBe(at + 5 * min);
+    expect(finishedAtMs(new Date(at).toISOString(), undefined)).toBe(at);
+    expect(finishedAtMs("", undefined)).toBeNull();
+    expect(finishedAtMs("1970-01-01T00:00:00.000Z", undefined)).toBeNull();
+  });
+
+  it("says how long ago in plain words", () => {
+    expect(formatAgo(at, at + 20_000)).toBe("just now");
+    expect(formatAgo(at, at + 4 * min)).toBe("4 min ago");
+    expect(formatAgo(at, at + 72 * min)).toBe("1 h 12 min ago");
+    expect(formatAgo(at, at + 120 * min)).toBe("2 h ago");
+    expect(formatAgo(at, at + 30 * 60 * min)).toBe("yesterday");
+    expect(formatAgo(at, at + 3 * 24 * 60 * min)).toBe("3 days ago");
+    expect(formatAgo(at + min, at)).toBe("just now");
+  });
+
+  it("shows the clock time, with the date once it is not today", () => {
+    expect(formatClock(at, at + min, "en-GB")).toBe("14:32");
+    expect(formatClock(at, at + 2 * 24 * 60 * min, "en-GB")).toBe("11 Dec, 14:32");
+    expect(finishedLine("finished", at, at + 4 * min, "en-GB")).toBe("Finished 4 min ago · 14:32");
+    expect(formatClock(at - 13 * 60 * min, at, "en-US")).toBe("1:32 AM");
+  });
+
+  it("says Stopped or Failed when the turn did not finish cleanly", () => {
+    expect(finishKind(null)).toBe("finished");
+    expect(finishKind({ error: "Aborted" })).toBe("stopped");
+    expect(finishKind({ interrupted: true })).toBe("stopped");
+    expect(finishKind({ error: "rate limited" })).toBe("failed");
+  });
+
+  it("renders a machine-readable time element", () => {
+    const html = renderToStaticMarkup(createElement(FinishedStamp, { atMs: at, kind: "finished" }));
+    expect(html).toContain(`dateTime="${new Date(at).toISOString()}"`);
+    expect(html).toMatch(/Finished .+ · /);
+  });
+});

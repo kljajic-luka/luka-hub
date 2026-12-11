@@ -32,7 +32,9 @@ import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
+import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
+import { FinishedStamp } from "./FinishedStamp.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { KickoffPlanCard } from "./KickoffPlanCard.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -218,6 +220,10 @@ const MessageRow = memo(function MessageRow({
     [msg.content, isStreamingThis]
   );
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
+  const finishedAt =
+    msg.role === "assistant" && !isPendingGrok && !isStreamingThis
+      ? finishedAtMs(msg.createdAt, meta.lastEventAt)
+      : null;
   const riseClass = animateRise ? " anim-rise" : "";
   const rowClass = `thread-message${isSettled ? " thread-message-settled" : ""}${riseClass}`;
 
@@ -599,6 +605,8 @@ const MessageRow = memo(function MessageRow({
           </div>
         </div>
       )}
+
+      {finishedAt !== null && <FinishedStamp atMs={finishedAt} kind={finishKind(meta)} />}
 
       {/* Actions: copy, hand off, and the rest behind ⋯ */}
       {showActions && (
