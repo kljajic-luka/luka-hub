@@ -25,6 +25,7 @@ import { detectSupervisor, RESTART_EXIT_CODE } from "./selfUpdate.js";
 import { retireSweepLaunchdJobs } from "./company/launchd.js";
 import { DEFAULT_SWEEP_TIME, formatClock, parseClock } from "./company/scheduler.js";
 import { companyTargets } from "./company/targets.js";
+import { projectDigest, type ProjectDigest } from "./company/digest.js";
 
 async function main() {
   const config = loadConfig();
@@ -130,7 +131,7 @@ async function main() {
 
   // ADR 0024 Phase 1: the watch loop and the 07:15 brief run only on the Mac mini.
   const watchStore = config.morningBrief ? new WatchStore(config.watchDbPath) : undefined;
-  const lateDb: { pendingReviewItems?: () => number; outcomes?: OutcomeStore } = {};
+  const lateDb: { pendingReviewItems?: () => number; outcomes?: OutcomeStore; projects?: () => ProjectDigest[] } = {};
   // One ntfy sender for the brief and the auto-run pushes (ADR 0024, ADR 0027).
   const push =
     config.ntfyUrl && config.ntfyTopic
@@ -153,6 +154,7 @@ async function main() {
         autoRuns: () => autoRunDigest(new AutoRunLedger(autoRunLedgerFile), new Date(), lateDb.outcomes),
         publicUrl: config.publicUrl,
         pushOpen: config.pushOpen,
+        projects: () => lateDb.projects?.() ?? [],
         briefTime: parseBriefTime(config.morningBriefTime),
         intervalMs: config.watchIntervalMinutes * 60_000,
         log: (message) => console.warn(`[luka-ai-hub] ${message}`)
@@ -162,6 +164,7 @@ async function main() {
   // Late-bound: an update restarts through the same clean shutdown as SIGTERM.
   const lifecycle: { shutdown?: (code: number) => void } = {};
   const sweepTime = parseClock(config.sweepTime, DEFAULT_SWEEP_TIME);
+  const targets = companyTargets();
   const { server, db, autoRun, updater, company, stopRetroScheduler, grokDropPoller } = createAppServer({
     adapters: [claudeAdapter, antigravityAdapter, ...(grokBotAdapter ? [grokBotAdapter] : []), grokModelAdapter],
     contextStore,
@@ -221,7 +224,7 @@ async function main() {
     ...(config.companySweeps
       ? {
           companySweeps: {
-            targets: companyTargets(),
+            targets,
             stateDir,
             time: sweepTime,
             push,
@@ -243,6 +246,9 @@ async function main() {
   });
   lateDb.pendingReviewItems = () => db.countPendingReviewItems();
   lateDb.outcomes = db.outcomes;
+  if (company) {
+    lateDb.projects = () => targets.map((target) => projectDigest(target, { stateDir, store: db.companyFindings, now: new Date() }));
+  }
 
   server.listen(config.port, config.host, () => {
     console.log(
