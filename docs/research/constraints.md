@@ -6,4 +6,5 @@
 - Agents run with full access on the owner's Mac. That risk is accepted.
 - Unattended improvement runs (default three a day) are paused while their loop is redesigned. Until now typecheck, lint, tests, build and a diff-size limit had to pass before one merged; in the redesign a run also needs a check that fails before its change and passes after.
 - A Mac mini (M6, 16 GB) is planned as the always-on host. The laptop runs the hub today.
+- Direction since 2026-12-11: one product over every AI subscription a person has (Claude, OpenAI, Google, Grok), with any engine per thread or turn and one shared brain. Built for the owner first, so that others could later install their own copy with their own subscriptions. No pooled, shared or resold subscriptions.
 - The owner builds this beside a day job. Something earns its place only if it saves time every week; vector databases, agent frameworks and enterprise infrastructure have not.

@@ -4,7 +4,7 @@ This repository is the shared hub for Luka's personal AI agents (`Claude Code`, 
 
 ## Product North Star
 
-Luka Hub is a project, app and product accelerator. Judge every feature by three things: how seamless it is to use, how much it improves input (prompts, context, requirements) and output (reports, decisions, code), and how smart, efficient and state of the art its AI-nativeness is. Prefer removing a manual step over adding a feature, and prefer structured output the next step can use directly.
+Luka Hub is a project, app and product accelerator. The product idea (ADR 0050): one environment over every AI subscription a person has, with any engine per thread or per turn, one brain shared by all of them, and features above the engines that no vendor offers. It is built for Luka first, so that others can install it later. Judge every feature by three things: how seamless it is to use, how much it improves input (prompts, context, requirements) and output (reports, decisions, code), and how smart, efficient and state of the art its AI-nativeness is. Prefer removing a manual step over adding a feature, and prefer structured output the next step can use directly.
 
 ## Core Conventions
 

@@ -1,8 +1,9 @@
 # State
 
-Updated: 2026-12-11T19:22:31.000Z
+Updated: 2026-12-11T19:30:54.000Z
 
 ## Done
+- **One product over every AI subscription: direction and two research prompts ([ADR 0050](docs/adr/0050-one-product-over-every-ai-subscription.md), 2026-12-11, Claude Code, `docs/unified-ai-hub-deep-research`):** Luka's direction for the hub and the brain: one environment over every subscription a person has, any engine per thread or turn, one shared brain, features no vendor has. His 4 answers: him first and built so others can install it later; every major subscription (Claude, Codex and ChatGPT, Antigravity and Gemini, Grok); two Deep Research runs, engineering first, then market and terms. "No Codex" (ADR 0014 decision 7, ledger S24) is reopened as undecided; shared subscriptions stay rejected (S44). Both prompts are in [docs/ideas/2026-12-11-unified-workspace-research-prompts.md](docs/ideas/2026-12-11-unified-workspace-research-prompts.md). `AGENTS.md`'s North Star and `docs/research/constraints.md` carry the direction. Docs only; nothing sent, nothing built.
 - **Premium craft redesign, Phase D built: the inspector (ADR 0048, 2026-12-11, Claude Code, PRs #148, #150, #151, #152 and `feat/craft-files-context`):**
   - *Luka's choices (ADR 0048 decision 15):*
     - Changes opens on Last turn.
@@ -272,6 +273,7 @@ Updated: 2026-12-11T19:22:31.000Z
 - Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
 
 ## Next
+- **Unified workspace research (ADR 0050):** Luka says "send it" in the thread to start run 1 (engineering, `strategy` / `unified-ai-workspace`). When it lands, answer its Adopt / Park / Reject cards, then sharpen run 2 (market and terms, `ai-subscription-terms-market`) with the interfaces run 1 recommends and send it. Adopted findings become the next ADR and a build plan. The second brain's Slice 1 (ADR 0042) waits for run 1.
 - **Voice (`feat/voice-instant-start`):** after the hub updates, Luka tries a few taps with AirPods in `/Applications/Luka Hub.app` (say something right before tapping; it should appear in the transcript). The iPhone part needs a new app build (`prepare`, record before the chime). Next model test: NVIDIA Parakeet TDT v3 on the same 17 notes (method and medium.en/turbo results in `docs/voice-input.md`); turbo is out unless its long-note drops are fixed.
 - **Premium craft redesign (ADR 0048), Phase E proper (E2, accessibility bridge and focus ring) is next:** paste the "Phase E kickoff" from `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session once the D5 PR (`feat/craft-files-context`) is merged.
   - The feel session (E1 motion tokens, E3 haptics, E4 sounds) has not started and can run alongside it. After that comes Phase F, and the iPhone session (F4, F5) once Phase D is merged.
