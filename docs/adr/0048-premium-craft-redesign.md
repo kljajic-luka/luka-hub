@@ -60,6 +60,17 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **Material:** the standard `.sidebar` material behind the window, with 70 % of `surface-sidebar` over it, so grey text keeps 4.5:1 on light and dark wallpapers; solid under Reduce Transparency.
     - **On by default** (Luka, 2026-12-12: yes if every check passes, and keep a way back): View → Use Native Sidebar. Collapsed, it is gone rather than a 56 px icon rail.
 
+18. **iPhone composer (F4) choices (Luka's four, then Claude Code's defaults for him to confirm, 2026-12-12):**
+    - *Luka:* one row with ＋, field, mic and send; model, mode and the rest in the ＋ menu; Return sends, with a clear way to add a line; send becomes stop or queue while a run works.
+    - **The bar is a remote control, not a second composer.** Queue, steer, stop, drafts, Tidy and voice stay in the page; the app draws the row and the keyboard. One behaviour on every platform, and an old app or an old hub falls back to the web composer by itself.
+    - **Stop on an empty field, Queue once there is text.** "Stop the run" and "Stop and send now" are also in the ＋ menu, so stopping never needs the text deleted.
+    - **No Attach item:** the hub has no attachments to attach yet.
+    - **The keyboard never rises by itself,** except after Edit on a queued chip and edit-and-resend.
+    - **Pocket mode stays in the palette,** not in the ＋ menu.
+    - **The field is a UIKit text view inside the SwiftUI row:** SwiftUI's field can't tell an input method's Return from a real one.
+    - **The page's form is hidden, not extracted from `App.tsx`;** only the new logic lives in its own files.
+    - **No native haptic prepare at touch-down for the bar's send;** the page's haptic map still fires on send, stop and queue.
+
 ## Consequences
 
 - Every phase is reviewable on its own and the app keeps working between PRs; no big-bang branch.

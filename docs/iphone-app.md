@@ -48,3 +48,10 @@ A free Apple ID signs apps for 7 days. When the app stops opening ("no longer av
 - Debug the page: Safari → **Develop → (Simulator or iPhone) → Luka Hub** (debug builds only).
 - Native logs: `xcrun simctl spawn booted log stream --predicate 'subsystem == "com.kljajicluka.lukahub"'` (every bridge command except `status`/`read`, plus Live Activity errors).
 - The bridge (`window.webkit.messageHandlers.lukaVoice`) is documented in `apps/ios/LukaHub/VoiceBridge.swift`; the page side is `apps/web/src/utils/nativeVoice.ts`.
+- The composer bar (ADR 0048 F4) talks to the page through `lukaApp` (`composer`, `composerText`, `composerFocus`) and `window.__lukaComposer`; the page side is `apps/web/src/utils/nativeComposer.ts`.
+- Simulator tests, against a throwaway hub with sample data (never the live hub or a real phone):
+  ```bash
+  node ops/qa/iphone-sim.mjs            # every UI test, screenshots in a temp folder (--out to choose)
+  node ops/qa/iphone-sim.mjs --unit     # unit tests only
+  ```
+  It creates its own simulator ("LukaHub-QA") unless `--device` names one, and allows plain http to this Mac in the scratch build only.

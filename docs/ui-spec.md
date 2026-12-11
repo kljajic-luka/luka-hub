@@ -344,6 +344,18 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - The field grows with `field-sizing: content` up to 200 px; there's no JS autosize.
 - **Proof:** the craft gate's `composer` check (enforced) records every control's x position while idle, running and dictating (Chrome's fake microphone), and requires them to be equal. It also checks that ⏎ queues an editable chip, that ⌘⏎ steers, and that Esc stops the agent within 300 ms of the keypress (72 ms locally).
 
+### iPhone composer: one native row (ADR 0048 F4, report 4.8 and slice 29)
+- **One calm row** in the iPhone app, drawn by SwiftUI over the page (`apps/ios/LukaHub/Composer/`): ＋, the text field, mic and send, each at least 44 pt. The field grows to about six lines, then scrolls. Glass on iOS 26, a solid surface under Reduce Transparency.
+- **The page still decides everything.** The bar is a remote control: queue, steer, stop, drafts, Tidy and voice notes stay in the web composer's code. When the app says it has the bar (`window.__lukaNativeComposer`), the page hides its own form, renders `components/composer/NativeComposerDock.tsx` and reports state with `{cmd: "composer"}`; the bar answers through `window.__lukaComposer(...)`. Browsers, the Mac app and an older iPhone app keep the web composer unchanged; a newer app on an older hub keeps the bar hidden.
+- **Return sends.** A new line is the first item of the ＋ menu, and ⇧⏎ or ⌥⏎ on a hardware keyboard. Return never sends while an input method is composing, during dictation, or on an empty field (`ComposerLogic.onReturn`).
+- **The ＋ menu** (built by `utils/nativeComposer.ts#buildComposerMenu`, shown as a native menu): New line; Model, Thinking, Agent, Mode; Tidy up this prompt, Copy message, Recent recordings, Compact session; Actions and commands. While a run works it starts with Stop and send now and Stop the run.
+- **While a run works** the send slot is Stop on an empty field and Queue once there is text, the same slot in the same place. Queued chips stay in the page, above the bar.
+- **`--composer-h`** is the distance from the bar's top edge to the bottom of the screen, set by the app on `<html>`. The page reserves exactly that much, so the thread ends on the bar with the keyboard up or down.
+- **Keyboard:** it rises only when Luka taps the field (or Edit on a queued chip, or edit-and-resend). Dragging the thread down carries it away with the finger; a short thread that can't scroll, and the bar itself, take a plain downward swipe.
+- **Drafts** are also written to the phone on every keystroke (`ComposerDrafts`, per thread), so a draft survives the app being killed before the page saved it. On the first sync after a launch the phone's copy wins.
+- **Overlays:** when a web sheet, the drawer or a dialog covers the composer's place, the bar hides and the keyboard goes.
+- **Proof:** `node ops/qa/iphone-sim.mjs` runs XCUITest on a simulator against a throwaway hub: 20 keyboard show/hide cycles (10 by swiping the bar, 10 by dragging the thread) give a worst gap of 0.0 px between the page's reserved space and the bar, with exactly two heights (58 pt keyboard up, 92 pt down); Return sends and New line doesn't; Stop, Queue and the chip; a draft typed and the app killed straight after comes back. `--unit` runs the Return and draft rules without a simulator UI. Not provable in the simulator: real microphone audio and real haptics.
+
 ### Scroll pinning (ADR 0048 C3, report 5.3 and P11)
 - **Following:** the thread follows a stream only while pinned to the bottom. Any upward intent stops it: a wheel or touch move of 1 px, ↑ / PageUp / Home, or dragging the scrollbar up (`useThreadScrollLock`). Scrolling back within 28 px of the bottom, End, or **Jump to latest** pins it again.
 - **Jump to latest:** a pill above the composer while not pinned ("Streaming…" during a run), committed within 100 ms of leaving the bottom.
@@ -432,7 +444,7 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **iPhone (`< 768px`) — iOS-Native Thumb Ergonomics**:
   - **Slim Top Bar (`52px` + safe-area-top)**: Sidebar icon · title button (Home or `workspace / thread`, opens the command palette) · New thread · Inspector icon. Changes badge only when there are changes.
   - **Full-Height Thread Stream**: Smooth touch scrolling, no permanent sidebars or cramped 4-tab bottom bar.
-  - **Floating Bottom Composer (`safe-area-bottom`)**: A single card: auto-growing input on top; `+` (quick actions), agent chip, `Ask | Edit` and a round Send/Stop button underneath.
+  - **Floating Bottom Composer (`safe-area-bottom`)**: A single card: auto-growing input on top; `+` (quick actions), agent chip, `Ask | Edit` and a round Send/Stop button underneath. In the iPhone app this is the native row (see "iPhone composer").
   - **Native-Feeling Bottom Sheets**: Workspaces, Decision Popover, Brain, Diff/Worktree, and Quick Actions.
 
 ### Launch Behavior
