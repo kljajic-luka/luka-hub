@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global console, document, window, getComputedStyle, NodeFilter */
+/* global Buffer, console, document, fetch, getComputedStyle, NodeFilter, URL, window */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
