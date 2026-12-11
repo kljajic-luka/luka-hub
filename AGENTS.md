@@ -23,6 +23,7 @@ Luka Hub is a project, app and product accelerator. Judge every feature by three
 5. **Brainstorming = interactive questions**
    - When Luka says "brainstorm", or whenever something is being decided, proposed or just thought through, ask him interactive multiple-choice questions (the question tool where the agent has one). Every question offers at least one recommended option, listed first and marked "(Recommended)".
    - Don't decide for him or write a long survey of options instead. Ask, then record the answers as a decision (`docs/adr/`) or an idea (`docs/ideas/`).
+   - **Every question to Luka is interactive, not only brainstorms.** Any time a reply needs his answer (a go-ahead, a choice, which model, what to start next), ask it with the question tool (or a `hub-questions` card, or the app's next-step box) with clickable options, the recommended one first. Never leave a question as plain text at the end of a reply, where nothing tells him it needs his attention. Where no clickable question is possible, say so and put the question on its own line with lettered options.
 6. **Security**
    - Single-user hub bound to `127.0.0.1` by default. Set `HUB_TOKEN` before exposing over Tailscale or LAN.
    - Never commit `.env`, `.hub/`, or real API keys.
