@@ -19,6 +19,7 @@ export function RunSummaryCard({
 }: RunSummaryCardProps) {
   return (
     <section
+      data-craft="run-summary"
       aria-label="Run wrap-up summary"
       className="mt-4 rounded-lg bg-surface-raised p-3.5 hairline"
     >

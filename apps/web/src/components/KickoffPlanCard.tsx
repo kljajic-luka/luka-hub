@@ -31,6 +31,7 @@ export function KickoffPlanCard({
 
   return (
     <section
+      data-craft="kickoff-plan"
       aria-label="First plan"
       className="mt-4 rounded-xl bg-surface-raised p-4 hairline"
     >

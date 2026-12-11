@@ -334,7 +334,7 @@ export function WorkspaceSidebar({
   }
 
   return (
-    <div className="flex h-full flex-col bg-surface-sidebar">
+    <div data-craft="sidebar" className="flex h-full flex-col bg-surface-sidebar">
       {/* Brand + search */}
       <div className="px-3 pb-2 pt-3">
         <div className="flex h-9 items-center gap-2.5 pl-1.5">
