@@ -289,6 +289,8 @@ export async function sweepIosTarget(target: CompanyTarget, o: IosSweepOptions):
     return { ...(last ?? { status: "running", at: now().toISOString() }), skipped: true, reason: "Another sweep of this project is running." };
   }
   try {
+    // Every command appends to the sweep log, so its folder must exist before the first one.
+    fs.mkdirSync(p.work, { recursive: true, mode: 0o700 });
     const fetch = await sh("git", ["fetch", "--quiet", "origin", "main"], target.repoDir, 5 * 60_000);
     if (fetch.code !== 0) log(`git fetch failed, sweeping the last fetched main: ${outputTail(fetch.stderr, 3, 300)}`);
     const sha = (await sh("git", ["rev-parse", "origin/main"], target.repoDir)).stdout.trim();

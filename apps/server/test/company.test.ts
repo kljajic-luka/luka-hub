@@ -209,6 +209,8 @@ function fakeShell(o: {
   const sha = o.sha ?? "abc1234def";
   return async (cmd: string, args: string[], opts: ShellOptions): Promise<ShellResult> => {
     o.calls.push({ cmd, args, cwd: opts.cwd, env: opts.env });
+    // The real shell crashes the process when it cannot open the log (first real sweep, 2026-12-11).
+    if (opts.logFile && !fs.existsSync(path.dirname(opts.logFile))) throw new Error(`log folder missing for ${cmd}: ${opts.logFile}`);
     const ok = (stdout = ""): ShellResult => ({ code: 0, stdout, stderr: "" });
     if (cmd === "git" && args[0] === "rev-parse") return ok(`${sha}\n`);
     if (cmd === "git" && args[0] === "worktree" && args[1] === "add") {
