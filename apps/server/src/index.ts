@@ -241,7 +241,9 @@ async function main() {
                   bin: config.claudeBin,
                   personalAnthropicApiKey: config.personalAnthropicApiKey,
                   claudeConfigDir: config.claudeConfigDir,
-                  onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot)
+                  onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot),
+                  // Nobody is there to answer, so it asks nothing: what Luka hasn't allowed stays off.
+                  resolveRepoGuard: (_req, cwd) => repoGuard.prepareThreadTurn(cwd, undefined)
                 }
               })
             },
