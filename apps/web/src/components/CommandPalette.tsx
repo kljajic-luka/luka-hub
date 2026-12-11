@@ -322,7 +322,7 @@ export function CommandPalette({
                             {item.hint && (
                               <span className="max-w-[40%] shrink-0 truncate font-mono text-caption text-fg-3">{item.hint}</span>
                             )}
-                            {item.shortcut && <kbd className="kbd hidden shrink-0 !bg-transparent lg:inline-flex">{item.shortcut}</kbd>}
+                            {item.shortcut && <kbd className="kbd hidden shrink-0 !bg-transparent !font-sans tracking-wide lg:inline-flex">{item.shortcut}</kbd>}
                           </>
                         )}
                       </button>

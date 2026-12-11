@@ -56,8 +56,8 @@ export interface CommandState {
   /** A thread is open, so commands about it make sense. */
   inThread: boolean;
   activeWorkspaceId: string | null;
-  /** Phone width: there is no desktop sidebar to show or hide. */
-  compact: boolean;
+  /** No hover, so a phone or tablet: the sidebar is a drawer opened by hand. */
+  touch: boolean;
   mascotLab: boolean;
 }
 
@@ -128,7 +128,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
     // ⇧⌘D as in Claude Code desktop; ⌥⌘1–4 are the inspector's four views (report 5.4).
     { id: "diff-drawer", group: "Git and brain", label: "Review changes", menuTitle: "Review Changes", menu: "view", section: 2, shortcut: cmd("KeyD", { shift: true }), aliases: [cmd("Digit1", { alt: true })], run: () => actions().openInspector("changes") },
 
-    ...(s.compact
+    ...(s.touch
       ? []
       : [
           // ⌃⌘S is the Mac convention; ⌘B is what code editors use.

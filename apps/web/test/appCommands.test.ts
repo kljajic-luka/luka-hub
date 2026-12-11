@@ -25,7 +25,7 @@ const state: CommandState = {
   sidebarCollapsed: false,
   inThread: true,
   activeWorkspaceId: "hub",
-  compact: false,
+  touch: false,
   mascotLab: true
 };
 const recorder = () => {
@@ -88,8 +88,8 @@ describe("app commands (ADR 0048 F1)", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it("leaves out what does not apply: no sidebar command on a phone, no transcript detail on Home", () => {
-    const ids = buildCommands({ ...state, compact: true, inThread: false, mascotLab: false }, () => ({}) as CommandActions).map((c) => c.id);
+  it("leaves out what does not apply: no sidebar command on touch, no transcript detail on Home", () => {
+    const ids = buildCommands({ ...state, touch: true, inThread: false, mascotLab: false }, () => ({}) as CommandActions).map((c) => c.id);
     expect(ids).not.toContain("toggle-sidebar");
     expect(ids).not.toContain("transcript-detail");
     expect(ids).not.toContain("mascot-lab");

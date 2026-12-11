@@ -265,6 +265,7 @@ import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
 import { useThreadDensity } from "./hooks/useThreadDensity.ts";
 import { useAppCommands } from "./hooks/useAppCommands.ts";
+import { useMediaQuery } from "./hooks/useMediaQuery.ts";
 import { nextDensity } from "./utils/turnAnatomy.ts";
 import { CHAIN_PRESETS } from "./utils/format.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
@@ -4172,6 +4173,8 @@ export function App() {
   };
 
   // Every command once: the palette, the shortcuts and the Mac menu bar (ADR 0048 F1).
+  const narrow = useMediaQuery("(max-width: 899.98px)");
+  const touchOnly = useMediaQuery("(hover: none)");
   const commands = useAppCommands(
     {
       workspaces,
@@ -4181,10 +4184,10 @@ export function App() {
       soundEnabled,
       pendingReviewCount: viewMode === "hub" ? pendingReviewItems.length : reviewItems.length,
       inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
-      sidebarCollapsed,
+      sidebarCollapsed: narrow ? !mobileNavOpen : sidebarCollapsed,
       inThread: viewMode === "thread",
       activeWorkspaceId,
-      compact: inspectorLayoutMode === "sheet",
+      touch: touchOnly,
       mascotLab: mascotLabAllowed
     },
     {
@@ -4221,7 +4224,8 @@ export function App() {
       syncBrain: () => void handleSyncBrain("sync", false),
       openInspector: (view) => (view === "changes" ? openChanges(null) : openInspector(view)),
       toggleInspector: toggleInspectorFromKeyboard,
-      toggleSidebar: handleToggleSidebarRail,
+      // Below 900 px the sidebar is the drawer.
+      toggleSidebar: () => (narrow ? setMobileNavOpen((v) => !v) : handleToggleSidebarRail()),
       cycleDensity: () => setDensity(nextDensity(density)),
       toggleTheme,
       toggleSound,
