@@ -378,12 +378,33 @@ export class HubUpdater {
     (this.opts.startCheck ?? startDetachedCheck)(paths.watchdog, paths.pending, paths.watchdogLog);
   }
 
+  /**
+   * After a failed switch: the checkout goes back to `from` and is rebuilt, so what is on disk
+   * matches what is running. Answers why it could not, if it could not. Like the self-check, it
+   * leaves alone a folder someone else changed meanwhile: a reset would move their branch and
+   * drop their edits.
+   */
+  private async putBack(from: string, to: string, lockChanged: boolean, npm: (args: string[], timeoutMs: number) => ReturnType<Shell>): Promise<string | null> {
+    const [head, branch, edits] = await Promise.all([
+      this.git(["rev-parse", "HEAD"]),
+      this.git(["rev-parse", "--abbrev-ref", "HEAD"]),
+      this.git(["status", "--porcelain", "--untracked-files=no"])
+    ]);
+    if (head.stdout.trim() !== to || branch.stdout.trim() !== "main" || edits.stdout.trim()) {
+      return "The folder changed during the update, so it was left as it is.";
+    }
+    if ((await this.git(["reset", "--hard", "--quiet", from])).code !== 0) return "The folder could not be reset.";
+    if (lockChanged) await npm(["ci", "--no-audit", "--no-fund"], 15 * 60_000);
+    return (await npm(["run", "build"], 15 * 60_000)).code === 0 ? null : "Rebuilding the old version failed too.";
+  }
+
   private async run(job: SwitchJob): Promise<void> {
     const repo = this.opts.repoDir;
     const logFile = path.join(this.stateDir, "update.log");
     const npm = (args: string[], timeoutMs: number) => this.sh("npm", args, { cwd: repo, logFile, timeoutMs });
     const lockDiffers = async (since: string) => (await this.git(["diff", "--quiet", since, "HEAD", "--", "package-lock.json"])).code !== 0;
     let before = "";
+    let from = "";
     let to = job.target ?? this.latest ?? "";
     let switched = false;
     let lockChanged = false;
@@ -391,6 +412,11 @@ export class HubUpdater {
       fs.mkdirSync(path.dirname(logFile), { recursive: true });
       fs.writeFileSync(logFile, `${job.kind === "update" ? "Update" : "Rollback"} started ${this.now().toISOString()} from ${this.running}\n`);
       before = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
+      // What a failed build or self-check goes back to: the commit this server is running, which
+      // works. Not `before`: someone else may have pulled the folder already. A server started
+      // while the folder was on a side branch falls back to it, so main stays on main.
+      const runsMain = this.running && (await this.git(["merge-base", "--is-ancestor", this.running, "origin/main"])).code === 0;
+      from = runsMain ? this.running! : before;
       this.keepCheck();
       if (job.kind === "update") {
         const pull = await this.sh("git", ["pull", "--ff-only", "--quiet", "origin", "main"], { cwd: repo, logFile, timeoutMs: 120_000 });
@@ -401,8 +427,6 @@ export class HubUpdater {
       }
       switched = true;
       to = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
-      // What the self-check goes back to: the commit this server is running, which works.
-      const from = this.running ?? before;
       lockChanged = await lockDiffers(from);
       if (lockChanged || !fs.existsSync(path.join(repo, "node_modules", ".package-lock.json"))) {
         this.setStep("Installing dependencies");
@@ -429,28 +453,24 @@ export class HubUpdater {
       setTimeout(() => this.opts.restart?.(RESTART_EXIT_CODE), 400).unref?.();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      // Put the checkout back on the commit that is running, and its build with it.
-      if (switched && before) {
-        await this.git(["reset", "--hard", "--quiet", before]);
-        if (lockChanged) {
-          await npm(["ci", "--no-audit", "--no-fund"], 15 * 60_000);
-        }
-        const rebuilt = await npm(["run", "build"], 15 * 60_000);
-        if (rebuilt.code !== 0) this.opts.log?.("[update] the rollback build failed too; run npm run build by hand.");
-      }
+      const problem = switched ? await this.putBack(from, to, lockChanged, npm) : null;
+      const kept = this.running?.slice(0, 7) ?? "the current build";
       this.status = "failed";
-      this.error = `${message} Nothing changed: the hub keeps running ${this.running?.slice(0, 7) ?? "the current build"}.`;
+      this.error = problem
+        ? `${message} ${problem} The hub still runs ${kept}: run npm run build on main before restarting it.`
+        : `${message} Nothing changed: the hub keeps running ${kept}.`;
+      if (problem) this.opts.log?.(`[update] ${this.error}`);
       this.step = undefined;
       writeJson(updatePaths(this.stateDir).receipt, {
         kind: job.kind,
         status: "failed",
         auto: job.auto,
-        from: this.running ?? before,
+        from: from || before,
         to,
         at: this.now().toISOString(),
         changes: job.changes,
         native: job.native,
-        reason: message
+        reason: problem ? `${message} ${problem}` : message
       } satisfies UpdateReceipt);
       this.emit();
     }
