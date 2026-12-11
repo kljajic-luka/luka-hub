@@ -1,8 +1,9 @@
 # State
 
-Updated: 2026-12-11T21:20:00.000Z
+Updated: 2026-12-11T20:41:48.000Z
 
 ## Done
+- **Unified workspace, run 1 decisions ([ADR 0051](docs/adr/0051-unified-workspace-engineering-decisions.md), 2026-12-11, Claude Code, `docs/unified-workspace-run1-decisions`):** run 1 (engineering, Max) landed as `docs/research/2026-12-11-strategy-unified-ai-workspace/` (#158; the taps' ledger PR is #159). Luka adopted A01 (Codex next, through `codex app-server`, after run 2 quotes OpenAI's clause), A03 (thin adapters around one Thread / Turn / Item model), A04 (guard `claude -p`: non-bare, repo hook and MCP preflight, `dontAsk`, an alarm if `--bare` becomes the default) and A05 (compile the Markdown brain into each engine's own files plus FTS5); parked A02 (Grok Build CLI). Run 2's prompt now names those exact routes. Docs only.
 - **Premium craft redesign, Phase E proper built: E2, accessibility bridge and focus ring (ADR 0048, 2026-12-11, Claude Code, `feat/craft-a11y-bridge`):**
   - *Flags on `<html>`* (`apps/web/src/utils/a11yFlags.ts`): `data-reduce-motion`, `data-reduce-transparency`, `data-increase-contrast`, `data-cross-fade`. A flag is on when the media query or the native setting says so. The Mac app (`NSWorkspace`) and the iPhone app (`UIAccessibility`) send the settings at load and on every change, with no reload. The feel session reads `data-reduce-motion` / `reduceMotion()`.
   - *Modes:* Reduce Motion keeps colour and opacity fades and swaps the press shrink for a background change. Reduce Transparency leaves no `backdrop-filter` and makes surfaces solid (iPhone signing banner too). Increase Contrast turns rings into `text-tertiary` and makes dividers visible.
@@ -279,7 +280,7 @@ Updated: 2026-12-11T21:20:00.000Z
 - Phone access live on the Mac side (2026-12-07): Tailscale Serve on `https://lukas-macbook-air.tail4850c4.ts.net`, `--check` all ✓ end to end (Tailscale login auth). Waiting for Luka: iPhone Tailscale with the same Sign in with Apple, then Add to Home Screen. Setup script now waits up to 60 s for the first HTTPS certificate
 
 ## Next
-- **Unified workspace research (ADR 0050):** Luka says "send it" in the thread to start run 1 (engineering, `strategy` / `unified-ai-workspace`). When it lands, answer its Adopt / Park / Reject cards, then sharpen run 2 (market and terms, `ai-subscription-terms-market`) with the interfaces run 1 recommends and send it. Adopted findings become the next ADR and a build plan. The second brain's Slice 1 (ADR 0042) waits for run 1.
+- **Unified workspace (ADR 0050, 0051):** (1) Luka says "send it" for run 2 (market and terms, Max, `strategy` / `ai-subscription-terms-market`, prompt in `docs/ideas/2026-12-11-unified-workspace-research-prompts.md`). (2) Build in this order: the Claude guard (A04), the second brain Slice 1 with the compile step (A05, no longer waiting on research), then the Codex adapter once run 2 confirms OpenAI's terms (A01, A03).
 - **Voice (`feat/voice-instant-start`):** after the hub updates, Luka tries a few taps with AirPods in `/Applications/Luka Hub.app` (say something right before tapping; it should appear in the transcript). The iPhone part needs a new app build (`prepare`, record before the chime). Next model test: NVIDIA Parakeet TDT v3 on the same 17 notes (method and medium.en/turbo results in `docs/voice-input.md`); turbo is out unless its long-note drops are fixed.
 - **Premium craft redesign (ADR 0048), Phase F proper (F1 menus, F2 window chrome, F3 native sidebar, F6 Live Activity) is next:** paste the "Phase F kickoff" from `docs/ideas/2026-12-11-premium-craft-execution-plan.md` into a new session once `feat/craft-a11y-bridge` is merged.
   - The feel session (E1, E3, E4) is running and consumes `data-reduce-motion`. The iPhone session (F4, F5) can start now that Phase D is merged.
