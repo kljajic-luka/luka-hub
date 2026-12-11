@@ -64,6 +64,9 @@ final class VoiceBridge: NSObject, WKScriptMessageHandlerWithReply {
     switch cmd {
     case "status":
       return status()
+    case "prepare":
+      recorder.prepare()
+      return ["ok": true]
     case "start":
       return Self.json(try await recorder.start())
     case "stop":

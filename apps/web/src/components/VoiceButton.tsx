@@ -14,7 +14,7 @@ import {
   type HubVoiceRecordingStatus,
   type VoiceStatus
 } from "../api.ts";
-import { joinTranscripts, pickRecorderMimeType, recordingToWavSegments } from "../utils/audio.ts";
+import { joinTranscripts, pickRecorderMimeType, recordingToWavSegments, type PreRoll } from "../utils/audio.ts";
 import {
   importNativeRecording,
   nativeVoice,
@@ -32,6 +32,7 @@ import {
   voiceStoreAvailable,
   type StoredRecording
 } from "../utils/voiceStore.ts";
+import { MIC_CONSTRAINTS, warmMic } from "../utils/warmMic.ts";
 import { PocketMode } from "./PocketMode.tsx";
 
 /**
@@ -41,6 +42,12 @@ import { PocketMode } from "./PocketMode.tsx";
  * to the hub's `.hub/voice/` folder as soon as recording stops — before decoding,
  * silence checking, or whisper inference. Both the audio and transcript stay on
  * the hub for 7 days and appear in Recent recordings across devices.
+ *
+ * Instant start (browser and Mac app): the mic is opened when the pointer reaches the
+ * button and stays warm for a minute after each note (`warmMic.ts`), recording starts
+ * before the IndexedDB entry exists, and the 1.5 s heard just before the tap is put in
+ * front of the transcript. That pre-roll is transcribed but not part of the saved audio,
+ * so a later retry from Recent recordings works on the recording alone.
  */
 
 type Phase = "idle" | "starting" | "recording" | "transcribing";
@@ -142,6 +149,7 @@ export function VoiceButton({
 
   const native = useMemo(() => nativeVoice(), []);
   const browserReason = native ? undefined : unsupportedReason();
+  const mic = useMemo(() => (native ? null : warmMic()), [native]);
 
   useEffect(() => {
     onBusyChange?.(phase !== "idle");
@@ -216,12 +224,18 @@ export function VoiceButton({
   const releaseMic = useCallback(() => {
     if (timerRef.current !== null) window.clearInterval(timerRef.current);
     timerRef.current = null;
-    streamRef.current?.getTracks().forEach((t) => t.stop());
+    const stream = streamRef.current;
+    stream?.getAudioTracks().forEach((t) => {
+      t.onended = null;
+    });
+    // The warm mic stays open for the next note; a one-off stream is closed now.
+    if (mic) mic.release();
+    else stream?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     recorderRef.current = null;
     releaseWakeLock();
     setPocket(false);
-  }, [releaseWakeLock]);
+  }, [mic, releaseWakeLock]);
 
   useEffect(() => releaseMic, [releaseMic]);
 
@@ -233,7 +247,7 @@ export function VoiceButton({
     async (
       blob: Blob,
       stored: StoredRecording | null,
-      opts?: { hubRec?: HubVoiceRecording | null; ignoreSilence?: boolean; createdAt?: number }
+      opts?: { hubRec?: HubVoiceRecording | null; ignoreSilence?: boolean; createdAt?: number; preRoll?: PreRoll | null }
     ): Promise<boolean> => {
       setPhase("transcribing");
       setProgress(null);
@@ -268,7 +282,7 @@ export function VoiceButton({
 
         let decoded: Awaited<ReturnType<typeof recordingToWavSegments>>;
         try {
-          decoded = await recordingToWavSegments(blob);
+          decoded = await recordingToWavSegments(blob, opts?.preRoll);
         } catch (err) {
           const message = err instanceof Error ? err.message : "Could not decode the recording";
           await updateVoiceRecording(hubRec.id, { status: "error", lastError: message }).catch(() => undefined);
@@ -496,38 +510,43 @@ export function VoiceButton({
     setPhase("starting");
     void warmVoice();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 }
-      });
+      const stream = mic ? await mic.acquire() : await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS });
       streamRef.current = stream;
+      const preRoll = mic?.hold() ?? null;
       const mimeType = pickRecorderMimeType();
       const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       recorderRef.current = rec;
       chunksRef.current = [];
-      saveChainRef.current = Promise.resolve();
       storedRef.current = null;
-      if (voiceStoreAvailable()) {
-        storedRef.current = await createRecording(rec.mimeType || mimeType || "audio/mp4").catch(() => null);
-      }
+      // Record first, create the IndexedDB entry alongside: chunks wait for it in order.
+      const storedReady: Promise<StoredRecording | null> = voiceStoreAvailable()
+        ? createRecording(rec.mimeType || mimeType || "audio/mp4").catch(() => null)
+        : Promise.resolve(null);
+      void storedReady.then((stored) => {
+        if (recorderRef.current === rec) storedRef.current = stored;
+      });
+      saveChainRef.current = storedReady.then(() => undefined);
       let seq = 0;
       rec.ondataavailable = (e) => {
         if (e.data.size === 0) return;
         chunksRef.current.push(e.data);
-        const stored = storedRef.current;
-        if (stored) {
-          const n = seq;
-          seq += 1;
-          saveChainRef.current = saveChainRef.current.then(() => appendChunk(stored.id, n, e.data)).catch(() => undefined);
-        }
+        const n = seq;
+        seq += 1;
+        saveChainRef.current = saveChainRef.current
+          .then(async () => {
+            const stored = await storedReady;
+            if (stored) await appendChunk(stored.id, n, e.data);
+          })
+          .catch(() => undefined);
       };
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || mimeType || "audio/webm" });
-        const stored = storedRef.current;
         const createdAt = startedAtRef.current || Date.now();
         releaseMic();
-        void saveChainRef.current.then(() => {
+        void saveChainRef.current.then(async () => {
+          const stored = await storedReady;
           storedRef.current = null;
-          return transcribeStored(blob, stored, { createdAt });
+          return transcribeStored(blob, stored, { createdAt, preRoll });
         });
       };
       // If iOS ends the track (phone locked, call, Siri), finish with what we have.
@@ -557,7 +576,7 @@ export function VoiceButton({
             : "Could not start the microphone"
       );
     }
-  }, [acquireWakeLock, native, onError, releaseMic, startNative, stop, transcribeStored]);
+  }, [acquireWakeLock, mic, native, onError, releaseMic, startNative, stop, transcribeStored]);
 
   // Phone locked or app switched mid-recording: re-take the wake lock on return and
   // tell Luka what iOS did to the microphone.
@@ -761,6 +780,9 @@ export function VoiceButton({
     <button
       type="button"
       onClick={toggle}
+      onPointerEnter={() => void mic?.armIfAllowed()}
+      onPointerDown={() => (native ? native.prepare() : mic?.arm())}
+      onFocus={() => void mic?.armIfAllowed()}
       disabled={!usable || busy}
       aria-label={phase === "transcribing" ? "Transcribing" : "Dictate"}
       title={disabledReason ?? (phase === "transcribing" ? "Transcribing…" : "Dictate (⌘⇧Space)")}

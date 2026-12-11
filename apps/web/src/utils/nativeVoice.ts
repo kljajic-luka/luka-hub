@@ -42,6 +42,8 @@ export const READ_CHUNK_BYTES = 1_000_000;
 
 export interface NativeVoice {
   status: () => Promise<NativeVoiceStatus>;
+  /** Opens the audio session ahead of a tap (finger down). Older apps ignore it. */
+  prepare: () => void;
   start: () => Promise<NativeRecording>;
   stop: () => Promise<NativeRecording>;
   /** Copies a finished recording off the phone into a Blob. */
@@ -81,6 +83,9 @@ export function nativeVoice(win: Window | undefined = typeof window === "undefin
   };
   return {
     status: () => call<NativeVoiceStatus>("status"),
+    prepare: () => {
+      void call("prepare").catch(() => undefined);
+    },
     start: () => call<NativeRecording>("start"),
     stop: () => call<NativeRecording>("stop"),
     load: async (rec) => {
