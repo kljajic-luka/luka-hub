@@ -5,7 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { realShell, type Shell } from "../src/autoRun/runner.js";
-import { CompanyBuilder, docsOnly, type CompanyBuilderOptions } from "../src/company/builder.js";
+import { agentSummary, CompanyBuilder, docsOnly, type CompanyBuilderOptions } from "../src/company/builder.js";
 import { LATER_MS, type CompanyFindingInput } from "../src/company/findings.js";
 import { comparePng, decodePng, encodePng } from "../src/company/imageDiff.js";
 import { failureKey, sweepPaths, type TreeTest } from "../src/company/iosSweep.js";
@@ -297,6 +297,14 @@ describe("a Go", () => {
     void s.builder.stop();
   });
 
+  it("keeps the agent's summary, not its commentary or local paths", () => {
+    const said = "Running the checks now.\nWaiting for the simulator.\nSUMMARY: The test waited for old copy in [Tests.swift](file:///tmp/run/tree/ios/Tests.swift#L2). I updated `waitForText` in /tmp/run/tree/ios/Tests.swift.";
+    expect(agentSummary(said, "/tmp/run/tree")).toBe("The test waited for old copy in Tests.swift. I updated waitForText in ios/Tests.swift.");
+    expect(agentSummary("Looking.\n\n**SUMMARY:** Done.", "/t")).toBe("Done.");
+    expect(agentSummary("Looking.\nI fixed the title.\n", "/t")).toBe("I fixed the title.");
+    expect(agentSummary("  ", "/t")).toBeUndefined();
+  });
+
   it("merges by itself only markdown that is not the site", () => {
     expect(docsOnly(["docs/HANDOFF.md", "README.md"])).toBe(true);
     expect(docsOnly(["site/index.md"])).toBe(false);
@@ -363,6 +371,28 @@ describe("the screenshot diff", () => {
     expect(diff.changed).toBeCloseTo(1 / 37, 3);
     const highlight = decodePng(diff.highlight!)!;
     expect([...highlight.data.subarray(WIDTH * 20 * 3, WIDTH * 20 * 3 + 3)]).toEqual([230, 0, 200]);
+  });
+
+  it("lines a scroll step up with main before calling it changed", () => {
+    // A list that scrolls between bars that stay put.
+    const list = (from: number, paint?: number) => {
+      const data = Buffer.alloc(60 * 400 * 3, 240);
+      for (let y = 40; y < 400; y += 1) {
+        const item = y < 360 ? y + from : -1;
+        for (let x = 0; x < 60; x += 1) {
+          // Noise per pixel: only the true offset lines two of these up.
+          const shade = item < 0 ? 20 : Math.imul(item * 1009 + x + 1, 2654435761) >>> 24;
+          data.fill(y === paint ? 0 : shade, (y * 60 + x) * 3, (y * 60 + x) * 3 + 3);
+        }
+      }
+      return encodePng({ width: 60, height: 400, channels: 3, data });
+    };
+    expect(comparePng(list(0), list(25)).changed).toBeGreaterThan(0.5);
+    expect(comparePng(list(0), list(25), { scrolls: true }).changed).toBe(0);
+    // A real change outside the strip that scrolled into view is still seen.
+    expect(comparePng(list(0), list(25, 120), { scrolls: true }).changed).toBeGreaterThan(0);
+    // And a change without any scrolling is not explained away.
+    expect(comparePng(list(0), list(0, 120), { scrolls: true }).changed).toBeGreaterThan(0);
   });
 
   it("calls a different size, or a file it can't read, changed", () => {

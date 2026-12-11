@@ -53,6 +53,26 @@ export function gateFailure(output: string): string {
   return clipWords((broken.length ? broken.slice(0, 2) : lines.slice(-3)).join(" "), 300);
 }
 
+/**
+ * What the agent says it did, for the card and the pull request: the part after `SUMMARY:`,
+ * else its last paragraph (everything before is running commentary), with no links or local paths.
+ */
+export function agentSummary(text: string, tree: string): string | undefined {
+  const marked = text.split(/^\W*SUMMARY\W*:\**/im);
+  const last = text
+    .split("\n")
+    .filter((l) => l.trim())
+    .pop();
+  const plain = (marked.length > 1 ? marked[marked.length - 1] : (last ?? ""))
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/file:\/\/\S+/g, "")
+    .replaceAll(`${tree}/`, "")
+    .replace(/[`*]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain ? clipWords(plain, 700) : undefined;
+}
+
 export interface CompanyBuilderOptions {
   targets: CompanyTarget[];
   stateDir: string;
@@ -319,7 +339,7 @@ export class CompanyBuilder {
         signal
       });
       if (signal.aborted) throw new RunFailed("Stopped.");
-      run.summary = turn.finalText.trim().slice(0, 1500) || undefined;
+      run.summary = agentSummary(turn.finalText, p.tree);
       if (turn.timedOut) throw new RunFailed("The agent did not finish within an hour.");
 
       // 3. What it changed, within bounds.
@@ -479,7 +499,8 @@ export class CompanyBuilder {
       const b = path.join(p.attachments, shot.file);
       if (!fs.existsSync(a) || !fs.existsSync(b)) continue;
       compared += 1;
-      const diff = comparePng(fs.readFileSync(a), fs.readFileSync(b));
+      // The tour's scroll steps stop a few points apart from run to run: line those up first.
+      const diff = comparePng(fs.readFileSync(a), fs.readFileSync(b), { scrolls: /scroll/i.test(shot.name) });
       if (diff.changed > SCREEN_CHANGED) found.push({ name: shot.name, changed: diff.changed, before: a, after: b, highlight: diff.highlight });
     }
     found.sort((x, y) => y.changed - x.changed);
@@ -594,7 +615,7 @@ export function runPrompt(target: CompanyTarget, finding: CompanyFinding, eviden
     "- If users can see the change, add one line to ios/CHANGELOG.md under [Unreleased], and update docs/HANDOFF.md as AGENTS.md says.",
     "- Commit on the current branch with Conventional Commits. Do not push, open a pull request or merge: the hub does that.",
     "",
-    "End with two to four plain sentences: what was wrong, what you changed, and what you could not check."
+    "End your reply with a line starting `SUMMARY:` and then two to four plain sentences: what was wrong, what you changed, and what you could not check. No links or file paths. It goes into the pull request."
   ].join("\n");
 }
 

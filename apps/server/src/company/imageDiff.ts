@@ -103,26 +103,93 @@ export interface Comparison {
   highlight?: Buffer;
 }
 
-export function comparePng(before: Buffer, after: Buffer): Comparison {
+/** How far apart, in pixel rows, a scroll step may stop from one run to the next. */
+const MAX_SCROLL = 300;
+/** An offset is believed only when it explains this much of the difference. */
+const SCROLL_EXPLAINS = 0.8;
+
+/** Pixels of row `y` of `b` that differ from row `from` of `a`, looking at every `step`th. */
+function rowDiffers(a: Raster, b: Raster, y: number, from: number, step: number): number {
+  let n = 0;
+  for (let x = 0; x < a.width; x += step) {
+    const p = (from * a.width + x) * a.channels;
+    const q = (y * b.width + x) * b.channels;
+    if (Math.abs(a.data[p] - b.data[q]) + Math.abs(a.data[p + 1] - b.data[q + 1]) + Math.abs(a.data[p + 2] - b.data[q + 2]) > TOLERANCE) n += 1;
+  }
+  return n;
+}
+
+/**
+ * The one vertical offset that lines a scroll screenshot up with main's, or 0. Bars that do
+ * not scroll still match at no offset, so each row takes whichever fits.
+ */
+function scrollOffset(a: Raster, b: Raster, top: number): number {
+  const score = (d: number) => {
+    let sum = 0;
+    for (let y = top; y < a.height; y += 7) {
+      const still = rowDiffers(a, b, y, y, 6);
+      sum += d && still && y + d >= top && y + d < a.height ? Math.min(still, rowDiffers(a, b, y, y + d, 6)) : still;
+    }
+    return sum;
+  };
+  const unmoved = score(0);
+  let best = 0;
+  let lowest = unmoved;
+  for (let d = -MAX_SCROLL; d <= MAX_SCROLL; d += 1) {
+    const s = d ? score(d) : unmoved;
+    if (s < lowest || (s === lowest && Math.abs(d) < Math.abs(best))) [best, lowest] = [d, s];
+  }
+  return lowest <= unmoved * (1 - SCROLL_EXPLAINS) ? best : 0;
+}
+
+export function comparePng(before: Buffer, after: Buffer, opts: { scrolls?: boolean } = {}): Comparison {
   if (before.equals(after)) return { changed: 0 };
   const a = decodePng(before);
   const b = decodePng(after);
   if (!a || !b || a.width !== b.width || a.height !== b.height) return { changed: 1 };
   const top = Math.floor(a.height * STATUS_BAR);
+  const offset = opts.scrolls ? scrollOffset(a, b, top) : 0;
+
+  // Which row of main each row is compared with, and how many of its pixels differ there.
+  const source = new Int32Array(a.height);
+  const count = new Int32Array(a.height);
+  for (let y = top; y < a.height; y += 1) {
+    source[y] = y;
+    count[y] = rowDiffers(a, b, y, y, 1);
+    if (!offset || !count[y] || y + offset < top || y + offset >= a.height) continue;
+    const moved = rowDiffers(a, b, y, y + offset, 1);
+    if (moved < count[y]) [source[y], count[y]] = [y + offset, moved];
+  }
+
+  // The strip that scrolled into view has nothing to be compared with: leave out that one band.
+  let skipFrom = a.height;
+  const strip = offset ? Math.abs(offset) + 12 : 0;
+  if (strip) {
+    let sum = 0;
+    let most = 0;
+    for (let y = top; y < a.height; y += 1) {
+      sum += count[y] - (y - strip >= top ? count[y - strip] : 0);
+      if (sum > most) [most, skipFrom] = [sum, Math.max(top, y - strip + 1)];
+    }
+  }
+
   const out = Buffer.alloc(b.width * b.height * 3);
   let changed = 0;
-  for (let i = 0; i < a.width * a.height; i += 1) {
-    const p = i * a.channels;
-    const q = i * b.channels;
-    const differs =
-      i >= top * a.width && Math.abs(a.data[p] - b.data[q]) + Math.abs(a.data[p + 1] - b.data[q + 1]) + Math.abs(a.data[p + 2] - b.data[q + 2]) > TOLERANCE;
-    if (differs) {
-      changed += 1;
-      out[i * 3] = 230;
-      out[i * 3 + 1] = 0;
-      out[i * 3 + 2] = 200;
-    } else {
-      for (let c = 0; c < 3; c += 1) out[i * 3 + c] = 160 + (b.data[q + c] * 3) / 8;
+  for (let y = 0; y < a.height; y += 1) {
+    const compared = y >= top && count[y] > 0 && !(y >= skipFrom && y < skipFrom + strip);
+    for (let x = 0; x < a.width; x += 1) {
+      const i = y * a.width + x;
+      const p = (source[y] * a.width + x) * a.channels;
+      const q = i * b.channels;
+      const differs = compared && Math.abs(a.data[p] - b.data[q]) + Math.abs(a.data[p + 1] - b.data[q + 1]) + Math.abs(a.data[p + 2] - b.data[q + 2]) > TOLERANCE;
+      if (differs) {
+        changed += 1;
+        out[i * 3] = 230;
+        out[i * 3 + 1] = 0;
+        out[i * 3 + 2] = 200;
+      } else {
+        for (let c = 0; c < 3; c += 1) out[i * 3 + c] = 160 + (b.data[q + c] * 3) / 8;
+      }
     }
   }
   const share = changed / (a.width * (a.height - top));
