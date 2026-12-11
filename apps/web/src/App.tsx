@@ -797,12 +797,28 @@ export function App() {
       const canvas = getComputedStyle(document.documentElement).getPropertyValue("--color-surface-canvas").trim();
       if (canvas) metaTheme.setAttribute("content", canvas);
     }
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      // Ignore storage errors
-    }
   }, [theme]);
+
+  // With no saved choice the app follows the system, live (a saved theme only comes from the toggle).
+  useEffect(() => {
+    let media: MediaQueryList;
+    try {
+      media = window.matchMedia("(prefers-color-scheme: light)");
+    } catch {
+      return;
+    }
+    const follow = () => {
+      try {
+        const saved = localStorage.getItem(THEME_KEY);
+        if (saved === "light" || saved === "dark") return;
+      } catch {
+        // Storage unavailable: still follow the system.
+      }
+      setTheme(media.matches ? "light" : "dark");
+    };
+    media.addEventListener("change", follow);
+    return () => media.removeEventListener("change", follow);
+  }, []);
 
   useEffect(() => {
     try {
@@ -3561,7 +3577,20 @@ export function App() {
     [messages]
   );
 
-  const toggleTheme = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), []);
+  const toggleTheme = useCallback(
+    () =>
+      setTheme((t) => {
+        const next = t === "dark" ? "light" : "dark";
+        try {
+          // Only the toggle saves a theme; until then the app follows the system.
+          localStorage.setItem(THEME_KEY, next);
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      }),
+    []
+  );
   const openDiff = useCallback((filePath: string | null = null) => {
     setDiffInitialFile(filePath);
     setDiffDrawerOpen(true);

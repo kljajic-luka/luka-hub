@@ -268,7 +268,7 @@ export async function connect(wsUrl) {
         // set it before the page's own code runs on every load.
         if (themeScript) await call("Page.removeScriptToEvaluateOnNewDocument", { identifier: themeScript }).catch(() => undefined);
         ({ identifier: themeScript } = await call("Page.addScriptToEvaluateOnNewDocument", {
-          source: `try { localStorage.setItem("luka_hub_theme", ${JSON.stringify(theme)}); } catch {}`
+          source: `try { localStorage.setItem("luka_hub_theme_v2", "1"); localStorage.setItem("luka_hub_theme", ${JSON.stringify(theme)}); } catch {}`
         }));
       },
       async goto(url) {
