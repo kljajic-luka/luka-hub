@@ -82,6 +82,11 @@ if (count === 1 && replayFile && fs.existsSync(replayFile)) {
     try {
       const parsed = JSON.parse(line);
       if (parsed.event === "result") hasResult = true;
+      // `{"replay":{"sleep":ms}}` paces a long fixture stream (ADR 0048 C2) and is never printed.
+      if (parsed.replay && typeof parsed.replay.sleep === "number") {
+        await sleep(parsed.replay.sleep);
+        continue;
+      }
     } catch {
       // Ignore malformed lines; pass through as raw.
     }

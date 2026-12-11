@@ -176,10 +176,16 @@ Hold **⌥** and click any element (on iPhone: a **two-finger long press**). Hol
 - **Access token** (HUB_TOKEN) sits in a `<details>` under Inspector → Status.
 
 ### Markdown
-Assistant messages and STATE.md render through `react-markdown` + `remark-gfm` (no raw HTML). Code blocks get a language label and a copy button, links open in a new tab, and tables scroll horizontally.
+Thread replies render through **Streamdown** (ADR 0048 C2); STATE.md and other documents still use `react-markdown`. Both use `remark-gfm`, never render raw HTML, and share the same `.md` typography: Streamdown's own styled renderers are replaced by the plain tags. Code blocks get a language label and a copy button, links open in a new tab, `file://` links become file chips, and tables scroll horizontally.
+
+### Streaming (ADR 0048 C2, report 5.3)
+- **Blocks:** the reply is split into top-level blocks (`splitMarkdownBlocks`); finished blocks are memoized and only the open tail is healed (`remend`) and re-parsed.
+- **Word buffer:** streamed text is released in whole words, at most once per animation frame, at about one word per 10 ms, and faster when behind so the screen is never more than ~250 ms behind the model (`useSmoothText`). An unfinished last word waits for its space. A hidden window gets everything at once.
+- **Finished turns don't re-render** while the next one streams: rows get stable callbacks, and live data (git status, account state) only reaches the turn that uses it.
+- **Proof:** the craft gate's `stream-perf` check streams a fixture turn through the agy replay and fails on any main-thread task over 50 ms or any render of a finished turn (20 s in CI; `npm run craft -- --stream-seconds 120` for the full two minutes).
 
 ### Frontend stack
-- React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown`.
+- React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).
 - iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.
 
 ---

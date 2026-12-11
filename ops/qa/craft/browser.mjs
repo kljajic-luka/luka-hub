@@ -1,4 +1,4 @@
-/* global document, window, getComputedStyle, performance, SVGElement */
+/* global document, window, getComputedStyle, performance, SVGElement, setTimeout, PerformanceObserver, requestAnimationFrame */
 
 /**
  * In-page craft checks (ADR 0048). Each function runs inside the hub page through CDP
@@ -119,4 +119,44 @@ export function selectAllTextInPage() {
   const text = sel.toString();
   sel.removeAllRanges();
   return text;
+}
+
+/**
+ * Watches a fixture stream that has just been sent (ADR 0048 C2): waits for the new turn's
+ * prose, then for `seconds` counts main-thread tasks over 50 ms, animation frames, and
+ * renders of the turns that were already finished (`window.__craftRenders`, see
+ * `apps/web/src/craft/renderProbe.ts`). Call it right after sending.
+ */
+export async function streamPerfInPage(seconds, finishedIds) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const streamingTurn = () => [...document.querySelectorAll("article[data-message-id]")]
+    .find((el) => !finishedIds.includes(el.dataset.messageId) && (el.querySelector(".md")?.innerText || "").length > 20);
+  const start = Date.now();
+  while (!streamingTurn() && Date.now() - start < 30_000) await sleep(50);
+  if (!streamingTurn()) return { error: "the fixture stream never showed prose" };
+  window.__craftRenders = {};
+  const longTasks = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) if (e.duration > 50) longTasks.push(Math.round(e.duration));
+  });
+  try {
+    observer.observe({ type: "longtask" });
+  } catch {
+    /* no long-task API: report none */
+  }
+  let frames = 0;
+  let running = true;
+  const frame = () => {
+    frames += 1;
+    if (running) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  const textBefore = streamingTurn().querySelector(".md").innerText.length;
+  await sleep(seconds * 1000);
+  running = false;
+  observer.disconnect();
+  const textAfter = (streamingTurn()?.querySelector(".md")?.innerText || "").length;
+  const renders = Object.entries(window.__craftRenders).filter(([id]) => finishedIds.includes(id));
+  delete window.__craftRenders;
+  return { seconds, longTasks, fps: Math.round((frames / seconds) * 10) / 10, finishedRenders: Object.fromEntries(renders), grewBy: textAfter - textBefore };
 }
