@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HubDatabase } from "../src/db.js";
 import { projectDigest, type ProjectDigest } from "../src/company/digest.js";
 import type { CompanyFindingInput } from "../src/company/findings.js";
+import type { UpdateReceipt } from "../src/updateReceipt.js";
 import { sweepPaths } from "../src/company/iosSweep.js";
 import { registerCompanyRoutes } from "../src/company/routes.js";
 import { headlineShot, latestBaseline, shotFile, type Shot } from "../src/company/shots.js";
@@ -172,5 +173,44 @@ describe("the brief's project section", () => {
     expect(broken.sections[0]).toMatchObject({ level: "fail", lines: ["✗ The last sweep failed 3 h ago: No iPhone simulator."] });
     expect(broken.sections[0].image).toBeUndefined();
     expect(buildMorningBrief(empty, "2026-12-12").sections.some((s) => s.id === "project")).toBe(false);
+  });
+});
+
+const receipt: UpdateReceipt = {
+  kind: "update",
+  status: "ok",
+  auto: true,
+  from: "1111111aaaaaaa",
+  to: "2222222bbbbbbb",
+  at: "2026-12-12T00:32:00.000Z",
+  changes: [{ sha: "2222222", subject: "fix(web): <b>one</b>", pr: 101 }],
+  native: { mac: false, ios: true }
+};
+
+describe("the brief's hub update section (ADR 0046)", () => {
+  it("lists what the quiet hour installed and offers the rollback", () => {
+    const brief = buildMorningBrief({ ...empty, update: receipt }, "2026-12-12");
+    expect(brief.sections[0]).toEqual({
+      id: "update",
+      title: "Hub update",
+      level: "ok",
+      lines: ["✓ Updated overnight to 2222222: 1 change.", "· fix(web): bone/b (#101)", "· The iPhone app changed too and needs its own rebuild."],
+      rollback: receipt.to
+    });
+    expect(brief.pushLines).toEqual(["Hub updated: 1 change"]);
+    expect(brief.headline).not.toContain("Hub update");
+  });
+
+  it("says why an update was taken back, with nothing to roll back", () => {
+    const brief = buildMorningBrief({ ...empty, update: { ...receipt, status: "rolled-back", reason: "2222222 failed its self-check: it does not answer." } }, "2026-12-12");
+    expect(brief.sections[0]).toMatchObject({ level: "fail", lines: ["✗ Rolled back to 1111111. 2222222 failed its self-check: it does not answer."] });
+    expect(brief.sections[0].rollback).toBeUndefined();
+    expect(brief.headline).toContain("Hub update failed");
+
+    const failed = buildMorningBrief({ ...empty, update: { ...receipt, status: "failed", reason: "npm run build failed (see .hub/update.log)." } }, "2026-12-12");
+    expect(failed.sections[0].lines).toEqual(["✗ The update to 2222222 failed: npm run build failed (see .hub/update.log).", "· The hub still runs 1111111."]);
+
+    const back = buildMorningBrief({ ...empty, update: { ...receipt, kind: "rollback" } }, "2026-12-12");
+    expect(back.sections[0]).toMatchObject({ level: "info", lines: ["· You rolled the hub back to 2222222. It will not take that update again by itself."] });
   });
 });

@@ -1710,7 +1710,11 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   // `boot` changes on every start, so an open page can tell the hub restarted (ADR 0028).
-  app.get("/api/health", (c) => c.json({ ok: true, boot: BOOT_ID }));
+  // Unauthenticated on purpose: it says only that this boot answers, its database opens, and which commit runs.
+  app.get("/api/health", (c) => {
+    const alive = db.ping();
+    return c.json({ ok: alive, db: alive, boot: BOOT_ID, commit: updater?.runningCommit?.slice(0, 7) }, alive ? 200 : 503);
+  });
 
   app.use("/api/*", async (c, next) => {
     if (c.req.path === "/api/health") {

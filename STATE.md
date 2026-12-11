@@ -3,6 +3,7 @@
 Updated: 2026-12-11T12:00:00.000Z
 
 ## Done
+- **The hub updates itself at night (ADR 0046, 2026-12-11, Claude Code, `feat/hub-quiet-update`):** from 01:30 the launchd hub installs what merged, checks that the restarted build answers and rolls back if not; the brief lists the update with a one-tap Roll back. Tried for real under a temporary launchd job on port 3912: good update, rollback, and a broken build taken back.
 - **Gemini Deep Research run by the Gemini Grok Bot (ADR 0044 rewritten, 2026-12-11, Claude Code, `docs/gemini-deep-research-automation`, PR #85):** Luka brainstormed a Grok Bot-native hub and changed the route before #85 merged. 14 answers over three rounds:
   - *Engine:* the Gemini Grok Bot drives Deep Research in the Gemini web app on its own cloud computer, through `hub-drop`. The API key route (`HUB_DEEP_RESEARCH_API_KEY`) is dropped, so ADR 0013 stands unamended and the key exception is gone from `AGENTS.md`, `docs/research/constraints.md` and `luka-brain`. The Google account signed in there stays as is; Luka accepts the risk.
   - *Running:* "send it" → `hub-research` block → the hub appends a fixed output contract (headings, ranked recommendations, claims table, numbered sources) → Wake A starts the run and saves the chat link → Wake B collects at +15 min, then every 10. The plan is always started unedited. Standard by default, Max on request.

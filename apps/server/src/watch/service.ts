@@ -16,6 +16,7 @@ import { collectQuota, quotaObservations, type AgyQuotaReading } from "./quota.j
 import { findMergedInFlight, parseInFlight, stateDriftObservation } from "./stateDrift.js";
 import { collectSystem, systemObservation, type CommandRunner } from "./system.js";
 import type { ProjectDigest } from "../company/digest.js";
+import type { UpdateReceipt } from "../updateReceipt.js";
 import type { BriefVerdictInput, MorningBriefRecord, WatchStore } from "./store.js";
 
 /**
@@ -67,6 +68,8 @@ export interface WatchServiceOptions {
   autoRuns?: () => AutoRunDigest | null;
   /** The projects the hub improves, for their brief sections (ADR 0046). */
   projects?: () => ProjectDigest[];
+  /** The last hub update's receipt (ADR 0046); the brief reports it for a day. */
+  update?: () => UpdateReceipt | null;
   push?: PushSender;
   /** The hub's Tailscale URL, for push links (HUB_PUBLIC_URL). */
   publicUrl?: string;
@@ -163,6 +166,8 @@ export class WatchService {
         fail("projects", error);
       }
     }
+    const update = this.opts.update?.();
+    if (update && this.now().getTime() - Date.parse(update.at) < 24 * 60 * 60_000) snap.update = update;
 
     const allMerged: PrStatus[] = [];
     let githubOk = false;

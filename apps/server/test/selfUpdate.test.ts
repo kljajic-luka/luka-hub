@@ -1,11 +1,13 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { realShell, type Shell } from "../src/autoRun/runner.js";
-import { BOOT_ID, HubUpdater, RESTART_EXIT_CODE, detectSupervisor, parseSubject, registerUpdateRoutes } from "../src/selfUpdate.js";
+import { BOOT_ID, HubUpdater, RESTART_EXIT_CODE, detectSupervisor, parseSubject, registerUpdateRoutes, type HubUpdaterOptions } from "../src/selfUpdate.js";
+import { readReceipt, readSkipped, updatePaths, writeJson } from "../src/updateReceipt.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -24,7 +26,9 @@ function commit(repo: string, file: string, text: string, message: string) {
 }
 
 /** A hub checkout on main, and two commits merged on origin since it started. */
-function setup(opts: { env?: NodeJS.ProcessEnv; npm?: (args: string[]) => number; lockChange?: boolean; waitMs?: number } = {}) {
+function setup(
+  opts: { env?: NodeJS.ProcessEnv; npm?: (args: string[]) => number; lockChange?: boolean; waitMs?: number } & Pick<HubUpdaterOptions, "port" | "autoTime" | "now"> = {}
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hub-update-"));
   dirs.push(root);
   const origin = path.join(root, "origin.git");
@@ -34,6 +38,7 @@ function setup(opts: { env?: NodeJS.ProcessEnv; npm?: (args: string[]) => number
   execFileSync("git", ["clone", "-q", origin, work], { stdio: "ignore" });
   commit(work, "package-lock.json", "{}\n", "chore: start");
   commit(work, ".gitignore", "node_modules/\n.hub/\n", "chore: ignore");
+  commit(work, "ops/update-watchdog.mjs", "// the self-check\n", "chore: self-check");
   git(work, "push", "-q", "origin", "HEAD:main");
   fs.mkdirSync(path.join(work, "node_modules"), { recursive: true });
   fs.writeFileSync(path.join(work, "node_modules", ".package-lock.json"), "{}");
@@ -51,15 +56,22 @@ function setup(opts: { env?: NodeJS.ProcessEnv; npm?: (args: string[]) => number
   };
   const restarts: number[] = [];
   const state = { busy: [] as string[] };
-  const updater = new HubUpdater({
-    repoDir: work,
-    shell,
-    env: opts.env ?? { LUKA_HUB_SUPERVISOR: "mac-app" },
-    busy: () => state.busy,
-    restart: (code) => restarts.push(code),
-    ...(opts.waitMs ? { waitMs: opts.waitMs } : {})
-  });
-  return { updater, work, origin, npmCalls, restarts, state };
+  /** What each started self-check was told. */
+  const checks: Record<string, unknown>[] = [];
+  const make = () =>
+    new HubUpdater({
+      repoDir: work,
+      shell,
+      env: opts.env ?? { LUKA_HUB_SUPERVISOR: "mac-app" },
+      busy: () => state.busy,
+      restart: (code) => restarts.push(code),
+      startCheck: (_script, pendingFile) => checks.push(JSON.parse(fs.readFileSync(pendingFile, "utf8"))),
+      port: opts.port,
+      autoTime: opts.autoTime,
+      now: opts.now,
+      ...(opts.waitMs ? { waitMs: opts.waitMs } : {})
+    });
+  return { updater: make(), make, work, origin, npmCalls, restarts, state, checks, stateDir: path.join(work, ".hub") };
 }
 
 async function until(fn: () => boolean, ms = 8_000) {
@@ -142,6 +154,8 @@ describe("one-tap hub update (ADR 0028)", () => {
     await until(() => updater.state().status === "failed");
     expect(updater.state().error).toMatch(/npm run build failed.*Nothing changed/);
     expect(git(work, "rev-parse", "HEAD")).toBe(before);
+    // The brief reads this the next morning.
+    expect(updater.state().last).toMatchObject({ kind: "update", status: "failed", from: before, reason: expect.stringMatching(/npm run build failed/) });
     // The rollback rebuilds the running commit, so dist matches what is running again.
     expect(npmCalls).toEqual([["run", "build"], ["run", "build"]]);
     expect(restarts).toEqual([]);
@@ -219,5 +233,167 @@ describe("one-tap hub update (ADR 0028)", () => {
       ["ci", "--no-audit", "--no-fund"],
       ["run", "build"]
     ]);
+  });
+});
+
+const launchd = { LUKA_HUB_SUPERVISOR: "launchd", XPC_SERVICE_NAME: "com.luka.ai-hub" };
+const at = (hour: number, minute: number) => new Date(2026, 11, 12, hour, minute);
+
+describe("quiet-hour update and rollback (ADR 0046)", () => {
+  it("updates by itself only in the window, once nothing runs, and tells the self-check where to go back to", async () => {
+    const clock = { now: at(1, 29) };
+    const t = setup({ env: launchd, port: 3999, autoTime: { hour: 1, minute: 30 }, now: () => clock.now });
+    const before = git(t.work, "rev-parse", "HEAD");
+    await t.updater.start();
+    t.updater.stop();
+    await t.updater.autoTick();
+    expect(t.updater.state().status).toBe("idle");
+    clock.now = at(2, 16);
+    await t.updater.autoTick();
+    expect(t.updater.state().status).toBe("idle");
+
+    clock.now = at(1, 31);
+    t.state.busy = ["1 chat turn is still running."];
+    await t.updater.autoTick();
+    expect(t.updater.state().status).toBe("idle");
+    t.state.busy = [];
+    await t.updater.autoTick();
+    await until(() => t.restarts.length === 1);
+    expect(t.checks).toEqual([
+      expect.objectContaining({
+        kind: "update",
+        auto: true,
+        from: before,
+        to: git(t.work, "rev-parse", "HEAD"),
+        port: 3999,
+        oldBoot: BOOT_ID,
+        supervisor: "launchd",
+        label: "com.luka.ai-hub",
+        lockChanged: false,
+        repoDir: t.work
+      })
+    ]);
+    expect(fs.existsSync(updatePaths(t.stateDir).watchdog)).toBe(true);
+    // Nothing else may move the checkout while the restarted build is being checked.
+    expect(t.updater.state().blockers).toContain("The last update is still being checked. Try again in a minute.");
+  });
+
+  it("leaves updates to the tap when launchd can't restart it, and never retakes a commit it went back from", async () => {
+    const mac = setup({ port: 3999, autoTime: { hour: 1, minute: 30 }, now: () => at(1, 31) });
+    await mac.updater.start();
+    mac.updater.stop();
+    await mac.updater.autoTick();
+    expect(mac.updater.state().status).toBe("idle");
+
+    const t = setup({ env: launchd, port: 3999, autoTime: { hour: 1, minute: 30 }, now: () => at(1, 31) });
+    await t.updater.start();
+    t.updater.stop();
+    const main = git(t.origin, "rev-parse", "main");
+    writeJson(updatePaths(t.stateDir).skip, { sha: main });
+    await t.updater.autoTick();
+    expect(t.updater.state()).toMatchObject({ status: "idle", behind: 2, canApply: true });
+  });
+
+  it("one tap goes back to the commit before the last update", async () => {
+    const t = setup({ env: launchd, port: 3999, autoTime: { hour: 1, minute: 30 }, now: () => at(1, 31) });
+    const before = git(t.work, "rev-parse", "HEAD");
+    await t.updater.start();
+    t.updater.stop();
+    await t.updater.apply();
+    await until(() => t.restarts.length === 1);
+    const after = git(t.work, "rev-parse", "HEAD");
+    // The self-check passed: it writes the receipt and drops the pending marker.
+    fs.rmSync(updatePaths(t.stateDir).pending);
+    writeJson(updatePaths(t.stateDir).receipt, { kind: "update", status: "ok", auto: true, from: before, to: after, at: at(1, 32).toISOString(), changes: [], native: { mac: false, ios: false } });
+
+    const restarted = t.make();
+    await restarted.start();
+    restarted.stop();
+    const app = new Hono();
+    registerUpdateRoutes(app, restarted);
+    const post = (to: string) => app.request("/api/hub/update/rollback", { method: "POST", body: JSON.stringify({ to }) });
+    expect((await post("0000000")).status).toBe(409);
+    expect((await post(after.slice(0, 7))).status).toBe(202);
+    await until(() => t.restarts.length === 2);
+    expect(git(t.work, "rev-parse", "HEAD")).toBe(before);
+    expect(t.checks[1]).toMatchObject({ kind: "rollback", auto: false, from: after, to: before });
+    expect(readSkipped(t.stateDir)).toBe(after);
+    expect(readReceipt(t.stateDir)?.kind).toBe("update");
+  });
+});
+
+describe("the self-check after a restart (ops/update-watchdog.mjs)", () => {
+  const script = path.resolve(import.meta.dirname, "../../../ops/update-watchdog.mjs");
+
+  /** A checkout on the new commit, a fake npm, and a fake hub answering `/api/health`. */
+  async function check(health: (n: number, to: string) => { status?: number; body: Record<string, unknown> }) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "hub-watchdog-"));
+    dirs.push(root);
+    const repo = path.join(root, "repo");
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    commit(repo, "a.txt", "1\n", "old");
+    const from = git(repo, "rev-parse", "HEAD");
+    commit(repo, "a.txt", "2\n", "new");
+    const to = git(repo, "rev-parse", "HEAD");
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    const npmLog = path.join(root, "npm.log");
+    fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\necho "$@" >> "${npmLog}"\n`, { mode: 0o755 });
+    let n = 0;
+    const server = http.createServer((_req, res) => {
+      const answer = health(n++, to);
+      res.writeHead(answer.status ?? 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(answer.body));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const paths = updatePaths(path.join(root, "state"));
+    writeJson(paths.pending, {
+      kind: "update",
+      auto: true,
+      from,
+      to,
+      changes: [{ sha: to.slice(0, 7), subject: "new" }],
+      native: { mac: false, ios: false },
+      lockChanged: false,
+      repoDir: repo,
+      port: (server.address() as { port: number }).port,
+      oldBoot: "old-boot",
+      supervisor: "mac-app",
+      startedAt: new Date().toISOString(),
+      timing: { everyMs: 20, upMs: 1_200, steady: 3 }
+    });
+    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: root };
+    try {
+      await new Promise<void>((resolve, reject) => execFile(process.execPath, [script, paths.pending], { env }, (err) => (err ? reject(err) : resolve())));
+    } finally {
+      server.close();
+    }
+    return {
+      from,
+      to,
+      head: git(repo, "rev-parse", "HEAD"),
+      receipt: readReceipt(path.join(root, "state")),
+      skipped: readSkipped(path.join(root, "state")),
+      npm: fs.existsSync(npmLog) ? fs.readFileSync(npmLog, "utf8").trim().split("\n") : [],
+      pending: fs.existsSync(paths.pending)
+    };
+  }
+
+  it("passes a new boot of the new commit that stays up", async () => {
+    const r = await check((_n, to) => ({ body: { ok: true, db: true, boot: "new-boot", commit: to.slice(0, 7) } }));
+    expect(r.receipt).toMatchObject({ status: "ok", from: r.from, to: r.to, auto: true });
+    expect(r).toMatchObject({ head: r.to, skipped: null, npm: [], pending: false });
+  });
+
+  it("goes back and rebuilds when the database does not open", async () => {
+    const r = await check(() => ({ status: 503, body: { ok: false, db: false } }));
+    expect(r.receipt).toMatchObject({ status: "rolled-back", reason: expect.stringMatching(/its database does not open.*Reopen Luka Hub/) });
+    expect(r).toMatchObject({ head: r.from, skipped: r.to, npm: ["run build"], pending: false });
+  });
+
+  it("takes a build that keeps restarting for a failed one", async () => {
+    const r = await check((n) => ({ body: { ok: true, db: true, boot: `boot-${n}` } }));
+    expect(r.receipt).toMatchObject({ status: "rolled-back", reason: expect.stringMatching(/it keeps restarting/) });
+    expect(r.head).toBe(r.from);
   });
 });

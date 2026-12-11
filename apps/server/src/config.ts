@@ -78,6 +78,9 @@ export interface ServerConfig {
   sweepTime: string;
   /** The auto-run supervisor (ADR 0027): on unless HUB_AUTO_RUNS=off. */
   autoRuns: boolean;
+  /** Quiet-hour update (ADR 0046): HUB_AUTO_UPDATE=on|off, else on where the brief runs. */
+  autoUpdate: boolean;
+  updateTime: string;
   /** One-tap update from main (ADR 0028): on unless HUB_SELF_UPDATE=off. */
   selfUpdate: boolean;
   /** AUTO_RUN_DAILY_CAP; the cap set in the app wins. */
@@ -249,6 +252,11 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     sweepTime: process.env.HUB_SWEEP_TIME || "02:30",
     autoRuns: process.env.HUB_AUTO_RUNS !== "off",
     selfUpdate: process.env.HUB_SELF_UPDATE !== "off",
+    autoUpdate: (() => {
+      const v = process.env.HUB_AUTO_UPDATE?.trim().toLowerCase();
+      return v === "on" || (v !== "off" && process.env.HUB_MORNING_BRIEF === "true");
+    })(),
+    updateTime: process.env.HUB_UPDATE_TIME || "01:30",
     autoRunDailyCap: (() => {
       const v = Number(process.env.AUTO_RUN_DAILY_CAP);
       return process.env.AUTO_RUN_DAILY_CAP && Number.isInteger(v) && v >= 0 && v <= 15 ? v : undefined;

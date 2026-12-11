@@ -29,7 +29,15 @@ export function hubUpdateView(s: HubUpdateState | null, loadedRunning: string | 
   if (s.behind === 0) return { kind: "hidden" };
   const title = `${s.behind} ${s.behind === 1 ? "improvement" : "improvements"} merged since this version`;
   const blocked = !s.canApply;
-  return { kind: "available", title, detail: blocked ? (s.blockers[0] ?? null) : nativeNote(s), blocked };
+  return { kind: "available", title, detail: blocked ? (s.blockers[0] ?? null) : (takenBackNote(s) ?? nativeNote(s)), blocked };
+}
+
+/** The newest commit on main already failed its self-check here: say so before it is tried again. */
+export function takenBackNote(s: Pick<HubUpdateState, "last" | "latest">): string | null {
+  const last = s.last;
+  if (!last || last.kind !== "update" || !s.latest || !last.to.startsWith(s.latest)) return null;
+  if (last.status !== "rolled-back" && last.status !== "rollback-failed") return null;
+  return `Taken back after the last try. ${last.reason ?? ""}`.trim();
 }
 
 /** The Mac and iPhone apps are separate builds: say so when an update touches them. */

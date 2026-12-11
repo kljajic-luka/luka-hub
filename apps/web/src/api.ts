@@ -1368,6 +1368,10 @@ export async function applyHubUpdate(): Promise<HubUpdateState> {
   return apiJson<HubUpdateState>("/api/hub/update", { method: "POST" });
 }
 
+export async function rollbackHubUpdate(to: string): Promise<HubUpdateState> {
+  return apiJson<HubUpdateState>("/api/hub/update/rollback", { method: "POST", body: JSON.stringify({ to }) });
+}
+
 /** The server's boot id: a new one means it restarted. Public, so it works mid-restart. */
 export async function fetchHealthBoot(): Promise<string | null> {
   const res = await fetch("/api/health", { cache: "no-store" });

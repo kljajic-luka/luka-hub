@@ -54,6 +54,14 @@ Push and the brief need no setup: they already run on the mini.
 - Each project gets the first section of the brief: how many proposals are new, up to three of them, what the last sweep did, and one screenshot from main's newest baseline. The headline reads "Mali Ritam: N new".
 - When a project has proposals, tapping the push opens the project (`hubLink`), the screenshot is attached to the push, and "Open brief" is still a button. The picture is served by the hub at `/api/company/<project>/shots/<sha>/<file>`, so it needs `HUB_PUBLIC_URL`; with `HUB_TOKEN` set the phone could not fetch it.
 
+### Quiet-hour updates (2026-12-11)
+
+- The window is 01:30 to 02:15 (`HUB_UPDATE_TIME`), before the 02:30 sweeps. Automatic updates need the launchd hub; elsewhere **Update now** stays the way.
+- Every restart, automatic or tapped, is checked by `ops/update-watchdog.mjs`, copied out of the checkout before the update changes it: one new boot must answer `/api/health` (which now opens the database) four times in a row within 3 minutes. Otherwise it goes back, rebuilds and restarts. Only a rollback that itself fails pushes an alert.
+- A commit that was taken back, or rolled back by hand, is not installed again by itself; the next commit on `main` is.
+- Rollback restores code, not the database. The hub's migrations only add columns and tables.
+- Tried for real under a temporary launchd job: a good update, the one-tap rollback, and a build that dies on start, which was taken back.
+
 ## Open questions
 
-- The quiet window's exact times (proposal: updates from 01:30, sweeps from 02:30).
+- Whether 01:30 and 02:30 suit Luka (built as proposed; `HUB_UPDATE_TIME` and `HUB_SWEEP_TIME` change them).

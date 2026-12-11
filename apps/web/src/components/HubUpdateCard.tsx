@@ -21,7 +21,7 @@ function rememberLoaded(s: HubUpdateState | null) {
 }
 
 /** Waits for a new boot id after a restart, then reloads; gives up after three minutes. */
-async function reloadAfterRestart(oldBoot: string, onTimeout: () => void) {
+export async function reloadAfterRestart(oldBoot: string, onTimeout: () => void) {
   const end = Date.now() + 3 * 60_000;
   while (Date.now() < end) {
     await new Promise((r) => window.setTimeout(r, 1_000));

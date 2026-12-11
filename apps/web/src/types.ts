@@ -650,6 +650,8 @@ export interface HubUpdateState {
   status: "idle" | "updating" | "restarting" | "failed";
   step?: string;
   error?: string;
+  /** What the last update or rollback did (ADR 0046). */
+  last?: { kind: "update" | "rollback"; status: "ok" | "failed" | "rolled-back" | "rollback-failed"; to: string; reason?: string };
 }
 
 export interface FileChangeSummary {
@@ -1369,6 +1371,8 @@ export interface MorningBriefSection {
   /** A project's section (ADR 0046): which project, and the hub path of its screenshot. */
   projectId?: string;
   image?: string;
+  /** The hub update section: the commit one tap can roll back from. */
+  rollback?: string;
 }
 
 export interface MorningBriefRecord {
