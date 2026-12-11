@@ -709,9 +709,11 @@ export function createAppServer(deps: AppServerDeps) {
     brainDir: deps.brainDir ?? path.join(os.homedir(), "luka-brain"),
     projectsRoot: deps.projectsRoot ?? path.join(os.homedir(), "projects"),
     extraAllowedRoots: deps.extraAllowedRoots,
-    workspaceRepos: deps.workspaceRepos
+    workspaceRepos: deps.workspaceRepos,
+    scratchDir: path.join(hubDir, ".hub", "scratch")
   });
   workspaces.ensureGlobalWorkspace();
+  workspaces.ensureScratchWorkspace();
 
   const defaultMaxChars = deps.contextMaxChars ?? 16000;
   const defaultAutonomousTurnBudget = clampBatonTurnBudget(deps.autonomousTurnBudget);
@@ -811,6 +813,10 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const rawMode: ExecutionMode = opts.forceReadOnly ? "ask" : deps.alwaysEdit ? "edit" : requested;
 
+    if (opts.workspace.kind === "scratch") {
+      // Scratch (ADR 0048 B4): brainstorming in its own folder, always read-only.
+      return { executionMode: "ask", cwd: opts.workspace.path, activeThread: opts.thread };
+    }
     if (opts.workspace.kind !== "repo") {
       // Global Brain (Markdown, no worktree). Read-only unless alwaysEdit is on, in which
       // case agents edit the brain in place with the personal git identity.
@@ -7189,12 +7195,31 @@ export function createAppServer(deps: AppServerDeps) {
       titleSource?: string;
       /** "auto" or null: this thread's personas run on a fast local engine again. */
       personaEngine?: string | null;
+      /** ADR 0048 B4: pin to the sidebar, archive, or move to another project. */
+      pinned?: boolean;
+      archived?: boolean;
+      workspaceId?: string;
     }>(c);
     if (body.mode !== undefined && body.mode !== "ask" && body.mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
+    const current = db.getThread(id);
+    if (!current) throw new HttpError(404, `Unknown thread: ${id}`);
+    if (body.workspaceId !== undefined && body.workspaceId !== current.workspaceId) {
+      refuseAutoRunThread(id, "moving it");
+      const target = workspaces.getWorkspace(body.workspaceId);
+      if (!target) throw new HttpError(404, `Unknown workspace: ${body.workspaceId}`);
+      if (current.worktreePath) throw new HttpError(409, "This thread has its own worktree. Merge or discard it before moving the thread.");
+      if (runs.listActive().some((r) => r.threadId === id)) throw new HttpError(409, "Wait for the active turn to finish, then move the thread.");
+      db.moveThread(id, target.id);
+      if (target.kind !== "repo" && current.mode === "edit") db.updateThread(id, { mode: "ask", keepUpdatedAt: true });
+    }
+    if (typeof body.archived === "boolean") db.setThreadArchived(id, body.archived);
+    if (typeof body.pinned === "boolean") db.setThreadPinned(id, body.pinned);
     const newTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120) || undefined;
-    const thread = db.updateThread(id, {
+    const touchesThread =
+      newTitle !== undefined || Boolean(body.activeAgent?.trim()) || body.mode !== undefined || body.personaEngine !== undefined;
+    const thread = !touchesThread ? db.getThread(id) : db.updateThread(id, {
       title: newTitle,
       // A title typed by Luka is never replaced by a model name (ADR 0038).
       ...(newTitle ? { titleSource: body.titleSource === "prompt" ? ("prompt" as const) : ("manual" as const) } : {}),

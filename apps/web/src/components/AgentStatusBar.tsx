@@ -95,7 +95,7 @@ export function AgentStatusBar({
   compactLabel
 }: AgentStatusBarProps) {
   const grokChipLabel = (selectedPersona || "pm").toUpperCase();
-  const isEditLocked = workspaceKind === "brain";
+  const isEditLocked = workspaceKind === "brain" || workspaceKind === "scratch";
 
   const activeAgentTelemetry = agents.find((a) => a.id === selectedAgent);
   const activeAgentConstrained =
@@ -135,7 +135,9 @@ export function AgentStatusBar({
       aria-label="Thread mode"
       title={
         isEditLocked
-          ? "Global Brain is Markdown-only, so it stays in Ask. Repos support Edit in an isolated worktree."
+          ? workspaceKind === "scratch"
+            ? "Scratch is for brainstorming, so it stays in Ask. Move the thread to a repo project to edit code."
+            : "Global Brain is Markdown-only, so it stays in Ask. Repos support Edit in an isolated worktree."
           : "Ask is read-only. Edit lets the agent work inside this thread's isolated git worktree."
       }
     >
@@ -424,7 +426,9 @@ export function AgentStatusBar({
                 <div
                   className="flex items-center justify-between gap-2"
                   title={
-                    workspaceKind === "brain"
+                    workspaceKind === "scratch"
+                      ? "Scratch stays read-only: agents brainstorm in the hub's scratch folder and edit nothing."
+                      : workspaceKind === "brain"
                       ? "Full access: agents edit the Global Brain directly, with all permissions auto-approved."
                       : "Full access: agents edit inside this thread's isolated git worktree, with all permissions auto-approved. Pushing stays with you."
                   }

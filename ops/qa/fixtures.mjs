@@ -116,6 +116,13 @@ export async function seedDatabase(root, dbPath, repoDir) {
       metadata: { kickoffPlan: { v1Summary: "Week two of the beginner lessons", startingStep: "Write Monday's rudiments lesson", nextSteps: ["Wednesday: a first groove", "Friday: recap"] } } });
     const t5 = db.createThread({ workspaceId: ws.id, title: "Sync the practice log to iCloud", activeAgent: "antigravity", mode: "edit", titleSource: "model" });
     db.addMessage({ threadId: t5.id, role: "user", content: "Sync the practice log to iCloud." });
+    // A pinned thread and an archived one (ADR 0048 B4).
+    const t6 = db.createThread({ workspaceId: ws.id, title: "Release checklist", activeAgent: "claude", mode: "ask", titleSource: "manual" });
+    db.addMessage({ threadId: t6.id, role: "user", content: "Keep the release checklist here." });
+    db.setThreadPinned(t6.id, true);
+    const t7 = db.createThread({ workspaceId: ws.id, title: "Old tempo experiments", activeAgent: "claude", mode: "ask", titleSource: "manual" });
+    db.addMessage({ threadId: t7.id, role: "user", content: "Try a few tempo ideas." });
+    db.setThreadArchived(t7.id, true);
     const at = (min) => new Date(Date.now() - min * 60_000).toISOString();
     db.threadStatus.apply(t1.id, { type: "run-finished", outcome: "done" }, at(6));
     db.threadStatus.apply(t3.id, { type: "run-finished", outcome: "done", wait: "question" }, at(3));

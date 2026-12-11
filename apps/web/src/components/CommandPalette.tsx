@@ -26,7 +26,8 @@ import type {
   PersonaInfo,
   ThreadRecord,
   TwoStepChainPreset,
-  WorkspaceWithMeta
+  WorkspaceWithMeta,
+  WorkspaceKind
 } from "../types.ts";
 import { CHAIN_PRESETS } from "../utils/format.ts";
 import { searchThreads } from "../utils/threadSearch.ts";
@@ -40,7 +41,7 @@ interface CommandPaletteProps {
   threads: ThreadRecord[];
   personas: PersonaInfo[];
   theme: "dark" | "light";
-  activeWorkspaceKind: "brain" | "repo";
+  activeWorkspaceKind: WorkspaceKind;
   onGoHome: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onSelectThread: (thread: ThreadRecord) => void;
@@ -298,7 +299,7 @@ export function CommandPalette({
         id: `ws-${ws.id}`,
         group: "Projects",
         label: ws.name,
-        hint: ws.kind === "brain" ? "~/luka-brain" : ws.path,
+        hint: ws.kind === "brain" ? "~/luka-brain" : ws.kind === "scratch" ? "Brainstorms, read-only" : ws.path,
         icon: ws.kind === "brain" ? Brain : FolderGit2,
         run: () => {
           onSelectWorkspace(ws.id);

@@ -1240,6 +1240,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
   }
 
+  @objc private func toggleSidebar(_ sender: Any?) {
+    webView?.evaluateJavaScript("window.__lukaToggleSidebar && window.__lukaToggleSidebar();")
+  }
+
   @objc private func reloadPage(_ sender: Any?) {
     if webView.url?.host == "127.0.0.1" || webView.url?.host == "localhost" {
       webView.reload()
@@ -1326,6 +1330,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
     viewMenu.addItem(withTitle: "Actual Size", action: #selector(resetZoom(_:)), keyEquivalent: "0")
     viewMenu.addItem(.separator())
+    // ⌃⌘S, the Mac convention for the sidebar (ADR 0048 B4).
+    let sidebarItem = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleSidebar(_:)), keyEquivalent: "s")
+    sidebarItem.keyEquivalentModifierMask = [.command, .control]
     let fs = viewMenu.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     fs.keyEquivalentModifierMask = [.command, .control]
 

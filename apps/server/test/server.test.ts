@@ -302,7 +302,8 @@ describe("HTTP/SSE Hono server", () => {
       workspaces: Array<{ id: string }>;
       discovered: Array<{ name: string; path: string; registered: boolean }>;
     };
-    expect(listBody.workspaces.map((w) => w.id)).toEqual(["global"]);
+    // Every hub has the Global Brain and the Scratch project (ADR 0048 B4).
+    expect(listBody.workspaces.map((w) => w.id)).toEqual(["global", "scratch"]);
     expect(listBody.discovered.map((d) => d.name)).toEqual(["hub-client"]);
 
     // Reject outside allowlist
@@ -2119,6 +2120,26 @@ describe("HTTP/SSE Hono server", () => {
     expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual(answers);
     expect(db.listMessages(thread.id).filter((message) => message.role === "user").map((message) => message.content))
       .toEqual([prompt]);
+  });
+
+  it("pins, archives and moves threads, and keeps Scratch read-only (ADR 0048 B4)", async () => {
+    const { baseUrl, db } = await startTestServer();
+    const thread = db.createThread({ workspaceId: "global", title: "Brainstorm names", mode: "edit" });
+    const order = db.getThread(thread.id)!.updatedAt;
+    const patch = (body: Record<string, unknown>) => fetch(`${baseUrl}/api/threads/${thread.id}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    });
+    const pinned = (await (await patch({ pinned: true })).json()) as { thread: { pinnedAt: string | null; updatedAt: string } };
+    expect(pinned.thread.pinnedAt).toBeTruthy();
+    expect(pinned.thread.updatedAt).toBe(order);
+    const archived = (await (await patch({ archived: true })).json()) as { thread: { archivedAt: string | null; pinnedAt: string | null } };
+    expect(archived.thread).toMatchObject({ pinnedAt: null });
+    expect(archived.thread.archivedAt).toBeTruthy();
+    expect((await patch({ workspaceId: "nowhere" })).status).toBe(404);
+    const moved = (await (await patch({ workspaceId: "scratch", archived: false })).json()) as { thread: { workspaceId: string; mode: string; archivedAt: string | null } };
+    expect(moved.thread).toMatchObject({ workspaceId: "scratch", mode: "ask", archivedAt: null });
+    db.updateThread(thread.id, { worktreePath: "/tmp/wt" });
+    expect((await patch({ workspaceId: "global" })).status).toBe(409);
   });
 
   it("answers a short question from the menu bar as the same turn the app sends (ADR 0048 B3)", async () => {

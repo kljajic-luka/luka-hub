@@ -3,12 +3,14 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Home,
+  ListFilter,
   Loader2,
   Moon,
   MoreHorizontal,
   Plus,
   Search,
-  Sun
+  Sun,
+  X
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -27,6 +29,7 @@ import { usePullToRefresh } from "../utils/pullToRefresh.ts";
 import { PROJECT_COLORS } from "../types.ts";
 import { readOpenProjects, writeOpenProjects } from "../utils/sidebarFold.ts";
 import { statusQueues } from "../utils/needsYou.ts";
+import { filterThreads, orderProjects, pinnedThreads, sidebarThreads } from "../utils/sidebarSections.ts";
 import {
   buildSidebarGroups,
   classifySidebarRow,
@@ -69,6 +72,10 @@ interface WorkspaceSidebarProps {
   onRenameThread?: (threadId: string, title: string) => void;
   /** The optional 6 px project dot (ADR 0048 B1); null clears it. */
   onSetProjectColor?: (workspaceId: string, color: ProjectColor | null) => void;
+  /** ADR 0048 B4: pin, archive (or restore) and move a thread to another project. */
+  onPinThread?: (threadId: string, pinned: boolean) => void;
+  onArchiveThread?: (threadId: string, archived: boolean) => void;
+  onMoveThread?: (threadId: string, workspaceId: string) => void;
   onToggleTheme: () => void;
   onOpenCommandPalette: () => void;
   /** Touch pull at the top of the list (phone). Resolves when the lists are fresh. */
@@ -162,11 +169,27 @@ export function WorkspaceSidebar({
   onDeleteThread,
   onRenameThread,
   onSetProjectColor,
+  onPinThread,
+  onArchiveThread,
+  onMoveThread,
   onToggleTheme,
   onOpenCommandPalette,
   onRefresh
 }: WorkspaceSidebarProps) {
   const listRef = useRef<HTMLDivElement>(null);
+  // Archived threads leave the sidebar; the filter still finds them (ADR 0048 B4).
+  const allThreads = threads;
+  threads = useMemo(() => sidebarThreads(allThreads), [allThreads]);
+  const projects = useMemo(() => orderProjects(workspaces), [workspaces]);
+  const moveTargets = useMemo(() => projects.map((w) => ({ id: w.id, name: w.name })), [projects]);
+  const rowActions = { onPinThread, onArchiveThread, onMoveThread, moveTargets };
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
+  const closeFilter = () => {
+    setFilter("");
+    setFilterOpen(false);
+  };
   const [colorMenuFor, setColorMenuFor] = useState<string | null>(null);
   const pull = usePullToRefresh(listRef, collapsed ? undefined : onRefresh);
   const defaultNewThreadWsId =
@@ -223,11 +246,22 @@ export function WorkspaceSidebar({
     return out;
   }, [threads, allGroups]);
 
-  /** Each project's threads, newest first. */
+  const pinnedGroup = useMemo<SidebarGroup | null>(() => {
+    const rows = pinnedThreads(threads).map((t) => classifySidebarRow(t, allGroups.signals));
+    return rows.length ? { id: "pinned", label: "Pinned", rows } : null;
+  }, [threads, allGroups]);
+
+  const filterGroup = useMemo<SidebarGroup | null>(() => {
+    if (!filter.trim()) return null;
+    const rows = filterThreads(allThreads, filter).map((t) => classifySidebarRow(t, allGroups.signals));
+    return { id: "filter", label: "Matching threads", rows };
+  }, [allThreads, filter, allGroups]);
+
+  /** Each project's threads, newest first; pinned threads live in Pinned instead. */
   const projectRows = useMemo(() => {
     const byWs = new Map<string, SidebarRow[]>();
     for (const t of threads) {
-      if (t.autoRunId) continue;
+      if (t.autoRunId || t.pinnedAt) continue;
       const list = byWs.get(t.workspaceId) ?? [];
       list.push(classifySidebarRow(t, allGroups.signals));
       byWs.set(t.workspaceId, list);
@@ -476,25 +510,107 @@ export function WorkspaceSidebar({
             onSelectThread={onSelectThread}
             onDeleteThread={onDeleteThread}
             onRenameThread={onRenameThread}
+            {...rowActions}
           />
+        )}
+
+        {/* Pinned threads stay put (report 5.2, Arc's "Pinned persists"). */}
+        {pinnedGroup && !filterGroup && (
+          <section aria-label="Pinned">
+            <h2 className="eyebrow pb-1.5 pl-2">Pinned</h2>
+            <SidebarThreadList
+              groups={[pinnedGroup]}
+              headerless
+              activeThreadId={activeThreadId}
+              isThreadView={viewMode === "thread"}
+              onSelectThread={onSelectThread}
+              onDeleteThread={onDeleteThread}
+              onRenameThread={onRenameThread}
+              {...rowActions}
+            />
+          </section>
         )}
 
         {/* Projects → threads, two levels (report 5.2). A closed project shows its most urgent thread state. */}
         <section aria-label="Projects">
           <div className="flex items-center justify-between pb-1.5 pl-2 pr-1">
             <h2 className="eyebrow">Projects</h2>
-            <button
-              type="button"
-              onClick={() => onNewThread(defaultNewThreadWsId)}
-              title="New thread"
-              aria-label="New thread"
-              className="btn-icon btn-icon-sm !h-6 !w-6"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (filterOpen) closeFilter();
+                  else {
+                    setFilterOpen(true);
+                    requestAnimationFrame(() => filterRef.current?.focus());
+                  }
+                }}
+                title="Filter threads"
+                aria-label="Filter threads"
+                aria-pressed={filterOpen}
+                className="btn-icon btn-icon-sm !h-6 !w-6"
+              >
+                <ListFilter className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNewThread(defaultNewThreadWsId)}
+                title="New thread"
+                aria-label="New thread"
+                className="btn-icon btn-icon-sm !h-6 !w-6"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
           </div>
+          {filterOpen && (
+            <div className="relative mb-1.5 px-1">
+              <input
+                ref={filterRef}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    closeFilter();
+                  }
+                }}
+                data-escape-local
+                type="search"
+                aria-label="Filter threads by title, archived ones included"
+                placeholder="Filter threads"
+                className="field !h-7 !min-h-0 w-full !py-0 !pl-2 !pr-7 text-ui"
+              />
+              {filter && (
+                <button
+                  type="button"
+                  onClick={closeFilter}
+                  aria-label="Clear filter"
+                  className="btn-icon btn-icon-sm absolute right-2 top-1/2 !h-5 !w-5 -translate-y-1/2"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+          {filterGroup ? (
+            filterGroup.rows.length === 0 ? (
+              <p className="px-2 py-1 text-ui text-fg-3">No thread matches “{filter.trim()}”.</p>
+            ) : (
+              <SidebarThreadList
+                groups={[filterGroup]}
+                headerless
+                activeThreadId={activeThreadId}
+                isThreadView={viewMode === "thread"}
+                onSelectThread={onSelectThread}
+                onDeleteThread={onDeleteThread}
+                onRenameThread={onRenameThread}
+                {...rowActions}
+              />
+            )
+          ) : (
           <div className="space-y-0.5">
-            {workspaces.map((ws) => {
+            {projects.map((ws) => {
               const active = ws.id === activeWorkspaceId && viewMode === "thread";
               const wsState = projectState.get(ws.id) ?? "idle";
               const notes = projectNotes(ws, reviewCountByWorkspace.get(ws.id) ?? 0);
@@ -610,6 +726,7 @@ export function WorkspaceSidebar({
                         onSelectThread={onSelectThread}
                         onDeleteThread={onDeleteThread}
                         onRenameThread={onRenameThread}
+                        {...rowActions}
                       />
                     )}
                   </div>
@@ -618,6 +735,7 @@ export function WorkspaceSidebar({
               );
             })}
           </div>
+          )}
         </section>
 
         </div>

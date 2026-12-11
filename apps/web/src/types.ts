@@ -4,7 +4,7 @@ export interface AuthIdentity {
   user?: string;
 }
 
-export type WorkspaceKind = "brain" | "repo";
+export type WorkspaceKind = "brain" | "repo" | "scratch";
 export type ThreadMode = "ask" | "edit";
 export type UsageStatus = "ok" | "rate_limited" | "error" | "pending";
 
@@ -289,6 +289,10 @@ export interface ThreadRecord {
   id: string;
   workspaceId: string;
   title: string;
+  /** Pinned to the sidebar's Pinned section (ADR 0048 B4). */
+  pinnedAt?: string | null;
+  /** Archived: out of the sidebar, still found by the filter (ADR 0048 B4). */
+  archivedAt?: string | null;
   activeAgent: string;
   mode: ThreadMode;
   worktreePath: string | null;

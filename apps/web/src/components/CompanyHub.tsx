@@ -307,6 +307,8 @@ export function CompanyHub({
     );
   }
 
+  // Archived threads are out of sight (ADR 0048 B4), so they don't count here either.
+  const liveThreadCount = threads.filter((t) => !t.archivedAt).length;
   return (
     <div data-craft="home" className="flex-1 overflow-y-auto thin-scroll">
       <div className="mx-auto max-w-3xl space-y-10 px-5 pb-16 pt-8 sm:px-8 sm:pt-14 anim-rise">
@@ -315,8 +317,8 @@ export function CompanyHub({
             {greeting()}, Luka
           </h1>
           <p className="mt-1.5 text-ui text-fg-3">
-            {repoWorkspaces.length} {repoWorkspaces.length === 1 ? "project" : "projects"} · {threads.length}{" "}
-            {threads.length === 1 ? "thread" : "threads"}
+            {repoWorkspaces.length} {repoWorkspaces.length === 1 ? "project" : "projects"} · {liveThreadCount}{" "}
+            {liveThreadCount === 1 ? "thread" : "threads"}
           </p>
         </header>
 

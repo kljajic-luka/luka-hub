@@ -112,6 +112,17 @@ Every thread is in exactly one state, decided by the hub (`apps/server/src/threa
 - **One-click answers** sit indented under their thread. Luka's rule: a plan approval (**Approve plan**, repo projects only, as "Start building" in the app) or **one single-choice question with two or three options** (the recommended option is marked). Anything else only opens.
 - **How it answers:** `POST /api/needs-you/:threadId/answer {messageId, choice}` sends the same turn the app sends (the question card's reply, or the Start building prompt with Edit mode and a worktree), so the app never needs to open. A stale message gets 409, and a choice that isn't offered gets 400. If an answer fails, the Mac posts a notification and opens the thread.
 
+### Sidebar behaviours (ADR 0048 B4, report slice 8)
+- **Order:** Home, Needs you, Running, **Pinned**, then **Projects** (Scratch last).
+- **Thread ⋯ menu:** Pin or Unpin, Rename (F2), Move to project…, Archive or Restore, Delete (confirmed in place).
+- **Pinned** threads leave their project's list and stay in pin order. Pinning, archiving and moving never reorder threads by recency.
+- **Archive** takes a thread out of every list (sidebar, Needs you, Running, Home, the Dock and menu bar counts). The filter still finds it, marked "Archived" in its tooltip.
+- **Filter:** the funnel next to Projects opens a field that matches every word of the title (case and accents ignored), live threads first. Escape clears it.
+- **Aging:** an open project shows its 8 newest threads, then "Show N older…".
+- **Width:** drag the right edge between 220 and 360 px. The width is remembered, and a double-click resets it to 264. Arrow keys nudge 8 px.
+- **Show and hide:** **⌃⌘S** (also in the Mac View menu as Toggle Sidebar) or ⌘B folds the sidebar to its rail. Below 900 px window width the sidebar hides and the menu button opens it as a drawer.
+- **Scratch:** a built-in project for brainstorming without a project. It is backed by the hub's own `.hub/scratch` folder, is always Ask, and never touches the Global Brain or a repo. A thread moves out of it with Move to project; a thread with its own worktree can't move.
+
 A wait is never Done: a reply that asks or proposes a plan is Needs you even if the run reported an error. Push notifications follow the same outcomes; a plan wait says "A plan is waiting for your approval."
 
 ### Craft Lab (ADR 0048 A6)

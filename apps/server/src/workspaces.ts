@@ -35,7 +35,14 @@ export interface WorkspaceRegistryOptions {
    * Each one is allowed (with its subfolders) and offered for registration.
    */
   workspaceRepos?: string[];
+  /**
+   * The Scratch project's folder (ADR 0048 B4): projectless threads for brainstorming, Ask
+   * mode only, never the Global Brain or a repo. Without it there is no Scratch project.
+   */
+  scratchDir?: string;
 }
+
+export const SCRATCH_WORKSPACE_ID = "scratch";
 
 /**
  * Expands leading `~` or `~/` to the current user's home directory.
@@ -98,9 +105,11 @@ export class WorkspaceRegistry {
   readonly projectsRoot: string;
   private readonly allowedRoots: string[];
   private readonly workspaceRepos: string[];
+  readonly scratchDir: string | null;
 
   constructor(options: WorkspaceRegistryOptions) {
     this.db = options.db;
+    this.scratchDir = options.scratchDir ? resolveRealOrNearest(options.scratchDir) : null;
     this.brainDir = resolveRealOrNearest(options.brainDir);
     this.projectsRoot = resolveRealOrNearest(options.projectsRoot);
     this.workspaceRepos = (options.workspaceRepos ?? []).map((r) => resolveRealOrNearest(r));
@@ -121,6 +130,22 @@ export class WorkspaceRegistry {
       name: "Global Brain",
       path: this.brainDir,
       kind: "brain",
+      defaultAgent: "claude"
+    });
+  }
+
+  /** The built-in Scratch project, created with its folder on first use (ADR 0048 B4). */
+  ensureScratchWorkspace(): WorkspaceRecord | null {
+    if (!this.scratchDir) return null;
+    const existing = this.db.getWorkspace(SCRATCH_WORKSPACE_ID);
+    if (existing && existing.kind === "scratch" && existing.path === this.scratchDir) return existing;
+    if (existing && existing.kind !== "scratch") return null;
+    fs.mkdirSync(this.scratchDir, { recursive: true });
+    return this.db.upsertWorkspace({
+      id: SCRATCH_WORKSPACE_ID,
+      name: "Scratch",
+      path: this.scratchDir,
+      kind: "scratch",
       defaultAgent: "claude"
     });
   }
@@ -241,6 +266,9 @@ export class WorkspaceRegistry {
     if (id === "global") {
       throw new Error("Cannot remove the global workspace");
     }
+    if (id === SCRATCH_WORKSPACE_ID && this.db.getWorkspace(id)?.kind === "scratch") {
+      throw new Error("Cannot remove the Scratch project");
+    }
     return this.db.deleteWorkspace(id);
   }
 
@@ -255,6 +283,13 @@ export class WorkspaceRegistry {
           `Brain workspace "${workspace.id}" path is outside BRAIN_DIR`
         );
       }
+      return resolved;
+    }
+    if (workspace.kind === "scratch") {
+      if (workspace.id !== SCRATCH_WORKSPACE_ID || !this.scratchDir || resolved !== this.scratchDir) {
+        throw new WorkspaceSecurityError(`Scratch workspace "${workspace.id}" is not the hub's scratch folder`);
+      }
+      fs.mkdirSync(resolved, { recursive: true });
       return resolved;
     }
 

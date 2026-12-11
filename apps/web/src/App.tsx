@@ -177,7 +177,8 @@ import type {
   TwoStepChainPreset,
   WorkspaceRolePaths,
   WorkspaceWithMeta,
-  InteractiveQuestion
+  InteractiveQuestion,
+  WorkspaceKind
 } from "./types.ts";
 import type { ThreadStatusView, UnseenThreadUpdate } from "./api.ts";
 import {
@@ -244,7 +245,8 @@ import {
   type NotificationMoment
 } from "./utils/notifications.ts";
 import { type RunErrorAction } from "./utils/runErrors.ts";
-import { readSidebarCollapsed, toggleSidebarCollapsed } from "./utils/sidebarRail.ts";
+import { readSidebarCollapsed, readSidebarWidth, toggleSidebarCollapsed, writeSidebarWidth } from "./utils/sidebarRail.ts";
+import { SidebarResizeHandle } from "./components/SidebarResizeHandle.tsx";
 import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
 import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
@@ -413,6 +415,7 @@ export function App() {
 
   // Adaptive Layout Drawers & Modals
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState(getInitialInspectorOpen);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
@@ -853,7 +856,8 @@ export function App() {
       if (key === "k") {
         e.preventDefault();
         setCommandOpen((v) => !v);
-      } else if (key === "b") {
+      } else if (key === "b" || (e.code === "KeyS" && e.metaKey && e.ctrlKey)) {
+        // ⌘B, and ⌃⌘S as in Mac apps (ADR 0048 B4).
         e.preventDefault();
         handleToggleSidebarRail();
       }
@@ -916,7 +920,7 @@ export function App() {
     async (
       wsId: string,
       threadId?: string | null,
-      wsKindHint?: "brain" | "repo",
+      wsKindHint?: WorkspaceKind,
       opts?: { onlyIfStale?: boolean }
     ) => {
       const recentSameWs =
@@ -1665,6 +1669,49 @@ export function App() {
     [threads, handleSelectThread, handleNewThread]
   );
 
+  // ADR 0048 B4: pin, archive and move. Optimistic, rolled back with a plain message if the hub says no.
+  const patchThreadFlags = useCallback(
+    async (threadId: string, patch: { pinned?: boolean; archived?: boolean; workspaceId?: string }, failed: string) => {
+      const before = threadsRef.current.find((t) => t.id === threadId);
+      if (!before) return;
+      const at = new Date().toISOString();
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id !== threadId
+            ? t
+            : {
+                ...t,
+                ...(patch.pinned !== undefined ? { pinnedAt: patch.pinned ? at : null } : {}),
+                ...(patch.archived !== undefined ? { archivedAt: patch.archived ? at : null, ...(patch.archived ? { pinnedAt: null } : {}) } : {}),
+                ...(patch.workspaceId ? { workspaceId: patch.workspaceId } : {})
+              }
+        )
+      );
+      try {
+        const saved = await updateThread(threadId, patch);
+        setThreads((prev) => prev.map((t) => (t.id === threadId ? saved : t)));
+        return saved;
+      } catch (err) {
+        setThreads((prev) => prev.map((t) => (t.id === threadId ? before : t)));
+        showToast(`${failed}: ${err instanceof Error ? err.message : "the hub didn't answer"}.`, "error");
+        return undefined;
+      }
+    },
+    [showToast]
+  );
+  const handlePinThread = useCallback(
+    (threadId: string, pinned: boolean) => void patchThreadFlags(threadId, { pinned }, pinned ? "Couldn't pin the thread" : "Couldn't unpin the thread"),
+    [patchThreadFlags]
+  );
+  const handleArchiveThread = useCallback(
+    (threadId: string, archived: boolean) => {
+      void patchThreadFlags(threadId, { archived }, archived ? "Couldn't archive the thread" : "Couldn't restore the thread").then((saved) => {
+        if (saved && archived) showToast(`Archived “${saved.title}”. Filter the sidebar to find it again.`, "success");
+      });
+    },
+    [patchThreadFlags, showToast]
+  );
+
   // Manual rename (ADR 0038): optimistic, rolled back with a plain message if it fails.
   const handleRenameThread = useCallback(
     async (threadId: string, title: string) => {
@@ -1735,7 +1782,7 @@ export function App() {
 
   const handleToggleMode = useCallback(
     async (nextMode: ThreadMode) => {
-      if (!activeThread || activeWorkspace.kind === "brain") return;
+      if (!activeThread || activeWorkspace.kind === "brain" || activeWorkspace.kind === "scratch") return;
       try {
         let updated = await updateThread(activeThread.id, { mode: nextMode });
         if (nextMode === "edit") {
@@ -3950,7 +3997,7 @@ export function App() {
   // Home's inbox leaves out what the Needs you and Running lists above it already show.
   const inboxThreads = useMemo(() => {
     const shown = new Set([...statusQueue.needsYou, ...statusQueue.running].map((r) => r.thread.id));
-    return resumableThreads.filter((r) => !shown.has(r.thread.id));
+    return resumableThreads.filter((r) => !shown.has(r.thread.id) && !r.thread.archivedAt);
   }, [resumableThreads, statusQueue]);
 
   const openReviewForScope = useCallback(
@@ -4105,6 +4152,15 @@ export function App() {
       .catch(() => undefined);
   }, [saveCurrentScrollState]);
 
+  // The Mac View menu's Toggle Sidebar (⌃⌘S) calls this; the menu takes the keystroke first.
+  useEffect(() => {
+    const win = window as Window & { __lukaToggleSidebar?: () => void };
+    win.__lukaToggleSidebar = () => handleToggleSidebarRail();
+    return () => {
+      delete win.__lukaToggleSidebar;
+    };
+  }, [handleToggleSidebarRail]);
+
   useEffect(() => {
     const win = window as Window & { __lukaDeepLink?: (rawUrl: string) => void };
     win.__lukaDeepLink = (rawUrl: string) => {
@@ -4254,6 +4310,16 @@ export function App() {
       onSetProjectColor={(wsId, color) => {
         void handleSetProjectColor(wsId, color);
       }}
+      onPinThread={handlePinThread}
+      onArchiveThread={handleArchiveThread}
+      onMoveThread={(id, wsId) => {
+        const name = workspaces.find((w) => w.id === wsId)?.name ?? "the project";
+        void patchThreadFlags(id, { workspaceId: wsId }, `Couldn't move the thread to ${name}`).then((saved) => {
+          if (!saved) return;
+          showToast(`Moved “${saved.title}” to ${name}.`, "success");
+          if (saved.id === activeThreadIdRef.current) void handleSelectThread(saved);
+        });
+      }}
       threadQuestions={threadQuestions}
       worktreesByThread={worktreesByThread}
       onToggleTheme={toggleTheme}
@@ -4315,13 +4381,22 @@ export function App() {
 
   return (
     <div className="studio-shell flex w-full overflow-hidden bg-surface-canvas text-fg">
-      {/* Desktop left rail (>= 1024px) */}
+      {/* Desktop sidebar: shown from 900 px, hidden (drawer) below (ADR 0048 B4); 220–360 px, remembered. */}
       <aside
-        className={`safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] lg:flex ${
-          sidebarCollapsed ? "w-[56px]" : "w-[264px]"
-        }`}
+        style={{ width: sidebarCollapsed ? 56 : sidebarWidth }}
+        className="safe-pt relative z-20 hidden shrink-0 flex-col bg-surface-sidebar hairline-r transition-[width] duration-[var(--dur-rail)] ease-[var(--ease-out)] min-[900px]:flex [[data-resizing]_&]:transition-none"
       >
         {renderSidebar({ collapsed: sidebarCollapsed, onToggleCollapse: handleToggleSidebarRail })}
+        {!sidebarCollapsed && (
+          <SidebarResizeHandle
+            width={sidebarWidth}
+            onResize={setSidebarWidth}
+            onResizeEnd={(px) => {
+              setSidebarWidth(px);
+              writeSidebarWidth(px);
+            }}
+          />
+        )}
       </aside>
 
       {/* Center canvas */}
@@ -4332,7 +4407,7 @@ export function App() {
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open projects and threads"
-              className="btn-icon lg:hidden"
+              className="btn-icon min-[900px]:hidden"
             >
               <PanelLeft className="h-[18px] w-[18px]" />
             </button>
@@ -5103,14 +5178,14 @@ export function App() {
       {/* iPad & iPhone: left drawer (companies + threads) */}
       <Dialog.Root open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] lg:hidden" />
+          <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] min-[900px]:hidden" />
           <Dialog.Content
             aria-describedby={undefined}
             // Escape in an inline field (thread rename) cancels the edit, not the drawer.
             onEscapeKeyDown={(e) => {
               if ((e.target as HTMLElement | null)?.closest?.("[data-escape-local]")) e.preventDefault();
             }}
-            className="anim-drawer-left safe-pt fixed inset-y-0 left-0 z-50 w-[300px] max-w-[86vw] bg-surface-sidebar shadow-[var(--shadow-elevated)] lg:hidden"
+            className="anim-drawer-left safe-pt fixed inset-y-0 left-0 z-50 w-[300px] max-w-[86vw] bg-surface-sidebar shadow-[var(--shadow-elevated)] min-[900px]:hidden"
           >
             <Dialog.Title className="sr-only">Companies and threads</Dialog.Title>
             {renderSidebar({ collapsed: false })}
