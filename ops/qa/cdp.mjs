@@ -243,6 +243,19 @@ export async function connect(wsUrl) {
       await sleep(150);
     };
 
+    /** A real mouse drag in steps (pointer capture and pointermove fire as for a person). */
+    const drag = async (from, to, steps = 8) => {
+      const mouse = (type, x, y, buttons) =>
+        call("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
+      await mouse("mouseMoved", from.x, from.y, 0);
+      await mouse("mousePressed", from.x, from.y, 1);
+      for (let i = 1; i <= steps; i += 1) {
+        await mouse("mouseMoved", from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, 1);
+      }
+      await mouse("mouseReleased", to.x, to.y, 0);
+      await sleep(200);
+    };
+
     return {
       errors,
       httpErrors,
@@ -252,6 +265,7 @@ export async function connect(wsUrl) {
       clickText,
       type,
       press,
+      drag,
       sleep,
       async setViewport({ width, height, mobile, scale }) {
         await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile });
