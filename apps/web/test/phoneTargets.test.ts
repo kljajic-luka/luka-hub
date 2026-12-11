@@ -129,7 +129,26 @@ describe("phone touch targets and responsive layout", () => {
       })
     );
     expect(listHtml).toContain("btn btn-ghost btn-sm hit-44");
-    expect(listHtml).toContain("min-h-[44px]");
+    // Normal density shows edit chips (44 px on touch through `.edit-chip`, ADR 0048 C1);
+    // Verbose keeps the full changed-files list with 44 px rows.
+    expect(listHtml).toContain('class="edit-chip"');
+    const verboseHtml = renderToStaticMarkup(
+      createElement(MessageList, {
+        messages: [msg],
+        density: "verbose",
+        pendingGrokRequests: [],
+        personas: [],
+        busy: false,
+        streamingMessageId: null,
+        onHandoff: async () => undefined,
+        onCaptureFromMessage: async () => undefined,
+        onSubmitGrokReply: async () => undefined,
+        onOpenFileDiff: () => undefined,
+        onOpenOutput: () => undefined,
+        onAnswerQuestions: async () => undefined
+      })
+    );
+    expect(verboseHtml).toContain("min-h-[44px]");
 
     const thread: ThreadRecord = {
       id: "t-1",

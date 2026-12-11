@@ -23,7 +23,8 @@ export function upsertActivityItem(
   cur: AgentActivityItem[],
   evData: Record<string, unknown>,
   evType: "thinking" | "tool",
-  maxItems = MAX_ACTIVITY_ITEMS
+  maxItems = MAX_ACTIVITY_ITEMS,
+  now = Date.now()
 ): AgentActivityItem[] {
   const next = [...cur];
   const text = typeof evData.text === "string" ? evData.text : "";
@@ -32,15 +33,14 @@ export function upsertActivityItem(
     if (!text) return cur;
     const last = next[next.length - 1];
     if (last && last.kind === "thinking") {
-      if (last.title.length < MAX_THINKING_CHARS) {
-        next[next.length - 1] = {
-          ...last,
-          title: `${last.title}${text}`.slice(0, MAX_THINKING_CHARS)
-        };
-      }
+      next[next.length - 1] = {
+        ...last,
+        title: last.title.length < MAX_THINKING_CHARS ? `${last.title}${text}`.slice(0, MAX_THINKING_CHARS) : last.title,
+        ...(typeof last.startedAt === "number" ? { durationMs: Math.max(0, now - last.startedAt) } : {})
+      };
       return next;
     }
-    next.push({ kind: "thinking", title: text.slice(0, MAX_THINKING_CHARS) });
+    next.push({ kind: "thinking", title: text.slice(0, MAX_THINKING_CHARS), startedAt: now });
     if (next.length > maxItems) next.splice(0, next.length - maxItems);
     return next;
   }
@@ -351,7 +351,7 @@ export function applyStreamEventToMessage(
 
   if (ev.type === "thinking" || ev.type === "tool") {
     const curActivity = Array.isArray(msg.metadata?.activity) ? msg.metadata.activity : [];
-    const nextActivity = upsertActivityItem(curActivity, ev.data, ev.type);
+    const nextActivity = upsertActivityItem(curActivity, ev.data, ev.type, MAX_ACTIVITY_ITEMS, receivedAt);
     const parsedCtx = parseContextUsage(ev.data.contextUsage, msg.agent);
     if (nextActivity === curActivity && !parsedCtx) return { msg };
     return {

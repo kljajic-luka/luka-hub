@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { FinishedStamp } from "../src/components/FinishedStamp.tsx";
+import { RunFooter } from "../src/components/thread/RunFooter.tsx";
 import {
   finishedAtMs,
   finishKind,
@@ -45,9 +45,10 @@ describe("finished stamp under an agent reply", () => {
     expect(finishKind({ error: "rate limited" })).toBe("failed");
   });
 
-  it("renders a machine-readable time element", () => {
-    const html = renderToStaticMarkup(createElement(FinishedStamp, { atMs: at, kind: "finished" }));
+  it("renders the run footer as a machine-readable time element (ADR 0048 C1)", () => {
+    const html = renderToStaticMarkup(createElement(RunFooter, { kind: "finished", workedMs: 4 * min, finishedAtMs: at, files: [] }));
     expect(html).toContain(`dateTime="${new Date(at).toISOString()}"`);
-    expect(html).toMatch(/Finished .+ · /);
+    expect(html).toMatch(/Worked for 4m · /);
+    expect(html).toMatch(/title="Finished .+ · /);
   });
 });

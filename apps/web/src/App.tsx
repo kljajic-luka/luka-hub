@@ -251,6 +251,8 @@ import { examplePrompts, sampleTask } from "./utils/firstRun.ts";
 import { hapticFor, hasNativeApp } from "./utils/haptics.ts";
 import { PointNoteLayer } from "./components/PointNoteLayer.tsx";
 import { applyStreamEventToMessage } from "./utils/streamReducer.ts";
+import { useThreadDensity } from "./hooks/useThreadDensity.ts";
+import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
   mergeActiveRunLists,
@@ -588,6 +590,7 @@ export function App() {
     navigateToHistory,
     preserveAnchorDuringToggle
   } = useThreadScrollLock(activeViewKey, messages.length > 0);
+  const { density, setDensity } = useThreadDensity(activeViewKey);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
   const activeThreadRun = activeThreadId ? runsByThread[activeThreadId] : undefined;
@@ -4516,6 +4519,10 @@ export function App() {
                 )}
               </button>
 
+              {viewMode === "thread" && activeThreadId && messages.length > 0 && (
+                <DensityToggle density={density} onChange={setDensity} />
+              )}
+
               {viewMode === "thread" && changedCount > 0 && (
                 <button
                   type="button"
@@ -4770,6 +4777,7 @@ export function App() {
                   ) : (
                     <MessageList
                       messages={messages}
+                      density={density}
                       onRunFooterSeen={handleRunFooterSeen}
                       pendingGrokRequests={pendingGrokRequests}
                       personas={personas}
