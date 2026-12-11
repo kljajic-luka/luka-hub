@@ -3,18 +3,21 @@ import type { ThreadBatonState } from "../types.ts";
 
 const BUDGET_PRESETS = [4, 8, 12] as const;
 
+/**
+ * The strip is for agent-to-agent loops only. A plain reply from the session
+ * agent uses one turn (turnsUsed 1) and already shows the normal streaming
+ * indicator, so the strip waits for a real handoff: a second turn, a Grok
+ * persona on the way, the cap being hit, or a baton Luka switched off.
+ */
 export function shouldShowBatonStrip(baton: ThreadBatonState | null | undefined): boolean {
   if (!baton) return false;
-  if (
-    baton.status === "running" ||
-    baton.status === "waiting_grok" ||
-    baton.status === "budget_exhausted" ||
-    baton.status === "stopped" ||
-    baton.status === "error"
-  ) {
-    return true;
+  if (baton.status === "waiting_grok" || baton.status === "budget_exhausted") return true;
+  // Stop on the strip disables the baton; keep the strip so it can be enabled again.
+  if (baton.status === "stopped") return !baton.enabled || baton.turnsUsed > 1;
+  if (baton.status === "running" || baton.status === "error" || baton.status === "paused_luka") {
+    return baton.turnsUsed > 1;
   }
-  return baton.status === "paused_luka" && baton.turnsUsed > 0;
+  return false;
 }
 
 export function formatBatonSpeakerLabel(speaker: string | null | undefined): string {
