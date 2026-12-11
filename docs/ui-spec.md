@@ -254,6 +254,16 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Motion:** only a pointer click on the toolbar button animates the width, with `--dur-inspector` (0.3 s) and `--ease-inspector`; keys, drags and Reduce Motion are instant. The feel session owns the curve.
 - **Proof:** the craft gate's `inspector` check (enforced): ⌥⌘I opens at 340 px with no running animation, the handle's arrow keys widen it, a reload keeps open and width for the project, ⌥⌘I closes with no animation, and a toolbar click runs the spring.
 
+### Session overview (ADR 0048 D2, report 5.4)
+- **Default view:** the inspector opens on **Session**, four cards with a live headline each, in ⌥⌘1–4 order (`components/inspector/SessionOverview.tsx`, headlines in `utils/inspectorOverview.ts`):
+  - **Changes:** `+120 −34` and "6 files · 2 in last turn" (· "3 commits to merge" on a worktree branch). The counts are the git status's per-file numbers, which the server reads from `git diff --numstat` (staged and unstaged) plus untracked files by line. "Last turn" is the newest finished assistant turn's `changedFiles`.
+  - **Files:** the count, plus the three newest outputs as an icon or thumbnail and a name.
+  - **Context:** the same % and ring as the composer's context meter, plus "84K of 200K · 3 memory files".
+  - **Health:** one dot and one line. "All OK · 2 agents running", or the worst problem in plain words: a failed last run or a blocked `gh` (red), or this thread's agent being unavailable, an active rate limit, or context ≥ 80% (bright grey; amber stays reserved for Needs you). Agents the thread doesn't use don't count.
+- **Drill-in:** a card opens its detail with "‹ Session" and the title in the header. Esc (focus in the inspector, not in a field) goes back and doesn't reach the thread's Esc-to-stop. Health's detail lists the problems first, then the running agents with Stop.
+- **States:** while loading, the cards keep their height and only the Changes number shimmers. With nothing at all: "Nothing yet. Changes, files and context from this thread appear here."
+- **Proof:** the craft gate's `inspector-overview` check (enforced) compares the Changes card with `git diff HEAD --numstat` on the fixture repo, wants Health to be one line reading "All OK" when every agent is available, and the four cards to fit in 600 px (276 px at 1440).
+
 ### Frontend stack
 - React 19 + Vite 6 + TypeScript + Tailwind 4 + Radix (`Popover`, `Dialog`); vendor chunks split into `react` and `markdown` (react-markdown, Streamdown, marked, remend).
 - iOS PWA: `100dvh`, safe-area insets applied once (top bar, composer, sheets), `apple-touch-icon` PNG, a pre-paint theme script (no flash), and a system-aware default theme.

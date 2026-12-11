@@ -1,4 +1,4 @@
-import { Bell, ChevronRight, Moon, Plus, RefreshCw, Sparkles, Sun, UploadCloud, X, Zap } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, Moon, Plus, RefreshCw, Sparkles, Sun, UploadCloud, X, Zap } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   fetchNotificationSettings,
@@ -34,15 +34,33 @@ import {
 } from "../utils/notifications.ts";
 import { hasNativeSettingsBridge, openNativeSettings } from "../utils/nativeVoice.ts";
 import { CompanionSetting } from "./CompanionSetting.tsx";
-import type { InspectorDetailView } from "../utils/inspectorPrefs.ts";
+import type { ChangesSummary, ContextSummary, HealthSummary } from "../utils/inspectorOverview.ts";
+import type { InspectorDetailView, InspectorView } from "../utils/inspectorPrefs.ts";
+import { SessionOverview } from "./inspector/SessionOverview.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { OutputCard } from "./OutputCard.tsx";
 
 export type InspectorTab = InspectorDetailView;
 
+const VIEW_TITLES: Record<InspectorDetailView, string> = {
+  changes: "Changes",
+  files: "Files",
+  context: "Context",
+  health: "Health"
+};
+
 interface InspectorPanelProps {
-  tab: InspectorTab;
-  onTabChange: (tab: InspectorTab) => void;
+  view: InspectorView;
+  onViewChange: (view: InspectorView) => void;
+  /** The Session overview's headlines (ADR 0048 D2). */
+  overview: {
+    changes: ChangesSummary | null;
+    context: ContextSummary;
+    health: HealthSummary;
+    /** Runs going in this project, for Health: agent, thread and start time. */
+    running: { id: string; agent: string; title: string; startedAt: string }[];
+  };
+  onStopRun?: (runId: string) => void;
   contextData: ContextPayload | null;
   decisions: DecisionRecord[];
   lessons: LessonRecord[];
@@ -115,8 +133,10 @@ function FilePath({ path }: { path: string }) {
 }
 
 export function InspectorPanel({
-  tab,
-  onTabChange,
+  view,
+  onViewChange,
+  overview,
+  onStopRun,
   contextData,
   decisions,
   lessons,
@@ -234,34 +254,38 @@ export function InspectorPanel({
     outputFilter === "all" ? outputs : outputs.filter((o) => o.kind === outputFilter);
 
   return (
-    <div data-craft="inspector" className="flex h-full flex-col bg-surface-sidebar">
-      {/* Tabs */}
-      <div className="flex items-center gap-2 px-3 pb-2 pt-3">
-        <div className="segmented flex-1" role="tablist" aria-label="Inspector">
-          {(
-            [
-              { id: "changes", label: "Changes", count: changedCount },
-              { id: "files", label: "Files", count: outputs.length },
-              { id: "context", label: "Context", count: 0 },
-              { id: "health", label: "Health", count: 0 }
-            ] as const
-          ).map((item) => (
+    <div
+      data-craft="inspector"
+      data-view={view}
+      className="flex h-full flex-col bg-surface-sidebar"
+      onKeyDown={(e) => {
+        // Esc in a drill-in goes back to the overview, and doesn't reach the thread's Esc-to-stop.
+        if (e.key !== "Escape" || view === "overview" || e.defaultPrevented) return;
+        const t = e.target as HTMLElement;
+        if (t.closest("input, textarea, select, [contenteditable=true]")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onViewChange("overview");
+      }}
+    >
+      {/* Header: "Session" on the overview, "‹ Session  Changes" in a drill-in (Esc goes back). */}
+      <div className="flex h-[52px] shrink-0 items-center gap-1 px-3">
+        {view === "overview" ? (
+          <h2 className="min-w-0 flex-1 truncate px-1 text-ui font-semibold text-fg">Session</h2>
+        ) : (
+          <>
             <button
-              key={item.id}
               type="button"
-              role="tab"
-              aria-selected={tab === item.id}
-              data-active={tab === item.id ? "true" : undefined}
-              onClick={() => onTabChange(item.id)}
-              className="min-w-0 flex-1 justify-center whitespace-nowrap !px-1.5"
+              onClick={() => onViewChange("overview")}
+              aria-keyshortcuts="Escape"
+              className="btn btn-ghost btn-sm min-h-[44px] !px-1.5 text-fg-3 lg:min-h-0"
             >
-              {item.label}
-              {item.count > 0 && (
-                <span className="text-caption tabular-nums text-fg-3">{item.count}</span>
-              )}
+              <ChevronLeft className="h-4 w-4" />
+              Session
             </button>
-          ))}
-        </div>
+            <h2 className="min-w-0 flex-1 truncate text-ui font-semibold text-fg">{VIEW_TITLES[view]}</h2>
+          </>
+        )}
         {onClose && (
           <button type="button" onClick={onClose} aria-label="Close inspector" className="btn-icon btn-icon-sm">
             <X className="h-4 w-4" />
@@ -270,7 +294,18 @@ export function InspectorPanel({
       </div>
 
       <div className="safe-pb flex-1 space-y-6 overflow-y-auto thin-scroll px-4 pt-3">
-        {tab === "context" && (
+        {view === "overview" && (
+          <SessionOverview
+            changes={overview.changes}
+            isRepo={contextData?.workspace.kind === "repo"}
+            outputs={outputs}
+            context={overview.context}
+            health={overview.health}
+            onOpen={onViewChange}
+          />
+        )}
+
+        {view === "context" && (
           <>
             <button
               type="button"
@@ -530,7 +565,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "files" && (
+        {view === "files" && (
           <>
             <div className="flex flex-wrap gap-1.5">
               {(
@@ -570,7 +605,7 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "changes" && (
+        {view === "changes" && (
           <>
             {contextData?.workspace.kind !== "repo" ? (
               <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
@@ -626,8 +661,45 @@ export function InspectorPanel({
           </>
         )}
 
-        {tab === "health" && (
+        {view === "health" && (
           <>
+            {overview.health.problems.length > 0 && (
+              <Section title="Problems">
+                <Group>
+                  {overview.health.problems.map((p) => (
+                    <Row key={p.text}>
+                      <span className="flex min-w-0 items-start gap-2.5">
+                        <span className={`dot mt-[7px] ${p.tone === "error" ? "bg-danger" : "bg-fg"}`} />
+                        <span className={`min-w-0 [overflow-wrap:anywhere] ${p.tone === "error" ? "text-danger-fg" : "text-fg-2"}`}>{p.text}</span>
+                      </span>
+                    </Row>
+                  ))}
+                </Group>
+              </Section>
+            )}
+
+            {overview.running.length > 0 && (
+              <Section title="Running" aside={overview.running.length}>
+                <Group>
+                  {overview.running.map((r) => (
+                    <Row key={r.id}>
+                      <span className="min-w-0">
+                        <span className="block truncate text-fg">{r.title}</span>
+                        <span className="block text-meta text-fg-3">
+                          {r.agent} · started {formatRelativeTime(r.startedAt)}
+                        </span>
+                      </span>
+                      {onStopRun && (
+                        <button type="button" onClick={() => onStopRun(r.id)} className="btn btn-ghost btn-sm min-h-[44px] shrink-0 lg:min-h-0">
+                          Stop
+                        </button>
+                      )}
+                    </Row>
+                  ))}
+                </Group>
+              </Section>
+            )}
+
             <Section title="Agents">
               <Group>
                 {(telemetry?.agents ?? []).map((a) => (
