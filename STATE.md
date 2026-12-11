@@ -1,8 +1,9 @@
 # State
 
-Updated: 2026-12-10T23:30:00.000Z
+Updated: 2026-12-11T10:20:00.000Z
 
 ## Done
+- **Projects in the morning brief (ADR 0046, 2026-12-11, Claude Code, `feat/company-brief-section`):** the 07:15 brief opens with a section per project ("Mali Ritam: 2 new", the proposals, one screenshot) and the push attaches the picture and opens the project. Checked in the browser on a throwaway hub with the real sweep of 3a83943; whether ntfy on the iPhone shows the picture is unverified.
 - **Sweeps run in the hub (ADR 0046, 2026-12-11, Claude Code, `feat/company-sweep-scheduler`):** the hub sweeps Mali Ritam itself at 02:30, retries a machine failure once, then pushes "Mali Ritam sweep broke" and files a hub finding. It removes the slice 1 launchd job when it takes over; `setup:launchd --company` is gone.
 - **Pushes open the LukaHub app (2026-12-11, Claude Code, `feat/push-open-in-app`):** `HUB_PUSH_OPEN=app` makes every push's Open link (brief, threads, auto-runs) a `lukahub://` link, which the iPhone app already routes; Approve and Merge stay on `HUB_PUBLIC_URL`. A test push with `lukahub://brief/2026-12-11` opened the app on Luka's iPhone. Set on the mini's `.env`; takes effect at the hub's next restart (Update now).
 - **Project company, slice 1 (ADR 0045, 2026-12-11, Claude Code, `feat/company-ios-sweep`):** Mali Ritam is the hub's first project target. A nightly iOS QA sweep (`npm run company -- sweep maliritam`, launchd job `--company` at 02:37) runs the visual QA matrix, app tour and accessibility audit on a fresh worktree of main, proposes failing tests and a broken build into the new `company_findings` table (Go / Later / Never statuses, apart from the hub's queue), and keeps the screenshots as main's baseline. Luka's round 3 answers are in the ADR: build now, tests plus a screenshot diff, weekly PM pitches, the agent picks 5 competitors. Tested with fixtures only: this MacBook has no Xcode and no Mali Ritam clone.

@@ -49,6 +49,11 @@ Push and the brief need no setup: they already run on the mini.
 - The hub removes the slice 1 launchd job as it takes over, so there is never a night with both or neither. `setup:launchd --company` is gone.
 - The project's build and tests no longer see the hub's tokens, keys or webhooks.
 
+### In the morning brief (2026-12-11)
+
+- Each project gets the first section of the brief: how many proposals are new, up to three of them, what the last sweep did, and one screenshot from main's newest baseline. The headline reads "Mali Ritam: N new".
+- When a project has proposals, tapping the push opens the project (`hubLink`), the screenshot is attached to the push, and "Open brief" is still a button. The picture is served by the hub at `/api/company/<project>/shots/<sha>/<file>`, so it needs `HUB_PUBLIC_URL`; with `HUB_TOKEN` set the phone could not fetch it.
+
 ## Open questions
 
 - The quiet window's exact times (proposal: updates from 01:30, sweeps from 02:30).
