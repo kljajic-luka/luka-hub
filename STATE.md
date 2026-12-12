@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-12T21:09:32.000Z
+Updated: 2026-12-12T22:12:00.000Z
 
 ## Done
+- **Engineering at Scale (2026-12-12)** ADR 0062, read-only merge observation, with audit and Phase 2 kickoff. Enforcement awaits Luka.
 - **Tidy up v3 plan (2026-12-12, `docs/tidy-up-clean-and-frame-plan`)** ADR 0061, amends 0047. The model cleans the words, code builds the frame, one streamed Sonnet call on the subscription. Nine decisions, five slices. No code yet.
 - **Measure and clock (2026-12-12, `feat/measure-and-clock`)** Agents plan slice c, ADR 0057. Warm or cold with the cause, the hub's own calls today in Usage, a one-shot reset clock and one gate for hub turns.
-- **Claude reconnect (2026-12-12)** ADR 0060. Personal login check, inline browser handoff and optional one-time code. Drafts stay local. No replay.
 
 Older entries and full text: `docs/archive/state-log.md`
 

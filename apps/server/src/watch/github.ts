@@ -28,7 +28,7 @@ export class GitHubError extends Error {
 
 export interface GitHubClientOptions {
   token?: string;
-  store: WatchStore;
+  store: Pick<WatchStore, "getHttpCache" | "putHttpCache">;
   fetch?: FetchLike;
   apiBase?: string;
   timeoutMs?: number;
