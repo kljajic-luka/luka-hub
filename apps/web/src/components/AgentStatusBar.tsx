@@ -23,6 +23,7 @@ import {
   toneDotClass
 } from "../utils/format.ts";
 import { PERSONA_AGENT, PERSONA_ENGINE_OPTIONS, isPersonaSelection } from "../utils/personas.ts";
+import type { ModelChangeHint } from "../utils/sendHints.ts";
 
 interface AgentStatusBarProps {
   selectedAgent: string;
@@ -58,6 +59,8 @@ interface AgentStatusBarProps {
    * the agent name, and the pickers move into the agent sheet (ADR 0021).
    */
   compactLabel?: string | null;
+  /** Set inside a warm thread over the threshold (agents plan, slice d): thinking is listed first. */
+  modelHint?: ModelChangeHint | null;
 }
 
 const AGENT_ORDER = ["claude", "antigravity", "codex", "grok"] as const;
@@ -92,7 +95,8 @@ export function AgentStatusBar({
   pickers,
   onPickModel,
   onPickEffort,
-  compactLabel
+  compactLabel,
+  modelHint
 }: AgentStatusBarProps) {
   const grokChipLabel = (selectedPersona || "pm").toUpperCase();
   const isEditLocked = workspaceKind === "brain" || workspaceKind === "scratch";
@@ -224,10 +228,7 @@ export function AgentStatusBar({
               if (activeSnap && onPickModel && onPickEffort) {
                 const currentModel = activeSnap.models.find((m) => m.id === activeSnap.selection.model);
                 const efforts = currentModel?.efforts ?? [];
-                return (
-                  <div className="sm:hidden">
-                    <div className="menu-label">Model &amp; thinking</div>
-                    <div className="space-y-1.5 px-2 pb-2">
+                const modelRow = (
                       <div className="flex flex-wrap gap-1">
                         {activeSnap.models.map((m) => {
                           const active = m.id === activeSnap.selection.model;
@@ -247,7 +248,8 @@ export function AgentStatusBar({
                           );
                         })}
                       </div>
-                      {efforts.length > 0 && (
+                );
+                const effortRow = efforts.length > 0 && (
                         <div className="flex flex-wrap gap-1">
                           {efforts.map((eff) => {
                             const active = eff === activeSnap.selection.effort;
@@ -267,7 +269,14 @@ export function AgentStatusBar({
                             );
                           })}
                         </div>
-                      )}
+                      );
+                return (
+                  <div className="sm:hidden">
+                    <div className="menu-label">{modelHint ? "Thinking & model" : "Model & thinking"}</div>
+                    <div className="space-y-1.5 px-2 pb-2">
+                      {modelHint && <p data-model-hint className="text-caption leading-snug text-fg-3">{modelHint.note}</p>}
+                      {modelHint ? effortRow : modelRow}
+                      {modelHint ? modelRow : effortRow}
                     </div>
                     <div className="menu-sep" />
                   </div>

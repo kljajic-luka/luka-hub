@@ -91,9 +91,11 @@ import {
   useAccounts
 } from "./components/AccountControls.tsx";
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
+import { ColdThreadHint, useSendHints } from "./components/SendHints.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { sendTargets } from "./utils/sendTargets.ts";
+import { wallTarget } from "./utils/quotaWall.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
@@ -170,6 +172,7 @@ const LazyOutputPreviewModal = lazy(() =>
   import("./components/OutputPreviewModal.tsx").then((m) => ({ default: m.OutputPreviewModal }))
 );
 import type {
+  AccountAgentId,
   ActiveChainState,
   AutoRunState,
   AuthIdentity,
@@ -214,6 +217,7 @@ import {
 } from "./utils/dayOne.ts";
 import { installSoundsBridge, playSound, setSoundsEnabled, soundsEnabled } from "./utils/sounds.ts";
 import {
+  capacityBanner,
   capacityTrigger,
   loadDismissedCapacityKeys,
   rankCapacityOptions,
@@ -583,6 +587,7 @@ export function App() {
   const [capacityBusyId, setCapacityBusyId] = useState<string | null>(null);
   const [dismissedCapacityKeys, setDismissedCapacityKeys] = useState<string[]>(() => loadDismissedCapacityKeys());
   const [dismissedNudgeKey, setDismissedNudgeKey] = useState<string | null>(null);
+  const [dismissedColdKey, setDismissedColdKey] = useState<string | null>(null);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
   // Publish queue transitions before releasing the send guard so an older effect cannot resend an item.
   const queuedPromptsRef = useRef<QueuedPrompt[]>(queuedPrompts);
@@ -3916,8 +3921,21 @@ export function App() {
       }),
     [accountsState.accounts, activeThread, messages, selectedAgent]
   );
+  const agentAvailable = useCallback(
+    (id: AccountAgentId) => telemetry?.agents.find((a) => a.id === id)?.available ?? false,
+    [telemetry?.agents]
+  );
+  /** The engine with the most room besides `from` (agents plan, slice d). */
+  const quotaTargetFor = useCallback(
+    (from: string) => wallTarget({ from, accounts: accountsState.accounts, isAvailable: agentAvailable }),
+    [accountsState.accounts, agentAvailable]
+  );
+  const capacityStrip = useMemo(
+    () => (capacityAlert ? capacityBanner(capacityAlert, capacityOptions, quotaTargetFor(capacityAlert.agent)) : null),
+    [capacityAlert, capacityOptions, quotaTargetFor]
+  );
   const showCapacityBanner =
-    capacityAlert !== null && !busy && !dismissedCapacityKeys.includes(capacityAlert.dismissKey);
+    capacityAlert !== null && Boolean(capacityStrip?.show) && !busy && !dismissedCapacityKeys.includes(capacityAlert.dismissKey);
 
   const dismissCapacityBanner = useCallback(() => {
     if (!capacityAlert) return;
@@ -4090,6 +4108,30 @@ export function App() {
       selectedAgent,
       setSelectedAgentForThread
     ]
+  );
+
+  /**
+   * The out-of-usage card's Continue and Try again (agents plan, slice d). The hub composed the
+   * request, with what the stopped turn had already done; the thread moves with the turn.
+   */
+  const handleQuotaSend = useCallback(
+    (errMsg: ThreadMessage, agent: AccountAgentId, promptText: string) => {
+      const targetThread = threadsRef.current.find((t) => t.id === errMsg.threadId);
+      if (!targetThread || runsByThreadRef.current[targetThread.id]) return;
+      void runStreamingTurn({
+        promptText,
+        agent,
+        threadId: targetThread.id,
+        workspaceId: targetThread.workspaceId,
+        mode: targetThread.mode,
+        switchAgent: true,
+        onAccepted: () => {
+          setSelectedAgentForThread(targetThread.id, agent);
+          setThreads((prev) => prev.map((t) => (t.id === targetThread.id ? { ...t, activeAgent: agent } : t)));
+        }
+      });
+    },
+    [runStreamingTurn, setSelectedAgentForThread]
   );
 
   /** ADR 0048 A5: the run footer was on screen for a second, so a finished or failed run is reviewed. */
@@ -4335,6 +4377,10 @@ export function App() {
     !busy &&
     currentNudgeKey !== null &&
     dismissedNudgeKey !== currentNudgeKey;
+  // Guards before a costly send (agents plan, slice d): hints only, Send is never blocked.
+  const sendHints = useSendHints(activeThread, selectedAgent);
+  const showColdHint =
+    sendHints.cold !== null && !busy && !showContextNudge && dismissedColdKey !== sendHints.cold.key;
   const threadQueue = activeThreadId
     ? queuedPrompts.filter((q) => q.threadId === activeThreadId)
     : [];
@@ -5310,6 +5356,8 @@ export function App() {
                       distilling={distillBusy}
                       onOpenMascotLab={mascotLabAllowed ? openMascotLab : undefined}
                       onRunErrorAction={handleRunErrorAction}
+                      quotaTargetFor={quotaTargetFor}
+                      onQuotaSend={handleQuotaSend}
                       onSaveWhatWeLearned={handleSaveWhatWeLearned}
                       onAnswerQuestions={handleAnswerQuestions}
                       sendTargets={questionSendTargets}
@@ -5440,10 +5488,11 @@ export function App() {
                   )
                 )}
 
-                {showCapacityBanner && capacityAlert && (
+                {showCapacityBanner && capacityAlert && capacityStrip && (
                   <CapacitySwitcherBanner
                     trigger={capacityAlert}
-                    options={capacityOptions}
+                    options={capacityStrip.options}
+                    note={capacityStrip.note}
                     busyId={capacityBusyId}
                     onPick={(o) => void handlePickCapacity(o)}
                     onDismiss={dismissCapacityBanner}
@@ -5475,6 +5524,15 @@ export function App() {
                       </button>
                     </div>
                   </div>
+                )}
+
+                {showColdHint && sendHints.cold && (
+                  <ColdThreadHint
+                    hint={sendHints.cold}
+                    working={compacting}
+                    onFresh={() => void handleCompactSession()}
+                    onDismiss={() => setDismissedColdKey(sendHints.cold?.key ?? null)}
+                  />
                 )}
 
                 {activeAutoRun && (
@@ -5611,10 +5669,11 @@ export function App() {
                       compactLabel={showAccountControls ? compactSelectionLabel(accountsState, selectedAgent) : null}
                       onPickModel={(agent, model) => void accountsState.select(agent, { model })}
                       onPickEffort={(agent, effort) => void accountsState.select(agent, { effort })}
+                      modelHint={busy ? null : sendHints.modelChange}
                       pickers={
                         showAccountControls ? (
                           <>
-                            <ModelPicker state={accountsState} selectedAgent={selectedAgent} />
+                            <ModelPicker state={accountsState} selectedAgent={selectedAgent} hint={busy ? null : sendHints.modelChange} />
                             <ThinkingPicker state={accountsState} selectedAgent={selectedAgent} />
                           </>
                         ) : null

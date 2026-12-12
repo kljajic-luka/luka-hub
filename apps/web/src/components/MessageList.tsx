@@ -23,6 +23,7 @@ import { useProseReveal } from "../hooks/useProseReveal.ts";
 import { noteTurnRender } from "../craft/renderProbe.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
+  AccountAgentId,
   AgyAccountInfo,
   FileChangeSummary,
   PersonaInfo,
@@ -38,6 +39,7 @@ import { loadCommandRuns } from "../utils/commandRuns.ts";
 import { QuestionReceipt } from "./QuestionReceipt.tsx";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { RunErrorAction } from "../utils/runErrors.ts";
+import type { WallTarget } from "../utils/quotaWall.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { summarizePlanTodos } from "../utils/planChecklist.ts";
@@ -112,6 +114,9 @@ interface MessageListProps {
   alreadyDistilled?: boolean;
   distilling?: boolean;
   onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
+  /** Out of usage (agents plan, slice d): the best engine to carry a stopped request on, and how it is sent. */
+  quotaTargetFor?: (from: string) => WallTarget | null;
+  onQuotaSend?: (msg: ThreadMessage, agent: AccountAgentId, prompt: string) => void;
   onSaveWhatWeLearned?: () => void;
   onAnswerQuestions: (
     threadId: string,
@@ -184,6 +189,10 @@ interface MessageRowProps {
   alreadyDistilled?: boolean;
   distilling?: boolean;
   onRunErrorAction?: (msg: ThreadMessage, action: RunErrorAction) => void;
+  /** The message is the last one in the thread. */
+  isLastMessage?: boolean;
+  quotaTargetFor?: (from: string) => WallTarget | null;
+  onQuotaSend?: (msg: ThreadMessage, agent: AccountAgentId, prompt: string) => void;
   onSaveWhatWeLearned?: () => void;
   threadMode?: ThreadMode;
   kickoffBuildStarted?: boolean;
@@ -243,6 +252,9 @@ const MessageRow = memo(function MessageRow({
   alreadyDistilled,
   distilling,
   onRunErrorAction,
+  isLastMessage,
+  quotaTargetFor,
+  onQuotaSend,
   onSaveWhatWeLearned,
   threadMode = "ask",
   kickoffBuildStarted = false,
@@ -327,6 +339,11 @@ const MessageRow = memo(function MessageRow({
           <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>
           </div>
+          {meta.sentAfterReset && (
+            <div data-sent-after-reset className="mt-1 text-caption text-fg-3">
+              Sent by the hub after the usage limit reset
+            </div>
+          )}
           <div className="sent-actions reveal-on-hover flex">
             <button
               type="button"
@@ -566,6 +583,14 @@ const MessageRow = memo(function MessageRow({
           agyAccounts={agyAccounts}
           activeAgySlot={activeAgySlot}
           busy={busy}
+          wall={meta.error && quotaTargetFor && onQuotaSend ? {
+            threadId: msg.threadId,
+            messageId: msg.id,
+            isLast: Boolean(isLastMessage),
+            hasWait: Boolean(meta.resetWait),
+            target: quotaTargetFor(msg.agent ?? ""),
+            onSend: (agent, prompt) => onQuotaSend(msg, agent, prompt)
+          } : undefined}
           onAction={(action) => {
             if (action.id === "continue_session" && onContinueInterrupted) {
               void onContinueInterrupted(meta.interruptedPrompt);
@@ -953,6 +978,8 @@ export function MessageList({
   alreadyDistilled,
   distilling,
   onRunErrorAction,
+  quotaTargetFor,
+  onQuotaSend,
   onSaveWhatWeLearned,
   onAnswerQuestions,
   sendTargets,
@@ -990,6 +1017,7 @@ export function MessageList({
     if (runCommands) void loadCommandRuns(runCommands.threadId);
   }, [runCommands]);
   const stableRunErrorAction = useStable(onRunErrorAction);
+  const stableQuotaSend = useStable(onQuotaSend);
   const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
   const stableStartKickoffStep = useStable(onStartKickoffStep);
   const stableAnswerQuestions = useStable(onAnswerQuestions)!;
@@ -1169,6 +1197,10 @@ export function MessageList({
             alreadyDistilled={alreadyDistilled}
             distilling={distilling}
             onRunErrorAction={stableRunErrorAction}
+            // Only a failed turn reads these, so a usage poll leaves the other turns alone.
+            isLastMessage={msg.metadata?.error ? idx === messages.length - 1 : undefined}
+            quotaTargetFor={msg.metadata?.error ? quotaTargetFor : undefined}
+            onQuotaSend={msg.metadata?.error ? stableQuotaSend : undefined}
             onSaveWhatWeLearned={stableSaveWhatWeLearned}
             threadMode={threadMode}
             kickoffBuildStarted={

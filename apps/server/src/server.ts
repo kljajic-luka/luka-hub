@@ -7680,7 +7680,7 @@ export function createAppServer(deps: AppServerDeps) {
     // The clock waits only for a reset the provider itself reported.
     const waitNote = !request ? "The hub found no request to send again."
       : index !== messages.length - 1 ? "The thread has moved on."
-        : !clock || !found || !row?.resetsAt || row.confidence !== "reported" ? "The provider has not said when this limit resets, so the hub cannot wait for it."
+        : !clock || !found || !row?.resetsAt || row.confidence !== "reported" ? "The provider has not confirmed when this limit resets, so the hub cannot wait for it."
           : row.resetsAt <= now ? "This limit has already reset." : null;
     return {
       thread, failed, agent, request, reading, wait, waitNote, clock,

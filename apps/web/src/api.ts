@@ -1,4 +1,5 @@
 import type { IntentCard, TidyChip } from "./utils/promptTidy.ts";
+import type { QuotaWallView } from "./utils/quotaWall.ts";
 import type {
   AccountAgentId,
   ProjectColor,
@@ -361,6 +362,20 @@ export async function resetThreadSession(id: string, agent?: string): Promise<Th
     }
   );
   return data.thread;
+}
+
+/** The out-of-usage card's state for one failed reply (agents plan, slice d). */
+export async function fetchQuotaWall(threadId: string, messageId: string): Promise<QuotaWallView> {
+  return apiJson(`/api/threads/${encodeURIComponent(threadId)}/quota-wall/${encodeURIComponent(messageId)}`);
+}
+
+/** Wait for reset: the hub keeps the request and sends it once, one minute after the limit reopens. */
+export async function waitForReset(threadId: string, messageId: string): Promise<QuotaWallView> {
+  return apiJson(`/api/threads/${encodeURIComponent(threadId)}/quota-wall/${encodeURIComponent(messageId)}/wait`, { method: "POST" });
+}
+
+export async function cancelResetWait(threadId: string, messageId: string): Promise<QuotaWallView> {
+  return apiJson(`/api/threads/${encodeURIComponent(threadId)}/quota-wall/${encodeURIComponent(messageId)}/wait`, { method: "DELETE" });
 }
 
 export async function compactThreadSession(

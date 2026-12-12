@@ -337,7 +337,7 @@ describe("the out-of-usage card on a thread", () => {
     const { wall, call } = await setup({ reading: false });
     const view = (await call("GET", wall)).json;
     // The error's own "resets 3:45pm" is shown, but only as unconfirmed.
-    expect(view).toMatchObject({ confirmed: false, wait: null, waitNote: "The provider has not said when this limit resets, so the hub cannot wait for it." });
+    expect(view).toMatchObject({ confirmed: false, wait: null, waitNote: "The provider has not confirmed when this limit resets, so the hub cannot wait for it." });
     expect(typeof view.resetAt).toBe("string");
     const refused = await call("POST", `${wall}/wait`);
     expect(refused.status).toBe(409);
