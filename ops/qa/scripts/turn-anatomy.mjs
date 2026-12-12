@@ -48,6 +48,25 @@ export default async function ({ page, width, assert, control }) {
   await page.waitFor('[data-message-id="qa-a40"]', 10_000);
   await page.sleep(400);
 
+  await control("sent controls paint and hit inside the settled prompt", async () => {
+    const targets = await page.evaluate(`(() => {
+      const row = document.querySelector('[data-message-id="qa-u40"]');
+      const bounds = row.getBoundingClientRect();
+      return [...row.querySelectorAll("button")].map(button => {
+        const { left, top, width, height, bottom, right } = button.getBoundingClientRect();
+        const hits = [[2, 2], [width - 2, 2], [width / 2, height / 2], [2, height - 2], [width - 2, height - 2]]
+          .every(([x, y]) => button.contains(document.elementFromPoint(left + x, top + y)));
+        return { left, right, width, height, hits, inside: bottom <= bounds.bottom && right <= bounds.right };
+      });
+    })()`);
+    assert.equal(targets.length, 2);
+    for (const b of targets) {
+      assert.ok(b.inside && b.hits);
+      if (!desktop) assert.ok(b.width >= 44 && b.height >= 44);
+    }
+    if (!desktop) assert.ok(targets[1].left - targets[0].right >= 8);
+  });
+
   const rowsAbove = `(() => {
     const turn = document.querySelector('[data-message-id="qa-a40"]');
     const prose = turn.querySelector(".md p");
@@ -57,18 +76,17 @@ export default async function ({ page, width, assert, control }) {
   })()`;
   const prose = `document.querySelector('[data-message-id="qa-a40"] .md').innerText`;
 
-  // The new anatomy only exists in the after build; the before shot is the old panel.
-  const hasAnatomy = await page.evaluate(`Boolean(document.querySelector("[data-turn-activity]"))`);
-  if (!hasAnatomy) return;
-
   await control("a 40-tool turn shows at most 3 folded rows above the reply (Normal)", async () => {
     const rows = await page.evaluate(rowsAbove);
     assert.ok(rows.length <= 3, `rows above the reply: ${rows.join(", ")}`);
-    assert.deepEqual(rows, ["thought", "activity", "edits"]);
+    assert.deepEqual(rows, ["edits"]);
     const text = await page.evaluate(`document.querySelector('[data-message-id="qa-a40"]').innerText`);
-    assert.match(text, /Thought for 12s/);
-    assert.match(text, /Explored 16 files, 16 searches · Ran 6 commands · Edited 2 files/);
+    assert.doesNotMatch(text, /Thought for 12s/);
+    assert.doesNotMatch(text, /Explored 16 files, 16 searches · Ran 6 commands · Edited 2 files/);
     assert.match(text, /Worked for 4m 12s/);
+    await page.click("[data-run-footer] button[aria-expanded]");
+    await page.waitFor("[data-turn-activity]", 2000);
+    await page.click("[data-run-footer] button[aria-expanded]");
   });
 
   await control("no assistant paragraph is hidden in any density; ⌃O cycles", async () => {

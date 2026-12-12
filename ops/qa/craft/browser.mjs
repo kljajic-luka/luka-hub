@@ -251,8 +251,7 @@ export async function streamShiftInPage(seconds) {
  * Opens a thread whose history the page's fetch swaps for `turns` turns (the hub is not
  * touched) and times click → the newest turn painted (ADR 0048 C3, report slice 12).
  */
-export async function threadOpenInPage(turns, titleMatch) {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export async function threadOpenInPage(turns, titleMatch, navigation = false) {
   const threads = (await (await fetch("/api/threads")).json()).threads;
   const thread = threads.find((t) => t.title.includes(titleMatch));
   if (!thread) return { error: `no "${titleMatch}" thread` };
@@ -288,8 +287,71 @@ export async function threadOpenInPage(turns, titleMatch) {
   const main = document.querySelector('main[aria-label="Conversation"]');
   const atBottom = main.scrollHeight - main.clientHeight - main.scrollTop <= 28;
   window.fetch = orig;
-  await sleep(0);
-  return { ms, turns, atBottom, rendered: document.querySelectorAll("article[data-message-id]").length };
+  const rendered = () => main.querySelectorAll("article[data-message-id]").length;
+  const first = rendered();
+  const problems = [];
+  const painted = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  if (navigation) {
+    const check = async (index) => {
+      await painted();
+      await painted();
+      const prompt = main.querySelector(`[data-message-id="qa-u${index}"]`);
+      const top = prompt?.getBoundingClientRect().top - main.getBoundingClientRect().top;
+      if (!(top >= 0 && top <= 33)) problems.push(`prompt ${index} landed at ${top}`);
+      if (!document.querySelector(`[aria-label^="Prompt ${index + 1} of "][aria-current=true]`)) problems.push(`wrong highlight for ${index}`);
+    };
+    const step = key => window.dispatchEvent(new window.KeyboardEvent("keydown", { key, altKey: true }));
+    document.querySelector('[aria-label^="Prompt 1 of "]')?.click();
+    await check(0);
+    step("ArrowDown");
+    await check(1);
+    step("ArrowUp");
+    await check(0);
+    document.querySelector('[aria-label^="Prompt 215 of "]')?.click();
+    await check(214);
+    return { problems };
+  }
+  window.__craftRenders = Object.fromEntries([...main.querySelectorAll("[data-message-id]")].map(el => [el.dataset.messageId, 1]));
+  const tasks = [];
+  const observer = new PerformanceObserver(list => tasks.push(...list.getEntries()));
+  observer.observe({ type: "longtask" });
+  // As in stream-shift, sample after the application's ResizeObserver has
+  // anchored the frame. A timer can see a React commit before layout.
+  let line;
+  let y;
+  let shift = 0;
+  const ro = new ResizeObserver(() => {
+    if (line) {
+      shift = Math.max(shift, Math.abs(line.getBoundingClientRect().top - y));
+    } else {
+      if (main.scrollHeight - main.clientHeight - main.scrollTop > 28) problems.push("lost pin");
+      if (rendered() > first) {
+        main.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -400 }));
+        main.scrollTop -= 400;
+        const box = main.getBoundingClientRect();
+        line = document.elementFromPoint(box.left + box.width / 2, box.top + 20);
+        if (!line?.closest("[data-message-id]")) problems.push("no message at reader position");
+        y = line.getBoundingClientRect().top;
+      }
+    }
+  });
+  ro.observe(main.firstElementChild);
+  while (rendered() < turns && performance.now() - t0 < 30000) await painted();
+  await painted();
+  ro.disconnect();
+  const full = Math.round(performance.now() - t0);
+  await painted();
+  tasks.push(...observer.takeRecords());
+  observer.disconnect();
+  const long = tasks.filter(t => t.duration > 50).map(t => t.duration);
+  if (long.length) problems.push(`long tasks: ${long.join(", ")} ms`);
+  if (!line) problems.push("no progressive fill to test");
+  if (shift > 0.5) problems.push(`reader moved ${shift}px`);
+  if (rendered() !== turns) problems.push("incomplete history");
+  const repeats = Object.values(window.__craftRenders).filter(count => count > 1).length;
+  delete window.__craftRenders;
+  if (repeats) problems.push(`${repeats} repeated renders`);
+  return { ms, turns, atBottom, rendered: first, full, shift, problems };
 }
 
 /** The composer's controls, left to right, with where each one sits (ADR 0048 C6). */

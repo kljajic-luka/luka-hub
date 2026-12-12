@@ -1,3 +1,4 @@
+import { ClaudeRecovery } from "./ClaudeConnection.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -6,10 +7,12 @@ import {
   fetchAccounts,
   refreshAccount,
   saveAccountSelection,
+  setAutoStart,
   setActiveAgyAccount
 } from "../api.ts";
 import type { CapacityOption } from "../utils/capacity.ts";
 import { activeAgyAccount, pct, quotaRefreshOnPick } from "../utils/capacity.ts";
+import { BackgroundSpend } from "./BackgroundSpend.tsx";
 import { CapacityOptionIcon } from "./CapacitySwitcherBanner.tsx";
 import type {
   AccountAgentId,
@@ -443,7 +446,7 @@ function RefreshButton({
   const title =
     snap.agent === "claude"
       ? `Check Claude usage now. ${snap.quota.refreshCost ?? ""}`.trim()
-      : "Check Antigravity usage now (free, no model turn)";
+      : `Check ${snap.displayName} usage now (free, no model turn)`;
   return (
     <button
       type="button"
@@ -458,13 +461,66 @@ function RefreshButton({
   );
 }
 
+function ResetCheck({ snap, apply }: { snap: AccountSnapshot; apply: AccountsState["apply"] }) {
+  const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState("");
+  const check = snap.resetCheck;
+  const reason = snap.agent === "claude" ? "Needs a personal Claude reading with weekly usage and overage off."
+    : snap.agent === "antigravity" ? "Needs an active Google account and Gemini quota."
+    : "Needs personal ChatGPT Plus with a five-hour window.";
+  const model = snap.agent === "claude" ? "Haiku" : snap.agent === "codex" ? "GPT-6 Luna" : "Gemini Hydrogen";
+  const save = async (enabled: boolean) => {
+    setSaving(true);
+    setError("");
+    try {
+      apply(await setAutoStart(snap.agent, enabled));
+      setConfirming(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Refresh usage and try again.");
+    } finally { setSaving(false); }
+  };
+  return (
+    <div className="mt-1.5 text-caption leading-snug text-fg-3">
+      <label className="flex min-h-8 items-center gap-2 text-fg-2">
+        <input type="checkbox" aria-label={`Auto-start quota window for ${snap.displayName}`}
+          checked={!!check?.automatic} disabled={saving || (!check?.available && !check?.enabled)}
+          onChange={() => check?.automatic ? void save(false) : setConfirming(!confirming)} />
+        Auto-start quota window{snap.agent === "codex" && " · personal Plus profile"}
+        {check?.automatic && <span className="ml-auto">{model}</span>}
+      </label>
+      {!check?.available && !check?.enabled && <p>{reason}</p>}
+      {confirming && (
+        <div className="space-y-1">
+          <p>Send “Reply only OK” with {model} Low now if idle and one minute after eligible resets, including overnight. Uses weekly allowance. A zero cost cannot be guaranteed. Other devices may start the window first.</p>
+          {snap.agent === "antigravity" && <p>Gemini only. Google may save a CLI conversation. First-message activation is unverified.</p>}
+          {snap.agent === "codex" && <p>Kickoff uses only the dedicated personal Plus profile. It can differ from chat. Sign in once with <code>mkdir -p -m 700 ~/.codex-quota &amp;&amp; CODEX_HOME="$HOME/.codex-quota" codex login</code>.</p>}
+          <p>Confirm this is your personal account and paid usage and automatic credit purchases are off.</p>
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-sm" disabled={saving} onClick={() => void save(true)}>Confirm and enable</button>
+            <button type="button" className="btn btn-sm" disabled={saving} onClick={() => setConfirming(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {check?.enabled && !check.automatic && <button type="button" className="btn btn-sm" onClick={() => void save(false)}>Stop read-only checks</button>}
+      {check?.enabled && <p className="tabular-nums">{check.checkAt
+        ? `Next reset ${formatResetAt(new Date(Date.parse(check.checkAt) - 60000).toISOString())} · ${check.automatic ? "Kickoff check" : "Check"} ${formatResetAt(check.checkAt)}`
+        : "Waiting for a new reset"}</p>}
+      {check?.result && <p>Last reset {check.lastReset && formatResetAt(check.lastReset)} · {check.result}</p>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
 /** Full usage for every account and quota group (strip popover + agent menu). */
 export function AccountUsageList({
+  apply,
   accounts,
   refreshing,
   onRefresh,
   highlight
 }: {
+  apply: AccountsState["apply"];
   accounts: AccountSnapshot[];
   refreshing: AccountAgentId | null;
   onRefresh: (agent: AccountAgentId) => void;
@@ -516,6 +572,8 @@ export function AccountUsageList({
               );
             })
           )}
+          {snap.agent === "claude" && <ClaudeRecovery place="usage" />}
+          <ResetCheck snap={snap} apply={apply} />
           {snap.agent === "claude" && snap.quota.source !== "none" && (
             <p className="mt-1.5 text-caption leading-snug text-fg-3">{snap.quota.note}</p>
           )}
@@ -733,10 +791,13 @@ export function UsageHeaderPill({
   selectedAgent,
   capacityOptions = [],
   capacityBusyId = null,
-  onPickCapacity
+  onPickCapacity,
+  openSignal = 0
 }: {
   state: AccountsState;
   selectedAgent: string;
+  /** Counts up when something else asks for the popover (the supervisor's "Open Usage"). */
+  openSignal?: number;
   /** Ranked recovery options for the selected agent (see utils/capacity.ts). */
   capacityOptions?: CapacityOption[];
   capacityBusyId?: string | null;
@@ -749,6 +810,10 @@ export function UsageHeaderPill({
     const t = window.setInterval(() => tick((n) => n + 1), 60_000);
     return () => window.clearInterval(t);
   }, []);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (openSignal > 0) setOpen(true);
+  }, [openSignal]);
   if (!snap || !state.accounts) return null;
 
   const { group, five, week } = windowsOf(snap);
@@ -765,12 +830,13 @@ export function UsageHeaderPill({
     .join(" · ");
 
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"
           title={tooltip}
           aria-label={`${snap.displayName} usage${account ? ` on Google account ${account.label}` : ""}. Show all accounts`}
+          data-usage-pill
           className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
         >
           {account && <AgyAccountBadge label={account.label} active title={account.email ?? undefined} />}
@@ -836,20 +902,21 @@ export function UsageHeaderPill({
           align="end"
           sideOffset={8}
           collisionPadding={12}
-          className="menu anim-pop w-[min(26rem,calc(100vw-24px))] p-1.5"
+          className="menu anim-pop max-h-[var(--radix-popover-content-available-height)] w-[min(26rem,calc(100vw-24px))] overflow-y-auto p-1.5"
         >
           <div className="menu-label">Usage across accounts</div>
           <AccountUsageList
+            apply={state.apply}
             accounts={state.accounts}
             refreshing={state.refreshing}
             onRefresh={(a) => void state.refresh(a)}
             highlight={snap.agent}
           />
+          <BackgroundSpend />
           <GoogleAccountsSection state={state} />
           <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
           <p className="px-3 pb-1.5 pt-1 text-caption leading-snug text-fg-3">
-            Numbers come from each provider: Antigravity from <code>agy usage</code>, Claude from the rate-limit report
-            Claude Code sends with every run.
+            Usage checks are free and send no prompt.
           </p>
         </Popover.Content>
       </Popover.Portal>

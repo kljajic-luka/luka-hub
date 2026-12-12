@@ -3,6 +3,23 @@ import os from "node:os";
 import path from "node:path";
 import { expandHome } from "./workspaces.js";
 
+/**
+ * Where the local capture model is by default: the Qwen3.5-9B Q4_K_M GGUF in the Hugging Face
+ * cache (`hf download unsloth/Qwen3.5-9B-GGUF Qwen3.5-9B-Q4_K_M.gguf`). "" when it isn't there.
+ */
+export function defaultLocalModelPath(home = os.homedir()): string {
+  const snapshots = path.join(home, ".cache", "huggingface", "hub", "models--unsloth--Qwen3.5-9B-GGUF", "snapshots");
+  try {
+    for (const snap of fs.readdirSync(snapshots).sort().reverse()) {
+      const file = path.join(snapshots, snap, "Qwen3.5-9B-Q4_K_M.gguf");
+      if (fs.existsSync(file)) return file;
+    }
+  } catch {
+    // No cache folder: capture reports the model as missing.
+  }
+  return "";
+}
+
 export interface ServerConfig {
   port: number;
   host: string;
@@ -34,6 +51,8 @@ export interface ServerConfig {
   /** Codex through `codex app-server` on Luka's ChatGPT sign-in (ADR 0051 A01). Off with HUB_CODEX=off. */
   codexEnabled: boolean;
   codexBin: string;
+  /** Start a thread's next Codex child ahead of the turn (ADR 0057, slice b2). Off with HUB_CODEX_AHEAD=off. */
+  codexAhead: boolean;
   agyModel: string;
   agyWorkspace: string;
   agyAskMode: string;
@@ -81,6 +100,14 @@ export interface ServerConfig {
   whisperLanguage: string;
   whisperPrompt: string;
   whisperIdleMs: number;
+  /** Local model for walk capture (ADR 0042 decision 9): Qwen3.5-9B GGUF under llama-server. */
+  localModelPath: string;
+  llamaServerBin: string;
+  localModelIdleMs: number;
+  /** File Say-Back records into the brain (HUB_BRAIN_CAPTURE=off turns it off). */
+  brainCaptureFiling: boolean;
+  /** Minutes a brainstorm stays quiet before its Say-Back starts by itself; 0 = only on a tap. */
+  sayBackQuietMinutes: number;
   voiceEnabled: boolean;
   /** ADR 0024: collectors + 07:15 morning brief run only where this is true (the Mac mini). */
   morningBrief: boolean;
@@ -118,6 +145,8 @@ export interface ServerConfig {
   autoRunDailyCap?: number;
   /** How often a run polls its PR's `verify` check (default 30 s). */
   autoRunCiPollSeconds: number;
+  /** AUTO_RUN_FORCE_DRY_RUN=on: every start is a dry run. For a scratch hub that rehearses the supervisor. */
+  autoRunForceDryRun: boolean;
 }
 
 function minutes(raw: string | undefined, fallback: number): number {
@@ -242,6 +271,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     agyBin: process.env.AGY_BIN || "agy",
     codexEnabled: process.env.HUB_CODEX?.trim().toLowerCase() !== "off",
     codexBin: process.env.CODEX_BIN || "codex",
+    codexAhead: process.env.HUB_CODEX_AHEAD?.trim().toLowerCase() !== "off",
     agyModel: process.env.AGY_MODEL ?? "",
     agyWorkspace: path.resolve(expandHome(process.env.AGY_WORKSPACE || hubDir)),
     agyAskMode: process.env.AGY_ASK_MODE || "plan",
@@ -297,6 +327,19 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
       const v = Number.parseInt(process.env.WHISPER_IDLE_MINUTES || "15", 10);
       return Number.isFinite(v) && v >= 0 ? v * 60_000 : 15 * 60_000;
     })(),
+    localModelPath: process.env.LOCAL_MODEL_PATH
+      ? path.resolve(expandHome(process.env.LOCAL_MODEL_PATH))
+      : defaultLocalModelPath(),
+    llamaServerBin: expandHome(process.env.LLAMA_SERVER_BIN || "llama-server"),
+    localModelIdleMs: (() => {
+      const v = Number.parseInt(process.env.LOCAL_MODEL_IDLE_MINUTES || "2", 10);
+      return Number.isFinite(v) && v >= 0 ? v * 60_000 : 2 * 60_000;
+    })(),
+    brainCaptureFiling: process.env.HUB_BRAIN_CAPTURE !== "off",
+    sayBackQuietMinutes: (() => {
+      const v = Number.parseInt(process.env.HUB_SAY_BACK_QUIET_MINUTES || "10", 10);
+      return Number.isFinite(v) && v >= 0 ? v : 10;
+    })(),
     voiceEnabled: process.env.HUB_VOICE !== "false",
     morningBrief: process.env.HUB_MORNING_BRIEF === "true",
     morningBriefTime: process.env.HUB_MORNING_BRIEF_TIME || "07:15",
@@ -340,6 +383,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     autoRunCiPollSeconds: (() => {
       const v = Number.parseInt(process.env.AUTO_RUN_CI_POLL_SECONDS || "30", 10);
       return Number.isFinite(v) && v >= 1 ? Math.min(v, 300) : 30;
-    })()
+    })(),
+    autoRunForceDryRun: process.env.AUTO_RUN_FORCE_DRY_RUN?.trim().toLowerCase() === "on"
   };
 }

@@ -7,6 +7,8 @@ export interface CommandTarget {
   cwd: string;
   folder: string;
   branch: string | null;
+  /** Waits for an agent that is editing the folder (ADR 0058, slice 3). */
+  wait?: (signal: AbortSignal, note: (text: string) => void) => Promise<void>;
 }
 
 const FOLLOW_MS = 20_000;

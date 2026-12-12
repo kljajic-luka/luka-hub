@@ -23,7 +23,7 @@
 | M12 | Escalate doubtful cases to a cheap cloud model with a hard daily cap | open | Listed as keep or drop, not decided (ADR 0024). |
 | M13 | The local agent only proposes; it never starts the large models itself | rejected | ADR 0024: it may dispatch Opus or Gemini within a nightly budget, with draft pull requests as the furthest point. |
 | M14 | Block remote images in cards written from untrusted text | open | The Markdown renderer has no image rule, so a message can load a remote address. Required before the dispatcher (ADR 0024). |
-| M15 | Search with SQLite full-text search, adding vectors only past several thousand records | parked | Nothing indexes the files today. Reopen when: plain-file search often misses a decision that exists, or the records pass 5,000. |
+| M15 | Search with SQLite full-text search, adding vectors only past several thousand records | built | `packages/core/src/brain/brainFts.ts#export function writeBrainFts`, `packages/core/src/brain/brainFts.ts#export function searchBrainFts`. Built 2026-12-12 (ADR 0042 decision 10, ADR 0051 decision 5): `brain_fts` in `~/luka-brain/generated/brain_fts.sqlite`, rebuilt from scratch on every compile, BM25 with title and tags weighted 4x, `private/` and `local_only` never indexed; `npm run brain -- search`. Vectors stay out until the records pass 5,000. |
 | M16 | Prefer Ollama as the runtime | rejected | ADR 0024: hidden cache memory, a structured-output hang and security flaws. |
 | M17 | Buy the 24 GB machine for larger models | rejected | ADR 0024: the 16 GB machine is already owned. |
 | M18 | Adopt OpenClaw, the GitHub MCP server or an agent framework | rejected | The report advises against all three: security record, injection risk and needless weight (ADR 0024). |

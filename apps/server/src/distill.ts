@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { textForAutomatedWrite } from "@luka-ai-hub/core";
 import path from "node:path";
 import {
   RepoHubStore,
@@ -59,13 +60,14 @@ export function buildInteractiveQuestionsHint(): string {
     '    "question": "Short clear question?",',
     '    "multiSelect": false,',
     '    "options": [',
-    '      { "label": "Best option", "reason": "Why this is the strongest choice", "recommended": true },',
-    '      { "label": "Alternative option", "reason": "When to prefer this instead" }',
+    '      { "label": "Best option", "reason": "The concrete benefit and the cost", "recommended": true },',
+    '      { "label": "Alternative option", "reason": "What improves and what you give up" }',
     "    ]",
     "  }",
     "]",
     "```",
-    "Rules: always include at least one `recommended: true` option listed first with a crisp `reason` explaining why; keep 2–4 concise options per question; omit this block when no decision is needed."
+    "Prefer two or three short choices. Put your recommendation first with recommended: true. Give each choice a concrete benefit and cost in its reason.",
+    "Flag any conflict with a relevant ADR or research ledger in the reason. Give every question a unique id. Omit the block when no decision is needed."
   ].join("\n");
 }
 
@@ -144,6 +146,7 @@ export function extractHubQuestions(text: string): {
 
   const blockRe = /```hub-questions\s*\n([\s\S]*?)\n```/gi;
   const questions: InteractiveQuestion[] = [];
+  const ids = new Set<string>();
   const validRanges: Array<{ start: number; end: number }> = [];
 
   let match: RegExpExecArray | null;
@@ -182,10 +185,12 @@ export function extractHubQuestions(text: string): {
           ...normalizedOpts.filter((o) => !o.recommended)
         ];
 
-        const id =
-          typeof obj.id === "string" && obj.id.trim()
-            ? obj.id.trim()
-            : `q${questions.length + 1}`;
+        // A repeated id would let one tap answer two different questions. Keep the
+        // first id and allocate an independent key for every ambiguous entry.
+        let id = typeof obj.id === "string" ? obj.id.trim() : "";
+        let next = questions.length + 1;
+        while (!id || ids.has(id) || Object.hasOwn(Object.prototype, id)) id = `q${next++}`;
+        ids.add(id);
         questions.push({
           id,
           question: qText,
@@ -368,7 +373,9 @@ export async function distillThread(opts: {
 
   const transcript = messages
     .map((m) => {
-      const body = m.content.length > 1500 ? `${m.content.slice(0, 1499)}…` : m.content;
+      // `source_trust`: pasted third-party text never becomes a decision, idea or lesson.
+      const content = m.role === "user" ? textForAutomatedWrite(m.content, m.provenance) : m.content;
+      const body = content.length > 1500 ? `${content.slice(0, 1499)}…` : content;
       return `[${m.agent ? `${m.role}/${m.agent}` : m.role}]: ${body}`;
     })
     .join("\n\n");

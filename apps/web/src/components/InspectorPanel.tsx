@@ -310,7 +310,7 @@ export function InspectorPanel({
         {view === "overview" && (
           <SessionOverview
             changes={overview.changes}
-            isRepo={contextData?.workspace.kind === "repo"}
+            isRepo={Boolean(changesReview)}
             outputs={outputs}
             context={overview.context}
             health={overview.health}
@@ -622,14 +622,16 @@ export function InspectorPanel({
                     </div>
                     <div className="space-y-2.5">
                       {group.outputs.map((out) => (
-                        <div key={out.id}>
+                        <div key={out.relPath}>
                           <OutputCard output={out} onOpen={onOpenOutput} />
                           {onSendFeedback && (
                             <button
                               type="button"
                               data-craft="send-feedback"
+                              disabled={out.generating || out.missing}
+                              aria-hidden={out.generating || out.missing}
                               onClick={() => onSendFeedback(out)}
-                              className="btn btn-ghost btn-sm mt-1 min-h-[44px] px-2 lg:min-h-0"
+                              className="btn btn-ghost btn-sm mt-1 min-h-[44px] px-2 disabled:invisible lg:min-h-0"
                             >
                               Send feedback on this
                             </button>
@@ -646,7 +648,7 @@ export function InspectorPanel({
 
         {view === "changes" && (
           <>
-            {contextData?.workspace.kind === "repo" && changesReview ? (
+            {changesReview ? (
               changesReview
             ) : contextData?.workspace.kind !== "repo" ? (
               <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
@@ -661,7 +663,7 @@ export function InspectorPanel({
                         {gitStatus?.worktreeBranch || gitStatus?.branch || "—"}
                       </span>
                       <span className="shrink-0 text-meta text-fg-3">
-                        {changedCount > 0
+                        {!gitStatus ? "Unavailable" : changedCount > 0
                           ? `${changedCount} changed`
                           : (gitStatus?.aheadCommits ?? 0) > 0
                             ? `${gitStatus?.aheadCommits} to merge`

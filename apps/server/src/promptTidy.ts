@@ -9,6 +9,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { AgentResponse } from "@luka-ai-hub/core";
 
 const execFileAsync = promisify(execFile);
 
@@ -610,12 +611,19 @@ export function checkTidyResult(opts: {
   return { invented, dropped, unknownInRequest };
 }
 
+export interface TidyRunnerReply {
+  text: string;
+  error?: string;
+  /** The engine's whole reply, kept so the call's tokens are recorded. */
+  response?: AgentResponse;
+}
+
 export interface TidyRunner {
   id: string;
   /** "Claude Sonnet", "Antigravity · Gemini 3 Pro" — what the UI says wrote it. */
   name: string;
   modelLabel?: string;
-  run(prompt: string, signal: AbortSignal): Promise<{ text: string; error?: string }>;
+  run(prompt: string, signal: AbortSignal): Promise<TidyRunnerReply>;
 }
 
 export type TidyOutcome =
@@ -632,13 +640,13 @@ export async function extractIntentCard(opts: {
   answers?: TidyAnswer[];
   runners: TidyRunner[];
   signal: AbortSignal;
-  onAttempt?: (runner: TidyRunner, result: { text: string; error?: string }, durationMs: number) => void;
+  onAttempt?: (runner: TidyRunner, result: TidyRunnerReply, durationMs: number) => void;
 }): Promise<{ card: IntentCard; agent?: string }> {
   const prompt = buildIntentCardPrompt({ text: opts.text, ...(opts.answers ? { answers: opts.answers } : {}) });
   for (const runner of opts.runners) {
     if (opts.signal.aborted) throw new TidyFailure("Cancelled.");
     const started = Date.now();
-    let result: { text: string; error?: string };
+    let result: TidyRunnerReply;
     try {
       result = await runner.run(prompt, opts.signal);
     } catch (err) {
@@ -686,7 +694,7 @@ export async function runPromptTidy(opts: {
   card?: IntentCard;
   runners: TidyRunner[];
   signal: AbortSignal;
-  onAttempt?: (runner: TidyRunner, result: { text: string; error?: string }, durationMs: number) => void;
+  onAttempt?: (runner: TidyRunner, result: TidyRunnerReply, durationMs: number) => void;
 }): Promise<TidyOutcome> {
   if (opts.runners.length === 0) throw new TidyFailure("No agent is available to tidy right now.");
   const allowQuestions = !opts.answers && !opts.skippedQuestions;
@@ -696,7 +704,7 @@ export async function runPromptTidy(opts: {
     if (opts.signal.aborted) throw new TidyFailure("Cancelled.");
     const attempt = async (prompt: string) => {
       const started = Date.now();
-      let result: { text: string; error?: string };
+      let result: TidyRunnerReply;
       try {
         result = await runner.run(prompt, opts.signal);
       } catch (err) {

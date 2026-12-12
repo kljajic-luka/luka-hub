@@ -1,44 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { AgentTelemetry, FileChangeSummary, GitStatusResult, ThreadMessage } from "../src/types.ts";
+import type { AgentTelemetry } from "../src/types.ts";
+import { selectScope } from "../src/utils/changesReview.ts";
+import { publication, row, uncommitted, view } from "./changesFixture.ts";
 import {
   changesSummary,
   contextSummary,
-  healthSummary,
-  lastTurnChangedFiles
+  healthSummary
 } from "../src/utils/inspectorOverview.ts";
-
-const file = (path: string, additions: number, deletions: number): FileChangeSummary => ({
-  path,
-  status: "M",
-  staged: false,
-  unstaged: true,
-  untracked: false,
-  additions,
-  deletions
-});
-
-const status = (files: FileChangeSummary[], extra: Partial<GitStatusResult> = {}): GitStatusResult => ({
-  branch: "main",
-  clean: files.length === 0,
-  ahead: 0,
-  behind: 0,
-  worktreePath: null,
-  worktreeBranch: null,
-  isWorktree: false,
-  files,
-  changedCount: files.length,
-  ...extra
-});
-
-const msg = (role: ThreadMessage["role"], changedFiles?: FileChangeSummary[], pending = false): ThreadMessage => ({
-  id: Math.random().toString(36),
-  threadId: "t1",
-  role,
-  agent: role === "assistant" ? "claude" : null,
-  content: "",
-  metadata: { changedFiles, ...(pending ? { pending } : {}) } as ThreadMessage["metadata"],
-  createdAt: new Date().toISOString()
-});
 
 const agent = (over: Partial<AgentTelemetry>): AgentTelemetry => ({
   id: "claude",
@@ -64,28 +32,18 @@ const agent = (over: Partial<AgentTelemetry>): AgentTelemetry => ({
 });
 
 describe("Session overview headlines (ADR 0048 D2)", () => {
-  it("Changes sums the numstat counts and counts files the last turn touched", () => {
-    const files = [file("src/cache.ts", 40, 8), file("ci.yml", 12, 3), file("README.md", 4, 0)];
-    const s = changesSummary(status(files), [file("src/cache.ts", 40, 8), file("gone.ts", 1, 0)]);
-    expect(s.counts).toBe("+56 −11");
-    expect(s.line).toBe("3 files · 1 in last turn");
-    expect(changesSummary(status([file("a.ts", 1, 0)])).line).toBe("1 file");
+  it("Changes names the selected comparison with its own totals", () => {
+    const p = publication();
+    expect(changesSummary(selectScope("thread", p), p)).toMatchObject({ files: 5, counts: "+10 −5", line: "This thread · 5 files · 1 in last turn" });
+    expect(changesSummary(selectScope("uncommitted", p), p)).toMatchObject({ files: 2, counts: "+2 −0", line: "Uncommitted · 2 files · 1 in last turn" });
+    expect(changesSummary(selectScope("last", p), p)!.line).toBe("Last turn · 1 file");
   });
 
-  it("Changes says clean, or how many commits wait to merge", () => {
-    expect(changesSummary(status([])).line).toBe("No changes");
-    expect(changesSummary(null).counts).toBeNull();
-    const merged = changesSummary(status([], { isWorktree: true, aheadCommits: 3 }));
-    expect(merged.line).toBe("Clean · 3 commits to merge");
-  });
-
-  it("the last turn is the newest finished assistant message", () => {
-    const a = [file("a.ts", 1, 0)];
-    const b = [file("b.ts", 1, 0)];
-    expect(lastTurnChangedFiles([msg("assistant", a), msg("user"), msg("assistant", b)])).toEqual(b);
-    expect(lastTurnChangedFiles([msg("assistant", a), msg("assistant", b, true)])).toEqual(a);
-    expect(lastTurnChangedFiles([msg("assistant", a), msg("assistant")])).toEqual([]);
-    expect(lastTurnChangedFiles([])).toEqual([]);
+  it("Changes says when nothing changed, how many commits wait to merge, and shimmers while loading", () => {
+    const p = publication({ uncommitted: uncommitted([]), thread: { state: "ready", view: view("t", []) }, last: null, aheadCommits: 3 });
+    expect(changesSummary(selectScope("thread", p), p)).toMatchObject({ counts: null, line: "This thread · No changes · 3 commits to merge" });
+    expect(changesSummary(selectScope("thread", null), null)).toBeNull();
+    expect(changesSummary(null, null)!.line).toBe("No changes");
   });
 
   it("Context shows the same % as the composer ring", () => {
@@ -127,4 +85,14 @@ describe("Session overview headlines (ADR 0048 D2)", () => {
     const h = healthSummary({ agents: [alarmed], runningCount: 0, activeAgentId: "antigravity" });
     expect(h).toMatchObject({ tone: "error", line: "Claude Code now runs -p in bare mode. Turns are stopped." });
   });
+});
+
+it("keeps index-only work distinct from clean, stale, held and unavailable", () => {
+  const p = publication({ uncommitted: uncommitted([], { clean: false, staged: [row("one", 1, 1, "staged")] }), last: null });
+  const line = (scope: "thread" | "uncommitted", value: typeof p | null, error?: string) => changesSummary(selectScope(scope, value, error), value)!.line;
+  expect(changesSummary(selectScope("uncommitted", p), p)).toMatchObject({ files: 0, counts: null, line: "Uncommitted · No net changes · 1 staged" });
+  expect(line("uncommitted", p, "offline")).toContain("Stale");
+  expect(line("uncommitted", null, "gone")).toContain("Unavailable");
+  expect(line("thread", publication({ thread: { state: "legacy", view: null } }))).toContain("Unavailable");
+  expect(line("thread", publication({ thread: { state: "moved", view: view("t", [row("a")]) } }))).toContain("Base changed");
 });

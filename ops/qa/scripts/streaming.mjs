@@ -6,7 +6,7 @@
  *
  * Sends a prompt in the "Practice streaks" thread (Antigravity, so the QA hub replays the
  * fixture) and shoots while the Markdown answer is half written: the unfinished code fence is
- * already a code block, and the visible text ends on a whole word. The before build's replay
+ * already a code block, and partial words paint immediately. The before build's replay
  * has no pacing and replays once, so its shots are the finished answer.
  */
 export default async function ({ page, width, theme, assert, control, record }) {
@@ -43,7 +43,7 @@ export default async function ({ page, width, theme, assert, control, record }) 
 
   const newTurn = `[...document.querySelectorAll("article[data-message-id]")].filter((el) => !${JSON.stringify(before)}.includes(el.dataset.messageId)).pop()`;
   if (theme === "dark") {
-    // With --record: six seconds of the word reveal, from the first words on.
+    // With --record: six seconds of the prose reveal, from the first words on.
     const startBy = Date.now() + 15_000;
     while (!(await page.evaluate(`((${newTurn})?.querySelector(".md")?.innerText || "").length > 0`)) && Date.now() < startBy) await page.sleep(50);
     await record("stream", { seconds: 6, fps: 12, selector: 'main[aria-label="Conversation"]' });
@@ -60,16 +60,16 @@ export default async function ({ page, width, theme, assert, control, record }) 
     return Boolean(turn.querySelector(".md-stream")) && !turn.innerText.includes("Tests and lint pass after the change.");
   })()`);
   if (!streaming) return;
-  await control("mid-stream: one Markdown root, the open code fence is a code block, whole words only", async () => {
+  await control("mid-stream: one Markdown root, the open code fence is a code block, no animated wrappers", async () => {
     const r = await page.evaluate(`(() => {
       const turn = ${newTurn};
       const roots = turn.querySelectorAll(".md-stream");
       const text = turn.innerText;
-      return { roots: roots.length, pre: Boolean(turn.querySelector(".md-stream pre")), fences: text.includes("\`\`\`"), tail: text.trimEnd().split(/\\s+/).pop() };
+      return { wrappers: turn.querySelectorAll(".md-stream [data-streamdown-animation]").length, roots: roots.length, pre: Boolean(turn.querySelector(".md-stream pre")), fences: text.includes("\`\`\`"), tail: text.trimEnd().split(/\\s+/).pop() };
     })()`);
     assert.equal(r.roots, 1, "one .md-stream root");
     assert.ok(r.pre, "the unfinished fence renders as a code block");
     assert.ok(!r.fences, "no raw ``` in the visible text");
-    assert.ok(r.tail.length > 0, "visible text ends on a word");
+    assert.equal(r.wrappers, 0, "selection has no per-word boundaries");
   });
 }

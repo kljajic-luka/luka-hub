@@ -102,6 +102,7 @@ async function scanOutputsTree(
   if (out.length >= MAX_OUTPUT_FILES_PER_RUN || depth > MAX_SCAN_DEPTH) return;
   let entries;
   try {
+    if (!(await fs.lstat(currentDir)).isDirectory()) return;
     entries = await fs.readdir(currentDir, { withFileTypes: true });
   } catch {
     return;
@@ -157,7 +158,7 @@ export async function indexRunOutputs(opts: {
   }
 
   const records: RunOutputRecord[] = [];
-  for (const item of scanned) {
+  for (const item of scanned.sort((a, b) => a.relPath.localeCompare(b.relPath))) {
     const { kind, mimeType } = classifyOutputFile(item.filename);
     let previewText: string | null = null;
     if (kind === "report") {
@@ -197,4 +198,102 @@ export async function indexRunOutputs(opts: {
 export function resolveOutputFilePath(hubDir: string, record: RunOutputRecord): string {
   const outputsDir = getRunOutputsDir(hubDir, record.runId);
   return resolveSafePath(outputsDir, record.relPath);
+}
+
+// Pending cards are snapshots only. Never create a database row or read file
+// contents until the final scan. A tool can name a destination before writing it.
+export function trackRunOutputs(
+  hubDir: string, runId: string, workspaceId: string, threadId: string | null, agent: string,
+  emit: (event: string, data: unknown) => void
+) {
+  const root = getRunOutputsDir(hubDir, runId);
+  const createdAt = new Date().toISOString();
+  const hints = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastScan = 0;
+  let scanning = false;
+  let dirty = false;
+  let stopped = false;
+  let previous = "[]";
+
+  async function refresh() {
+    timer = undefined;
+    scanning = true;
+    dirty = false;
+    lastScan = Date.now();
+    try {
+      const found: ScannedFile[] = [];
+      await scanOutputsTree(root, root, 0, found);
+      const paths = new Set(found.map(file => file.relPath));
+      for (const hint of hints) {
+        if (paths.size >= MAX_OUTPUT_FILES_PER_RUN) break;
+        if (await safeDestination(root, hint)) paths.add(hint);
+      }
+      const sorted = [...paths].sort((a, b) => a.localeCompare(b));
+      const signature = JSON.stringify(sorted);
+      if (stopped || signature === previous) return;
+      previous = signature;
+      const outputs = sorted.map(relPath => {
+        const filename = path.basename(relPath);
+        return {
+          id: `pending:${runId}:${relPath}`, runId, workspaceId, threadId, messageId: null, agent,
+          filename, relPath, ...classifyOutputFile(filename), title: formatOutputTitle(filename),
+          generating: true, createdAt, sizeBytes: 0, previewText: null
+        };
+      });
+      emit("outputs", { outputs });
+    } finally {
+      scanning = false;
+      if (dirty) schedule();
+    }
+  }
+  function schedule() {
+    if (stopped || timer || scanning) return;
+    timer = setTimeout(() => void refresh().catch(() => undefined), Math.max(0, lastScan + 250 - Date.now()));
+  }
+  return {
+    tool(ev: { toolDetail?: string; toolStatus?: string }) {
+      const detail = ev.toolDetail?.trim();
+      if (detail?.startsWith(root + path.sep) && hints.size < MAX_OUTPUT_FILES_PER_RUN) {
+        const rel = detail.slice(root.length + 1);
+        const parts = rel.split(path.sep);
+        if (parts.length <= MAX_SCAN_DEPTH + 1 && parts.every(p => p && !p.startsWith(".") && !p.includes("\0"))) hints.add(rel);
+      } else if (ev.toolStatus === "running") return;
+      dirty = true;
+      schedule();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+    }
+  };
+}
+
+// Check every component, including an output folder replaced with a link.
+async function safeDestination(root: string, relPath: string, allowAbsent = true) {
+  let current = root;
+  try {
+    if (!(await fs.lstat(root)).isDirectory()) return false;
+    const parts = relPath.split("/");
+    for (const [i, part] of parts.entries()) {
+      if (!part || part.startsWith(".")) return false;
+      current = path.join(current, part);
+      const stat = await fs.lstat(current);
+      if (i === parts.length - 1) return stat.isFile();
+      if (!stat.isDirectory()) return false;
+    }
+  } catch (err) {
+    return allowAbsent && (err as NodeJS.ErrnoException).code === "ENOENT";
+  }
+  return false;
+}
+
+export async function markMissingOutputs(hubDir: string, outputs: RunOutputRecord[]) {
+  // Only response copies are annotated. A restored file is available on the next read.
+  await Promise.all(outputs.map(async output => {
+    if (!SAFE_RUN_ID_RE.test(output.runId) ||
+        !(await safeDestination(getRunOutputsDir(hubDir, output.runId), output.relPath, false))) {
+      output.missing = true;
+    }
+  }));
 }

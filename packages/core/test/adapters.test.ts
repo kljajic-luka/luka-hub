@@ -872,7 +872,30 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
     expect(await grok.readReply("req1")).toBe("Here is the summary.");
   });
 
-  it("triggers GROK_BOT_WEBHOOK_URL with injected fetch and secret header", async () => {
+  it("signs GROK_BOT_WEBHOOK_URL by default when no auth header is set, and never sends the secret", async () => {
+    const hubDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-grok-wh-"));
+    tempDirs.push(hubDir);
+
+    let capturedHeaders: Record<string, string> = {};
+    const grok = new GrokBotAdapter({
+      hubDir,
+      webhookUrl: "https://example.invalid/grok-routine",
+      webhookSecret: "sec-123",
+      webhookAuthHeader: "",
+      fetchFn: async (_input, init) => {
+        capturedHeaders = (init?.headers as Record<string, string>) ?? {};
+        return new Response(JSON.stringify({ ok: true }), { status: 202 });
+      }
+    });
+
+    const res = await grok.send({ prompt: "Daily digest", conversationId: "wh0" });
+    expect(res.pending).toBe(true);
+    expect(capturedHeaders["X-Hub-Webhook-Signature"]).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
+    expect(Object.keys(capturedHeaders).map((k) => k.toLowerCase())).not.toContain("x-webhook-secret");
+    expect(Object.values(capturedHeaders)).not.toContain("sec-123");
+  });
+
+  it("triggers GROK_BOT_WEBHOOK_URL with injected fetch and an explicitly named secret header", async () => {
     const hubDir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-grok-wh-"));
     tempDirs.push(hubDir);
 
@@ -882,7 +905,7 @@ describe("GrokBotAdapter & GrokModelAdapter", () => {
       hubDir,
       webhookUrl: "https://example.invalid/grok-routine",
       webhookSecret: "sec-123",
-      webhookAuthHeader: "",
+      webhookAuthHeader: "x-webhook-secret",
       fetchFn: async (input, init) => {
         capturedUrl = String(input);
         capturedHeaders = (init?.headers as Record<string, string>) ?? {};

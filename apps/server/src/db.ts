@@ -1,3 +1,5 @@
+import { QuotaClock } from "./quotaClock.js";
+import { QuotaKickoff } from "./quotaKickoff.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,9 +14,13 @@ import {
   splitAgyModelId,
   isEffortLevel,
   isPersonaEngine,
+  isTurnProvenance,
   sanitizeContextUsage,
   type GrokTranscriptMode,
+  type TurnProvenance,
   type PersonaEngine,
+  type PromptPrefix,
+  type TurnRequestUsage,
   type UsageSignal
 } from "@luka-ai-hub/core";
 import {
@@ -24,9 +30,15 @@ import {
   type ThreadBatonRecord
 } from "./baton.js";
 import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
+import { CHANGE_HISTORY_SCHEMA, ChangeHistoryStore } from "./changeHistory.js";
 import { migrateResearchRunsSchema, RESEARCH_RUNS_SCHEMA, ResearchRunStore } from "./research/store.js";
 import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js";
+import { WALK_CAPTURE_SCHEMA, WalkCaptureStore } from "./walkCaptureStore.js";
+import { BRAIN_DIGEST_SCHEMA, BrainDigestStore } from "./brainDigestStore.js";
+import { BRAIN_HITS_SCHEMA, BrainHitsStore } from "./brainHitsStore.js";
+import type { CacheBreak, PreviousTurnCache, ThreadCacheState } from "./usage/cacheBreak.js";
+import { usageKind, type BackgroundSpendRow, type UsageKind } from "./usage/kinds.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo" | "scratch";
@@ -84,9 +96,16 @@ export interface ThreadContextUsage {
   model?: string | null;
   agent: string;
   updatedAt: string;
+  /** The last turn's first request and when the cache it left runs out; absent = not measured. */
+  cache?: ThreadCacheState | null;
 }
 
-export type ThreadKind = "execution" | "council";
+/** `brainstorm` (ADR 0042, ledger P03): a walk; it gets the End-of-Walk Say-Back. */
+export type ThreadKind = "execution" | "council" | "brainstorm";
+
+function parseThreadKind(raw: string | null | undefined): ThreadKind {
+  return raw === "council" || raw === "brainstorm" ? raw : "execution";
+}
 
 export interface ThreadRecord {
   id: string;
@@ -122,6 +141,11 @@ export interface ThreadRecord {
   pinnedAt?: string | null;
   /** Archived threads leave the sidebar but stay searchable (ADR 0048 B4). */
   archivedAt?: string | null;
+  /**
+   * `had_preference_correction` (ADR 0042 decision 14): Luka had to explain a preference again
+   * in this thread. One tap on the thread; the Sunday CUSUM reads it. Null when not marked.
+   */
+  preferenceCorrectionAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -205,8 +229,30 @@ export interface MessageRecord {
   agent: string | null;
   content: string;
   metadata: Record<string, unknown> | null;
+  /**
+   * Who wrote a user turn (ADR 0042, ledger P03): `owner_voice` (dictated), `owner_text`
+   * (typed) or `third_party` (pasted). Null on assistant turns and turns from before it existed;
+   * walk capture reads only owner turns.
+   */
+  provenance: TurnProvenance | null;
   createdAt: string;
 }
+
+export class QuestionConflict extends Error {
+  readonly status = 409;
+  constructor() {
+    super("The pending questions changed. Check the latest reply before sending.");
+  }
+}
+
+// Only the last conversational message can own an actionable batch. System notices are transparent.
+const pendingBatch = `json_array_length(m.metadata_json, '$.questions') > 0
+  AND json_extract(m.metadata_json, '$.questionAnswers') IS NULL
+  AND json_extract(m.metadata_json, '$.questionSupersededBy') IS NULL
+  AND NOT COALESCE(json_extract(m.metadata_json, '$.interrupted'), 0)
+  AND NOT COALESCE(json_extract(m.metadata_json, '$.cancelled'), 0)
+  AND NOT COALESCE(length(json_extract(m.metadata_json, '$.error')), 0)
+  AND m.role = 'assistant'`;
 
 export interface AddMessageInput {
   id?: string;
@@ -215,6 +261,8 @@ export interface AddMessageInput {
   agent?: string | null;
   content: string;
   metadata?: Record<string, unknown> | null;
+  /** User turns only; anything else is stored as null. */
+  provenance?: TurnProvenance | null;
 }
 
 export interface UsageEventInput {
@@ -232,6 +280,17 @@ export interface UsageEventInput {
   outputChars?: number;
   durationMs?: number;
   detail?: string | null;
+  /** What the call was for. Rows from before 2026-12-12 have none and stay as they are. */
+  kind?: UsageKind;
+  /** The model that answered, or the one asked for when the engine does not say. */
+  model?: string | null;
+  /** The turn's own requests; absent when the engine did not show them. */
+  requests?: TurnRequestUsage;
+  /** Thread turns only: whether it resumed the engine's saved session. */
+  resumed?: boolean;
+  cacheBreak?: CacheBreak | null;
+  /** Milliseconds between the previous turn's last request and this turn's first. */
+  firstIdleMs?: number | null;
 }
 
 export interface AgentUsageSummary {
@@ -357,6 +416,8 @@ export interface CreateReviewItemInput {
 export type RunOutputKind = "image" | "mockup" | "report" | "file";
 
 export interface RunOutputRecord {
+  generating?: boolean;
+  missing?: boolean;
   id: string;
   runId: string;
   workspaceId: string;
@@ -422,6 +483,7 @@ interface ThreadRow {
   persona_engine?: string | null;
   pinned_at?: string | null;
   archived_at?: string | null;
+  preference_correction_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -453,6 +515,7 @@ interface MessageRow {
   agent: string | null;
   content: string;
   metadata_json: string | null;
+  provenance?: string | null;
   created_at: string;
 }
 
@@ -589,7 +652,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     title: row.title,
     activeAgent: row.active_agent,
     mode: row.mode,
-    threadKind: (row as { thread_kind?: string | null }).thread_kind === "council" ? "council" : "execution",
+    threadKind: parseThreadKind((row as { thread_kind?: string | null }).thread_kind),
     participants: (row as { participants_json?: string | null }).participants_json
       ? (parseJsonArray((row as { participants_json?: string | null }).participants_json!) as string[])
       : null,
@@ -608,6 +671,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     personaEngine: isPersonaEngine(row.persona_engine) ? row.persona_engine : null,
     pinnedAt: row.pinned_at ?? null,
     archivedAt: row.archived_at ?? null,
+    preferenceCorrectionAt: row.preference_correction_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -662,6 +726,7 @@ function mapMessage(row: MessageRow): MessageRecord {
     agent: row.agent,
     content: row.content,
     metadata,
+    provenance: isTurnProvenance(row.provenance) ? row.provenance : null,
     createdAt: row.created_at
   };
 }
@@ -716,8 +781,18 @@ function mapRunOutput(row: RunOutputRow): RunOutputRecord {
  */
 export class HubDatabase {
   private readonly db: DatabaseSync;
+  startQuotaChecks(source: ConstructorParameters<typeof QuotaKickoff>[1]) {
+    return new QuotaKickoff(this.db, source);
+  }
+
+  /** The reset clock over this database: quota windows and the one-shot jobs that wait for them. */
+  openQuotaClock(runners?: ConstructorParameters<typeof QuotaClock>[1]): QuotaClock {
+    return new QuotaClock(this.db, runners);
+  }
+
   private txDepth = 0;
   private handoffStore?: HandoffStore;
+  private changeHistoryStore?: ChangeHistoryStore;
   private threadStateStore?: ThreadStateStore;
   private findingStore: FindingStore | null = null;
   private companyFindingStore: CompanyFindingStore | null = null;
@@ -725,6 +800,9 @@ export class HubDatabase {
   private lessonGovernanceStore: LessonGovernanceStore | null = null;
   private researchRunStore: ResearchRunStore | null = null;
   private threadStatusStore: ThreadStatusStore | null = null;
+  private walkCaptureStore: WalkCaptureStore | null = null;
+  private brainDigestStore: BrainDigestStore | null = null;
+  private brainHitsStore: BrainHitsStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -800,6 +878,61 @@ export class HubDatabase {
   }
 
   /** Five-state thread status (ADR 0048 A5). */
+  /** End-of-Walk Say-Back cards (ADR 0042 decision 8). */
+  get walkCaptures(): WalkCaptureStore {
+    this.walkCaptureStore ??= new WalkCaptureStore(this.db);
+    return this.walkCaptureStore;
+  }
+
+  /** The Sunday digest's actions and weekly tallies (ADR 0042 decision 8). */
+  get brainDigest(): BrainDigestStore {
+    this.brainDigestStore ??= new BrainDigestStore(this.db);
+    return this.brainDigestStore;
+  }
+
+  /** How often replies cited each brain id (ADR 0042 decision 14, ledger P14). */
+  get brainHits(): BrainHitsStore {
+    this.brainHitsStore ??= new BrainHitsStore(this.db);
+    return this.brainHitsStore;
+  }
+
+  /**
+   * The newest Luka sessions for the re-explanation CUSUM (ADR 0042 decision 14): threads he
+   * wrote in (auto-run threads left out), oldest first, each with its one-tap correction flag.
+   */
+  recentSessionCorrections(limit = 15): Array<{ threadId: string; createdAt: string; corrected: boolean }> {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id, t.created_at, t.preference_correction_at FROM threads t
+         WHERE t.auto_run_id IS NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.role = 'user')
+         ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?`
+      )
+      .all(limit) as Array<{ id: string; created_at: string; preference_correction_at: string | null }>;
+    return rows.reverse().map((r) => ({ threadId: r.id, createdAt: r.created_at, corrected: Boolean(r.preference_correction_at) }));
+  }
+
+  /**
+   * Brainstorm threads gone quiet (ADR 0042 decision 8, the Say-Back that starts by itself):
+   * the last turn from Luka is between `since` and `quietBefore`, at least one turn was spoken,
+   * nothing is running, and the thread is not archived.
+   */
+  listQuietBrainstorms(quietBefore: string, since: string): Array<{ threadId: string; lastUserAt: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id AS thread_id, m.created_at AS last_user_at
+         FROM threads AS t
+         JOIN messages AS m ON m.rowid = (
+           SELECT rowid FROM messages WHERE thread_id = t.id AND role = 'user' ORDER BY created_at DESC, rowid DESC LIMIT 1
+         )
+         WHERE t.thread_kind = 'brainstorm' AND t.archived_at IS NULL
+           AND m.created_at <= ? AND m.created_at >= ?
+           AND EXISTS (SELECT 1 FROM messages WHERE thread_id = t.id AND role = 'user' AND provenance = 'owner_voice')
+           AND NOT EXISTS (SELECT 1 FROM run_checkpoints AS r WHERE r.thread_id = t.id AND r.status = 'running')`
+      )
+      .all(quietBefore, since) as Array<{ thread_id: string; last_user_at: string }>;
+    return rows.map((r) => ({ threadId: r.thread_id, lastUserAt: r.last_user_at }));
+  }
+
   get threadStatus(): ThreadStatusStore {
     this.threadStatusStore ??= new ThreadStatusStore(this.db, (fn) => this.withWriteTx(fn));
     return this.threadStatusStore;
@@ -809,6 +942,11 @@ export class HubDatabase {
   get researchRuns(): ResearchRunStore {
     this.researchRunStore ??= new ResearchRunStore(this.db, (fn) => this.withWriteTx(fn));
     return this.researchRunStore;
+  }
+
+  get changeHistory(): ChangeHistoryStore {
+    this.changeHistoryStore ??= new ChangeHistoryStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.changeHistoryStore;
   }
 
   get handoffs(): HandoffStore {
@@ -1085,9 +1223,13 @@ export class HubDatabase {
 
     // The finding queue & outcome ledger for auto-runs (ADR 0032, slices 2, 5 & 6).
     this.db.exec(HANDOFF_SCHEMA);
+    this.db.exec(CHANGE_HISTORY_SCHEMA);
     this.widenHandoffAgents();
     this.db.exec(THREAD_STATE_SCHEMA);
     this.db.exec(THREAD_STATUS_SCHEMA);
+    this.db.exec(WALK_CAPTURE_SCHEMA);
+    this.db.exec(BRAIN_DIGEST_SCHEMA);
+    this.db.exec(BRAIN_HITS_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
@@ -1131,6 +1273,8 @@ export class HubDatabase {
     this.ensureColumn("threads", "suggested_branch", "TEXT");
     this.ensureColumn("threads", "persona_engine", "TEXT");
     this.ensureColumn("threads", "thread_kind", "TEXT NOT NULL DEFAULT 'execution'");
+    this.ensureColumn("threads", "preference_correction_at", "TEXT");
+    this.ensureColumn("messages", "provenance", "TEXT");
     this.ensureColumn("threads", "participants_json", "TEXT");
     this.ensureColumn("threads", "current_turn_seq", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("threads", "ledger_version", "INTEGER NOT NULL DEFAULT 0");
@@ -1171,6 +1315,14 @@ export class HubDatabase {
     this.ensureColumn("usage_events", "suggested_handoff_to", "TEXT");
     this.ensureColumn("usage_events", "input_tokens", "INTEGER");
     this.ensureColumn("usage_events", "output_tokens", "INTEGER");
+    // Agents plan, slice c. Nullable on purpose: older rows are never rewritten.
+    for (const column of ["kind", "model", "cache_break", "cache_json"]) this.ensureColumn("usage_events", column, "TEXT");
+    for (const column of [
+      "resumed", "prompt_tokens", "cache_read_tokens", "cache_write_tokens",
+      "first_prompt_tokens", "first_cache_read_tokens", "first_cache_write_tokens", "first_idle_ms", "last_request_at"
+    ]) this.ensureColumn("usage_events", column, "INTEGER");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_usage_thread_agent ON usage_events(thread_id, agent, id)");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_events(created_at)");
     this.backfillThreadStates();
   }
 
@@ -1178,7 +1330,7 @@ export class HubDatabase {
   private backfillThreadStates(): void {
     const rows = this.db
       .prepare(
-        `SELECT id, thread_id, role, agent, content, metadata_json, created_at FROM messages
+        `SELECT id, thread_id, role, agent, content, metadata_json, provenance, created_at FROM messages
          WHERE role = 'assistant' AND metadata_json LIKE '%"baton":%'
            AND thread_id NOT IN (SELECT thread_id FROM thread_state_versions)
          ORDER BY created_at ASC, rowid ASC`
@@ -1345,14 +1497,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, preference_correction_at, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, preference_correction_at, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -1364,7 +1516,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, preference_correction_at, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -1374,7 +1526,7 @@ export class HubDatabase {
   getThreadByAutoRunId(autoRunId: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, preference_correction_at, created_at, updated_at
          FROM threads WHERE auto_run_id = ? LIMIT 1`
       )
       .get(autoRunId) as unknown as ThreadRow | undefined;
@@ -1500,6 +1652,18 @@ export class HubDatabase {
   }
 
   /** Pin or unpin (ADR 0048 B4). Leaves `updated_at` alone so the list order holds. */
+  /** Brainstorm on or off (the thread chip); council threads keep their kind. */
+  setThreadKind(id: string, kind: "execution" | "brainstorm"): ThreadRecord | null {
+    this.db.prepare(`UPDATE threads SET thread_kind = ? WHERE id = ? AND thread_kind != 'council'`).run(kind, id);
+    return this.getThread(id);
+  }
+
+  /** The one-tap "I had to re-explain myself" flag. Leaves `updated_at` alone. */
+  setThreadPreferenceCorrection(id: string, corrected: boolean): ThreadRecord | null {
+    this.db.prepare(`UPDATE threads SET preference_correction_at = ? WHERE id = ?`).run(corrected ? new Date().toISOString() : null, id);
+    return this.getThread(id);
+  }
+
   setThreadPinned(id: string, pinned: boolean): ThreadRecord | null {
     this.db.prepare(`UPDATE threads SET pinned_at = ? WHERE id = ?`).run(pinned ? new Date().toISOString() : null, id);
     return this.getThread(id);
@@ -1539,16 +1703,25 @@ export class HubDatabase {
 
       this.db
         .prepare(
-          `INSERT INTO messages (id, thread_id, role, agent, content, metadata_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO messages (id, thread_id, role, agent, content, metadata_json, provenance, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(id, input.threadId, input.role, input.agent ?? null, input.content, metadataJson, now);
+        .run(
+          id,
+          input.threadId,
+          input.role,
+          input.agent ?? null,
+          input.content,
+          metadataJson,
+          input.role === "user" && isTurnProvenance(input.provenance) ? input.provenance : null,
+          now
+        );
 
       this.db.prepare(`UPDATE threads SET updated_at = ? WHERE id = ?`).run(now, input.threadId);
 
       const row = this.db
         .prepare(
-          `SELECT id, thread_id, role, agent, content, metadata_json, created_at
+          `SELECT id, thread_id, role, agent, content, metadata_json, provenance, created_at
            FROM messages WHERE id = ?`
         )
         .get(id) as unknown as MessageRow;
@@ -1556,7 +1729,41 @@ export class HubDatabase {
       // Same transaction: a saved turn card and its state ops never drift apart.
       this.threadStates.recordMessage(message, now);
       if (message.role === "user") this.threadStatus.apply(message.threadId, { type: "answered" }, now);
+      // Hit counts for the brain hygiene ratio: which brain ids this reply cited.
+      if (message.role === "assistant") this.brainHits.recordReply(message.content, now);
       return message;
+    });
+  }
+
+  private assertPending(threadId: string, observed: string | null) {
+    const row = this.db.prepare(`SELECT m.id FROM messages m WHERE m.rowid = (
+      SELECT rowid FROM messages WHERE thread_id = ? AND role IN ('assistant','user')
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    ) AND ${pendingBatch}`).get(threadId);
+    if ((row?.id ?? null) !== observed) throw new QuestionConflict();
+  }
+
+  /** An unseen decision wins the race. A rejected write cannot consume it. */
+  addChatMessage(input: Omit<AddMessageInput, "role">, observed: string | null = null, clientSendId?: string): MessageRecord {
+    return this.withWriteTx(() => {
+      this.assertPending(input.threadId, observed);
+      const metadata = observed && typeof clientSendId === "string" && clientSendId.length <= 100
+        ? { ...input.metadata, clientSendId } : input.metadata;
+      const saved = this.addMessage({ ...input, metadata, role: "user" });
+      if (observed) this.updateMessageMetadata(observed, { questionSupersededBy: saved.id });
+      return saved;
+    });
+  }
+
+  saveQuestionAnswers(messageId: string, threadId: string, answers: Record<string, string | string[]>) {
+    return this.withWriteTx(() => {
+      this.assertPending(threadId, messageId);
+      const saved = this.updateMessageMetadata(messageId, {
+        questionAnswers: answers,
+        questionAnsweredAt: new Date().toISOString()
+      });
+      this.threadStatus.apply(threadId, { type: "answered" });
+      return saved;
     });
   }
 
@@ -1564,26 +1771,36 @@ export class HubDatabase {
     messageId: string,
     threadId: string,
     answers: Record<string, string | string[]>,
-    content: string
+    content: string,
+    clientSendId?: string
   ): MessageRecord {
     return this.withWriteTx(() => {
-      this.updateMessageMetadata(messageId, {
-        questionAnswers: answers,
-        questionAnsweredAt: new Date().toISOString()
-      });
-      return this.addMessage({ threadId, role: "user", content });
+      this.saveQuestionAnswers(messageId, threadId, answers);
+      const metadata = typeof clientSendId === "string" && clientSendId.length <= 100 ? { clientSendId } : undefined;
+      return this.addMessage({ threadId, role: "user", content, metadata });
     });
   }
 
   listMessages(threadId: string): MessageRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT id, thread_id, role, agent, content, metadata_json, created_at
+        `SELECT id, thread_id, role, agent, content, metadata_json, provenance, created_at
          FROM messages WHERE thread_id = ?
          ORDER BY created_at ASC, rowid ASC`
       )
       .all(threadId) as unknown as MessageRow[];
-    return rows.map((row) => this.withoutDeletedOutputs(mapMessage(row)));
+    const messages = rows.map((row) => this.withoutDeletedOutputs(mapMessage(row)));
+    // Legacy history has no successor link. Derive it on read without manufacturing answers.
+    let successor: string | undefined;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i]!;
+      if (message.role === "system") continue;
+      const meta = message.metadata;
+      if (successor && Array.isArray(meta?.questions) && meta.questions.length &&
+          !meta.questionAnswers && !meta.questionSupersededBy) meta.questionSupersededBy = successor;
+      successor = message.id;
+    }
+    return messages;
   }
 
   /** A reply keeps its own copy of its output cards; drop the ones deleted since. */
@@ -1601,11 +1818,10 @@ export class HubDatabase {
       `SELECT t.id FROM threads AS t
        JOIN messages AS m ON m.rowid = (
          SELECT rowid FROM messages
-         WHERE thread_id = t.id AND role = 'assistant'
+         WHERE thread_id = t.id AND role IN ('assistant','user')
          ORDER BY created_at DESC, rowid DESC LIMIT 1
        )
-       WHERE json_array_length(m.metadata_json, '$.questions') > 0
-         AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
+       WHERE ${pendingBatch}`
     ).all() as Array<{ id: string }>;
     return rows.map((row) => row.id);
   }
@@ -1620,11 +1836,10 @@ export class HubDatabase {
        FROM threads AS t
        JOIN messages AS m ON m.rowid = (
          SELECT rowid FROM messages
-         WHERE thread_id = t.id AND role = 'assistant'
+         WHERE thread_id = t.id AND role IN ('assistant','user')
          ORDER BY created_at DESC, rowid DESC LIMIT 1
        )
-       WHERE json_array_length(m.metadata_json, '$.questions') > 0
-         AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
+       WHERE ${pendingBatch}`
     ).all() as Array<{ thread_id: string; question: unknown; created_at: string }>;
     return rows.map((row) => ({
       threadId: row.thread_id,
@@ -1644,11 +1859,11 @@ export class HubDatabase {
          FROM threads AS t
          JOIN messages AS m ON m.rowid = (
            SELECT rowid FROM messages
-           WHERE thread_id = t.id AND role = 'assistant'
+           WHERE thread_id = t.id AND role IN ('assistant','user')
            ORDER BY created_at DESC, rowid DESC
            LIMIT 1
          )
-         WHERE t.reviewed_at IS NOT NULL
+         WHERE m.role = 'assistant' AND t.reviewed_at IS NOT NULL
            AND m.created_at > t.reviewed_at
          ORDER BY m.created_at DESC, m.rowid DESC`
       )
@@ -1693,7 +1908,7 @@ export class HubDatabase {
   getMessage(id: string): MessageRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, thread_id, role, agent, content, metadata_json, created_at
+        `SELECT id, thread_id, role, agent, content, metadata_json, provenance, created_at
          FROM messages WHERE id = ?`
       )
       .get(id) as unknown as MessageRow | undefined;
@@ -1736,14 +1951,37 @@ export class HubDatabase {
     });
   }
 
+  /** Keeps the engine's cache state on the thread's reading. No reading yet means nothing to show it on. */
+  setThreadCache(threadId: string, agent: string, cache: ThreadCacheState | null): void {
+    const thread = this.getThread(threadId);
+    const own = thread?.agentContextUsage[agent];
+    if (!thread || !own) return;
+    this.updateThread(threadId, {
+      keepUpdatedAt: true,
+      agentContextUsage: { ...thread.agentContextUsage, [agent]: { ...own, cache } },
+      ...(thread.contextUsage?.agent === agent ? { contextUsage: { ...thread.contextUsage, cache } } : {})
+    });
+  }
+
   recordUsage(input: UsageEventInput): void {
     const now = new Date().toISOString();
+    const { requests } = input;
+    // What the next turn's cache-break check compares with, and what changed this time.
+    const cacheState = {
+      ...(requests?.prefix ? { prefix: requests.prefix } : {}),
+      ...(requests?.lastPromptTokens !== undefined ? { lastPromptTokens: requests.lastPromptTokens } : {}),
+      ...(requests?.compactedAfterLast ? { compactedAfterLast: true } : {}),
+      ...(input.cacheBreak?.changes.length ? { changes: input.cacheBreak.changes } : {})
+    };
     this.db
       .prepare(
         `INSERT INTO usage_events (
            thread_id, workspace_id, agent, status, signal_code, cooldown_until, hint, suggested_handoff_to,
-           input_tokens, output_tokens, context_chars, output_chars, duration_ms, detail, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           input_tokens, output_tokens, context_chars, output_chars, duration_ms, detail, created_at,
+           kind, model, resumed, prompt_tokens, cache_read_tokens, cache_write_tokens,
+           first_prompt_tokens, first_cache_read_tokens, first_cache_write_tokens, first_idle_ms,
+           last_request_at, cache_break, cache_json
+         ) VALUES (${Array(28).fill("?").join(", ")})`
       )
       .run(
         input.threadId ?? null,
@@ -1755,13 +1993,76 @@ export class HubDatabase {
         input.hint ?? null,
         input.suggestedHandoffTo ?? null,
         input.inputTokens ?? null,
-        input.outputTokens ?? null,
+        input.outputTokens ?? requests?.outputTokens ?? null,
         input.contextChars ?? 0,
         input.outputChars ?? 0,
         input.durationMs ?? 0,
         input.detail ?? null,
-        now
+        now,
+        input.kind ?? null,
+        requests?.model ?? input.model ?? null,
+        input.resumed === undefined ? null : Number(input.resumed),
+        requests?.promptTokens ?? null,
+        requests?.cacheReadTokens ?? null,
+        requests?.cacheWriteTokens ?? null,
+        requests?.first?.promptTokens ?? null,
+        requests?.first?.cacheReadTokens ?? null,
+        requests?.first?.cacheWriteTokens ?? null,
+        input.firstIdleMs ?? null,
+        requests?.lastStartedAt ?? null,
+        input.cacheBreak?.cause ?? null,
+        Object.keys(cacheState).length ? JSON.stringify(cacheState) : null
       );
+  }
+
+  /** What the thread's last measured turn on this engine left in the engine's prompt cache. */
+  previousTurnCache(threadId: string, agent: string): PreviousTurnCache | null {
+    const row = this.db
+      .prepare(
+        `SELECT last_request_at, model, cache_json FROM usage_events
+         WHERE thread_id = ? AND agent = ? AND kind = 'thread' AND last_request_at IS NOT NULL
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(threadId, agent) as { last_request_at: number; model: string | null; cache_json: string | null } | undefined;
+    if (!row) return null;
+    const state = JSON.parse(row.cache_json ?? "{}") as {
+      prefix?: PromptPrefix; lastPromptTokens?: number; compactedAfterLast?: boolean;
+    };
+    return {
+      lastRequestAt: Number(row.last_request_at),
+      model: row.model,
+      lastPromptTokens: state.lastPromptTokens ?? null,
+      prefix: state.prefix ?? null,
+      compactedAfterLast: state.compactedAfterLast === true
+    };
+  }
+
+  /** The hub's own calls since `since`, by engine and kind, biggest first. Rows with no kind are not counted. */
+  backgroundSpend(since: Date): BackgroundSpendRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT agent, kind, model, COUNT(*) AS calls,
+           SUM(COALESCE(prompt_tokens - COALESCE(cache_read_tokens, 0), input_tokens)) AS input,
+           SUM(output_tokens) AS output
+         FROM usage_events
+         WHERE created_at >= ? AND kind IS NOT NULL AND kind <> 'thread'
+         GROUP BY agent, kind, model ORDER BY calls DESC`
+      )
+      .all(since.toISOString()) as unknown as Array<{
+        agent: string; kind: string; model: string | null; calls: number; input: number | null; output: number | null;
+      }>;
+    const byKind = new Map<string, BackgroundSpendRow>();
+    for (const row of rows) {
+      const key = `${row.agent} ${row.kind}`;
+      const entry = byKind.get(key) ?? { agent: row.agent, kind: usageKind(row.kind), calls: 0, tokens: null, models: [] };
+      entry.calls += Number(row.calls);
+      if (row.input !== null || row.output !== null) {
+        entry.tokens = (entry.tokens ?? 0) + Number(row.input ?? 0) + Number(row.output ?? 0);
+      }
+      if (row.model) entry.models.push(row.model);
+      byKind.set(key, entry);
+    }
+    return [...byKind.values()].sort((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0) || b.calls - a.calls);
   }
 
   /** Records usage for side-channel turns (btw, voice_tidy, compact, distill, retro, narrator, handoff, plan). */
@@ -1776,6 +2077,7 @@ export class HubDatabase {
       error?: string;
       usage?: UsageSignal;
       contextUsage?: { model?: string } | null;
+      requests?: TurnRequestUsage;
     } | null;
     durationMs?: number;
     /** Tokens counted by the caller (auto-run turns), which win over any in `response.usage`. */
@@ -1808,7 +2110,10 @@ export class HubDatabase {
       outputTokens: opts.outputTokens ?? signal.outputTokens ?? null,
       outputChars: res?.text?.length ?? 0,
       durationMs: opts.durationMs ?? 0,
-      detail: detailParts.join(" · ")
+      detail: detailParts.join(" · "),
+      kind: usageKind(opts.kind),
+      model,
+      ...(res?.requests ? { requests: res.requests } : {})
     });
   }
 

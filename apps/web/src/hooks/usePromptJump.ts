@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
-import { adjacentPrompt, currentPrompt, promptPreview } from "../utils/promptJump.ts";
+import type { MountHistory } from "./useThreadHistory.ts";
+import { historyStep, currentPrompt, promptPreview } from "../utils/promptJump.ts";
 
 interface PromptJumpOptions {
+  mountHistory: RefObject<MountHistory | null>;
   scrollRef: RefObject<HTMLElement | null>;
   threadKey: string | null;
   messages: ReadonlyArray<{ id: string; role: string; content: string }>;
@@ -16,19 +18,23 @@ function promptRows(scroll: HTMLElement) {
 }
 
 /** Moves between Luka's own prompts: ⌥↑ / ⌥↓, or a tick on the rail. */
-export function usePromptJump({ scrollRef, threadKey, messages, navigateToHistory, jumpToLatest }: PromptJumpOptions) {
+export function usePromptJump({ mountHistory, scrollRef, threadKey, messages, navigateToHistory, jumpToLatest }: PromptJumpOptions) {
   const [activePrompt, setActivePrompt] = useState(0);
   const prompts = useMemo(
     () => messages.filter((m) => m.role === "user").map((m) => ({ id: m.id, preview: promptPreview(m.content) })),
     [messages]
   );
 
+  const indexById = useMemo(() => new Map(prompts.map((p, i) => [p.id, i])), [prompts]);
   const jumpToPrompt = useCallback(
     (index: number) => {
-      const row = scrollRef.current && promptRows(scrollRef.current).rows[index];
+      const id = prompts[index]?.id;
+      if (!id) return;
+      mountHistory.current?.(id);
+      const row = scrollRef.current?.querySelector<HTMLElement>(`[data-user-prompt][data-message-id="${CSS.escape(id)}"]`);
       if (row) navigateToHistory(row, "start");
     },
-    [navigateToHistory, scrollRef]
+    [mountHistory, navigateToHistory, prompts, scrollRef]
   );
 
   useEffect(() => {
@@ -37,7 +43,9 @@ export function usePromptJump({ scrollRef, threadKey, messages, navigateToHistor
     let frame = 0;
     const update = () => {
       frame = 0;
-      setActivePrompt(currentPrompt(promptRows(scroll).tops, scroll.clientHeight));
+      const { rows, tops } = promptRows(scroll);
+      const id = rows[currentPrompt(tops, scroll.clientHeight)]?.dataset.messageId;
+      setActivePrompt(id ? indexById.get(id) ?? 0 : 0);
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -48,7 +56,7 @@ export function usePromptJump({ scrollRef, threadKey, messages, navigateToHistor
       scroll.removeEventListener("scroll", onScroll);
       cancelAnimationFrame(frame);
     };
-  }, [prompts.length, scrollRef, threadKey]);
+  }, [indexById, scrollRef, threadKey]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -61,14 +69,16 @@ export function usePromptJump({ scrollRef, threadKey, messages, navigateToHistor
       const scroll = scrollRef.current;
       if (!scroll) return;
       const direction = event.key === "ArrowUp" ? "previous" : "next";
-      const index = adjacentPrompt(promptRows(scroll).tops, direction);
+      const { rows, tops } = promptRows(scroll);
+      const indices = rows.map(row => indexById.get(row.dataset.messageId!)!);
+      const index = historyStep(tops, indices, direction, prompts.length);
       event.preventDefault();
       if (index >= 0) jumpToPrompt(index);
       else if (direction === "next") jumpToLatest();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [jumpToLatest, jumpToPrompt, scrollRef]);
+  }, [indexById, jumpToLatest, jumpToPrompt, prompts.length, scrollRef]);
 
   return { prompts, activePrompt, jumpToPrompt };
 }

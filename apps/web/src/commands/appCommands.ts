@@ -58,6 +58,10 @@ export interface CommandState {
   sidebarCollapsed: boolean;
   /** A thread is open, so commands about it make sense. */
   inThread: boolean;
+  /** The open thread is a brainstorm (a walk, with the Say-Back; ADR 0042). */
+  brainstorm?: boolean;
+  /** Luka marked this thread "I had to re-explain myself" (ADR 0042 decision 14). */
+  reExplained?: boolean;
   activeWorkspaceId: string | null;
   /** No hover, so a phone or tablet: the sidebar is a drawer opened by hand. */
   touch: boolean;
@@ -75,7 +79,15 @@ export interface CommandActions {
   capture: (kind: "idea" | "adr" | "state") => void;
   distillReview: () => void;
   newDecision: () => void;
+  /** The Brainstorm chip: on gives the thread an End-of-Walk Say-Back (ADR 0042). */
+  toggleBrainstorm?: () => void;
+  /** One tap: this thread made Luka explain a preference again (the Sunday CUSUM counts it). */
+  toggleReExplained?: () => void;
   syncBrain: () => void;
+  /** Home with the Sunday digest open, on any day (ADR 0042 decision 8). */
+  openBrainDigest?: () => void;
+  /** Copies the redacted core for a Grok Private Chat (ADR 0042 decision 11). */
+  copyGrokSafePack?: () => void;
   openInspector: (view: "changes" | "files" | "context" | "health") => void;
   toggleInspector: (via?: CommandSource) => void;
   toggleSidebar: () => void;
@@ -126,8 +138,14 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       run: () => actions().distillReview()
     },
     { id: "new-decision", group: "Capture", label: "Record decision", menuTitle: "Record Decision…", menu: "file", section: 1, run: () => actions().newDecision() },
+    ...(s.inThread
+      ? [{ id: "brainstorm", group: "Capture", label: s.brainstorm ? "Not a brainstorm" : "Brainstorm: say back at the end", hint: "Say-Back on this Mac", menuTitle: "Brainstorm Thread", checked: Boolean(s.brainstorm), menu: "file", section: 1, run: () => actions().toggleBrainstorm?.() } satisfies AppCommand,
+         { id: "re-explained", group: "Capture", label: s.reExplained ? "Unmark: had to re-explain myself" : "I had to re-explain myself here", hint: "Counts in the Sunday brain health", menuTitle: "Had to Re-explain Myself", checked: Boolean(s.reExplained), menu: "file", section: 1, run: () => actions().toggleReExplained?.() } satisfies AppCommand]
+      : []),
 
     { id: "sync-brain", group: "Git and brain", label: "Sync Global Brain", menu: "file", section: 2, run: () => actions().syncBrain() },
+    { id: "brain-digest", group: "Git and brain", label: "Weekly brain digest", hint: "Records from your walks", menuTitle: "Weekly Brain Digest", menu: "file", section: 2, run: () => actions().openBrainDigest?.() },
+    { id: "grok-safe-pack", group: "Git and brain", label: "Copy Grok-safe pack", hint: "For a Grok Private Chat", menuTitle: "Copy Grok-Safe Pack", menu: "file", section: 2, run: () => actions().copyGrokSafePack?.() },
     // ⇧⌘D as in Claude Code desktop; ⌥⌘1–4 are the inspector's four views (report 5.4).
     { id: "diff-drawer", group: "Git and brain", label: "Review changes", menuTitle: "Review Changes", menu: "view", section: 2, shortcut: cmd("KeyD", { shift: true }), aliases: [cmd("Digit1", { alt: true })], run: () => actions().openInspector("changes") },
 

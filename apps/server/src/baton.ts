@@ -1,4 +1,4 @@
-import { roleIdOf, type AgentRouteHealth, type PersonaEngine } from "@luka-ai-hub/core";
+import { roleIdOf, userSpeakerLabel, type AgentRouteHealth, type PersonaEngine } from "@luka-ai-hub/core";
 import type { MessageRecord } from "./db.js";
 import { resolvePersonaEngine, type LocalPersonaEngine } from "./personaTurn.js";
 import {
@@ -149,7 +149,7 @@ export function buildBatonHandoffPrompt(opts: {
 }
 
 function speakerLabelForMessage(m: MessageRecord): string {
-  if (m.role === "user") return "Luka";
+  if (m.role === "user") return userSpeakerLabel(m.provenance);
   if (m.role === "system") return "System";
   const handle =
     typeof m.metadata?.personaHandle === "string" && m.metadata.personaHandle.trim()

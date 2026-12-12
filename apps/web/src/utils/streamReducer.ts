@@ -1,9 +1,11 @@
+import { classifyStep, trimActivity } from "@luka-ai-hub/core/activity";
 import type {
   AgentActivityItem,
   ContextWindowUsage,
   InteractiveQuestion,
   PlanTodoItem,
   KickoffPlanData,
+  MessageMetadata,
   RunOutputRecord,
   RunSummaryData,
   StreamEvent,
@@ -41,7 +43,7 @@ export function upsertActivityItem(
       return next;
     }
     next.push({ kind: "thinking", title: text.slice(0, MAX_THINKING_CHARS), startedAt: now });
-    if (next.length > maxItems) next.splice(0, next.length - maxItems);
+    trimActivity(next, maxItems);
     return next;
   }
 
@@ -89,13 +91,9 @@ export function upsertActivityItem(
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(outputPreview ? { outputPreview } : {})
   });
-  if (next.length > maxItems) next.splice(0, next.length - maxItems);
+  trimActivity(next, maxItems);
   return next;
 }
-
-const INSPECTION_TOOL = /^(?:read|view|glob|grep|ls|find|search)(?:[_ -](?:file|files|directory|dir|code|text|by_name|in_file|in_files|file_outline|web|tool))*$/i;
-const GIT_INSPECTION = /^git\s+(?:status|diff|log)(?:\s|$)/i;
-const COMMAND_TOOL = /^(?:bash|terminal|(?:run|execute)[_ -]command|command)$/i;
 
 interface ActivityEntry {
   key: string;
@@ -106,12 +104,9 @@ interface ActivityEntry {
 export function groupToolActivity(activity: AgentActivityItem[]): ActivityEntry[] {
   const entries: ActivityEntry[] = [];
   for (const [index, item] of activity.entries()) {
-    const key = item.id ?? String(index);
+    const key = item.id ?? String(item.startedAt ?? index);
     const detail = item.detail?.trim() ?? "";
-    const readOnly = item.kind === "tool" && (
-      INSPECTION_TOOL.test(item.title) ||
-      (COMMAND_TOOL.test(item.title) && GIT_INSPECTION.test(detail) && !/[;&|><`$\n]/.test(detail))
-    );
+    const readOnly = item.kind === "tool" && ["read", "search", "web"].includes(classifyStep(item));
     if (!readOnly) {
       entries.push({ key, items: [item] });
       continue;
@@ -209,7 +204,7 @@ export function maskStreamingHubQuestions(
     if (marker[0] === "`" && info.includes("`")) continue;
 
     const language = info.trim().toLowerCase();
-    const partial = start + line.length === content.length && language.startsWith("hub") &&
+    const partial = start + line.length === content.length && language.length > 0 &&
       HUB_QUESTIONS_LANGUAGE.startsWith(language);
     const questions = marker[0] === "`" && (language === HUB_QUESTIONS_LANGUAGE || partial);
     fence = { marker, questions, start };
@@ -235,6 +230,9 @@ export function applyStreamEventToMessage(
   ev: StreamEvent,
   receivedAt = Date.now()
 ): StreamReduceResult {
+  if (ev.type === "outputs" && Array.isArray(ev.data.outputs)) {
+    return { msg: { ...msg, metadata: { ...msg.metadata, outputs: ev.data.outputs as RunOutputRecord[] } } };
+  }
   if (ev.type === "handoff.seam.prepared") {
     const { syncMode, decisionReason, intent } = ev.data;
     if (
@@ -242,7 +240,19 @@ export function applyStreamEventToMessage(
       typeof decisionReason !== "string" ||
       (intent !== "continue" && intent !== "critique" && intent !== "unstick")
     ) return { msg };
-    return { msg: { ...msg, metadata: { ...msg.metadata, handoff: { syncMode, decisionReason, intent } } } };
+    const provenance = (ev.data.provenance ?? {}) as Record<string, unknown>;
+    const budget = (ev.data.budget ?? {}) as Record<string, unknown>;
+    const handoff: NonNullable<MessageMetadata["handoff"]> = {
+      syncMode,
+      decisionReason,
+      intent,
+      ...(typeof provenance.fromAgent === "string" || provenance.fromAgent === null ? { fromAgent: provenance.fromAgent } : {}),
+      ...(typeof provenance.toAgent === "string" ? { toAgent: provenance.toAgent } : {}),
+      ...(typeof provenance.turnSeq === "number" ? { turnSeq: provenance.turnSeq } : {}),
+      ...(typeof budget.estimatedTokens === "number" ? { estimatedTokens: budget.estimatedTokens } : {}),
+      ...(ev.data.fellBack === true ? { fellBack: true } : {})
+    };
+    return { msg: { ...msg, metadata: { ...msg.metadata, handoff } } };
   }
 
   if (ACTIVITY_EVENTS.has(ev.type)) {
@@ -411,6 +421,9 @@ export function applyStreamEventToMessage(
     const changedFiles = Array.isArray(ev.data.changedFiles)
       ? (ev.data.changedFiles as NonNullable<ThreadMessage["metadata"]>["changedFiles"])
       : undefined;
+    const review = ev.data.review && typeof ev.data.review === "object"
+      ? (ev.data.review as NonNullable<ThreadMessage["metadata"]>["review"])
+      : undefined;
     const worktreeBranch =
       typeof ev.data.worktreeBranch === "string" ? ev.data.worktreeBranch : undefined;
     const evOutputs = Array.isArray(ev.data.outputs)
@@ -444,6 +457,7 @@ export function applyStreamEventToMessage(
         metadata: {
           ...msg.metadata,
           ...(changedFiles ? { changedFiles } : {}),
+          ...(review ? { review } : {}),
           ...(worktreeBranch ? { worktreeBranch } : {}),
           ...(evOutputs ? { outputs: evOutputs } : {}),
           ...(evQuestions ? { questions: evQuestions } : {}),

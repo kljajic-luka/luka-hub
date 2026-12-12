@@ -32,7 +32,7 @@ const { HubDatabase } = await import("../apps/server/dist/db.js");
 const { compactThreadSession } = await import("../apps/server/dist/compact.js");
 const { captureHandoffLedger, prepareHandoff } = await import("../apps/server/dist/handoff/service.js");
 const { chooseHandoffSyncMode } = await import("../apps/server/dist/handoff/router.js");
-const { estimateHandoffTokens, renderLivingHandoffLedger } = await import("../apps/server/dist/handoff/render.js");
+const { BRIEF_TOKEN_LIMIT, DELTA_TOKEN_LIMIT, estimateHandoffTokens, renderLivingHandoffLedger } = await import("../apps/server/dist/handoff/render.js");
 const { makeLivingHandoffLedger } = await import("../apps/server/dist/handoff/capture.js");
 
 const scratch = await mkdtemp(path.join(os.tmpdir(), "hub-handoff-eval-"));
@@ -50,16 +50,19 @@ function pass(name) {
   console.log(`PASS ${name}`);
 }
 
-function assertBudget(markdown) {
+let maximumDelta = 0;
+function assertBudget(markdown, limit = BRIEF_TOKEN_LIMIT) {
   const estimate = estimateHandoffTokens(markdown);
-  assert.ok(estimate <= 1_500, `Exceeded the 1,500-token limit: ${estimate}`);
-  maximum = Math.max(maximum, estimate);
+  assert.ok(estimate <= limit, `Exceeded the ${limit}-token limit: ${estimate}`);
+  if (limit === DELTA_TOKEN_LIMIT) maximumDelta = Math.max(maximumDelta, estimate);
+  else maximum = Math.max(maximum, estimate);
 }
 
 function checkBrief(payload, reason, files = [], decision = pin) {
   assert.equal(payload.decisionReason, reason);
   assert.deepEqual(payload.invalidatedFiles, files);
-  assertBudget(payload.editableBriefMarkdown);
+  assert.equal(payload.budget.maxTokens, payload.syncMode === "resume_delta" ? DELTA_TOKEN_LIMIT : BRIEF_TOKEN_LIMIT);
+  assertBudget(payload.editableBriefMarkdown, payload.budget.maxTokens);
   assert.equal(payload.budget.estimatedTokens, estimateHandoffTokens(payload.editableBriefMarkdown));
   assert.ok(payload.editableBriefMarkdown.includes(decision), "Pinned decision lost");
   pinned += 1;
@@ -126,14 +129,16 @@ try {
     ["Cold Claude", { nowMs: cursor.lastActiveAtMs + 3_300_001 }, "cache_ttl_expired"],
     ["Claude on usage credits", { nowMs: cursor.lastActiveAtMs + 270_001, onUsageCredits: true }, "cache_ttl_expired"],
     ["Compacted Claude", { cursor: { ...cursor, sessionCompacted: true } }, "session_compacted"],
-    ["Claude context ceiling", { cursor: { ...cursor, estimatedCtxTokens: 40_001 } }, "context_budget_exceeded"],
     ["Seven intervening turns", { interveningTurns: 7 }, "too_many_intervening_turns"],
-    ["Oversized delta", { deltaPatchTokens: 2001 }, "delta_budget_exceeded"],
-    ["No cursor", { cursor: undefined }, "no_cursor_session"]
+    ["Oversized delta", { deltaPatchTokens: DELTA_TOKEN_LIMIT + 1 }, "delta_budget_exceeded"],
+    ["No cursor", { cursor: undefined }, "no_cursor_session"],
+    ["Cold Codex", { toAgent: "codex", nowMs: cursor.lastActiveAtMs + 1_500_001 }, "cache_ttl_expired"]
   ]) {
     assert.deepEqual(chooseHandoffSyncMode({ ...route, ...patch }), { syncMode: "fresh_ledger", decisionReason: reason });
     pass(name);
   }
+  assert.equal(chooseHandoffSyncMode({ ...route, cursor: { ...cursor, estimatedCtxTokens: 400_000 } }).syncMode, "resume_delta");
+  pass("A large Claude session still resumes (no context ceiling)");
 
   const critique = (await prepare("claude", { intent: "critique" })).payload;
   checkBrief(critique, "critique_requires_fresh");
@@ -159,6 +164,54 @@ try {
   const failure = db.handoffs.ledger(thread.id).data.lastError.pointer;
   assert.ok((await readFile(failure.path, "utf8")).startsWith(trace));
   pass("Reset and Unstick preserve the exact failing trace and exit code");
+
+  // ADR 0057 decision 1: a Claude plan and its answered cards reach another engine in full.
+  const mainThread = thread;
+  thread = db.createThread({ workspaceId: workspace.id, title: "Plan, then build on another engine" });
+  const goal = "Build the receipt export.\n" + Array.from({ length: 40 }, (_, i) => `Requirement ${i + 1}: the export keeps column ${i + 1} stable.`).join("\n");
+  const plan = Array.from({ length: 150 }, (_, i) => `Plan step ${i + 1}: change module ${i + 1}, then run its checks.`).join("\n");
+  const planTokens = estimateHandoffTokens(plan);
+  assert.ok(planTokens > 1_500 && planTokens < 4_000, `The plan fixture must not fit the old brief: ${planTokens}`);
+  const cardPin = "Server first, then the web view.";
+  await turn("claude", goal, plan, {
+    sessionId: "claude-plan", metadata: {
+      questions: [{ id: "order", question: "Which part first?" }, { id: "store", question: "Which store?" }],
+      questionAnswers: { order: cardPin, store: "SQLite, no new table." }
+    }
+  });
+  let build = (await prepare("codex")).payload;
+  checkBrief(build, "no_cursor_session", [], cardPin);
+  for (const part of [goal, plan, "Which store?\n  SQLite, no new table.", "Claude replied:"]) {
+    assert.ok(build.editableBriefMarkdown.includes(part), `The brief to Codex lost: ${part.slice(0, 40)}`);
+  }
+  assert.ok(!build.editableBriefMarkdown.includes("left out here"), "A plan under its cap must not be cut");
+  pass("Plan and cards, then build on another engine: goal, cards and plan arrive whole");
+
+  await turn("codex", "Which part first? Server first", "Codex built the server part.\nNext: the web view.", { sessionId: "codex-build" });
+  let warm = await prepare("claude");
+  checkBrief(warm.payload, "claude_warm_delta", ["dirty.ts"], cardPin);
+  assert.equal(warm.conversationId, "claude-plan");
+  assert.match(warm.payload.editableBriefMarkdown, /Codex replied:\nCodex built the server part\./);
+  assert.ok(!warm.payload.editableBriefMarkdown.includes(plan), "A delta must not repeat what the session already holds");
+  assert.doesNotMatch(warm.payload.editableBriefMarkdown, /## Goal/);
+  pass("Going back while warm: Claude resumes with the answers it never saw and Codex's reply");
+
+  await turn("claude", "Review it", "Reviewed: one fix needed in module 3.", { sessionId: "claude-plan" });
+  warm = await prepare("codex");
+  checkBrief(warm.payload, "codex_warm_delta", ["dirty.ts"], "Reviewed: one fix needed in module 3.");
+  assert.equal(warm.conversationId, "codex-build");
+  pass("Going back while warm: Codex resumes inside its own window");
+
+  const longPlan = Array.from({ length: 600 }, (_, i) => `Long plan step ${i + 1}: change module ${i + 1}, then run its checks.`).join("\n");
+  await turn("claude", "Plan the rest", longPlan, { sessionId: "claude-plan" });
+  build = (await prepare("antigravity")).payload;
+  checkBrief(build, "antigravity_requires_fresh", [], cardPin);
+  assert.ok(build.editableBriefMarkdown.includes("Long plan step 1:") && build.editableBriefMarkdown.includes("Long plan step 600:"));
+  assert.match(build.editableBriefMarkdown, /left out here\. The whole text: .*turns\/0004_claude\.md/);
+  const turnFile = /The whole text: (\S+turns\/0004_claude\.md)/.exec(build.editableBriefMarkdown)[1];
+  assert.ok((await readFile(turnFile, "utf8")).includes(longPlan), "The turn file must hold the whole reply");
+  pass("A reply over its cap keeps its start and end and points at the whole turn");
+  thread = mainThread;
 
   const started = performance.now();
   const compacted = await compactThreadSession({ db, hubDir, workspace, thread, agent: "claude" });
@@ -201,7 +254,7 @@ try {
     }
   }
 
-  console.log(`${passed} golden scenarios passed · 0 hallucinated paths (${observedPaths} exact invalidations) · ${pinned}/${pinned} pinned decisions retained · max ${maximum}/1500 estimated tokens`);
+  console.log(`${passed} golden scenarios passed · 0 hallucinated paths (${observedPaths} exact invalidations) · ${pinned}/${pinned} pinned decisions retained · max ${maximum}/${BRIEF_TOKEN_LIMIT} estimated tokens in a brief, ${maximumDelta}/${DELTA_TOKEN_LIMIT} in a delta`);
   if (live) {
     const { ClaudeCodeAdapter, AntigravityAdapter } = await import("@luka-ai-hub/core");
     const claude = new ClaudeCodeAdapter({ claudeConfigDir: path.join(os.homedir(), ".claude-personal") });

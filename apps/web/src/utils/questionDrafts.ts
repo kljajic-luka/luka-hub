@@ -3,6 +3,8 @@ import { useCallback, useSyncExternalStore } from "react";
 export interface QuestionDraft {
   selected: Record<string, string[]>;
   customText: Record<string, string>;
+  /** Restore the active screen when an optimistic receipt rolls back or the tab reloads. */
+  position?: { questionId: string; screen: "question" | "edit" | "review" };
 }
 
 const STORAGE_KEY = "luka-hub-question-drafts-v1";
@@ -65,7 +67,7 @@ export function setQuestionDraft(
   const store = ensureLoaded();
   const cur = store[messageId] ?? EMPTY_DRAFT;
   const next = updater(cur);
-  const hasAny =
+  const hasAny = next.position ||
     Object.values(next.selected).some((v) => v.length > 0) ||
     Object.values(next.customText).some((v) => v.length > 0);
   if (!hasAny) {

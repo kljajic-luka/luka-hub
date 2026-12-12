@@ -1,6 +1,6 @@
 import { Check, Copy, FileCode2, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { fetchOutputText, getOutputContentUrl } from "../api.ts";
+import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../api.ts";
 import type { RunOutputRecord } from "../types.ts";
 import { copyToClipboard } from "../utils/format.ts";
 import { copyOutputToClipboard, isTextCopyableOutput } from "../utils/outputCopy.ts";
@@ -28,7 +28,10 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
   }, []);
 
   const url = getOutputContentUrl(output.id);
-  const copyable = isTextCopyableOutput(output);
+  const state = output.generating ? "generating" : output.missing ? "missing" : "done";
+  const ready = state === "done";
+  const status = output.generating ? "Generating" : output.missing ? "File is missing" : "Open";
+  const copyable = ready && isTextCopyableOutput(output);
   const Icon =
     output.kind === "image"
       ? ImageIcon
@@ -66,32 +69,40 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
   }
 
   return (
-    <div className="group relative flex w-full flex-col overflow-hidden rounded-lg bg-surface-raised transition-colors hover:bg-surface-hover hairline">
+    <div
+      data-output-state={state}
+      data-output-path={output.relPath}
+      className={`group relative flex w-full flex-col overflow-hidden rounded-lg bg-surface-raised transition-colors hairline ${ready ? "hover:bg-surface-hover" : ""}`}
+    >
       <button
         type="button"
+        disabled={!ready}
+        aria-label={`${status}, ${output.filename}, ${output.kind}`}
         onClick={() => onOpen(output)}
         className="flex w-full flex-col text-left"
       >
         {output.kind === "image" && !compact && (
           <div className="relative flex h-40 w-full items-center justify-center overflow-hidden bg-surface-canvas">
-            <img
+            {ready && <img
+              onError={() => void outputAvailable(output.id)}
               src={url}
               alt={output.title}
               loading="lazy"
               className="h-full w-full object-contain transition-transform duration-[var(--dur-select)] ease-[var(--ease-out)] group-hover:scale-[1.02]"
-            />
+            />}
           </div>
         )}
 
-        {output.kind === "report" && output.previewText && !compact && (
-          <div className="line-clamp-3 border-b border-hairline bg-surface-raised px-3.5 py-2.5 font-mono text-caption leading-relaxed text-fg-3">
-            {output.previewText}
+        {output.kind === "report" && !compact && (
+          <div className="w-full border-b border-hairline bg-surface-raised px-3.5 py-2.5 font-mono text-caption leading-relaxed text-fg-3">
+            <div className="line-clamp-3 h-[3lh] break-words">{ready && output.previewText}</div>
           </div>
         )}
 
         <div className={`flex w-full items-center gap-2.5 py-2.5 pl-3.5 ${copyable ? "pr-12" : "pr-3.5"}`}>
-          {output.kind === "image" && compact ? (
+          {output.kind === "image" && ready && compact ? (
             <img
+              onError={() => void outputAvailable(output.id)}
               src={url}
               alt={output.title}
               loading="lazy"
@@ -103,15 +114,19 @@ export function OutputCard({ output, compact = false, onOpen }: OutputCardProps)
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <div className="truncate text-ui font-medium text-fg">
+            <div className={`truncate text-ui font-medium ${output.generating ? "shimmer-text" : output.missing ? "text-fg-3 line-through" : "text-fg"}`}>
               {output.title}
             </div>
             <div className="flex items-center gap-1.5 text-caption text-fg-3">
-              <span className="uppercase">{output.kind}</span>
-              <span>·</span>
-              <span className="truncate font-mono">{output.filename}</span>
-              <span>·</span>
-              <span className="shrink-0">{formatBytes(output.sizeBytes)}</span>
+              {ready ? (
+                <>
+                  <span className="uppercase">{output.kind}</span>
+                  <span>·</span>
+                  <span className="truncate font-mono">{output.filename}</span>
+                  <span>·</span>
+                  <span className="shrink-0">{formatBytes(output.sizeBytes)}</span>
+                </>
+              ) : <span className="truncate">{status}</span>}
             </div>
           </div>
         </div>

@@ -77,7 +77,7 @@ final class SheetUITests: HubUITestCase {
 
     // A file opens in its own full-height sheet, over the inspector.
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Files")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    let report = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Click sound comparison")).firstMatch
+    let report = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "click-sounds.md")).firstMatch
     XCTAssertTrue(report.waitForExistence(timeout: 10))
     shot("sheet-files")
     report.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()

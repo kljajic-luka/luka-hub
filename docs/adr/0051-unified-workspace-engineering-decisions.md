@@ -1,7 +1,7 @@
 # 0051. Unified workspace, run 1: Codex next, thin adapters, a guarded Claude adapter, one compiled brain
 
 - Date: 2026-12-11
-- Status: Accepted. Decision 4 built on 2026-12-11 (kickoff slice 1), apart from auto-memory; the rest not built
+- Status: Accepted. Decision 4 built on 2026-12-11 (kickoff slice 1) and auto-memory off on 2026-12-12; decisions 1 and 3 built on 2026-12-12 (kickoff slice 2); decision 5 built on 2026-12-12 (kickoff slice 3)
 - Deciders: Luka (5 Adopt / Park / Reject answers), Claude Code
 - Builds on: ADR 0050 (one product over every AI subscription), ADR 0042 (second brain), ADR 0036 (switching inside a thread), ADR 0008 (usage bars)
 - Report: [docs/research/2026-12-11-strategy-unified-ai-workspace/](../research/2026-12-11-strategy-unified-ai-workspace/ledger.md) (rows A01–A05)

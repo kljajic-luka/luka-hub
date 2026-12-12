@@ -341,7 +341,7 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
 
     const streamRes = await req("/api/chat/stream", {
       method: "POST",
-      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "hi2" })
+      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "hi2", observedQuestionId: db.listMessages(thread.id).at(-1)?.id })
     });
     const doneFrame = (await streamRes.text()).split("\n\n").find((f) => f.startsWith("event: done"));
     expect(doneFrame).toBeTruthy();
@@ -377,6 +377,53 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
     expect(listed.items[0].origin).toBe("after_turn");
     const dropRes = await req(`/api/review-items/${legacy.id}/drop`, { method: "POST", body: "{}" });
     expect(dropRes.status).toBe(200);
+  });
+
+  it.each(["cancelled", "failed", "done"])("streams safe files, reconnects and settles a %s run", async outcome => {
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    let dir = "";
+    const adapter = new ScriptedAdapter("claude", "Claude", async () => ({ agent: "claude", text: "" }), async function* (r) {
+      dir = extractOutputDirFromContext(r.context)!;
+      await fs.writeFile(path.join(dir, "notes.md"), "Notes");
+      await fs.writeFile(path.join(dir, ".hidden"), "");
+      await fs.symlink(path.join(dir, "notes.md"), path.join(dir, "link.md"));
+      yield { type: "tool", agent: "claude", text: "Write", toolStatus: "done" };
+      yield { type: "tool", agent: "claude", text: "Write", toolStatus: "running", toolDetail: path.join(dir, "later.png") };
+      await ready;
+      if (outcome === "failed") throw new Error("Broken turn");
+      if (outcome === "done") yield { type: "done", agent: "claude", text: "Saved" };
+    });
+    const { req, db } = await createTestApp(adapter);
+    const thread = db.createThread({ workspaceId: "global", title: "Files", activeAgent: "claude", mode: "ask" });
+    const stream = await req("/api/chat/stream", {
+      method: "POST", body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "Write notes" })
+    });
+    const read = async () => (await req(`/api/threads/${thread.id}`)).json();
+    try {
+      await expect.poll(async () => (await read()).activeRun?.state.outputs?.length).toBe(2);
+      const { activeRun } = await read();
+      expect(activeRun.state.outputs).toMatchObject([
+        { relPath: "later.png", kind: "image", generating: true },
+        { relPath: "notes.md", kind: "report", generating: true }
+      ]);
+      expect(db.listRunOutputs()).toEqual([]);
+      if (outcome === "cancelled") await req(`/api/runs/${activeRun.id}/cancel`, { method: "POST" });
+    } finally {
+      release();
+    }
+    const frames = await stream.text();
+    expect(frames).toContain("event: outputs");
+    if (outcome === "cancelled") expect(frames).toContain('"status":"cancelled"');
+    const [output] = db.listRunOutputs();
+    expect(output?.filename).toBe("notes.md");
+    expect((await read()).messages.at(-1).metadata.outputs).toEqual([output]);
+    await fs.unlink(path.join(dir, "notes.md"));
+    expect((await read()).messages.at(-1).metadata.outputs[0].missing).toBe(true);
+    expect((await (await req("/api/outputs?workspaceId=global")).json()).outputs[0].missing).toBe(true);
+    expect((await req(`/api/outputs/${output!.id}/content`)).status).toBe(404);
+    await fs.writeFile(path.join(dir, "notes.md"), "Restored");
+    expect((await read()).messages.at(-1).metadata.outputs[0].missing).toBeUndefined();
   });
 
   it("creates per-run output dir, skips symlinks, indexes image/mockup/report, serves with safe CSP, and deletes", async () => {
@@ -458,6 +505,12 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
     expect(cards.map((o) => o.filename).sort()).toEqual(["simulator-home.png", "verify-report.md"]);
   });
 
+  it("gives each question an independent answer even when the agent repeats or omits ids", () => {
+    const batch = ["q2", "q2", undefined, "constructor"].map(id => ({ id, question: "Choose?", options: ["A", "B"] }));
+    const { questions } = extractHubQuestions(["```hub-questions", JSON.stringify(batch), "```"].join("\n"));
+    expect(questions.map(q => q.id)).toEqual(["q2", "q3", "q4", "q5"]);
+  });
+
   it("extracts hub-questions across chat, stream, and Grok replies, sorts recommended first, and saves answers", async () => {
     const rawWithQuestions = [
       "Let's narrow down the storage model.",
@@ -491,7 +544,7 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
         yield { type: "done", agent: "claude" };
       }
     );
-    const { req } = await createTestApp(adapter);
+    const { req, db } = await createTestApp(adapter);
 
     const threadRes = await req("/api/threads", {
       method: "POST",
@@ -515,7 +568,7 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
     // 2. POST /api/chat/stream emits questions in SSE done
     const streamRes = await req("/api/chat/stream", {
       method: "POST",
-      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "stream" })
+      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "stream", observedQuestionId: db.listMessages(thread.id).at(-1)?.id })
     });
     const sseText = await streamRes.text();
     const doneFrame = sseText.split("\n\n").find((f) => f.startsWith("event: done"));

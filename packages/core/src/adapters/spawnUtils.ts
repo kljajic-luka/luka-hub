@@ -15,6 +15,7 @@ import type {
   HandoffPayload,
   UsageSignal
 } from "../types.js";
+import { TurnRequestMeter } from "./requestUsage.js";
 import { classifyUsageSignal, sanitizeContextUsage } from "./usageParser.js";
 
 const MAX_STDERR_CHARS = 64 * 1024;
@@ -245,6 +246,7 @@ export async function collectStreamEvents(
   let usage: UsageSignal | undefined;
   let contextUsage: ContextWindowUsage | undefined;
   let sessionCompacted = false;
+  const requestMeter = new TurnRequestMeter();
   let model: string | undefined;
   let contextWindow: number | undefined;
   let changedFiles: FileChangeSummary[] | undefined;
@@ -259,6 +261,7 @@ export async function collectStreamEvents(
   for await (const ev of events) {
     if (ev.type === "tool") onToolEvent?.(ev);
     sessionCompacted ||= Boolean(ev.sessionCompacted);
+    requestMeter.add(ev);
     if (ev.conversationId) conversationId = ev.conversationId;
     if (ev.resultPath) resultPath = ev.resultPath;
     if (ev.usage) usage = ev.usage;
@@ -307,11 +310,14 @@ export async function collectStreamEvents(
     ? (sanitizeContextUsage(contextUsage, agentId, model) ?? undefined)
     : undefined;
 
+  const requests = requestMeter.summary();
+
   return {
     agent: agentId,
     text,
     conversationId,
     pending: pending || undefined,
+    ...(requests ? { requests } : {}),
     ...(sessionCompacted ? { sessionCompacted } : {}),
     resultPath,
     error,

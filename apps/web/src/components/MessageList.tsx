@@ -1,3 +1,4 @@
+import { useThreadHistory, type MountHistory } from "../hooks/useThreadHistory.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowRightLeft,
@@ -9,6 +10,7 @@ import {
   FileText,
   HelpCircle,
   Layers,
+  ListPlus,
   Minimize2,
   MoreHorizontal,
   Pencil,
@@ -17,7 +19,7 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSeenFor } from "../utils/seenFor.ts";
-import { useSmoothText } from "../hooks/useSmoothText.ts";
+import { useProseReveal } from "../hooks/useProseReveal.ts";
 import { noteTurnRender } from "../craft/renderProbe.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
@@ -33,12 +35,18 @@ import type {
 } from "../types.ts";
 import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
 import { loadCommandRuns } from "../utils/commandRuns.ts";
+import { QuestionReceipt } from "./QuestionReceipt.tsx";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
-import { classifyStep, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
+import { summarizePlanTodos } from "../utils/planChecklist.ts";
+import { summarizeActivity, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
+import { queueNoteFrom } from "../utils/autoRunStart.ts";
+import { seamLine, type SendTarget } from "../utils/sendTargets.ts";
+import { HandoffBriefSheet, type HandoffBriefTarget } from "./HandoffBriefSheet.tsx";
+import { FrictionDialog } from "./FrictionButton.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { RepoGuardCard } from "./RepoGuardCard.tsx";
@@ -50,12 +58,15 @@ import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { RunCommandContext, type RunCommandScope } from "./thread/CommandRun.tsx";
 import { RunFooter } from "./thread/RunFooter.tsx";
-import { TurnActivity } from "./thread/TurnActivity.tsx";
+import { EditChips, TurnActivity, WarningRows } from "./thread/TurnActivity.tsx";
 import { WaitingLine } from "./thread/WaitingLine.tsx";
 import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
 
 interface MessageListProps {
+  onHistoryMount?: React.RefObject<(() => void) | null>;
+  mountHistory?: React.Ref<MountHistory>;
+  eagerHistory?: boolean;
   messages: ThreadMessage[];
   /** Summary / Normal / Verbose (ADR 0048 C1, ⌃O); prose is never folded in any of them. */
   density?: Density;
@@ -92,7 +103,8 @@ interface MessageListProps {
     reply: string;
     personaId?: string;
   }) => Promise<void>;
-  onOpenFileDiff: (filePath: string | null) => void;
+  /** `runId` is the finished turn the files came from, null when it was never saved, undefined while it runs. */
+  onOpenFileDiff: (filePath: string | null, runId?: string | null) => void;
   onOpenOutput: (output: RunOutputRecord) => void;
   gitFiles?: FileChangeSummary[];
   agyAccounts?: AgyAccountInfo[];
@@ -105,8 +117,11 @@ interface MessageListProps {
     threadId: string,
     messageId: string,
     answers: Record<string, string | string[]>,
-    formattedReply: string
+    formattedReply: string,
+    targetAgent?: string
   ) => Promise<void>;
+  /** The other engines an answer can be sent to (ADR 0057). */
+  sendTargets?: SendTarget[];
   researchRuns?: ResearchRunRecord[];
   researchWeeklyRuns?: number;
   threadOutputs?: RunOutputRecord[];
@@ -116,7 +131,16 @@ interface MessageListProps {
   onUseCommandOutput?: (text: string) => void;
 }
 
+/** A card that still waits for its answer. */
+function hasOpenQuestions(msg: ThreadMessage): boolean {
+  const meta = msg.metadata;
+  if (!Array.isArray(meta?.questions) || meta.questions.length === 0) return false;
+  return !(meta.questionAnswers && Object.keys(meta.questionAnswers).length > 0);
+}
+
 interface MessageRowProps {
+  /** Opens the brief this turn's engine received. */
+  onViewBrief: (msg: ThreadMessage) => void;
   runCommands: RunCommandScope | null;
   msg: ThreadMessage;
   density: Density;
@@ -124,7 +148,6 @@ interface MessageRowProps {
   isSettled: boolean;
   preserveAnchorDuringToggle: MessageListProps["preserveAnchorDuringToggle"];
   isLastAssistant: boolean;
-  recentlyFinished: boolean;
   animateRise: boolean;
   busy: boolean;
   workspacePath?: string | null;
@@ -141,6 +164,8 @@ interface MessageRowProps {
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
   onCapture: (msg: ThreadMessage, kind: "idea" | "adr" | "state") => Promise<void>;
+  /** "Queue as Auto Run": opens the flag dialog, filled from this message. */
+  onQueueAutoRun: (msg: ThreadMessage) => void;
   onCopyForGrok?: (msg: ThreadMessage) => Promise<void>;
   onCopyText: (key: string, text: string) => Promise<void>;
   onToggleCompact: (msgId: string) => void;
@@ -150,7 +175,8 @@ interface MessageRowProps {
     reply: string;
     personaId?: string;
   }) => Promise<void>;
-  onOpenFileDiff: (filePath: string | null) => void;
+  /** `runId` is the finished turn the files came from, null when it was never saved, undefined while it runs. */
+  onOpenFileDiff: (filePath: string | null, runId?: string | null) => void;
   onOpenOutput: (output: RunOutputRecord) => void;
   gitFiles?: FileChangeSummary[];
   agyAccounts?: AgyAccountInfo[];
@@ -167,8 +193,11 @@ interface MessageRowProps {
     threadId: string,
     messageId: string,
     answers: Record<string, string | string[]>,
-    formattedReply: string
+    formattedReply: string,
+    targetAgent?: string
   ) => Promise<void>;
+  /** The other engines an answer can be sent to (ADR 0057). */
+  sendTargets?: SendTarget[];
   researchRuns?: ResearchRunRecord[];
   researchWeeklyRuns?: number;
   threadOutputs?: RunOutputRecord[];
@@ -184,7 +213,6 @@ const MessageRow = memo(function MessageRow({
   isSettled,
   preserveAnchorDuringToggle,
   isLastAssistant,
-  recentlyFinished,
   animateRise,
   busy,
   workspacePath,
@@ -201,12 +229,13 @@ const MessageRow = memo(function MessageRow({
   onContinueInterrupted,
   onHandoff,
   onCapture,
+  onQueueAutoRun,
   onCopyForGrok,
   onCopyText,
   onToggleCompact,
   onGrokDraftChange,
   onSubmitGrokReply,
-  onOpenFileDiff,
+  onOpenFileDiff: openTurnFile,
   onOpenOutput,
   gitFiles,
   agyAccounts,
@@ -219,7 +248,9 @@ const MessageRow = memo(function MessageRow({
   kickoffBuildStarted = false,
   kickoffBuildAgentLabel,
   onStartKickoffStep,
-  onAnswerQuestions
+  onAnswerQuestions,
+  sendTargets,
+  onViewBrief
 }: MessageRowProps) {
   noteTurnRender(msg.id);
   const isUser = msg.role === "user";
@@ -231,6 +262,8 @@ const MessageRow = memo(function MessageRow({
   );
   const packedPrompt = pendingGrokRecord?.packedPrompt || meta.packedPrompt || msg.content;
   const changedFiles = Array.isArray(meta.changedFiles) ? meta.changedFiles : [];
+  const reviewRun = isStreamingThis ? undefined : meta.review?.runId ?? null;
+  const onOpenFileDiff = useCallback((path: string | null) => openTurnFile(path, reviewRun), [openTurnFile, reviewRun]);
   const outputs = Array.isArray(meta.outputs) ? meta.outputs : [];
   const questions = Array.isArray(meta.questions) ? meta.questions : [];
   const activity = Array.isArray(meta.activity) ? meta.activity : [];
@@ -245,14 +278,19 @@ const MessageRow = memo(function MessageRow({
   const msgAdd = changedFiles.reduce((sum, f) => sum + (f.additions ?? 0), 0);
   const msgDel = changedFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
-  const liveStep = isStreamingThis ? activity.findLast((a) => a.kind === "tool" && a.status === "running") : undefined;
+  const summary = useMemo(() => summarizeActivity(activity), [activity]);
+  const plan = meta.todos?.length ? summarizePlanTodos(meta.todos) : null;
+  const [manualOpen, setManualOpen] = useState<boolean>();
+  const historyOpen = manualOpen ?? density === "verbose";
+  const toggleHistory = activity.length || plan
+    ? () => preserveAnchorDuringToggle(null, () => setManualOpen(!historyOpen)) : undefined;
 
   // Streamed prose is released in whole words, once per frame (ADR 0048 C2).
-  const streamedText = useSmoothText(msg.content, isStreamingThis);
   const { displayText, preparingQuestions } = useMemo(
-    () => maskStreamingHubQuestions(streamedText, isStreamingThis),
-    [streamedText, isStreamingThis]
+    () => maskStreamingHubQuestions(msg.content, isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)),
+    [msg.content, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
+  const article = useProseReveal(displayText, isStreamingThis && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
   const handoffEntries: MenuEntry[] = [
@@ -265,6 +303,8 @@ const MessageRow = memo(function MessageRow({
     { label: "Save as Idea", disabled: captureOff, run: () => void onCapture(msg, "idea") },
     { label: "Draft ADR", disabled: captureOff, run: () => void onCapture(msg, "adr") },
     { label: "Update STATE.md", disabled: captureOff, run: () => void onCapture(msg, "state") },
+    "separator",
+    { label: "Queue as Auto Run", run: () => onQueueAutoRun(msg) },
     ...(onCopyForGrok ? ["separator" as const, { label: "Copy for Grok", run: () => void onCopyForGrok(msg) }] : [])
   ];
   const messageMenuEntries: MenuEntry[] = [
@@ -282,18 +322,18 @@ const MessageRow = memo(function MessageRow({
 
   if (isUser) {
     return (
-      <div data-message-id={msg.id} data-user-prompt className={`flex justify-end ${rowClass}`}>
-        <div className="group relative max-w-[85%] sm:max-w-[75%]">
-          <div className="rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
+      <div data-message-id={msg.id} data-user-prompt data-prompt-key={msg.clientKey} className={`flex justify-end ${rowClass}`}>
+        <div className="group flex min-w-0 max-w-[85%] flex-col items-end sm:max-w-[75%]">
+          <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>
           </div>
-          <div className="reveal-on-hover absolute -bottom-3.5 right-2 z-10 inline-flex items-center gap-0.5 rounded-full bg-surface-overlay p-0.5 shadow-[var(--shadow-soft)] hairline">
+          <div className="sent-actions reveal-on-hover flex">
             <button
               type="button"
               onClick={() => void onCopyText(msg.id, msg.content)}
               aria-label={isCopied ? "Copied" : "Copy message"}
               title={isCopied ? "Copied" : "Copy"}
-              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 press hover:bg-surface-hover hover:text-fg [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
+              className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
             >
               {isCopied ? (
                 <Check className="h-3.5 w-3.5 text-success-fg" />
@@ -307,7 +347,7 @@ const MessageRow = memo(function MessageRow({
                 onClick={() => onEditResend(msg.content)}
                 aria-label="Edit and resend"
                 title="Edit and resend"
-                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 press hover:bg-surface-hover hover:text-fg [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
+                className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>
@@ -380,6 +420,7 @@ const MessageRow = memo(function MessageRow({
     );
   }
 
+  const seam = msg.role === "assistant" ? seamLine(meta.handoff) : null;
   const routeHint =
     meta.routeReason && meta.routeReason !== "Explicit selection" ? meta.routeReason : undefined;
   const subtitle = meta.personaRole || routeHint;
@@ -388,6 +429,7 @@ const MessageRow = memo(function MessageRow({
 
   return (
     <article
+      ref={article}
       data-message-id={msg.id}
       className={`group ${rowClass}`}
       onContextMenu={(e) => {
@@ -397,6 +439,25 @@ const MessageRow = memo(function MessageRow({
         showNativeMenu({ x: e.clientX, y: e.clientY }, messageMenuEntries);
       }}
     >
+      {/* The thread moved to another engine with this turn (ADR 0057): one quiet line. */}
+      {seam && (
+        <div data-handoff-line className="mb-3 flex items-center gap-3">
+          <div className="h-px flex-1 bg-hairline" />
+          <button
+            type="button"
+            onClick={() => onViewBrief(msg)}
+            aria-label={`${seam.label}. View the brief that was sent`}
+            className="hit-44 inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-3 py-1 text-caption font-medium text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg hairline"
+          >
+            <ArrowRightLeft className="h-3 w-3" aria-hidden />
+            <span>{seam.label}</span>
+            <span aria-hidden>·</span>
+            <span className="text-fg-2">View brief</span>
+          </button>
+          <div className="h-px flex-1 bg-hairline" />
+        </div>
+      )}
+
       {/* Speaker line */}
       <div className="mb-2 flex min-w-0 items-center gap-2">
         <span
@@ -452,23 +513,7 @@ const MessageRow = memo(function MessageRow({
         )}
       </div>
 
-      {/* Turn anatomy: thinking, one activity row, failed steps, edit chips (ADR 0048 C1) */}
-      {(isStreamingThis ||
-        activity.length > 0 ||
-        Boolean(meta.todos?.length) ||
-        turnFiles.length > 0 ||
-        recentlyFinished) && (
-        <TurnActivity
-          activity={activity}
-          density={density}
-          streaming={isStreamingThis}
-          preserveAnchorDuringToggle={preserveAnchorDuringToggle}
-          todos={meta.todos}
-          files={turnFiles}
-          onOpenFileDiff={onOpenFileDiff}
-          onOpenWorkspaceFile={onOpenWorkspaceFile}
-        />
-      )}
+      {turnFiles.length > 0 && <div className="mb-3"><EditChips files={turnFiles} onOpenFileDiff={onOpenFileDiff} /></div>}
 
       {/* Body (suppress raw "Error: ..." when shown inside RunErrorCard) */}
       {displayText && !((meta.error || meta.interrupted) && /^Error:\s/i.test(displayText.trim())) ? (
@@ -485,14 +530,20 @@ const MessageRow = memo(function MessageRow({
         </RunCommandContext.Provider>
       ) : null}
 
-      {isStreamingThis && (
+      <WarningRows failures={summary.failed} />
+
+      {isStreamingThis && !preparingQuestions && (
         <WaitingLine
           sentAt={Date.parse(msg.createdAt)}
           firstEventAt={meta.firstModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
           lastEventAt={meta.lastModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
-          step={liveStep ? stepPhrase(liveStep) : null}
-          progressVisible={Boolean(msg.content) || (density !== "summary" && activity.at(-1)?.kind === "thinking")}
-          stepCount={activity.filter((a) => a.kind === "tool" && classifyStep(a) !== "plan").length}
+          step={summary.current ? stepPhrase(summary.current) : plan?.inProgress?.activeForm ||
+            plan?.inProgress?.content || (activity.at(-1)?.kind === "thinking" ? "Thinking" :
+            activity.length && msg.content ? "Writing reply" : null)}
+          plan={plan?.label}
+          progressVisible={Boolean(msg.content)}
+          onToggle={toggleHistory}
+          expanded={historyOpen}
           agentName={msg.agent === "claude" ? "Claude Code" : visual.shortName}
         />
       )}
@@ -507,6 +558,7 @@ const MessageRow = memo(function MessageRow({
       {/* Plain-word error / interrupted recovery card */}
       {(meta.error || meta.interrupted) && (
         <RunErrorCard
+          review={() => onOpenFileDiff(null)}
           rawError={meta.error ?? "Run interrupted by server restart"}
           agent={msg.agent}
           usage={meta.usage}
@@ -537,21 +589,22 @@ const MessageRow = memo(function MessageRow({
 
       {/* Interactive decision / brainstorm questions */}
       {questions.length > 0 && !isStreamingThis && (
+        meta.questionSupersededBy || meta.questionAnswers || meta.interrupted || meta.cancelled || meta.error ?
+        <QuestionReceipt messageId={msg.id} questions={questions} answers={meta.questionAnswers} answeredAt={meta.questionAnsweredAt} /> :
         <InteractiveQuestionCard
           messageId={msg.id}
           questions={questions}
-          savedAnswers={meta.questionAnswers}
-          answeredAt={meta.questionAnsweredAt}
           busy={busy}
           threadCard
-          onSubmitAnswers={(messageId, answers, formattedReply) =>
-            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
+          sendTargets={sendTargets}
+          onSubmitAnswers={(messageId, answers, formattedReply, targetAgent) =>
+            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply, targetAgent)
           }
         />
       )}
 
       {/* Day one: structured kickoff plan + one-click Start building */}
-      {meta.kickoffPlan && !isStreamingThis && !meta.error && !meta.interrupted && (
+      {meta.kickoffPlan && !meta.questionSupersededBy && !isStreamingThis && !meta.error && !meta.interrupted && (
         <KickoffPlanCard
           plan={meta.kickoffPlan}
           busy={busy}
@@ -568,7 +621,7 @@ const MessageRow = memo(function MessageRow({
       {outputs.length > 0 && (
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {outputs.map((out) => (
-            <OutputCard key={out.id} output={out} onOpen={onOpenOutput} />
+            <OutputCard key={out.relPath} output={out} onOpen={onOpenOutput} />
           ))}
         </div>
       )}
@@ -682,11 +735,13 @@ const MessageRow = memo(function MessageRow({
 
       {finishedAt !== null && (
         <RunFooter
+          onToggle={toggleHistory}
+          expanded={historyOpen}
           kind={finishKind(meta)}
           workedMs={meta.durationMs ?? meta.activityDurationMs}
           finishedAtMs={finishedAt}
           files={changedFiles}
-          checks={meta.runSummary?.checks}
+          checks={summary.failed.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
           onReviewChanges={() => onOpenFileDiff(null)}
           onSaveWhatWeLearned={
             density !== "verbose" && isLastAssistant && meta.runSummary && !alreadyDistilled
@@ -695,6 +750,11 @@ const MessageRow = memo(function MessageRow({
           }
           distilling={distilling}
         />
+      )}
+
+      {toggleHistory && (
+        <TurnActivity activity={activity} density={density} streaming={isStreamingThis}
+          todos={meta.todos} open={historyOpen} onOpenWorkspaceFile={onOpenWorkspaceFile} />
       )}
 
       {/* Actions: copy, hand off, and the rest behind ⋯ */}
@@ -809,6 +869,13 @@ const MessageRow = memo(function MessageRow({
                     Update STATE.md
                   </button>
                 </Popover.Close>
+                <div className="menu-sep" />
+                <Popover.Close asChild>
+                  <button type="button" className="menu-item" onClick={() => onQueueAutoRun(msg)}>
+                    <ListPlus className="h-4 w-4" />
+                    Queue as auto run
+                  </button>
+                </Popover.Close>
                 {onCopyForGrok && (
                   <>
                     <div className="menu-sep" />
@@ -851,6 +918,7 @@ function useStable<A extends unknown[], R>(fn: ((...args: A) => R) | undefined):
 }
 
 export function MessageList({
+  onHistoryMount, mountHistory, eagerHistory = false,
   messages,
   density = DEFAULT_DENSITY,
   onRunFooterSeen,
@@ -887,6 +955,7 @@ export function MessageList({
   onRunErrorAction,
   onSaveWhatWeLearned,
   onAnswerQuestions,
+  sendTargets,
   researchRuns,
   researchWeeklyRuns = 0,
   threadOutputs,
@@ -894,16 +963,14 @@ export function MessageList({
   onCollectResearchAgain,
   onUseCommandOutput
 }: MessageListProps) {
+  const { list, start, requested } = useThreadHistory(messages, eagerHistory, mountHistory ?? null, onHistoryMount);
   const [grokReplyDrafts, setGrokReplyDrafts] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [capturingState, setCapturingState] = useState<{
     messageId: string;
     kind: "idea" | "adr" | "state";
   } | null>(null);
-  const [celebratingMessageId, setCelebratingMessageId] = useState<string | null>(null);
   const [expandedCompacts, setExpandedCompacts] = useState<Record<string, boolean>>({});
-  const prevStreamingIdRef = useRef<string | null>(null);
-  const prevThreadIdRef = useRef<string | null | undefined>(threadId);
   const stablePreserveAnchor = useStable(preserveAnchorDuringToggle)!;
   const stableEditResend = useStable(onEditResend);
   const stableOpenWorkspaceFile = useStable(onOpenWorkspaceFile);
@@ -926,6 +993,12 @@ export function MessageList({
   const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
   const stableStartKickoffStep = useStable(onStartKickoffStep);
   const stableAnswerQuestions = useStable(onAnswerQuestions)!;
+  const [briefTarget, setBriefTarget] = useState<HandoffBriefTarget | null>(null);
+  const handleViewBrief = useCallback((msg: ThreadMessage) => {
+    const seam = seamLine(msg.metadata?.handoff);
+    if (!seam) return;
+    setBriefTarget({ threadId: msg.threadId, turnSeq: seam.turnSeq, fellBack: seam.fellBack, toAgent: msg.metadata?.handoff?.toAgent ?? msg.agent ?? "claude" });
+  }, []);
 
   const pendingById = useMemo(
     () => new Map(pendingGrokRequests.map((r) => [r.id, r])),
@@ -959,33 +1032,18 @@ export function MessageList({
     [researchRuns, firstMessageByResearchRun]
   );
 
-  useEffect(() => {
-    const prevThread = prevThreadIdRef.current;
-    prevThreadIdRef.current = threadId;
-    if (prevThread !== threadId) {
-      prevStreamingIdRef.current = streamingMessageId;
-      setCelebratingMessageId(null);
-      return undefined;
-    }
-    const prev = prevStreamingIdRef.current;
-    prevStreamingIdRef.current = streamingMessageId;
-    if (prev && !streamingMessageId && lastAssistantId) {
-      const lastMsg = messages.find((m) => m.id === lastAssistantId);
-      if (lastMsg && !lastMsg.metadata?.error && !lastMsg.metadata?.pending && !lastMsg.metadata?.cancelled) {
-        setCelebratingMessageId(lastAssistantId);
-        const timer = window.setTimeout(() => setCelebratingMessageId(null), 3500);
-        return () => window.clearTimeout(timer);
-      }
-    }
-    return undefined;
-  }, [threadId, streamingMessageId, lastAssistantId, messages]);
-
   const handleCopy = useCallback(async (id: string, text: string) => {
     const ok = await copyToClipboard(text);
     if (ok) {
       setCopiedId(id);
       setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
     }
+  }, []);
+
+  // "Queue as Auto Run": the flag dialog, filled with the selection or the message's first lines.
+  const [queueDraft, setQueueDraft] = useState<{ note: string; threadId: string; messageId: string } | null>(null);
+  const handleQueueAutoRun = useCallback((msg: ThreadMessage) => {
+    setQueueDraft({ note: queueNoteFrom(selectionInside(msg.id), msg.content), threadId: msg.threadId, messageId: msg.id });
   }, []);
 
   const handleCapture = useCallback(
@@ -1041,8 +1099,9 @@ export function MessageList({
   }
 
   return (
-    <div data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-[var(--turn-gap)] px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
+    <div ref={list} data-long-thread={messages.length > 40 || undefined} data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-[var(--turn-gap)] px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg, idx) => {
+        if (idx < start && !requested.has(idx)) return null;
         const researchRunId = msg.role === "system" ? msg.metadata?.researchRun : undefined;
         if (researchRunId) {
           const run = researchById.get(researchRunId);
@@ -1077,7 +1136,6 @@ export function MessageList({
             isSettled={idx < messages.length - 1 && !isStreamingThis}
             preserveAnchorDuringToggle={stablePreserveAnchor}
             isLastAssistant={msg.id === lastAssistantId}
-            recentlyFinished={celebratingMessageId === msg.id}
             animateRise={Boolean(
               isStreamingThis || msg.clientKey?.startsWith("local-") || msg.id.startsWith("local-")
             )}
@@ -1096,6 +1154,7 @@ export function MessageList({
             onContinueInterrupted={stableContinueInterrupted}
             onHandoff={stableHandoff}
             onCapture={handleCapture}
+            onQueueAutoRun={handleQueueAutoRun}
             onCopyForGrok={stableCopyForGrok}
             onCopyText={handleCopy}
             onToggleCompact={handleToggleCompact}
@@ -1118,6 +1177,9 @@ export function MessageList({
             kickoffBuildAgentLabel={kickoffBuildAgentLabel}
             onStartKickoffStep={stableStartKickoffStep}
             onAnswerQuestions={stableAnswerQuestions}
+            // Only an open card reads the targets, so a usage poll leaves answered turns alone.
+            sendTargets={hasOpenQuestions(msg) ? sendTargets : undefined}
+            onViewBrief={handleViewBrief}
           />
         );
       })}
@@ -1133,8 +1195,26 @@ export function MessageList({
         />
       ))}
       <RunFooterSentinel messages={messages} busy={busy} onSeen={onRunFooterSeen} />
+      {briefTarget && <HandoffBriefSheet target={briefTarget} onClose={() => setBriefTarget(null)} />}
+      <FrictionDialog
+        open={queueDraft !== null}
+        onOpenChange={(next) => !next && setQueueDraft(null)}
+        route="/thread"
+        view={workspaceName ?? "Thread"}
+        title="Queue as Auto Run"
+        initialNote={queueDraft?.note ?? ""}
+        {...(queueDraft ? { origin: { threadId: queueDraft.threadId, messageId: queueDraft.messageId } } : {})}
+      />
     </div>
   );
+}
+
+/** The text Luka selected inside one message, or nothing. */
+function selectionInside(messageId: string): string {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.anchorNode) return "";
+  const row = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+  return row?.contains(sel.anchorNode) ? String(sel) : "";
 }
 
 /** Sits under the last reply; reports when it has been on screen for a second. */

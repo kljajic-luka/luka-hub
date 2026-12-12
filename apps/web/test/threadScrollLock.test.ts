@@ -1,8 +1,23 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { nextScrollLock } from "../src/hooks/useThreadScrollLock.ts";
+import { nextScrollLock, replySpace, restoredTop } from "../src/hooks/useThreadScrollLock.ts";
 
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+
+describe("prompt placement", () => {
+  it("consumes spare space one for one, then follows", () => {
+    expect(replySpace(600, 60, 144)).toBe(440);
+    expect(replySpace(600, 60, 160)).toBe(424);
+    expect(replySpace(600, 60, 585)).toBe(0);
+    expect(replySpace(600, 60, 840)).toBe(0);
+  });
+
+  it("keeps the bottom of tall prompts and the first lines of the response visible", () => {
+    expect(replySpace(600, 1200, 1300)).toBe(60);
+    expect(replySpace(240, 1200, 1300)).toBe(0);
+    expect(replySpace(240, 68, 150)).toBe(74);
+  });
+});
 
 describe("thread scroll intent", () => {
   it("detaches on upward intent and keeps either position through resizes", () => {
@@ -41,7 +56,12 @@ describe("thread scroll anchoring (ADR 0048 C3)", () => {
 
   it("uses no native <details> in the thread (Safari 18 breaks it under content-visibility)", () => {
     const dir = new URL("../src/components/thread/", import.meta.url);
-    const files = [new URL("../src/components/MessageList.tsx", import.meta.url), ...readdirSync(dir).map((f) => new URL(f, dir))];
+    const files = [new URL("../src/components/QuestionReceipt.tsx", import.meta.url), new URL("../src/components/MessageList.tsx", import.meta.url), ...readdirSync(dir).map((f) => new URL(f, dir))];
     for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/(?<!`)<details[\s>](?!`)/);
   });
+});
+
+it("restores a detached message after earlier rows have mounted", () => {
+  expect(restoredTop({ top: 300, offset: 270 }, 1270)).toBe(1300);
+  expect(restoredTop({ top: 300, offset: 270 })).toBe(300);
 });

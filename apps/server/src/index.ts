@@ -1,3 +1,5 @@
+import { ClaudeConnection } from "./claudeConnection.js";
+import { liveClaudeUsage } from "./claudeKickoff.js";
 import {
   AntigravityAdapter,
   ClaudeCodeAdapter,
@@ -8,16 +10,20 @@ import {
   ensureSafeGitPrePushHook,
   GrokBotAdapter,
   GrokModelAdapter,
+  hubProtectedFiles,
   LayeredContextStore
 } from "@luka-ai-hub/core";
 import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
 import path from "node:path";
+import { codexTurn, isolated, personalEnv, readCodex } from "./kickoffTurns.js";
 import { AccountsService } from "./accounts.js";
+import { BrainDeliveryService } from "./brainDelivery.js";
 import { createClaudeTurn } from "./autoRun/agentTurn.js";
 import { authStartupWarnings } from "./auth.js";
 import { createAppServer } from "./server.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
+import { LlamaServerModel, LocalComputeLock } from "./localModel.js";
 import { NtfyPushSender } from "./watch/push.js";
 import { WatchService, parseBriefTime } from "./watch/service.js";
 import { WatchStore } from "./watch/store.js";
@@ -57,7 +63,35 @@ async function main() {
     trustedRoots: config.trustedRepos
   });
 
+  // ADR 0051 decision 5: the brain compiled into each engine's own place, once per change.
+  const brainDelivery = new BrainDeliveryService({
+    brainDir: config.brainDir,
+    claudeConfigDir: config.claudeConfigDir,
+    codexHome: process.env.CODEX_HOME,
+    // A scratch hub on Luka's real sign-ins (a rehearsal) compiles a brain folder of its own:
+    // HUB_BRAIN_REFRESH=off keeps it from ever rewriting the copies installed in his home.
+    refreshInstalled: process.env.HUB_BRAIN_REFRESH?.trim().toLowerCase() !== "off"
+  });
+
+  // ADR 0042 decision 12: hub turns never change core.md or a CLI settings file.
+  const protectedFiles = hubProtectedFiles({
+    brainDir: config.brainDir,
+    claudeConfigDir: config.claudeConfigDir,
+    codexHome: process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+    home: os.homedir()
+  });
+
+  const connection = config.claudeConfigDir === path.join(os.homedir(), ".claude-personal")
+    ? new ClaudeConnection({
+        home: os.homedir(), dir: config.claudeConfigDir, stateDir,
+        bin: config.claudeBin === "claude" ? path.join(os.homedir(), ".local/bin/claude") : config.claudeBin
+      }) : undefined;
+  const personalLogin = {
+    checkPersonalLogin: async () => !!connection && !config.personalAnthropicApiKey && await connection.allowed(),
+    onLoginRejected: () => connection?.reject()
+  };
   const claudeAdapter = new ClaudeCodeAdapter({
+    ...personalLogin,
     bin: config.claudeBin,
     personalAnthropicApiKey: config.personalAnthropicApiKey,
     claudeConfigDir: config.claudeConfigDir,
@@ -69,6 +103,8 @@ async function main() {
     getSelection: () => late.accounts?.getSelection("claude") ?? {},
     onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot),
     resolveRepoGuard: (req, cwd) => repoGuard.prepareThreadTurn(cwd, req.threadId),
+    resolveSystemPromptFile: async () => (await brainDelivery.forAgent("claude")).systemPromptFile,
+    protectedFiles,
     onGuardAlerts: (alerts) => {
       for (const alert of alerts) console.warn(`[claude guard] ${alert.title}: ${alert.line}`);
     }
@@ -104,11 +140,24 @@ async function main() {
         gitGuardHooksDir,
         ghShimDir: ghShimPath ? ghShimDir : undefined,
         getSelection: () => late.accounts?.getSelection("codex") ?? {},
-        onRateLimit: (snapshot) => late.accounts?.recordCodexRateLimit(snapshot)
+        onRateLimit: (snapshot) => late.accounts?.recordCodexRateLimit(snapshot),
+        // ADR 0057 slice b2: the next turn's child waits, signed in and checked, sending nothing.
+        startAhead: config.codexAhead,
+        onAheadDrop: (threadId, reason) => {
+          if (reason === "inputs_changed" || reason === "account_changed") {
+            console.warn(`[luka-ai-hub] Codex child started ahead for thread ${threadId} was not used: ${reason}`);
+          }
+        }
       })
     : undefined;
   const codexInstalled = codexAdapter ? await codexAdapter.available() : false;
 
+  // A separate official profile keeps global AGENTS.md and user plugins out.
+  // Only the CLI owns its login. Never copy credentials between profiles.
+  const quotaCodex = codexInstalled ? new CodexAdapter({
+    bin: config.codexBin,
+    baseEnv: { ...personalEnv(process.env), CODEX_HOME: path.join(os.homedir(), ".codex-quota") }
+  }) : undefined;
   const claudeIsolated = !claudeAdapter.configError();
   const accounts = new AccountsService({
     stateDir,
@@ -125,35 +174,20 @@ async function main() {
             claudeConfigDir: config.claudeConfigDir
           })
       : undefined,
-    claudeProbe: claudeIsolated
-      ? async () => {
-          const res = await claudeAdapter.send({
-            prompt: "Reply with the single word OK.",
-            model: "haiku",
-            effort: "low",
-            executionMode: "ask",
-            cwd: stateDir
-          });
-          if (res.error) throw new Error(res.error);
-        }
-      : undefined,
+    claudeScope: async () => connection && !config.personalAnthropicApiKey ? connection.scope() : null,
+    claudeUsage: liveClaudeUsage,
     codexRead:
       codexAdapter && codexInstalled
-        ? () =>
-            codexAdapter.withServer(async (server) => {
-              const [limits, models, account] = (await Promise.all([
-                server.request("account/rateLimits/read"),
-                server.request("model/list", {}),
-                server.request("account/read", {})
-              ])) as [{ rateLimits?: unknown } | undefined, unknown, { account?: { type?: string; planType?: string } | null } | undefined];
-              return {
-                rateLimits: limits?.rateLimits,
-                models,
-                accountType: account?.account?.type ?? null,
-                planType: account?.account?.planType ?? null
-              };
+        ? (quotaOnly) =>
+            codexAdapter.withServer(async server => {
+              const read = await readCodex(server, quotaOnly);
+              // A fresh read of the sign-in: a child started ahead on another one goes.
+              codexAdapter.noteAccountKey(read.accountKey);
+              return read;
             }, stateDir)
-        : undefined
+        : undefined,
+    quotaLogin: quotaCodex ? () => isolated(cwd => quotaCodex.withServer(server => readCodex(server, true), cwd)) : undefined,
+    codexKickoff: quotaCodex ? (prompt, scope, guard) => codexTurn(quotaCodex, prompt, scope, guard) : undefined
   });
   late.accounts = accounts;
 
@@ -173,8 +207,19 @@ async function main() {
     apiKey: config.xaiApiKey
   });
 
+  // ADR 0042 decision 9: whisper and the capture model take turns on the Mac mini's memory.
+  const localCompute = new LocalComputeLock();
+  const captureModel = new LlamaServerModel({
+    bin: config.llamaServerBin,
+    modelPath: config.localModelPath,
+    socketPath: resolveSocketPath(path.join(config.hubDir, ".hub"), "llama.sock"),
+    idleMs: config.localModelIdleMs,
+    lock: localCompute
+  });
+
   const transcriber = config.voiceEnabled
     ? new WhisperServerTranscriber({
+        lock: localCompute,
         bin: config.whisperBin,
         modelPath: config.whisperModel,
         vadModelPath: config.whisperVadModel,
@@ -228,7 +273,7 @@ async function main() {
   if (config.grokResearchEnabled && !dropMode) {
     console.warn("[luka-ai-hub] HUB_GROK_RESEARCH is on, but HUB_DROP_REPO and HUB_DROP_GITHUB_TOKEN are not set: research runs are off");
   }
-  const { server, db, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService } = createAppServer({
+  const { server, db, runs, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService } = createAppServer({
     adapters: [
       claudeAdapter,
       antigravityAdapter,
@@ -253,6 +298,14 @@ async function main() {
     hubDir: config.hubDir,
     dbPath: config.dbPath,
     brainDir: config.brainDir,
+    brainDelivery,
+    // The live hub is the one place that files Say-Back records into ~/luka-brain.
+    brainCapture: {
+      model: captureModel,
+      modelName: "Qwen3.5-9B Q4_K_M (llama-server)",
+      fileProvisional: config.brainCaptureFiling,
+      quietMinutes: config.sayBackQuietMinutes
+    },
     projectsRoot: config.projectsRoot,
     extraAllowedRoots: [config.hubDir],
     workspaceRepos: config.workspaceRepos,
@@ -260,6 +313,7 @@ async function main() {
     webDistDir: config.webDistDir,
     transcriber,
     accounts,
+    connection,
     watch,
     push,
     publicUrl: config.publicUrl,
@@ -279,9 +333,11 @@ async function main() {
               available: () => claudeAdapter.available(),
               turn: createClaudeTurn({
                 claude: {
+                  ...personalLogin,
                   bin: config.claudeBin,
                   personalAnthropicApiKey: config.personalAnthropicApiKey,
                   claudeConfigDir: config.claudeConfigDir,
+                  protectedFiles,
                   onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot),
                   // Nobody is there to answer, so it asks nothing: what Luka hasn't allowed stays off.
                   resolveRepoGuard: (_req, cwd) => repoGuard.prepareThreadTurn(cwd, undefined)
@@ -293,6 +349,7 @@ async function main() {
             pushOpen: config.pushOpen,
             defaultCap: config.autoRunDailyCap,
             ciPollMs: config.autoRunCiPollSeconds * 1000,
+            ...(config.autoRunForceDryRun ? { forceDryRun: true } : {}),
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
           }
         }
@@ -359,6 +416,10 @@ async function main() {
         }
       : {})
   });
+  accounts.startResetChecks(db, agent => runs.listActive().some(run => run.agent === agent));
+  runs.onLifecycle(event => {
+    if (event.phase === "start") accounts.noteActivity(runs.get(event.runId)?.agent ?? "");
+  });
   lateDb.pendingReviewItems = () => db.countPendingReviewItems();
   lateDb.outcomes = db.outcomes;
   if (company) {
@@ -419,14 +480,22 @@ async function main() {
   });
 
   // Never leave a whisper-server child behind, however the hub exits.
-  process.on("exit", () => transcriber?.close());
+  process.on("exit", () => {
+    transcriber?.close();
+    captureModel.close();
+    codexAdapter?.stopAhead();
+  });
 
   let stopping = false;
   lifecycle.shutdown = (code: number) => {
     if (stopping) return;
     stopping = true;
+    connection?.stop();
+    for (const check of accounts.resetChecks) check.stop();
+    codexAdapter?.stopAhead();
     if (code === RESTART_EXIT_CODE) console.warn("[luka-ai-hub] restarting on the updated build");
     transcriber?.close();
+    captureModel.close();
     watch?.stop();
     grokDropPoller?.stop();
     researchService?.stop();

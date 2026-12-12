@@ -129,6 +129,12 @@ async function runBrowser(chromeBin) {
       return page;
     };
     const fn = (f) => `(${f.toString()})()`;
+    // Uncommitted sits beside This thread, the default since ADR 0058 slice 3.
+    const openUncommitted = async (page) => {
+      await page.waitFor('[data-craft="changes-review"] [role=tab]', 10_000);
+      await page.evaluate(`(() => { [...document.querySelectorAll('[data-craft="changes-review"] [role=tab]')].find((b) => b.textContent.startsWith("Uncommitted")).click(); return true; })()`);
+      await page.waitFor('[data-craft="changes-review"][data-scope="uncommitted"] [data-review-file]', 10_000).catch(() => undefined);
+    };
 
     if (CHECKS["idle-chroma"].mode !== "skip") {
       const found = [];
@@ -305,7 +311,9 @@ async function runBrowser(chromeBin) {
       await page.evaluate(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:")) localStorage.removeItem(k); return true; })()`);
       await page.clickText("Metronome click sound");
       await page.waitFor('textarea[aria-label="Message"]', 10_000);
-      await page.press("Alt+Meta+i");
+      await page.press("Meta+Shift+d");
+      await openUncommitted(page);
+      await page.click('[data-craft="inspector"] button[aria-keyshortcuts="Escape"]');
       await page.waitFor('[data-craft="session-overview"]', 10_000);
       await page.sleep(1500);
       const cards = await page.evaluate(`(() => [...document.querySelectorAll('[data-craft="overview-card"]')].map((c) => { const r = c.getBoundingClientRect(); return { card: c.dataset.card, text: c.innerText.replace(/\\s+/g, " ").trim(), top: r.top, bottom: r.bottom, lines: Math.round(c.querySelector("span.truncate")?.getBoundingClientRect().height ?? 0) }; }))()`);
@@ -329,8 +337,8 @@ async function runBrowser(chromeBin) {
     }
 
     if (CHECKS["changes-review"].mode !== "skip") {
-      // ADR 0048 D3 (report slice 18). "Practice streaks" last changed src/streaks.ts; the fixture
-      // repo also has an uncommitted src/summary.ts that no turn made.
+      // ADR 0048 D3 and ADR 0058. "Practice streaks" changed src/streaks.ts before the hub kept
+      // turn history, so its start and its turn are unknown; the repo has two uncommitted files.
       const page = await open("dark");
       const problems = [];
       const clean = `(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("luka_hub_inspector:") || k.startsWith("luka_hub_viewed:")) localStorage.removeItem(k); return true; })()`;
@@ -339,19 +347,29 @@ async function runBrowser(chromeBin) {
       await page.waitFor('textarea[aria-label="Message"]', 10_000);
       await page.sleep(600);
       await page.press("Meta+Shift+d");
-      await page.waitFor('[data-craft="changes-review"] [data-review-file]', 10_000).catch(() => undefined);
+      await page.waitFor('[data-craft="changes-review"][data-state="unavailable"]', 10_000).catch(() => undefined);
       await page.sleep(600);
-      const state = () => page.evaluate(`(() => { const r = document.querySelector('[data-craft="changes-review"]'); if (!r) return null; return { scope: r.querySelector('[role=tab][aria-selected=true]')?.textContent, files: [...r.querySelectorAll('[data-review-file]')].map((f) => f.dataset.reviewFile), split: r.dataset.split, width: Math.round(r.getBoundingClientRect().width), viewed: r.querySelector('[data-craft="viewed-count"]')?.textContent }; })()`);
+      const state = () => page.evaluate(`(() => { const r = document.querySelector('[data-craft="changes-review"]'); if (!r) return null; return { text: r.innerText, id: r.dataset.scope, scope: r.querySelector('[role=tab][aria-selected=true]')?.textContent, files: [...r.querySelectorAll('[data-review-file]')].map((f) => f.dataset.reviewFile), split: r.dataset.split, width: Math.round(r.getBoundingClientRect().width), viewed: r.querySelector('[data-craft="viewed-count"]')?.textContent }; })()`);
       let s = await state();
       if (!s) problems.push("⌘⇧D did not open the Changes review");
       else {
-        if (s.scope !== "Last turn") problems.push(`opened on "${s.scope}", not Last turn`);
-        if (s.files.join() !== "work:src/streaks.ts") problems.push(`Last turn shows ${s.files.join() || "nothing"}, wanted only src/streaks.ts`);
-        if (s.split !== (s.width >= 900 ? "true" : "false")) problems.push(`split ${s.split} at a ${s.width} px pane`);
-        await page.clickText("All");
-        await page.sleep(800);
+        if (s.scope !== "This thread") problems.push(`opened on "${s.scope}", not This thread`);
+        if (s.files.length) problems.push(`a thread without a saved start shows ${s.files.join()}`);
+        if (!/Track from now/.test(s.text)) problems.push("a thread without a saved start does not offer Track from now");
+        // Its old turn explains that the lines are not saved, instead of showing current files.
+        await page.evaluate(`(() => { document.querySelector(".edit-chip").click(); return true; })()`);
+        await page.waitFor('[data-craft="review-expired"]', 10_000).catch(() => problems.push("an old turn's chip does not say its lines are not saved"));
         s = await state();
-        if (s.files.length !== 2) problems.push(`All shows ${s.files.join()}`);
+        if (s.files.length) problems.push(`an old turn's chip shows current files: ${s.files.join()}`);
+        await openUncommitted(page);
+        await page.sleep(400);
+        s = await state();
+        if (s.files.join() !== "net:src/streaks.ts,net:src/summary.ts") problems.push(`Uncommitted shows ${s.files.join() || "nothing"}`);
+        if (!/Main folder/.test(s.text)) problems.push("Uncommitted does not name the main folder");
+        const badge = await page.evaluate(`document.querySelector("[data-review-badge]")?.title ?? ""`);
+        if (!badge.startsWith("Review Uncommitted: 2 changed files")) problems.push(`the badge says "${badge}"`);
+        if (s.split !== (s.width >= 900 ? "true" : "false")) problems.push(`split ${s.split} at a ${s.width} px pane`);
+        if (await page.evaluate("!!document.querySelector('[data-hunk], [data-review-file] [aria-expanded=true]')")) problems.push("Changes must start folded");
         await page.evaluate(`(() => { document.querySelector('[data-craft="changes-review"] input[type=checkbox]').click(); return true; })()`);
         await page.sleep(200);
         s = await state();
@@ -366,7 +384,7 @@ async function runBrowser(chromeBin) {
         if (s.width >= 900 || s.split !== "false") problems.push(`at a ${s.width} px pane split is ${s.split}`);
       }
       await page.evaluate(clean);
-      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "Last turn shows only its file, All both, Viewed 1 of 2, split only at ≥ 900 px", problems.length ? problems : undefined);
+      record("changes-review", problems.length === 0, problems.length ? `${problems.length} problem(s)` : "opens on This thread, an unsaved turn says so, Uncommitted matches the badge, Viewed 1 of 2, split only at ≥ 900 px", problems.length ? problems : undefined);
       await page.close();
     }
 
@@ -386,6 +404,9 @@ async function runBrowser(chromeBin) {
       await page.waitFor('textarea[aria-label="Message"]', 10_000);
       await page.sleep(500);
       await page.press("Meta+Shift+d");
+      await openUncommitted(page);
+      await page.waitFor('[data-review-file] button[aria-expanded=false]', 10_000);
+      await page.click('[data-review-file] button[aria-expanded=false]');
       await page.waitFor('[data-craft="comment-plus"]', 10_000).catch(() => undefined);
       const comment = async (nth, text) => {
         await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-craft="changes-review"] [data-craft="comment-plus"]')][${nth}]; b.click(); return true; })()`);
@@ -775,8 +796,11 @@ async function runBrowser(chromeBin) {
       const out = await page.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist")`);
       if (out.error) record("thread-open", false, out.error);
       else {
-        const problems = [...(out.ms > 500 ? [`took ${out.ms} ms (max 500)`] : []), ...(out.atBottom ? [] : ["did not open at the newest turn"])];
-        record("thread-open", problems.length === 0, `${out.turns}-turn thread: newest turn painted ${out.ms} ms after the click (${out.rendered} turns in the DOM)`, problems.length ? problems : undefined);
+        const navPage = await open("dark");
+        const nav = await navPage.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist", true)`);
+        await navPage.close();
+        const problems = [...out.problems, ...(nav.error ? [nav.error] : nav.problems), ...(out.ms > 500 ? [`took ${out.ms} ms (max 500)`] : []), ...(out.atBottom ? [] : ["did not open at the newest turn"])];
+        record("thread-open", problems.length === 0, `${out.turns}-turn thread: newest turn painted ${out.ms} ms after the click (${out.rendered} turns in the DOM), all mounted by ${out.full} ms, shift ${out.shift}px`, problems.length ? problems : undefined);
       }
       await page.close();
     }

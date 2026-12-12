@@ -229,9 +229,10 @@ const AUTH_HEADER_LINE = /^authorization:\s*(bearer\s+\S+)\s*$/i;
 
 /**
  * Headers for a Grok Bot webhook POST. A secret that is a whole `Authorization: Bearer …`
- * line (or `Bearer …`) is sent as that header whatever the auth mode. Otherwise
- * `hmac_t_v1` signs the body (`X-Hub-Webhook-Signature`), and any other auth header
- * carries the secret as is. Returns an error when signing is asked for without a secret.
+ * line (or `Bearer …`) is sent as that header whatever the auth mode. Otherwise the body
+ * is signed (`X-Hub-Webhook-Signature`) when the auth mode is `hmac_t_v1` or unset, so the
+ * raw secret never travels by default. Only an explicitly named auth header carries the
+ * secret as is. Returns an error when signing is asked for without a secret.
  */
 export function grokWebhookHeaders(opts: {
   rawBody: string;
@@ -247,7 +248,7 @@ export function grokWebhookHeaders(opts: {
     return { headers };
   }
   const authMode = opts.authHeader?.trim().toLowerCase();
-  if (authMode === "hmac_t_v1") {
+  if (authMode === "hmac_t_v1" || (!authMode && opts.secret)) {
     if (!opts.secret) {
       return { error: 'Grok Bot webhook requires GROK_BOT_WEBHOOK_SECRET when webhookAuthHeader is "hmac_t_v1"' };
     }
@@ -257,7 +258,7 @@ export function grokWebhookHeaders(opts: {
       Math.floor(opts.nowMs / 1000)
     );
   } else if (opts.secret) {
-    headers[opts.authHeader?.trim() || "x-webhook-secret"] = opts.secret;
+    headers[opts.authHeader!.trim()] = opts.secret;
   }
   return { headers };
 }

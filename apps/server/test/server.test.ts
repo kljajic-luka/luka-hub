@@ -856,11 +856,12 @@ describe("HTTP/SSE Hono server", () => {
       expect.objectContaining({ threadId: thread.id, changedCount: 1, aheadCommits: 0 })
     ]);
 
+    const review = await fetch(`${baseUrl}/api/git/uncommitted?threadId=${thread.id}`).then(r => r.json()) as { id: string };
     // Commit inside worktree
     const commitRes = await fetch(`${baseUrl}/api/git/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ threadId: thread.id, message: "feat: bump version to 2" })
+      body: JSON.stringify({ id: review.id, threadId: thread.id, message: "feat: bump version to 2" })
     });
     expect(commitRes.status).toBe(200);
 
@@ -1745,42 +1746,47 @@ describe("HTTP/SSE Hono server", () => {
       expect(db.getThread(thread.id)?.agentSessions.antigravity).toBe("agy-conv-1");
     });
 
-    it("hands off across agents: compiles the deterministic ledger, switches activeAgent, injects the brief", async () => {
+    it("hands off across agents: moves the thread, keeps both sessions, and the next turn goes through the seam (ADR 0057)", async () => {
       const { switchCapacity, claudeRequests, agyRequests, db, thread, baseUrl } = await setup();
       // A stale Claude session from earlier in the thread must not swallow the handoff brief.
       db.updateThread(thread.id, {
         agentSessions: { ...db.getThread(thread.id)!.agentSessions, claude: "claude-stale" }
       });
       const agyCallsBefore = agyRequests.length;
+      const messagesBefore = db.listMessages(thread.id).length;
 
       const res = await switchCapacity({ targetAgent: "claude", model: "sonnet", effort: "high" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as SwitchBody;
       expect(body.switchType).toBe("cross_agent");
       expect(body.fromAgent).toBe("antigravity");
-      expect(body.summary).toContain("Build the switcher");
       expect(body.thread.activeAgent).toBe("claude");
-      expect(body.thread.agentSessions.antigravity).toBeUndefined();
-      expect(body.thread.agentSessions.claude).toBeUndefined();
-      expect(body.thread.compactedSummary).toContain("Build the switcher");
-      expect(body.message?.role).toBe("system");
-      expect(body.message?.metadata.compacted).toBe(true);
+      // Nothing is compacted and no session is wiped: the engine left behind can be returned to.
+      expect(body.summary).toBeNull();
+      expect(body.message).toBeNull();
+      expect(body.thread.agentSessions.antigravity).toBe("agy-conv-1");
+      expect(body.thread.compactedSummary ?? null).toBeNull();
+      expect(db.listMessages(thread.id)).toHaveLength(messagesBefore);
+      expect(db.handoffs.cursor(thread.id, "antigravity")?.cliSessionId).toBe("agy-conv-1");
       expect(body.account?.agent).toBe("claude");
       expect(db.getThread(thread.id)?.modelSelections?.claude).toMatchObject({ model: "sonnet", effort: "high" });
       expect(claudeRequests).toHaveLength(0);
-      // Neither agent was called to compile the ledger.
       expect(agyRequests.length).toBe(agyCallsBefore);
 
-      await fetch(`${baseUrl}/api/chat`, {
+      const turn = await fetch(`${baseUrl}/api/chat`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt: "Continue" })
       });
+      expect(((await turn.json()) as { handoff?: { syncMode: string; decisionReason: string } }).handoff)
+        .toMatchObject({ syncMode: "fresh_ledger", decisionReason: "no_cursor_session" });
       const next = claudeRequests.at(-1)!;
       expect(next.prompt).toBe("Continue");
       expect(next.conversationId).toBeUndefined();
       expect(next.context).toContain("=== COMPACTED SESSION HANDOFF ===");
       expect(next.context).toContain("Build the switcher");
+      expect(next.context).toContain("Antigravity replied:\nagy turn");
+      expect(db.getThread(thread.id)?.agentSessions).toMatchObject({ antigravity: "agy-conv-1", claude: "claude-sess-new" });
     });
   });
 
@@ -2106,6 +2112,34 @@ describe("HTTP/SSE Hono server", () => {
     expect(await statusOf()).toBeUndefined();
   });
 
+  it.each(["/api/chat", "/api/chat/stream"])("only sets aside the observed batch on accepted chat via %s", async path => {
+    const { baseUrl, db } = await startTestServer();
+    const { id: threadId } = db.createThread({ workspaceId: "global", title: "Decision" });
+    const card = db.addMessage({ threadId, role: "assistant", content: "Which?",
+      metadata: { questions: [{ id: "q", question: "Pick?", options: [{ label: "A" }, { label: "B" }] }] } });
+    const post = (route: string, body: Record<string, unknown>) => fetch(baseUrl + route, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    });
+    const turn = { threadId, agent: "claude", prompt: "Something else" };
+    expect((await post(path, turn)).status).toBe(409);
+    expect(db.listThreadQuestionPreviews()[0]?.threadId).toBe(threadId);
+    expect(db.listMessages(threadId)).toHaveLength(1);
+    const observed = { ...turn, observedQuestionId: card.id, clientSendId: "local-123" };
+    const res = await post(path, observed);
+    expect(res.status).toBe(200);
+    await res.text();
+    const user = db.listMessages(threadId)[1]!;
+    expect(user.metadata?.clientSendId).toBe("local-123");
+    expect(db.getMessage(card.id)?.metadata?.questionSupersededBy).toBe(user.id);
+    expect(db.getMessage(card.id)?.metadata?.questionAnswers).toBeUndefined();
+    expect(db.threadStatus.waitOf(threadId)).toBeNull();
+    expect(db.listThreadsAwaitingReply()).not.toContain(threadId);
+    expect((await post(path, observed)).status).toBe(409);
+    expect((await post(`/api/messages/${card.id}/answers`, { answers: { q: "A" } })).status).toBe(409);
+    expect((await post(`/api/needs-you/${threadId}/answer`, { messageId: card.id, choice: "A" })).status).toBe(409);
+    expect(db.listMessages(threadId).filter(m => m.role === "user")).toHaveLength(1);
+  });
+
   it("saves answers with the accepted follow-up, and rejects duplicate submissions", async () => {
     const { baseUrl, db } = await startTestServer();
     const thread = db.createThread({ workspaceId: "global", title: "Choose a rollout" });
@@ -2143,12 +2177,13 @@ describe("HTTP/SSE Hono server", () => {
     expect(db.listMessages(thread.id)).toHaveLength(1);
     expect(db.listMessages(otherThread.id)).toHaveLength(0);
 
-    const [first, second] = await Promise.all([submit(), submit()]);
+    const [first, second] = await Promise.all([submit({ clientSendId: "first" }), submit({ clientSendId: "second" })]);
     expect([first.status, second.status].sort()).toEqual([200, 409]);
     const accepted = first.ok ? first : second;
     expect(await accepted.text()).toContain("event: run");
     expect((await submit()).status).toBe(409);
     expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual(answers);
+    expect(db.listMessages(thread.id)[1]?.metadata?.clientSendId).toBe(first.ok ? "first" : "second");
     expect(db.listMessages(thread.id).filter((message) => message.role === "user").map((message) => message.content))
       .toEqual([prompt]);
   });
@@ -2614,4 +2649,25 @@ describe("Claude guard (ADR 0051 decision 4)", () => {
     strict.prepareThreadTurn(worktree, "t1");
     expect(asked).toEqual(["t1"]);
   });
+});
+
+it("protects the Claude handoff and refuses a signed-out turn before accepting its message", async () => {
+  const { ClaudeConnection } = await import("../src/claudeConnection.js");
+  const connection = new ClaudeConnection({ home: "/fixture", bin: "unused", dir: "/invalid", stateDir: "/fixture" });
+  const { baseUrl, db } = await startTestServer({ connection });
+  const endpoint = baseUrl + "/api/accounts/claude/connection";
+  const post = (origin: string) => fetch(endpoint, { method: "POST", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ owner: crypto.randomUUID(), action: "status" }) });
+  expect((await post("https://other.invalid")).status).toBe(403);
+  const response = await post(baseUrl);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual({ state: "unknown" });
+  const { workspaces } = await (await fetch(baseUrl + "/api/workspaces")).json();
+  const thread = db.createThread({ workspaceId: workspaces[0].id, title: "Personal", activeAgent: "claude" });
+  for (const route of ["/api/chat", "/api/chat/stream"]) {
+    const res = await fetch(baseUrl + route, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt: "fixture" }) });
+    expect(res.status).toBe(409);
+    expect(db.listMessages(thread.id)).toHaveLength(0);
+  }
 });

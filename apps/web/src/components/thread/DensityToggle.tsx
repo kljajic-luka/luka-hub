@@ -4,8 +4,8 @@ import { DENSITIES, DENSITY_LABEL, type Density } from "../../utils/turnAnatomy.
 
 const HINT: Record<Density, string> = {
   summary: "Prose and results only",
-  normal: "Thinking and steps folded",
-  verbose: "Every step open"
+  normal: "Activity in the footer",
+  verbose: "Activity and inspections open"
 };
 
 /** "▤ Normal ▾" in the thread header (ADR 0048 C1). ⌃O cycles the same three. */

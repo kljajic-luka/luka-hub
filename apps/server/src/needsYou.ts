@@ -34,7 +34,7 @@ function unansweredQuestions(meta: Record<string, unknown>): InteractiveQuestion
 /** The one-click choices for a waiting message, or [] when it needs the app. */
 export function quickChoices(message: WaitingMessage | null, opts: { repo: boolean }): QuickChoice[] {
   const meta = message?.metadata ?? null;
-  if (!meta) return [];
+  if (!meta || meta.questionSupersededBy) return [];
   const questions = unansweredQuestions(meta);
   if (questions.length > 0) {
     if (questions.length !== 1) return [];

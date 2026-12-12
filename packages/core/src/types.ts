@@ -1,3 +1,5 @@
+import type { ModelRequestUsage, PromptPrefix, TurnRequestUsage } from "./adapters/requestUsage.js";
+
 export type AgentId = "claude" | "antigravity" | "grok" | "grok-model" | (string & {});
 
 export type ExecutionMode = "ask" | "edit";
@@ -121,6 +123,12 @@ export interface AgentRequest {
    * saved session. Claude enforces the list; Antigravity runs in its read-only ask mode.
    */
   personaTools?: readonly ("read" | "web")[];
+  /**
+   * Claude only: a file appended to the system prompt (`--append-system-prompt-file`). The hub
+   * passes the compiled brain core here (ADR 0051 decision 5), so it sits in the system prompt
+   * and the context bundle leaves it out.
+   */
+  systemPromptFile?: string;
   /** Server-side tool evidence for non-streaming sends. */
   onToolEvent?: (event: AgentEvent) => void;
 }
@@ -187,6 +195,9 @@ export interface RunSummaryData {
 }
 
 export interface AgentActivityItem {
+  historyTruncated?: boolean;
+  /** First preview item only. Failed check scopes whose output rolled off. */
+  earlierFailedChecks?: string[];
   id?: string;
   kind: "thinking" | "tool";
   title: string;
@@ -208,6 +219,8 @@ export interface AgentResponse {
   error?: string;
   usage?: UsageSignal;
   contextUsage?: ContextWindowUsage;
+  /** The turn's model requests, the first one apart; absent when the engine did not show them. */
+  requests?: TurnRequestUsage;
   sessionCompacted?: boolean;
   activity?: AgentActivityItem[];
   changedFiles?: FileChangeSummary[];
@@ -255,7 +268,13 @@ export interface AgentEvent {
   raw?: unknown;
   usage?: UsageSignal;
   contextUsage?: ContextWindowUsage;
+  /** One model request of this turn; the same id again replaces the earlier reading. */
+  request?: ModelRequestUsage;
+  /** What decides this turn's cached prefix, sent once as the engine starts. */
+  promptPrefix?: PromptPrefix;
   sessionCompacted?: boolean;
+  /** The engine refused the saved session, so this turn started a new one on `resumeFallbackContext`. */
+  resumedFresh?: boolean;
   changedFiles?: FileChangeSummary[];
   worktreePath?: string;
   worktreeBranch?: string;
@@ -293,6 +312,14 @@ export interface AgentAdapter {
   send(req: AgentRequest): Promise<AgentResponse>;
   stream(req: AgentRequest): AsyncIterable<AgentEvent>;
   handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse>;
+  /**
+   * Starts the engine for this thread's next turn ahead of time (Codex, ADR 0057 slice b2).
+   * The turn takes it over only when it would have started the same process; otherwise it
+   * starts as usual. Sends no prompt. False when there is nothing to start.
+   */
+  startAhead?(inputs: Pick<AgentRequest, "threadId" | "cwd" | "executionMode" | "gitIdentity">): boolean;
+  /** Whether something started ahead waits for this thread's next turn. */
+  hasAhead?(threadId: string): boolean;
 }
 
 /** A hub-wide problem from an adapter, shown in Needs you and on the Health line. */
@@ -367,6 +394,8 @@ export interface RepoStoreLayout {
   decisionsDir?: string;
   lessonsDir?: string;
   statePath?: string;
+  /** Where Done entries go once they leave the active state (ADR 0042 decision 7). */
+  stateArchivePath?: string;
   handoffPath?: string | null;
   decisionsFilePath?: string;
   lessonsFilePath?: string;
@@ -448,6 +477,8 @@ export interface PersonaEntry {
 export interface ContextBundleSource {
   layer: "global" | "project";
   kind:
+    | "core"
+    | "killed-ideas"
     | "rules"
     | "profile"
     | "state"
@@ -470,6 +501,8 @@ export interface ContextBundleResult {
   maxChars: number;
   truncated: boolean;
   sources: ContextBundleSource[];
+  /** Brain problems found while building (a refused or over-cap file). Shown to Luka. */
+  brainIssues?: Array<{ id: string; level: "warn" | "error"; title: string; line: string }>;
 }
 
 export interface WorkspaceContextSummary {

@@ -1,7 +1,7 @@
 # 0042. Personal second brain: architecture and rollout decisions
 
 - Date: 2026-12-10
-- Status: Accepted (decisions only; nothing is built; `~/luka-brain` untouched until Slice 1)
+- Status: Accepted. Slice 1 built on 2026-12-12 (core.md, sanitizer, private block, killed ideas, `STATE.md` split, Claude opt-outs), together with the compile step and `brain_fts` from ADR 0051 decision 5; its replay gate was not cleared (see the execution plan)
 - Deciders: Luka (6 interactive rounds, 17 answers), Antigravity
 - Builds on / amends: ADR 0009 (decisions with supersede history), ADR 0013 / ADR 0026 / ADR 0032 (three Google accounts kept), ADR 0014 (full-access coding stays; targeted denies added), ADR 0021 / ADR 0022 (walking voice capture), ADR 0024 (local Qwen3.5-9B on Mac mini; Ollama stays rejected), ADR 0025 / ADR 0035 (session retro and versioned lessons), ADR 0030 (research ledgers), ADR 0036 (thread handoff ledger boundary)
 - Report and ledger: [docs/research/2026-12-09-memory-second-brain/ledger.md](../research/2026-12-09-memory-second-brain/ledger.md)
@@ -32,6 +32,20 @@ A deep research report ("Personal AI Second Brain Design", 2026-12-09) was impor
 | 12 | Privacy, injection and CLI guards | **Full code-enforced guard** (Round 5, Q2): `brain/private/` (`local_only`) hard-blocked from every cloud bundle; deterministic NFKC + Unicode/BiDi/Tag/delimiter sanitizer on writes and assembly (closes `S17`); `<user_memory_data trust="historical_data_not_instructions">` wrapper placed at earliest static prefix (suppresses sycophancy and maximizes KV-cache reuse); `source_trust` gate blocking third-party text from automated capture; targeted CLI deny rules protecting `.env`, `core.md` and CLI settings (keeping full repo coding access per ADR 0014 / `S06`). |
 | 13 | Provider ToS and accounts | **Keep all 3 Antigravity Google accounts per ADR 0013 / ADR 0026 / ADR 0032 (`M19`), and turn off training/telemetry across Claude, Antigravity and Grok** (Round 5, Q3). Report R8's recommendation to drop to 1 account is rejected because primary `antigravity.google/terms/` section 6(c) still prohibits pooling "across multiple users" (not one owner), unchanged since ADR 0032. Set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_FEEDBACK_COMMAND=1`, toggle Telemetry OFF in Antigravity, and use Grok Private Chat with training OFF. |
 | 14 | Proof, drift and 5-slice rollout | **40-case blind paired Decision Replay (exact McNemar's test, human-graded) + zero-LLM Sunday 3-number script (`had_preference_correction` CUSUM, rolling 20-case replay, hygiene ratio + `cited_count`/`last_cited_at` + on-disk `docs/LESSONS.md` cap)** (Round 6, Q1). Ship in **5 slices**, one slice per session with explicit stop/earn gates (Round 6, Q2). Leave `~/luka-brain` untouched until Slice 1 builds the schema and guards (Round 6, Q3). |
+
+## Amendments (Slice 4, 2026-12-12, Luka's answers in the session)
+
+- **Decision 11, Claude compact hook: dropped.** A real `/compact` on Claude Code 2.1.340 kept the core exactly once on both paths the hub uses: the `--append-system-prompt-file` system prompt (resent on every turn, resumes included) and the installed `CLAUDE.md` block (reloaded after a compaction). A `SessionStart` `compact` hook re-adding `generated/core-cloud-safe.md` produced two identical copies, and repo-hook guards (`disableAllHooks`, ADR 0051 decision 4) would switch it off anyway. Tests now lock the two paths instead.
+- **Decision 11, Antigravity: the core stays in the prompt bundle.** Each Google account runs with its own home folder, so `~/.gemini/AGENTS.md` never reaches it; no per-account `.gemini/AGENTS.md` is written.
+- **Decision 12, deny rules: hub turns only**, through `--disallowedTools` (`claudeProtectedFileDenies`); Luka's own `settings.json` is unchanged. `.env.*` is named one variant at a time (`.env.local`, `.env.*.local`, `.env.production`, ...), because a deny rule has no exceptions and `.env.example` / `.sample` / `.template` are templates agents edit. Known gaps: an interpreter (`python3 -c "open('.env')"`) still reads a denied file; Codex (`danger-full-access` on edit turns, no per-path deny) and Antigravity (only fail-open `hooks.json` hooks) have no equivalent.
+- **Decision 12, `source_trust`: a context note, not a whole-turn quarantine.** A `third_party` turn tells the engine that pasted material is data and Luka's own words are the request (a pasted kickoff still runs); transcripts label the turn as pasted; capture, the session retro and distill leave its text out.
+
+## Amendments (Slice 5, 2026-12-12, Luka's answers in the session)
+
+- **Decision 14, grading: Luka, blind, in the thread** (one card per case: both arms' picks and reasons as A and B, shuffled). Forks come from `hub.sqlite` card answers and Luka's Claude Code question cards, read only. A case is kept only when Sonnet with no brain misses it at least once in 3; option reasons are dropped where they gave the answer away.
+- **Decision 14, replay arms:** both run `claude -p` with no settings sources and no `CLAUDE.md` (`--setting-sources ""`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`), because the installed brain block in the user `CLAUDE.md` otherwise reaches the no-brain arm.
+- **Decision 14, lessons cap:** `docs/LESSONS.md` keeps 40 lessons; older ones move word for word to `docs/archive/lessons-log.md`, as with `STATE.md`.
+- **First result:** 17/40 with the brain, 18/40 without (exact McNemar p = 1.00). The brain gives no measurable lift on hard cases yet; the stop gate (75-80%) is not met. Next is content (what the core says), not more infrastructure.
 
 ## Interaction with ADR 0036 (Handoff Ledger)
 

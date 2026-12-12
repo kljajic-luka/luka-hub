@@ -22,16 +22,15 @@ import {
   commitGitChanges,
   discardGitChanges,
   fetchBranchPr,
-  fetchGitDiff,
-  fetchGitFile,
-  fetchGitStatus,
+  fetchReviewBody,
   mergeBranchPr,
   mergeWorktreeToMain,
   publishBranchPr,
   renameWorktreeBranch,
   type BranchPrInfo
 } from "../api.ts";
-import type { GitDiffResult, GitStatusResult } from "../types.ts";
+import { useReviewBody } from "../hooks/useChanges.ts";
+import type { Uncommitted } from "../types.ts";
 import {
   getDiffFooterPlan,
   readDiffWrapPref,
@@ -54,7 +53,9 @@ interface DiffDrawerProps {
   threadTitle?: string | null;
   initialFilePath?: string | null;
   onReviewWithClaude?: () => void;
-  onStatusChange?: (status: GitStatusResult) => void;
+  status: Uncommitted | null;
+  statusError?: string;
+  reload: () => Promise<void>;
   onAfterMutate: () => Promise<void>;
 }
 
@@ -67,11 +68,11 @@ export function DiffDrawer({
   threadTitle,
   initialFilePath,
   onReviewWithClaude,
-  onStatusChange,
+  status,
+  statusError,
+  reload,
   onAfterMutate
 }: DiffDrawerProps) {
-  const [status, setStatus] = useState<GitStatusResult | null>(null);
-  const [diffResult, setDiffResult] = useState<GitDiffResult | null>(null);
   const [selectedFile, setSelectedFile] = useState<string | null>(initialFilePath ?? null);
   const [commitMsg, setCommitMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,12 +82,10 @@ export function DiffDrawer({
   const [editingBranch, setEditingBranch] = useState(false);
   const [branchDraft, setBranchDraft] = useState("");
   const [hunkCursor, setHunkCursor] = useState(0);
-  const [markdownContent, setMarkdownContent] = useState<string | null>(null);
   const [mdViewMode, setMdViewMode] = useState<"diff" | "reader">("diff");
   const [prInfo, setPrInfo] = useState<BranchPrInfo | null>(null);
   const [prBusy, setPrBusy] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copying" | "copied" | "error">("idle");
-  const loadSeqRef = useRef(0);
   const diffScrollRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [wrapLines, setWrapLines] = useState(() =>
@@ -101,59 +100,26 @@ export function DiffDrawer({
     setSelectedFile(initialFilePath ?? null);
   }, [initialFilePath]);
 
-  const loadGit = useCallback(async (fileFilter?: string | null) => {
-    const seq = ++loadSeqRef.current;
-    setBusy(true);
-    setError(null);
-    try {
-      const [st, df] = await Promise.all([
-        fetchGitStatus({ workspaceId, threadId: threadId ?? undefined }),
-        fetchGitDiff({
-          workspaceId,
-          threadId: threadId ?? undefined,
-          filePath: fileFilter ?? undefined
-        })
-      ]);
-      if (seq !== loadSeqRef.current) return;
-      setStatus(st);
-      onStatusChange?.(st);
-      setDiffResult(df);
-      setHunkCursor(0);
-      const activeBranch = st.worktreeBranch || st.branch;
-      if (activeBranch && activeBranch !== "main" && activeBranch !== "master" && activeBranch !== "HEAD") {
-        void fetchBranchPr(workspaceId, threadId)
-          .then((res) => {
-            if (seq === loadSeqRef.current) setPrInfo(res.pr);
-          })
-          .catch(() => {
-            if (seq === loadSeqRef.current) setPrInfo(null);
-          });
-      } else {
-        setPrInfo(null);
-      }
-    } catch (err) {
-      if (seq !== loadSeqRef.current) return;
-      setError(err instanceof Error ? err.message : "Failed to load git status/diff");
-    } finally {
-      if (seq === loadSeqRef.current) setBusy(false);
-    }
-  }, [workspaceId, threadId, onStatusChange]);
-
   useEffect(() => {
-    if (open) {
-      setNotice(null);
-      setConfirmDiscard(false);
-      setEditingBranch(false);
-      void loadGit(selectedFile);
+    let live = true;
+    const branch = status?.branch;
+    setPrInfo(null);
+    if (open && branch && !["main", "master", "HEAD"].includes(branch)) {
+      void fetchBranchPr(workspaceId, threadId).then(res => {
+        if (live) setPrInfo(res.pr);
+      }).catch(() => undefined);
     }
-  }, [open, loadGit, selectedFile]);
+    return () => { live = false; };
+  }, [open, workspaceId, threadId, status?.branch, status?.head]);
 
   async function handleDiscardAll() {
+    if (!status || statusError) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       await discardGitChanges({
+        id: status.id,
         workspaceId,
         threadId: threadId ?? undefined,
         paths: selectedFile ? [selectedFile] : undefined,
@@ -163,7 +129,7 @@ export function DiffDrawer({
       setConfirmDiscard(false);
       setNotice(selectedFile ? `Discarded ${selectedFile}` : "Discarded working changes");
       hapticFor("destructive");
-      await loadGit(null);
+      await reload();
       setSelectedFile(null);
       await onAfterMutate();
     } catch (err) {
@@ -174,12 +140,13 @@ export function DiffDrawer({
   }
 
   async function handleLocalCommit() {
-    if (!commitMsg.trim()) return;
+    if (!commitMsg.trim() || !status || statusError) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const res = await commitGitChanges({
+        id: status.id,
         workspaceId,
         threadId: threadId ?? undefined,
         message: commitMsg.trim(),
@@ -188,7 +155,7 @@ export function DiffDrawer({
       setCommitMsg("");
       setNotice(`Committed locally on ${res.branch} (${res.sha}) — not pushed.`);
       hapticFor("commit");
-      await loadGit(null);
+      await reload();
       setSelectedFile(null);
       await onAfterMutate();
     } catch (err) {
@@ -211,7 +178,7 @@ export function DiffDrawer({
       });
       setEditingBranch(false);
       setNotice(res.renamed ? `Renamed branch to ${res.branch}` : `Branch is already ${res.branch}`);
-      await loadGit(selectedFile);
+      await reload();
       await onAfterMutate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to rename branch");
@@ -235,7 +202,7 @@ export function DiffDrawer({
         `Merged ${res.sourceBranch} → ${res.targetBranch} (${res.mergeSha}) locally. Push remains manual.`
       );
       hapticFor("commit");
-      await loadGit(null);
+      await reload();
       await onAfterMutate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Merge failed");
@@ -258,7 +225,7 @@ export function DiffDrawer({
       setPrInfo(res.pr);
       setNotice(res.created ? `Opened PR #${res.pr.number}` : `Pushed updates to PR #${res.pr.number}`);
       hapticFor("commit");
-      await loadGit(selectedFile);
+      await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open pull request");
     } finally {
@@ -281,7 +248,7 @@ export function DiffDrawer({
       setPrInfo(res.pr);
       setNotice(res.message);
       hapticFor("commit");
-      await loadGit(null);
+      await reload();
       await onAfterMutate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not merge pull request");
@@ -299,13 +266,13 @@ export function DiffDrawer({
     haptic("selection");
   }
 
-  const branchDiff = status?.clean ? diffResult?.branchDiff : undefined;
-  const showingBranchDiff = Boolean(branchDiff);
-  const files = showingBranchDiff ? (branchDiff?.files ?? []) : (status?.files ?? []);
-  const copyMarkdownPath = useMemo(
-    () => resolveDiffCopyMarkdownPath(selectedFile, files),
-    [selectedFile, files]
-  );
+  const branchDiff = status?.clean && status.aheadCommits
+    ? { baseBranch: status.targetBranch, aheadCommits: status.aheadCommits } : undefined;
+  const files = status?.files ?? [];
+  const selected = files.find(f => f.path === selectedFile);
+  const copyMarkdownPath = selected ? resolveDiffCopyMarkdownPath(selected.path, files) : null;
+  const detail = useReviewBody(status, selected, Boolean(copyMarkdownPath));
+  const markdownContent = detail?.body?.content ?? null;
 
   useEffect(() => {
     return () => {
@@ -319,29 +286,13 @@ export function DiffDrawer({
       copyTimerRef.current = null;
     }
     setCopyStatus("idle");
-    setMarkdownContent(null);
     setMdViewMode("diff");
-
-    if (!open || !copyMarkdownPath) return;
-    let cancelled = false;
-    void fetchGitFile({
-      workspaceId,
-      threadId: threadId ?? undefined,
-      filePath: copyMarkdownPath
-    })
-      .then((res) => {
-        if (!cancelled) setMarkdownContent(res.content);
-      })
-      .catch(() => {
-        // Ignore prefetch error; clicking Copy fetches on demand.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, copyMarkdownPath, workspaceId, threadId]);
+    setHunkCursor(0);
+    setConfirmDiscard(false);
+  }, [selectedFile, status?.id]);
 
   async function handleCopyMarkdown() {
-    if (!copyMarkdownPath || copyStatus === "copying") return;
+    if (!selected || !status || !copyMarkdownPath || copyStatus === "copying") return;
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
@@ -350,18 +301,14 @@ export function DiffDrawer({
     const res = await copyOutputToClipboard({
       outputId: copyMarkdownPath,
       cachedText: markdownContent,
-      fetchText: async (filePath) => {
-        const file = await fetchGitFile({
-          workspaceId,
-          threadId: threadId ?? undefined,
-          filePath
-        });
-        return file.content;
+      fetchText: async () => {
+        const body = await fetchReviewBody(status, selected.bodyKey, true, new AbortController().signal);
+        if (body.id !== status.id || body.key !== selected.bodyKey || body.content === undefined) throw new Error("Expired");
+        return body.content;
       },
       copyText: copyToClipboard
     });
     if (res.ok) {
-      if (res.text !== undefined) setMarkdownContent(res.text);
       setCopyStatus("copied");
       haptic("selection");
       copyTimerRef.current = setTimeout(() => {
@@ -376,7 +323,7 @@ export function DiffDrawer({
       }, 2500);
     }
   }
-  const diffText = showingBranchDiff ? (branchDiff?.diff ?? "") : (diffResult?.diff ?? "");
+  const diffText = detail?.body?.diff ?? "";
   const diffLines = useMemo(() => diffText.split("\n"), [diffText]);
   const hunkIndices = useMemo(() => {
     const out: number[] = [];
@@ -394,14 +341,10 @@ export function DiffDrawer({
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [hunkIndices]);
   const hasDiffText = Boolean(diffText);
-  const totalAdd = showingBranchDiff
-    ? files.reduce((sum, f) => sum + (f.additions ?? 0), 0)
-    : (status?.totalAdditions ?? files.reduce((sum, f) => sum + (f.additions ?? 0), 0));
-  const totalDel = showingBranchDiff
-    ? files.reduce((sum, f) => sum + (f.deletions ?? 0), 0)
-    : (status?.totalDeletions ?? files.reduce((sum, f) => sum + (f.deletions ?? 0), 0));
-  const targetBranch = branchDiff?.baseBranch || status?.targetBranch || "main";
-  const footerPlan = getDiffFooterPlan(status, threadId, showingBranchDiff);
+  const totalAdd = status?.totalAdditions;
+  const totalDel = status?.totalDeletions;
+  const targetBranch = status?.targetBranch || "main";
+  const footerPlan = getDiffFooterPlan(statusError ? null : status, threadId, Boolean(branchDiff));
   const suggestedCommit = footerPlan.showCommit
     ? suggestCommitMessage({
         threadTitle,
@@ -416,6 +359,7 @@ export function DiffDrawer({
         <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)]" />
         <Dialog.Content
           aria-describedby={undefined}
+          data-review-drawer={status?.id} data-revision={status?.revision}
           className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-2xl bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:max-h-none md:w-full md:max-w-2xl md:rounded-none md:border-l md:border-hairline"
         >
           <SheetGrabber className="md:hidden" />
@@ -425,9 +369,9 @@ export function DiffDrawer({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-2.5">
                 <Dialog.Title className="truncate text-title font-semibold tracking-[-0.01em] text-fg">
-                  Review changes
+                  Uncommitted
                 </Dialog.Title>
-                {files.length > 0 && (
+                {status && (
                   <span className="inline-flex items-center gap-1.5 font-mono text-meta">
                     <span className="text-fg-3">
                       {files.length} {files.length === 1 ? "file" : "files"}
@@ -602,7 +546,7 @@ export function DiffDrawer({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void loadGit(selectedFile)}
+                onClick={() => void reload()}
                 aria-label="Refresh git diff"
                 className="btn-icon"
               >
@@ -616,6 +560,8 @@ export function DiffDrawer({
             </div>
           </div>
 
+          {statusError && <p role="alert" className="px-4 text-meta">{status ? "Stale" : "Unavailable"} · {statusError}</p>}
+          {Boolean(status?.staged.length) && <p className="px-4 text-meta">{status?.staged.length} staged · Commit includes all working changes</p>}
           {/* Alerts */}
           {(error || notice) && (
             <div className="mx-3.5 mb-2 flex items-start gap-2 rounded-lg bg-surface-raised px-3.5 py-2.5 text-ui text-fg-2 sm:mx-5">
@@ -714,7 +660,7 @@ export function DiffDrawer({
                   : "bg-surface-raised text-fg-2 hover:bg-surface-hover"
               }`}
             >
-              All files · {files.length}
+              All files {status && `· ${files.length}`}
             </button>
             {files.map((f) => (
               <button
@@ -741,7 +687,7 @@ export function DiffDrawer({
 
           {/* Unified diff or Markdown reader */}
           <div ref={diffScrollRef} className="min-h-[30vh] flex-1 overflow-auto thin-scroll border-y border-hairline bg-surface-canvas font-mono text-meta leading-[1.65]">
-            {copyMarkdownPath && mdViewMode === "reader" ? (
+            {detail?.error ? <p role="alert" className="p-4">{detail.error}</p> : copyMarkdownPath && mdViewMode === "reader" ? (
               <div className="min-h-full bg-surface-raised px-4 py-4 font-sans text-ui leading-relaxed sm:px-6">
                 {markdownContent !== null ? (
                   <div className="mx-auto max-w-3xl break-words">
@@ -753,8 +699,11 @@ export function DiffDrawer({
               </div>
             ) : !hasDiffText ? (
               <div className="flex h-full min-h-[30vh] flex-col items-center justify-center gap-1 px-6 text-center">
-                <span className="font-sans text-ui text-fg-2">Working tree is clean</span>
-                {status?.isWorktree && (
+                <span className="font-sans text-ui text-fg-2">
+                  {!status ? (statusError ? "Unavailable" : "Loading changes…") : selected ? "Loading lines…" :
+                    files.length ? "Choose a file to review" : statusError ? "Stale" : status.staged.length ? "No net changes" : "Working tree is clean"}
+                </span>
+                {status?.isWorktree && status.clean && !statusError && (
                   <span className="font-sans text-meta text-fg-3">
                     Ready to merge this worktree into {targetBranch}.
                   </span>

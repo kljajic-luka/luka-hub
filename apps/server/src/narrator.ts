@@ -1,3 +1,4 @@
+import { checkName, withEarlierChecks } from "@luka-ai-hub/core/activity";
 import type {
   AgentActivityItem,
   AgentAdapter,
@@ -234,8 +235,9 @@ export function createRunNarrator(opts: CreateRunNarratorOptions): RunNarratorCo
       return;
     }
 
-    if (opts.accounts?.isAgyGeminiLowQuota()) {
-      logOnce("[narrator] Skipping Gemini Flash narration: active Google account Gemini quota is low.");
+    const verdict = opts.accounts?.guardHubTurn("antigravity", "narrator");
+    if (verdict && !verdict.ok) {
+      logOnce(`[narrator] Skipping Gemini Flash narration: ${verdict.text}`);
       return;
     }
 
@@ -352,34 +354,19 @@ export function createRunNarrator(opts: CreateRunNarratorOptions): RunNarratorCo
   };
 }
 
-const CHECK_CMD_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
-  { pattern: /\b(typecheck|tsc)\b/i, label: "Typecheck" },
-  { pattern: /\b(lint|eslint)\b/i, label: "Lint" },
-  { pattern: /\b(vitest|jest|pytest|node\s+--test|npm\s+test|tests?)\b/i, label: "Tests" },
-  { pattern: /\b(build|vite\s+build)\b/i, label: "Build" }
-];
-
-/** Extracts passed/failed check status from the latest test/build/lint/typecheck steps. */
+/** Only an explicit success for the same command and scope clears its failure. */
 export function extractRunChecks(activity: AgentActivityItem[]): RunSummaryCheck[] {
-  const latestByLabel = new Map<string, "passed" | "failed">();
-  for (const item of activity) {
-    if (item.kind !== "tool") continue;
-    if (classifyTool(item.title) !== "command") continue;
-    const detail = (item.detail ?? "").trim();
-    if (!detail) continue;
-    const status: "passed" | "failed" = item.status === "error" ? "failed" : "passed";
-    let matchedAny = false;
-    for (const rule of CHECK_CMD_PATTERNS) {
-      if (rule.pattern.test(detail)) {
-        latestByLabel.set(rule.label, status);
-        matchedAny = true;
-      }
-    }
-    if (!matchedAny && /\bcheck\b/i.test(detail)) {
-      latestByLabel.set("Checks", status);
-    }
+  const scopes = new Map<string, RunSummaryCheck>();
+  for (const item of withEarlierChecks(activity)) {
+    const label = checkName(item);
+    if (!label || (item.status !== "done" && item.status !== "error")) continue;
+    scopes.set(item.detail!.trim(), { label, status: item.status === "done" ? "passed" : "failed" });
   }
-  return Array.from(latestByLabel.entries()).map(([label, status]) => ({ label, status }));
+  const checks = new Map<string, RunSummaryCheck>();
+  for (const check of scopes.values()) {
+    if (checks.get(check.label)?.status !== "failed") checks.set(check.label, check);
+  }
+  return [...checks.values()];
 }
 
 function summarizeFileListPlain(files: Array<{ path: string }>): string {
@@ -403,10 +390,10 @@ export function buildFallbackRunSummary(opts: {
     const totalAdd = opts.changedFiles.reduce((sum, f) => sum + f.additions, 0);
     const totalDel = opts.changedFiles.reduce((sum, f) => sum + f.deletions, 0);
     parts.push(
-      `I updated ${names} (${totalAdd} lines added, ${totalDel} removed) across ${opts.stepCount} steps.`
+      `I updated ${names} (${totalAdd} lines added, ${totalDel} removed).`
     );
   } else {
-    parts.push(`I checked the workspace across ${opts.stepCount} steps without modifying files.`);
+    parts.push(`No file changes were recorded.`);
   }
 
   if (opts.checks.length > 0) {
@@ -506,7 +493,7 @@ export async function summarizeCompletedRun(opts: {
   const canUseFlash =
     adapter &&
     !adapter.stub &&
-    !(opts.accounts?.isAgyGeminiLowQuota() ?? false);
+    (opts.accounts?.guardHubTurn("antigravity", "summary").ok ?? true);
 
   if (!canUseFlash) {
     return { summary: fallback, source: "rules", files, checks, stepCount };

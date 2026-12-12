@@ -1,3 +1,7 @@
+import { InspectorPanel } from "./components/InspectorPanel.tsx";
+import { ChangesReview } from "./components/inspector/ChangesReview.tsx";
+import { useChanges } from "./hooks/useChanges.ts";
+import { activeScope, liveScope, scopeWithFile, selectScope, turnSaved, type ChangesScope } from "./utils/changesReview.ts";
 import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -36,12 +40,12 @@ import {
   fetchBrainSyncStatus,
   fetchContext,
   fetchDecisions,
-  fetchGitStatus,
   fetchGrokPending,
   fetchPersonas,
   fetchLessons,
   fetchMeWithPolicy,
   fetchOutputs,
+  outputAvailable,
   fetchResearchRuns,
   fetchReviewItems,
   fetchTelemetry,
@@ -50,6 +54,7 @@ import {
   fetchWorkspaces,
   getSavedToken,
   packGrokPrompt,
+  fetchGrokSafePack,
   pollGrokDrop,
   registerWorkspace,
   updateWorkspaceColor,
@@ -88,6 +93,7 @@ import {
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
+import { sendTargets } from "./utils/sendTargets.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
@@ -98,7 +104,9 @@ import { withHeaderTransition } from "./motion/viewTransition.ts";
 import { useSpringSize } from "./motion/useSpringSize.ts";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
 import type { InspectorView } from "./utils/inspectorPrefs.ts";
-import { changesSummary, contextSummary, healthSummary, lastTurnChangedFiles } from "./utils/inspectorOverview.ts";
+import { SayBackCard } from "./components/SayBackCard.tsx";
+import { emptyDraftOrigin, notePaste, turnProvenance, type DraftOrigin, type TurnProvenance } from "./utils/turnProvenance.ts";
+import { changesSummary, contextSummary, healthSummary } from "./utils/inspectorOverview.ts";
 import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } from "./utils/contextBreakdown.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
@@ -108,6 +116,7 @@ import { useRunActivity } from "./hooks/useRunActivity.ts";
 import { POLL_RUNS_EVENT } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
+import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
 import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
 import { useNativeSheet, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { hasNativeSheet } from "./utils/nativeSheet.ts";
@@ -115,6 +124,7 @@ import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } fr
 import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
 import { QueueChips } from "./components/composer/QueueChips.tsx";
+import type { MountHistory } from "./hooks/useThreadHistory.ts";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
 import { CopyFieldButton } from "./components/CopyFieldButton.tsx";
@@ -144,14 +154,8 @@ const LazyDiffDrawer = lazy(() =>
 const LazyDistillReviewSheet = lazy(() =>
   import("./components/DistillReviewSheet.tsx").then((m) => ({ default: m.DistillReviewSheet }))
 );
-const LazyChangesReview = lazy(() =>
-  import("./components/inspector/ChangesReview.tsx").then((m) => ({ default: m.ChangesReview }))
-);
 const LazyContextDetail = lazy(() =>
   import("./components/inspector/ContextDetail.tsx").then((m) => ({ default: m.ContextDetail }))
-);
-const LazyInspectorPanel = lazy(() =>
-  import("./components/InspectorPanel.tsx").then((m) => ({ default: m.InspectorPanel }))
 );
 const LazyCraftLabPanel = lazy(() =>
   import("./components/CraftLabPanel.tsx").then((m) => ({ default: m.CraftLabPanel }))
@@ -174,7 +178,6 @@ import type {
   ContextPayload,
   DecisionRecord,
   DiscoveredRepo,
-  GitStatusResult,
   HandoffIntentMode,
   HandoffOptions,
   PersonaEngine,
@@ -296,6 +299,8 @@ const THEME_KEY = "luka_hub_theme";
 type QueuedPrompt = {
   id: string;
   text: string;
+  /** How the queued draft was made (ADR 0042). */
+  provenance?: TurnProvenance;
   agent: string;
   persona?: string;
   threadId: string;
@@ -303,9 +308,15 @@ type QueuedPrompt = {
   unconfirmed?: boolean;
 } & HandoffOptions;
 
+function pendingBatch(messages: readonly ThreadMessage[]) {
+  const latest = messages.findLast(m => m.role === "user" || m.role === "assistant");
+  const meta = latest?.metadata;
+  return latest?.role === "assistant" && meta?.questions?.length && !meta.questionAnswers &&
+    !meta.questionSupersededBy && !meta.error && !meta.interrupted && !meta.cancelled ? latest : undefined;
+}
+
 function pendingQuestionCount(messages: readonly ThreadMessage[]): number {
-  const latest = messages.findLast((message) => message.role === "assistant");
-  return latest?.metadata?.questionAnswers ? 0 : (latest?.metadata?.questions?.length ?? 0);
+  return pendingBatch(messages)?.metadata?.questions?.length ?? 0;
 }
 
 function getInitialTheme(): "dark" | "light" {
@@ -363,6 +374,8 @@ export function App() {
   const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
     () => new URLSearchParams(window.location.search).get("autoRuns") === "1"
   );
+  // The supervisor's "Open Usage" (a Google seat that is not signed in) opens the usage popover.
+  const [usageOpenSignal, setUsageOpenSignal] = useState(0);
   // iPhone app (ADR 0048 F5): left more than ten minutes ago, it opens on Home; a link to a thread still wins.
   const [reopenHome] = useState(
     () => isIphoneApp() && !threadIdFromSearch(window.location.search) && reopensOnHome(readLeftAt(), Date.now(), reopenLimitMs())
@@ -431,7 +444,26 @@ export function App() {
   const [reviewItems, setReviewItems] = useState<ReviewItemRecord[]>([]);
   const [outputs, setOutputs] = useState<RunOutputRecord[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
-  const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
+  // One selected comparison per thread. The badge, overview and review all read it (ADR 0058).
+  const [scopeByThread, setScopeByThread] = useState<Record<string, ChangesScope>>({});
+  const [mainFolderByThread, setMainFolderByThread] = useState<Record<string, boolean>>({});
+  const changesScope = activeScope(activeThreadId ? scopeByThread[activeThreadId] : undefined, activeThreadId);
+  const changesEnabled = workspaces.some(w => w.id === activeWorkspaceId && w.kind === "repo") && viewMode === "thread";
+  const threadChanges = useChanges(
+    activeWorkspaceId, activeThreadId, threads.find(t => t.id === activeThreadId)?.worktreePath ?? null,
+    changesEnabled, changesScope === "branch"
+  );
+  const { gitStatus, gitError } = threadChanges;
+  // The main folder has its own publication. Switching to it replaces the whole selection.
+  const mainFolder = Boolean(activeThreadId && mainFolderByThread[activeThreadId] && changesScope === "uncommitted");
+  const mainChanges = useChanges(activeWorkspaceId, null, null, changesEnabled && mainFolder);
+  const shownChanges = mainFolder ? mainChanges : threadChanges;
+  const reloadChanges = shownChanges.reload;
+  const reloadThreadChanges = threadChanges.reload;
+  const changesRef = useRef(threadChanges.changes);
+  changesRef.current = threadChanges.changes;
+  const selectedChanges = useMemo(
+    () => selectScope(changesScope, shownChanges.changes, shownChanges.error), [changesScope, shownChanges.changes, shownChanges.error]);
   const [brainSyncStatus, setBrainSyncStatus] = useState<BrainSyncStatus | null>(null);
   const [lastBrainSyncResult, setLastBrainSyncResult] = useState<BrainSyncResult | null>(null);
   const [brainSyncBusy, setBrainSyncBusy] = useState(false);
@@ -587,8 +619,6 @@ export function App() {
   threadsRef.current = threads;
   const selectedAgentByThreadRef = useRef<Record<string, string>>(selectedAgentByThread);
   selectedAgentByThreadRef.current = selectedAgentByThread;
-  const gitFilesRef = useRef(gitStatus?.files);
-  gitFilesRef.current = gitStatus?.files;
   const wsLoadSeqRef = useRef(0);
   const lastLoadedWsRef = useRef<{ wsId: string; at: number } | null>(null);
   const threadLoadSeqRef = useRef<Record<string, number>>({});
@@ -631,15 +661,18 @@ export function App() {
   );
   const activeViewKey = !booting && viewMode === "thread" ? activeThreadId : null;
   const {
+    onHistoryMount,
+    hasSavedPosition,
     scrollRef: mainScrollRef,
     contentRef: threadContentRef,
     isPinned: isNearBottom,
+    placePrompt,
     jumpToLatest,
     saveScrollPosition,
     forgetScrollPosition,
     navigateToHistory,
     preserveAnchorDuringToggle
-  } = useThreadScrollLock(activeViewKey, messages.length > 0);
+  } = useThreadScrollLock(activeViewKey, messages.length);
   const { density, setDensity } = useThreadDensity(activeViewKey);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
@@ -775,7 +808,13 @@ export function App() {
   useEffect(() => {
     const flush = () => saveComposerDrafts(draftsByThreadRef.current);
     window.addEventListener("beforeunload", flush);
-    return () => window.removeEventListener("beforeunload", flush);
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", flush);
+    };
   }, []);
 
   const setPrompt = useCallback(
@@ -878,7 +917,18 @@ export function App() {
     return () => media.removeEventListener("change", follow);
   }, []);
 
+  const mountHistory = useRef<MountHistory>(null);
+  useEffect(() => {
+    function selectHistory(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "a" || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest('input,textarea,[contenteditable],[role=dialog]')) return;
+      mountHistory.current?.();
+    }
+    window.addEventListener("keydown", selectHistory);
+    return () => window.removeEventListener("keydown", selectHistory);
+  }, []);
   const { prompts, activePrompt, jumpToPrompt } = usePromptJump({
+    mountHistory,
     scrollRef: mainScrollRef,
     threadKey: activeViewKey,
     messages,
@@ -947,29 +997,10 @@ export function App() {
         opts?.onlyIfStale &&
         lastLoadedWsRef.current?.wsId === wsId &&
         Date.now() - lastLoadedWsRef.current.at < 15_000;
-      if (recentSameWs) {
-        if (wsKindHint === "repo" || contextData?.workspace.kind === "repo") {
-          const seq = wsLoadSeqRef.current;
-          try {
-            const git = await fetchGitStatus({
-              workspaceId: wsId,
-              threadId: threadId ?? undefined
-            });
-            if (
-              wsLoadSeqRef.current === seq &&
-              activeWorkspaceIdRef.current === wsId &&
-              (threadId ?? null) === activeThreadIdRef.current
-            ) {
-              setGitStatus(git);
-            }
-          } catch {
-            if (wsLoadSeqRef.current === seq && activeWorkspaceIdRef.current === wsId) {
-              setGitStatus(null);
-            }
-          }
-        }
-        return;
+      if (wsKindHint !== "brain" && wsId === activeWorkspaceIdRef.current && (threadId ?? null) === activeThreadIdRef.current) {
+        void reloadChanges();
       }
+      if (recentSameWs) return;
 
       const seq = ++wsLoadSeqRef.current;
       const [ctx, tel, personaList, pendingReqs, syncSt, decList, lessonList, revList, outList] =
@@ -1002,31 +1033,8 @@ export function App() {
       setReviewItems(revList);
       setOutputs(outList);
       if (syncSt) setBrainSyncStatus(syncSt);
-
-      const kind = wsKindHint ?? ctx.workspace.kind;
-      if (kind === "repo") {
-        try {
-          const git = await fetchGitStatus({
-            workspaceId: wsId,
-            threadId: threadId ?? undefined
-          });
-          if (
-            wsLoadSeqRef.current === seq &&
-            activeWorkspaceIdRef.current === wsId &&
-            (threadId ?? null) === activeThreadIdRef.current
-          ) {
-            setGitStatus(git);
-          }
-        } catch {
-          if (wsLoadSeqRef.current === seq && activeWorkspaceIdRef.current === wsId) {
-            setGitStatus(null);
-          }
-        }
-      } else {
-        setGitStatus(null);
-      }
     },
-    [contextData?.workspace.kind]
+    [reloadChanges]
   );
 
   const attachToRunRef = useRef<(threadId: string, run: RunSnapshotWithState) => Promise<void>>(
@@ -1306,12 +1314,18 @@ export function App() {
           r: current.map((x) => `${x.id}:${x.status}:${x.lastSeq ?? ""}:${x.latestStep?.title ?? ""}:${x.latestNarration?.at ?? ""}`),
           n: nextNeeds,
           s: (polledStatuses ?? []).map((x) => `${x.threadId}:${x.status}:${x.reason ?? ""}`),
-          q: (polledQuestions ?? []).map((x) => `${x.threadId}:${x.question}`),
+          q: (polledQuestions ?? []).map((x) => `${x.threadId}:${x.askedAt}:${x.question}`),
           p: nextPending.map((x) => x.id),
           u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`),
           b: nextBatons.map((x) => `${x.threadId}:${x.status}:${x.turnsUsed}:${x.turnBudget}:${x.currentHolder ?? ""}:${x.updatedAt}`)
         });
         if (sig !== lastPollSigRef.current) {
+          const open = activeThreadIdRef.current;
+          if (open && !runsByThreadRef.current[open] && messagesByThreadRef.current[open]) {
+            const local = pendingBatch(messagesByThreadRef.current[open]);
+            const remote = polledQuestions?.find(q => q.threadId === open);
+            if (local?.createdAt !== remote?.askedAt) void loadThreadMessages(open).catch(() => undefined);
+          }
           lastPollSigRef.current = sig;
           setActiveRuns(current);
           setThreadsAwaitingReply(new Set(nextNeeds));
@@ -1404,7 +1418,10 @@ export function App() {
     const shouldPollFast = anyRunBusy || viewMode === "hub";
     const interval = window.setInterval(schedulePoll, shouldPollFast ? 3500 : 12000);
     const onVisibility = () => {
-      if (typeof document !== "undefined" && !document.hidden) void poll();
+      if (typeof document !== "undefined" && !document.hidden) {
+        lastPollSigRef.current = "";
+        void poll();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     // The iPhone app asks while it is off screen with a run on the Lock Screen (ADR 0048 F6).
@@ -1626,9 +1643,6 @@ export function App() {
         });
       });
       saveLastThreadId(thread.id);
-      if (prevWs !== thread.workspaceId) {
-        setGitStatus(null);
-      }
       void loadWorkspaceDetails(thread.workspaceId, thread.id, undefined, {
         onlyIfStale: prevWs === thread.workspaceId
       }).catch(() => undefined);
@@ -1889,16 +1903,31 @@ export function App() {
     [setPrompt]
   );
   // Subscription usage bars + model/thinking pickers (Claude Code, Antigravity; not Grok Bot).
+  const connection = useClaudeConnection();
+  const checkLogin = connection?.act;
+  const needsLogin = !!connection && !["ready", "unavailable"].includes(connection.status.state);
+  const blockedClaude = selectedAgent === "claude" && needsLogin;
+  useEffect(() => {
+    if (selectedAgent === "claude") checkLogin?.("status");
+  }, [selectedAgent, checkLogin]);
+  useEffect(() => {
+    if (needsLogin && queuedPromptsRef.current.some(q => q.agent === "claude" && !q.paused)) {
+      updateQueuedPrompts(prev => prev.map(q => q.agent === "claude" ? { ...q, paused: true } : q));
+    }
+  }, [needsLogin, updateQueuedPrompts]);
   const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, thread: viewMode === "thread" ? activeThread : null, onError: showToast });
   const { waitForSelection } = accountsState;
   const showAccountControls = isAccountAgent(selectedAgent);
 
   // ADR 0021: after a long voice note, the composer offers Tidy up for it.
   const [voiceNote, setVoiceNote] = useState<{ raw: string } | null>(null);
+  // ADR 0042: whether the draft was dictated or pasted, sent with the turn as its provenance.
+  const draftOriginRef = useRef<DraftOrigin>(emptyDraftOrigin());
   const [voiceBusy, setVoiceBusy] = useState(false);
 
   const handleVoiceTranscript = useCallback(
     (text: string) => {
+      draftOriginRef.current = { ...draftOriginRef.current, dictated: true };
       setVoiceNote(text.split(/\s+/).length >= VOICE_TIDY_MIN_WORDS ? { raw: text } : null);
       setPrompt((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text));
       requestAnimationFrame(() => {
@@ -1914,6 +1943,8 @@ export function App() {
   // Forget the voice note once its text has left the composer (sent, deleted or tidied).
   useEffect(() => {
     if (voiceNote && !prompt.includes(voiceNote.raw)) setVoiceNote(null);
+    // An emptied composer starts a new draft with no history of dictation or pasting.
+    if (!prompt.trim()) draftOriginRef.current = emptyDraftOrigin();
   }, [prompt, voiceNote]);
 
   // ADR 0038: Tidy up any prompt. The composer holds what Luka sees; `tidy` keeps the
@@ -2134,17 +2165,8 @@ export function App() {
     const last = lastGitRefreshRef.current[threadId] ?? 0;
     if (now - last < 2500) return;
     lastGitRefreshRef.current[threadId] = now;
-    void fetchGitStatus({ workspaceId, threadId })
-      .then((git) => {
-        if (
-          activeWorkspaceIdRef.current === workspaceId &&
-          activeThreadIdRef.current === threadId
-        ) {
-          setGitStatus(git);
-        }
-      })
-      .catch(() => undefined);
-  }, []);
+    void reloadChanges();
+  }, [reloadChanges]);
 
   const applyThreadLiveUpdates = useCallback(
     (
@@ -2158,7 +2180,11 @@ export function App() {
       setThreads((prev) =>
         prev.map((t) => {
           if (t.id !== threadId) return t;
-          const liveCtx = res.liveContextUsage;
+          // A live reading carries no cache state; the last turn's stays until the thread reloads.
+          const liveCtx = res.liveContextUsage && {
+            ...res.liveContextUsage,
+            cache: t.agentContextUsage?.[res.liveContextUsage.agent]?.cache ?? null
+          };
           return {
             ...t,
             ...(res.worktreeBranch ? { worktreeBranch: res.worktreeBranch } : {}),
@@ -2202,9 +2228,8 @@ export function App() {
       let streamErr: string | undefined;
       let cancelled = false;
 
-      let flushScheduled = false;
       let rafHandle: number | null = null;
-      let timeoutHandle: number | null = null;
+      let hasText = Boolean(currentMsg.content.trim());
       let pendingUpdates: Array<{
         worktreeBranch?: string;
         liveContextUsage?: ThreadRecord["contextUsage"];
@@ -2216,12 +2241,6 @@ export function App() {
           window.cancelAnimationFrame(rafHandle);
           rafHandle = null;
         }
-        if (timeoutHandle !== null) {
-          window.clearTimeout(timeoutHandle);
-          timeoutHandle = null;
-        }
-        flushScheduled = false;
-
         const nextMsg = currentMsg;
         const assistantIdToMatch = activeAssistantId;
         updateThreadMessages(opts.threadId, (prev) =>
@@ -2245,26 +2264,12 @@ export function App() {
       };
 
       const scheduleFlush = () => {
-        if (flushScheduled) return;
-        flushScheduled = true;
-        if (
-          typeof window !== "undefined" &&
-          typeof window.requestAnimationFrame === "function" &&
-          (typeof document === "undefined" || document.visibilityState !== "hidden")
-        ) {
-          rafHandle = window.requestAnimationFrame(flushNow);
-        } else {
-          timeoutHandle = window.setTimeout(flushNow, document.visibilityState === "hidden" ? 100 : 16);
-        }
+        if (document.hidden) flushNow();
+        else rafHandle ??= window.requestAnimationFrame(flushNow);
       };
 
       const flushIfHidden = () => {
-        if (document.visibilityState === "hidden" && rafHandle !== null) {
-          window.cancelAnimationFrame(rafHandle);
-          rafHandle = null;
-          flushScheduled = false;
-          scheduleFlush();
-        }
+        if (document.hidden && rafHandle !== null) flushNow();
       };
       document.addEventListener("visibilitychange", flushIfHidden);
       try {
@@ -2326,6 +2331,11 @@ export function App() {
             continue;
           }
 
+          if ((ev.type === "outputs" || ev.type === "done") && Array.isArray(ev.data.outputs) &&
+              activeWorkspaceIdRef.current === opts.workspaceId) {
+            const saved = (ev.data.outputs as RunOutputRecord[]).filter(o => !o.generating);
+            if (saved.length) setOutputs(prev => [...saved, ...prev.filter(o => o.runId !== saved[0]!.runId)]);
+          }
           const prevId = currentMsg.id;
           const res = applyStreamEventToMessage(currentMsg, ev);
           currentMsg = res.msg;
@@ -2352,7 +2362,10 @@ export function App() {
             setThreadError(opts.threadId, res.error);
           }
 
-          if ((ev.type === "delta" || ev.type === "thinking") && prevId === currentMsg.id) {
+          if (!hasText && currentMsg.content.trim()) {
+            hasText = true;
+            flushNow();
+          } else if ((ev.type === "delta" || ev.type === "thinking") && prevId === currentMsg.id) {
             scheduleFlush();
           } else {
             flushNow();
@@ -2363,13 +2376,16 @@ export function App() {
         throw err;
       } finally {
         document.removeEventListener("visibilitychange", flushIfHidden);
+        if (currentMsg.metadata?.outputs?.some(o => o.generating)) {
+          currentMsg = { ...currentMsg, metadata: { ...currentMsg.metadata, outputs: [] } };
+        }
         flushNow();
         if (acknowledged && streamErr && !cancelled) pauseFollowUps(opts.threadId);
         clearThreadRun(opts.threadId, activeAssistantId);
       }
 
       const hasPendingQuestions = Boolean(
-        currentMsg.metadata?.questions?.length && !currentMsg.metadata?.questionAnswers
+        pendingBatch([currentMsg])
       );
       return { finalText, error: streamErr, hasPendingQuestions, cancelled };
     },
@@ -2388,14 +2404,18 @@ export function App() {
   const runStreamingTurn = useCallback(
     async (opts: {
       promptText: string;
+      provenance?: TurnProvenance;
       agent: string;
       persona?: string;
       threadId: string;
       workspaceId: string;
       mode: ThreadMode;
       onAccepted?: () => void;
+      placeAtTop?: boolean;
+      observedQuestionId?: string;
       questionReply?: { messageId: string; answers: Record<string, string | string[]> };
       explicitTarget?: boolean;
+      switchAgent?: boolean;
     } & HandoffOptions): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -2448,7 +2468,15 @@ export function App() {
         abortController: ac,
         startedAt: new Date().toISOString()
       });
-      updateThreadMessages(opts.threadId, (prev) => [...prev, userMsg, placeholder]);
+      const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
+        ? placePrompt(opts.threadId, userId) : undefined;
+      const observed = opts.observedQuestionId;
+      const clientSendId = observed || opts.questionReply ? userId : undefined;
+      updateThreadMessages(opts.threadId, (prev) => [
+        ...(observed ? prev.map(m => m.id === observed
+          ? { ...m, metadata: { ...m.metadata, questionSupersededBy: userId } } : m) : prev),
+        userMsg, placeholder
+      ]);
 
       let finalText = "";
       let streamErr: string | undefined;
@@ -2467,8 +2495,12 @@ export function App() {
               threadId: opts.threadId,
               workspaceId: opts.workspaceId,
               mode: opts.mode,
+              provenance: opts.provenance,
               questionReply: opts.questionReply,
+              observedQuestionId: observed ?? null,
+              clientSendId,
               explicitTarget: opts.explicitTarget,
+              switchAgent: opts.switchAgent,
               handoffIntent: opts.handoffIntent,
               handoffOverrideMarkdown: opts.handoffOverrideMarkdown
             },
@@ -2491,23 +2523,30 @@ export function App() {
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
-          if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
-          if (opts.threadId !== activeThreadIdRef.current) {
-            const label =
-              threadsRef.current.find((t) => t.id === opts.threadId)?.title ?? "Background thread";
-            showToast(`${label}: ${streamErr}`, "error");
-          }
         }
       }
 
       if (!accepted && !streamErr && !ac.signal.aborted) {
         streamErr = "The hub did not confirm the message. Check the thread before trying again.";
-        if (!opts.questionReply) setThreadError(opts.threadId, streamErr);
       }
+      let reconciled = false;
       if (!accepted) {
-        updateThreadMessages(opts.threadId, (prev) =>
-          prev.filter((message) => message.clientKey !== userId && message.clientKey !== assistantId)
-        );
+        // A lost first SSE packet can hide a committed send. Only our own nonce proves delivery.
+        if (clientSendId) {
+          const remote = await fetchThread(opts.threadId).catch(() => null);
+          if (remote?.messages.some(m => m.role === "user" && m.metadata?.clientSendId === clientSendId)) {
+            // Only delivery is known. Leave the run outcome to the refresh below.
+            reconciled = true;
+            streamErr = undefined;
+            accepted = true;
+            opts.onAccepted?.();
+          }
+        }
+        if (!accepted) restorePosition?.();
+        updateThreadMessages(opts.threadId, prev => prev
+          .filter(m => m.clientKey !== userId && m.clientKey !== assistantId)
+          .map(m => !accepted && m.metadata?.questionSupersededBy === userId
+            ? { ...m, metadata: { ...m.metadata, questionSupersededBy: undefined } } : m));
       }
 
       const viewingThisThread =
@@ -2544,17 +2583,22 @@ export function App() {
         });
       };
 
-      if (cancelled) {
+      if (streamErr && (opts.agent === "claude" || streamErr.includes("personal Claude sign-in"))) checkLogin?.("status");
+      if (streamErr?.includes("Check your personal Claude sign-in in Usage.")) {
+        setThreadError(opts.threadId, null);
+      } else if (cancelled) {
         setThreadError(opts.threadId, null);
         if (viewingThisThread) showToast("Run stopped");
       } else if (streamErr) {
+        if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
+        if (opts.threadId !== activeThreadIdRef.current) showToast(`${runThreadTitle}: ${streamErr}`, "error");
         setErrorThreadIds((prev) => {
           const next = new Set(prev);
           next.add(opts.threadId);
           return next;
         });
         notifyRunMoment("error", streamErr.slice(0, 140));
-      } else if (!ac.signal.aborted) {
+      } else if (!ac.signal.aborted && !reconciled) {
         if (hasPendingQuestions) {
           notifyRunMoment("needs_you", "Please answer the pending questions to continue.");
         } else {
@@ -2586,7 +2630,9 @@ export function App() {
       return { text: finalText, error: cancelled ? "Run stopped" : streamErr };
     },
     [
+      checkLogin,
       waitForSelection,
+      placePrompt,
       consumeRunEvents,
       loadThreadMessages,
       loadWorkspaceDetails,
@@ -2944,6 +2990,7 @@ export function App() {
     try {
       await runStreamingTurn({
         promptText: item.text,
+        provenance: item.provenance,
         agent: item.agent,
         persona: item.persona,
         handoffIntent: item.handoffIntent,
@@ -2973,10 +3020,10 @@ export function App() {
       if (visitedThreads.has(next.threadId)) continue;
       visitedThreads.add(next.threadId);
       const latest = messagesByThreadRef.current[next.threadId]?.findLast((message) => message.role === "assistant");
-      if (next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
+      if ((needsLogin && next.agent === "claude") || next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
       void sendQueuedPrompt(next);
     }
-  }, [queuedPrompts, runsByThread, threads, messagesByThread, sendingQueue, sendQueuedPrompt]);
+  }, [needsLogin, queuedPrompts, runsByThread, threads, messagesByThread, sendingQueue, sendQueuedPrompt]);
 
   const lastHandoffAssistant = messages.findLast((message) =>
     message.role === "assistant" && !message.metadata?.pending && (message.content || message.metadata?.error || message.metadata?.cancelled)
@@ -3013,7 +3060,7 @@ export function App() {
   async function handleSend(e?: FormEvent, opts: { steer?: boolean } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
+    if (!trimmed || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     if (tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey) {
       tidyAbortRef.current?.abort();
       tidyAbortRef.current = null;
@@ -3021,12 +3068,13 @@ export function App() {
     }
     hapticFor("send");
     playSound("sent");
-    jumpToLatest();
     if (activeThread?.autoRunId) {
       await steerFromComposer(trimmed);
       return;
     }
 
+    const provenance = turnProvenance(draftOriginRef.current);
+    draftOriginRef.current = emptyDraftOrigin();
     const currentThread = activeThread;
     const handoffOptions: HandoffOptions = showHandoff
       ? { handoffIntent, handoffOverrideMarkdown: handoffDraft?.brief?.trim() || undefined }
@@ -3035,6 +3083,7 @@ export function App() {
       const queuedItem = {
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         text: trimmed,
+        provenance,
         agent: selectedAgent,
         persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: currentThread.id,
@@ -3101,6 +3150,9 @@ export function App() {
 
       await runStreamingTurn({
         promptText: trimmed,
+        placeAtTop: true,
+        observedQuestionId: pendingBatch(messages)?.id,
+        provenance,
         agent: selectedAgent,
         persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: thread.id,
@@ -3127,7 +3179,9 @@ export function App() {
       targetThreadId: string,
       messageId: string,
       answers: Record<string, string | string[]>,
-      formattedReply: string
+      formattedReply: string,
+      /** Send and continue on this engine (ADR 0057): the thread moves with the same request. */
+      targetAgent?: string
     ) => {
       const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
       if (!targetThread || messageId.startsWith("local-")) {
@@ -3136,10 +3190,10 @@ export function App() {
       if (runsByThreadRef.current[targetThread.id]) {
         throw new Error("Wait for the active turn to finish, then try again.");
       }
-      if (activeThreadIdRef.current === targetThreadId && viewModeRef.current === "thread") jumpToLatest();
       let accepted = false;
-      const turnAgent = getAgentForThread(targetThread);
+      const turnAgent = targetAgent ?? getAgentForThread(targetThread);
       const result = await runStreamingTurn({
+        placeAtTop: true,
         promptText: formattedReply,
         agent: turnAgent,
         persona: turnPersonaFor(turnAgent, selectedPersona),
@@ -3147,8 +3201,14 @@ export function App() {
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode,
         questionReply: { messageId, answers },
+        ...(targetAgent ? { switchAgent: true } : {}),
         onAccepted: () => {
           accepted = true;
+          if (targetAgent) {
+            // The hub moved the thread with the turn; the picker follows once it said yes.
+            setSelectedAgentForThread(targetThread.id, targetAgent);
+            setThreads((prev) => prev.map((t) => (t.id === targetThread.id ? { ...t, activeAgent: targetAgent } : t)));
+          }
           updateThreadMessages(targetThread.id, (prev) =>
             prev.map((m) =>
               m.id === messageId
@@ -3168,7 +3228,18 @@ export function App() {
         throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, jumpToLatest, loadWorkspaceDetails, runStreamingTurn, selectedPersona, updateThreadMessages]
+    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, setSelectedAgentForThread, updateThreadMessages]
+  );
+
+  /** Where an answer can go besides the thread's own engine: built from what is already loaded. */
+  const questionSendTargets = useMemo(
+    () =>
+      sendTargets({
+        current: selectedAgent,
+        accounts: accountsState.accounts,
+        isAvailable: (id) => telemetry?.agents.find((a) => a.id === id)?.available ?? false
+      }),
+    [accountsState.accounts, selectedAgent, telemetry?.agents]
   );
 
   const handleHandoff = useCallback(
@@ -3265,6 +3336,19 @@ export function App() {
     },
     [selectedPersona, setError, showToast]
   );
+
+  const handleCopyGrokSafePack = useCallback(async () => {
+    try {
+      const pack = await fetchGrokSafePack();
+      const ok = await copyToClipboard(pack.text);
+      showToast(
+        ok ? `Copied the Grok-safe pack (${pack.tokens} tokens). Paste it into a Private Chat.` : "Copy failed",
+        ok ? "success" : "error"
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "No Grok-safe pack", "error");
+    }
+  }, [showToast]);
 
   const handleSubmitGrokReply = useCallback(
     async (opts: {
@@ -3703,11 +3787,6 @@ export function App() {
     setDiffInitialFile(filePath);
     setDiffDrawerOpen(true);
   }, []);
-  const applyDiffStatus = useCallback((next: GitStatusResult) => {
-    if (next.workspaceId === activeWorkspaceIdRef.current && (next.threadId ?? null) === activeThreadIdRef.current) {
-      setGitStatus(next);
-    }
-  }, []);
   const openInspector = useCallback(
     (view?: InspectorView) => {
       if (view) inspector.setView(view);
@@ -3720,34 +3799,64 @@ export function App() {
     [inspector.setView, inspector.setOpen, inspectorLayoutMode]
   );
   // Edit chips, the run footer, the changes pill and ⌘⇧D land in the Changes drill-in (ADR 0048 D3).
-  const [reviewFocus, setReviewFocus] = useState<{ path: string | null; at: number }>({ path: null, at: 0 });
+  // `turn` is a finished turn whose own saved comparison was asked for and is not selected yet.
+  const [reviewFocus, setReviewFocus] = useState<{ path: string | null; at: number; thread: string | null; turn?: string | null; checked?: boolean }>({ path: null, at: 0, thread: null });
+  const chooseScope = useCallback((scope: ChangesScope) => {
+    const id = activeThreadIdRef.current;
+    if (id) setScopeByThread((prev) => (prev[id] === scope ? prev : { ...prev, [id]: scope }));
+    setReviewFocus((prev) => (prev.turn === undefined ? prev : { ...prev, turn: undefined }));
+  }, []);
+  const chooseMainFolder = useCallback((main: boolean) => {
+    const id = activeThreadIdRef.current;
+    if (id) setMainFolderByThread((prev) => ({ ...prev, [id]: main }));
+  }, []);
+  /** Without a scope the selected comparison opens, which is what the badge and overview show. */
   const openChanges = useCallback(
-    (filePath: string | null = null) => {
-      setReviewFocus({ path: filePath, at: Date.now() });
+    (filePath: string | null = null, scope?: ChangesScope) => {
+      if (scope) {
+        chooseScope(scope);
+        if (filePath) chooseMainFolder(false);
+      }
+      setReviewFocus({ path: filePath, at: Date.now(), thread: activeThreadIdRef.current });
+      void reloadChanges();
       openInspector("changes");
     },
-    [openInspector]
+    [openInspector, reloadChanges, chooseScope, chooseMainFolder]
   );
+  const openTurnChanges = useCallback(
+    (filePath: string | null, runId?: string | null) => {
+      if (runId === undefined) return openChanges(filePath, liveScope(changesRef.current));
+      if (turnSaved(runId, changesRef.current)) return openChanges(filePath, "last");
+      const at = Date.now();
+      setReviewFocus({ path: filePath, at, thread: activeThreadIdRef.current, turn: runId });
+      openInspector("changes");
+      // The turn may have just ended, so ask once more before saying its lines are gone.
+      void reloadThreadChanges().then(() => setReviewFocus((prev) => (prev.at === at ? { ...prev, checked: true } : prev)));
+    },
+    [openChanges, openInspector, reloadThreadChanges]
+  );
+  useEffect(() => {
+    if (reviewFocus.turn && reviewFocus.thread === activeThreadId && turnSaved(reviewFocus.turn, threadChanges.changes)) chooseScope("last");
+  }, [reviewFocus, activeThreadId, threadChanges.changes, chooseScope]);
 
   const toggleInspectorCommand = useCallback((via: CommandSource = "keyboard") => {
     if (inspectorLayoutMode === "sheet") setMobileInspectorOpen((v) => !v);
     else inspector.toggle(via);
   }, [inspector.toggle, inspectorLayoutMode]);
 
-  const changedCount =
-    activeWorkspace.kind === "repo" ? (gitStatus?.changedCount ?? 0) : 0;
+  const changesView = activeWorkspace.kind === "repo" ? selectedChanges.view : null;
+  const changedCount = changesView?.files.length ?? 0;
   const aheadCommits =
     activeWorkspace.kind === "repo" && gitStatus?.isWorktree ? (gitStatus.aheadCommits ?? 0) : 0;
-  const totalAdditions =
-    activeWorkspace.kind === "repo"
-      ? (gitStatus?.totalAdditions ??
-        (gitStatus?.files ?? []).reduce((sum, f) => sum + (f.additions ?? 0), 0))
-      : 0;
-  const totalDeletions =
-    activeWorkspace.kind === "repo"
-      ? (gitStatus?.totalDeletions ??
-        (gitStatus?.files ?? []).reduce((sum, f) => sum + (f.deletions ?? 0), 0))
-      : 0;
+  // A running turn's chips resolve against the same comparison they open.
+  const liveFiles = liveScope(threadChanges.changes) === "thread" ? threadChanges.changes?.thread?.view?.files : gitStatus?.files;
+  const stagedCount = changesScope === "uncommitted" ? shownChanges.changes?.uncommitted?.staged.length ?? 0 : 0;
+  const uncommittedCount = threadChanges.changes?.uncommitted?.files.length ?? 0;
+  const changesHeadline = selectedChanges.status === "stale" ? "Stale" : selectedChanges.status === "held" ? "Base changed"
+    : selectedChanges.status === "unavailable" ? "Unavailable" : null;
+  const showChangesBadge = viewMode === "thread" && activeWorkspace.kind === "repo" &&
+    (changedCount > 0 || stagedCount > 0 || selectedChanges.status === "held" || selectedChanges.status === "stale" ||
+      (selectedChanges.status === "unavailable" && (changesScope !== "thread" || Boolean(shownChanges.error) || uncommittedCount > 0)));
 
   const handleResetSession = useCallback(async () => {
     const targetThread = activeThread;
@@ -3849,7 +3958,7 @@ export function App() {
         if (res.switchType === "cross_agent") {
           setSelectedAgentForThread(targetThread.id, res.thread.activeAgent);
           await loadThreadMessages(targetThread.id);
-          showToast(`Handed off to ${option.label.replace(/^Hand off to /, "")}: same thread and worktree, with a compacted brief`);
+          showToast(`Handed off to ${option.label.replace(/^Hand off to /, "")}: same thread and worktree. The next turn carries the brief.`);
         } else if (res.switchType === "account_switch") {
           showToast(`${option.label}: the next turn picks up this conversation (or a handoff brief if agy can't resume it)`);
         } else {
@@ -4148,9 +4257,9 @@ export function App() {
         setMarkdownFile({ relPath, absPath: absPath ?? relPath });
         return;
       }
-      const hasDiff = gitFilesRef.current?.some((f) => f.path === relPath);
-      if (hasDiff) {
-        openChanges(relPath);
+      const scope = scopeWithFile(relPath, changesRef.current);
+      if (scope) {
+        openChanges(relPath, scope);
         return;
       }
       void copyToClipboard(relPath).then((ok) => {
@@ -4168,7 +4277,36 @@ export function App() {
   const openMascotLab = useCallback(() => {
     if (mascotLabAllowed) setMascotLabOpen(true);
   }, [mascotLabAllowed]);
-  const openOutputPreview = useCallback((out: RunOutputRecord) => setPreviewOutput(out), []);
+  const openOutputPreview = useCallback(async (out: RunOutputRecord) => {
+    if (!out.missing && !out.generating && await outputAvailable(out.id)) setPreviewOutput(out);
+  }, []);
+  useEffect(() => {
+    const missing = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      const mark = (out: RunOutputRecord) => out.id === id ? { ...out, missing: true } : out;
+      setPreviewOutput(out => out?.id === id ? null : out);
+      setOutputs(prev => prev.map(mark));
+      for (const [tid, rows] of Object.entries(messagesByThreadRef.current)) {
+        if (!rows.some(m => m.metadata?.outputs?.some(o => o.id === id))) continue;
+        updateThreadMessages(tid, prev => prev.map(m => m.metadata?.outputs?.some(o => o.id === id)
+          ? { ...m, metadata: { ...m.metadata, outputs: m.metadata.outputs.map(mark) } } : m));
+      }
+    };
+    window.addEventListener("hub-output-missing", missing);
+    return () => window.removeEventListener("hub-output-missing", missing);
+  }, [updateThreadMessages]);
+
+  // The inspector covers the workspace, including runs in background threads.
+  const inspectorFiles = useMemo(() => {
+    const pending = Object.values(runsByThread).flatMap(run => {
+      if (run.workspaceId !== activeWorkspaceId) return [];
+      const reply = messagesByThread[run.threadId]?.findLast(m => m.id === run.streamingMessageId);
+      return reply?.metadata?.outputs?.filter(o => o.generating) ?? [];
+    });
+    if (!pending.length) return outputs;
+    const liveIds = new Set(pending.map(o => o.runId));
+    return [...pending, ...outputs.filter(o => !liveIds.has(o.runId))];
+  }, [activeWorkspaceId, messagesByThread, outputs, runsByThread]);
 
   const activeAccountModel = useMemo(() => {
     if (!isAccountAgent(selectedAgent)) return undefined;
@@ -4211,6 +4349,7 @@ export function App() {
   // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
   const nativeComposer = hasNativeComposer();
   const composerRunning = busy && !activeThread?.autoRunId;
+  const touchOnly = useMediaQuery("(hover: none)");
   const composerPlaceholderText = composerPlaceholder({
     autoRun: !activeThread?.autoRunId
       ? null
@@ -4228,7 +4367,7 @@ export function App() {
     agentName: agentDisplayName,
     editMode: isEditMode,
     workspaceName: activeWorkspace.name,
-    touch: nativeComposer
+    touch: nativeComposer || touchOnly || narrow
   });
   const handleNativeComposerMenu = (id: string) => {
     const [kind, value] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
@@ -4244,6 +4383,8 @@ export function App() {
 
   const deepLinkAtRef = useRef<number | null>(null);
   const [projectSheetId, setProjectSheetId] = useState<string | null>(null);
+  /** The palette's "Weekly brain digest" bumps this, so Home shows the digest on any day. */
+  const [digestRequest, setDigestRequest] = useState(0);
   const goHome = useCallback(() => {
     saveCurrentScrollState();
     saveLastThreadId(null);
@@ -4257,6 +4398,34 @@ export function App() {
       .catch(() => undefined);
   }, [saveCurrentScrollState]);
 
+  // The Brainstorm chip (ADR 0042): a walk gets the End-of-Walk Say-Back; a wrong guess is one tap.
+  const toggleBrainstorm = async () => {
+    const thread = activeThread;
+    if (!thread || thread.autoRunId) return;
+    const kind = thread.threadKind === "brainstorm" ? "execution" : "brainstorm";
+    try {
+      const updated = await updateThread(thread.id, { kind });
+      setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not change the thread", "error");
+    }
+  };
+
+  // `had_preference_correction` (ADR 0042 decision 14): one tap when Luka had to explain a
+  // preference the brain should have known. The Sunday CUSUM reads it.
+  const toggleReExplained = async () => {
+    const thread = activeThread;
+    if (!thread || thread.autoRunId) return;
+    const preferenceCorrection = !thread.preferenceCorrectionAt;
+    try {
+      const updated = await updateThread(thread.id, { preferenceCorrection });
+      setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      showToast(preferenceCorrection ? "Marked: you re-explained yourself here" : "Unmarked", "success");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not change the thread", "error");
+    }
+  };
+
   // ⌘N (ADR 0048 B5: "Start one with ⌘N"): in the open project, else the first repo.
   const newThreadHere = () => {
     const wsId =
@@ -4265,7 +4434,6 @@ export function App() {
   };
 
   // Every command once: the palette, the shortcuts and the Mac menu bar (ADR 0048 F1).
-  const touchOnly = useMediaQuery("(hover: none)");
   const commands = useAppCommands(
     {
       workspaces,
@@ -4277,6 +4445,8 @@ export function App() {
       inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
       sidebarCollapsed: narrow ? !mobileNavOpen : sidebarCollapsed,
       inThread: viewMode === "thread",
+      brainstorm: viewMode === "thread" && activeThread?.threadKind === "brainstorm",
+      reExplained: viewMode === "thread" && Boolean(activeThread?.preferenceCorrectionAt),
       activeWorkspaceId,
       touch: touchOnly,
       mascotLab: mascotLabAllowed
@@ -4312,7 +4482,14 @@ export function App() {
         setDecisionModalTopic(null);
         setDecisionModalOpen(true);
       },
+      toggleBrainstorm: () => void toggleBrainstorm(),
+      toggleReExplained: () => void toggleReExplained(),
       syncBrain: () => void handleSyncBrain("sync", false),
+      openBrainDigest: () => {
+        goHome();
+        setDigestRequest((n) => n + 1);
+      },
+      copyGrokSafePack: () => void handleCopyGrokSafePack(),
       openInspector: (view) => (view === "changes" ? openChanges(null) : openInspector(view)),
       toggleInspector: toggleInspectorCommand,
       // Below 900 px the sidebar is the drawer.
@@ -4392,6 +4569,7 @@ export function App() {
   }, [goHome]);
 
   function jumpToQuestion(focus = false) {
+    mountHistory.current?.();
     const cards = mainScrollRef.current?.querySelectorAll<HTMLElement>('[data-question-card="true"]');
     const latest = cards?.[cards.length - 1];
     if (!latest) return;
@@ -4456,13 +4634,13 @@ export function App() {
         narrations={contextMsg?.metadata?.narrations}
         changedFiles={contextMsg?.metadata?.changedFiles}
         todos={contextMsg?.metadata?.todos}
-        gitFiles={gitStatus?.files}
+        gitFiles={liveFiles}
         wrapUpOfferText={canOfferDistill ? "Done! Save what we learned?" : null}
         onAcceptWrapUpOffer={() => void handleSaveWhatWeLearned()}
         onJumpToBottom={jumpToLatest}
         onJumpToQuestions={() => jumpToQuestion()}
         composerTyping={composerTyping}
-        onOpenFileDiff={(filePath) => openChanges(filePath)}
+        onOpenFileDiff={(filePath) => openTurnChanges(filePath, streamingMsg ? undefined : contextMsg?.metadata?.review?.runId ?? null)}
         onOpenMascotLab={mascotLabAllowed ? openMascotLab : undefined}
       />
     );
@@ -4542,7 +4720,7 @@ export function App() {
     const running = runningRuns.length;
     const threadStatus = activeThreadId ? threadStatuses.get(activeThreadId) : undefined;
     return {
-      changes: isRepo ? (gitStatus ? changesSummary(gitStatus, lastTurnChangedFiles(messages)) : null) : changesSummary(null),
+      changes: changesSummary(isRepo ? selectedChanges : null, isRepo ? shownChanges.changes : null),
       context,
       health: healthSummary({
         agents: telemetry?.agents ?? [],
@@ -4559,10 +4737,8 @@ export function App() {
         startedAt: r.startedAt
       }))
     };
-  }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, gitStatus, messages, threads]);
+  }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, selectedChanges, shownChanges.changes, threads]);
 
-  const lastTurnPaths = useMemo(() => lastTurnChangedFiles(messages).map((f) => f.path), [messages]);
-  const gitFilesKey = (gitStatus?.files ?? []).map((f) => `${f.path}:${f.additions}:${f.deletions}:${f.staged ? 1 : 0}`).join("|");
   // Review comments go to the agent as one turn (ADR 0048 D4): through the queue, so they wait
   // behind a running turn and go out at once when the thread is idle.
   const sendReviewComments = (text: string) => {
@@ -4585,17 +4761,22 @@ export function App() {
 
   const changesReview =
     activeWorkspace.kind === "repo" ? (
-      <LazyChangesReview
-        key={activeThreadId ?? activeWorkspaceId}
+      <ChangesReview
+        key={JSON.stringify([activeWorkspaceId, activeThreadId, reviewFocus.at])}
         workspaceId={activeWorkspaceId}
         threadId={activeThreadId}
-        lastTurnPaths={lastTurnPaths}
-        changedPaths={(gitStatus?.files ?? []).map((f) => f.path)}
-        refreshKey={`${gitFilesKey}#${reviewFocus.at}`}
-        focusFile={reviewFocus.path}
+        changes={shownChanges.changes}
+        error={shownChanges.error}
+        main={mainFolder}
+        onMainChange={chooseMainFolder}
+        scope={changesScope}
+        onScopeChange={chooseScope}
+        turn={reviewFocus.thread === activeThreadId && reviewFocus.turn !== undefined ? (reviewFocus.checked ? "gone" : "checking") : undefined}
+        focusFile={reviewFocus.thread === activeThreadId ? reviewFocus.path : null}
+        reload={reloadChanges}
+        writable={Boolean(activeThread) && !activeThread?.autoRunId && !busy && !gitError}
         onOpenCommit={() => openDiffDrawer(null)}
         canRevert={Boolean(gitStatus?.isWorktree) && !activeThread?.autoRunId}
-        onStatus={applyDiffStatus}
         onSendComments={activeThread && !activeThread.autoRunId ? sendReviewComments : undefined}
       />
     ) : undefined;
@@ -4641,9 +4822,9 @@ export function App() {
 
   const renderInspector = (onClose?: () => void) => (
     <Suspense fallback={null}>
-      <LazyInspectorPanel
+      <InspectorPanel
         view={inspector.view}
-        onViewChange={inspector.setView}
+        onViewChange={view => view === "changes" ? openChanges(null) : inspector.setView(view)}
         overview={inspectorOverview}
         changesReview={changesReview}
         contextDetail={contextDetail}
@@ -4660,7 +4841,7 @@ export function App() {
         lessons={lessons}
         decisionsSource={decisionsSource}
         lessonsSource={lessonsSource}
-        outputs={outputs}
+        outputs={inspectorFiles}
         pendingReviewCount={reviewItems.length}
         telemetry={telemetry}
         gitStatus={gitStatus}
@@ -4682,7 +4863,7 @@ export function App() {
           setDecisionModalOpen(true);
         }}
         onOpenDistillReview={() => setDistillSheetOpen(true)}
-        onOpenOutput={(out) => setPreviewOutput(out)}
+        onOpenOutput={openOutputPreview}
         onToggleTheme={toggleTheme}
         onSaveToken={(token) => {
           setSavedToken(token);
@@ -4722,7 +4903,7 @@ export function App() {
 
       {/* Center canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header data-craft="thread-header" className="safe-pt shrink-0">
+        <header data-review-thread={activeThreadId ?? undefined} data-craft="thread-header" className="safe-pt shrink-0">
           <div ref={titlebarRow} className="titlebar-row flex h-[var(--titlebar-h)] items-center gap-1 px-1.5 sm:px-3">
             <button
               type="button"
@@ -4792,6 +4973,7 @@ export function App() {
                   capacityOptions={capacityOptions}
                   capacityBusyId={capacityBusyId}
                   onPickCapacity={(o) => void handlePickCapacity(o)}
+                  openSignal={usageOpenSignal}
                 />
               )}
 
@@ -4815,34 +4997,40 @@ export function App() {
                 </span>
               )}
 
-              {viewMode === "thread" && changedCount > 0 && (
+              {showChangesBadge && (
                 <button
                   type="button"
                   onClick={() => openChanges(null)}
-                  title={`Review ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${totalAdditions} −${totalDeletions})`}
+                  data-review-badge={changesView?.id ?? ""}
+                  data-scope={changesScope}
+                  data-folder={mainFolder || shownChanges.changes?.folder === "main" ? "main" : "thread"}
+                  data-checkout={shownChanges.changes?.uncommitted?.checkout}
+                  data-revision={shownChanges.changes?.revision}
+                  data-state={selectedChanges.status}
+                  title={changesView
+                    ? `Review ${selectedChanges.label}: ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${changesView.totalAdditions} −${changesView.totalDeletions})`
+                    : `${selectedChanges.label}: ${selectedChanges.note ?? "Unavailable"}`}
                   className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg sm:gap-1.5 sm:px-2.5 sm:text-meta"
                 >
                   <GitBranch className="h-3.5 w-3.5 shrink-0" />
-                  <span>{changedCount}</span>
-                  <span className="hidden sm:inline">
-                    {changedCount === 1 ? "file" : "files"}
-                  </span>
-                  <span className="font-mono text-caption text-diff-add-fg">
-                    +{totalAdditions}
-                  </span>
-                  <span className="hidden font-mono text-caption text-diff-del-fg sm:inline">
-                    −{totalDeletions}
-                  </span>
+                  <span className="hidden lg:inline">{mainFolder ? "Main folder" : selectedChanges.label}</span>
+                  {changesHeadline && <span>{changesHeadline}</span>}
+                  {changesView && <>
+                    <span>{changedCount}</span>
+                    {stagedCount > 0 && <span>· {stagedCount} staged</span>}
+                    <span className="hidden sm:inline">{changedCount === 1 ? "file" : "files"}</span>
+                    <span className="font-mono text-caption text-diff-add-fg">+{changesView.totalAdditions}</span>
+                    <span className="font-mono text-caption text-diff-del-fg">−{changesView.totalDeletions}</span>
+                  </>}
                 </button>
               )}
-
-              {viewMode === "thread" && changedCount === 0 && aheadCommits > 0 && (
+              {viewMode === "thread" && gitStatus?.clean && !gitError && aheadCommits > 0 && (
                 <button
                   type="button"
-                  onClick={() => openChanges(null)}
+                  onClick={() => openChanges(null, "branch")}
                   title={`${aheadCommits} ${aheadCommits === 1 ? "commit" : "commits"} ahead of ${gitStatus?.targetBranch ?? "main"} — review and merge`}
                   aria-label={`Review and merge ${aheadCommits} committed ${aheadCommits === 1 ? "change" : "changes"}`}
-                  className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-diff-add-bg px-2 text-meta font-medium text-success-fg transition-colors hover:opacity-90 sm:px-2.5 sm:text-meta"
+                  className={`hit-44 ${showChangesBadge ? "hidden sm:inline-flex" : "inline-flex"} h-8 shrink-0 items-center gap-1.5 rounded-md bg-diff-add-bg px-2 text-meta font-medium text-success-fg transition-colors hover:opacity-90 sm:px-2.5 sm:text-meta`}
                 >
                   <GitMerge className="h-3.5 w-3.5 shrink-0" />
                   <span>{aheadCommits}</span>
@@ -4986,6 +5174,7 @@ export function App() {
               void handleSelectThread(t);
             }}
             onSearch={() => setCommandOpen(true)}
+            digestRequest={digestRequest}
             pendingReviewItems={pendingReviewItems}
             openedBriefDate={openedBriefDate}
             autoRunState={autoRunState}
@@ -5074,6 +5263,10 @@ export function App() {
                     </div>
                   ) : (
                     <MessageList
+                      key={activeViewKey}
+                      onHistoryMount={onHistoryMount}
+                      mountHistory={mountHistory}
+                      eagerHistory={hasSavedPosition || pendingJumpMessageRef.current?.threadId === activeViewKey || resumedQuestionRef.current?.threadId === activeViewKey}
                       messages={messages}
                       density={density}
                       onRunFooterSeen={handleRunFooterSeen}
@@ -5108,9 +5301,9 @@ export function App() {
                       onCaptureFromMessage={handleCaptureFromMessage}
                       onCopyForGrok={grokBotOff ? undefined : handleCopyForGrok}
                       onSubmitGrokReply={handleSubmitGrokReply}
-                      onOpenFileDiff={openChanges}
+                      onOpenFileDiff={openTurnChanges}
                       onOpenOutput={openOutputPreview}
-                      gitFiles={gitStatus?.files}
+                      gitFiles={liveFiles}
                       agyAccounts={agyAccountSnap?.agyAccounts}
                       activeAgySlot={agyAccountSnap?.activeAccount ?? null}
                       alreadyDistilled={alreadyDistilledOnThread}
@@ -5119,11 +5312,20 @@ export function App() {
                       onRunErrorAction={handleRunErrorAction}
                       onSaveWhatWeLearned={handleSaveWhatWeLearned}
                       onAnswerQuestions={handleAnswerQuestions}
+                      sendTargets={questionSendTargets}
                       researchRuns={activeResearchRuns}
                       researchWeeklyRuns={activeResearchWeeklyRuns}
                       threadOutputs={outputs}
                       collectingResearchId={collectingResearchId}
                       onCollectResearchAgain={handleCollectResearchAgain}
+                    />
+                  )}
+                  {activeThread?.threadKind === "brainstorm" && !awaitingHistory && messages.length > 0 && (
+                    <SayBackCard
+                      threadId={activeThread.id}
+                      lastMessageId={messages.at(-1)?.id ?? null}
+                      busy={busy}
+                      onNotBrainstorm={() => void toggleBrainstorm()}
                     />
                   )}
                 </div>
@@ -5295,7 +5497,8 @@ export function App() {
                   />
                 )}
 
-                {renderLivingBuddy()}
+                {selectedAgent === "claude" && <ClaudeRecovery />}
+                {!blockedClaude && renderLivingBuddy()}
 
                 {nativeComposer ? (
                   <NativeComposerDock
@@ -5306,7 +5509,7 @@ export function App() {
                     canStop={Boolean(activeRunId)}
                     stopping={stopping}
                     sending={sending}
-                    canSend={!awaitingHistory}
+                    canSend={!awaitingHistory && !blockedClaude}
                     menu={{
                       agents: (["claude", "antigravity", "grok"] as const)
                         .map((id) => ({ id, telemetry: telemetry?.agents.find((a) => a.id === id) }))
@@ -5348,6 +5551,9 @@ export function App() {
                     placeholder={composerPlaceholderText}
                     value={prompt}
                     onChange={(e) => handlePromptChange(e.target.value)}
+                    onPaste={(e) => {
+                      draftOriginRef.current = notePaste(draftOriginRef.current, e.clipboardData.getData("text"));
+                    }}
                     onKeyDown={(e) => {
                       const action = composerKeyAction(
                         { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing },
@@ -5474,7 +5680,7 @@ export function App() {
                       ) : (
                         <button
                           type="submit"
-                          disabled={!prompt.trim() || awaitingHistory}
+                          disabled={!prompt.trim() || awaitingHistory || blockedClaude}
                           aria-label="Send message"
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
                           onPointerDown={() => prepareHaptic("send")}
@@ -5558,7 +5764,10 @@ export function App() {
             threadTitle={activeThread?.title}
             initialFilePath={diffInitialFile}
             onReviewWithClaude={activeThread && !activeThread.autoRunId && !busy ? reviewDiffWithClaude : undefined}
-            onStatusChange={applyDiffStatus}
+            key={JSON.stringify([activeWorkspaceId, activeThreadId])}
+            status={gitStatus}
+            statusError={gitError}
+            reload={reloadThreadChanges}
             onAfterMutate={async () => {
               await refreshAll();
             }}
@@ -5573,6 +5782,14 @@ export function App() {
             onState={setAutoRunState}
             modelLabel={autoRunModelLabel}
             onOpenThread={(threadId) => void openAutoRunThread(threadId)}
+            {...(showAccountControls
+              ? {
+                  onOpenUsage: () => {
+                    setAutoRunSheetOpen(false);
+                    setUsageOpenSignal((n) => n + 1);
+                  }
+                }
+              : {})}
           />
         )}
 
@@ -5700,6 +5917,7 @@ export function App() {
               if (!targetThreadId) return;
               if (viewModeRef.current === "thread" && activeThreadIdRef.current === targetThreadId) {
                 window.setTimeout(() => {
+                  mountHistory.current?.(messageId);
                   const el = mainScrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
                   if (el) navigateToHistory(el, "center");
                 }, 220);
@@ -5719,11 +5937,11 @@ export function App() {
             target={markdownFile}
             workspaceId={activeWorkspaceId}
             threadId={activeThreadId}
-            hasDiff={(p) => Boolean(gitFilesRef.current?.some((f) => f.path === p))}
+            hasDiff={(p) => scopeWithFile(p, changesRef.current) !== null}
             onClose={() => setMarkdownFile(null)}
             onOpenDiff={(p) => {
               setMarkdownFile(null);
-              openChanges(p);
+              openChanges(p, scopeWithFile(p, changesRef.current) ?? undefined);
             }}
             onStartThread={(text, title) => {
               setMarkdownFile(null);

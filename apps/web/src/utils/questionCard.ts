@@ -1,3 +1,4 @@
+import type { QuestionDraft } from "./questionDrafts.ts";
 import type { InteractiveQuestion } from "../types.ts";
 
 /** The draft key of a typed answer ("Or type your own answer"). */
@@ -32,4 +33,22 @@ export function answerRecord(
     short: pairs.map((p) => p.text).join(" · "),
     detail: pairs.map((p) => `${p.question}: ${p.text}`).join("\n")
   };
+}
+
+/** A typed answer is included only when chosen. A restored draft may have an older schema. */
+export function resolvedChoices(q: InteractiveQuestion, draft: QuestionDraft): string[] {
+  return (draft.selected[q.id] ?? []).flatMap(label => {
+    if (label === OTHER_KEY) return draft.customText[q.id]?.trim() || [];
+    return q.options.some(o => o.label === label) ? label : [];
+  });
+}
+
+export function fillBlanks(questions: InteractiveQuestion[], draft: QuestionDraft): QuestionDraft {
+  const selected = { ...draft.selected };
+  for (const q of questions) {
+    if (resolvedChoices(q, draft).length || draft.customText[q.id]?.trim()) continue;
+    const option = q.options.find(o => o.recommended);
+    if (option) selected[q.id] = [option.label];
+  }
+  return { ...draft, selected };
 }

@@ -116,6 +116,23 @@ export class HandoffStore {
     });
   }
 
+  /** The stored seam file of one turn; the newest when a turn was prepared more than once. */
+  eventFile(threadId: string, turnSeq: number): string | undefined {
+    const row = this.db.prepare(`
+      SELECT payload_file_path AS file FROM turn_handoff_events
+      WHERE thread_id = ? AND turn_seq = ? ORDER BY created_at_ms DESC, rowid DESC LIMIT 1
+    `).get(threadId, turnSeq) as { file: string } | undefined;
+    return row?.file;
+  }
+
+  /** The hub renamed a thread's own branch (ADR 0038): the history is the same, so the cursors follow. */
+  renameBranch(worktreePath: string, from: string, to: string): void {
+    this.db.prepare(`
+      UPDATE agent_session_cursors SET last_seen_branch = ?
+      WHERE last_seen_branch = ? AND thread_id IN (SELECT id FROM threads WHERE worktree_path = ?)
+    `).run(to, from, worktreePath);
+  }
+
   recordEvent(threadId: string, payload: HandoffSeamPayload, override: boolean, filePath: string): void {
     this.db.prepare(`
       INSERT INTO turn_handoff_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

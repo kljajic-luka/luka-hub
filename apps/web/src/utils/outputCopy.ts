@@ -108,10 +108,14 @@ export async function copyOutputToClipboard(opts: {
 
   if (canPromiseClipboardItem) {
     const textPromise = opts.fetchText(opts.outputId);
+    const blob = textPromise.then(t => new Blob([t], { type: "text/plain" }));
+    // Clipboard permission can fail before the browser consumes the blob.
+    // Observe its rejection too. The fallback below still reports the original error.
+    void blob.catch(() => undefined);
     try {
       await navigator.clipboard.write([
         new ClipboardItem({
-          "text/plain": textPromise.then((t) => new Blob([t], { type: "text/plain" }))
+          "text/plain": blob
         })
       ]);
       const text = await textPromise;

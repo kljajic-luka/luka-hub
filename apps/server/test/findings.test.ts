@@ -89,6 +89,24 @@ describe("finding store", () => {
     expect(s.get(f1.id)).toMatchObject({ status: "claimed", claimRunId: "a1-run", claimSlot: 1, fence: 1, attempts: 1 });
   });
 
+  it("a claim for one chosen finding takes that finding with a new fence, and nothing once it is taken", () => {
+    const s = store();
+    const top = s.observe(input({ action: "request /a", impact: 5 }), t0).finding;
+    const chosen = s.observe(input({ action: "request /b", impact: 2 }), t0).finding;
+    const c = s.claim("claude-run", 9, later(1), undefined, chosen.id);
+    expect(c).toMatchObject({ id: chosen.id, claim: { id: chosen.id, fence: 1 } });
+    expect(s.get(chosen.id)).toMatchObject({ status: "claimed", claimRunId: "claude-run", claimSlot: 9, fence: 1, attempts: 1 });
+    // The top finding was not touched, and the chosen one cannot be taken twice.
+    expect(s.get(top.id)).toMatchObject({ status: "queued", fence: 0 });
+    expect(s.claim("a1-run", 1, later(2), undefined, chosen.id)).toBeNull();
+    expect(s.claim("a1-run", 1, later(2), undefined, 9999)).toBeNull();
+    expect(s.holds(c!.claim, "claude-run")).toBe(true);
+    // Once its lease has run out it can be taken again, with the next fence, like any claim.
+    const again = s.claim("a3-run", 3, new Date(later(1).getTime() + 3 * 60 * 60_000), undefined, chosen.id);
+    expect(again?.claim).toEqual({ id: chosen.id, fence: 2 });
+    expect(s.holds(c!.claim, "claude-run")).toBe(false);
+  });
+
   it("claims are atomic across two connections to the same file", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "findings-"));
     dirs.push(dir);

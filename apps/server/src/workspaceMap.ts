@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { LessonRecord } from "@luka-ai-hub/core";
+import { LESSONS_MAX, capLessons, prependLessonsLog, type LessonRecord } from "@luka-ai-hub/core";
 import type { WorkspaceRecord, WorkspaceRolePaths } from "./db.js";
 import { isPathWithinRoot } from "./workspaces.js";
 
@@ -435,7 +435,7 @@ export async function appendLessonLine(opts: {
   root: string;
   relPath: string;
   lesson: LessonLine;
-}): Promise<{ path: string; line: string; appended: boolean; created: boolean }> {
+}): Promise<{ path: string; line: string; appended: boolean; created: boolean; archived?: number }> {
   const abs = resolveRolePath(opts.root, opts.relPath, "lessons");
   const line = formatLessonLine(opts.lesson);
   const reparsed = parseLessonLine(line);
@@ -473,8 +473,17 @@ export async function appendLessonLine(opts: {
         ? existing
         : `${existing}\n`;
   await fs.mkdir(path.dirname(abs), { recursive: true });
-  await fs.writeFile(abs, `${base}${line}\n`, "utf8");
-  return { path: opts.relPath, line, appended: true, created: existing === null };
+  // The on-disk cap (ADR 0042 decision 14, ledger B13): past 40 lessons, the oldest move word
+  // for word to `archive/lessons-log.md` next to the file, the same pattern as STATE.md.
+  const { kept, moved } = capLessons(`${base}${line}\n`, LESSONS_MAX);
+  if (moved.length > 0) {
+    const logAbs = path.join(path.dirname(abs), "archive", "lessons-log.md");
+    const log = await fs.readFile(logAbs, "utf8").catch(() => "");
+    await fs.mkdir(path.dirname(logAbs), { recursive: true });
+    await fs.writeFile(logAbs, prependLessonsLog(log, moved, reparsed.date), "utf8");
+  }
+  await fs.writeFile(abs, kept, "utf8");
+  return { path: opts.relPath, line, appended: true, created: existing === null, ...(moved.length ? { archived: moved.length } : {}) };
 }
 
 /**

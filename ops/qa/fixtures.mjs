@@ -58,7 +58,7 @@ export function seedProjectRepo(dir) {
   git(dir, ["commit", "-q", "-m", "feat: weekly practice minutes"]);
   // One uncommitted edit, so the diff pill and "changes" surfaces have something to show.
   fs.appendFileSync(path.join(dir, "src", "streaks.ts"), "\nexport const best = (runs: number[]) => Math.max(0, ...runs);\n");
-  // A second one that no thread's last turn made, so "Last turn" and "All" differ (ADR 0048 D3).
+  // A second one that no thread's last turn made, so a turn and Uncommitted differ (ADR 0058).
   fs.appendFileSync(path.join(dir, "src", "summary.ts"), "export const average = (minutes: number[]) => (minutes.length ? weekly(minutes) / minutes.length : 0);\n");
   return dir;
 }
@@ -161,6 +161,25 @@ export async function seedDatabase(root, dbPath, repoDir) {
     db.updateThread(t3.id, {
       contextUsage: { usedTokens: 84_000, contextWindow: 200_000, agent: "claude", model: "opus", updatedAt: new Date().toISOString() }
     });
+    // Warm, cold with a reason, and (t1) not measured, plus today's hub calls (agents plan, slice c).
+    const cacheAt = (min, over) => ({
+      lastRequestAt: new Date(Date.now() - min * 60_000).toISOString(), windowSec: 3300, resumed: true, cacheBreak: null,
+      first: { promptTokens: 84_000, cacheReadTokens: 79_800, cacheWriteTokens: 4_200 }, ...over
+    });
+    db.updateThread(t3.id, { agentSessions: { claude: "qa-session-3" } });
+    db.setThreadCache(t3.id, "claude", cacheAt(3, {}));
+    db.updateThread(t2.id, {
+      agentSessions: { claude: "qa-session-2" },
+      contextUsage: { usedTokens: 31_000, contextWindow: 200_000, agent: "claude", model: "sonnet", updatedAt: new Date().toISOString() }
+    });
+    db.setThreadCache(t2.id, "claude", cacheAt(90, { first: { promptTokens: 31_000, cacheReadTokens: 0, cacheWriteTokens: 31_000 }, cacheBreak: { cause: "idle", changes: [] } }));
+    db.updateThread(t1.id, {
+      agentSessions: { antigravity: "qa-session-1" },
+      contextUsage: { usedTokens: 22_000, contextWindow: 1_000_000, agent: "antigravity", model: "gemini-4-hydrogen", updatedAt: new Date().toISOString() }
+    });
+    db.recordAgentUsage({ agent: "claude", kind: "btw", model: "haiku", inputTokens: 3_100, outputTokens: 420, response: { text: "ok" } });
+    db.recordAgentUsage({ agent: "claude", kind: "thread_name", model: "haiku", inputTokens: 900, outputTokens: 12, response: { text: "ok" } });
+    db.recordAgentUsage({ agent: "antigravity", kind: "narrator", model: "gemini-4-hydrogen", response: { text: "ok" } });
     seedRunOutputs(db, path.dirname(path.dirname(dbPath)), { workspaceId: ws.id, threadId: t3.id, messageId: t3reply.id });
     // Every thread state (ADR 0048 A5/B1), so the gallery and the craft gate see each glyph.
     const t4 = db.createThread({ workspaceId: ws.id, title: "Lesson plan for week two", activeAgent: "claude", mode: "edit", titleSource: "model" });

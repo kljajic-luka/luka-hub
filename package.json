@@ -28,6 +28,7 @@
     "craft": "node ops/qa/craft.mjs",
     "craft:gallery": "node ops/qa/gallery.mjs",
     "research": "node ops/research/research.mjs",
+    "brain": "node ops/brain/brain.mjs",
     "eval:handoff": "node ops/eval-handoff.mjs",
     "eval:tidy": "node ops/eval-tidy.mjs"
   },

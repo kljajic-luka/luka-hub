@@ -132,6 +132,18 @@ describe("copyOutputToClipboard", () => {
 });
 
 describe("OutputCard copy button markup", () => {
+  it.each(["generating", "missing"] as const)("disables preview and copy while %s", state => {
+    const html = renderToStaticMarkup(createElement(OutputCard, {
+      output: makeOutput({ kind: "report", filename: "notes.md", [state]: true, previewText: "stale preview" }),
+      onOpen: () => {}
+    }));
+    expect(html).toContain("disabled");
+    expect(html).toContain(state === "missing" ? "File is missing" : "Generating");
+    expect(html).toContain(state === "missing" ? "line-through" : "shimmer-text");
+    expect(html).not.toContain("Copy notes.md");
+    expect(html).not.toContain("stale preview");
+  });
+
   it("renders a sibling Copy button for text-copyable outputs without nesting buttons", () => {
     const mdHtml = renderToStaticMarkup(
       createElement(OutputCard, {

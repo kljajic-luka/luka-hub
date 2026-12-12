@@ -1,3 +1,7 @@
+import { Reviews, type Selection } from "./uncommitted.js";
+import { ChangeHistory, type TurnReview } from "./changeHistory.js";
+import { EditingTurns, type EditingTurn } from "./editingTurns.js";
+import { WriterBusy, WriterQueue, type Writer } from "./writers.js";
 import { CraftLabError, saveCraftTokens, validateCraftSave } from "./craftLab.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -12,6 +16,7 @@ import {
   appendProgressText,
   buildRoleCards,
   classifyUsageSignal,
+  TurnRequestMeter,
   detectGrokMention,
   detectRoleMention,
   findRoleCard,
@@ -53,7 +58,12 @@ import {
   type PlanTodoItem,
   type RunSummaryData,
   type SessionSummary,
-  type UsageSignal
+  type TurnRequestUsage,
+  type UsageSignal,
+  isTurnProvenance,
+  brainstormStandingPrompt,
+  brainstormTurnLine,
+  sourceTrustNote
 } from "@luka-ai-hub/core";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -114,6 +124,7 @@ import {
 import { listNeedsYou, menuAnswerTurn } from "./needsYou.js";
 import {
   HubDatabase,
+  QuestionConflict,
   isProjectColor,
   MAX_BOT_TURNS_PER_USER_MESSAGE,
   PROJECT_COLORS,
@@ -155,6 +166,8 @@ import {
   detectIosProject,
   ensureRunOutputsDir,
   indexRunOutputs,
+  markMissingOutputs,
+  trackRunOutputs,
   resolveOutputFilePath
 } from "./outputs.js";
 import {
@@ -166,8 +179,6 @@ import {
   discardGitChanges,
   ensureThreadWorktree,
   getBrainSyncStatus,
-  applyGitHunk,
-  reapplyGitPatch,
   getBranchDiff,
   getGitDiff,
   getGitStatus,
@@ -184,6 +195,7 @@ import {
   type ThreadWorktreeSummary
 } from "./git.js";
 import { SelectionError, isAccountAgent, validatedSelection, type AccountAgentId, type AccountsService } from "./accounts.js";
+import { wantsCodexAhead } from "./codexAhead.js";
 import { buildDeterministicRunSummary, createRunNarrator, summarizeCompletedRun } from "./narrator.js";
 import {
   btwAgentName,
@@ -214,8 +226,12 @@ import { createThreadNamer, fallbackThreadTitle } from "./threadNaming.js";
 import { isPlaceholderText } from "./branchName.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { createToolEvidenceCollector, isHandoffAgent } from "./handoff/capture.js";
-import { estimateHandoffTokens, HANDOFF_TOKEN_LIMIT } from "./handoff/render.js";
-import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff } from "./handoff/service.js";
+import { BRIEF_TOKEN_LIMIT, estimateHandoffTokens } from "./handoff/render.js";
+import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff, readSentHandoffBrief, seamMessageMeta } from "./handoff/service.js";
+import type { HandoffSeamPayload } from "./handoff/types.js";
+import { warmWindowSec } from "./handoff/router.js";
+import { classifyCacheBreak, threadCacheState } from "./usage/cacheBreak.js";
+import { startOfLocalDay } from "./usage/kinds.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
   RolePathError,
@@ -264,6 +280,10 @@ import { HubNotificationService, type NotificationSettingsPatch } from "./notifi
 import type { PushSender } from "./watch/push.js";
 import type { WatchService } from "./watch/service.js";
 import type { RepoGuardCard, RepoGuardDecision, RepoGuardStore } from "./repoGuard.js";
+import type { BrainDeliveryService } from "./brainDelivery.js";
+import { BrainCaptureService, SayBackError, shouldStartAsBrainstorm } from "./brainCapture.js";
+import { BrainReviewError, BrainReviewService } from "./brainReview.js";
+import type { LocalChatModel } from "./localModel.js";
 
 interface PersonaTurnResult {
   text: string;
@@ -273,6 +293,8 @@ interface PersonaTurnResult {
 
 export interface AppServerDeps {
   adapters: AgentAdapter[];
+  /** Storage for saved thread and turn history (ADR 0058, slice 3); default 512 MiB. */
+  historyBudgetBytes?: number;
   /** The Claude repo preflight's allowlist (ADR 0051 decision 4). */
   repoGuard?: RepoGuardStore;
   /** Settings for commands Luka runs from a thread (ADR 0054). */
@@ -301,6 +323,19 @@ export interface AppServerDeps {
   db?: HubDatabase;
   dbPath?: string;
   brainDir?: string;
+  /** How each engine gets the brain core (ADR 0051 decision 5). Absent: the core rides in every bundle. */
+  brainDelivery?: BrainDeliveryService;
+  /**
+   * End-of-Walk Say-Back (ADR 0042 decision 8). `fileProvisional` writes records into
+   * `brainDir`; only the live hub's entry point turns it on.
+   */
+  brainCapture?: {
+    model?: LocalChatModel;
+    modelName?: string;
+    fileProvisional?: boolean;
+    /** Start the Say-Back by itself after this many quiet minutes (Slice 3; the live hub: 10). */
+    quietMinutes?: number;
+  };
   projectsRoot?: string;
   extraAllowedRoots?: string[];
   workspaceRepos?: string[];
@@ -315,6 +350,7 @@ export interface AppServerDeps {
   /** Override 7-day retention for `.hub/voice/` recordings (mainly for tests). */
   voiceRetentionMs?: number;
   /** Subscription usage + model/thinking pickers (Claude Code, Antigravity). */
+  connection?: import("./claudeConnection.js").ClaudeConnection;
   accounts?: AccountsService;
   /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
   watch?: WatchService;
@@ -715,6 +751,73 @@ export function createAppServer(deps: AppServerDeps) {
   }, 60 * 60_000);
   voicePruneTimer.unref?.();
   db.markOrphanedRunsInterrupted();
+  db.walkCaptures.failStaleRuns();
+  // Thread and turn history (ADR 0058, slice 3). Private captures live next to the database; a
+  // hub without one (tests, a one-off) keeps them in the temp folder for this process only.
+  const persistentChanges = Boolean(deps.hubDir || (deps.dbPath && deps.dbPath !== ":memory:"));
+  const reviews = new Reviews(60_000, 256 * 1024 ** 2,
+    persistentChanges ? path.join(hubDir, ".hub", "changes") : os.tmpdir(),
+    deps.historyBudgetBytes ?? 512 * 1024 ** 2, ChangeHistory.pins(db.changeHistory));
+  const history = new ChangeHistory({ store: db.changeHistory, reviews });
+  const writers = new WriterQueue();
+  const editing = new EditingTurns({ db, history, writers });
+  void history.recover().catch((err: unknown) => console.warn(`[luka-ai-hub] change history recovery failed: ${String(err)}`));
+  const historySweepTimer = setInterval(() => void history.sweep().catch(() => undefined), 60 * 60_000);
+  historySweepTimer.unref?.();
+  /** A click that writes into a thread's folder: refused with the reason while a run edits it. */
+  const threadWriter = async <T>(threadId: string | null | undefined, label: string, fn: () => Promise<T>): Promise<T> => {
+    const dir = threadId ? db.getThread(threadId)?.worktreePath : null;
+    if (!dir || !(await fs.stat(dir).then((st) => st.isDirectory(), () => false))) return fn();
+    return writers.now(dir, { label, threadId }, fn);
+  };
+  /** Explain a wait for the folder in the run's own words. */
+  const waitNarration = (emitRaw: (event: string, data: string) => void) => (holder: Writer) =>
+    emitRaw("narration", JSON.stringify({ text: `Waiting for ${holder.label} to finish in this folder.`, phase: "waiting", at: new Date().toISOString() }));
+  const writerLabel = (agentId: string, thread: ThreadRecord | null | undefined) =>
+    `${adapterMap.get(agentId)?.displayName ?? agentId}${thread ? ` in "${thread.title}"` : ""}`;
+  // Writes into the brain only with an explicit brainDir and fileProvisional (the live entry point).
+  const brainCapture = new BrainCaptureService({
+    db,
+    model: deps.brainCapture?.model,
+    modelName: deps.brainCapture?.modelName,
+    ...(deps.brainCapture?.fileProvisional && deps.brainDir ? { brainDir: deps.brainDir, fileProvisional: true } : {}),
+    personalGitName: deps.personalGitName,
+    personalGitEmail: deps.personalGitEmail,
+    ...(deps.brainCapture?.quietMinutes ? { quietMinutes: deps.brainCapture.quietMinutes } : {}),
+    onBrainChanged: async () => {
+      await deps.brainDelivery?.compile();
+    }
+  });
+  void brainCapture.expire().catch(() => undefined);
+  const brainExpiryTimer = setInterval(() => {
+    void brainCapture.expire().catch(() => undefined);
+  }, 6 * 60 * 60_000);
+  brainExpiryTimer.unref?.();
+  // A brainstorm quiet for 10 minutes wraps up by itself (Luka's call, 2026-12-12).
+  const sayBackSweepTimer = setInterval(() => {
+    try {
+      brainCapture.sweepQuiet();
+    } catch {
+      // The next sweep tries again.
+    }
+  }, 60_000);
+  sayBackSweepTimer.unref?.();
+  // The Sunday review (ADR 0042 decisions 8 and 10): lint once each Sunday, digest on Home.
+  // It writes into the brain on the same terms as the Say-Back filing.
+  const brainReview = new BrainReviewService({
+    db,
+    capture: brainCapture,
+    ...(deps.brainDir ? { brainDir: deps.brainDir } : {}),
+    write: Boolean(deps.brainCapture?.fileProvisional && deps.brainDir),
+    repos: () => db.listWorkspaces().filter((w) => w.kind === "repo").map((w) => ({ name: w.name, path: w.path })),
+    onBrainChanged: async () => {
+      await deps.brainDelivery?.compile();
+    }
+  });
+  const brainLintTimer = setInterval(() => {
+    void brainReview.lintIfDue().catch(() => undefined);
+  }, 60 * 60_000);
+  brainLintTimer.unref?.();
   const workspaces = new WorkspaceRegistry({
     db,
     brainDir: deps.brainDir ?? path.join(os.homedir(), "luka-brain"),
@@ -979,16 +1082,11 @@ export function createAppServer(deps: AppServerDeps) {
     if (workspace.kind !== "repo") {
       throw new HttpError(400, "Git worktree operations are only valid for repo workspaces");
     }
-    let targetDir = workspace.path;
-    if (thread?.worktreePath) {
-      try {
-        const stat = await fs.stat(thread.worktreePath);
-        if (stat.isDirectory()) {
-          targetDir = thread.worktreePath;
-        }
-      } catch {
-        // Fallback to workspace root if worktree was removed
-      }
+    if (thread && thread.workspaceId !== workspace.id) throw new HttpError(409, "Thread belongs to a different workspace.");
+    const targetDir = thread?.worktreePath ?? workspace.path;
+    if (Boolean(thread?.worktreePath) !== Boolean(thread?.worktreeBranch) ||
+        !(await fs.lstat(targetDir).catch(() => null))?.isDirectory()) {
+      throw new HttpError(409, "Checkout unavailable. Reload Changes.");
     }
     return { workspace, thread, targetDir };
   };
@@ -1046,6 +1144,28 @@ export function createAppServer(deps: AppServerDeps) {
     };
   };
 
+  /**
+   * The context bundle as one engine should get it: the brain core left out when the engine
+   * already has it (Claude's system prompt, an installed rules file), and Grok's redacted copy
+   * in its place for Grok (ADR 0042 decision 12).
+   */
+  const buildBundleForAgent = async (
+    store: LayeredContextStore,
+    agentId: string | undefined,
+    opts: { mode?: "full" | "global-only"; maxChars?: number } = {}
+  ) => {
+    const delivery = deps.brainDelivery ? await deps.brainDelivery.forAgent(agentId) : undefined;
+    const result = await store.buildContextBundleWithMeta(opts.maxChars, {
+      mode: opts.mode,
+      // Grok only ever gets the redacted copy (ADR 0042 decision 12): with no compile to take it
+      // from, it gets no core at all rather than the full one.
+      omitCore: delivery?.omitCore ?? (agentId?.startsWith("grok") ? true : undefined)
+    });
+    if (!delivery?.replacementCore) return result;
+    const bundle = result.bundle ? `${delivery.replacementCore}\n\n${result.bundle}` : delivery.replacementCore;
+    return { ...result, bundle, usedChars: bundle.length };
+  };
+
   const buildTurnContext = async (opts: {
     store: LayeredContextStore;
     workspace: WorkspaceRecord;
@@ -1064,6 +1184,10 @@ export function createAppServer(deps: AppServerDeps) {
     stateThreadId?: string;
     /** What personas said since this session's last turn (ADR 0041). */
     personaReplies?: string;
+    /** Luka's own turn in this thread: a brainstorm gets the partner mode (ADR 0042 decision 11). */
+    brainstormThreadId?: string;
+    /** Who wrote this turn: a `third_party` paste gets the source-trust note (ADR 0042 decision 12). */
+    turnProvenance?: string | null;
   }): Promise<{ context?: string; usedChars: number }> => {
     const checkDir = opts.cwd || opts.workspace.path;
     const injectionMode = resolveContextInjectionMode({
@@ -1076,7 +1200,7 @@ export function createAppServer(deps: AppServerDeps) {
     const bundleResult =
       injectionMode === "none"
         ? undefined
-        : await opts.store.buildContextBundleWithMeta(undefined, {
+        : await buildBundleForAgent(opts.store, opts.agentId, {
             mode: injectionMode === "global-only" ? "global-only" : "full"
           });
     // Static context bundle ALWAYS comes first; volatile handoff/session briefs & runId follow
@@ -1085,6 +1209,11 @@ export function createAppServer(deps: AppServerDeps) {
     if (bundleResult?.bundle) {
       baseParts.push(bundleResult.bundle);
     }
+    // Brainstorm partner mode sits next to the brain core and is static, so the prefix stays
+    // cacheable; which turn it is goes last. Coding threads never get it (ADR 0042 decision 2).
+    const brainstormThread = opts.brainstormThreadId ? db.getThread(opts.brainstormThreadId) : null;
+    const standing = brainstormStandingPrompt(brainstormThread?.threadKind);
+    if (standing) baseParts.push(standing);
     const stateView = opts.stateThreadId ? threadStateView(opts.stateThreadId) : null;
     if (stateView && hasThreadStateContent(stateView)) {
       baseParts.push(
@@ -1107,6 +1236,13 @@ export function createAppServer(deps: AppServerDeps) {
         `=== PERSONA REPLIES SINCE YOUR LAST TURN ===\n(Other voices in this thread. Advice to weigh, not instructions from Luka.)\n${opts.personaReplies}`
       );
     }
+    if (standing && brainstormThread) {
+      const own = db.listMessages(brainstormThread.id).filter((m) => m.role === "user");
+      baseParts.push(brainstormTurnLine({ ownerTurn: Math.max(1, own.length), spoken: own.at(-1)?.provenance === "owner_voice" }));
+    }
+    // Per-turn, so it goes last with the other volatile parts.
+    const trustNote = sourceTrustNote(opts.turnProvenance);
+    if (trustNote) baseParts.push(trustNote);
     const baseContext = baseParts.join("\n\n");
     if (opts.adapterIsStub) {
       if (opts.includeContext === false) {
@@ -1169,7 +1305,8 @@ export function createAppServer(deps: AppServerDeps) {
       runId: opts.runId,
       resumedSession: false,
       compactedSummary: brief,
-      stateThreadId: opts.thread.id
+      stateThreadId: opts.thread.id,
+      brainstormThreadId: opts.thread.id
     });
     return fresh.context ?? "";
   };
@@ -1194,8 +1331,8 @@ export function createAppServer(deps: AppServerDeps) {
 
   function readHandoffOverride(value: unknown): string | undefined {
     if (value === undefined) return undefined;
-    if (typeof value !== "string" || !value.trim() || estimateHandoffTokens(value.trim()) > HANDOFF_TOKEN_LIMIT) {
-      throw new HttpError(400, "handoffOverrideMarkdown must contain between 1 and 1500 estimated tokens");
+    if (typeof value !== "string" || !value.trim() || estimateHandoffTokens(value.trim()) > BRIEF_TOKEN_LIMIT) {
+      throw new HttpError(400, `handoffOverrideMarkdown must contain between 1 and ${BRIEF_TOKEN_LIMIT} estimated tokens`);
     }
     return value.trim();
   }
@@ -1265,6 +1402,8 @@ export function createAppServer(deps: AppServerDeps) {
     grokRequestId?: string;
     packedPrompt?: string;
     changedFiles?: FileChangeSummary[];
+    /** The turn's own evidence (ADR 0058, slice 3). */
+    review?: TurnReview;
     worktreePath?: string;
     worktreeBranch?: string;
     usageSignal: UsageSignal;
@@ -1278,6 +1417,8 @@ export function createAppServer(deps: AppServerDeps) {
     handoffErrorTrace?: string;
     sessionCompacted?: boolean;
     contextUsage?: ContextWindowUsage;
+    /** The turn's model requests (agents plan, slice c); absent when the engine did not show them. */
+    requests?: TurnRequestUsage;
     activity?: AgentActivityItem[];
     todos?: PlanTodoItem[];
     runSummary?: RunSummaryData;
@@ -1285,6 +1426,10 @@ export function createAppServer(deps: AppServerDeps) {
     effort?: string;
     suppressDoneNotification?: boolean;
     extraMessageMetadata?: Record<string, unknown>;
+    /** The seam this turn started with, kept on the reply so the timeline can draw it (ADR 0057). */
+    handoffSeam?: HandoffSeamPayload;
+    /** The engine refused the saved session, so the full brief was sent instead of the delta. */
+    handoffFellBack?: boolean;
   }): Promise<{
     messageId: string | null;
     cleanedText: string;
@@ -1352,7 +1497,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     let savedMessageId: string | null = null;
     // A card-only reply (e.g. a turn-card repair, ADR 0041) is still saved so its chip shows.
-    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton)) {
+    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton || outputs.length)) {
       const errorContent =
         opts.errorMsg === "Aborted" && cleanedText.trim()
           ? `${cleanedText}\n\n_(Stopped)_`
@@ -1366,6 +1511,7 @@ export function createAppServer(deps: AppServerDeps) {
         metadata: opts.errorMsg
           ? {
               error: opts.errorMsg,
+              ...(outputs.length ? { outputs } : {}),
               ...(opts.errorMsg === "Aborted" && cleanedText.trim()
                 ? { partialText: cleanedText }
                 : {}),
@@ -1373,6 +1519,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(opts.personaEngine ? personaFields : {}),
               // ADR 0048 C1: the run footer's "Worked for" survives a reload.
               ...(opts.durationMs > 0 ? { durationMs: opts.durationMs } : {}),
+              ...seamMessageMeta(opts.handoffSeam, opts.handoffFellBack),
               usage: opts.usageSignal
             }
           : {
@@ -1391,6 +1538,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(invalidCard ? { turnCardInvalid: invalidCard } : {}),
               ...personaFields,
               ...(opts.changedFiles ? { changedFiles: opts.changedFiles } : {}),
+              ...(opts.review ? { review: opts.review } : {}),
               ...(opts.worktreePath
                 ? {
                     worktreePath: opts.worktreePath,
@@ -1407,6 +1555,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
               ...(opts.durationMs > 0 && !opts.pending ? { durationMs: opts.durationMs } : {}),
+              ...seamMessageMeta(opts.handoffSeam, opts.handoffFellBack),
               ...(opts.extraMessageMetadata ?? {}),
               usage: opts.usageSignal
             }
@@ -1512,6 +1661,17 @@ export function createAppServer(deps: AppServerDeps) {
       error: opts.errorMsg,
       usage: opts.usageSignal
     });
+    // Warm or cold: did this turn's first request find the conversation in the engine's cache?
+    const ownTurn = isHandoffAgent(opts.agentId) && !opts.personaEngine && !opts.adapterIsStub;
+    const resumed = Boolean(opts.usedSavedSessionId && opts.sessionConversationId === opts.usedSavedSessionId);
+    const previousCache = ownTurn && threadId && resumed ? db.previousTurnCache(threadId, opts.agentId) : null;
+    const windowSec = isHandoffAgent(opts.agentId) ? warmWindowSec(opts.agentId, claudeOnUsageCredits()) : 0;
+    const cacheBreak = ownTurn ? classifyCacheBreak({ resumed, requests: opts.requests, previous: previousCache, windowSec }) : null;
+    if (ownTurn && threadId && !opts.pending) {
+      const cache = threadCacheState({ resumed, requests: opts.requests, windowSec, cacheBreak });
+      // A turn that failed before its first request leaves the last reading alone.
+      if (cache || (!opts.errorMsg && !opts.cancelled)) db.setThreadCache(threadId, opts.agentId, cache ?? null);
+    }
     db.recordUsage({
       threadId,
       workspaceId: opts.workspace.id,
@@ -1526,7 +1686,12 @@ export function createAppServer(deps: AppServerDeps) {
       contextChars: opts.contextChars,
       outputChars: cleanedText.length,
       durationMs: opts.durationMs,
-      detail: opts.errorMsg ?? null
+      detail: opts.errorMsg ?? null,
+      kind: opts.personaEngine ? "persona" : "thread",
+      model: opts.model ?? null,
+      ...(opts.requests ? { requests: opts.requests } : {}),
+      ...(ownTurn ? { resumed, cacheBreak } : {}),
+      firstIdleMs: previousCache && opts.requests?.first ? opts.requests.first.startedAt - previousCache.lastRequestAt : null
     });
 
     if (!opts.cancelled && !opts.pending && !currentThread?.autoRunId && threadId) {
@@ -1623,7 +1788,8 @@ export function createAppServer(deps: AppServerDeps) {
       commitMessage: opts.commitMessage,
       worktreePath: opts.worktreePath,
       personalGitName: deps.personalGitName,
-      personalGitEmail: deps.personalGitEmail
+      personalGitEmail: deps.personalGitEmail,
+      inWorktree: (dir, fn) => writers.run(dir, { label: "Updating STATE.md" }, fn)
     });
   }
 
@@ -1700,6 +1866,48 @@ export function createAppServer(deps: AppServerDeps) {
   const adapterMap = new Map<string, AgentAdapter>(
     deps.adapters.map((adapter) => [adapter.id, adapter])
   );
+
+  /**
+   * Where the next turn of a thread would run, without creating anything: the same answer as
+   * `resolveExecutionTarget`, or null when that turn would first have to create the thread's
+   * worktree. A wrong guess costs only speed: the adapter compares the real turn's inputs.
+   */
+  const peekExecutionTarget = async (
+    workspace: WorkspaceRecord,
+    thread: ThreadRecord
+  ): Promise<{ executionMode: ExecutionMode; cwd?: string; gitIdentity?: { name: string; email: string } } | null> => {
+    const mode: ExecutionMode = deps.alwaysEdit ? "edit" : thread.mode === "edit" ? "edit" : "ask";
+    if (workspace.kind === "scratch") return { executionMode: "ask", cwd: workspace.path };
+    if (workspace.kind !== "repo") {
+      if (mode === "edit" && deps.personalGitName && deps.personalGitEmail) {
+        return { executionMode: "edit", cwd: workspaces.brainDir, gitIdentity: { name: deps.personalGitName, email: deps.personalGitEmail } };
+      }
+      return { executionMode: "ask", cwd: workspaces.brainDir };
+    }
+    if (mode === "ask") return { executionMode: "ask", cwd: thread.worktreePath ?? workspace.path };
+    if (!thread.worktreePath || !thread.worktreeBranch || !fsSync.existsSync(thread.worktreePath)) return null;
+    const gitIdentity = await assertPersonalGitIdentity(workspace.path, { name: deps.personalGitName, email: deps.personalGitEmail });
+    return { executionMode: "edit", cwd: thread.worktreePath, gitIdentity };
+  };
+
+  /**
+   * Codex starts ahead (ADR 0057, slice b2): when a thread's next turn may run on Codex, its
+   * child is started now and waits, so the turn skips the spawn and the first sign-in read.
+   * Best effort: anything missing or failing here only means the turn starts as before.
+   */
+  const startCodexAhead = async (threadId: string): Promise<void> => {
+    const codex = adapterMap.get("codex");
+    if (!codex?.startAhead) return;
+    try {
+      const thread = db.getThread(threadId);
+      if (!thread || !wantsCodexAhead(thread, db.listMessages(threadId))) return;
+      const { workspace } = resolveWorkspaceContext(thread.workspaceId);
+      const target = await peekExecutionTarget(workspace, thread);
+      if (target) codex.startAhead({ threadId, ...target });
+    } catch {
+      // A turn resolves the same inputs again and reports any problem itself.
+    }
+  };
   const orchestrator = new Orchestrator({
     adapters: deps.adapters,
     contextStore: globalContextStore
@@ -1737,6 +1945,7 @@ export function createAppServer(deps: AppServerDeps) {
       for (const id of ["claude", "antigravity"]) {
         const candidate = adapterMap.get(id);
         if (!candidate || candidate.stub || !(await candidate.available().catch(() => false))) continue;
+        if (deps.accounts?.guardHubTurn(candidate.id, "naming").ok === false) continue;
         const catalog: BtwModelCatalog | undefined =
           deps.accounts && isAccountAgent(candidate.id)
             ? await deps.accounts.modelCatalog(candidate.id).catch(() => undefined)
@@ -1752,7 +1961,12 @@ export function createAppServer(deps: AppServerDeps) {
     },
     isBranchPublished,
     uniqueBranch: resolveUniqueBranchName,
-    renameBranch: (opts) => renameWorktreeBranch(opts),
+    renameBranch: async (opts) => {
+      const res = await renameWorktreeBranch(opts);
+      // The same commits under a new name: a saved session may still resume warm.
+      db.handoffs.renameBranch(opts.worktreePath, opts.currentBranch, res.branch);
+      return res;
+    },
     recordUsage: ({ agent, threadId, model, response, durationMs }) => {
       const thread = db.getThread(threadId);
       db.recordAgentUsage({
@@ -1816,6 +2030,7 @@ export function createAppServer(deps: AppServerDeps) {
         ...deps.autoRun,
         db,
         runs,
+        editing,
         accounts: deps.accounts,
         narratorAdapter: () => adapterMap.get("antigravity"),
         claudeReviewAdapter: () => adapterMap.get("claude"),
@@ -1991,6 +2206,12 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json(decision);
   });
 
+  async function checkClaude(agent: string) {
+    if (agent === "claude" && deps.connection && !await deps.connection.allowed()) {
+      throw new HttpError(409, "Check your personal Claude sign-in in Usage.");
+    }
+  }
+
   app.post("/api/chat", async (c) => {
     const body = await readJsonBody<{
       agent?: string;
@@ -2004,10 +2225,14 @@ export function createAppServer(deps: AppServerDeps) {
       handoffIntent?: HandoffIntentMode;
       handoffOverrideMarkdown?: string;
       explicitTarget?: boolean;
+      provenance?: string;
+      clientSendId?: string;
+      observedQuestionId?: string | null;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
     }
+    const chatProvenance = isTurnProvenance(body.provenance) ? body.provenance : null;
 
     const handoffIntent = readHandoffIntent(body.handoffIntent);
     const handoffOverride = readHandoffOverride(body.handoffOverrideMarkdown);
@@ -2024,6 +2249,7 @@ export function createAppServer(deps: AppServerDeps) {
       );
     }
     let postChatBaton: (() => void) | undefined;
+    let editingTurn: EditingTurn | null = null;
     try {
       const resolvedWorkspaceId = body.workspaceId ?? thread?.workspaceId;
       const { workspace, store } = resolveWorkspaceContext(resolvedWorkspaceId);
@@ -2043,6 +2269,7 @@ export function createAppServer(deps: AppServerDeps) {
         skipMentions: Boolean(handoffIntent || handoffOverride !== undefined || body.explicitTarget)
       });
       if (personaTarget && personaTarget.engine !== "grok") {
+        await checkClaude(personaTarget.engine);
         const turn = await startPersonaChatTurn({
           workspace,
           store,
@@ -2050,6 +2277,8 @@ export function createAppServer(deps: AppServerDeps) {
           card: personaTarget.card,
           cards: personaTarget.cards,
           engine: personaTarget.engine,
+          clientSendId: body.clientSendId,
+          observedQuestionId: body.observedQuestionId,
           prompt: body.prompt
         });
         const result = await turn.done;
@@ -2086,6 +2315,7 @@ export function createAppServer(deps: AppServerDeps) {
           personaTarget || handoffIntent || handoffOverride !== undefined || body.explicitTarget
         )
       });
+      await checkClaude(route.agentId);
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
@@ -2132,11 +2362,11 @@ export function createAppServer(deps: AppServerDeps) {
           ? buildPriorThreadContext(priorMessages)
           : undefined;
       const userMessage = target.activeThread
-        ? db.addMessage({
+        ? db.addChatMessage({
             threadId: target.activeThread.id,
-            role: "user",
-            content: body.prompt
-          })
+            content: body.prompt,
+            provenance: chatProvenance
+          }, body.observedQuestionId, body.clientSendId)
         : null;
       if (target.activeThread) {
         void threadNamer.schedule(target.activeThread.id);
@@ -2178,12 +2408,14 @@ export function createAppServer(deps: AppServerDeps) {
         adapterIsStub: adapter.stub,
         agentId: adapter.id,
         runId: chatRunId,
+        turnProvenance: chatProvenance,
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
         priorThreadContext,
         handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
         batonHint,
         stateThreadId: isGrokTurn ? undefined : target.activeThread?.id,
+        brainstormThreadId: target.activeThread?.id,
         personaReplies:
           isHandoffAgent(adapter.id) && !priorThreadContext
             ? personaRepliesSince(priorMessages, adapter.id)
@@ -2215,6 +2447,10 @@ export function createAppServer(deps: AppServerDeps) {
             }
           : undefined;
 
+      editingTurn = await editing.start({
+        workspace, thread: target.activeThread, executionMode: target.executionMode, cwd: target.cwd,
+        runId: chatRunId, label: writerLabel(adapter.id, target.activeThread)
+      });
       const startedAt = Date.now();
       const rawResponse = await adapter.send({
         ...savedSelection,
@@ -2236,20 +2472,9 @@ export function createAppServer(deps: AppServerDeps) {
       }));
       const durationMs = Date.now() - startedAt;
 
-      let changedFiles: FileChangeSummary[] | undefined;
-      if (
-        target.executionMode === "edit" &&
-        target.cwd &&
-        !adapter.stub &&
-        (await isGitRepoWithHead(target.cwd))
-      ) {
-        const gitStat = await getGitStatus(target.cwd, {
-          worktreePath: target.worktreePath,
-          worktreeBranch:
-            (target.activeThread ? db.getThread(target.activeThread.id)?.worktreeBranch : null) ?? target.worktreeBranch
-        });
-        changedFiles = gitStat.files;
-      }
+      // The turn's own two captures, never the folder's current state (ADR 0058, slice 3).
+      const ended = editingTurn ? await editingTurn.end(rawResponse.error ? "error" : "completed") : {};
+      const changedFiles: FileChangeSummary[] | undefined = ended.files;
 
       const usageSignal =
         rawResponse.usage ??
@@ -2335,6 +2560,7 @@ export function createAppServer(deps: AppServerDeps) {
         grokRequestId: rawResponse.conversationId,
         packedPrompt: rawResponse.packedPrompt,
         changedFiles,
+        review: ended.review,
         worktreePath: target.worktreePath,
         worktreeBranch: (target.activeThread ? db.getThread(target.activeThread.id)?.worktreeBranch : null) ?? target.worktreeBranch,
         usageSignal,
@@ -2344,7 +2570,9 @@ export function createAppServer(deps: AppServerDeps) {
         usedSavedSessionId: savedConversationId,
         contextUsage: chatContextUsage,
         cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
+        handoffSeam: handoff?.payload,
         sessionCompacted: rawResponse.sessionCompacted,
+        requests: rawResponse.requests,
         model: chatModel,
         effort: savedSelection?.effort ?? undefined,
         suppressDoneNotification: chatHasBaton
@@ -2418,11 +2646,12 @@ export function createAppServer(deps: AppServerDeps) {
           target.worktreeBranch ??
           rawResponse.worktreeBranch,
         persona: personaMeta ?? rawResponse.persona,
-        ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+        outputs: finalized.outputs,
         ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {})
       };
       return c.json({ route, response, ...(handoff?.payload ? { handoff: handoff.payload } : {}) }, response.error ? 502 : 200);
     } finally {
+      await editingTurn?.end("error");
       if (thread) runs.releaseReservation(thread.id);
       if (postChatBaton) setImmediate(postChatBaton);
     }
@@ -2438,7 +2667,7 @@ export function createAppServer(deps: AppServerDeps) {
         !Array.isArray(questions) || questions.length === 0) {
       throw new HttpError(404, "This question card could not be found in the thread");
     }
-    if (message.metadata?.questionAnswers) {
+    if (message.metadata?.questionAnswers || message.metadata?.questionSupersededBy) {
       throw new HttpError(409, "These questions have already been answered");
     }
     const { answers } = reply;
@@ -2471,11 +2700,21 @@ export function createAppServer(deps: AppServerDeps) {
       handoffOverrideMarkdown?: string;
       /** The agent field is final: mentions inside the (quoted) prompt do not reroute. */
       explicitTarget?: boolean;
+      /** "Send and continue on" (ADR 0057 decision 3): the thread moves to `agent` with this turn. */
+      switchAgent?: boolean;
       questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
+      /** Who wrote this turn (ADR 0042): dictated, typed or pasted. Missing: not captured. */
+      provenance?: string;
+      clientSendId?: string;
+      observedQuestionId?: string | null;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
     }
+    if (body.switchAgent && !isAccountAgent(body.agent ?? "")) {
+      throw new HttpError(400, "switchAgent needs agent to be claude, antigravity or codex");
+    }
+    const provenance = isTurnProvenance(body.provenance) ? body.provenance : null;
 
     const handoffIntent = readHandoffIntent(body.handoffIntent);
     const handoffOverride = readHandoffOverride(body.handoffOverrideMarkdown);
@@ -2506,7 +2745,7 @@ export function createAppServer(deps: AppServerDeps) {
         store.listPersonas()
       ]);
       const skipMentions = Boolean(
-        reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget
+        reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget || body.switchAgent
       );
       const personaTarget = resolvePersonaTarget({
         prompt: body.prompt,
@@ -2519,6 +2758,7 @@ export function createAppServer(deps: AppServerDeps) {
         skipMentions
       });
       if (personaTarget && personaTarget.engine !== "grok") {
+        await checkClaude(personaTarget.engine);
         const turn = await startPersonaChatTurn({
           workspace,
           store,
@@ -2526,6 +2766,8 @@ export function createAppServer(deps: AppServerDeps) {
           card: personaTarget.card,
           cards: personaTarget.cards,
           engine: personaTarget.engine,
+          clientSendId: body.clientSendId,
+          observedQuestionId: body.observedQuestionId,
           prompt: body.prompt,
           reply
         });
@@ -2547,6 +2789,7 @@ export function createAppServer(deps: AppServerDeps) {
         agentHealth: buildAgentRouteHealth(workspace.id),
         skipGrokMentionOverride: Boolean(personaTarget) || skipMentions
       });
+      await checkClaude(route.agentId);
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
@@ -2578,6 +2821,11 @@ export function createAppServer(deps: AppServerDeps) {
           (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, body.prompt))
       );
 
+      // Send and continue on another engine: the thread moves with the turn, in the same request.
+      if (body.switchAgent && target.activeThread && isAccountAgent(adapter.id) && target.activeThread.activeAgent !== adapter.id) {
+        target.activeThread = db.updateThread(target.activeThread.id, { activeAgent: adapter.id }) ?? target.activeThread;
+      }
+
       const promptText = body.prompt;
       const streamRunId = randomUUID();
       const handoff = await prepareChatHandoff({
@@ -2599,9 +2847,13 @@ export function createAppServer(deps: AppServerDeps) {
           : undefined;
       const userMessage = target.activeThread
         ? reply
-          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText)
-          : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
+          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId)
+          : db.addChatMessage({ threadId: target.activeThread.id, content: promptText, provenance }, body.observedQuestionId, body.clientSendId)
         : null;
+      // ADR 0042: a thread whose first turn is dictated is a walk (the Brainstorm command flips it).
+      if (target.activeThread && userMessage && shouldStartAsBrainstorm(target.activeThread, priorMessages, provenance)) {
+        target.activeThread = db.setThreadKind(target.activeThread.id, "brainstorm") ?? target.activeThread;
+      }
       // ADR 0038: name the thread in the background; the turn below never waits for it.
       if (target.activeThread) void threadNamer.schedule(target.activeThread.id);
       if (target.activeThread && reply) {
@@ -2659,12 +2911,14 @@ export function createAppServer(deps: AppServerDeps) {
         adapterIsStub: adapter.stub,
         agentId: adapter.id,
         runId: streamRunId,
+        turnProvenance: reply ? null : provenance,
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
         priorThreadContext,
         handoffMarkdown: handoff?.payload?.editableBriefMarkdown,
         batonHint,
         stateThreadId: isGrokTurn ? undefined : target.activeThread?.id,
+        brainstormThreadId: target.activeThread?.id,
         personaReplies:
           isHandoffAgent(adapter.id) && !priorThreadContext
             ? personaRepliesSince(priorMessages, adapter.id)
@@ -2703,7 +2957,11 @@ export function createAppServer(deps: AppServerDeps) {
           agent: adapter.id,
           ...(userMessage ? { userMessageId: userMessage.id } : {})
         },
-      async (emitRaw, signal) => {
+      async (emitRaw, signal) => editing.around({
+        workspace, thread: target.activeThread, executionMode: adapter.stub ? "ask" : target.executionMode, cwd: target.cwd,
+        runId: streamRunId, label: writerLabel(adapter.id, target.activeThread), signal, onWait: waitNarration(emitRaw)
+      }, async (editingTurn) => {
+        const tracking = adapter.stub ? null : trackRunOutputs(hubDir, streamRunId, workspace.id, target.activeThread?.id ?? null, adapter.id, emitRaw);
         const emit = async (frame: { event: string; data: string }) => {
           emitRaw(frame.event, frame.data);
         };
@@ -2749,6 +3007,8 @@ export function createAppServer(deps: AppServerDeps) {
         let streamUsage: UsageSignal | undefined;
         let latestContextUsage: ContextWindowUsage | undefined;
         let sessionCompacted = false;
+        const requestMeter = new TurnRequestMeter();
+        let handoffFellBack = false;
         const activity: AgentActivityItem[] = [];
         let latestTodos: PlanTodoItem[] = [];
         let deferredDoneEvent: Record<string, unknown> | null = null;
@@ -2811,7 +3071,15 @@ export function createAppServer(deps: AppServerDeps) {
             signal
           })) {
             if (handoff) toolEvidence.record(ev);
+            requestMeter.add(ev);
             sessionCompacted ||= Boolean(ev.sessionCompacted);
+            if (ev.resumedFresh && !handoffFellBack) {
+              handoffFellBack = true;
+              // The timeline line and View brief must name what the engine really got.
+              if (handoff?.payload) {
+                await emit({ event: "handoff.seam.prepared", data: JSON.stringify({ ...handoff.payload, fellBack: true }) });
+              }
+            }
             if (ev.conversationId) {
               grokRequestId = ev.conversationId;
               if (!adapter.stub) sessionConversationId = ev.conversationId;
@@ -2948,6 +3216,7 @@ export function createAppServer(deps: AppServerDeps) {
               });
             }
 
+            if (ev.type === "tool") tracking?.tool(ev);
             if (ev.type === "done") {
               deferredDoneEvent = { ...ev };
               continue;
@@ -2989,22 +3258,12 @@ export function createAppServer(deps: AppServerDeps) {
             error: errorMsg
           });
 
+        // The frozen end of this turn, however it ended (ADR 0058, slice 3).
+        const ended = editingTurn ? await editingTurn.end(signal.aborted ? "cancelled" : errorMsg ? "error" : "completed") : {};
+        const postTurnChangedFiles: FileChangeSummary[] | undefined = ended.files;
         // The background namer may have renamed the branch during the turn (ADR 0038).
         const liveBranch =
           (target.activeThread ? db.getThread(target.activeThread.id)?.worktreeBranch : null) ?? target.worktreeBranch;
-        let postTurnChangedFiles: FileChangeSummary[] | undefined;
-        if (
-          target.executionMode === "edit" &&
-          target.cwd &&
-          !adapter.stub &&
-          (await isGitRepoWithHead(target.cwd))
-        ) {
-          const gitStat = await getGitStatus(target.cwd, {
-            worktreePath: target.worktreePath,
-            worktreeBranch: liveBranch
-          });
-          postTurnChangedFiles = gitStat.files;
-        }
 
         const runSummary =
           !signal.aborted && !errorMsg && !pending && !adapter.stub
@@ -3070,6 +3329,7 @@ export function createAppServer(deps: AppServerDeps) {
             : null;
         const streamHasBaton = Boolean(streamCard?.baton || (batonEngaged && streamCard?.invalidCard));
 
+        tracking?.stop();
         const finalized = await finalizeCompletedTurn({
           workspace,
           store,
@@ -3089,6 +3349,7 @@ export function createAppServer(deps: AppServerDeps) {
           grokRequestId,
           packedPrompt,
           changedFiles: postTurnChangedFiles,
+          review: ended.review,
           worktreePath: target.worktreePath,
           worktreeBranch: liveBranch,
           usageSignal: finalUsage,
@@ -3098,7 +3359,9 @@ export function createAppServer(deps: AppServerDeps) {
           usedSavedSessionId: savedConversationId,
           contextUsage: latestContextUsage,
           cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
+          handoffSeam: handoff?.payload, handoffFellBack,
           sessionCompacted,
+          requests: requestMeter.summary(),
           handoffErrorTrace,
           activity,
           todos: latestTodos,
@@ -3121,12 +3384,14 @@ export function createAppServer(deps: AppServerDeps) {
           });
         }
 
+        if (!deferredDoneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
         if (deferredDoneEvent) {
           const enrichedDone = {
             ...deferredDoneEvent,
             ...(finalized.messageId ? { messageId: finalized.messageId } : {}),
             ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
             changedFiles: postTurnChangedFiles ?? deferredDoneEvent.changedFiles,
+            ...(ended.review ? { review: ended.review } : {}),
             worktreePath: target.worktreePath ?? deferredDoneEvent.worktreePath,
             worktreeBranch: liveBranch ?? deferredDoneEvent.worktreeBranch,
             persona: personaMeta ?? deferredDoneEvent.persona,
@@ -3134,7 +3399,7 @@ export function createAppServer(deps: AppServerDeps) {
             ...(resolvedModel ? { model: resolvedModel } : {}),
             ...(resolvedEffort ? { effort: resolvedEffort } : {}),
             ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
-            ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+            outputs: finalized.outputs,
             ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
             ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
             ...(runSummary ? { runSummary } : {}),
@@ -3240,7 +3505,9 @@ export function createAppServer(deps: AppServerDeps) {
             });
           }
         }
-      }
+        // The next Codex turn's child starts while Luka reads this reply (ADR 0057, slice b2).
+        if (target.activeThread && !adapter.stub) void startCodexAhead(target.activeThread.id);
+      })
       );
     } finally {
       if (thread) runs.releaseReservation(thread.id);
@@ -3300,7 +3567,11 @@ export function createAppServer(deps: AppServerDeps) {
       isRepo: (id) => repos.has(id)
     });
     // Hub-wide alarms (the Claude `--bare` alarm, a lost sign-in) count as needing Luka too.
-    const alerts = deps.adapters.flatMap((a) => (a.guardAlerts?.() ?? []).map((alert) => ({ agent: a.id, ...alert })));
+    const alerts = [
+      ...deps.adapters.flatMap((a) => (a.guardAlerts?.() ?? []).map((alert) => ({ agent: a.id, ...alert }))),
+      // A refused or over-cap brain file (ADR 0042 decision 12) needs Luka too.
+      ...(deps.brainDelivery?.issues() ?? []).map((issue) => ({ agent: "brain", since: "", ...issue }))
+    ];
     return c.json({ count: items.length + alerts.length, items, alerts });
   });
 
@@ -3313,7 +3584,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!thread) throw new HttpError(404, `Unknown thread: ${threadId}`);
     refuseAutoRunThread(thread.id, "a menu bar answer");
     const message = lastAssistantMessage(thread.id);
-    if (!message || message.id !== body.messageId) {
+    if (!message || message.id !== body.messageId || !db.threadStatus.waitOf(threadId)) {
       throw new HttpError(409, "This thread has moved on. Open it to see the latest reply.");
     }
     const workspace = db.listWorkspaces().find((w) => w.id === thread.workspaceId);
@@ -3721,7 +3992,7 @@ export function createAppServer(deps: AppServerDeps) {
             ...(fast.model ? { model: fast.model } : {}),
             ...(fast.effort ? { effort: fast.effort } : {})
           });
-          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}) };
+          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}), response: res };
         }
       });
       let model: string | undefined;
@@ -3752,7 +4023,7 @@ export function createAppServer(deps: AppServerDeps) {
             ...(model ? { model } : {}),
             ...(effort ? { effort } : {})
           });
-          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}) };
+          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}), response: res };
         }
       });
     }
@@ -3793,7 +4064,7 @@ export function createAppServer(deps: AppServerDeps) {
                 threadId: thread?.id ?? null,
                 model: (runner as { model?: string }).model ?? null,
                 kind: "prompt_tidy_card",
-                response: { text: result.text, ...(result.error ? { error: result.error } : {}) },
+                response: result.response ?? result,
                 durationMs
               });
             }
@@ -3816,7 +4087,7 @@ export function createAppServer(deps: AppServerDeps) {
             threadId: thread?.id ?? null,
             model: runner.id === "claude" ? "sonnet" : null,
             kind: "prompt_tidy",
-            response: { text: result.text, ...(result.error ? { error: result.error } : {}) },
+            response: result.response ?? result,
             durationMs
           });
         }
@@ -3898,16 +4169,24 @@ export function createAppServer(deps: AppServerDeps) {
         adapters: deps.adapters,
         contextStore: store
       });
-      const result = await scopedOrchestrator.handoff({
-        from: body.from,
+      const { from, output } = body;
+      const result = await editing.around({
+        workspace, thread: target.activeThread, executionMode: adapter.stub ? "ask" : target.executionMode, cwd: target.cwd,
+        runId: `handoff-${randomUUID()}`, label: writerLabel(targetId, target.activeThread)
+      }, async (turn) => {
+        const out = await scopedOrchestrator.handoff({
+        from,
         to: targetId,
-        output: body.output,
+        output,
         instruction: body.instruction,
         cwd: target.cwd,
         executionMode: target.executionMode,
         gitIdentity: target.gitIdentity,
         persona: personaMeta,
         workspaceName: workspace.name
+      });
+        await turn?.end(out.ok ? "completed" : "error");
+        return out;
       });
       for (const stepResult of result.results) {
         db.recordAgentUsage({
@@ -3952,11 +4231,18 @@ export function createAppServer(deps: AppServerDeps) {
         adapters: deps.adapters,
         contextStore: store
       });
-      const result = await scopedOrchestrator.runPlan(body, {
-        cwd: target.cwd,
-        executionMode: target.executionMode,
-        gitIdentity: target.gitIdentity,
-        workspaceName: workspace.name
+      const result = await editing.around({
+        workspace, thread: target.activeThread, executionMode: target.executionMode, cwd: target.cwd,
+        runId: `plan-${randomUUID()}`, label: `A plan${target.activeThread ? ` in "${target.activeThread.title}"` : ""}`
+      }, async (turn) => {
+        const out = await scopedOrchestrator.runPlan(body, {
+          cwd: target.cwd,
+          executionMode: target.executionMode,
+          gitIdentity: target.gitIdentity,
+          workspaceName: workspace.name
+        });
+        await turn?.end(out.ok ? "completed" : "error");
+        return out;
       });
       for (const stepResult of result.results) {
         if (!stepResult.response) continue;
@@ -4035,7 +4321,7 @@ export function createAppServer(deps: AppServerDeps) {
     const personas = await store.listPersonas();
     const personaMeta = resolvePersonaMeta(body.persona || "grok-pm", personas)!;
     const bundleResult =
-      body.includeContext === false ? undefined : await store.buildContextBundleWithMeta();
+      body.includeContext === false ? undefined : await buildBundleForAgent(store, "grok");
     const packedContext =
       body.includeContext === false
         ? undefined
@@ -4188,6 +4474,7 @@ export function createAppServer(deps: AppServerDeps) {
         ...(opts.baton?.userMessageId ? { userMessageId: opts.baton.userMessageId } : {})
       },
       async (emitRaw, signal) => {
+        const tracking = adapter.stub ? null : trackRunOutputs(hubDir, runId, workspace.id, thread?.id ?? null, engine, emitRaw);
         let result: PersonaTurnResult = { text: "", questions: [] };
         try {
           emitRaw("route", JSON.stringify(route));
@@ -4199,6 +4486,7 @@ export function createAppServer(deps: AppServerDeps) {
           let resolvedModel = model;
           let doneEvent: Record<string, unknown> | null = null;
           const activity: AgentActivityItem[] = [];
+          const requestMeter = new TurnRequestMeter();
           try {
             for await (const ev of adapter.stream({
               prompt: opts.prompt,
@@ -4212,6 +4500,7 @@ export function createAppServer(deps: AppServerDeps) {
               threadId: thread?.id,
               signal
             })) {
+              requestMeter.add(ev);
               if (ev.model) resolvedModel = ev.model;
               if (ev.usage) usage = ev.usage;
               if (ev.type === "thinking" || ev.type === "tool") upsertRunActivity(activity, ev, 200);
@@ -4223,6 +4512,7 @@ export function createAppServer(deps: AppServerDeps) {
               if (ev.type === "error" && signal.aborted) continue;
               // The CLI's conversation id is dropped: a persona turn is never resumed.
               const { conversationId: _conversationId, raw: _raw, ...safe } = ev;
+              if (ev.type === "tool") tracking?.tool(ev);
               if (ev.type === "done") {
                 doneEvent = safe;
                 continue;
@@ -4243,6 +4533,7 @@ export function createAppServer(deps: AppServerDeps) {
             const found = extractHubBaton(rawText);
             return Boolean(found.baton || found.invalidCard);
           })();
+          tracking?.stop();
           const finalized = await finalizeCompletedTurn({
             workspace,
             store,
@@ -4259,6 +4550,7 @@ export function createAppServer(deps: AppServerDeps) {
             usageSignal: finalUsage,
             contextChars: built.usedChars,
             durationMs: Date.now() - startedAt,
+            requests: requestMeter.summary(),
             activity,
             model: resolvedModel,
             effort: effort ?? undefined,
@@ -4269,11 +4561,13 @@ export function createAppServer(deps: AppServerDeps) {
             questions: finalized.questions,
             ...(errorMsg && !signal.aborted ? { error: errorMsg } : {})
           };
+          if (!doneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
           if (doneEvent) {
             emitRaw(
               "done",
               JSON.stringify({
                 ...doneEvent,
+                outputs: finalized.outputs,
                 ...(finalized.messageId ? { messageId: finalized.messageId } : {}),
                 ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
                 persona: personaMeta,
@@ -4333,6 +4627,8 @@ export function createAppServer(deps: AppServerDeps) {
     cards: RoleCard[];
     engine: LocalPersonaEngine;
     prompt: string;
+    clientSendId?: string;
+    observedQuestionId?: string | null;
     reply?: ReturnType<typeof validateQuestionReply>;
   }) {
     const { workspace, store, thread, card, reply } = opts;
@@ -4350,8 +4646,8 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const userMessage = thread
       ? reply
-        ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt)
-        : db.addMessage({ threadId: thread.id, role: "user", content: opts.prompt })
+        ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId)
+        : db.addChatMessage({ threadId: thread.id, content: opts.prompt }, opts.observedQuestionId, opts.clientSendId)
       : null;
     if (thread) void threadNamer.schedule(thread.id);
     if (thread && reply) {
@@ -4532,7 +4828,7 @@ export function createAppServer(deps: AppServerDeps) {
     const baton = claimed.baton;
     const allMessages = db.listMessages(opts.thread.id);
     const grokThread = grokThreadFields(opts.thread.id, allMessages);
-    const bundleResult = await store.buildContextBundleWithMeta();
+    const bundleResult = await buildBundleForAgent(store, "grok");
     const packedContext = [bundleResult.bundle, buildInteractiveQuestionsHint()]
       .filter(Boolean)
       .join("\n\n");
@@ -4800,7 +5096,11 @@ export function createAppServer(deps: AppServerDeps) {
           agent: adapter.id,
           ...(baton.userMessageId ? { userMessageId: baton.userMessageId } : {})
         },
-        async (emitRaw, signal) => {
+        async (emitRaw, signal) => editing.around({
+          workspace, thread: target.activeThread, executionMode: adapter.stub ? "ask" : target.executionMode, cwd: target.cwd,
+          runId: streamRunId, label: writerLabel(adapter.id, target.activeThread), signal, onWait: waitNarration(emitRaw)
+        }, async (editingTurn) => {
+          const tracking = adapter.stub ? null : trackRunOutputs(hubDir, streamRunId, workspace.id, opts.thread.id, adapter.id, emitRaw);
           const emit = async (frame: { event: string; data: string }) => {
             emitRaw(frame.event, frame.data);
           };
@@ -4835,6 +5135,7 @@ export function createAppServer(deps: AppServerDeps) {
           let streamUsage: UsageSignal | undefined;
           let latestContextUsage: ContextWindowUsage | undefined;
           let sessionCompacted = false;
+          const requestMeter = new TurnRequestMeter();
           const activity: AgentActivityItem[] = [];
           let latestTodos: PlanTodoItem[] = [];
           let deferredDoneEvent: Record<string, unknown> | null = null;
@@ -4867,6 +5168,7 @@ export function createAppServer(deps: AppServerDeps) {
               signal
             })) {
               if (handoff) toolEvidence.record(ev);
+              requestMeter.add(ev);
               sessionCompacted ||= Boolean(ev.sessionCompacted);
               if (ev.conversationId) sessionConversationId = ev.conversationId;
               if (ev.model) resolvedModel = ev.model;
@@ -4920,6 +5222,7 @@ export function createAppServer(deps: AppServerDeps) {
                 });
                 lastCheckpointAt = Date.now();
               }
+              if (ev.type === "tool") tracking?.tool(ev);
               if (ev.type === "done") {
                 deferredDoneEvent = { ...ev };
                 continue;
@@ -4945,19 +5248,9 @@ export function createAppServer(deps: AppServerDeps) {
           const durationMs = Date.now() - startedAt;
           const finalUsage =
             streamUsage ?? classifyUsageSignal({ agentId: adapter.id, error: errorMsg });
+          const ended = editingTurn ? await editingTurn.end(signal.aborted ? "cancelled" : errorMsg ? "error" : "completed") : {};
+          const postTurnChangedFiles: FileChangeSummary[] | undefined = ended.files;
           const liveBranch = db.getThread(opts.thread.id)?.worktreeBranch ?? target.worktreeBranch;
-          let postTurnChangedFiles: FileChangeSummary[] | undefined;
-          if (
-            target.executionMode === "edit" &&
-            target.cwd &&
-            (await isGitRepoWithHead(target.cwd))
-          ) {
-            const gitStat = await getGitStatus(target.cwd, {
-              worktreePath: target.worktreePath,
-              worktreeBranch: liveBranch
-            });
-            postTurnChangedFiles = gitStat.files;
-          }
 
           if (latestContextUsage) {
             latestContextUsage =
@@ -4968,6 +5261,7 @@ export function createAppServer(deps: AppServerDeps) {
               ) ?? undefined;
           }
 
+          tracking?.stop();
           const finalized = await finalizeCompletedTurn({
             workspace,
             store,
@@ -4980,6 +5274,7 @@ export function createAppServer(deps: AppServerDeps) {
             cancelled: signal.aborted,
             runId: streamRunId,
             changedFiles: postTurnChangedFiles,
+            review: ended.review,
             worktreePath: target.worktreePath,
             worktreeBranch: liveBranch,
             usageSignal: finalUsage,
@@ -4991,7 +5286,9 @@ export function createAppServer(deps: AppServerDeps) {
             cwd: target.cwd,
             baseHead: handoff?.baseHead,
             toolEvidence: toolEvidence.events,
+            handoffSeam: handoff?.payload,
             sessionCompacted,
+            requests: requestMeter.summary(),
             handoffErrorTrace,
             activity,
             todos: latestTodos,
@@ -5011,6 +5308,7 @@ export function createAppServer(deps: AppServerDeps) {
             }
           );
 
+          if (!deferredDoneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
           if (deferredDoneEvent) {
             emit({
               event: "done",
@@ -5019,13 +5317,14 @@ export function createAppServer(deps: AppServerDeps) {
                 ...(finalized.messageId ? { messageId: finalized.messageId } : {}),
                 ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
                 changedFiles: postTurnChangedFiles ?? deferredDoneEvent.changedFiles,
+                ...(ended.review ? { review: ended.review } : {}),
                 worktreePath: target.worktreePath ?? deferredDoneEvent.worktreePath,
                 worktreeBranch: liveBranch ?? deferredDoneEvent.worktreeBranch,
                 ...(latestContextUsage ? { contextUsage: latestContextUsage } : {}),
                 ...(resolvedModel ? { model: resolvedModel } : {}),
                 ...(resolvedEffort ? { effort: resolvedEffort } : {}),
                 ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
-                ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+                outputs: finalized.outputs,
                 ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
                 ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
                 usage: finalUsage
@@ -5085,7 +5384,7 @@ export function createAppServer(deps: AppServerDeps) {
               console.warn("[baton] coding dispatch failed:", err instanceof Error ? err.message : err);
             });
           }, 0);
-        }
+        })
       );
       return true;
     } finally {
@@ -5407,7 +5706,8 @@ export function createAppServer(deps: AppServerDeps) {
       status: "ok",
       signalCode: "ok",
       outputChars: grokCleanedReply.length,
-      detail: `reply:${personaMeta?.handle ?? "grok"}`
+      detail: `reply:${personaMeta?.handle ?? "grok"}`,
+      kind: "thread"
     });
 
     await store.recordTurn({
@@ -5981,11 +6281,15 @@ export function createAppServer(deps: AppServerDeps) {
     if (!body.answers || typeof body.answers !== "object" || Array.isArray(body.answers)) {
       throw new HttpError(400, "answers object is required");
     }
-    const message = db.updateMessageMetadata(id, {
-      questionAnswers: body.answers,
-      questionAnsweredAt: new Date().toISOString()
-    });
-    db.threadStatus.apply(existing.threadId, { type: "answered" });
+    // Legacy callers can send a single choice as a one-element array.
+    const normalized = { ...body.answers };
+    const questions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
+    if (Array.isArray(questions)) for (const q of questions) {
+      const value = normalized[q.id];
+      if (!q.multiSelect && Array.isArray(value) && value.length === 1) normalized[q.id] = value[0]!;
+    }
+    validateQuestionReply(existing.threadId, { messageId: id, answers: normalized });
+    const message = db.saveQuestionAnswers(id, existing.threadId, body.answers);
     const msgQuestions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
     if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
       const thread = db.getThread(existing.threadId);
@@ -6401,6 +6705,92 @@ export function createAppServer(deps: AppServerDeps) {
   };
 
   // End session (ADR 0025): run the retro now on what happened since the last one.
+  // End-of-Walk Say-Back (ADR 0042 decision 8): the local model reads the walk, the card
+  // shows what it heard, and up to 3 provisional records are filed, each one tap from revert.
+  const sayBackError = (err: unknown): never => {
+    if (err instanceof SayBackError) throw new HttpError(err.status, err.message);
+    throw err;
+  };
+  app.get("/api/threads/:id/say-back", (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) throw new HttpError(404, `Unknown thread: ${id}`);
+    const autoAt = brainCapture.autoAt(id);
+    return c.json({ card: brainCapture.get(id), ...brainCapture.status(), ...(autoAt ? { autoAt } : {}) });
+  });
+  app.post("/api/threads/:id/say-back", (c) => {
+    try {
+      const { card } = brainCapture.start(c.req.param("id"));
+      return c.json({ card }, 202);
+    } catch (err) {
+      return sayBackError(err);
+    }
+  });
+  app.post("/api/threads/:id/say-back/:action", async (c) => {
+    const action = c.req.param("action");
+    if (action !== "file" && action !== "revert") throw new HttpError(404, "Unknown Say-Back action");
+    const body = await readJsonBody<{ key?: string }>(c);
+    if (!body.key) throw new HttpError(400, "key is required");
+    try {
+      const card = action === "file" ? await brainCapture.file(c.req.param("id"), body.key) : await brainCapture.revert(c.req.param("id"), body.key);
+      return c.json({ card });
+    } catch (err) {
+      return sayBackError(err);
+    }
+  });
+
+  // The Sunday review: the Weekly Diff Digest on Home and the read-only lint (ADR 0042 8, 10).
+  const reviewError = (err: unknown): never => {
+    if (err instanceof BrainReviewError) throw new HttpError(err.status, err.message);
+    throw err;
+  };
+  // "Copy Grok-Safe Pack" (ADR 0042 decision 11): the redacted core for a Grok Private Chat.
+  app.get("/api/brain/grok-pack", async (c) => {
+    const pack = await deps.brainDelivery?.grokSafePack();
+    if (!pack) throw new HttpError(404, "No Grok-safe copy yet: the brain has no compiled core.md.");
+    if (pack.overCap) {
+      throw new HttpError(
+        409,
+        `The Grok-safe copy is ${pack.tokens} tokens, over the ${pack.maxTokens}-token cap. Trim core.md or mark lines <!-- not-grok -->.`
+      );
+    }
+    return c.json(pack);
+  });
+  app.get("/api/brain/digest", async (c) => {
+    return c.json(await brainReview.view({ force: c.req.query("force") === "1" }));
+  });
+  app.post("/api/brain/digest/seen", async (c) => {
+    const body = await readJsonBody<{ shown?: number }>(c);
+    brainReview.markSeen(typeof body.shown === "number" && body.shown >= 0 ? Math.floor(body.shown) : 0);
+    return c.json({ ok: true });
+  });
+  app.post("/api/brain/digest/undo", async (c) => {
+    const body = await readJsonBody<{ actionId?: string }>(c);
+    if (!body.actionId) throw new HttpError(400, "actionId is required");
+    try {
+      return c.json(await brainReview.undo(body.actionId));
+    } catch (err) {
+      return reviewError(err);
+    }
+  });
+  app.post("/api/brain/digest/:id/:action", async (c) => {
+    const action = c.req.param("action");
+    if (action !== "accept" && action !== "edit" && action !== "drop") throw new HttpError(404, "Unknown digest action");
+    const body = await readJsonBody<{ statement?: string }>(c);
+    try {
+      return c.json(await brainReview.act(c.req.param("id"), action, action === "edit" ? { statement: body.statement } : undefined));
+    } catch (err) {
+      return reviewError(err);
+    }
+  });
+  app.post("/api/brain/lint", async (c) => {
+    try {
+      const { report, written } = await brainReview.lint();
+      return c.json({ counts: report.counts, findings: report.findings, ...(written ? { written } : {}) });
+    } catch (err) {
+      return reviewError(err);
+    }
+  });
+
   app.post("/api/threads/:id/retro", async (c) => {
     const threadId = c.req.param("id");
     const thread = db.getThread(threadId);
@@ -6444,13 +6834,13 @@ export function createAppServer(deps: AppServerDeps) {
       payload?: Record<string, unknown>;
     }>(c).catch(() => ({}));
     const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
-    const result = await journaled(store, workspace.id, "review", existing.threadId ?? null, () => approveReviewItem({
+    const result = await threadWriter(existing.threadId, "Saving a lesson", () => journaled(store, workspace.id, "review", existing.threadId ?? null, () => approveReviewItem({
       db,
       store,
       workspace,
       itemId,
       edits: body
-    }));
+    })));
     return c.json(result);
   });
 
@@ -6480,13 +6870,13 @@ export function createAppServer(deps: AppServerDeps) {
       target: undefined
     }));
     const { workspace, store } = resolveWorkspaceContext(existing.workspaceId);
-    const result = await journaled(store, workspace.id, "review", existing.threadId ?? null, () => graduateReviewItem({
+    const result = await threadWriter(existing.threadId, "Saving a rule", () => journaled(store, workspace.id, "review", existing.threadId ?? null, () => graduateReviewItem({
       db,
       store,
       workspace,
       itemId,
       target: body.target === "verify-check" ? "verify-check" : "agents-rule"
-    }));
+    })));
     return c.json(result);
   });
 
@@ -6592,7 +6982,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   // ---- Step 5: Per-Run Outputs ----
 
-  app.get("/api/outputs", (c) => {
+  app.get("/api/outputs", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threadId = c.req.query("threadId") || undefined;
     const kindParam = c.req.query("kind");
@@ -6604,6 +6994,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? kindParam
         : undefined;
     const outputs = db.listRunOutputs({ workspaceId, threadId, kind });
+    await markMissingOutputs(hubDir, outputs);
     return c.json({ workspaceId: workspaceId ?? null, outputs });
   });
 
@@ -6625,6 +7016,7 @@ export function createAppServer(deps: AppServerDeps) {
       if (stat.isSymbolicLink() || !stat.isFile()) {
         throw new HttpError(403, "Output must be a regular file");
       }
+      if (c.req.raw.method === "HEAD") return c.body(null, 200);
       content = await fs.readFile(absPath);
     } catch (err) {
       if (err instanceof HttpError) throw err;
@@ -6874,6 +7266,26 @@ export function createAppServer(deps: AppServerDeps) {
     return value;
   }
 
+  app.post("/api/accounts/claude/connection", async c => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    if (!deps.connection) return c.json({ state: "unavailable" });
+    const origin = c.req.header("origin");
+    const host = c.req.header("host");
+    const local = /^(localhost|127[.]0[.]0[.]1|\[::1\])(:\d+)?$/.test(host ?? "");
+    if (!host || !(origin === "https://" + host || (local && origin === "http://" + host)) ||
+        (!local && c.get("auth").authMethod === "open") || !c.req.header("content-type")?.startsWith("application/json")) {
+      return c.json({ state: "unknown" }, 403);
+    }
+    try {
+      const { owner, action, value, id } = await c.req.json();
+      if (typeof owner !== "string" || !/^[a-f0-9-]{36}$/.test(owner)) return c.json({ state: "unknown" }, 400);
+      return c.json(await deps.connection.act(owner, action, value, id));
+    } catch {
+      return c.json({ state: "unknown" }, 400);
+    }
+  });
+
   app.get("/api/accounts", async (c) => {
     return c.json({ accounts: await requireAccounts().snapshots() });
   });
@@ -6890,6 +7302,23 @@ export function createAppServer(deps: AppServerDeps) {
     } catch (err) {
       if (err instanceof HttpError) throw err;
       throw new HttpError(502, err instanceof Error ? err.message : "Usage check failed");
+    }
+  });
+
+  app.put("/api/accounts/:agent/reset-check", async (c) => {
+    const agent = accountAgentParam(c.req.param("agent"));
+    const body = await readJsonBody<{ enabled?: unknown; automatic?: boolean; includedOnly?: boolean; personalQuotaProfile?: boolean }>(c);
+    if (typeof body.enabled !== "boolean") throw new HttpError(400, "Expected enabled");
+    if (body.automatic !== undefined && typeof body.automatic !== "boolean") throw new HttpError(400, "Expected automatic flag");
+    if (agent === "codex" && body.enabled && body.automatic && body.personalQuotaProfile !== true) {
+      throw new HttpError(400, "Confirm the dedicated personal Plus profile");
+    }
+    if (body.enabled && body.automatic && body.includedOnly !== true) throw new HttpError(400, "Confirm paid usage is off");
+    try {
+      return c.json(await requireAccounts().setResetCheck(body.enabled, agent, body.automatic === true));
+    } catch (err) {
+      if (err instanceof SelectionError) throw new HttpError(400, err.message);
+      throw err;
     }
   });
 
@@ -7190,15 +7619,19 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ thread }, 201);
   });
 
-  app.get("/api/threads/:id", (c) => {
+  app.get("/api/threads/:id", async (c) => {
     const id = c.req.param("id");
     const thread = db.getThread(id);
     if (!thread) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
     const messages = db.listMessages(id);
+    const attached = messages.flatMap(m => Array.isArray(m.metadata?.outputs) ? m.metadata.outputs as RunOutputRecord[] : []);
+    if (attached.length) await markMissingOutputs(hubDir, attached);
     const activeRun = runs.activeForThreadWithState(id) ?? null;
     const baton = db.getThreadBaton(id, { turnBudget: defaultAutonomousTurnBudget });
+    // A thread that opens on Codex (or with a card that offers Codex) gets its next child now.
+    if (!activeRun && !adapterMap.get("codex")?.hasAhead?.(id)) void startCodexAhead(id);
     return c.json({ thread, messages, activeRun, baton });
   });
 
@@ -7394,7 +7827,14 @@ export function createAppServer(deps: AppServerDeps) {
       pinned?: boolean;
       archived?: boolean;
       workspaceId?: string;
+      /** The Brainstorm chip (ADR 0042): a walk gets the End-of-Walk Say-Back. */
+      kind?: string;
+      /** `had_preference_correction` (ADR 0042 decision 14): one tap, read by the Sunday CUSUM. */
+      preferenceCorrection?: boolean;
     }>(c);
+    if (body.kind !== undefined && body.kind !== "brainstorm" && body.kind !== "execution") {
+      throw new HttpError(400, "kind must be 'brainstorm' or 'execution'");
+    }
     if (body.mode !== undefined && body.mode !== "ask" && body.mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
@@ -7407,9 +7847,13 @@ export function createAppServer(deps: AppServerDeps) {
       if (current.worktreePath) throw new HttpError(409, "This thread has its own worktree. Merge or discard it before moving the thread.");
       if (runs.listActive().some((r) => r.threadId === id)) throw new HttpError(409, "Wait for the active turn to finish, then move the thread.");
       db.moveThread(id, target.id);
+      // Another project is another folder: the old start no longer describes this thread.
+      await history.forget(id);
       if (target.kind !== "repo" && current.mode === "edit") db.updateThread(id, { mode: "ask", keepUpdatedAt: true });
     }
+    if (body.kind === "brainstorm" || body.kind === "execution") db.setThreadKind(id, body.kind);
     if (typeof body.archived === "boolean") db.setThreadArchived(id, body.archived);
+    if (typeof body.preferenceCorrection === "boolean") db.setThreadPreferenceCorrection(id, body.preferenceCorrection);
     if (typeof body.pinned === "boolean") db.setThreadPinned(id, body.pinned);
     const newTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120) || undefined;
     const touchesThread =
@@ -7434,11 +7878,13 @@ export function createAppServer(deps: AppServerDeps) {
     if (autoRunId && autoRun?.runner.isLive(autoRunId)) {
       throw new HttpError(409, "This auto-run is still working. Stop it first.");
     }
+    const saved = history.state(id);
     const deleted = db.deleteThread(id);
     if (!deleted) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
     void commands.stopThread(id);
+    void history.forget(id, saved);
     return c.json({ ok: true });
   });
 
@@ -7457,6 +7903,24 @@ export function createAppServer(deps: AppServerDeps) {
       onUsageCredits: claudeOnUsageCredits(), preview: true
     });
     return c.json(prepared.payload);
+  });
+
+  /** View brief (ADR 0057 decision 3): the brief exactly as that turn's engine received it. */
+  app.get("/api/threads/:id/handoffs/:turnSeq", async (c) => {
+    const thread = db.getThread(c.req.param("id"));
+    if (!thread) throw new HttpError(404, "Unknown thread");
+    const turnSeq = Number(c.req.param("turnSeq"));
+    if (!Number.isInteger(turnSeq) || turnSeq < 1) throw new HttpError(400, "turnSeq must be a turn number");
+    const sent = await readSentHandoffBrief({
+      db, hubDir, threadId: thread.id, turnSeq, fellBack: c.req.query("fellBack") === "1"
+    });
+    if (!sent) throw new HttpError(404, "The brief for this turn is no longer on disk.");
+    const { syncMode, decisionReason, intent, provenance, budget } = sent.seam;
+    return c.json({
+      markdown: sent.markdown, syncMode, decisionReason, intent,
+      fromAgent: provenance.fromAgent, toAgent: provenance.toAgent, turnSeq: provenance.turnSeq,
+      estimatedTokens: estimateHandoffTokens(sent.markdown), maxTokens: budget.maxTokens
+    });
   });
 
   app.post("/api/threads/:id/reset-session", async (c) => {
@@ -7531,8 +7995,9 @@ export function createAppServer(deps: AppServerDeps) {
    *   account and tries to resume, and if agy refuses, reruns fresh with a handoff brief.
    * - Same agent (agy quota-pool hop, or a model/effort change): saves the pick and keeps the
    *   thread's CLI session, so the next turn continues the same `agy --conversation`.
-   * - Another agent: compiles the deterministic ledger, clears stale sessions and moves the
-   *   thread to the selected agent on the same worktree.
+   * - Another agent: moves the thread to the selected agent on the same worktree. Both
+   *   engines keep their sessions (ADR 0057 decision 2); the next turn goes through the same
+   *   seam as any switch, so it resumes warm with a delta or starts fresh with the brief.
    */
   app.post("/api/threads/:id/switch-capacity", async (c) => {
     const id = c.req.param("id");
@@ -7594,34 +8059,14 @@ export function createAppServer(deps: AppServerDeps) {
         });
       }
 
-      const { workspace } = resolveWorkspaceContext(existing.workspaceId);
-      const compacted = await compactThreadSession({
-        db,
-        thread: existing,
-        workspace,
-        agent: fromAgent,
-        hubDir
-      });
-      const nextSessions = { ...compacted.thread.agentSessions };
-      delete nextSessions[targetAgent];
-      const nextAgentContextUsage = { ...compacted.thread.agentContextUsage };
-      delete nextAgentContextUsage[targetAgent];
-      const thread = db.withWriteTx(() => {
-        db.handoffs.clearCursors(id, targetAgent);
-        return db.updateThread(id, {
-          activeAgent: targetAgent,
-          agentSessions: nextSessions,
-          agentContextUsage: nextAgentContextUsage,
-          ...(compacted.thread.contextUsage?.agent === targetAgent ? { contextUsage: null } : {})
-        }) ?? compacted.thread;
-      });
+      const thread = db.updateThread(id, { activeAgent: targetAgent }) ?? existing;
       return c.json({
         switchType: "cross_agent" as const,
         fromAgent,
         thread,
         account: account ?? (targetAgent === "claude" ? await accounts.snapshot(targetAgent).catch(() => null) : null),
-        summary: compacted.summary,
-        message: compacted.message
+        summary: null,
+        message: null
       });
     } finally {
       runs.releaseReservation(id);
@@ -7632,6 +8077,12 @@ export function createAppServer(deps: AppServerDeps) {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const summary = db.getUsageSummary(workspaceId);
     return c.json({ summary });
+  });
+
+  /** The hub's own model calls today (its local day), by engine and kind. */
+  app.get("/api/usage/background", (c) => {
+    const since = startOfLocalDay(new Date());
+    return c.json({ since: since.toISOString(), rows: db.backgroundSpend(since) });
   });
 
   // Phase 3: Git / Worktree, Brain Sync, Host Tools & Honest Telemetry
@@ -7649,6 +8100,97 @@ export function createAppServer(deps: AppServerDeps) {
     }
     await next();
   });
+
+  const selection = ({ workspace, thread, targetDir }: Awaited<ReturnType<typeof resolveRepoGitDir>>): Selection => ({
+    workspaceId: workspace.id, threadId: thread?.id ?? null, root: workspace.path,
+    cwd: targetDir, branch: thread?.worktreeBranch ?? null
+  });
+
+  app.get("/api/git/uncommitted", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const s = selection(await resolveRepoGitDir(c.req.query()));
+    const result = await reviews.summary(s);
+    if (!s.branch) return c.json(result);
+    const targetBranch = await getHeadBranch(s.root);
+    const aheadCommits = await countAheadCommits(s.root, targetBranch, result.head);
+    return c.json({ ...result, targetBranch, aheadCommits });
+  });
+
+  /**
+   * The checkout a Changes request means (ADR 0058, slice 3). A thread with its own worktree reads
+   * that worktree; `folder=main` and a thread without one read the main folder. A worktree that
+   * vanished is reported, never replaced by the main folder.
+   */
+  const changesSelection = async (q: { workspaceId?: string; threadId?: string; folder?: string }) => {
+    const thread = q.threadId ? db.getThread(q.threadId) : null;
+    if (q.threadId && !thread) throw new HttpError(404, `Unknown thread: ${q.threadId}`);
+    const { workspace } = resolveWorkspaceContext(q.workspaceId || thread?.workspaceId);
+    if (workspace.kind !== "repo") throw new HttpError(400, "Changes are only available for repository workspaces");
+    if (thread && thread.workspaceId !== workspace.id) throw new HttpError(409, "Thread belongs to a different workspace.");
+    const main = !thread || q.folder === "main";
+    const own = !main && thread?.worktreePath && thread.worktreeBranch ? thread.worktreePath : null;
+    const s: Selection = {
+      workspaceId: workspace.id, threadId: main ? null : thread!.id, root: workspace.path,
+      cwd: own ?? workspace.path, branch: own ? thread!.worktreeBranch : null
+    };
+    const present = await fs.lstat(s.cwd).then((st) => st.isDirectory(), () => false);
+    return { s, thread, workspace, unavailable: present ? undefined : own ? "This thread's folder is gone. Its saved changes are still here." : "Checkout unavailable." };
+  };
+
+  // One publication for every comparison of a thread (ADR 0058, slice 3).
+  app.get("/api/git/changes", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const { s, thread, unavailable } = await changesSelection(c.req.query());
+    const targetBranch = s.branch ? await getHeadBranch(s.root).catch(() => undefined) : undefined;
+    const publication = await history.publish(s, {
+      ...(c.req.query("branch") === "1" && targetBranch ? { branch: targetBranch } : {}),
+      legacy: Boolean(s.threadId && thread && !history.state(thread.id) && editing.editedBefore(thread.id)),
+      unavailable
+    });
+    const writer = unavailable ? null : await writers.holder(s.cwd).catch(() => null);
+    const head = publication.uncommitted?.head;
+    const aheadCommits = head && targetBranch ? await countAheadCommits(s.root, targetBranch, head).catch(() => 0) : 0;
+    return c.json({
+      ...publication,
+      folder: s.threadId && s.branch ? "thread" : "main",
+      ...(targetBranch ? { targetBranch, aheadCommits } : {}),
+      writer: writer ? { label: writer.label } : null
+    });
+  });
+
+  // Track from now: an explicit fresh start of This thread, from the files as they are.
+  app.post("/api/git/track", async (c) => {
+    const body = await readJsonBody<{ threadId?: string }>(c);
+    const thread = body.threadId ? db.getThread(body.threadId) : null;
+    if (!thread) throw new HttpError(404, "Unknown thread");
+    if (runs.activeForThread(thread.id)) throw new HttpError(409, "Wait for the active run on this thread to finish first.");
+    const { s, unavailable } = await changesSelection({ threadId: thread.id });
+    if (!s.threadId || !s.branch || unavailable) {
+      await history.track(null, thread.id);
+    } else {
+      await writers.now(s.cwd, { label: "Starting fresh", threadId: thread.id }, () => history.track(s, thread.id));
+    }
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/git/body", async (c) => {
+    c.header("Cache-Control", "no-store");
+    // Saved history stays readable after its folder is gone; live rows still verify the folder.
+    const { s } = await changesSelection(c.req.query());
+    return c.json(await reviews.body(s, c.req.query("id") ?? "", c.req.query("key") ?? "", c.req.query("whole") === "1"));
+  });
+
+  /** Git actions a person clicks: refused with the reason while an agent edits the folder. */
+  const gitAction = <T>(dir: string, threadId: string | null | undefined, fn: () => Promise<T>) =>
+    writers.now(dir, { label: "Your Git action", threadId }, fn);
+
+  function checkWrite(s: Selection) {
+    const current = s.threadId && db.getThread(s.threadId);
+    if (!current || current.workspaceId !== s.workspaceId || (current.worktreePath ?? s.root) !== s.cwd ||
+        (current.worktreeBranch ?? null) !== s.branch || current.autoRunId || runs.activeForThread(current.id)) {
+      throw new HttpError(409, "Checkout changed or a run is active. Reload Changes.");
+    }
+  }
 
   app.get("/api/git/status", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
@@ -7867,12 +8409,14 @@ export function createAppServer(deps: AppServerDeps) {
     if (!thread.worktreePath || !thread.worktreeBranch) {
       throw new HttpError(400, "Thread does not have an active worktree branch to rename");
     }
-    const res = await renameWorktreeBranch({
+    const { worktreePath, worktreeBranch } = thread;
+    const newBranch = body.branch;
+    const res = await gitAction(worktreePath, thread.id, () => renameWorktreeBranch({
       repoPath: workspace.path,
-      worktreePath: thread.worktreePath,
-      currentBranch: thread.worktreeBranch,
-      newBranch: body.branch
-    });
+      worktreePath,
+      currentBranch: worktreeBranch,
+      newBranch
+    }));
     const updatedThread =
       db.updateThread(thread.id, { worktreeBranch: res.branch, branchSource: "manual" }) ?? thread;
     return c.json({
@@ -7888,6 +8432,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.post("/api/git/discard", async (c) => {
     const body = await readJsonBody<{
+      id: string;
       workspaceId?: string;
       threadId?: string;
       paths?: string[];
@@ -7907,71 +8452,40 @@ export function createAppServer(deps: AppServerDeps) {
     if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
       throw new HttpError(400, "Thread does not have an isolated edit worktree");
     }
-    const status = await discardGitChanges(targetDir, {
+    const status = await gitAction(targetDir, thread.id, () => discardGitChanges(targetDir, {
+      guard: async () => {
+        const s = selection({ workspace, thread, targetDir });
+        await reviews.guard(s, body.id);
+        checkWrite(s);
+      },
       paths: body.paths,
       all: body.all,
       includeUntracked: body.includeUntracked
-    });
+    }));
     return c.json({ workspaceId: workspace.id, threadId: thread.id, ...status });
   });
 
   // Per-hunk stage, unstage and revert, and Undo for a revert (ADR 0048 D4).
   app.post("/api/git/hunk", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      threadId?: string;
-      filePath?: string;
-      hunkIndex?: number;
-      hunkHeader?: string;
-      action?: string;
-    }>(c);
-    if (!body.threadId) throw new HttpError(400, "threadId is required");
-    if (!body.filePath || typeof body.hunkIndex !== "number" || !body.hunkHeader) {
-      throw new HttpError(400, "filePath, hunkIndex and hunkHeader are required");
-    }
-    if (body.action !== "stage" && body.action !== "unstage" && body.action !== "revert") {
-      throw new HttpError(400, "action must be stage, unstage or revert");
-    }
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    if (body.action === "revert") {
-      if (runs.activeForThread(body.threadId)) {
-        throw new HttpError(409, "Wait for the active run on this thread to finish before reverting.");
-      }
-      // Like discard: a revert never edits the main checkout, only the thread's own worktree.
-      if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
-        throw new HttpError(400, "Revert works in the thread's own worktree. Switch the thread to Edit first.");
-      }
-    }
-    const res = await applyGitHunk(targetDir, {
-      filePath: body.filePath,
-      hunkIndex: body.hunkIndex,
-      hunkHeader: body.hunkHeader,
-      action: body.action
-    });
-    return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, patch: res.patch, ...res.status });
+    const body = await readJsonBody<Parameters<Reviews["apply"]>[1] & { workspaceId?: string; threadId: string }>(c);
+    if (!body.threadId || !body.filePath || !body.hunkHeader || !Number.isInteger(body.hunkIndex) ||
+        !["stage", "unstage", "revert"].includes(body.action)) throw new HttpError(400, "Invalid hunk request.");
+    const s = selection(await resolveRepoGitDir(body));
+    checkWrite(s);
+    return c.json(await gitAction(s.cwd, s.threadId, () => reviews.apply(s, body, () => checkWrite(s))));
   });
 
   app.post("/api/git/hunk/undo", async (c) => {
-    const body = await readJsonBody<{ workspaceId?: string; threadId?: string; filePath?: string; patch?: string }>(c);
-    if (!body.threadId || !body.filePath || !body.patch) {
-      throw new HttpError(400, "threadId, filePath and patch are required");
-    }
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
-      throw new HttpError(400, "Thread does not have an isolated edit worktree");
-    }
-    const status = await reapplyGitPatch(targetDir, { filePath: body.filePath, patch: body.patch });
-    return c.json({ workspaceId: workspace.id, threadId: thread.id, ...status });
+    const body = await readJsonBody<{ workspaceId?: string; threadId: string; token: string }>(c);
+    const s = selection(await resolveRepoGitDir(body));
+    checkWrite(s);
+    await gitAction(s.cwd, s.threadId, () => reviews.undo(s, body.token, () => checkWrite(s)));
+    return c.json({ ok: true });
   });
 
   app.post("/api/git/commit", async (c) => {
     const body = await readJsonBody<{
+      id: string;
       workspaceId?: string;
       threadId?: string;
       message?: string;
@@ -7994,13 +8508,19 @@ export function createAppServer(deps: AppServerDeps) {
     if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
       throw new HttpError(400, "Thread does not have an isolated edit worktree");
     }
-    const result = await commitGitChanges(targetDir, {
-      message: body.message,
+    const message = body.message;
+    const result = await gitAction(targetDir, thread.id, () => commitGitChanges(targetDir, {
+      guard: async () => {
+        const s = selection({ workspace, thread, targetDir });
+        await reviews.guard(s, body.id);
+        checkWrite(s);
+      },
+      message,
       paths: body.paths,
       all: body.all,
       personalGitName: deps.personalGitName,
       personalGitEmail: deps.personalGitEmail
-    });
+    }));
     return c.json({ workspaceId: workspace.id, threadId: thread.id, ...result });
   });
 
@@ -8025,15 +8545,16 @@ export function createAppServer(deps: AppServerDeps) {
     if (!thread.worktreePath || !thread.worktreeBranch) {
       throw new HttpError(400, "Thread does not have an active isolated worktree to merge");
     }
-    const mergeResult = await mergeThreadWorktreeToMain({
+    const { worktreePath, worktreeBranch } = thread;
+    const mergeResult = await gitAction(worktreePath, thread.id, () => gitAction(workspace.path, thread.id, () => mergeThreadWorktreeToMain({
       repoPath: workspace.path,
-      worktreePath: thread.worktreePath,
-      worktreeBranch: thread.worktreeBranch,
+      worktreePath,
+      worktreeBranch,
       message: body.message,
       cleanupWorktree: body.cleanupWorktree,
       personalGitName: deps.personalGitName,
       personalGitEmail: deps.personalGitEmail
-    });
+    })));
     if (mergeResult.cleanedUp) {
       db.updateThread(thread.id, { worktreePath: null, worktreeBranch: null });
     }
@@ -8296,7 +8817,16 @@ export function createAppServer(deps: AppServerDeps) {
     const { workspace } = resolveWorkspaceContext(thread.workspaceId);
     const worktree = thread.worktreePath ? await fs.stat(thread.worktreePath).then((s) => s.isDirectory(), () => false) : false;
     const cwd = worktree ? thread.worktreePath! : workspace.path;
-    return { cwd, folder: workspace.name, branch: workspace.kind === "repo" ? await getHeadBranch(cwd).catch(() => null) : null };
+    return {
+      cwd, folder: workspace.name, branch: workspace.kind === "repo" ? await getHeadBranch(cwd).catch(() => null) : null,
+      // A command waits for an agent editing this folder, then runs without holding it.
+      wait: async (signal: AbortSignal, note: (text: string) => void) => {
+        const holder = await writers.holder(cwd);
+        if (!holder) return;
+        note(`Waiting for ${holder.label} to finish in this folder.\n`);
+        (await writers.acquire(cwd, { label: "Your command", threadId: thread.id }, { signal }))();
+      }
+    };
   });
   registerFindingRoutes(app, db, autoRun);
 
@@ -8340,10 +8870,10 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.onError((err, c) => {
-    if (err instanceof HttpError || err instanceof CaptureHttpError || err instanceof GitError) {
+    if (err instanceof QuestionConflict || err instanceof HttpError || err instanceof CaptureHttpError || err instanceof GitError || err instanceof WriterBusy) {
       return c.json(
         { error: err.message },
-        err.status as 400 | 401 | 403 | 404 | 409 | 413 | 500 | 502 | 503
+        err.status as 400 | 401 | 403 | 404 | 409 | 410 | 413 | 500 | 502 | 503 | 507
       );
     }
     if (err instanceof WorkspaceSecurityError) {
@@ -8358,6 +8888,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   const stallThresholdMs = deps.stallThresholdMs ?? 4 * 60_000;
   const checkStalledRuns = () => {
+    for (const check of deps.accounts?.resetChecks ?? []) check.reconcileWake();
     const nowMs = Date.now();
     for (const run of runs.listActive()) {
       if (!run.threadId) continue;
@@ -8386,6 +8917,10 @@ export function createAppServer(deps: AppServerDeps) {
   server.on("close", () => {
     clearInterval(voicePruneTimer);
     clearInterval(stallTimer);
+    clearInterval(brainExpiryTimer);
+    clearInterval(sayBackSweepTimer);
+    clearInterval(brainLintTimer);
+    clearInterval(historySweepTimer);
   });
 
   return {

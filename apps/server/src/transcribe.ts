@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import type { LocalComputeLock } from "./localModel.js";
 import { countWords, missedSpeechSeconds, type TranscriptSegment } from "./speechCoverage.js";
 
 /**
@@ -57,6 +58,8 @@ export interface WhisperTranscriberOptions {
   idleMs?: number;
   startupTimeoutMs?: number;
   requestTimeoutMs?: number;
+  /** Shared with the local capture model, so whisper and Qwen never run at once (ADR 0042). */
+  lock?: LocalComputeLock;
   spawnFn?: typeof spawn;
 }
 
@@ -132,7 +135,8 @@ export class WhisperServerTranscriber implements Transcriber {
   transcribe(wav: Buffer): Promise<TranscriptionResult> {
     // whisper-server handles one request at a time; queue ours explicitly so
     // timeouts measure inference, not waiting.
-    const run = this.queue.then(() => this.transcribeNow(wav));
+    const lock = this.opts.lock;
+    const run = this.queue.then(() => (lock ? lock.run(() => this.transcribeNow(wav)) : this.transcribeNow(wav)));
     this.queue = run.catch(() => undefined);
     return run;
   }

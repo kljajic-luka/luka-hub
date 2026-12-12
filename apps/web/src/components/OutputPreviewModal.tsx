@@ -2,7 +2,7 @@ import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Copy, Download, Monitor, Smartphone, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { fetchOutputText, getOutputContentUrl } from "../api.ts";
+import { fetchOutputText, getOutputContentUrl, outputAvailable } from "../api.ts";
 import type { RunOutputRecord } from "../types.ts";
 import { copyToClipboard } from "../utils/format.ts";
 import {
@@ -296,6 +296,7 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
             {output.kind === "image" && (
               <div className="flex h-full items-center justify-center p-4 sm:p-0">
                 <img
+                  onError={() => void outputAvailable(output.id)}
                   src={contentUrl}
                   alt={output.title}
                   className="max-h-full max-w-full rounded-lg object-contain shadow-[var(--shadow-soft)]"

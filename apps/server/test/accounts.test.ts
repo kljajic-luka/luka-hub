@@ -144,15 +144,14 @@ describe("AccountsService", () => {
     expect(service.cachedAgyQuota()).toBeNull();
   });
 
-  it("runs the Claude probe only on an explicit refresh, and caches agy usage", async () => {
-    let probes = 0;
-    const { service, calls } = await makeService({ claudeProbe: async () => void probes++ });
+  it("refreshes Claude from saved data without a probe and caches agy usage", async () => {
+    const { service, calls } = await makeService();
     await service.snapshots();
     await service.snapshots();
-    expect(probes).toBe(0);
     expect(calls.filter((c) => c[1] === "usage")).toHaveLength(1);
-    await service.refresh("claude");
-    expect(probes).toBe(1);
+    const before = calls.length;
+    expect((await service.refresh("claude")).quota).not.toHaveProperty("refreshCost");
+    expect(calls).toHaveLength(before);
     await service.refresh("antigravity");
     expect(calls.filter((c) => c[1] === "usage")).toHaveLength(2);
   });
@@ -217,6 +216,15 @@ describe("/api/accounts", () => {
     if (!addr || typeof addr === "string") throw new Error("no address");
     const base = `http://127.0.0.1:${addr.port}`;
 
+    for (const agent of ["claude", "codex", "antigravity"]) {
+      for (const automatic of [true, "true"]) {
+        const response = await fetch(`${base}/api/accounts/${agent}/reset-check`, {
+          method: "PUT", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled: true, automatic, includedOnly: true })
+        });
+        expect(response.status).toBe(400);
+      }
+    }
     const list = (await (await fetch(`${base}/api/accounts`)).json()) as { accounts: Array<{ agent: string }> };
     expect(list.accounts.map((a) => a.agent)).toEqual(["claude", "antigravity"]);
 

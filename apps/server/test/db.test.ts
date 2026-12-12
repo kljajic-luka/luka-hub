@@ -87,7 +87,9 @@ describe("HubDatabase (node:sqlite)", () => {
     ask(second.id);
     db.addMessage({ threadId: first.id, role: "user", content: "Here is some context." });
     db.addMessage({ threadId: empty.id, role: "assistant", content: "No decision needed", metadata: { questions: [] } });
-    expect(db.listThreadsAwaitingReply().sort()).toEqual([first.id, second.id].sort());
+    expect(db.listThreadsAwaitingReply()).toEqual([second.id]);
+    expect(db.listMessages(first.id)[0]?.metadata?.questionSupersededBy).toBe(db.listMessages(first.id)[1]?.id);
+    expect(() => db.addQuestionReply(firstQuestion.id, first.id, { q: "Pilot" }, "Pilot")).toThrow(/questions changed/);
 
     db.updateMessageMetadata(firstQuestion.id, { questionAnswers: { q: "Pilot" } });
     expect(db.listThreadsAwaitingReply()).toEqual([second.id]);

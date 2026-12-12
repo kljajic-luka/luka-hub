@@ -314,6 +314,21 @@ describe("workspace map: lesson lines", () => {
     expect(parseDraftLessons("nope", "2026-12-06")).toEqual([]);
   });
 
+  it("moves the oldest lessons past 40 to docs/archive/lessons-log.md on append (B13)", async () => {
+    const root = await tmpDir("luka-lessons-cap-");
+    const lines = Array.from({ length: 40 }, (_, i) => `- 2026-11-${String((i % 28) + 1).padStart(2, "0")}: old ${i} → rule ${i}`);
+    await fs.mkdir(path.join(root, "docs"), { recursive: true });
+    await fs.writeFile(path.join(root, "docs/LESSONS.md"), `# Lessons\n\n${lines.join("\n")}\n`);
+    const res = await appendLessonLine({ root, relPath: "docs/LESSONS.md", lesson: { date: "2026-12-12", mistake: "New one", rule: "Keep it" } });
+    expect(res).toMatchObject({ appended: true, archived: 1 });
+    const kept = await fs.readFile(path.join(root, "docs/LESSONS.md"), "utf8");
+    expect(kept).not.toContain("old 0 →");
+    expect(kept).toContain("- 2026-12-12: New one → Keep it");
+    expect(kept.match(/^- \d{4}/gm)).toHaveLength(40);
+    const log = await fs.readFile(path.join(root, "docs/archive/lessons-log.md"), "utf8");
+    expect(log).toContain("## Moved 2026-12-12\n\n- 2026-11-01: old 0 → rule 0\n");
+  });
+
   it("appends to a lessons file with a header, a trailing newline and no duplicates", async () => {
     const root = await tmpDir("luka-lessons-");
     const lesson = { date: "2026-12-06", mistake: "Pushed to main", rule: "Open a PR" };

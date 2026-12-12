@@ -25,7 +25,7 @@ function oneLine(text: string): string {
 function hasUnansweredQuestions(metadata: Record<string, unknown> | null): boolean {
   const questions = metadata?.questions;
   if (!Array.isArray(questions) || questions.length === 0) return false;
-  return metadata?.questionAnswers == null;
+  return metadata?.questionAnswers == null && !metadata?.questionSupersededBy;
 }
 
 function summaryText(metadata: Record<string, unknown> | null): string {

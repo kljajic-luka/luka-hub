@@ -13,7 +13,7 @@ import fs from "node:fs";
  *   0.5 s  no indicator at all
  *   2 s    "Starting Antigravity…" at 1.0 s, held until the answer
  *   15 s   the elapsed clock from 10.0 s
- *   70 s   "Still waiting on the model" at 60.0 s
+ *   70 s   "No update for" at 60.0 s
  * and a line, once shown, stays at least 0.5 s. QA_WAITING=0.5,2 runs a subset. Takes
  * about 100 s; the shot is the 70 s case's last frame.
  */
@@ -61,7 +61,7 @@ export default async function ({ page, width, theme, assert, control, agyReplay 
         if (!log.t0) return;
         const t = Math.round(performance.now() - log.t0);
         const el = document.querySelector("[data-waiting-line]");
-        const text = el ? el.textContent : null;
+        const text = el ? el.lastElementChild.textContent : null;
         if (text !== last) { log.changes.push([t, text]); last = text; }
         if (log.firstText === null) {
           const turn = [...document.querySelectorAll("article[data-message-id]")].find((a) => !known.has(a.dataset.messageId));
@@ -93,8 +93,8 @@ export default async function ({ page, width, theme, assert, control, agyReplay 
     const clock = shown(results[15]).find(([, t]) => / · 0:10$/.test(t));
     assert.ok(clock && near(clock[0], 10_000), JSON.stringify(shown(results[15]).slice(0, 4)));
   });
-  if (results[70]) await control("70 s: \"Still waiting on the model\" at 60.0 s ±100 ms", async () => {
-    const stall = shown(results[70]).find(([, t]) => t.startsWith("Still waiting on the model"));
+  if (results[70]) await control("70 s: \"No update for\" at 60.0 s ±100 ms", async () => {
+    const stall = shown(results[70]).find(([, t]) => t.startsWith("No update for"));
     assert.ok(stall && near(stall[0], 60_000), JSON.stringify(shown(results[70]).filter(([ms]) => ms > 55_000).slice(0, 3)));
   });
   // The rule is about the line not flashing: from appearing to disappearing, whatever its

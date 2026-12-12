@@ -195,6 +195,8 @@ export interface RetroReceipt {
 export type RunOutputKind = "image" | "mockup" | "report" | "file";
 
 export interface RunOutputRecord {
+  generating?: boolean;
+  missing?: boolean;
   id: string;
   runId: string;
   workspaceId: string;
@@ -274,7 +276,25 @@ export interface DiscoveredRepo {
   workspaceId?: string;
 }
 
+/** Why a resumed turn did not find its conversation in the engine's cache (agents plan, slice c). */
+export interface CacheBreak {
+  cause: "compaction" | "idle" | "model" | "prefix" | "unknown";
+  changes: Array<{ part: string; before: string | null; after: string | null }>;
+}
+
+/** The last turn's first request, and how long the cache it left lives. */
+export interface ThreadCacheState {
+  lastRequestAt: string;
+  /** 0 when the hub counts on no cache for this engine. */
+  windowSec: number;
+  first: { promptTokens: number; cacheReadTokens: number; cacheWriteTokens: number | null };
+  resumed: boolean;
+  cacheBreak: CacheBreak | null;
+}
+
 export interface ThreadContextUsage {
+  /** Absent or null: the engine did not show the turn's first request. */
+  cache?: ThreadCacheState | null;
   usedTokens: number;
   contextWindow?: number | null;
   outputTokens?: number | null;
@@ -293,6 +313,8 @@ export interface ThreadRecord {
   pinnedAt?: string | null;
   /** Archived: out of the sidebar, still found by the filter (ADR 0048 B4). */
   archivedAt?: string | null;
+  /** Luka had to re-explain a preference in this thread (ADR 0042 decision 14). */
+  preferenceCorrectionAt?: string | null;
   activeAgent: string;
   mode: ThreadMode;
   worktreePath: string | null;
@@ -313,6 +335,8 @@ export interface ThreadRecord {
   branchSource?: "derived" | "model" | "manual" | null;
   suggestedBranch?: string | null;
   personaEngine?: PersonaEngine | null;
+  /** `brainstorm`: a walk, with the End-of-Walk Say-Back (ADR 0042). */
+  threadKind?: "execution" | "council" | "brainstorm";
   createdAt: string;
   updatedAt: string;
 }
@@ -617,7 +641,7 @@ export interface AutoRunFindingsView {
   needsYou: AutoRunFindingView[];
 }
 
-/** The QA kit's last sweep of main before a batch. */
+/** The QA kit's last sweep of main. */
 export interface AutoRunSweep {
   status: "running" | "done" | "failed";
   at: string;
@@ -626,6 +650,40 @@ export interface AutoRunSweep {
   created?: number;
   reason?: string;
 }
+
+export type AutoRunStartReasonCode = "not_signed_in" | "paused_by_luka" | "paused_for_quota" | "working" | "low_quota" | "cap" | "empty_queue";
+
+/** Why a seat did not start (agents plan, slice a): a code the sheet can act on, and the server's sentence. */
+export interface AutoRunStartReason {
+  slot: number;
+  code: AutoRunStartReasonCode;
+  text: string;
+  /** When it ends: the pause, or the reset of the window that is low. */
+  until?: string;
+  quota?: { leftPercent: number; neededPercent: number; window: "5h" | "week" | null };
+}
+
+export type AutoRunStartStepId = "kill_switch" | "identity" | "seats" | "quota" | "main" | "claim";
+
+export interface AutoRunStartStep {
+  id: AutoRunStartStepId;
+  status: "pending" | "ok" | "failed";
+  detail?: string;
+}
+
+/** The last Start click: its checklist, then the runs it started or the reason each seat did not. */
+export interface AutoRunStartView {
+  at: string;
+  status: "checking" | "done";
+  /** Set when Run was tapped on one finding. */
+  findingId?: number;
+  steps: AutoRunStartStep[];
+  reasons: AutoRunStartReason[];
+  runIds: string[];
+}
+
+/** Where "Run next" would go, or why no seat can take it. */
+export type AutoRunNextSeat = { slot: number } | { slot: null; reason: string };
 
 export interface AutoRunState {
   enabled: true;
@@ -641,6 +699,11 @@ export interface AutoRunState {
   /** The finding queue (ADR 0032, slice 2); older servers don't send it. */
   findings?: AutoRunFindingsView;
   sweep?: AutoRunSweep | null;
+  /** The last Start click (agents plan, slice a); older servers don't send it. */
+  start?: AutoRunStartView | null;
+  nextSeat?: AutoRunNextSeat;
+  /** Every start on this hub is a dry run (a scratch hub that rehearses the supervisor). */
+  dryRunOnly?: boolean;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
   outcomes?: AutoRunCohortView;
 }
@@ -736,6 +799,9 @@ export interface KickoffPlanData {
 }
 
 export interface AgentActivityItem {
+  historyTruncated?: boolean;
+  /** First preview item only. Failed check scopes whose output rolled off. */
+  earlierFailedChecks?: string[];
   id?: string;
   kind: "thinking" | "tool";
   title: string;
@@ -754,7 +820,15 @@ export interface RepoGuardCardData {
 }
 
 export interface MessageMetadata {
-  handoff?: Pick<HandoffSeamPayload, "syncMode" | "decisionReason" | "intent">;
+  /** The seam of this turn (ADR 0057): what the engine was sent, kept so View brief can open it. */
+  handoff?: Pick<HandoffSeamPayload, "syncMode" | "decisionReason" | "intent"> & {
+    fromAgent?: string | null;
+    toAgent?: string;
+    turnSeq?: number;
+    estimatedTokens?: number;
+    /** The engine refused its saved session, so it got the full brief instead of the delta. */
+    fellBack?: boolean;
+  };
   routeReason?: string;
   model?: string;
   effort?: string;
@@ -768,6 +842,8 @@ export interface MessageMetadata {
   /** Set when a persona turn ran on a local engine. */
   personaEngine?: "claude" | "antigravity";
   changedFiles?: FileChangeSummary[];
+  /** Which saved turn these files came from (ADR 0058, slice 3). */
+  review?: { runId: string; status: "completed" | "cancelled" | "error"; endedAt: number; reason?: string };
   worktreePath?: string;
   worktreeBranch?: string;
   usage?: UsageSignal;
@@ -793,6 +869,8 @@ export interface MessageMetadata {
   kickoffPlan?: KickoffPlanData;
   questionAnswers?: Record<string, string | string[]>;
   questionAnsweredAt?: string;
+  questionSupersededBy?: string;
+  clientSendId?: string;
   /** The repo preflight card (ADR 0051 decision 4): a repo's hooks and MCP servers the hub has not seen. */
   repoGuard?: RepoGuardCardData;
   repoGuardDecisions?: Record<string, "allow" | "block">;
@@ -1214,6 +1292,7 @@ export interface StreamEvent {
     | "tool"
     | "todos"
     | "context"
+    | "outputs"
     | "git_dirty"
     | "narration"
     | "pending"
@@ -1326,6 +1405,7 @@ export interface AccountQuota {
 }
 
 export interface AccountSnapshot {
+  resetCheck?: { automatic: boolean; enabled: boolean; lastReset: string | null; checkAt: string | null; result: string | null; available: boolean };
   agent: AccountAgentId;
   displayName: string;
   quota: {
@@ -1565,4 +1645,185 @@ export interface CommandRunRecord {
 export interface CommandIssue {
   kind: "placeholder" | "risky" | "terminal";
   reason: string;
+}
+
+/** End-of-Walk Say-Back (ADR 0042 decision 8); mirrors `apps/server/src/walkCaptureStore.ts`. */
+export type SayBackRecordType = "principle" | "decision" | "killed_idea" | "goal" | "open_question";
+
+export interface SayBackItem {
+  key: string;
+  type: SayBackRecordType;
+  stance: "confirmed" | "exploring";
+  title: string;
+  statement: string;
+  yes?: string;
+  no?: string;
+  quote: string;
+  matchScore: number;
+  confidence: number;
+  sensitivity: "local_only" | "cloud_safe";
+  provenance: "owner_voice" | "owner_text";
+  turnId: string;
+  filed?: { id: string; relPath: string; expires: string; commit?: string; revertedAt?: string };
+  /** Stage 5 (BELIEFMEM): how it relates to the brain. DUP and DROP are not filed by themselves. */
+  resolution?: RecordResolution;
+}
+
+export type ResolutionClass = "EXP" | "REV" | "DUP" | "CON" | "TENSION" | "DROP";
+
+export interface RecordResolution {
+  class: ResolutionClass;
+  target?: string;
+  reason: string;
+  escalate?: boolean;
+}
+
+export interface SayBackCard {
+  threadId: string;
+  status: "running" | "ready" | "empty" | "failed";
+  upToMessageId: string | null;
+  startedAt: string;
+  finishedAt?: string;
+  model?: string;
+  items: SayBackItem[];
+  stats: {
+    ownerTurns: number;
+    words: number;
+    voiceMinutes: number;
+    chunks: number;
+    localOnlyChunks: number;
+    rejected: Partial<Record<string, number>>;
+    seconds?: number;
+  };
+  escalationEligible?: boolean;
+  error?: string;
+}
+
+export interface SayBackState {
+  card: SayBackCard | null;
+  /** When the Say-Back starts by itself (10 quiet minutes after Luka's last turn). */
+  autoAt?: string;
+  model: { available: boolean; running: boolean; model: string; reason?: string } | null;
+  filing: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// The Sunday review: Weekly Diff Digest and lint (ADR 0042 decisions 8 and 10)
+
+export type DigestCardKind = "conflict" | "revision" | "tension" | "new" | "duplicate";
+
+export interface DigestCard {
+  id: string;
+  kind: DigestCardKind;
+  type: SayBackRecordType;
+  title: string;
+  quote: string;
+  prior?: { id: string; text: string; source: "core" | "record" };
+  proposed: string;
+  statement: string;
+  yes?: string;
+  no?: string;
+  created: string;
+  expires: string;
+  sensitivity: "local_only" | "cloud_safe";
+  resolution?: RecordResolution;
+  needsClick: boolean;
+  editsCore?: string;
+}
+
+export interface DigestDone {
+  actionId: string;
+  recordId: string;
+  title: string;
+  action: "accept" | "edit" | "drop";
+  at: string;
+  undone: boolean;
+}
+
+export interface DigestView {
+  week: string;
+  cards: DigestCard[];
+  waiting: number;
+  visible: boolean;
+  writable: boolean;
+  done: DigestDone[];
+  lint?: Record<string, number>;
+  openedAt?: string;
+  finishedAt?: string;
+  /** The Sunday 3-number health check as one line (ADR 0042 decision 14). */
+  health?: { line: string; alarm: boolean };
+}
+
+export interface ReviewRow extends FileChangeSummary {
+  side: "net" | "staged" | "work" | "thread" | "turn" | "branch";
+  bodyKey: string;
+  size: number;
+  oldPath: string | null;
+  label: string | null;
+}
+export interface Uncommitted extends GitStatusResult {
+  workspaceId: string;
+  threadId: string | null;
+  scope: "Uncommitted";
+  id: string;
+  generation: string;
+  revision: number;
+  checkout: string;
+  index: string;
+  head: string;
+  target: string;
+  capturedAt: number;
+  files: ReviewRow[];
+  staged: ReviewRow[];
+  work: ReviewRow[];
+}
+
+/** One frozen comparison. Its bodies are read with the same id. */
+export interface ComparisonView {
+  id: string;
+  capturedAt: number;
+  files: ReviewRow[];
+  totalAdditions: number;
+  totalDeletions: number;
+}
+export interface ThreadScope {
+  state: "ready" | "none" | "legacy" | "failed" | "expired" | "armed" | "moved" | "replaced" | "stale";
+  reason?: string;
+  since?: number;
+  view: ComparisonView | null;
+  preview?: ComparisonView | null;
+}
+export interface TurnScope {
+  state: "ready" | "none" | "unavailable";
+  reason?: string;
+  runId?: string;
+  status?: "completed" | "cancelled" | "error";
+  startedAt?: number;
+  endedAt?: number;
+  moved?: boolean;
+  interrupted?: boolean;
+  view: ComparisonView | null;
+}
+export interface BranchScope {
+  state: "ready" | "unavailable";
+  reason?: string;
+  target?: string;
+  view: ComparisonView | null;
+}
+/** Every comparison of one thread (or of the main folder), from one capture (ADR 0058, slice 3). */
+export interface ChangesPublication {
+  workspaceId: string;
+  threadId: string | null;
+  folder: "thread" | "main";
+  generation: string;
+  revision: number;
+  capturedAt: number;
+  error: string | null;
+  uncommitted: Uncommitted | null;
+  thread: ThreadScope | null;
+  last: TurnScope | null;
+  branch: BranchScope | null;
+  targetBranch?: string;
+  aheadCommits?: number;
+  writer: { label: string } | null;
 }

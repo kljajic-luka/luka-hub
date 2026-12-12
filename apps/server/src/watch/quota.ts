@@ -10,7 +10,7 @@ import type { ObservationInput, ObservationStatus } from "./store.js";
  * Never `/api/oauth/usage` (ADR 0024).
  */
 
-/** ADR 0024 decision 6: nothing dispatches above 60% weekly Claude use. */
+/** Warning thresholds only. ADR 0059 keeps remaining capacity usable. */
 export const CLAUDE_WEEKLY_GATE = 0.6;
 /** Antigravity counts as low at 95% used in any window (same as the capacity switcher). */
 export const AGY_LOW_USED = 0.95;
@@ -140,10 +140,12 @@ export function quotaGate(claude: ClaudeQuota | null, agy: AgyQuota | null): Quo
   const reasons: string[] = [];
   if (!claude) reasons.push("no Claude reading");
   else if (claude.stale) reasons.push("Claude reading is over a day old");
-  else if (claude.week && claude.week.usedFraction > CLAUDE_WEEKLY_GATE) {
-    reasons.push(`Claude weekly use ${Math.round(claude.week.usedFraction * 100)}% is above ${CLAUDE_WEEKLY_GATE * 100}%`);
+  else if ([claude.week, claude.fiveHour].some(w => w && w.usedFraction >= 1)) {
+    reasons.push("Claude quota exhausted");
   }
-  if (agy?.low) reasons.push(`Antigravity ${agy.account} is ${agy.signedOut ? "signed out" : "low"}`);
+  if (agy && (agy.signedOut || (agy.worst?.window.usedFraction ?? 0) >= 1)) {
+    reasons.push(`Antigravity ${agy.account} is ${agy.signedOut ? "signed out" : "out of quota"}`);
+  }
   return { open: reasons.length === 0, reasons };
 }
 

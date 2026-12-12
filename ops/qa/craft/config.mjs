@@ -16,14 +16,14 @@ export const CHECKS = {
   "press": { mode: "enforce", title: "Press: a mouse press scales to 0.97 and springs back; Space never scales" },
   "inspector": { mode: "enforce", title: "Inspector: ⌥⌘I opens and closes it with no animation, the toolbar button animates, width and open state survive a reload per project" },
   "inspector-overview": { mode: "enforce", title: "Session overview: Changes equals git diff --numstat on the fixture repo, Health is one line when OK, all four cards fit in 600 px" },
-  "changes-review": { mode: "enforce", title: "Changes drill-in: opens on Last turn with only that turn's files, All shows the rest, Viewed counts and persists, split view only at a pane width of 900 px or more" },
+  "changes-review": { mode: "enforce", title: "Changes drill-in: opens on This thread, a turn without saved lines says so, Uncommitted matches the badge, Viewed counts and persists, split view only at a pane width of 900 px or more" },
   "files-context": { mode: "enforce", title: "Files and Context drill-ins: category segments sum to the meter %, a memory edit can be undone, Send feedback pre-fills the composer" },
   "review-comments": { mode: "enforce", title: "Changes review comments: nothing is sent before ⌘↩, then the agent gets every comment in one message" },
   "a11y-modes": { mode: "enforce", title: "Accessibility flags: media queries and the native bridge set data-* on <html> without a reload; Reduce Transparency leaves no backdrop-filter; Reduce Motion runs no transform animation; Increase Contrast rings ≥ 3:1" },
   "focus-ring": { mode: "enforce", title: "Focus ring: Tab through Home, a thread and the inspector, dark and light: every stop shows a 2 px ring at a 2 px offset, ≥ 3:1 against its surroundings, and no stop is fully hidden by sticky UI" },
   "sidebar-row-height": { mode: "enforce", title: "Sidebar thread and project rows are 28 px" },
   "stream-perf": { mode: "enforce", title: "While a fixture streams: no main-thread task over 50 ms, finished turns never re-render" },
-  "thread-open": { mode: "report", until: "a windowed thread (CI runner: 859 ms; local 228 ms)", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
+  "thread-open": { mode: "enforce", title: "A 500-turn thread shows its newest turn within 500 ms of the click" },
   "composer": { mode: "enforce", title: "Composer: every control keeps its x-position idle, running and dictating; ⏎ queues an editable chip; Esc stops the agent within 300 ms" },
   "stream-shift": { mode: "enforce", title: "While scrolled up during a stream: the first visible line moves 0 px; a 1 px wheel up stops following and shows Jump to latest within 100 ms" }
 };

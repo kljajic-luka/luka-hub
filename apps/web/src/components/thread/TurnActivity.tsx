@@ -1,31 +1,22 @@
 import { AlertCircle, Brain, Check, ChevronRight, FileText, Loader2, Pencil, Search, Terminal, Wrench } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AgentActivityItem, PlanTodoItem } from "../../types.ts";
 import { groupToolActivity } from "../../utils/streamReducer.ts";
 import {
-  activityLine,
   classifyStep,
   failedStepLine,
-  summarizeActivity,
-  thoughtLabel,
   type Density,
   type FooterFile
 } from "../../utils/turnAnatomy.ts";
 import { PlanChecklist } from "../PlanChecklist.tsx";
 
-/** Failed steps shown as their own rows; more are counted on the activity row. */
-const MAX_FAILED_ROWS = 2;
-
 interface TurnActivityProps {
   activity: AgentActivityItem[];
   density: Density;
   streaming: boolean;
+  open: boolean;
   todos?: PlanTodoItem[];
-  /** Files this turn changed (edit chips). */
-  files: readonly FooterFile[];
-  onOpenFileDiff?: (filePath: string | null) => void;
   onOpenWorkspaceFile?: (relPath: string, absPath: string) => void;
-  preserveAnchorDuringToggle: (panel: HTMLElement | null, toggle: () => void) => void;
 }
 
 function toolIcon(name: string) {
@@ -107,22 +98,22 @@ function ActivityRow({ item, streaming }: { item: AgentActivityItem; streaming: 
   );
 }
 
-function InspectionGroup({ items, paths, streaming, defaultOpen, onOpenFile }: {
+function InspectionGroup({ items, paths, streaming, expanded, toggle, onOpenFile }: {
   items: AgentActivityItem[];
   paths: string[];
   streaming: boolean;
-  defaultOpen: boolean;
+  expanded: boolean;
+  toggle: () => void;
   onOpenFile?: (path: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(defaultOpen);
   return (
     <div>
-      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+      <button type="button" aria-expanded={expanded} onClick={toggle}
         className="flex w-full items-center gap-2 rounded-sm py-1 text-left text-fg-2 hover:bg-surface-hover">
         <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
         <span>
           {paths.length > 0 ? `Inspected ${paths.length} ${paths.length === 1 ? "file" : "files"}`
-            : `${items.length} inspection ${items.length === 1 ? "step" : "steps"}`}
+            : "Searches and inspections"}
         </span>
         <ChevronRight className={`h-3 w-3 shrink-0 ${expanded ? "rotate-90" : ""}`} aria-hidden />
       </button>
@@ -139,44 +130,6 @@ function InspectionGroup({ items, paths, streaming, defaultOpen, onOpenFile }: {
             </div>
           )}
           {items.map((item, index) => <ActivityRow key={item.id ?? index} item={item} streaming={streaming} />)}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * One folded row (report 5.3: 13/16, muted, one line). A React collapsible, not `<details>`:
- * Safari 18 breaks `<details>` under `content-visibility` (C3).
- */
-function FoldRow({ kind, icon, label, open, canOpen, onToggle, children, tone = "muted" }: {
-  kind: "thought" | "activity";
-  icon: ReactNode;
-  label: ReactNode;
-  open: boolean;
-  canOpen: boolean;
-  onToggle: () => void;
-  children?: ReactNode;
-  tone?: "muted" | "live";
-}) {
-  const bodyId = useId();
-  return (
-    <div data-turn-row={kind} data-open={open}>
-      <button
-        type="button"
-        disabled={!canOpen}
-        aria-expanded={canOpen ? open : undefined}
-        aria-controls={canOpen ? bodyId : undefined}
-        onClick={onToggle}
-        className={`turn-row hit-44 ${tone === "live" ? "text-fg-2" : ""}`}
-      >
-        {icon}
-        <span className="min-w-0 truncate">{label}</span>
-        {canOpen && <ChevronRight className={`turn-row-chevron ${open ? "rotate-90" : ""}`} aria-hidden />}
-      </button>
-      {canOpen && (
-        <div className="activity-body" id={bodyId} data-expanded={open} inert={!open}>
-          <div className="min-h-0 overflow-hidden">{open ? children : null}</div>
         </div>
       )}
     </div>
@@ -225,100 +178,80 @@ export function EditChips({ files, onOpenFileDiff, max = 6 }: {
   );
 }
 
-/**
- * Everything a turn shows above its prose (ADR 0048 C1): the thinking row, one activity
- * row for every tool step, failed steps broken out, and the edit chips.
- */
-export function TurnActivity({
-  activity, density, streaming, todos, files,
-  onOpenFileDiff, onOpenWorkspaceFile, preserveAnchorDuringToggle
-}: TurnActivityProps) {
-  const verbose = density === "verbose";
-  const [thoughtOpen, setThoughtOpen] = useState<boolean | null>(null);
-  const [activityOpen, setActivityOpen] = useState<boolean | null>(null);
-  const panel = useRef<HTMLDivElement>(null);
+export function WarningRows({ failures }: { failures: AgentActivityItem[] }) {
+  const [all, setAll] = useState(false);
+  return <>
+    {(all ? failures : failures.slice(-2)).map((item, index) => <WarningRow key={item.id ?? index} item={item} />)}
+    {failures.length > 2 && (
+      <button type="button" className="turn-row hit-44 text-fg-2" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? "Show fewer failures" : `Show all ${failures.length} failures`}
+      </button>
+    )}
+  </>;
+}
+
+function WarningRow({ item }: { item: AgentActivityItem }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-turn-row="failed" data-craft-allow-color>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="turn-row turn-row-failed">
+        <AlertCircle className="size-4 shrink-0" aria-hidden />
+        <span className="truncate">{failedStepLine(item)}</span>
+        <ChevronRight className={`size-3 shrink-0 ${open ? "rotate-90" : ""}`} aria-hidden />
+      </button>
+      {open && <div className="text-meta text-fg-2">
+        <ActivityRow item={{ ...item, outputPreview: undefined }} streaming={false} />
+        {item.outputPreview && <ToolOutput output={item.outputPreview} />}
+      </div>}
+    </div>
+  );
+}
+
+/** Owned by the stable message row, including when the stream receives its saved ID. */
+export function TurnActivity({ activity, density, streaming, open, todos, onOpenWorkspaceFile }: TurnActivityProps) {
+  const [choices, setChoices] = useState<Map<string, boolean>>(() => new Map());
+  const mounted = useRef(open);
   const timeline = useRef<HTMLDivElement>(null);
-  const summary = useMemo(() => summarizeActivity(activity), [activity]);
-  const groups = useMemo(() => groupToolActivity(activity.filter((a) => a.kind === "tool" && classifyStep(a) !== "plan")), [activity]);
-  const thinking = useMemo(() => activity.filter((a) => a.kind === "thinking"), [activity]);
-  // A failed read or search is routine (grep with no match); only actions break out.
-  const failed = useMemo(
-    () => summary.failed.filter((item) => !["read", "search"].includes(classifyStep(item))),
-    [summary.failed]
-  );
-  const showThought = thoughtOpen ?? verbose;
-  const showActivity = activityOpen ?? verbose;
+  const tail = useRef(true);
+  const visible = open || mounted.current;
+  const groups = useMemo(() => visible ? groupToolActivity(activity.filter(a =>
+    a.kind === "thinking" || classifyStep(a) !== "plan")) : [], [activity, visible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (open) mounted.current = true;
     const el = timeline.current;
-    if (!streaming || !showActivity || !el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [streaming, showActivity, activity]);
+    if (el && streaming && tail.current) el.scrollTop = el.scrollHeight;
+  }, [streaming, open, activity]);
 
-  const toggle = (set: (fn: (v: boolean | null) => boolean) => void, current: boolean) => () =>
-    preserveAnchorDuringToggle(panel.current, () => set(() => !current));
-
-  const thinkingNow = streaming && activity.at(-1)?.kind === "thinking";
-  const current = streaming ? summary.current : null;
-  const hiddenFailed = Math.max(0, failed.length - MAX_FAILED_ROWS);
-  const groupsShown = density !== "summary";
-
-  const activityLabel = (
-    <>
-      {summary.toolCount > 0 ? activityLine(summary) : "Plan"}
-      {hiddenFailed > 0 && <span className="text-danger-fg">{` · ${hiddenFailed} more failed`}</span>}
-    </>
-  );
 
   return (
-    <div ref={panel} data-turn-activity className="mb-3 min-w-0 space-y-1">
-      {groupsShown && (summary.hasThinking || thinkingNow) && (
-        <FoldRow
-          kind="thought"
-          icon={<Brain className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-          label={<span className={thinkingNow ? "shimmer-text" : undefined}>{thoughtLabel(summary, thinkingNow)}</span>}
-          open={showThought}
-          canOpen={thinking.length > 0}
-          onToggle={toggle(setThoughtOpen, showThought)}
-        >
-          <div className="mt-1 max-h-[240px] space-y-1.5 overflow-y-auto rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta hairline thin-scroll scroll-chain">
-            {thinking.map((item, index) => <ActivityRow key={index} item={item} streaming={streaming} />)}
-          </div>
-        </FoldRow>
-      )}
-
-      {groupsShown && (summary.toolCount > 0 || Boolean(todos?.length)) && (
-        <FoldRow
-          kind="activity"
-          tone={streaming ? "live" : "muted"}
-          icon={current
-            ? <Loader2 className="h-3.5 w-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
-            : <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-          label={activityLabel}
-          open={showActivity}
-          canOpen={groups.length > 0 || Boolean(todos?.length)}
-          onToggle={toggle(setActivityOpen, showActivity)}
-        >
-          {todos && todos.length > 0 && <div className="pt-1.5"><PlanChecklist todos={todos} /></div>}
-          {groups.length > 0 && (
-            <div ref={timeline} className="mt-1 max-h-[240px] space-y-1.5 overflow-y-auto rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta hairline thin-scroll scroll-chain">
-              {groups.map((group) => group.inspectionPaths ? (
-                <InspectionGroup key={group.key} items={group.items} paths={group.inspectionPaths}
-                  streaming={streaming} defaultOpen={verbose} onOpenFile={onOpenWorkspaceFile && ((path) => onOpenWorkspaceFile(path, path))} />
-              ) : <ActivityRow key={group.key} item={group.items[0]!} streaming={streaming} />)}
-            </div>
-          )}
-        </FoldRow>
-      )}
-
-      {failed.slice(0, MAX_FAILED_ROWS).map((item, index) => (
-        <div key={item.id ?? `failed-${index}`} data-turn-row="failed" data-craft-allow-color className="turn-row turn-row-failed" role="note">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 truncate font-mono text-caption" title={item.detail ?? item.title}>{failedStepLine(item)}</span>
+    <div className="activity-body" data-expanded={open} inert={!open}>
+      <div className="min-h-0 overflow-hidden">
+      {visible && <div data-turn-activity className="mt-1 min-w-0 space-y-1">
+      {!!todos?.length && <PlanChecklist todos={todos} defaultOpen />}
+      {!!groups.length && (
+        <div ref={timeline} onScroll={e => {
+          const el = e.currentTarget;
+          tail.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+        }} className="max-h-[240px] space-y-1.5 overflow-y-auto rounded-lg bg-surface-raised px-3.5 py-2.5 text-meta hairline thin-scroll scroll-chain">
+          {activity[0]?.historyTruncated && <p className="text-fg-3">Earlier activity omitted</p>}
+          {groups.map(group => {
+            if (!group.inspectionPaths) return <ActivityRow key={group.key} item={group.items[0]!} streaming={streaming} />;
+            const ids = group.items.map(item => item.id ?? item.detail ?? group.key);
+            const expanded = ids.map(id => choices.get(id)).find(value => value !== undefined) ?? density === "verbose";
+            return <InspectionGroup key={group.key} items={group.items} paths={group.inspectionPaths}
+              streaming={streaming} expanded={expanded}
+              toggle={() => setChoices(prev => {
+                const next = new Map(prev);
+                for (const id of ids) next.set(id, !expanded);
+                return next;
+              })}
+              onOpenFile={onOpenWorkspaceFile && ((path) => onOpenWorkspaceFile(path, path))} />;
+          })}
         </div>
-      ))}
-
-      {files.length > 0 && <div className="pt-1"><EditChips files={files} onOpenFileDiff={onOpenFileDiff} /></div>}
+      )}
+      </div>}
+      </div>
     </div>
   );
 }

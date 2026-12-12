@@ -229,7 +229,7 @@ export async function resolveUniqueBranchName(repoPath: string, baseBranch: stri
 const repoGitLocks = new Map<string, Promise<void>>();
 
 /** Serializes repo-level git worktree/branch mutations by canonical repo path. */
-async function withRepoGitLock<T>(realRepoPath: string, fn: () => Promise<T>): Promise<T> {
+export async function withRepoGitLock<T>(realRepoPath: string, fn: () => Promise<T>): Promise<T> {
   const prev = repoGitLocks.get(realRepoPath) ?? Promise.resolve();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -887,10 +887,11 @@ export async function getGitDiff(
 
 export async function discardGitChanges(
   targetDir: string,
-  opts: { paths?: string[]; all?: boolean; includeUntracked?: boolean }
+  opts: { guard?: () => Promise<void>; paths?: string[]; all?: boolean; includeUntracked?: boolean }
 ): Promise<GitStatusResult> {
   const realDir = await fs.realpath(targetDir);
   return withRepoGitLock(realDir, async () => {
+    await opts.guard?.();
     const status = await getGitStatus(realDir, { bypassCache: true });
 
     if (opts.all) {
@@ -958,7 +959,7 @@ export function splitFileDiff(diff: string): { header: string[]; hunks: string[]
   return { header, hunks };
 }
 
-async function gitApplyPatch(realDir: string, patch: string, args: string[]): Promise<void> {
+export async function gitApplyPatch(realDir: string, patch: string, args: string[]): Promise<void> {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "luka-hub-hunk-"));
   const file = path.join(tmp, "hunk.patch");
   try {
@@ -1038,6 +1039,7 @@ export async function reapplyGitPatch(
 export async function commitGitChanges(
   targetDir: string,
   opts: {
+    guard?: () => Promise<void>;
     message: string;
     paths?: string[];
     all?: boolean;
@@ -1047,6 +1049,7 @@ export async function commitGitChanges(
 ): Promise<{ sha: string; branch: string; message: string; summary: string }> {
   const realDir = await fs.realpath(targetDir);
   return withRepoGitLock(realDir, async () => {
+    await opts.guard?.();
     const message = opts.message.trim();
     if (!message) {
       throw new GitError(400, "Commit message is required");
@@ -1426,6 +1429,8 @@ export async function commitLocalFileIfClean(opts: {
   worktreePath?: string | null;
   personalGitName?: string;
   personalGitEmail?: string;
+  /** Hold the worktree's writer slot while it is fast-forwarded (ADR 0058, slice 3). */
+  inWorktree?: (dir: string, fn: () => Promise<void>) => Promise<void>;
 }): Promise<boolean> {
   const realRepo = await fs.realpath(opts.repoPath);
   return withRepoGitLock(realRepo, async () => {
@@ -1462,15 +1467,17 @@ export async function commitLocalFileIfClean(opts: {
     if (opts.worktreePath && status.branch && status.branch !== "HEAD") {
       try {
         const realWt = await fs.realpath(opts.worktreePath);
-        if (await isGitRepoWithHead(realWt)) {
-          const wtStatus = await getGitStatus(realWt);
+        const forward = async () => {
+          if (!(await isGitRepoWithHead(realWt))) return;
+          const wtStatus = await getGitStatus(realWt, { bypassCache: true });
           if (wtStatus.clean) {
-            await runGit(["merge", "--ff-only", status.branch], {
+            await runGit(["merge", "--ff-only", status.branch!], {
               cwd: realWt,
               allowFailure: true
             });
           }
-        }
+        };
+        await (opts.inWorktree ? opts.inWorktree(realWt, forward) : forward());
       } catch {
         // Best-effort sync for an idle worktree.
       }

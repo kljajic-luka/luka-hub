@@ -1,7 +1,6 @@
 import type { IntentCard, TidyChip } from "./utils/promptTidy.ts";
 import type {
   AccountAgentId,
-  FileChangeSummary,
   ProjectColor,
   InteractiveQuestion,
   AccountSnapshot,
@@ -19,6 +18,8 @@ import type {
   DecisionStatus,
   DiscoveredRepo,
   GitDiffResult,
+  ChangesPublication,
+  Uncommitted,
   GitStatusResult,
   PersonaEngine,
   PersonaInfo,
@@ -57,12 +58,16 @@ import type {
   AutoRunCohortView,
   AutoRunFindingView,
   AutoRunOutcomeView,
+  AutoRunStartReason,
   AutoRunState,
   CommandIssue,
   CommandRunRecord,
   OutcomeVerdict,
   HubUpdateState,
-  ProjectCompany
+  ProjectCompany,
+  SayBackCard,
+  DigestView,
+  SayBackState
 } from "./types.ts";
 
 const TOKEN_STORAGE_KEY = "luka_hub_token";
@@ -102,7 +107,9 @@ function buildHeaders(extra?: Record<string, string>): Record<string, string> {
 export class ApiError extends Error {
   constructor(
     readonly status: number,
-    message: string
+    message: string,
+    /** The JSON the server sent with the error, when it sent any. */
+    readonly body?: unknown
   ) {
     super(message);
     this.name = "ApiError";
@@ -127,7 +134,7 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error || `Request failed (${res.status})`);
+    throw new ApiError(res.status, data?.error || `Request failed (${res.status})`, data ?? undefined);
   }
   return (data ?? {}) as T;
 }
@@ -326,6 +333,10 @@ export async function updateThread(
     pinned?: boolean;
     archived?: boolean;
     workspaceId?: string;
+    /** `had_preference_correction` (ADR 0042 decision 14). */
+    preferenceCorrection?: boolean;
+    /** The Brainstorm chip (ADR 0042). */
+    kind?: "brainstorm" | "execution";
   }
 ): Promise<ThreadRecord> {
   const data = await apiJson<{ thread: ThreadRecord }>(`/api/threads/${encodeURIComponent(id)}`, {
@@ -651,11 +662,29 @@ export function getOutputContentUrl(id: string): string {
   return `/api/outputs/${encodeURIComponent(id)}/content`;
 }
 
+function notifyMissing(id: string) {
+  window.dispatchEvent(new CustomEvent("hub-output-missing", { detail: id }));
+}
+
+// Image errors do not expose the HTTP status. Check before treating a decode
+// failure as deletion. HEAD also guards iframe and download-only previews.
+export async function outputAvailable(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(getOutputContentUrl(id), { method: "HEAD", headers: buildHeaders(), cache: "no-store" });
+    if (res.status === 404) notifyMissing(id);
+    return res.status !== 404;
+  } catch {
+    return true; // A network failure is not evidence that the file disappeared.
+  }
+}
+
 export async function fetchOutputText(id: string): Promise<string> {
   const token = getSavedToken();
   const res = await fetch(getOutputContentUrl(id), {
+    cache: "no-store",
     headers: token ? { authorization: `Bearer ${token}` } : undefined
   });
+  if (res.status === 404) notifyMissing(id);
   if (!res.ok) {
     throw new ApiError(res.status, await readErrorText(res));
   }
@@ -702,6 +731,11 @@ export async function fetchGrokPending(opts: {
     `/api/agents/grok/pending?${params.toString()}`
   );
   return data.requests;
+}
+
+/** "Copy Grok-Safe Pack" (ADR 0042 decision 11): the redacted core for a Grok Private Chat. */
+export async function fetchGrokSafePack(): Promise<{ text: string; tokens: number; maxTokens: number }> {
+  return apiJson("/api/brain/grok-pack");
 }
 
 export async function packGrokPrompt(payload: {
@@ -762,15 +796,42 @@ export async function fetchGitDiff(opts: {
   return apiJson<GitDiffResult>(`/api/git/diff?${params.toString()}`);
 }
 
-/** Stage, unstage or revert one hunk; the server finds it by index and header (ADR 0048 D4). */
+export function fetchChanges(workspaceId: string, threadId: string | null, branch: boolean, signal: AbortSignal) {
+  const params = new URLSearchParams({ workspaceId });
+  if (threadId) params.set("threadId", threadId);
+  if (branch) params.set("branch", "1");
+  return apiJson<ChangesPublication>(`/api/git/changes?${params}`, { signal, cache: "no-store" });
+}
+
+/** Track from now, or Start fresh: This thread begins again at the files as they are. */
+export function trackFromNow(threadId: string): Promise<{ ok: true }> {
+  return apiJson("/api/git/track", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ threadId })
+  });
+}
+
+/** Whose frozen capture a body is read from. */
+export type BodySource = Pick<Uncommitted, "id" | "workspaceId" | "threadId">;
+
+export function fetchReviewBody(summary: BodySource, key: string, whole: boolean, signal: AbortSignal) {
+  const params = new URLSearchParams({ workspaceId: summary.workspaceId, id: summary.id, key });
+  if (summary.threadId) params.set("threadId", summary.threadId);
+  if (whole) params.set("whole", "1");
+  return apiJson<{ id: string; key: string; diff: string; content?: string }>(`/api/git/body?${params}`, { signal, cache: "no-store" });
+}
+
 export async function applyGitHunk(payload: {
+  id: string;
+  key: string;
   workspaceId?: string;
   threadId: string;
   filePath: string;
   hunkIndex: number;
   hunkHeader: string;
   action: "stage" | "unstage" | "revert";
-}): Promise<GitStatusResult & { patch: string }> {
+}): Promise<{ token?: string; expires?: number }> {
   return apiJson("/api/git/hunk", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -782,28 +843,13 @@ export async function applyGitHunk(payload: {
 export async function undoGitHunkRevert(payload: {
   workspaceId?: string;
   threadId: string;
-  filePath: string;
-  patch: string;
-}): Promise<GitStatusResult> {
+  token: string;
+}): Promise<{ ok: true }> {
   return apiJson("/api/git/hunk/undo", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload)
   });
-}
-
-/** Everything committed on the thread's branch since it left the default branch (ADR 0048 D3). */
-export async function fetchBranchDiff(opts: { workspaceId?: string; threadId?: string }): Promise<{
-  diff: string;
-  files: FileChangeSummary[];
-  truncated: boolean;
-  baseBranch: string;
-  sourceBranch: string | null;
-}> {
-  const params = new URLSearchParams({ scope: "branch" });
-  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
-  if (opts.threadId) params.set("threadId", opts.threadId);
-  return apiJson(`/api/git/diff?${params.toString()}`);
 }
 
 export async function fetchGitFile(opts: {
@@ -855,6 +901,7 @@ export async function renameWorktreeBranch(payload: {
 }
 
 export async function discardGitChanges(payload: {
+  id: string;
   workspaceId?: string;
   threadId?: string;
   paths?: string[];
@@ -868,6 +915,7 @@ export async function discardGitChanges(payload: {
 }
 
 export async function commitGitChanges(payload: {
+  id: string;
   workspaceId?: string;
   threadId?: string;
   message: string;
@@ -1124,9 +1172,15 @@ export async function* streamChat(
     threadId?: string;
     workspaceId?: string;
     mode?: ThreadMode;
+    /** Dictated, typed or pasted (ADR 0042); walk capture reads only Luka's own turns. */
+    provenance?: "owner_voice" | "owner_text" | "third_party";
+    observedQuestionId?: string | null;
+    clientSendId?: string;
     questionReply?: { messageId: string; answers: Record<string, string | string[]> };
     /** `agent` is final: mentions quoted inside the prompt do not reroute it. */
     explicitTarget?: boolean;
+    /** Send and continue on another engine (ADR 0057): the thread moves to `agent` with this turn. */
+    switchAgent?: boolean;
   } & HandoffOptions,
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {
@@ -1141,6 +1195,25 @@ export async function* streamChat(
     throw new ApiError(res.status, errText || `Stream failed (${res.status})`);
   }
   yield* followRun(res, undefined, signal);
+}
+
+export interface SentHandoffBrief {
+  markdown: string;
+  syncMode: "fresh_ledger" | "resume_delta";
+  decisionReason: string;
+  intent: string;
+  fromAgent: string | null;
+  toAgent: string;
+  turnSeq: number;
+  estimatedTokens: number;
+  maxTokens: number;
+}
+
+/** The brief exactly as one turn's engine received it (ADR 0057). */
+export async function fetchSentHandoffBrief(threadId: string, turnSeq: number, fellBack = false): Promise<SentHandoffBrief> {
+  return apiJson<SentHandoffBrief>(
+    `/api/threads/${encodeURIComponent(threadId)}/handoffs/${turnSeq}${fellBack ? "?fellBack=1" : ""}`
+  );
 }
 
 /** Re-attaches to a run that is still executing on the server (e.g. after an app reload). */
@@ -1327,8 +1400,29 @@ export async function fetchAccounts(): Promise<AccountSnapshot[]> {
   return (await apiJson<{ accounts: AccountSnapshot[] }>("/api/accounts")).accounts ?? [];
 }
 
+export interface BackgroundSpendRow {
+  agent: string;
+  kind: string;
+  calls: number;
+  /** Null when no call reported its tokens. */
+  tokens: number | null;
+  models: string[];
+}
+
+/** The hub's own model calls today, by engine and kind. */
+export async function fetchBackgroundSpend(): Promise<BackgroundSpendRow[]> {
+  return (await apiJson<{ rows: BackgroundSpendRow[] }>("/api/usage/background")).rows;
+}
+
 export async function refreshAccount(agent: AccountAgentId): Promise<AccountSnapshot> {
   return apiJson<AccountSnapshot>(`/api/accounts/${agent}/refresh`, { method: "POST" });
+}
+
+export function setAutoStart(agent: AccountAgentId, enabled: boolean) {
+  return apiJson<AccountSnapshot>(`/api/accounts/${agent}/reset-check`, {
+    method: "PUT",
+    body: JSON.stringify({ enabled, automatic: true, includedOnly: enabled, personalQuotaProfile: agent === "codex" && enabled })
+  });
 }
 
 export async function saveAccountSelection(
@@ -1554,8 +1648,12 @@ export async function followAutoRuns(onState: (state: AutoRunState) => void, sig
 
 type WithState<T> = T & { state?: AutoRunState };
 
-export async function startAutoRuns(payload: { accounts?: number[]; dryRun?: boolean } = {}) {
-  return apiJson<WithState<{ runs: { id: string; slot: number }[]; skipped: string[] }>>("/api/auto-runs/start", {
+/**
+ * One Start click. `max: 1` is "Run next" (one run on the next free seat), `findingId` is Run
+ * on one finding, and neither is "Start all". The checks arrive over the state stream.
+ */
+export async function startAutoRuns(payload: { accounts?: number[]; findingId?: number; max?: 1; dryRun?: boolean } = {}) {
+  return apiJson<WithState<{ runs: { id: string; slot: number }[]; skipped: string[]; reasons?: AutoRunStartReason[] }>>("/api/auto-runs/start", {
     method: "POST",
     body: JSON.stringify(payload)
   });
@@ -1609,7 +1707,7 @@ export async function setAutoRunCap(cap: number) {
 }
 
 /** "This got in my way" (ADR 0032, slice 2): one finding for the auto-run queue. */
-export async function reportFriction(payload: { note: string; route: string; view?: string; width?: number; theme?: string }) {
+export async function reportFriction(payload: { note: string; route: string; view?: string; width?: number; theme?: string; threadId?: string; messageId?: string }) {
   return apiJson<{ finding: AutoRunFindingView; created: boolean }>("/api/findings/friction", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1878,5 +1976,62 @@ export async function decideRepoGuard(messageId: string, itemId: string, decisio
   return apiJson("/api/repo-guard/decide", {
     method: "POST",
     body: JSON.stringify({ messageId, itemId, decision })
+  });
+}
+
+// ---------------------------------------------------------------------------
+// End-of-Walk Say-Back (ADR 0042 decision 8)
+
+export async function fetchSayBack(threadId: string): Promise<SayBackState> {
+  return apiJson(`/api/threads/${encodeURIComponent(threadId)}/say-back`);
+}
+
+export async function startSayBack(threadId: string): Promise<SayBackCard> {
+  const data = await apiJson<{ card: SayBackCard }>(`/api/threads/${encodeURIComponent(threadId)}/say-back`, {
+    method: "POST",
+    body: "{}"
+  });
+  return data.card;
+}
+
+export async function sayBackAction(threadId: string, action: "file" | "revert", key: string): Promise<SayBackCard> {
+  const data = await apiJson<{ card: SayBackCard }>(
+    `/api/threads/${encodeURIComponent(threadId)}/say-back/${action}`,
+    { method: "POST", body: JSON.stringify({ key }) }
+  );
+  return data.card;
+}
+
+// ---------------------------------------------------------------------------
+// The Sunday review (ADR 0042 decisions 8 and 10)
+
+export async function fetchBrainDigest(force = false): Promise<DigestView> {
+  return apiJson(`/api/brain/digest${force ? "?force=1" : ""}`);
+}
+
+export async function markBrainDigestSeen(shown: number): Promise<void> {
+  await apiJson("/api/brain/digest/seen", { method: "POST", body: JSON.stringify({ shown }) });
+}
+
+export async function brainDigestAction(id: string, action: "accept" | "edit" | "drop", statement?: string): Promise<DigestView> {
+  return apiJson(`/api/brain/digest/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    body: JSON.stringify(statement !== undefined ? { statement } : {})
+  });
+}
+
+export async function undoBrainDigestAction(actionId: string): Promise<DigestView> {
+  return apiJson("/api/brain/digest/undo", { method: "POST", body: JSON.stringify({ actionId }) });
+}
+
+export type ClaudeStatus = {
+  state: "unavailable" | "ready" | "confirm" | "missing" | "blocked" | "waiting" | "unknown";
+  id?: string; url?: string; sent?: boolean; expires?: number; email?: string; failure?: string;
+};
+
+export function claudeConnection(owner: string, action: string, id?: string, value?: string) {
+  return apiJson<ClaudeStatus>("/api/accounts/claude/connection", {
+    method: "POST", cache: "no-store", referrerPolicy: "same-origin", redirect: "error", signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ owner, action, id, value })
   });
 }

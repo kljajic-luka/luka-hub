@@ -724,7 +724,7 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     expect(findings.get(1)?.outcome).toMatch(/was held: The agent found nothing to change/);
   });
 
-  it("sweeps main with the QA kit before a batch, queues what it finds, and skips the same main next time", async () => {
+  it("the QA kit's sweep of main queues what it finds and skips the same main next time; a start never runs it", async () => {
     const m = fakeShell({
       numstat,
       on: (cmd, args) => {
@@ -749,6 +749,12 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     const findings = seedFindings(0);
     const agent = fakeTurn((input) => writes(goodResult, input.prompt.includes("F2:") ? goodQaProof : goodProof)(input));
     const runner = fixture(m.shell, agent.turn, { slots: [1, 3], findings, qaSweep: true, dryRun: true });
+    const sweepTree = path.join(runner.autoRunDir, "sweep", "tree");
+    const sweeps = () => m.calls.filter((c) => c.cmd === "node" && c.args[0] === "ops/qa/shots.mjs" && c.cwd === sweepTree).length;
+    // Start does not wait for the sweep (agents plan, slice a): with nothing queued it starts nothing.
+    expect((await runner.startBatch([1, 3], 3)).reasons.map((r) => r.code)).toEqual(["empty_queue", "empty_queue"]);
+    expect(sweeps()).toBe(0);
+    expect(await runner.sweepMain()).toMatchObject({ status: "done", created: 2 });
     const batch = await runner.startBatch([1, 3], 3);
     // Both the 404 (vitest) and the contrast issue (browser/qa-script) are claimed now.
     expect(batch.runs).toHaveLength(2);
@@ -760,23 +766,28 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     expect(runner.lastSweep()).toMatchObject({ status: "done", sha: "main111", issues: 2, created: 2 });
     expect(findings.counts()).toMatchObject({ waitingForBrowser: 0 });
     // The sweep ran in its own detached checkout of origin/main, which is gone again.
-    const sweepTree = path.join(runner.autoRunDir, "sweep", "tree");
     expect(worktreeAdds(m).some((c) => c.args.includes("--detach") && c.args.includes(sweepTree) && c.args.includes("origin/main"))).toBe(true);
     expect(m.calls.some((c) => c.cmd === "git" && c.args[0] === "worktree" && c.args[1] === "remove" && c.args.includes(sweepTree))).toBe(true);
     await batch.done;
-    const sweeps = () => m.calls.filter((c) => c.cmd === "node" && c.args[0] === "ops/qa/shots.mjs" && c.cwd === sweepTree).length;
     expect(sweeps()).toBe(1);
-    await (await runner.startBatch([1], 3)).done;
+    await runner.sweepMain();
     expect(sweeps()).toBe(1);
   });
 
-  it("a failed sweep never blocks the batch", async () => {
+  it("a failed sweep is recorded with its reason and blocks nothing", async () => {
     const m = fakeShell({ numstat, on: (cmd) => (cmd === "node" ? { code: 1, stderr: "no Chrome" } : undefined) });
     const runner = fixture(m.shell, fakeTurn(writes()).turn, { qaSweep: true, dryRun: true });
+    expect(await runner.sweepMain()).toMatchObject({ status: "failed", reason: expect.stringMatching(/no shots\.json \(exit 1\): no Chrome/) });
     const batch = await runner.startBatch([1], 3);
     expect(batch.runs).toHaveLength(1);
-    expect(runner.lastSweep()).toMatchObject({ status: "failed", reason: expect.stringMatching(/no shots\.json \(exit 1\): no Chrome/) });
     await batch.done;
+  });
+
+  it("the command line's batch still lets the QA kit look at main first", async () => {
+    const m = fakeShell({ numstat, on: (cmd) => (cmd === "node" ? { code: 1, stderr: "no Chrome" } : undefined) });
+    const runner = fixture(m.shell, fakeTurn(writes()).turn, { qaSweep: true, dryRun: true });
+    await runner.runAll([1], 3);
+    expect(runner.lastSweep()?.status).toBe("failed");
   });
 
   it("a steer on a stopped run takes its finding back with a new token", async () => {

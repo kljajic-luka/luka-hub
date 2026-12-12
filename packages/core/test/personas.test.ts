@@ -94,6 +94,9 @@ describe("Claude persona turns", () => {
     const args = adapter.buildArgs({ prompt: "hi" });
     expect(args[args.indexOf("--permission-mode") + 1]).toBe("plan");
     expect(args).not.toContain("--tools");
-    expect(args).not.toContain("Read(**/.env)");
+    // The `.hub/` read block is the persona's own; secret `.env` reads are denied on every
+    // turn since second brain Slice 4 (ADR 0042 decision 12).
+    expect(args).not.toContain("Read(**/.hub/**)");
+    expect(args).toContain("Read(**/.env)");
   });
 });
