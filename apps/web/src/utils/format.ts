@@ -184,6 +184,8 @@ export function formatModelBadge(model?: string | null, effort?: string | null):
     label = raw
       .replace(/^gemini-pro-orchestrator(?:-([a-z]+))?$/i, (_, t) => (t ? `Orchestrator ${t}` : "Orchestrator"))
       .replace(/-(low|medium|high|xhigh|max)$/i, "")
+      // The id the CLI answers with: "claude-haiku-5-5" or "claude-haiku-5-5-20260901" is "Haiku 5.5".
+      .replace(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/i, (_, name, major, minor) => `${name} ${major}${minor ? `.${minor}` : ""}`)
       .replace(/-/g, " ")
       .replace(/\b\w/g, (c) => c.toUpperCase());
   }

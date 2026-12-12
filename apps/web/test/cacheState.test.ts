@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ThreadCacheState, ThreadRecord } from "../src/types.ts";
 import { cacheBreakText, formatTokensShort, resolveCacheView } from "../src/utils/cacheState.ts";
+import { formatModelBadge } from "../src/utils/format.ts";
 
 const T0 = Date.parse("2026-12-12T12:00:00Z");
 const cache = (over: Partial<ThreadCacheState> = {}): ThreadCacheState => ({
@@ -51,6 +52,11 @@ describe("warm or cold", () => {
     expect(text("compaction")).toContain("compacted");
     expect(text("unknown")).toContain("no change");
     expect(cacheBreakText(null, 3300)).toBeNull();
+  });
+
+  it("names the model that answered the way the picker does", () => {
+    expect(["claude-haiku-5-5", "claude-haiku-5-5-20260901", "claude-fable-6", "claude-opus-5-5-medium", "haiku", "gpt-6.2-sol", "gemini-4-neon"].map((m) => formatModelBadge(m)))
+      .toEqual(["Haiku 5.5", "Haiku 5.5", "Fable 6", "Opus 5.5", "Haiku 5.5", "Gpt 6.2 Sol", "Gemini 4 Neon"]);
   });
 
   it("shortens token counts", () => {
