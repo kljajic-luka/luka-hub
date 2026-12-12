@@ -1,4 +1,4 @@
-/* global window, document, performance, MutationObserver, requestAnimationFrame, Response, ReadableStream, Event, getComputedStyle */
+/* global console, window, document, performance, setTimeout, MutationObserver, requestAnimationFrame, Response, ReadableStream, Event, getComputedStyle */
 // ADR 0058 slice 4, part of reproduce.mjs: one shared watch, coming back, and reading while files
 // change. The observer of reproduce.mjs checks every commit, mutation and frame meanwhile.
 import assert from "node:assert/strict";
@@ -236,6 +236,14 @@ export async function liveReview(browser, root, { observe, helpers, truth, seeds
     await page.evaluate("qa.stall = false");
     await agrees();
     assert.equal(await page.evaluate("qa.zero"), 0, "a false zero");
+
+    // A writer that never pauses: no capture can be whole. The last complete list stays and says it is old.
+    const racing = Date.now() + 4000;
+    let writes = 0;
+    while (Date.now() < racing) { write(name(5), "race\n".repeat(1 + (writes++ % 40))); await new Promise((r) => setTimeout(r, 15)); }
+    await agrees();
+    result.nonstopWrites = writes;
+    assert.equal(await page.evaluate("qa.zero"), 0, "a false zero while files keep changing");
 
     // 10. Generated histories: random edits, commits and stages against random reading.
     await page.evaluate("window.expectFiles = false");

@@ -27,6 +27,9 @@ export interface FeedOptions {
 
 /** Triggers this close together mean one thing happened: the page came back. */
 const TOGETHER_MS = 1000;
+/** Captures can lose to a writer this many times in a row before the page says so. */
+const RACES = 3;
+const RACE_MS = 400;
 /** A request older than this is a dead connection, not a slow capture. */
 const DEADLINE_MS = 20_000;
 
@@ -72,6 +75,7 @@ export class ChangesFeed {
   private lastStart = -Infinity;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
+  private races = 0;
   private reading = false;
   private pending = false;
   private stopped = false;
@@ -162,6 +166,21 @@ export class ChangesFeed {
       if (answer.changes) this.opts.check(answer.changes);
       this.mark = answer.mark;
       this.etag = answer.etag;
+      if (changes.raced && this.newest.changes?.uncommitted) {
+        // A writer moved the files under the capture. The last complete list stays, and says it is
+        // old once the writer keeps going. An empty page would be the one wrong answer.
+        this.end();
+        this.etag = null;
+        if (++this.races >= RACES) {
+          this.newest = { changes: this.newest.changes, error: "Files keep changing. Showing the last complete version." };
+          if (!this.reading && !this.pending) this.shown = this.newest;
+          this.emit();
+        }
+        clearTimeout(this.retry);
+        this.retry = setTimeout(() => { if (this.opts.visible()) void this.request({ explicit: inherited }); }, this.races < RACES ? RACE_MS : 2000);
+        return;
+      }
+      this.races = 0;
       if (!changes.error) {
         this.failures = 0;
         clearTimeout(this.retry);

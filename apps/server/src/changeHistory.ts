@@ -122,6 +122,8 @@ export interface TurnReview {
 
 const dirs = (state: HistoryState | null) => new Set(
   [state?.start, state?.latest, state?.last?.capture, state?.turn?.capture].flatMap(c => c ? [c.dir] : []));
+/** `freeze.py` says this when a writer moved the files under it. Only another try can help. */
+const RACED = "Checkout changed during capture. Retry.";
 const message = (error: unknown) => error instanceof GitError ? error.message : "Could not capture this checkout.";
 const view = (id: string, capturedAt: number, c: Comparison | undefined): ComparisonView => ({
   id, capturedAt, files: c?.files ?? [], totalAdditions: c?.totalAdditions ?? 0, totalDeletions: c?.totalDeletions ?? 0
@@ -409,7 +411,7 @@ export class ChangeHistory {
     const state = threadId ? this.store.get(threadId) : null;
     const body = {
       workspaceId: s.workspaceId, threadId, generation,
-      error: error ?? replaced ?? null, uncommitted,
+      error: error ?? replaced ?? null, ...(error === RACED ? { raced: true } : {}), uncommitted,
       thread: threadId ? await this.threadScope(s, state, before, live, error, opts.legacy) : null,
       last: threadId ? await this.turnScope(s, state) : null,
       branch: opts.branch ? branchScope(s, live, error, opts.branch) : null
@@ -500,6 +502,8 @@ export interface Publication {
   revision: number;
   capturedAt: number;
   error: string | null;
+  /** The error is a lost race with a writer, and the next capture will most likely be whole. */
+  raced?: boolean;
   uncommitted: ReturnType<Reviews["describe"]> | null;
   thread: ThreadScope | null;
   last: TurnScope | null;

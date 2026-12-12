@@ -135,6 +135,27 @@ describe("asking", () => {
     expect(asked).toHaveLength(3);
   });
 
+  it("keeps the last complete list while a writer wins the race, and says so when it goes on", async () => {
+    const { feed, asked, names } = setup();
+    feed.wake();
+    await asked[0]!.answer({ changes: pub(1, ["a"]) });
+    const raced = pub(2, [], { uncommitted: null, raced: true, error: "Checkout changed during capture. Retry." });
+    feed.dirty("e:2");
+    for (const n of [1, 2]) {
+      await asked[n]!.answer({ changes: raced, mark: "e:2" });
+      expect(feed.state()).toEqual({ changes: expect.objectContaining({ revision: 1 }), pending: false });
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    await asked[3]!.answer({ changes: raced, mark: "e:2" });
+    expect(feed.state()).toMatchObject({ error: expect.stringContaining("last complete"), changes: { revision: 1 } });
+    feed.dirty("e:3");
+    await asked[4]!.answer({ changes: pub(3, ["a", "b"]), mark: "e:3" });
+    expect(names()).toEqual(["a", "b"]);
+    expect(feed.state().error).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(asked).toHaveLength(5);
+  });
+
   it("asks for readable captures when the hub dropped the newest, not when it dropped an old one", async () => {
     const { feed, asked } = setup();
     feed.wake();
