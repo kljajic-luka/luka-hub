@@ -235,6 +235,9 @@ export function applyStreamEventToMessage(
   ev: StreamEvent,
   receivedAt = Date.now()
 ): StreamReduceResult {
+  if (ev.type === "outputs" && Array.isArray(ev.data.outputs)) {
+    return { msg: { ...msg, metadata: { ...msg.metadata, outputs: ev.data.outputs as RunOutputRecord[] } } };
+  }
   if (ev.type === "handoff.seam.prepared") {
     const { syncMode, decisionReason, intent } = ev.data;
     if (

@@ -622,14 +622,16 @@ export function InspectorPanel({
                     </div>
                     <div className="space-y-2.5">
                       {group.outputs.map((out) => (
-                        <div key={out.id}>
+                        <div key={out.relPath}>
                           <OutputCard output={out} onOpen={onOpenOutput} />
                           {onSendFeedback && (
                             <button
                               type="button"
                               data-craft="send-feedback"
+                              disabled={out.generating || out.missing}
+                              aria-hidden={out.generating || out.missing}
                               onClick={() => onSendFeedback(out)}
-                              className="btn btn-ghost btn-sm mt-1 min-h-[44px] px-2 lg:min-h-0"
+                              className="btn btn-ghost btn-sm mt-1 min-h-[44px] px-2 disabled:invisible lg:min-h-0"
                             >
                               Send feedback on this
                             </button>

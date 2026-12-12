@@ -149,7 +149,7 @@ export interface RunGroup {
   outputs: RunOutputRecord[];
 }
 
-/** Files drill-in: outputs grouped by run, newest run first, newest file first inside a run. */
+/** Files drill-in: outputs grouped by run, newest run first, stable path order within a run, including before indexing. */
 export function groupOutputsByRun(
   outputs: ReadonlyArray<RunOutputRecord>,
   runTitle: (output: RunOutputRecord) => string | null
@@ -172,7 +172,7 @@ export function groupOutputsByRun(
   }
   const list = [...groups.values()];
   for (const g of list) {
-    g.outputs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    g.outputs.sort((a, b) => b.relPath.localeCompare(a.relPath));
     if (!g.title) g.title = g.outputs[0]!.title;
   }
   return list.sort((a, b) => b.at.localeCompare(a.at));
