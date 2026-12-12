@@ -49,10 +49,10 @@ describe("lanes", () => {
 });
 
 describe("Claude's headroom", () => {
-  it("keeps 40% of the 5-hour window and 20% of the week for Luka and the reviews", () => {
-    expect(claudeRoom(reading(0.6, 0.8), NOW).ok).toBe(true);
-    expect(claudeRoom(reading(0.65, 0.1), NOW)).toMatchObject({ ok: false, reason: expect.stringMatching(/5-hour window has 35% left \(a run needs 40%\)/) });
-    expect(claudeRoom(reading(0.1, 0.85), NOW)).toMatchObject({ ok: false, reason: expect.stringMatching(/weekly window has 15% left/) });
+  it("uses both windows until exhaustion", () => {
+    expect(claudeRoom(reading(0.999, 0.999), NOW).ok).toBe(true);
+    expect(claudeRoom(reading(1, 0.1), NOW)).toMatchObject({ ok: false, reason: expect.stringMatching(/5-hour window has 0% left/) });
+    expect(claudeRoom(reading(0.1, 1), NOW)).toMatchObject({ ok: false, reason: expect.stringMatching(/weekly window has 0% left/) });
   });
 
   it("a window that has reset since the reading counts as full", () => {
@@ -194,9 +194,9 @@ describe("a run on the Claude lane", () => {
     expect(costs.claudeTokens.input).toBe(1000);
   });
 
-  it("does not start while Luka needs the window, and a used-up limit pauses it until the reset", async () => {
-    const low = runnerWith(claudeLane(fakeTurn(writes()).turn, { quota: () => reading(0.7, 0.1) }));
-    expect((await low.runner.startBatch([CLAUDE_SLOT], 3)).skipped).toEqual([expect.stringMatching(/^Claude: the Claude 5-hour window has 30% left/)]);
+  it("does not start with an exhausted window, and a used-up limit pauses it until the reset", async () => {
+    const low = runnerWith(claudeLane(fakeTurn(writes()).turn, { quota: () => reading(1, 0.1) }));
+    expect((await low.runner.startBatch([CLAUDE_SLOT], 3)).skipped).toEqual([expect.stringMatching(/^Claude: the Claude 5-hour window has 0% left/)]);
 
     let quota = reading(0.1, 0.1);
     const turn = fakeTurn(() => {

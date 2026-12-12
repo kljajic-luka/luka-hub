@@ -38,17 +38,17 @@ describe("reading and judging a quota", () => {
     expect(r.group).toBe("Gemini Models");
     expect(r.limiting).toBe("5h");
     expect(r.headroom).toBeCloseTo(0.25);
-    expect(readingFromUsage(JSON.parse(usage(0.13, 0.9)), "Gemini 4 Hydrogen", now)).toMatchObject({ limiting: "week" });
+    expect(readingFromUsage(JSON.parse(usage(0, 0.9)), "Gemini 4 Hydrogen", now)).toMatchObject({ limiting: "week" });
     expect(readingFromUsage({}, "Gemini 4 Hydrogen", now)).toBeNull();
   });
 
-  it("asks for 20% in the limiting window and says which window and when it resets", () => {
-    expect(MIN_QUOTA_HEADROOM).toBe(0.2);
-    expect(quotaRoom(readingFromUsage(JSON.parse(usage(0.2, 0.5)), "Gemini 4 Hydrogen", now)!).ok).toBe(true);
-    const low = quotaRoom(readingFromUsage(JSON.parse(usage(0.13, 0.9)), "Gemini 4 Hydrogen", now)!);
+  it("requires some quota in the limiting window and says which window and when it resets", () => {
+    expect(MIN_QUOTA_HEADROOM).toBe(0);
+    expect(quotaRoom(readingFromUsage(JSON.parse(usage(0.001, 0.5)), "Gemini 4 Hydrogen", now)!).ok).toBe(true);
+    const low = quotaRoom(readingFromUsage(JSON.parse(usage(0, 0.9)), "Gemini 4 Hydrogen", now)!);
     expect(low.ok).toBe(false);
-    expect(low.reason).toBe("the Gemini Models weekly window has 13% left (a run needs 20%), it resets 2026-12-13T10:00:00.000Z");
-    expect(quotaRoom(readingFromUsage(JSON.parse(usage(0.9, 0.1)), "Gemini 4 Hydrogen", now)!).reason).toMatch(/^the Gemini Models 5-hour window has 10% left/);
+    expect(low.reason).toBe("the Gemini Models weekly window has 0% left, it resets 2026-12-13T10:00:00.000Z");
+    expect(quotaRoom(readingFromUsage(JSON.parse(usage(0.9, 0)), "Gemini 4 Hydrogen", now)!).reason).toMatch(/^the Gemini Models 5-hour window has 0% left/);
   });
 
   it("shows what a run spent per window, and ignores a window that reset in between", () => {
@@ -153,31 +153,31 @@ function setup(readings: Record<number, () => { code: number; stdout?: string } 
 const ok = (week: number, fiveHour: number) => () => ({ code: 0, stdout: usage(week, fiveHour) });
 
 describe("the per-account headroom check", () => {
-  it("skips an account under 20% in its limiting window while the other still claims", async () => {
+  it("skips an account with nothing left in its limiting window while the other still claims", async () => {
     const agent = fakeTurn(writes());
-    const { runner, findings, usageCalls } = setup({ 1: ok(0.8, 0.4), 3: ok(0.13, 0.9) }, agent.turn);
+    const { runner, findings, usageCalls } = setup({ 1: ok(0.8, 0.4), 3: ok(0, 0.9) }, agent.turn);
     const batch = await runner.startBatch([1, 3], 3);
     expect(batch.runs.map((r) => r.slot)).toEqual([1]);
-    expect(batch.skipped).toEqual(["A3: the Gemini Models weekly window has 13% left (a run needs 20%), it resets 2026-12-13T10:00:00.000Z, so it did not start."]);
+    expect(batch.skipped).toEqual(["A3: the Gemini Models weekly window has 0% left, it resets 2026-12-13T10:00:00.000Z, so it did not start."]);
     expect(usageCalls.slice(0, 2)).toEqual([1, 3]);
     await batch.done;
     // One finding was claimed, the rest stay in the queue for the account that waits.
     expect(findings.counts().queued).toBeGreaterThanOrEqual(1);
-    expect(runner.lastQuota(3)?.headroom).toBeCloseTo(0.13);
+    expect(runner.lastQuota(3)?.headroom).toBeCloseTo(0);
   });
 
-  it("looks at the 5-hour window too, and a slot with 20% exactly starts", async () => {
+  it("looks at the 5-hour window too, and a slot with 1% left starts", async () => {
     const agent = fakeTurn(writes());
-    const { runner } = setup({ 1: ok(0.9, 0.1), 3: ok(0.2, 0.2) }, agent.turn);
+    const { runner } = setup({ 1: ok(0.9, 0), 3: ok(0.01, 0.01) }, agent.turn);
     const batch = await runner.startBatch([1, 3], 3);
     expect(batch.runs.map((r) => r.slot)).toEqual([3]);
-    expect(batch.skipped[0]).toMatch(/^A1: the Gemini Models 5-hour window has 10% left/);
+    expect(batch.skipped[0]).toMatch(/^A1: the Gemini Models 5-hour window has 0% left/);
     await batch.done;
   });
 
   it("starts nothing and claims nothing when every account is low", async () => {
     const agent = fakeTurn(writes());
-    const { runner, findings } = setup({ 1: ok(0.05, 0.9), 3: ok(0.9, 0.05) }, agent.turn);
+    const { runner, findings } = setup({ 1: ok(0, 0.9), 3: ok(0.9, 0) }, agent.turn);
     const batch = await runner.startBatch([1, 3], 3);
     expect(batch.runs).toEqual([]);
     expect(batch.skipped).toHaveLength(2);
@@ -230,9 +230,9 @@ describe("the per-account headroom check", () => {
 
   it("a single run on a low account is refused the same way", async () => {
     const agent = fakeTurn(writes());
-    const { runner, findings } = setup({ 1: ok(0.1, 0.9) }, agent.turn);
+    const { runner, findings } = setup({ 1: ok(0, 0.9) }, agent.turn);
     await expect(runner.runOne(1, "")).rejects.toThrow(RunnerError);
-    await expect(runner.runOne(1, "")).rejects.toThrow(/has 10% left/);
+    await expect(runner.runOne(1, "")).rejects.toThrow(/has 0% left/);
     expect(findings.counts().claimed).toBe(0);
   });
 });

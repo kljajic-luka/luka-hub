@@ -19,6 +19,7 @@ export * from "./orchestrator.js";
 export * from "./threadModel.js";
 export * from "./adapters/codexAppServer.js";
 export * from "./adapters/codexAdapter.js";
+export { codexAccountKey, CODEX_AHEAD_MAX_CHILDREN, CODEX_AHEAD_MAX_WAIT_MS, type CodexAheadDropReason } from "./adapters/codexAhead.js";
 export * from "./brain/sanitize.js";
 export * from "./brain/brainCore.js";
 export * from "./brain/brainFts.js";

@@ -6,8 +6,8 @@ import { parseAgyUsage, quotaGroupForModel, type ClaudeRateLimitSnapshot } from 
  * Reset epochs are never guessed across: a reset boundary yields `reset` / `unknown`.
  */
 
-/** A slot with less than this share left in its limiting window does not start a run. */
-export const MIN_QUOTA_HEADROOM = 0.2;
+/** Exclusive floor. Every positive share is usable (ADR 0059). */
+export const MIN_QUOTA_HEADROOM = 0;
 const RESET_SHIFT_MS = 60_000;
 
 export interface QuotaWindowReading {
@@ -33,9 +33,7 @@ function buildQuotaReading(group: string, windows: QuotaWindowReading[], at: str
   let headroom = 1;
   let limiting: QuotaReading["limiting"] = null;
   for (const w of windows) {
-    // Rounded: providers report what is used, and 1 - (1 - 0.2) is 0.19999999999999996, which
-    // would turn away an account with exactly the 20% a run needs.
-    const left = Math.round((1 - w.usedFraction) * 10_000) / 10_000;
+    const left = 1 - w.usedFraction;
     if (limiting === null || left < headroom) {
       headroom = left;
       limiting = w.window;
@@ -73,25 +71,19 @@ const WINDOW_WORDS = { "5h": "5-hour", week: "weekly" } as const;
 
 /** Whether the account has room to start a run, and the plain reason when it does not. */
 export function quotaRoom(reading: QuotaReading, min = MIN_QUOTA_HEADROOM): { ok: boolean; reason?: string } {
-  if (reading.headroom >= min) return { ok: true };
+  if (reading.headroom > min) return { ok: true };
   const left = Math.round(reading.headroom * 100);
   const window = reading.limiting ? WINDOW_WORDS[reading.limiting] : "quota";
   const resets = reading.windows.find((w) => w.window === reading.limiting)?.resetsAt;
-  return { ok: false, reason: `the ${reading.group} ${window} window has ${left}% left (a run needs ${Math.round(min * 100)}%)${resets ? `, it resets ${resets}` : ""}` };
+  return { ok: false, reason: `the ${reading.group} ${window} window has ${left}% left${resets ? `, it resets ${resets}` : ""}` };
 }
 
-/** The Claude lane starts with at least this much of the 5-hour window left: its review and Luka need the rest. */
-export const MIN_CLAUDE_FIVE_HOUR = 0.4;
-
-/**
- * Whether the Claude lane may start. Claude is the engine Luka uses himself, so the bar for its
- * 5-hour window is higher. A window whose reset has passed since the reading counts as full.
- */
+/** A window whose reset has passed since the reading counts as full. */
 export function claudeRoom(reading: QuotaReading, now: Date): { ok: boolean; reason?: string; blocking?: { window: "5h" | "week"; left: number; min: number } } {
   for (const w of reading.windows) {
     if (w.resetsAt && Date.parse(w.resetsAt) <= now.getTime()) continue;
-    const min = w.window === "5h" ? MIN_CLAUDE_FIVE_HOUR : MIN_QUOTA_HEADROOM;
-    const left = Math.round((1 - w.usedFraction) * 10_000) / 10_000;
+    const min = MIN_QUOTA_HEADROOM;
+    const left = 1 - w.usedFraction;
     const room = quotaRoom({ ...reading, headroom: left, limiting: w.window }, min);
     if (!room.ok) return { ...room, blocking: { window: w.window, left, min } };
   }

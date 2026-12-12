@@ -1404,10 +1404,10 @@ export async function refreshAccount(agent: AccountAgentId): Promise<AccountSnap
   return apiJson<AccountSnapshot>(`/api/accounts/${agent}/refresh`, { method: "POST" });
 }
 
-export function setResetCheck(agent: AccountAgentId, enabled: boolean) {
+export function setAutoStart(agent: AccountAgentId, enabled: boolean) {
   return apiJson<AccountSnapshot>(`/api/accounts/${agent}/reset-check`, {
     method: "PUT",
-    body: JSON.stringify({ enabled, automatic: false })
+    body: JSON.stringify({ enabled, automatic: true, includedOnly: enabled, personalQuotaProfile: agent === "codex" && enabled })
   });
 }
 

@@ -131,7 +131,7 @@ function serviceFixture(
 
 describe("start reasons (agents plan, slice a)", () => {
   it("gives every refusal its own code from its own guard, and keeps the sentences for the command line", async () => {
-    const m = shellWith({ quota: { 1: usage(0.13, 0.9) } });
+    const m = shellWith({ quota: { 1: usage(0, 0.9) } });
     const runner = runnerFixture(m.shell, fakeTurn(untilKilled).turn, { signedIn: [1], findings: seedFindings(0) });
     // Not signed in, and a window under its minimum.
     const first = await runner.startBatch([1, 3], 3);
@@ -141,9 +141,9 @@ describe("start reasons (agents plan, slice a)", () => {
       {
         slot: 1,
         code: "low_quota",
-        text: "A1: the Gemini Models weekly window has 13% left (a run needs 20%), it resets 2026-12-13T10:00:00.000Z, so it did not start.",
+        text: "A1: the Gemini Models weekly window has 0% left, it resets 2026-12-13T10:00:00.000Z, so it did not start.",
         until: "2026-12-13T10:00:00.000Z",
-        quota: { leftPercent: 13, neededPercent: 20, window: "week" }
+        quota: { leftPercent: 0, neededPercent: 0, window: "week" }
       },
       { slot: 3, code: "not_signed_in", text: "A3 is not signed in." }
     ]);
@@ -175,17 +175,17 @@ describe("start reasons (agents plan, slice a)", () => {
       at: now.toISOString(),
       group: "Claude",
       windows: [
-        { window: "5h" as const, usedFraction: 0.88, resetsAt: "2026-12-12T19:18:00.000Z" },
+        { window: "5h" as const, usedFraction: 1, resetsAt: "2026-12-12T19:18:00.000Z" },
         { window: "week" as const, usedFraction: 0.3, resetsAt: "2026-12-15T10:00:00.000Z" }
       ],
-      headroom: 0.12,
+      headroom: 0,
       limiting: "5h" as const
     };
     const claude = claudeLane(fakeTurn(writes()).turn, { quota: () => reading });
     const runner = runnerFixture(shellWith().shell, fakeTurn(writes()).turn, { claude, now: () => now });
     const batch = await runner.startBatch([CLAUDE_SLOT], 3);
     expect(batch.reasons).toEqual([
-      expect.objectContaining({ slot: CLAUDE_SLOT, code: "low_quota", until: "2026-12-12T19:18:00.000Z", quota: { leftPercent: 12, neededPercent: 40, window: "5h" } })
+      expect.objectContaining({ slot: CLAUDE_SLOT, code: "low_quota", until: "2026-12-12T19:18:00.000Z", quota: { leftPercent: 0, neededPercent: 0, window: "5h" } })
     ]);
   });
 
@@ -228,7 +228,7 @@ describe("start reasons (agents plan, slice a)", () => {
         if (cmd === "agy" && args[0] === "usage") usageCalls.push(Number(/agy-accounts\/(\d)$/.exec(opts.env?.HOME ?? "")?.[1]));
         return undefined;
       },
-      quota: { 1: usage(0.05, 0.9), 3: usage(0.9, 0.9) }
+      quota: { 1: usage(0, 0.9), 3: usage(0.9, 0.9) }
     });
     const reading = { at: new Date().toISOString(), group: "Claude", windows: [{ window: "5h" as const, usedFraction: 0.1, resetsAt: null }], headroom: 0.9, limiting: "5h" as const };
     const claude = claudeLane(fakeTurn(writes()).turn, { quota: () => reading });
@@ -399,14 +399,14 @@ describe("the start state (agents plan, slice a)", () => {
   it("judges the Claude seat by its last reading before any Start, so the next-seat line is true from the first look", async () => {
     const soon = new Date(Date.now() + 2 * 3_600_000).toISOString();
     const accounts = {
-      claudeQuotaSnapshot: () => ({ observedAt: new Date().toISOString(), windows: [{ window: "5h" as const, usedFraction: 0.88, resetsAt: soon }, { window: "week" as const, usedFraction: 0.3, resetsAt: soon }] }),
-      claudeFiveHourLeft: () => ({ left: 0.12, resetsAt: soon })
+      claudeQuotaSnapshot: () => ({ observedAt: new Date().toISOString(), windows: [{ window: "5h" as const, usedFraction: 1, resetsAt: soon }, { window: "week" as const, usedFraction: 0.3, resetsAt: soon }] }),
+      claudeFiveHourLeft: () => ({ left: 0, resetsAt: soon })
     } as unknown as AccountsService;
     const lane = claudeLane(fakeTurn(writes()).turn);
     const { service } = serviceFixture(shellWith().shell, fakeTurn(writes()).turn, { claudeLane: { configured: lane.configured, available: lane.available, turn: lane.turn }, accounts });
     const state = service.state();
     const claude = state.accounts.find((a) => a.slot === CLAUDE_SLOT)!;
-    expect(claude.quota).toMatchObject({ headroomPercent: 12, limiting: "5h", belowMinimum: true, neededPercent: 40 });
+    expect(claude.quota).toMatchObject({ headroomPercent: 0, limiting: "5h", belowMinimum: true, neededPercent: 0 });
     // A1 is next: Claude is first in the order and under its minimum.
     expect(state.nextSeat).toEqual({ slot: 1 });
   });

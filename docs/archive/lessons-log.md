@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-12 (moved by quota kickoff)
+
+- 2026-12-11: The updater's failed-build cleanup ran `git reset --hard` in the live folder assuming nothing else had touched it, while other sessions pull and switch branches there → before resetting a shared folder, check HEAD, branch and local edits are still as you left them, and name the commit you want instead of "whatever was there".
+
 ## 2026-12-12 (moved by Changes slice 2)
 
 - 2026-12-11: Picked the next ADR number from main only, and a PR branch already held it (0044) → before numbering an ADR, also check open and recent PRs for `docs/adr/NNNN`.

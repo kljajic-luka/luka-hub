@@ -1,7 +1,7 @@
 # 0057. Agents, usage and auto runs: nine decisions and the defaults
 
 - Date: 2026-12-12
-- Status: Accepted. Slice a ("Start tells the truth") is implemented; slices b to f follow, one pull request each.
+- Status: Accepted. Slices a, b and b2 are implemented; slices c to f follow, one pull request each.
 - Deciders: Luka (nine interactive answers, then the plan itself), Claude Code (the defaults below, which Luka can override)
 - Plan: [docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md](../ideas/2026-12-12-agents-usage-auto-runs-plan.md)
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
@@ -72,6 +72,16 @@ Luka can override any of these.
 - **`HUB_BRAIN_REFRESH=off`** stops a hub from rewriting the brain copies installed in the home folder. It exists for rehearsals on a scratch hub that uses the real sign-ins.
 - **Measured.** A real Claude to Codex switch takes 4.8 s to the first token: the brief 0.07 s, starting Codex 1.5 s, the model 3.2 s. A return to Claude answers in 1.7 s.
 - **Luka's answer on the pre-started process (AU04), 2026-12-12:** build it next as its own small slice, b2, before slice c. The next turn's Codex child is started ahead; every turn keeps its own child, guarded environment and sign-in check.
+
+## What slice b2 built
+
+- **Codex starts ahead.** The hub starts a thread's next `codex app-server` child before the turn: when a thread on Codex opens, when the last reply holds an open card whose Send menu lists Codex, and after each turn of such a thread. The child runs `initialize` and the sign-in check, then waits. It sends no prompt, so it spends no quota and needs no opt-in under ADR 0059.
+- **The guard is the same.** The turn builds its environment as before and takes the waiting child over only when the binary, the working folder and the whole guarded environment are equal. Any difference kills the child and the turn starts its own. The turn runs its own `account/read` in the child it uses, so the sign-in check still runs for every turn. A child belongs to one thread and serves one turn.
+- **Limits.** One waiting child per thread, two in all (the oldest goes), five minutes. It is also killed when the hub's usage read sees another sign-in and when the hub stops; it exits by itself if the hub dies.
+- **What is known before a turn.** Everything the environment depends on: the hub's own environment, the guard settings, the personal git identity and the folder. The one exception is a thread's first Edit turn, which creates the worktree it runs in: that turn starts as before.
+- **A limit of the sign-in check.** A running child answers `account/read` from memory, so it does not notice a sign-out or a new sign-in made in a terminal. The turn still runs on the ChatGPT sign-in that was checked, at most five minutes earlier.
+- **`HUB_CODEX_AHEAD=off`** turns it off.
+- **Measured** (real Codex CLI 0.175.0 on a scratch hub, request to engine start): 1,377 ms without a waiting child, 79 ms for a Codex turn after a Codex turn, 121 ms for "Send and continue on Codex" including the brief.
 
 ## Consequences
 

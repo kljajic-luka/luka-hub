@@ -144,11 +144,12 @@ describe("quota collector", () => {
     expect(pickClaudeReading(null, null, NOW)).toBeNull();
   });
 
-  it("closes the dispatch gate above 60% weekly Claude use or a low Google account", () => {
+  it("warns at low quota but gates dispatch only on exhaustion", () => {
     const claude = pickClaudeReading(parseStatusLineFile(statusLine), null, NOW);
     expect(quotaGate(claude, null)).toEqual({ open: true, reasons: [] });
     const heavy = { ...claude!, week: { window: "week" as const, usedFraction: 0.61, resetsAt: null } };
-    expect(quotaGate(heavy, null).reasons[0]).toMatch(/61% is above 60%/);
+    expect(quotaGate(heavy, null).open).toBe(true);
+    expect(quotaGate({ ...heavy, week: { ...heavy.week, usedFraction: 1 } }, null).open).toBe(false);
     expect(quotaGate(null, null).open).toBe(false);
     const agy = summarizeAgy(
       {
@@ -160,7 +161,7 @@ describe("quota collector", () => {
       NOW
     );
     expect(agy).toMatchObject({ account: "A2", low: true, worst: { group: "Gemini" } });
-    expect(quotaGate(claude, agy).reasons).toEqual(["Antigravity A2 is low"]);
+    expect(quotaGate(claude, agy).open).toBe(true);
   });
 
   it("reads both files and keys observations by reading time", () => {

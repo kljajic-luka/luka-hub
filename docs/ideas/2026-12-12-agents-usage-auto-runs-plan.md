@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a and b are built; slice b2 (Codex starts ahead, added by Luka's answer on 2026-12-12) is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b and b2 are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice c is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -106,8 +106,11 @@ Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
 - Today every Codex turn starts its own `codex app-server` child: spawn and initialize (28 to 434 ms), the `account/read` sign-in check (1.0 to 1.3 s) and `thread/start` (62 to 164 ms). From the request to the engine's start is about 1.5 s.
 - The hub starts the next turn's child ahead of time: when a thread on Codex opens, when the Send menu lists Codex, and after a Codex turn ends. The child runs initialize and the sign-in check and waits. The turn takes it over.
 - The guard does not change (ADR 0051, 0052): every turn has its own child, its own guarded environment and its own sign-in check. A child serves one turn of one thread and is never shared.
-- Limits: one waiting child per thread, two in total. A waiting child is killed after 5 minutes, when the inputs to its environment change, when the account changes and when the hub stops. It sends no prompt, so ADR 0056 holds.
+- Limits: one waiting child per thread, two in total. A waiting child is killed after 5 minutes, when the inputs to its environment change, when the account changes and when the hub stops. It sends no prompt, so it needs no opt-in (ADR 0059, which superseded ADR 0056).
 - Without a waiting child a turn starts as it does today.
+- As built: `packages/core/src/adapters/codexAhead.ts` keeps the waiting children, `apps/server/src/codexAhead.ts` says which threads get one. The turn compares the binary, the folder and the whole guarded environment with the child's, and runs its own `account/read` again in it (about 2 ms in a running child). The Send menu opens with no request, so the hub starts the child when the card arrives, not when the menu opens. A thread's first Edit turn creates its worktree and therefore starts as before.
+- A running child answers `account/read` from memory and does not notice a sign-out made in a terminal; the 5-minute limit and the hub's usage reads bound that. It reads `AGENTS.md` and `config.toml` again at every `thread/start`, so a waiting child never uses an old brain.
+- Measured on 2026-12-12 (real, request to engine start): 1,377 ms without a waiting child, 79 ms for a Codex turn after a Codex turn, 121 ms for "Send and continue on Codex" with the brief.
 
 ### 4. Out-of-usage card (`usageParser.ts`, `server.ts`, web)
 
@@ -191,7 +194,7 @@ Each slice ticks its own line in its pull request.
 
 - [x] a. Start tells the truth
 - [x] b. Switch like one agent
-- [ ] b2. Codex starts ahead
+- [x] b2. Codex starts ahead
 - [ ] c. Measure and clock
 - [ ] d. Guards
 - [ ] e. Engine chain and failover
@@ -416,4 +419,23 @@ Rules: every turn keeps its own Codex child, its own guarded environment and its
 Done when: with a waiting child, a rehearsed Codex turn reaches its engine start within 300 ms of the request; without one it starts as today; the sign-in check still runs for every turn.
 
 End with "Slice b2 is finished. Status: Finalized." and the kickoff for slice c.
+```
+
+### Slice c
+
+Written by the slice b2 session on 2026-12-12.
+
+```text
+Model and effort for this session: Opus 5.5, high. Set both before sending this.
+
+Run slice c of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Measure and clock").
+
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
+
+Scope: section 5 (first request per turn, cache-break detector, warm or cold, background spend meter, reset clock, the guard for hub-started turns) and the slice c row under "Slices b to f". Before building: print one real turn's raw usage per engine and confirm which fields give the first request, and read the window kickoff idea again so the clock fits it.
+Carried over from the last slices: ADR 0059 superseded ADR 0056 on 2026-12-12: the only prompts the hub sends on its own are the opt-in kickoffs ("Reply only OK"); read 0055, 0056 and 0059 before the clock, and reuse the reset scheduler in apps/server/src/quotaKickoff.ts instead of adding a second one. parseCodexRateLimits in codexAdapter.ts already accepts only 300 and 10080 minute windows, so check whether the "5h" label fix in section 5 is still needed. A Codex turn that resumes first sends an empty delta with a token count (thread/tokenUsage/updated), before the model answers: do not count it as the first request without checking. A Codex child may be started ahead of the turn (packages/core/src/adapters/codexAhead.ts); it sends no prompt, so it has no usage row. Each message keeps metadata.handoff; GET /api/threads/:id/handoffs/:turnSeq returns the stored brief; switchAgent on /api/chat/stream moves the thread with the turn; the warm windows are WARM_WINDOW_SEC in apps/server/src/handoff/router.ts (Claude 3,300 s, 270 s on credits, Codex 1,500 s, Antigravity never), so derive warm or cold from them. For slice d, not now: the low-quota banner says no other pool has room while Codex has room (section 4). ops/qa/rehearsals/codex-starts-ahead.mjs boots a scratch hub on the real sign-ins and times turns over the API; --fake-codex runs it for free on a scripted app-server. Real runs need the real HOME, USER and LOGNAME, CLAUDE_CONFIG_DIR=~/.claude-personal and HUB_BRAIN_REFRESH=off; run a real one once, at the end, after merging origin/main. Facts that expire: the Antigravity terms row is due 2026-12-14 and the ChatGPT plan row 2026-12-25.
+Rules: no prompt to any engine only to measure. Old usage rows are not rewritten. An engine whose first request cannot be read shows "not measured". A missed job is never replayed. Codex runs only on the personal ChatGPT sign-in; never read ~/.codex/auth.json or any token. Do not change auto-run code or touch the kill switch.
+Done when: a cold first request is visible per engine; the meter shows the hub's own calls; a fake-clock job fires once across a restart.
+
+End with "Slice c is finished. Status: Finalized." and the kickoff for slice d.
 ```

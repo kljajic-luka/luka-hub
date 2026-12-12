@@ -21,6 +21,14 @@ import {
 import { applyAgentGuards, editModeIdentityError } from "./agentGuards.js";
 import { CodexAppServer, CodexRpcError } from "./codexAppServer.js";
 import {
+  CODEX_AHEAD_MAX_CHILDREN,
+  CODEX_AHEAD_MAX_WAIT_MS,
+  CodexWaitingChildren,
+  codexAccountKey,
+  codexChildKey,
+  type CodexAheadDropReason
+} from "./codexAhead.js";
+import {
   collectStreamEvents,
   defaultCheckBinary,
   defaultSpawn,
@@ -42,7 +50,9 @@ import { classifyUsageSignal, formatCooldownLabel, scrubPersonalEnv } from "./us
  *
  * One app-server child per turn, so every turn runs with its own guarded env (git
  * identity, push guard). Threads live in Codex's own store, so the next turn resumes by
- * id (`conversationId`).
+ * id (`conversationId`). With `startAhead` on, the hub may start a thread's next child
+ * before the turn (`codexAhead.ts`); the turn takes it over only when it would have built
+ * the same child, and still runs its own sign-in check in it.
  */
 
 /** Luka's picks (2026-12-12): the default model and effort for hub threads. */
@@ -109,7 +119,17 @@ export interface CodexConfig {
   requestTimeoutMs?: number;
   /** How long Stop waits for Codex to confirm the interrupt before the child is killed. */
   interruptGraceMs?: number;
+  /**
+   * Starts a thread's next child ahead of time (ADR 0057, slice b2). Off unless set: only
+   * the live hub's entry point turns it on.
+   */
+  startAhead?: boolean | { maxWaitMs?: number; maxChildren?: number };
+  /** Why a waiting child was killed, for the hub's log. */
+  onAheadDrop?: (threadId: string, reason: CodexAheadDropReason) => void;
 }
+
+/** What a turn's child depends on, known before the turn. */
+export type CodexTurnInputs = Pick<AgentRequest, "threadId" | "cwd" | "executionMode" | "gitIdentity">;
 
 type QueueItem = { event: AgentEvent } | { end: true };
 
@@ -124,12 +144,95 @@ export class CodexAdapter implements AgentAdapter {
   private readonly spawnFn: SpawnLike;
   private readonly checkBinary: BinaryChecker;
   private readonly baseEnv: NodeJS.ProcessEnv;
+  private readonly ahead?: CodexWaitingChildren;
 
   constructor(private readonly config: CodexConfig = {}) {
     this.bin = config.bin?.trim() || "codex";
     this.spawnFn = config.spawnFn ?? defaultSpawn;
     this.checkBinary = config.checkBinary ?? defaultCheckBinary;
     this.baseEnv = config.baseEnv ?? process.env;
+    if (config.startAhead) {
+      const limits = typeof config.startAhead === "object" ? config.startAhead : {};
+      this.ahead = new CodexWaitingChildren({
+        maxWaitMs: limits.maxWaitMs ?? CODEX_AHEAD_MAX_WAIT_MS,
+        maxChildren: limits.maxChildren ?? CODEX_AHEAD_MAX_CHILDREN,
+        onDrop: config.onAheadDrop
+      });
+    }
+  }
+
+  /**
+   * Starts the next turn's child for this thread now: spawn, `initialize` and the sign-in
+   * check, then it waits (at most 5 minutes) and sends nothing. False when it is off or the
+   * turn could not run anyway (an Edit turn without a git identity).
+   */
+  startAhead(inputs: CodexTurnInputs): boolean {
+    if (!this.ahead || !inputs.threadId || editModeIdentityError(inputs.executionMode, inputs.gitIdentity)) return false;
+    const cwd = inputs.cwd ?? this.config.cwd;
+    const env = this.turnEnv(inputs);
+    this.ahead.start(inputs.threadId, codexChildKey(this.bin, cwd, env), () => this.turnServer(cwd, env), async (server) => {
+      await server.start();
+      return this.checkSignIn(server);
+    });
+    return true;
+  }
+
+  /** Whether a child waits for this thread's next turn. */
+  hasAhead(threadId: string): boolean {
+    return this.ahead?.has(threadId) ?? false;
+  }
+
+  /**
+   * The sign-in a fresh `account/read` just reported (the usage page's reads), as
+   * `codexAccountKey` hashes it. A waiting child that checked another sign-in is killed.
+   */
+  noteAccountKey(key: string | null): void {
+    this.ahead?.noteAccount(key);
+  }
+
+  /** Kills every waiting child; the hub calls this when it stops. */
+  stopAhead(): void {
+    this.ahead?.stop();
+  }
+
+  /** The guarded child env of one turn (ADR 0039 guards on top of the key scrub). */
+  private turnEnv(inputs: CodexTurnInputs): NodeJS.ProcessEnv {
+    return applyAgentGuards(buildCodexChildEnv(this.baseEnv), {
+      gitIdentity: inputs.gitIdentity,
+      allowPrWorkflow: this.config.allowPrWorkflow,
+      personalGhConfigDir: this.config.personalGhConfigDir,
+      gitGuardHooksDir: this.config.gitGuardHooksDir,
+      ghShimDir: this.config.ghShimDir
+    });
+  }
+
+  private turnServer(cwd: string | undefined, env: NodeJS.ProcessEnv): CodexAppServer {
+    return new CodexAppServer({
+      bin: this.bin,
+      cwd,
+      env,
+      spawnFn: this.spawnFn,
+      requestTimeoutMs: this.config.requestTimeoutMs ?? 60_000
+    });
+  }
+
+  /**
+   * The sign-in check every turn runs: Luka's own ChatGPT sign-in, never an API key.
+   * Resolves to the sign-in's key; throws a refusal otherwise.
+   */
+  private async checkSignIn(server: CodexAppServer): Promise<string> {
+    const res = (await server.request("account/read", {})) as { account?: { type?: string } | null } | undefined;
+    const type = res?.account?.type;
+    if (!type) {
+      throw new SetupRefusal("Codex is not signed in. Run `codex login` once with your personal ChatGPT account.", "auth_error");
+    }
+    if (type !== "chatgpt") {
+      throw new SetupRefusal(
+        `Codex is signed in with ${type === "apiKey" ? "an API key" : type}. The hub only runs Codex on your personal ChatGPT sign-in: run \`codex logout\`, then \`codex login\`.`,
+        "auth_error"
+      );
+    }
+    return codexAccountKey(res.account) ?? type;
   }
 
   async available(): Promise<boolean> {
@@ -189,20 +292,11 @@ export class CodexAdapter implements AgentAdapter {
     const ephemeral = Boolean(req.personaTools) || Boolean(req.sideQuestion);
     const cwd = req.cwd ?? this.config.cwd;
 
-    const env = applyAgentGuards(buildCodexChildEnv(this.baseEnv), {
-      gitIdentity: req.gitIdentity,
-      allowPrWorkflow: this.config.allowPrWorkflow,
-      personalGhConfigDir: this.config.personalGhConfigDir,
-      gitGuardHooksDir: this.config.gitGuardHooksDir,
-      ghShimDir: this.config.ghShimDir
-    });
-    const server = new CodexAppServer({
-      bin: this.bin,
-      cwd,
-      env,
-      spawnFn: this.spawnFn,
-      requestTimeoutMs: this.config.requestTimeoutMs ?? 60_000
-    });
+    const env = this.turnEnv(req);
+    // A child started ahead for this thread, if it was built from exactly these inputs.
+    const ahead =
+      this.ahead && req.threadId && !ephemeral ? await this.ahead.take(req.threadId, codexChildKey(this.bin, cwd, env)) : undefined;
+    const server = ahead ?? this.turnServer(cwd, env);
 
     const queue: QueueItem[] = [];
     let wake: (() => void) | undefined;
@@ -263,18 +357,11 @@ export class CodexAdapter implements AgentAdapter {
     };
 
     const setup = (async () => {
-      await server.start();
-      const account = (await server.request("account/read", {})) as { account?: { type?: string } | null } | undefined;
-      const type = account?.account?.type;
-      if (!type) {
-        throw new SetupRefusal("Codex is not signed in. Run `codex login` once with your personal ChatGPT account.", "auth_error");
-      }
-      if (type !== "chatgpt") {
-        throw new SetupRefusal(
-          `Codex is signed in with ${type === "apiKey" ? "an API key" : type}. The hub only runs Codex on your personal ChatGPT sign-in: run \`codex logout\`, then \`codex login\`.`,
-          "auth_error"
-        );
-      }
+      if (!ahead) await server.start();
+      // Every turn runs its own sign-in check, in a child started ahead too.
+      const account = await this.checkSignIn(server);
+      // A new child read the sign-in from disk just now: one started ahead on another goes.
+      if (!ahead) this.ahead?.noteAccount(account);
 
       const threadParams = {
         cwd: cwd ?? null,
@@ -306,7 +393,14 @@ export class CodexAdapter implements AgentAdapter {
       }
       threadId = thread.id;
       turnState.threadModel = thread.model ?? model;
-      emit({ type: "start", agent, conversationId: threadId, model: thread.model ?? model, raw: { thread }, ...(resumedFresh ? { resumedFresh } : {}) });
+      emit({
+        type: "start",
+        agent,
+        conversationId: threadId,
+        model: thread.model ?? model,
+        raw: { thread, ...(ahead ? { startedAhead: true } : {}) },
+        ...(resumedFresh ? { resumedFresh } : {})
+      });
 
       const turn = (await server.request("turn/start", {
         threadId,
