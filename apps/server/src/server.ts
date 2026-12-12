@@ -7135,9 +7135,13 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.put("/api/accounts/:agent/reset-check", async (c) => {
     const agent = accountAgentParam(c.req.param("agent"));
-    const body = await readJsonBody<{ enabled?: unknown; automatic?: unknown }>(c);
+    const body = await readJsonBody<{ enabled?: unknown; automatic?: boolean; includedOnly?: boolean; personalQuotaProfile?: boolean }>(c);
     if (typeof body.enabled !== "boolean") throw new HttpError(400, "Expected enabled");
     if (body.automatic !== undefined && typeof body.automatic !== "boolean") throw new HttpError(400, "Expected automatic flag");
+    if (agent === "codex" && body.enabled && body.automatic && body.personalQuotaProfile !== true) {
+      throw new HttpError(400, "Confirm the dedicated personal Plus profile");
+    }
+    if (body.enabled && body.automatic && body.includedOnly !== true) throw new HttpError(400, "Confirm paid usage is off");
     try {
       return c.json(await requireAccounts().setResetCheck(body.enabled, agent, body.automatic === true));
     } catch (err) {

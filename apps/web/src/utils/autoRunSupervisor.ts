@@ -417,7 +417,7 @@ export function quotaLine(account: AutoRunAccountView, now: Date): { text: strin
   if (!q) return null;
   const window = q.limiting === "5h" ? "5-hour" : q.limiting === "week" ? "weekly" : "";
   const resets = q.resetsAt ? `, resets ${pausedUntilText(q.resetsAt, now).replace(/^until /, "")}` : "";
-  if (q.belowMinimum) return { text: `Waiting for quota: ${q.headroomPercent}% left in the ${window} window, a run needs ${q.neededPercent ?? 20}%${resets}.`, tone: "warn" };
+  if (q.belowMinimum) return { text: q.neededPercent === 0 ? `Waiting for the ${window} window to reset${resets}.` : `Waiting for quota: ${q.headroomPercent}% left in the ${window} window, a run needs ${q.neededPercent ?? 20}%${resets}.`, tone: "warn" };
   return { text: `${q.headroomPercent}% of the ${window} ${account.slot === CLAUDE_SLOT ? "Claude" : "Gemini"} window left${resets}.`, tone: "ok" };
 }
 

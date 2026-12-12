@@ -102,7 +102,7 @@ export function reasonLine(r: AutoRunStartReason, state: AutoRunState, now: Date
       const window = r.quota.window ? WINDOW_WORDS[r.quota.window] : "quota";
       return {
         key,
-        text: `${seat} has ${r.quota.leftPercent}% left of its ${window} and a run needs ${r.quota.neededPercent}%.${r.until ? ` It resets ${whenText(r.until, now)}.` : ""}`,
+        text: r.quota.neededPercent === 0 ? `${seat} has used its ${window} quota.${r.until ? ` It resets ${whenText(r.until, now)}.` : ""}` : `${seat} has ${r.quota.leftPercent}% left of its ${window} and a run needs ${r.quota.neededPercent}%.${r.until ? ` It resets ${whenText(r.until, now)}.` : ""}`,
         tone: "plain"
       };
     }

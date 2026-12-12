@@ -1,6 +1,6 @@
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { CLAUDE_SLOT } from "./autoRun/lanes.js";
-import { claudeWindow, personalEnv, providerWindow, scopeFor } from "./kickoffTurns.js";
+import { checkGoogleHome, claudeArgs, claudeResult, claudeWindow, googleArgs, isolated, personalEnv, printOnce, providerWindow, scopeFor } from "./kickoffTurns.js";
 import { codexWindow, type QuotaKickoff, type WindowCheck } from "./quotaKickoff.js";
 import type { HubDatabase } from "./db.js";
 import { execFile } from "node:child_process";
@@ -50,18 +50,10 @@ import { parseStatusLineFile } from "./watch/quota.js";
  * - Antigravity: `agy usage --json`, read-only, no model turn, once per Google account
  *   (ADR 0013: two accounts, each in its own `.hub/agy-accounts/<n>/` folder).
  * - Claude: the `rate_limit_event` Claude Code emits on every run, saved as the
- *   last reading with its time. Refresh reads the local status line, never a model.
+ *   last reading with its time. Automatic starts use the CLI usage screen.
  */
 
 export type AccountAgentId = "claude" | "antigravity" | "codex";
-// ADR 0056. No current provider exposes both required guarantees. Never attach
-// a turn callback based on plan names, client acknowledgements or quota readings.
-const kickoffBlock: Record<AccountAgentId, string> = {
-  claude: "Claude cannot guarantee that a turn will avoid usage credits.",
-  codex: "Codex cannot lock a turn to the included allowance.",
-  antigravity: "Google does not verify an active, uncancelled Pro plan here."
-};
-
 export const ACCOUNT_AGENTS: AccountAgentId[] = ["claude", "antigravity", "codex"];
 
 /** What one short-lived `codex app-server` returns: limits, models and the account type. Free: no model turn. */
@@ -98,10 +90,12 @@ export interface AccountQuota {
   activeGroup: string | null;
   note?: string;
   error?: string;
+  /** What "Check now" costs, when it is not free. */
+  refreshCost?: string;
 }
 
 export interface AccountSnapshot {
-  resetCheck?: { blockedReason: string; automatic: boolean; enabled: boolean; lastReset: string | null; checkAt: string | null; result: string | null; available: boolean };
+  resetCheck?: { automatic: boolean; enabled: boolean; lastReset: string | null; checkAt: string | null; result: string | null; available: boolean };
   agent: AccountAgentId;
   displayName: string;
   quota: AccountQuota;
@@ -213,9 +207,13 @@ export interface AccountsServiceOptions {
   openSignIn?: (scriptPath: string) => Promise<void>;
   claudeBin?: string;
   claudeEnv?: () => NodeJS.ProcessEnv;
+  claudeUsage?: (bin: string, env: NodeJS.ProcessEnv) => Promise<ClaudeRateLimitSnapshot>;
   /** Path to Claude Code statusline bridge file (`~/.hub/claude-statusline.json` / `.hub/claude-statusline.json`). */
   statusLineFile?: string;
   /** Reads Codex's limits and models through `codex app-server` (ADR 0051 A01). Unset = Codex is not set up. */
+  quotaLogin?: () => Promise<CodexAccountRead>;
+  kickoffPrint?: typeof printOnce;
+  codexKickoff?: (prompt: "Reply only OK", scope: string, guard: () => boolean) => Promise<number>;
   codexRead?: (quotaOnly?: boolean) => Promise<CodexAccountRead>;
   run?: CommandRunner;
   now?: () => number;
@@ -749,7 +747,7 @@ export class AccountsService {
     if (reading) this.recordDeadlines("claude", reading.windows);
     return {
       agent: "claude",
-      resetCheck: this.resetStatus("claude", !!reading && reading.usingOverage === false),
+      resetCheck: this.resetStatus("claude", !!this.opts.claudeUsage || (!!reading && reading.usingOverage === false)),
       displayName: "Claude Code",
       quota: {
         source: reading ? "last_run" : "none",
@@ -758,7 +756,7 @@ export class AccountsService {
         activeGroup: reading ? "Claude subscription" : null,
         note: reading
           ? "From Claude Code's own rate-limit report on the last run."
-          : "No reading yet. It updates after the next Claude turn."
+          : "No reading yet. It updates after the next Claude turn, or use Check now.",
       },
       models,
       selection: { model: modelId, effort },
@@ -766,7 +764,7 @@ export class AccountsService {
     };
   }
 
-  // ---- Read-only reset checks ---------------------------------------------
+  // ---- Codex -------------------------------------------------------------
 
   // Only the live Hub wires these callbacks. A normal quota read never starts a turn.
   private checks: Partial<Record<AccountAgentId, QuotaKickoff>> = {};
@@ -791,16 +789,49 @@ export class AccountsService {
     return email ? providerWindow(scopeFor("antigravity", email, "gemini"), group.windows, Date.parse(usage.observedAt)) : null;
   }
 
-  private async preflight(agent: AccountAgentId, due: number) {
+  private async preflight(agent: AccountAgentId, due: number, automatic = false) {
+    if (agent === "codex" && automatic) {
+      const login = await this.opts.quotaLogin?.().catch(() => null);
+      return login ? codexWindow(login) : null;
+    }
     if (agent === "codex") return this.opts.codexRead ? codexWindow(await this.opts.codexRead(true)) : null;
     if (agent === "claude") {
       const scope = await this.claudeIdentity();
-      return scope ? claudeWindow(scope, this.effectiveClaudeReading(), due) : null;
+      if (!scope) return null;
+      if (!this.opts.claudeUsage) return claudeWindow(scope, this.effectiveClaudeReading(), due);
+      const snapshot = await this.opts.claudeUsage(this.opts.claudeBin ?? "claude", this.opts.claudeEnv!()).catch(() => null);
+      if (!snapshot || snapshot.usingOverage !== false || Date.now() - Date.parse(snapshot.observedAt) > 60000) return null;
+      this.recordClaudeRateLimit(snapshot);
+      return providerWindow(scope, snapshot.windows, Date.parse(snapshot.observedAt));
     }
     const slot = this.activeAgySlot();
     if (!slot) return null;
     await this.loadAgyUsage(String(slot) as AgyKey, true);
     return slot === this.activeAgySlot() ? this.googleWindow() : null;
+  }
+
+  private async kickoff(agent: AccountAgentId, prompt: "Reply only OK", scope: string, guard: () => boolean) {
+    if (agent === "codex") {
+      if (!this.opts.codexKickoff) throw new Error("Codex unavailable");
+      return this.opts.codexKickoff(prompt, scope, guard);
+    }
+    return isolated(async cwd => {
+      const print = this.opts.kickoffPrint ?? printOnce;
+      if (agent === "claude") {
+        const env = this.opts.claudeEnv?.();
+        if (!env?.CLAUDE_CONFIG_DIR || env.ANTHROPIC_API_KEY || await this.claudeIdentity() !== scope || !guard()) throw new Error("Claude unavailable");
+        const output = await print(this.opts.claudeBin ?? "claude", claudeArgs(prompt),
+          { ...env, CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }, cwd);
+        return claudeResult(output, snapshot => this.recordClaudeRateLimit(snapshot));
+      }
+      const slot = this.activeAgySlot();
+      if (!slot || this.googleWindow()?.scope !== scope || !guard()) throw new Error("Google account changed");
+      const home = this.slotHome(slot);
+      checkGoogleHome(home);
+      const output = await print(this.opts.agyBin ?? "agy", googleArgs(prompt), this.agyEnv(home), cwd);
+      const usage = JSON.parse(output).usage;
+      return Number(usage?.inputTokens ?? usage?.input_tokens ?? 0) + Number(usage?.outputTokens ?? usage?.output_tokens ?? 0);
+    });
   }
 
   startResetChecks(db: HubDatabase, busy: (agent: AccountAgentId) => boolean) {
@@ -810,7 +841,8 @@ export class AccountsService {
       if (agent === "claude" && !this.opts.claudeEnv) continue;
       this.checks[agent] = db.startQuotaChecks({
         provider: agent,
-        read: due => this.preflight(agent, due),
+        read: due => this.preflight(agent, due, this.checks[agent]?.status().automatic),
+        send: (prompt, scope, guard) => this.kickoff(agent, prompt, scope, guard),
         blocked: () => {
           const slot = agent === "claude" ? CLAUDE_SLOT : agent === "antigravity" ? this.activeAgySlot() : null;
           if (slot && ledger.pausedUntil(slot)) return "Automation paused";
@@ -826,21 +858,31 @@ export class AccountsService {
   }
 
   noteActivity(agent: string) {
+    if (agent === "codex" && this.checks.codex?.status().automatic &&
+        this.checks.codex.selectedScope() !== this.window?.scope) return;
     if (isAccountAgent(agent)) this.checks[agent]?.activity();
   }
 
   private resetStatus(agent: AccountAgentId, available: boolean) {
     const check = this.checks[agent];
-    return check ? { ...check.status(), available, blockedReason: kickoffBlock[agent] } : undefined;
+    return check ? { ...check.status(), available } : undefined;
   }
 
   async setResetCheck(enabled: boolean, agent: AccountAgentId = "codex", automatic = false) {
     const check = this.checks[agent];
     if (!check) throw new SelectionError("Quota checks unavailable");
-    if (enabled && automatic) throw new SelectionError(kickoffBlock[agent]);
-    const reading = enabled ? await this.preflight(agent, 0) : null;
-    if (enabled && (!reading || !reading.weekly)) throw new SelectionError("Check sign-in and weekly usage first.");
-    check.select(reading, false);
+    const reading = enabled ? await this.preflight(agent, 0, automatic) : null;
+    if (enabled && (!reading || !reading.weekly || (automatic && reading.hasCredits))) {
+      throw new SelectionError("Check sign-in, subscription credits and weekly usage first.");
+    }
+    if (reading && agent === "antigravity" && automatic) {
+      const slot = this.activeAgySlot();
+      if (!slot) throw new SelectionError("Choose a Google account.");
+      try { checkGoogleHome(this.slotHome(slot)); }
+      catch { throw new SelectionError("Google home has custom instructions, hooks or MCP servers."); }
+    }
+    check.select(reading, automatic);
+    if (automatic && reading) await check.startIfIdle(reading);
     return this.snapshot(agent);
   }
 
@@ -852,7 +894,7 @@ export class AccountsService {
   /** Sparse events may move the deadline but never authorize a kickoff. */
   recordCodexRateLimit(snapshot: CodexRateLimitSnapshot): void {
     if (snapshot.limitId && snapshot.limitId !== "codex") return;
-    if (snapshot.limitId === "codex") this.recordDeadlines("codex", snapshot.windows);
+    if (snapshot.limitId === "codex" && !this.checks.codex?.status().automatic) this.recordDeadlines("codex", snapshot.windows);
     // Rolling updates can be sparse; keep the windows a previous reading had.
     const prev = this.codexReading;
     const windows = [...snapshot.windows];
@@ -875,7 +917,7 @@ export class AccountsService {
       try {
         const res = await read();
         this.window = codexWindow(res);
-        this.checks.codex?.observe(this.window);
+        if (!this.checks.codex?.status().automatic) this.checks.codex?.observe(this.window);
         const snap = parseCodexRateLimits(res.rateLimits, new Date(this.now()).toISOString());
         if (snap && res.accountType === "chatgpt") {
           this.codexReading = { ...snap, ...(res.planType ? { planType: res.planType } : {}) };
@@ -904,7 +946,7 @@ export class AccountsService {
     return {
       agent: "codex",
       displayName: "Codex",
-      resetCheck: this.resetStatus("codex", !!this.window),
+      resetCheck: this.resetStatus("codex", !!this.opts.quotaLogin),
       quota: {
         source: reading ? "live" : "none",
         observedAt: reading?.observedAt ?? null,

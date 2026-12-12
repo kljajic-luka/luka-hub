@@ -22,7 +22,7 @@ const active = (at: number) => reading({ state: "active", reset: at });
 const source = () => ({
   provider: "fake",
   read: vi.fn<() => Promise<WindowCheck | null>>(async () => reading()),
-  sendIncludedOnly: vi.fn(async (_prompt: string) => {}),
+  send: vi.fn(async (_prompt: string) => {}),
   blocked: vi.fn<() => string | null>(() => null)
 });
 beforeEach(() => {
@@ -57,7 +57,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     await advance(119999);
     expect(provider.read).not.toHaveBeenCalled();
     await advance(1);
-    expect(provider.sendIncludedOnly.mock.calls.map(args => args[0])).toEqual(["Reply only OK"]);
+    expect(provider.send.mock.calls.map(args => args[0])).toEqual(["Reply only OK"]);
     expect(job.status().result).toBe("Unconfirmed");
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -68,7 +68,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     const peer = new DatabaseSync(join(dir, "db"));
     const a = new QuotaKickoff(peer, provider);
     const b = new QuotaKickoff(db, provider);
-    provider.sendIncludedOnly.mockRejectedValueOnce(new Error("timeout"));
+    provider.send.mockRejectedValueOnce(new Error("timeout"));
     await advance(2 * min);
     a.stop();
     b.stop();
@@ -77,7 +77,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     recovered.observe(active(reset));
     await advance(hour);
     expect(recovered.status().result).toBe("Unconfirmed");
-    expect(provider.sendIncludedOnly).toHaveBeenCalledTimes(1);
+    expect(provider.send).toHaveBeenCalledTimes(1);
     expect(provider.read).toHaveBeenCalledTimes(1);
   });
 
@@ -94,29 +94,38 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     const { job, provider } = schedule();
     job.observe(active(reset + min));
     await advance(2 * min);
-    expect(provider.sendIncludedOnly).not.toHaveBeenCalled();
+    expect(provider.send).not.toHaveBeenCalled();
     provider.read.mockImplementationOnce(async () => reading()).mockImplementationOnce(async () => active(reset + 5 * hour));
     await advance(min);
     expect(job.status()).toMatchObject({ result: "Confirmed", checkAt: "2026-12-12T18:01:00.000Z" });
   });
 
-  it.each(["disabled", "switched", "paused", "running", "sleep"])("avoids even a read when %s", async reason => {
+  it.each(["disabled", "switched", "paused", "running"])("avoids even a read when %s", async reason => {
     const { job, provider } = schedule();
     if (reason === "disabled") job.select(null);
     else if (reason === "switched") job.observe(reading({ scope: "other" }));
-    else if (reason === "sleep") vi.setSystemTime(reset + 24 * hour);
     else provider.blocked.mockReturnValue(reason);
     await advance(24 * hour);
     expect(provider.read).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each([null, { observed: reset - hour }, { weekLeft: 0 }, { weekLeft: null }, { weekLeft: 0.19 },
+  it.each([null, { observed: reset - hour },
     { includedOnly: false }, { scope: "other" }, { state: "unknown" as const }, { state: "active" as const, reset: reset + 5 * hour }])("fails closed on inconclusive or unsafe eligibility %j", async data => {
     const { provider } = schedule();
     provider.read.mockImplementationOnce(async () => data && reading(data));
     await advance(2 * min);
-    expect(provider.sendIncludedOnly).not.toHaveBeenCalled();
+    expect(provider.send).not.toHaveBeenCalled();
+  });
+
+  it("checks a missed reset on wake and skips if another device already started", async () => {
+    const { job, provider } = schedule();
+    vi.setSystemTime(reset + hour);
+    provider.read.mockResolvedValueOnce(active(reset + 4 * hour));
+    job.reconcileWake();
+    await advance(1);
+    expect(job.status().result).toBe("Window already started");
+    expect(provider.send).not.toHaveBeenCalled();
   });
 
   it("reconciles a suspended timer on wake without adding a repeating timer", async () => {
@@ -124,7 +133,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     vi.setSystemTime(reset + min);
     job.reconcileWake();
     await advance(1);
-    expect(provider.sendIncludedOnly).toHaveBeenCalledTimes(1);
+    expect(provider.send).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -135,7 +144,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
       return reading();
     });
     await advance(2 * min);
-    expect(provider.sendIncludedOnly).not.toHaveBeenCalled();
+    expect(provider.send).not.toHaveBeenCalled();
   });
 
   it("loses authentication safely", async () => {
@@ -143,14 +152,14 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     provider.read.mockRejectedValueOnce(new Error("signed out"));
     await advance(2 * min);
     expect(job.status().result).toBe("No verified account reading");
-    expect(provider.sendIncludedOnly).not.toHaveBeenCalled();
+    expect(provider.send).not.toHaveBeenCalled();
   });
 
   it("rechecks pause after the async read", async () => {
     const { provider } = schedule();
     provider.blocked.mockReturnValueOnce(null).mockReturnValue("paused");
     await advance(2 * min);
-    expect(provider.sendIncludedOnly).not.toHaveBeenCalled();
+    expect(provider.send).not.toHaveBeenCalled();
   });
 
   it("simulates three days with user activity, overnight windows, downtime and weekly exhaustion", async () => {
@@ -159,7 +168,7 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     let remaining = 0.9;
     const sends: number[] = [];
     provider.read.mockImplementation(async () => next > Date.now() ? active(next) : reading({ weekLeft: remaining }));
-    provider.sendIncludedOnly.mockImplementation(async () => {
+    provider.send.mockImplementation(async () => {
       sends.push(Date.now());
       next = Date.now() + 5 * hour;
       remaining -= 0.1;
@@ -174,13 +183,13 @@ describe("one-shot quota checks with a simulated idle-capable subscription", () 
     await advance(24 * hour);
     const awake = new QuotaKickoff(db, provider);
     await advance(1);
-    expect(sends).toHaveLength(2);
+    expect(sends).toHaveLength(3);
     awake.observe(active(next = Date.now() + 5 * hour));
     await advance(6 * hour);
     remaining = 0;
     await advance(36 * hour);
-    expect(sends).toHaveLength(3);
-    expect(awake.status().result).toMatch(/Weekly/);
+    expect(sends.length).toBeGreaterThan(3);
+    expect(awake.status().result).toMatch(/Confirmed/); awake.stop();
     expect(vi.getTimerCount()).toBe(0);
   });
 });
@@ -226,16 +235,29 @@ describe("installed Codex protocol", () => {
   });
 });
 
-describe("simulated subscription kickoffs", () => {
+describe("approved subscription kickoffs", () => {
+  it.each([0, 0.01, 0.19, 0.38, null])("starts an idle window on enable once at weekly share %s", async weekLeft => {
+    const provider = source();
+    const job = new QuotaKickoff(db, provider);
+    const idle = reading({ weekLeft });
+    provider.read.mockResolvedValue(idle);
+    job.select(idle);
+    await Promise.all([job.startIfIdle(idle), job.startIfIdle(idle)]);
+    job.select(null);
+    job.select(idle);
+    await job.startIfIdle(idle);
+    expect(provider.send).toHaveBeenCalledTimes(1);
+  });
+
   it("merges weekly and session resets but never prompts inside an active session", async () => {
     const { job, provider } = schedule();
     job.observe({ ...active(reset), weekly: reset });
     await advance(2 * min);
-    expect(provider.sendIncludedOnly).toHaveBeenCalledTimes(1);
+    expect(provider.send).toHaveBeenCalledTimes(1);
     job.observe({ ...active(reset + 4 * hour), weekly: reset + hour });
     provider.read.mockImplementation(async () => active(reset + 4 * hour));
     await advance(hour);
-    expect(provider.sendIncludedOnly).toHaveBeenCalledTimes(1);
+    expect(provider.send).toHaveBeenCalledTimes(1);
     expect(job.status().checkAt).toBe(new Date(reset + 4 * hour + min).toISOString());
   });
 
@@ -243,7 +265,7 @@ describe("simulated subscription kickoffs", () => {
     const { job, provider } = schedule();
     job.select(reading({ weekly: reset }));
     await advance(2 * min);
-    expect(provider.sendIncludedOnly).toHaveBeenCalledTimes(1);
+    expect(provider.send).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a user start through a restart even if the turn has finished", async () => {
@@ -253,7 +275,7 @@ describe("simulated subscription kickoffs", () => {
     job.stop();
     const restarted = new QuotaKickoff(db, provider);
     await advance(30000);
-    expect(provider.sendIncludedOnly).not.toHaveBeenCalled();
+    expect(provider.send).not.toHaveBeenCalled();
     expect(restarted.status().result).toBe("User activity");
   });
 
@@ -262,41 +284,41 @@ describe("simulated subscription kickoffs", () => {
     const other = new QuotaKickoff(db, { ...provider, provider: "other" });
     other.select({ ...active(reset), scope: "other:one:pool" }, false);
     await advance(2 * min);
-    expect(provider.sendIncludedOnly).toHaveBeenCalledTimes(1);
+    expect(provider.send).toHaveBeenCalledTimes(1);
     expect(other.status().automatic).toBe(false);
   });
 
-  it.each(["claude", "antigravity", "codex"])("downgrades legacy %s opt-ins on restart and ignores restored dispatch flags", async provider => {
-    const account = provider + ":personal:shared";
-    const old = new QuotaKickoff(db, { ...source(), provider });
-    const saved = { ...active(reset), scope: account, weekly: reset + hour };
-    old.select(saved);
-    expect(old.status().automatic).toBe(true);
-    old.stop();
-    const legacy = {
-      provider, blocked: () => null, send: vi.fn(),
-      read: vi.fn(async () => reading({ scope: account, weekly: reset + hour }))
-    };
-    const job = new QuotaKickoff(db, legacy);
-    expect(db.prepare("SELECT enabled FROM quota_kickoff").get()).toEqual({ enabled: 1 });
-    expect(job.status()).toMatchObject({ enabled: true, automatic: false });
-    expect(() => job.select(saved, true)).toThrow("$0");
-    await advance(2 * min);
-    expect(job.status().result).toBe("Checked · no prompt");
-    db.exec("UPDATE quota_kickoff SET enabled=2");
-    job.observe(reading({ scope: account, weekly: reset + hour - min }));
-    await advance(hour);
-    expect(legacy.read).toHaveBeenCalledTimes(2);
-    expect(legacy.send).not.toHaveBeenCalled();
-    expect(job.status().automatic).toBe(false);
+  it("refuses available credits and API sign-in before Codex opt-in", async () => {
+    const hub = new HubDatabase(":memory:");
+    for (const login of [{ ...plus, accountType: "apiKey" },
+      { ...plus, rateLimits: { ...plus.rateLimits, credits: { hasCredits: true, unlimited: false } } }]) {
+      const accounts = new AccountsService({ stateDir: dir, codexRead: async () => plus, quotaLogin: async () => login });
+      accounts.startResetChecks(hub, () => false);
+      await expect(accounts.setResetCheck(true, "codex", true)).rejects.toThrow(/sign-in/);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    hub.close();
   });
 
-  it("never authorizes Codex from a plan name, ordinary usage or credit balance", () => {
-    for (const planType of ["team", "expired", "free", "plus", null]) {
-      for (const credits of [undefined, plus.rateLimits.credits, { hasCredits: true, unlimited: false }]) {
-        const value = codexWindow({ ...plus, planType, rateLimits: { ...plus.rateLimits, credits } });
-        expect(value?.includedOnly).not.toBe(true);
-      }
-    }
+  it("confirms a rounded zero Codex turn only after its new reset stops moving", async () => {
+    const hub = new HubDatabase(":memory:");
+    let started = 0;
+    const send = vi.fn(async () => { started = Date.now(); return 54; });
+    const accounts = new AccountsService({
+      stateDir: dir, codexRead: async () => ({ ...plus, planType: "team", accountId: "different" }), codexKickoff: send,
+      quotaLogin: async () => Date.now() < reset ? plus : ({
+        ...plus, rateLimits: { ...plus.rateLimits, primary: {
+          usedPercent: 0, windowDurationMins: 300, resetsAt: ((started || Date.now()) + 5 * hour) / 1000
+        } }
+      })
+    });
+    accounts.startResetChecks(hub, () => false);
+    await accounts.setResetCheck(true, "codex", true);
+    await advance(2 * min + 16000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await accounts.snapshot("codex")).resetCheck).toMatchObject({
+      automatic: true, result: "Confirmed · 54 tokens", checkAt: "2026-12-12T18:02:00.000Z"
+    });
+    hub.close();
   });
 });

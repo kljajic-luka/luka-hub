@@ -1,3 +1,4 @@
+import { liveClaudeUsage } from "./claudeKickoff.js";
 import {
   AntigravityAdapter,
   ClaudeCodeAdapter,
@@ -14,7 +15,7 @@ import {
 import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
 import path from "node:path";
-import { readCodex } from "./kickoffTurns.js";
+import { codexTurn, isolated, personalEnv, readCodex } from "./kickoffTurns.js";
 import { AccountsService } from "./accounts.js";
 import { BrainDeliveryService } from "./brainDelivery.js";
 import { createClaudeTurn } from "./autoRun/agentTurn.js";
@@ -131,6 +132,12 @@ async function main() {
     : undefined;
   const codexInstalled = codexAdapter ? await codexAdapter.available() : false;
 
+  // A separate official profile keeps global AGENTS.md and user plugins out.
+  // Only the CLI owns its login. Never copy credentials between profiles.
+  const quotaCodex = codexInstalled ? new CodexAdapter({
+    bin: config.codexBin,
+    baseEnv: { ...personalEnv(process.env), CODEX_HOME: path.join(os.homedir(), ".codex-quota") }
+  }) : undefined;
   const claudeIsolated = !claudeAdapter.configError();
   const accounts = new AccountsService({
     stateDir,
@@ -147,11 +154,14 @@ async function main() {
             claudeConfigDir: config.claudeConfigDir
           })
       : undefined,
+    claudeUsage: liveClaudeUsage,
     codexRead:
       codexAdapter && codexInstalled
         ? (quotaOnly) =>
             codexAdapter.withServer(server => readCodex(server, quotaOnly), stateDir)
-        : undefined
+        : undefined,
+    quotaLogin: quotaCodex ? () => isolated(cwd => quotaCodex.withServer(server => readCodex(server, true), cwd)) : undefined,
+    codexKickoff: quotaCodex ? (prompt, scope, guard) => codexTurn(quotaCodex, prompt, scope, guard) : undefined
   });
   late.accounts = accounts;
 
