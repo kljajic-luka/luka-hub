@@ -13,20 +13,22 @@ export function QuestionReceipt({ messageId, questions, answers, answeredAt }: {
   answeredAt?: string;
 }) {
   const [draft] = useQuestionDraft(messageId);
+  const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<string>();
   const record = answers && answerRecord(questions, answers);
   const time = answeredAt && new Date(answeredAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return (
-    <details data-craft="question-record" className="group/receipt mt-2 text-meta text-fg-3">
-      <summary className="flex min-h-11 list-none items-center gap-2 rounded-md hover:text-fg">
+    <div data-craft="question-record" className=" mt-2 text-meta text-fg-3">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex max-w-full min-h-11 list-none items-center gap-2 rounded-md hover:text-fg">
         {record && <Check className="size-4 shrink-0 text-success-fg" aria-hidden />}
         <span className="min-w-0 truncate">{record ? `You chose: ${record.short}` :
           `${questions.length} question${questions.length === 1 ? "" : "s"} set aside`}</span>
         {time && <span className="shrink-0 tabular-nums">· {time}</span>}
-        <span className="group-open/receipt:hidden">View</span>
-        <ChevronRight className="size-4 shrink-0 group-open/receipt:rotate-90" aria-hidden />
-      </summary>
-      <div className="space-y-4 border-l border-hairline pl-3 text-ui text-fg-2 [overflow-wrap:anywhere]">
+        {!open && <span>View</span>}
+        <ChevronRight className={`size-4 shrink-0 ${open ? "rotate-90" : ""}`} aria-hidden />
+      </button>
+      <div className="activity-body" data-expanded={open} inert={!open}>
+      <div className="min-h-0 overflow-hidden space-y-4 border-l border-hairline pl-3 text-ui text-fg-2 [overflow-wrap:anywhere]">
         {questions.map(q => {
           const answer = answers?.[q.id];
           const local = [...(draft.selected[q.id] ?? []).filter(v => v !== OTHER_KEY), draft.customText[q.id]].filter(Boolean).join("\n");
@@ -46,6 +48,7 @@ export function QuestionReceipt({ messageId, questions, answers, answeredAt }: {
           );
         })}
       </div>
-    </details>
+      </div>
+    </div>
   );
 }

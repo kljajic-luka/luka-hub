@@ -41,7 +41,7 @@ describe("thread scroll anchoring (ADR 0048 C3)", () => {
 
   it("uses no native <details> in the thread (Safari 18 breaks it under content-visibility)", () => {
     const dir = new URL("../src/components/thread/", import.meta.url);
-    const files = [new URL("../src/components/MessageList.tsx", import.meta.url), ...readdirSync(dir).map((f) => new URL(f, dir))];
+    const files = [new URL("../src/components/QuestionReceipt.tsx", import.meta.url), new URL("../src/components/MessageList.tsx", import.meta.url), ...readdirSync(dir).map((f) => new URL(f, dir))];
     for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/(?<!`)<details[\s>](?!`)/);
   });
 });

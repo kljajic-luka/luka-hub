@@ -179,19 +179,24 @@ export function EditChips({ files, onOpenFileDiff, max = 6 }: {
 }
 
 export function WarningRows({ failures }: { failures: AgentActivityItem[] }) {
-  return failures.map((item, index) => (
-    <details key={item.id ?? index} data-turn-row="failed" data-craft-allow-color>
-      <summary className="turn-row turn-row-failed min-h-11 list-none">
+  return failures.map((item, index) => <WarningRow key={item.id ?? index} item={item} />);
+}
+
+function WarningRow({ item }: { item: AgentActivityItem }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-turn-row="failed" data-craft-allow-color>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="turn-row turn-row-failed">
         <AlertCircle className="size-4 shrink-0" aria-hidden />
         <span className="truncate">{failedStepLine(item)}</span>
-        <ChevronRight className="size-3 shrink-0" aria-hidden />
-      </summary>
-      <div className="text-meta text-fg-2">
+        <ChevronRight className={`size-3 shrink-0 ${open ? "rotate-90" : ""}`} aria-hidden />
+      </button>
+      {open && <div className="text-meta text-fg-2">
         <ActivityRow item={{ ...item, outputPreview: undefined }} streaming={false} />
         {item.outputPreview && <ToolOutput output={item.outputPreview} />}
-      </div>
-    </details>
-  ));
+      </div>}
+    </div>
+  );
 }
 
 /** Owned by the stable message row, including when the stream receives its saved ID. */
