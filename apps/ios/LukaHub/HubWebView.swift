@@ -111,6 +111,12 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     controller.addUserScript(AppBridge.notifyScript)
     // The way back: `defaults write com.kljajicluka.lukahub webComposer -bool YES` keeps the page's own composer.
     if !UserDefaults.standard.bool(forKey: "webComposer") { controller.addUserScript(ComposerModel.capabilityScript) }
+    // UI tests shorten the ten minutes after which the app reopens on Home (ADR 0048 F5).
+    let reopenAfter = UserDefaults.standard.double(forKey: "reopenAfterSeconds")
+    if reopenAfter > 0 {
+      controller.addUserScript(WKUserScript(
+        source: "window.__lukaReopenAfterMs = \(Int(reopenAfter * 1000));", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
     // Likewise `webSheets` keeps the page's own bottom sheets.
     if !UserDefaults.standard.bool(forKey: "webSheets") { controller.addUserScript(SheetModel.capabilityScript) }
     controller.addUserScript(WKUserScript(
