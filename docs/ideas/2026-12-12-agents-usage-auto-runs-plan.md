@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0055). Slice a is built; slice b is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slice a is built; slice b is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -66,9 +66,9 @@ The report was written with nothing attached. Much of what it recommends exists;
 - **AU04 (pre-warmed processes):** measure switch-to-first-token in slice b first. A shared `codex app-server` (the installed 0.175.0 ships `daemon` and `proxy`) is built only if spawning costs more than 300 ms of the switch. `agy acp` stays parked (H09).
 - **AU14 and AU15:** already built; no change. A question during an auto run still ends as `needs-luka`.
 - **Tool-output masking, deferred MCP loading and side questions on the main cache:** not adopted. The engines own their context, the hub attaches no MCP servers, and side questions already run on a small fresh Haiku call.
-- **The window kickoff (PR #192) stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice.
+- **The window kickoff (PR #192) stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice. *Overtaken on 2026-12-12:* ADR 0055 built the kickoff with a reset scheduler, and ADR 0056 put a hard $0 cap on prompts the hub sends on its own. Slice c reuses that scheduler. Keep-warm pings (slice f) fall under ADR 0056 and stay off unless Luka reopens it. Slices d and e check their reset-time sends against it (see ADR 0057).
 
-These are ADR 0055, and the ledger rows moved from `open`, in the same pull request as slice a.
+These are ADR 0057 (0055 and 0056 went to the usage work that merged the same day), and the ledger rows moved from `open`, in the same pull request as slice a.
 
 ## Architecture
 
@@ -267,7 +267,7 @@ Checked against the code on 2026-12-12 (`origin/main` at 44cc9e2).
 
 - Server: every reason code from its guard; step order, and the first state before any `await`; Start never calls the sweep; the sweep starts after a batch settles and on an empty queue, never while a run is live; `claim` with an id takes that finding with a new fence and returns nothing for one that is taken; friction with a thread origin.
 - Web: reason to line and action; the next-seat line; queue copy for none, one and many.
-- Rehearsal: a scratch hub (`HUB_DIR` gives it its own data folder) where every Start is a dry run. The runner has a `dryRun` option, and the web's Start does not send it, so the slice adds one server setting that forces it (`AUTO_RUN_FORCE_DRY_RUN=on`) and uses it only there. Click Run next, Run on one finding and each action above. Screenshots at 390 px and desktop, light and dark.
+- Rehearsal (`node ops/qa/rehearsals/auto-run-start.mjs`): a scratch hub (`HUB_DIR` gives it its own data folder) where every Start is a dry run. The runner has a `dryRun` option, and the web's Start does not send it, so the slice adds one server setting that forces it (`AUTO_RUN_FORCE_DRY_RUN=on`) and uses it only there. Click Run next, Run on one finding and each action above. Screenshots at 390 px and desktop, light and dark.
 
 **Ask Luka if**
 
@@ -360,4 +360,23 @@ Rules: do not change proof, review, merge or budget code. The only change near f
 Done when: every Start click shows its first check within 300 ms and ends in a run or a reason; an empty queue, a paused seat and a low quota each show their own line and action; Run on a chosen finding starts that finding.
 
 End with "Slice a is finished. Status: Finalized." and the kickoff for slice b.
+```
+
+### Slice b
+
+Written by the slice a session on 2026-12-12.
+
+```text
+Model and effort for this session: Fable 5.2, xhigh. Set both before sending this.
+
+Run slice b of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Switch like one agent").
+
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
+
+Scope: sections 1, 2 and 3 (the decision brief, session bindings, the Send menu and the timeline line) and the slice b row under "Slices b to f". Before building: run npm run eval:handoff for a baseline, time a real switch to its first token and note what spawning costs, and check that Codex can open the pointer paths under its read-only sandbox.
+Carried over from the last slice: The plan's decisions are ADR 0057. ADR 0055 and 0056 (usage work that merged the same day) built a reset scheduler and forbid prompts the hub sends on its own; slices c, d, e and f read them first, and ADR 0057 says how they meet this plan. Ledger rows AU01, AU02 and AU03 are partial and name slice b under "Missing:"; AU04 and AU05 are parked on what this slice measures; update all five. Two facts in "Facts that expire" are due: the Antigravity terms (2026-12-14) and the ChatGPT trial (2026-12-25), so check that Codex is still signed in on a plan before the Codex rehearsal. In apps/web/src/api.ts, ApiError now carries the parsed error body. ops/qa/rehearsals/auto-run-start.mjs shows how to boot a scratch hub and press controls with real mouse events through ops/qa/cdp.mjs: open a fresh tab for every page load (a reused tab stalls on its event stream), and keep CLAUDE_CONFIG_DIR different from $HOME/.claude. A dialog or sheet that closes hands focus back to its opener, which closes a menu or popover opened by the same click: point the focus at the new surface first. Run ls docs/adr on origin/main right before numbering an ADR. The craft "press" check can fail under load; run it alone before believing it.
+Rules: no model call in the brief. The warm gates stay (same branch, previous HEAD an ancestor, not compacted, at most 6 turns between). Antigravity always starts fresh. Native question tools stay unused. Codex runs only on the personal ChatGPT sign-in; never read ~/.codex/auth.json or any token. Do not change auto-run code or touch the kill switch.
+Done when: a Claude plan plus answered cards reaches Codex in full; a return within the window resumes with a delta; the timeline line opens the exact brief.
+
+End with "Slice b is finished. Status: Finalized." and the kickoff for slice c.
 ```

@@ -1,4 +1,4 @@
-# 0055. Agents, usage and auto runs: nine decisions and the defaults
+# 0057. Agents, usage and auto runs: nine decisions and the defaults
 
 - Date: 2026-12-12
 - Status: Accepted. Slice a ("Start tells the truth") is implemented; slices b to f follow, one pull request each.
@@ -43,9 +43,16 @@ Luka can override any of these.
 - **AU04, pre-warmed processes:** slice b first measures a switch to its first token. A shared `codex app-server` is built only if spawning costs more than 300 ms of the switch. `agy acp` stays parked.
 - **AU14 and AU15:** already built, no change. A question during an auto run still ends as `needs-luka`.
 - **Tool-output masking, deferred MCP loading and side questions on the main cache: not adopted.** The engines own their context, the hub attaches no MCP servers, and side questions already run on a small fresh Haiku call.
-- **The window kickoff stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice.
+- **The window kickoff stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice. (Overtaken the same day, see below.)
 - **Keep-warm gate (slice f), per engine:** the smoke test passes, 14 days of slice c data show idle-expiry rereads at 3% or more of that engine's input-side spend, and the plan terms have been read again.
 - **The kill switch stays Luka's.** No slice turns auto runs on or starts a real batch.
+
+## ADR 0055 and 0056, which merged while slice a was built
+
+- ADR 0055 built the window kickoff with a reset scheduler (one row per provider, account and pool, one timer). ADR 0056 then put a hard $0 cap on prompts the hub sends on its own: the scheduler stays, read-only.
+- Slice c reuses that scheduler for its reset clock instead of adding a second one.
+- A keep-warm ping (slice f) is a prompt the hub sends on its own. Under ADR 0056 it stays off unless Luka reopens that rule with the evidence it asks for. Slice f's card says so.
+- "Wait for reset" (slice d) and an auto-run restart after a reset (slice e) send Luka's own queued work, not a quota prompt. Each slice still checks its wording against ADR 0056 before building.
 
 ## What slice a built
 

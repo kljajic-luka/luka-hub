@@ -2,7 +2,7 @@ import type { AutoRunStartReason, AutoRunStartStepId, AutoRunStartView, AutoRunS
 import { CLAUDE_SLOT, laneLabel, pausedUntilText } from "./autoRunSupervisor.ts";
 
 /**
- * "Start tells the truth" (agents plan, slice a; ADR 0055): what a Start click shows. The
+ * "Start tells the truth" (agents plan, slice a; ADR 0057): what a Start click shows. The
  * checks tick as a list while it runs; when nothing started, each seat's reason stays as one
  * line with at most one action that fixes it.
  */

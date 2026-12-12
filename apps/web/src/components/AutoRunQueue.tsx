@@ -7,7 +7,7 @@ import { ActionButton, ActionError, type Actions } from "./AutoRunControls.tsx";
 import type { StartControl } from "./AutoRunStart.tsx";
 
 /**
- * The queue-first half of the supervisor (agents plan, slice a; ADR 0055): the finding queue
+ * The queue-first half of the supervisor (agents plan, slice a; ADR 0057): the finding queue
  * with Run next and Run on each finding, then the engines as seats with their status.
  */
 

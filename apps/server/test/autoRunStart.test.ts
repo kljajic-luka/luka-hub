@@ -15,7 +15,7 @@ import { RunManager } from "../src/runs.js";
 import { claudeLane, fakeReviewer, fakeShell, fakeTurn, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 /**
- * "Start tells the truth" (agents plan, slice a; ADR 0055): every Start click ends in a run or
+ * "Start tells the truth" (agents plan, slice a; ADR 0057): every Start click ends in a run or
  * in a coded reason, its checks are a checklist in the state, and it never waits for the QA sweep.
  */
 

@@ -16,7 +16,7 @@ import {
 } from "../src/utils/autoRunStart.ts";
 import { CLAUDE_SLOT } from "../src/utils/autoRunSupervisor.ts";
 
-/** "Start tells the truth" (agents plan, slice a; ADR 0055): what a Start click shows. */
+/** "Start tells the truth" (agents plan, slice a; ADR 0057): what a Start click shows. */
 
 const now = new Date(2026, 11, 12, 15, 0, 0);
 const at = (h: number, m = 0, day = 12) => new Date(2026, 11, day, h, m, 0).toISOString();

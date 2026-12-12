@@ -53,7 +53,7 @@ import { VerdictButtons } from "./VerdictButtons.tsx";
  * The auto-run supervisor sheet (ADR 0027): watch, steer and control every lane: A1, A3 and Claude.
  * Bottom sheet on the phone, right sheet wider. App.tsx loads it lazily; the header
  * pill and the thread bar live in AutoRunControls.tsx so they stay in the main chunk.
- * Queue-first since ADR 0055: the start checklist, the live runs, the queue, then the seats
+ * Queue-first since ADR 0057: the start checklist, the live runs, the queue, then the seats
  * (AutoRunStart.tsx, AutoRunQueue.tsx).
  */
 

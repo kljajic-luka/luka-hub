@@ -15,7 +15,7 @@ export const CLAUDE_SLOT = 9;
 export const AUTO_RUN_SLOTS: readonly number[] = [...AGY_ACCOUNT_SLOTS, CLAUDE_SLOT];
 
 /**
- * The order a single run looks for a seat in (decision 8 of the agents plan, ADR 0055):
+ * The order a single run looks for a seat in (decision 8 of the agents plan, ADR 0057):
  * Claude Sonnet, then the Google accounts. Slice e stores this chain with the ledger settings.
  */
 export const SEAT_ORDER: readonly number[] = [CLAUDE_SLOT, ...AGY_ACCOUNT_SLOTS];

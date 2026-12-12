@@ -6,7 +6,7 @@ import { checklistRows, startLines, startPanelMode, startTitle, type ChecklistRo
 import { ActionButton, ActionError, type Actions } from "./AutoRunControls.tsx";
 
 /**
- * A Start click in the supervisor (agents plan, slice a; ADR 0055). The checklist appears on
+ * A Start click in the supervisor (agents plan, slice a; ADR 0057). The checklist appears on
  * the click and ticks as the hub's state stream reports each check. When the click ends in a
  * run the panel gives way to the live run; when it does not, the reasons stay, each with at
  * most one action.
