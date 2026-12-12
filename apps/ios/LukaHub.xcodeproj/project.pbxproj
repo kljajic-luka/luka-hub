@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		019702883FA4CC29A4652B3C /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 2F691265179E84ED03F031D3 /* AppIcon.icon */; };
+		02257A272C1F8721BEC4C0D0 /* PageMenuLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60F3B1EC575690C185EBCC67 /* PageMenuLogicTests.swift */; };
 		0F6120E364A20117BBE9BD21 /* LukaHubWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 95C30664777D1730C91EE8FC /* LukaHubWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1AA9E74E8E1A2D643801C331 /* ComposerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E336D6D8C8D5277698199D9 /* ComposerBar.swift */; };
 		1F0825EE3288059F255F6BF9 /* RunLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEE89EB8C68C284A391C343E /* RunLiveActivity.swift */; };
@@ -20,10 +22,11 @@
 		46B0152F79CD1E8A906EF6A7 /* RecordingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFB0ED803DBFB351895649B /* RecordingActivity.swift */; };
 		50C3FF31258B468F14603764 /* LukaHubWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54DCFD998E703450F9D52F5 /* LukaHubWidget.swift */; };
 		61DE392AB5F7B7F589BA66DB /* HubWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 189F001C5376A1BFD9B7F383 /* HubWebView.swift */; };
+		661C9F8085AEC7D780188131 /* PageMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51C4AE64D4F88E1B90E50B46 /* PageMenu.swift */; };
 		7B6A644E914D15A3CF8F2F37 /* SheetModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2970565EBD6648BF683674B0 /* SheetModel.swift */; };
 		86166F50C0311E73E0B8E0BD /* SigningInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8B5534888767E9DD73AC853 /* SigningInfo.swift */; };
-		88C068FBD2967C141922DB87 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = BD0C03C9C3AEA81FBEFA10C7 /* AppIcon.icon */; };
 		89149F2D31ABE95F011F3901 /* RecordingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFB0ED803DBFB351895649B /* RecordingActivity.swift */; };
+		8D68EEBA901C250F369F8DFC /* PageMenuUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B1058EB3F67864EFD7D536C /* PageMenuUITests.swift */; };
 		8FC5228BD0181686821B4712 /* SheetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A9D3580064DE2FE5369608A /* SheetUITests.swift */; };
 		9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66873CEA950702B57D573122 /* HubSettings.swift */; };
 		91A2396339B8F39F398E084F /* AppBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5A8CE5C0855E1E1FBDAFA09 /* AppBridge.swift */; };
@@ -83,12 +86,16 @@
 		2954F1D4E3DEA9C99D2ADEE9 /* VoiceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceBridge.swift; sourceTree = "<group>"; };
 		2970565EBD6648BF683674B0 /* SheetModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetModel.swift; sourceTree = "<group>"; };
 		2D7E33F3578EEE7A014BCDA6 /* ComposerLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerLogic.swift; sourceTree = "<group>"; };
+		2F691265179E84ED03F031D3 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		30D99A36D0687C548E7C21E8 /* ComposerTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerTextView.swift; sourceTree = "<group>"; };
+		3B1058EB3F67864EFD7D536C /* PageMenuUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageMenuUITests.swift; sourceTree = "<group>"; };
 		4C41FAD8F580AF32FBBAF8D1 /* LukaHubTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LukaHubTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4E336D6D8C8D5277698199D9 /* ComposerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerBar.swift; sourceTree = "<group>"; };
+		51C4AE64D4F88E1B90E50B46 /* PageMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageMenu.swift; sourceTree = "<group>"; };
 		521CD3D8B03E1F12E7D202F5 /* LukaHubApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukaHubApp.swift; sourceTree = "<group>"; };
 		5A63016A11EE8AEA01386307 /* RunActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunActivity.swift; sourceTree = "<group>"; };
 		5A9D3580064DE2FE5369608A /* SheetUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetUITests.swift; sourceTree = "<group>"; };
+		60F3B1EC575690C185EBCC67 /* PageMenuLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageMenuLogicTests.swift; sourceTree = "<group>"; };
 		66873CEA950702B57D573122 /* HubSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubSettings.swift; sourceTree = "<group>"; };
 		7E1B963EADD2B6CB3AF67CF4 /* Chime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chime.swift; sourceTree = "<group>"; };
 		95C30664777D1730C91EE8FC /* LukaHubWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = LukaHubWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -97,7 +104,6 @@
 		AF1D1EAE80A7D7AE5827DAFC /* HubUITestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubUITestCase.swift; sourceTree = "<group>"; };
 		B5F81880A811C8C3D53C96A2 /* VoiceRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRecorder.swift; sourceTree = "<group>"; };
 		B9DD3A54F291B8358B37B90E /* ComposerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerModel.swift; sourceTree = "<group>"; };
-		BD0C03C9C3AEA81FBEFA10C7 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		C39E55AC8EE7049FC317ECB2 /* HomeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeUITests.swift; sourceTree = "<group>"; };
 		C888A43F5FDC3742C4F05225 /* ComposerLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerLogicTests.swift; sourceTree = "<group>"; };
 		CC08A44D9B06AE0150CB406D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -119,28 +125,21 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
-		1FB943C52B5132AE4E775533 /* design */ = {
-			isa = PBXGroup;
-			children = (
-				99E239FBFE012C9FFFFF0103 /* icon */,
-			);
-			path = design;
-			sourceTree = "<group>";
-		};
 		22F90013BEE8DDA3202798BE /* LukaHubTests */ = {
 			isa = PBXGroup;
 			children = (
 				C888A43F5FDC3742C4F05225 /* ComposerLogicTests.swift */,
+				60F3B1EC575690C185EBCC67 /* PageMenuLogicTests.swift */,
 			);
 			path = LukaHubTests;
 			sourceTree = "<group>";
 		};
-		305D60700C52F70549F8D281 /* craft-iphone-b4a0ad */ = {
+		3F2160CC1418728F01922E65 /* slice-b */ = {
 			isa = PBXGroup;
 			children = (
-				1FB943C52B5132AE4E775533 /* design */,
+				F6C47FA2C977A8F085E8E3C6 /* design */,
 			);
-			name = "craft-iphone-b4a0ad";
+			name = "slice-b";
 			path = ../..;
 			sourceTree = "<group>";
 		};
@@ -150,6 +149,7 @@
 				A349CECC586A3765F9329DBF /* ComposerUITests.swift */,
 				C39E55AC8EE7049FC317ECB2 /* HomeUITests.swift */,
 				AF1D1EAE80A7D7AE5827DAFC /* HubUITestCase.swift */,
+				3B1058EB3F67864EFD7D536C /* PageMenuUITests.swift */,
 				5A9D3580064DE2FE5369608A /* SheetUITests.swift */,
 			);
 			path = LukaHubUITests;
@@ -166,23 +166,15 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		99E239FBFE012C9FFFFF0103 /* icon */ = {
-			isa = PBXGroup;
-			children = (
-				BD0C03C9C3AEA81FBEFA10C7 /* AppIcon.icon */,
-			);
-			path = icon;
-			sourceTree = "<group>";
-		};
 		9FF85C54A8F9C7860E55BD7E = {
 			isa = PBXGroup;
 			children = (
-				305D60700C52F70549F8D281 /* craft-iphone-b4a0ad */,
 				CB0E9954234A50461760201E /* LukaHub */,
 				22F90013BEE8DDA3202798BE /* LukaHubTests */,
 				832FD2DE1D4294B4C243D348 /* LukaHubUITests */,
 				BA69ACDBFB680FFECA96BDC0 /* LukaHubWidget */,
 				0C20E48A55D9780DEA45A4F8 /* Shared */,
+				3F2160CC1418728F01922E65 /* slice-b */,
 				9203CC71CE83962677C33DBD /* Products */,
 			);
 			sourceTree = "<group>";
@@ -207,6 +199,7 @@
 				189F001C5376A1BFD9B7F383 /* HubWebView.swift */,
 				F44D9ABAC044296CD529EF92 /* Info.plist */,
 				521CD3D8B03E1F12E7D202F5 /* LukaHubApp.swift */,
+				51C4AE64D4F88E1B90E50B46 /* PageMenu.swift */,
 				990AFB03A834D0C92A6A5AE3 /* RunActivityController.swift */,
 				F8B5534888767E9DD73AC853 /* SigningInfo.swift */,
 				2954F1D4E3DEA9C99D2ADEE9 /* VoiceBridge.swift */,
@@ -215,6 +208,14 @@
 				D555E5700ECD09A583B4AE35 /* Sheets */,
 			);
 			path = LukaHub;
+			sourceTree = "<group>";
+		};
+		D2913FA178809D1EBD6FE93B /* icon */ = {
+			isa = PBXGroup;
+			children = (
+				2F691265179E84ED03F031D3 /* AppIcon.icon */,
+			);
+			path = icon;
 			sourceTree = "<group>";
 		};
 		D555E5700ECD09A583B4AE35 /* Sheets */ = {
@@ -234,6 +235,14 @@
 				30D99A36D0687C548E7C21E8 /* ComposerTextView.swift */,
 			);
 			path = Composer;
+			sourceTree = "<group>";
+		};
+		F6C47FA2C977A8F085E8E3C6 /* design */ = {
+			isa = PBXGroup;
+			children = (
+				D2913FA178809D1EBD6FE93B /* icon */,
+			);
+			path = design;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -367,7 +376,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				88C068FBD2967C141922DB87 /* AppIcon.icon in Resources */,
+				019702883FA4CC29A4652B3C /* AppIcon.icon in Resources */,
 				ECB049F2A8445F6E0B44F297 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -388,6 +397,7 @@
 				9002A1CE166C9292857FB5FD /* HubSettings.swift in Sources */,
 				61DE392AB5F7B7F589BA66DB /* HubWebView.swift in Sources */,
 				C362A540675A25072217F3A4 /* LukaHubApp.swift in Sources */,
+				661C9F8085AEC7D780188131 /* PageMenu.swift in Sources */,
 				46B0152F79CD1E8A906EF6A7 /* RecordingActivity.swift in Sources */,
 				3E0B6DD6094A08AADD1C7203 /* RunActivity.swift in Sources */,
 				25DB5A746FD5816182BA35B4 /* RunActivityController.swift in Sources */,
@@ -405,6 +415,7 @@
 				B2B9AF2F5FE76C73F2CCD6F4 /* ComposerUITests.swift in Sources */,
 				92C679E4DB1C4D9EA1A84093 /* HomeUITests.swift in Sources */,
 				BDA5B35FBE25A6FD095FDC1A /* HubUITestCase.swift in Sources */,
+				8D68EEBA901C250F369F8DFC /* PageMenuUITests.swift in Sources */,
 				8FC5228BD0181686821B4712 /* SheetUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -425,6 +436,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				31DC63B3F2986A3F65EC8639 /* ComposerLogicTests.swift in Sources */,
+				02257A272C1F8721BEC4C0D0 /* PageMenuLogicTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

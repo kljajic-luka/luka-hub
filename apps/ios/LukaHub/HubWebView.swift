@@ -25,6 +25,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   let composer = ComposerModel()
   /// Native sheets that show the page's inspector and file previews (ADR 0048 F5).
   let sheets = SheetModel()
+  /// Menus that drop from a control in the page (ADR 0057).
+  let pageMenu = PageMenu()
 
   private let pathMonitor = NWPathMonitor()
   private var isPathSatisfied = true
@@ -67,6 +69,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     sheets.page = webView
     sheets.onPresent = { [weak self] in self?.composer.blur() }
     appBridge.onSheet = { [weak self] cmd, body in self?.sheets.handle(cmd, body) }
+    pageMenu.webView = webView
+    appBridge.onPageMenu = { [weak self] body in self?.pageMenu.open(body) }
     appBridge.onTheme = { [weak self] theme in
       HubSettings.lastTheme = theme
       if self?.theme != theme { self?.theme = theme }
@@ -119,6 +123,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
     // Likewise `webSheets` keeps the page's own bottom sheets.
     if !UserDefaults.standard.bool(forKey: "webSheets") { controller.addUserScript(SheetModel.capabilityScript) }
+    // And `webMenus` keeps the page's own menus.
+    if !UserDefaults.standard.bool(forKey: "webMenus") { controller.addUserScript(PageMenu.capabilityScript) }
     controller.addUserScript(WKUserScript(
       source: AppBridge.accessibilitySource(AppBridge.accessibilityFlags()),
       injectionTime: .atDocumentStart,

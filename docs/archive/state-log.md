@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by switch like one agent)
+
+- **Zero-spend quota checks (2026-12-12, `fix/zero-spend-kickoffs`):** ADR 0056 blocks all three prompt paths and Claude probes. Legacy opt-ins become read-only.
+
 ## 2026-12-12 (moved by thread experience)
 
 - **Subscription kickoff (2026-12-12, `feat/subscription-kickoff`):** ADR 0055 supersedes observation-only. Usage → Auto-start for Claude, Codex Plus and active Gemini. Off by default.

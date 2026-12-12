@@ -8,6 +8,13 @@ import { afterEach, expect, it } from "vitest";
 import { createAppServer } from "../src/server.js";
 import type { HandoffSeamPayload } from "../src/handoff/types.js";
 
+/** A plan long enough that the old 1,500-token brief could not carry it, ending in a question card. */
+const PLAN = Array.from({ length: 120 }, (_, i) => `Plan step ${i + 1}: change module ${i + 1} and run its checks.`).join("\n");
+const PLAN_REPLY = `${PLAN}\n\n\`\`\`hub-questions\n${JSON.stringify([{
+  question: "Which slice first?",
+  options: [{ label: "Server first", recommended: true }, { label: "Web first" }]
+}])}\n\`\`\``;
+
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -28,12 +35,12 @@ async function fixture() {
   git("add", ".");
   git("commit", "-m", "base");
   const requests: [string, AgentRequest][] = [];
-  const adapters: AgentAdapter[] = ["claude", "antigravity"].map((id) => {
+  const adapters: AgentAdapter[] = ["claude", "antigravity", "codex"].map((id) => {
     const send = async (req: AgentRequest): Promise<AgentResponse> => {
       requests.push([id, req]);
       if (req.prompt === "Fail") return { agent: id, text: "", error: "Full failure trace\n" + "stack frame\n".repeat(600) };
       return {
-        agent: id, text: req.prompt === "Anchor" ? "OUTGOING RATIONALE" : "Completed",
+        agent: id, text: req.prompt === "Anchor" ? "OUTGOING RATIONALE" : req.prompt === "Plan" ? PLAN_REPLY : `Completed by ${id}`,
         conversationId: req.conversationId ?? `${id}-${requests.length}`,
         contextUsage: { usedTokens: 23_000, source: id }
       };
@@ -73,7 +80,17 @@ async function fixture() {
     expect(res.status).toBe(200);
     return await res.json() as HandoffSeamPayload;
   };
-  return { db, dbPath, hub, repo, git, thread, threadUrl, requests, chat, post, preview };
+  /** Answers the newest question card and sends the turn, as the card's Send does. */
+  const answer = async (agent: string, pick: string, opts = {}) => {
+    const cardMessage = db.listMessages(thread.id).findLast((m) => Array.isArray(m.metadata?.questions))!;
+    const [question] = cardMessage.metadata!.questions as Array<{ id: string; question: string }>;
+    const res = await post("/api/chat/stream", {
+      threadId: thread.id, agent, prompt: `${question!.question} ${pick}`,
+      questionReply: { messageId: cardMessage.id, answers: { [question!.id]: pick } }, ...opts
+    });
+    return { status: res.status, sse: await res.text() };
+  };
+  return { db, dbPath, hub, repo, git, thread, threadUrl, requests, chat, post, preview, answer, url };
 }
 
 it("hands off fresh to Antigravity and returns warm to Claude after a commit and dirty edit", async () => {
@@ -167,4 +184,84 @@ it("seeds a deterministic Git ledger for a legacy Antigravity account-resume fal
   expect(request?.conversationId).toBe("legacy-agy");
   expect(request?.resumeFallbackContext).toContain("Preserve the existing session");
   expect(request?.resumeFallbackContext).toContain('"index.ts" modified');
+});
+
+it("sends an answered card and continues on Codex with the whole plan, then returns warm with a delta", async () => {
+  const f = await fixture();
+  await f.chat("claude", "Plan");
+  // "Send and continue on Codex": the answers, the engine and the turn in one request.
+  const sent = await f.answer("codex", "Server first", { switchAgent: true });
+  expect(sent.status).toBe(200);
+  expect(sent.sse).toContain("event: handoff.seam.prepared");
+  const [engine, toCodex] = f.requests.at(-1)!;
+  expect(engine).toBe("codex");
+  expect(toCodex.conversationId).toBeUndefined();
+  expect(toCodex.context).toContain(PLAN);
+  expect(toCodex.context).toContain("Which slice first?\n  Server first");
+  expect(toCodex.context).toContain("## Goal\nPlan");
+  expect(toCodex.context).toContain("Claude replied:");
+  // The thread moved with the turn, and Claude kept its session.
+  const moved = f.db.getThread(f.thread.id)!;
+  expect(moved.activeAgent).toBe("codex");
+  expect(moved.agentSessions).toMatchObject({ claude: "claude-1", codex: "codex-2" });
+  expect(f.db.handoffs.cursor(f.thread.id, "claude")?.cliSessionId).toBe("claude-1");
+
+  // The reply keeps the seam, and View brief returns the text Codex was given, to the letter.
+  const reply = f.db.listMessages(f.thread.id).at(-1)!;
+  expect(reply.metadata?.handoff).toMatchObject({
+    syncMode: "fresh_ledger", decisionReason: "no_cursor_session", fromAgent: "claude", toAgent: "codex", turnSeq: 2
+  });
+  const brief = await (await fetch(`${f.url}${f.threadUrl}/handoffs/2`)).json() as { markdown: string; fromAgent: string; toAgent: string; estimatedTokens: number };
+  expect(brief).toMatchObject({ fromAgent: "claude", toAgent: "codex" });
+  expect(brief.markdown).toContain(PLAN);
+  expect(brief.markdown).not.toContain("hub-questions");
+  expect(toCodex.context).toContain(brief.markdown);
+  expect(brief.estimatedTokens).toBeLessThanOrEqual(6000);
+  expect((await fetch(`${f.url}${f.threadUrl}/handoffs/9`)).status).toBe(404);
+  expect((await fetch(`${f.url}${f.threadUrl}/handoffs/x`)).status).toBe(400);
+
+  // Back to Claude inside its window: the saved session, a delta, no goal and no old cards.
+  await writeFile(path.join(f.repo, "index.ts"), "export const version = 2;\n");
+  const back = await f.chat("claude", "Review what Codex did");
+  expect(back.handoff).toMatchObject({ syncMode: "resume_delta", decisionReason: "claude_warm_delta", invalidatedFiles: ["index.ts"] });
+  const toClaude = f.requests.at(-1)![1];
+  expect(toClaude.conversationId).toBe("claude-1");
+  expect(toClaude.context).toContain("INVALIDATED FILES — RE-READ BEFORE EDITING");
+  expect(toClaude.context).toContain("Codex replied:\nCompleted by codex");
+  // Claude asked the question and never saw the answer: the delta carries it.
+  expect(toClaude.context).toContain("Which slice first?\n  Server first");
+  expect(toClaude.context).not.toContain("## Goal");
+  expect(toClaude.context).not.toContain(PLAN);
+
+  // And back to Codex inside its window: Codex resumes too.
+  const again = await f.chat("codex", "Continue");
+  expect(again.handoff).toMatchObject({ syncMode: "resume_delta", decisionReason: "codex_warm_delta" });
+  expect(f.requests.at(-1)![1].conversationId).toBe("codex-2");
+  // Past Codex's 1,500 seconds it starts fresh with the brief.
+  await f.chat("claude", "One more");
+  const editor = new DatabaseSync(f.dbPath);
+  try {
+    editor.prepare("UPDATE agent_session_cursors SET last_active_at_ms = ? WHERE agent_key = 'codex'").run(Date.now() - 1_501_000);
+  } finally {
+    editor.close();
+  }
+  expect(await f.preview("codex")).toMatchObject({ syncMode: "fresh_ledger", decisionReason: "cache_ttl_expired" });
+});
+
+it("refuses switchAgent without an engine and leaves the thread where it was", async () => {
+  const f = await fixture();
+  const res = await f.post("/api/chat/stream", { threadId: f.thread.id, prompt: "Go", switchAgent: true });
+  expect(res.status).toBe(400);
+  expect(f.db.getThread(f.thread.id)?.activeAgent).toBe("claude");
+});
+
+it("keeps a cursor warm when the hub renames the thread's own branch", async () => {
+  const f = await fixture();
+  await f.chat("claude", "Implement version");
+  await f.chat("antigravity", "Continue");
+  f.db.updateThread(f.thread.id, { worktreePath: f.repo });
+  f.git("branch", "-m", "feat/named-by-the-hub");
+  expect((await f.preview("claude")).decisionReason).toBe("git_branch_changed_or_reset");
+  f.db.handoffs.renameBranch(f.repo, "main", "feat/named-by-the-hub");
+  expect((await f.preview("claude")).decisionReason).toBe("claude_warm_delta");
 });

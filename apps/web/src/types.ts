@@ -802,7 +802,15 @@ export interface RepoGuardCardData {
 }
 
 export interface MessageMetadata {
-  handoff?: Pick<HandoffSeamPayload, "syncMode" | "decisionReason" | "intent">;
+  /** The seam of this turn (ADR 0057): what the engine was sent, kept so View brief can open it. */
+  handoff?: Pick<HandoffSeamPayload, "syncMode" | "decisionReason" | "intent"> & {
+    fromAgent?: string | null;
+    toAgent?: string;
+    turnSeq?: number;
+    estimatedTokens?: number;
+    /** The engine refused its saved session, so it got the full brief instead of the delta. */
+    fellBack?: boolean;
+  };
   routeReason?: string;
   model?: string;
   effort?: string;

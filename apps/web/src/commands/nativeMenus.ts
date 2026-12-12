@@ -10,11 +10,18 @@ type Handler = { postMessage(body: unknown): unknown };
 export type NativeWindow = Window & {
   webkit?: { messageHandlers?: Record<string, Handler | undefined> };
   __lukaMacMenus?: boolean;
+  /** The iPhone shell opens a menu the page asks for as a real UIMenu (ADR 0057). */
+  __lukaPageMenus?: boolean;
   __lukaContextMenu?: (id: number, choice: string | null) => void;
 };
 
 export function macMenus(win: NativeWindow | undefined = typeof window === "undefined" ? undefined : (window as NativeWindow)): Handler | null {
   return (win?.__lukaMacMenus && win.webkit?.messageHandlers?.lukaMac) || null;
+}
+
+/** The iPhone shell, when it can open a menu for the page. */
+function phoneMenus(win: NativeWindow | undefined): Handler | null {
+  return (win?.__lukaPageMenus && win.webkit?.messageHandlers?.lukaApp) || null;
 }
 
 interface WireShortcut {
@@ -97,15 +104,17 @@ export function setMenuSurface(next: "page" | "sidebar"): void {
 }
 
 /**
- * Opens a native menu at a point in the page (CSS px). Returns false when there is no Mac
- * shell, so the caller can open its own menu instead.
+ * Opens a native menu at a point in the page (CSS px). Returns false when there is no shell
+ * that can, so the caller can open its own menu instead. The iPhone answers only when the
+ * caller passes `rect`, the pressed control's box: its menu drops from that control.
  */
 export function showNativeMenu(
   at: { x: number; y: number },
   entries: readonly MenuEntry[],
-  win: NativeWindow | undefined = typeof window === "undefined" ? undefined : (window as NativeWindow)
+  win: NativeWindow | undefined = typeof window === "undefined" ? undefined : (window as NativeWindow),
+  rect?: { x: number; y: number; w: number; h: number }
 ): boolean {
-  const shell = macMenus(win);
+  const shell = macMenus(win) ?? (rect ? phoneMenus(win) : null);
   if (!shell || !win) return false;
   const { items, runs } = wireMenu(entries);
   const id = nextMenuId++;
@@ -114,14 +123,22 @@ export function showNativeMenu(
     delete win.__lukaContextMenu;
     if (choice) runs.get(choice)?.();
   };
-  shell.postMessage({ cmd: "contextMenu", id, x: at.x, y: at.y, items, surface });
+  shell.postMessage({ cmd: "contextMenu", id, x: at.x, y: at.y, items, surface, ...(rect ? { rect } : {}) });
   return true;
 }
 
-/** A menu opened from a button drops from its lower left corner, as native pull-downs do. */
-export function showNativeMenuFrom(el: Element, entries: readonly MenuEntry[]): boolean {
+/**
+ * A menu opened from a button drops from its lower left corner, as native pull-downs do.
+ * `phone` also asks the iPhone shell, for the menus that are flat lists it can draw.
+ */
+export function showNativeMenuFrom(el: Element, entries: readonly MenuEntry[], opts: { phone?: boolean } = {}): boolean {
   const r = el.getBoundingClientRect();
-  return showNativeMenu({ x: r.left, y: r.bottom + 4 }, entries);
+  return showNativeMenu(
+    { x: r.left, y: r.bottom + 4 },
+    entries,
+    undefined,
+    opts.phone ? { x: r.left, y: r.top, w: r.width, h: r.height } : undefined
+  );
 }
 
 /**

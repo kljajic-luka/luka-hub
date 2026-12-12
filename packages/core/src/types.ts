@@ -265,6 +265,8 @@ export interface AgentEvent {
   usage?: UsageSignal;
   contextUsage?: ContextWindowUsage;
   sessionCompacted?: boolean;
+  /** The engine refused the saved session, so this turn started a new one on `resumeFallbackContext`. */
+  resumedFresh?: boolean;
   changedFiles?: FileChangeSummary[];
   worktreePath?: string;
   worktreeBranch?: string;
