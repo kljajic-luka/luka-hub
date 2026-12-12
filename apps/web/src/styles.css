@@ -938,6 +938,27 @@
   }
 }
 
+/* The settled row clips paint. Keep targets inside it and use the inter-turn gap. */
+[data-craft="message-list"] > [data-user-prompt]:not(:last-child) {
+  margin-block-end: 6px;
+}
+.sent-actions {
+  gap: 8px;
+}
+.sent-actions button {
+  width: 44px;
+  height: 44px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sent-actions {
+    gap: 2px;
+  }
+  .sent-actions button {
+    width: 32px;
+    height: 32px;
+  }
+}
+
 /* Reveal secondary message actions on hover-capable devices only;
    touch devices always see them (there is no hover). */
 @media (hover: hover) and (pointer: fine) {

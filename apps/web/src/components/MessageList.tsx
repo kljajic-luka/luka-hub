@@ -287,17 +287,17 @@ const MessageRow = memo(function MessageRow({
   if (isUser) {
     return (
       <div data-message-id={msg.id} data-user-prompt className={`flex justify-end ${rowClass}`}>
-        <div className="group relative max-w-[85%] sm:max-w-[75%]">
-          <div className="rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
+        <div className="group flex min-w-0 max-w-[85%] flex-col items-end sm:max-w-[75%]">
+          <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>
           </div>
-          <div className="reveal-on-hover absolute -bottom-3.5 right-2 z-10 inline-flex items-center gap-0.5 rounded-full bg-surface-overlay p-0.5 shadow-[var(--shadow-soft)] hairline">
+          <div className="sent-actions reveal-on-hover flex">
             <button
               type="button"
               onClick={() => void onCopyText(msg.id, msg.content)}
               aria-label={isCopied ? "Copied" : "Copy message"}
               title={isCopied ? "Copied" : "Copy"}
-              className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 press hover:bg-surface-hover hover:text-fg [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
+              className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
             >
               {isCopied ? (
                 <Check className="h-3.5 w-3.5 text-success-fg" />
@@ -311,7 +311,7 @@ const MessageRow = memo(function MessageRow({
                 onClick={() => onEditResend(msg.content)}
                 aria-label="Edit and resend"
                 title="Edit and resend"
-                className="relative inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-3 press hover:bg-surface-hover hover:text-fg [@media(hover:none)]:h-7 [@media(hover:none)]:w-7 [@media(hover:none)]:after:absolute [@media(hover:none)]:after:-inset-[10px]"
+                className="inline-flex items-center justify-center text-fg-3 press hover:text-fg"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>

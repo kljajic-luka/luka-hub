@@ -48,6 +48,25 @@ export default async function ({ page, width, assert, control }) {
   await page.waitFor('[data-message-id="qa-a40"]', 10_000);
   await page.sleep(400);
 
+  await control("sent controls paint and hit inside the settled prompt", async () => {
+    const targets = await page.evaluate(`(() => {
+      const row = document.querySelector('[data-message-id="qa-u40"]');
+      const bounds = row.getBoundingClientRect();
+      return [...row.querySelectorAll("button")].map(button => {
+        const { left, top, width, height, bottom, right } = button.getBoundingClientRect();
+        const hits = [[2, 2], [width - 2, 2], [width / 2, height / 2], [2, height - 2], [width - 2, height - 2]]
+          .every(([x, y]) => button.contains(document.elementFromPoint(left + x, top + y)));
+        return { left, right, width, height, hits, inside: bottom <= bounds.bottom && right <= bounds.right };
+      });
+    })()`);
+    assert.equal(targets.length, 2);
+    for (const b of targets) {
+      assert.ok(b.inside && b.hits);
+      if (!desktop) assert.ok(b.width >= 44 && b.height >= 44);
+    }
+    if (!desktop) assert.ok(targets[1].left - targets[0].right >= 8);
+  });
+
   const rowsAbove = `(() => {
     const turn = document.querySelector('[data-message-id="qa-a40"]');
     const prose = turn.querySelector(".md p");
