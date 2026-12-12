@@ -1,7 +1,7 @@
 # 0042. Personal second brain: architecture and rollout decisions
 
 - Date: 2026-12-10
-- Status: Accepted (decisions only; nothing is built; `~/luka-brain` untouched until Slice 1)
+- Status: Accepted. Slice 1 built on 2026-12-12 (core.md, sanitizer, private block, killed ideas, `STATE.md` split, Claude opt-outs), together with the compile step and `brain_fts` from ADR 0051 decision 5; its replay gate was not cleared (see the execution plan)
 - Deciders: Luka (6 interactive rounds, 17 answers), Antigravity
 - Builds on / amends: ADR 0009 (decisions with supersede history), ADR 0013 / ADR 0026 / ADR 0032 (three Google accounts kept), ADR 0014 (full-access coding stays; targeted denies added), ADR 0021 / ADR 0022 (walking voice capture), ADR 0024 (local Qwen3.5-9B on Mac mini; Ollama stays rejected), ADR 0025 / ADR 0035 (session retro and versioned lessons), ADR 0030 (research ledgers), ADR 0036 (thread handoff ledger boundary)
 - Report and ledger: [docs/research/2026-12-09-memory-second-brain/ledger.md](../research/2026-12-09-memory-second-brain/ledger.md)

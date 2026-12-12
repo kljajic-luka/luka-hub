@@ -66,6 +66,17 @@ Out of scope: local Qwen3.5-9B worker, FTS5 `brain_fts`, End-of-Walk Say-Back, B
 
 Stop here if: Luka cannot read `core.md` in under two minutes and say "this genuinely captures how I make calls", OR a quick 15-20 case blind replay of past decisions does not beat no-brain by at least +15pp.
 
+What changed from the plan (2026-12-12, run as unified workspace kickoff slice 3):
+- Parts of Slice 2 and Slice 4 came forward because ADR 0051 decision 5 asked for them: the deterministic compile into each engine's files, `brain_fts` (FTS5, title and tags 4x), Claude's `--append-system-prompt-file`, installed `CLAUDE.md` / `~/.codex/AGENTS.md` blocks and skills, the Grok redacted copy, and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` after moving Claude's 13 private notes. Slice 2 keeps the local capture work; Slice 4 keeps the compact hook, the Antigravity stubs and the CLI deny rules.
+- A `core.md` over the cap is refused whole with a Needs-you alarm instead of loading clipped; a brain section with BiDi or Tag characters is dropped and reported.
+- Killed ideas also reach repos with their own `AGENTS.md` (global-only bundles), since agents don't read ledgers by themselves.
+- Gate: Luka approved `core.md` as is. The quick paired replay (18 past decisions, Sonnet, 3 runs per arm, option order shuffled, exact-match grading, cases and runner in the thread's outputs) gave 44/54 with the brain and 42/54 without: +3.7pp. The no-brain baseline was already 78%, so the gate cannot be met with easy cases; the misses both arms shared were the `dontAsk` call, the on-disk `STATE.md` split and Cmd+Enter while running.
+
+Found for later slices:
+- Slice 5's replay needs harder cases (calls where a reasonable default differs from Luka's), or the +15pp gate measures the baseline, not the brain.
+- Codex reads `~/.codex/AGENTS.md` and `~/.agents/skills` natively; Antigravity runs with each account's own home folder, so it still gets the core in the prompt.
+- `--append-system-prompt-file` works on Claude Code 2.1.340 though `--help` does not list it.
+
 ### Slice 2: Local Qwen3.5-9B capture, 30-second Say-Back and derived SQLite FTS5 (`P03`, `P04`, `P05`, `M15`)
 
 Goal: Capture spoken walks locally with zero upfront taxonomy, confirm top calls in a 30s Say-Back, auto-file confident low-impact items with a 21-day TTL, and index `~/luka-brain` with `node:sqlite` FTS5.
@@ -126,7 +137,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 | Slice | Status | Branch | PR | Notes |
 |---|---|---|---|---|
 | 0 | Done 2026-12-10 | `docs/second-brain-decisions` | Merged from `chore/rescue-leftover-work` | Report imported (`P01`-`P14`), primary terms verified, 6 rounds / 17 answers recorded in ADR 0042, design/seed doc, 5-slice plan, Slice 1 kickoff, `~/luka-brain` untouched |
-| 1 | Pending | - | - | Core brain (`core.md`), `STATE.md` split, sanitizer + `brain/private/` block + `<user_memory_data>`, repo `rejected` surfacing, Claude env opt-outs |
+| 1 | Built 2026-12-12, gate not cleared | `feat/claude-guard-codex-adapter-3` (unified workspace kickoff slice 3) | luka-brain #3 + this PR | Core brain, `STATE.md` split, sanitizer, `private/` block, `<user_memory_data>`, killed ideas, Claude opt-outs; plus the compile step and `brain_fts` (ADR 0051 decision 5) and the `MEMORY.md` import. Replay: +3.7pp, not +15pp |
 | 2 | Pending | - | - | Local Qwen3.5-9B (`llama-server` / `mlx-lm`), Stages 0/1/3/4, `brain_fts` FTS5, 30s Say-Back + 21d provisional |
 | 3 | Pending | - | - | Brainstorm mode prompt, Stage 5 BELIEFMEM resolver, Sunday lint + <=7-card Weekly Diff Digest |
 | 4 | Pending | - | - | Claude `--append-system-prompt-file` + compact hook + `MEMORY.md` migration, Antigravity `AGENTS.md`, Grok-Safe Pack, targeted CLI denies + `source_trust` |

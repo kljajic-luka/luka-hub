@@ -25,7 +25,7 @@
 | S14 | Keep AGENTS.md short and link to detail | built | `AGENTS.md#Shared Agent Rules` |
 | S15 | Full-text and vector hybrid search over the brain | rejected | ADR 0014: no data to justify it. |
 | S16 | A nightly job that consolidates memory | rejected | ADR 0014: no data to justify it. |
-| S17 | Guard memory writes: strip invisible characters, mark provenance, require approval | partial | `apps/server/src/distill.ts#approveReviewItem`. Missing: stripping invisible and direction-changing characters. |
+| S17 | Guard memory writes: strip invisible characters, mark provenance, require approval | built | `packages/core/src/brain/sanitize.ts#export function sanitizeMemoryText`, `apps/server/src/distill.ts#approveReviewItem`. Built 2026-12-12 (second brain Slice 1): invisible and direction-changing characters are stripped, and refused when they could hide instructions, before any brain text reaches an engine. Memory writes still need Luka's approval. |
 | S18 | Measure whether lessons help, including runs with and without them | partial | `apps/server/src/db.ts#learning_signals`, `apps/web/src/api.ts#graduatedCheckCount`. Missing: the with-and-without comparison. |
 | S19 | Upgrade to Claude Max and run background calls on its API credits | parked | ADR 0014: the claim is unverified. Reopen when: Anthropic's own pricing page confirms the credits. |
 | S20 | Drive Antigravity through its agent protocol server instead of command flags | open | The adapter still probes the command's flags. |

@@ -57,3 +57,7 @@ Follow `docs/ideas/2026-12-10-second-brain-slice-1-kickoff.md` (ADR 0042), with 
 ## Slice 2 done (2026-12-12)
 
 Slice 2 is built (`feat/claude-guard-codex-adapter-2`; see the Done entry in `STATE.md`). Next is slice 3: start a session and say "Run the kickoff in `docs/ideas/2026-12-11-unified-workspace-build-kickoff.md`, slice 3".
+
+## Slice 3 done (2026-12-12)
+
+Slice 3 is built (`feat/claude-guard-codex-adapter-3`, plus luka-brain #3). The brain in `~/luka-brain` (core.md, three topics, `private/`) compiles into each engine's own files, Claude and Codex have it installed, Claude turns run without auto-memory, and `STATE.md` is split. The replay gate came out at +3.7pp, short of +15pp (details in `docs/ideas/2026-12-10-second-brain-execution-plan.md`). All three slices of this kickoff are done; the second brain continues with `docs/ideas/2026-12-10-second-brain-slice-2-kickoff.md`.
