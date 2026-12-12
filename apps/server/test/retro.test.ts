@@ -86,7 +86,7 @@ async function createTestApp(opts: {
 
   const accounts = {
     claudeFiveHourLeft: () => opts.claudeLeft ?? null,
-    isAgyGeminiLowQuota: () => false,
+    guardHubTurn: () => ({ ok: true }),
     modelCatalog: async () => ({
       models: [{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", efforts: ["low", "high"] }],
       selection: {}

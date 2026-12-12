@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { parseCodexRateLimits } from "@luka-ai-hub/core";
 import type { CodexAccountRead } from "./accounts.js";
+import { ResetTimer } from "./quotaClock.js";
 
 const minute = 60_000;
 const fiveHours = 300 * minute;
@@ -61,9 +62,8 @@ const next = (row?: Pending) => Math.min(row?.reset ?? Infinity, row?.weekly ?? 
 
 /** One selected account and pool per provider. Retain claims when a login is disabled. */
 export class QuotaKickoff {
-  private timer?: NodeJS.Timeout;
+  private readonly timer = new ResetTimer();
   private stopped = false;
-  private due = Infinity;
   private readonly provider: string;
 
   constructor(private db: DatabaseSync, private source: KickoffSource) {
@@ -149,27 +149,23 @@ export class QuotaKickoff {
 
   stop() {
     this.stopped = true;
-    clearTimeout(this.timer);
+    this.timer.clear();
   }
 
   // The existing server heartbeat notices wall-clock jumps on wake.
   reconcileWake() {
-    if (Date.now() >= this.due) this.arm();
+    if (this.timer.overdue()) this.arm();
   }
 
   private arm() {
-    clearTimeout(this.timer);
-    this.due = Infinity;
+    this.timer.clear();
     if (this.stopped) return;
     const row = this.pending();
     const reset = next(row);
     if (!row || !Number.isFinite(reset)) return;
-    this.due = reset + minute;
-    this.timer = setTimeout(() => {
-      this.due = Infinity;
+    this.timer.set(reset + minute, () => {
       void this.check(row, reset).catch(() => console.warn("Quota check unavailable"));
-    }, Math.max(0, this.due - Date.now()));
-    this.timer.unref?.();
+    });
   }
 
   private async check(row: Pending, reset: number, initial = false) {

@@ -363,7 +363,9 @@ export async function handleContextCapture(opts: {
       contextChars: bundleResult.usedChars,
       outputChars: response.text?.length ?? 0,
       durationMs,
-      detail: response.error ?? "capture:assist"
+      detail: response.error ?? "capture:assist",
+      kind: "capture",
+      ...(response.requests ? { requests: response.requests } : {})
     });
 
     if (response.error) {

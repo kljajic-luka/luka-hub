@@ -370,7 +370,7 @@ async function triageSession(opts: RunSessionRetroOptions & {
   };
 
   const adapter = opts.adapterMap.get("antigravity");
-  if (!adapter || adapter.stub || opts.accounts?.isAgyGeminiLowQuota()) return rules();
+  if (!adapter || adapter.stub || opts.accounts?.guardHubTurn("antigravity", "retro").ok === false) return rules();
   try {
     if (!(await adapter.available())) return rules();
     const catalog: BtwModelCatalog | undefined = opts.accounts
@@ -477,6 +477,21 @@ export async function runSessionRetro(opts: RunSessionRetroOptions): Promise<Ses
           signals,
           triage,
           retryAfter: capacity.resetsAt
+        }),
+        items: []
+      };
+    }
+
+    const verdict = opts.accounts?.guardHubTurn("claude", "retro", opts.now);
+    if (verdict && !verdict.ok) {
+      return {
+        retro: record({
+          status: "waiting_capacity",
+          reason: `${verdict.text} The retro waits.`,
+          signals,
+          triage,
+          // Without a time the next sweep would pay for the triage again.
+          retryAfter: verdict.retryAt ?? new Date((opts.now ?? new Date()).getTime() + 3_600_000).toISOString()
         }),
         items: []
       };

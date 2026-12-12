@@ -235,8 +235,9 @@ export function createRunNarrator(opts: CreateRunNarratorOptions): RunNarratorCo
       return;
     }
 
-    if (opts.accounts?.isAgyGeminiLowQuota()) {
-      logOnce("[narrator] Skipping Gemini Flash narration: active Google account Gemini quota is low.");
+    const verdict = opts.accounts?.guardHubTurn("antigravity", "narrator");
+    if (verdict && !verdict.ok) {
+      logOnce(`[narrator] Skipping Gemini Flash narration: ${verdict.text}`);
       return;
     }
 
@@ -492,7 +493,7 @@ export async function summarizeCompletedRun(opts: {
   const canUseFlash =
     adapter &&
     !adapter.stub &&
-    !(opts.accounts?.isAgyGeminiLowQuota() ?? false);
+    (opts.accounts?.guardHubTurn("antigravity", "summary").ok ?? true);
 
   if (!canUseFlash) {
     return { summary: fallback, source: "rules", files, checks, stepCount };

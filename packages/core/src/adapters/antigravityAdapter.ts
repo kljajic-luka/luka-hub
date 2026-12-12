@@ -28,6 +28,7 @@ import {
   type BinaryChecker,
   type SpawnLike
 } from "./spawnUtils.js";
+import { agyRunTotals, createAgyRequestReader, hashPrefixPart, withEventPatch, type PromptPrefix } from "./requestUsage.js";
 import { classifyUsageSignal, inferContextWindow, scrubPersonalEnv } from "./usageParser.js";
 import { applyAgentGuards, editModeIdentityError } from "./agentGuards.js";
 
@@ -367,6 +368,23 @@ export function interpretAgyResult(result: Record<string, unknown>, activeStepsS
     return { text, error: `Antigravity finished with status ${status}${detail}`, conversationId };
   }
   return { text, conversationId };
+}
+
+/** What decides agy's cached prefix, from the arguments of this run. The prompt is always last. */
+export function agyPromptPrefix(args: readonly string[], cwd?: string, home?: string): PromptPrefix {
+  const prefix: PromptPrefix = {};
+  const rest: string[] = [];
+  for (let i = 0; i < args.length && args[i] !== "-p"; i++) {
+    const flag = args[i];
+    if (flag === "--model" || flag === "--conversation" || flag === "--output-format") i++;
+    else if (flag === "--mode") prefix.mode = args[++i];
+    else if (flag === "--effort") prefix.effort = args[++i];
+    else rest.push(flag);
+  }
+  prefix.flags = hashPrefixPart(rest);
+  if (cwd) prefix.folder = hashPrefixPart(cwd);
+  if (home) prefix.account = hashPrefixPart(home);
+  return prefix;
 }
 
 /**
@@ -820,15 +838,17 @@ export class AntigravityAdapter implements AgentAdapter {
     const env = this.buildEnv(req, account.home);
     const run = (r: AgentRequest) => {
       const activeSteps = new Map<unknown, string>();
+      const args = this.buildArgs(r, "stream-json", support);
+      const readRequest = createAgyRequestReader(agyPromptPrefix(args, r.cwd ?? this.workspace, account.home));
       return streamChildProcessNdjson({
         agentId: this.id,
         command: this.bin,
-        args: this.buildArgs(r, "stream-json", support),
+        args,
         cwd: r.cwd ?? this.workspace,
         env,
         signal: r.signal,
         spawnFn: this.spawnFn,
-        parseLine: (line) => parseAntigravityNdjsonLine(line, this.id, activeSteps)
+        parseLine: (line) => withEventPatch(parseAntigravityNdjsonLine(line, this.id, activeSteps), this.id, readRequest(line))
       });
     };
 
@@ -965,6 +985,7 @@ export class AntigravityAdapter implements AgentAdapter {
           if (typeof parsed.response === "string" || typeof parsed.status === "string") {
             const interpreted = interpretAgyResult(parsed);
             const rawUsage = extractAgyRawUsage(parsed);
+            const requests = req.conversationId ? undefined : agyRunTotals(parsed, parsedModel);
             const contextUsage =
               rawUsage?.inputTokens !== undefined
                 ? {
@@ -981,6 +1002,7 @@ export class AntigravityAdapter implements AgentAdapter {
               error: interpreted.error,
               conversationId: interpreted.conversationId,
               ...(contextUsage ? { contextUsage } : {}),
+              ...(requests ? { requests } : {}),
               usage: classifyUsageSignal({
                 agentId: this.id,
                 rawUsage,

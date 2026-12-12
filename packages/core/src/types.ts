@@ -1,3 +1,5 @@
+import type { ModelRequestUsage, PromptPrefix, TurnRequestUsage } from "./adapters/requestUsage.js";
+
 export type AgentId = "claude" | "antigravity" | "grok" | "grok-model" | (string & {});
 
 export type ExecutionMode = "ask" | "edit";
@@ -217,6 +219,8 @@ export interface AgentResponse {
   error?: string;
   usage?: UsageSignal;
   contextUsage?: ContextWindowUsage;
+  /** The turn's model requests, the first one apart; absent when the engine did not show them. */
+  requests?: TurnRequestUsage;
   sessionCompacted?: boolean;
   activity?: AgentActivityItem[];
   changedFiles?: FileChangeSummary[];
@@ -264,6 +268,10 @@ export interface AgentEvent {
   raw?: unknown;
   usage?: UsageSignal;
   contextUsage?: ContextWindowUsage;
+  /** One model request of this turn; the same id again replaces the earlier reading. */
+  request?: ModelRequestUsage;
+  /** What decides this turn's cached prefix, sent once as the engine starts. */
+  promptPrefix?: PromptPrefix;
   sessionCompacted?: boolean;
   /** The engine refused the saved session, so this turn started a new one on `resumeFallbackContext`. */
   resumedFresh?: boolean;

@@ -7,6 +7,7 @@ import {
   codexAccountKey, parseClaudeRateLimitEvent, type ClaudeRateLimitSnapshot, type CodexAdapter,
   type CodexAppServer, type QuotaWindow
 } from "@luka-ai-hub/core";
+import { isMovingReset } from "./quotaClock.js";
 import { codexWindow, type WindowCheck } from "./quotaKickoff.js";
 
 export const scopeFor = (provider: string, account: string, pool: string) =>
@@ -18,9 +19,7 @@ export function providerWindow(scope: string, windows: QuotaWindow[], observed: 
   if (!five || !Number.isFinite(observed)) return null;
   const reset = five.resetsAt ? Date.parse(five.resetsAt) : null;
   const weekly = week?.resetsAt ? Date.parse(week.resetsAt) : null;
-  // Google returns a moving now + 5h estimate while Gemini usage is zero.
-  const moving = scope.startsWith("antigravity:") && five.usedFraction === 0 && reset &&
-    Math.abs(reset - observed - 18_000_000) < 15_000;
+  const moving = scope.startsWith("antigravity:") && reset && isMovingReset(five.usedFraction, reset, observed);
   return {
     scope, observed, reset: moving ? null : reset, weekly,
     weekLeft: week && weekly && weekly > Date.now() ? 1 - week.usedFraction : null,

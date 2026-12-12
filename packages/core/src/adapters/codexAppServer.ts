@@ -57,6 +57,8 @@ export class CodexAppServer {
   private readonly listeners = new Set<NotificationListener>();
   private serverRequestHandler: ServerRequestHandler = () => undefined;
   private stderrTail = "";
+  /** The CLI's own version, from the handshake (`luka_hub/0.175.0 (...)`). */
+  cliVersion?: string;
   private exitError?: Error;
   private readonly exitListeners = new Set<(err: Error) => void>();
 
@@ -109,6 +111,7 @@ export class CodexAppServer {
       clientInfo: { name: "luka_hub", title: "Luka Hub", version: this.opts.clientVersion ?? "0.1.0" },
       capabilities: null
     })) as Record<string, unknown>;
+    this.cliVersion = typeof result?.userAgent === "string" ? /^[^/\s]+\/(\S+)/.exec(result.userAgent)?.[1] : undefined;
     this.notify("initialized");
     return result;
   }

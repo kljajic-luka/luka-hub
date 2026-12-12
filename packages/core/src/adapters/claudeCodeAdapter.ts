@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -29,6 +30,7 @@ import {
   type BinaryChecker,
   type SpawnLike
 } from "./spawnUtils.js";
+import { createClaudeRequestReader, hashPrefixPart, withEventPatch, type PromptPrefix } from "./requestUsage.js";
 import { classifyUsageSignal, sanitizeContextUsage, scrubPersonalEnv } from "./usageParser.js";
 import {
   applyAgentGuards,
@@ -435,6 +437,47 @@ function parseClaudeStreamEvent(
  * text or thinking, while preserving tool calls, context usage, and a
  * paragraph break between multi-step text outputs.
  */
+/** Flags that do not change the prompt's prefix. The model is recorded on its own; effort keeps the cache. */
+const CLAUDE_TURN_FLAGS = new Set(["--resume", "--output-format", "--model", "--effort"]);
+
+/**
+ * What decides Claude's cached prefix, from the arguments of this run: each part on its own,
+ * so a cache break can name the one that changed. Values that can hold text are hashed.
+ */
+export function claudePromptPrefix(args: readonly string[], cwd?: string): PromptPrefix {
+  const prefix: PromptPrefix = {};
+  const rest: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === "--verbose" || flag === "--include-partial-messages") continue;
+    const values: string[] = [];
+    // The prompt itself may start with a dash, so `-p` always takes the next argument.
+    if (flag === "-p") {
+      i++;
+      continue;
+    }
+    while (i + 1 < args.length && !args[i + 1].startsWith("--")) values.push(args[++i]);
+    if (CLAUDE_TURN_FLAGS.has(flag)) continue;
+    if (flag === "--permission-mode") prefix.mode = values[0];
+    else if (flag === "--disallowedTools") prefix.denied = hashPrefixPart(values);
+    else if (flag === "--settings") prefix.settings = hashPrefixPart(values);
+    else if (flag === "--append-system-prompt-file") prefix.brain = hashPrefixPart(readPrefixFile(values[0]));
+    else rest.push(flag, ...values);
+  }
+  prefix.flags = hashPrefixPart(rest);
+  if (cwd) prefix.folder = hashPrefixPart(cwd);
+  return prefix;
+}
+
+/** The file's text, so an edited brain counts as a change even at the same path. */
+function readPrefixFile(file: string | undefined): string {
+  try {
+    return file ? readFileSync(file, "utf8") : "";
+  } catch {
+    return file ?? "";
+  }
+}
+
 function createClaudeStreamDeduper(agentId: string): (events: AgentEvent[]) => AgentEvent[] {
   let streamedTextInStep = false;
   let streamedThinkingInStep = false;
@@ -1027,10 +1070,12 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         if (file) r = { ...r, systemPromptFile: file };
       }
       const dedupeEvents = createClaudeStreamDeduper(this.id);
+      const args = this.buildArgs(r, probe.excludeDynamicSections, { keepSignInFlag: probe.keepSignInFlag, repoGuard });
+      const readRequest = createClaudeRequestReader(claudePromptPrefix(args, cwd));
       const events = streamChildProcessNdjson({
         agentId: this.id,
         command: this.bin,
-        args: this.buildArgs(r, probe.excludeDynamicSections, { keepSignInFlag: probe.keepSignInFlag, repoGuard }),
+        args,
         cwd,
         env,
         signal: r.signal,
@@ -1049,7 +1094,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
               }
             }
           }
-          return dedupeEvents(events);
+          return withEventPatch(dedupeEvents(events), this.id, readRequest(line));
         }
       });
       for await (const ev of events) {
