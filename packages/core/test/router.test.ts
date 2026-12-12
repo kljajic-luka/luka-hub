@@ -18,6 +18,13 @@ describe("routePrompt", () => {
     ).toBe("grok-model");
   });
 
+  it("routes to Codex only when Luka asks for it (pick-by-hand)", () => {
+    const available = { availableAgents: ["claude", "antigravity", "codex"] };
+    expect(routePrompt("@codex fix the failing test", available)).toMatchObject({ agentId: "codex", explicitOverride: true });
+    expect(routePrompt("Refactor the auth module and add unit test coverage", available).agentId).not.toBe("codex");
+    expect(routePrompt("Design the UI layout for the inbox view", available).agentId).not.toBe("codex");
+  });
+
   it("routes scoped coding/edit/refactor/test prompts to antigravity per PROFILE.md", () => {
     const decision = routePrompt("Refactor the auth module and add unit test coverage");
     expect(decision.agentId).toBe("antigravity");
