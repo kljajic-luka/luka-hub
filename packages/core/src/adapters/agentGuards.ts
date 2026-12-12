@@ -44,6 +44,77 @@ export const CLAUDE_PERSONA_DENIED_READS: readonly string[] = [
 ];
 
 /**
+ * Secret env files a hub Claude turn may not read (ADR 0042 decision 12). Named one by one
+ * instead of `.env.*`, because a deny rule has no exceptions and `.env.example`, `.env.sample`
+ * and `.env.template` are templates agents read and edit when they add a setting. Claude Code
+ * applies these to Bash commands too (`cat .env`), checked on 2.1.340.
+ */
+export const ENV_SECRET_FILE_PATTERNS: readonly string[] = [
+  ".env",
+  ".env.local",
+  ".env.*.local",
+  ".env.development",
+  ".env.dev",
+  ".env.production",
+  ".env.prod",
+  ".env.staging",
+  ".env.stage",
+  ".env.test",
+  ".env.preview",
+  ".env.ci",
+  ".env.keys",
+  ".env.vault"
+];
+
+/** CLI settings files inside a repo that a hub turn may not change (hooks, permissions). */
+const REPO_CLI_SETTINGS_FILES: readonly string[] = [
+  ".claude/settings.json",
+  ".claude/settings.local.json",
+  ".gemini/settings.json",
+  ".codex/config.toml"
+];
+
+/** A Claude permission rule for one absolute path (`//` marks an absolute path). */
+export function claudeAbsolutePathRule(tool: "Read" | "Edit", file: string): string {
+  return `${tool}(//${path.resolve(file).replace(/^\/+/, "")})`;
+}
+
+/**
+ * The files outside the repo that hub turns may not change: the brain's `core.md` (only Luka
+ * and the hub's own Accept edit it) and the CLI settings files the hub runs engines with.
+ * Paths are given by the caller, so tests never point at the real home folder.
+ */
+export function hubProtectedFiles(opts: {
+  brainDir?: string;
+  claudeConfigDir?: string;
+  codexHome?: string;
+  /** Home folder holding `.gemini/settings.json` (Antigravity). */
+  home?: string;
+}): string[] {
+  const files: string[] = [];
+  if (opts.brainDir) files.push(path.join(opts.brainDir, "core.md"));
+  if (opts.claudeConfigDir) {
+    files.push(path.join(opts.claudeConfigDir, "settings.json"), path.join(opts.claudeConfigDir, "settings.local.json"));
+  }
+  if (opts.codexHome) files.push(path.join(opts.codexHome, "config.toml"));
+  if (opts.home) files.push(path.join(opts.home, ".gemini", "settings.json"));
+  return files.map((f) => path.resolve(f));
+}
+
+/**
+ * The deny rules every hub Claude turn carries (ADR 0042 decision 12): no reading secret env
+ * files, no changing `core.md` or a CLI settings file. Everything else in the repo stays
+ * editable (ADR 0014). Edit rules cover every file-writing tool and matching Bash writes.
+ */
+export function claudeProtectedFileDenies(protectedFiles: readonly string[] = []): string[] {
+  return [
+    ...ENV_SECRET_FILE_PATTERNS.map((p) => `Read(**/${p})`),
+    ...REPO_CLI_SETTINGS_FILES.map((p) => `Edit(**/${p})`),
+    ...protectedFiles.map((f) => claudeAbsolutePathRule("Edit", f))
+  ];
+}
+
+/**
  * Commands blocked when PR workflow is enabled (ADR 0039): deploys, force pushes,
  * and direct pushes to `main`/`master` stay blocked; feature branch PRs are allowed.
  */

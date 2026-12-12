@@ -33,6 +33,7 @@ import { classifyUsageSignal, sanitizeContextUsage, scrubPersonalEnv } from "./u
 import {
   applyAgentGuards,
   CLAUDE_DISALLOWED_TOOLS,
+  claudeProtectedFileDenies,
   CLAUDE_PERSONA_DENIED_READS,
   CLAUDE_PR_DISALLOWED_TOOLS,
   editModeIdentityError
@@ -95,6 +96,11 @@ export interface ClaudeCodeConfig {
    * before each turn. A request's own `systemPromptFile` wins.
    */
   resolveSystemPromptFile?: () => Promise<string | undefined> | string | undefined;
+  /**
+   * Absolute paths no turn may change (`core.md`, the CLI settings files; ADR 0042 decision
+   * 12), from `hubProtectedFiles`. Secret `.env` reads are denied on every turn regardless.
+   */
+  protectedFiles?: string[];
 }
 
 /** Claude subscription usage, exactly as Claude Code's `rate_limit_event` reported it. */
@@ -802,6 +808,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly personalGhConfigDir?: string;
   private readonly gitGuardHooksDir?: string;
   private readonly strictMcp: boolean;
+  private readonly protectedFiles: string[];
 
   constructor(config: ClaudeCodeConfig = {}) {
     this.bin = config.bin || process.env.CLAUDE_BIN || "claude";
@@ -824,6 +831,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this.personalGhConfigDir = config.personalGhConfigDir;
     this.gitGuardHooksDir = config.gitGuardHooksDir;
     this.strictMcp = Boolean(config.strictMcp);
+    this.protectedFiles = [...(config.protectedFiles ?? [])];
     this.readHelp = config.readHelp;
     this.resolveRepoGuard = config.resolveRepoGuard;
     this.resolveSystemPromptFile = config.resolveSystemPromptFile;
@@ -935,6 +943,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       permissionMode,
       "--disallowedTools",
       ...(this.allowPrWorkflow ? CLAUDE_PR_DISALLOWED_TOOLS : CLAUDE_DISALLOWED_TOOLS),
+      ...claudeProtectedFileDenies(this.protectedFiles),
       ...(persona ? CLAUDE_PERSONA_DENIED_READS : [])
     ];
     if (excludeDynamicSections) args.push("--exclude-dynamic-system-prompt-sections");

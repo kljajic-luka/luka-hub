@@ -194,7 +194,7 @@ export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
 
 export interface ClaudeTurnOptions extends TurnOptions {
   /** The hub's own Claude settings: the binary, the personal config dir, the usage hook. */
-  claude: Pick<ClaudeCodeConfig, "bin" | "personalAnthropicApiKey" | "claudeConfigDir" | "hostDefaultConfigDir" | "baseEnv" | "onRateLimit" | "resolveRepoGuard">;
+  claude: Pick<ClaudeCodeConfig, "bin" | "personalAnthropicApiKey" | "claudeConfigDir" | "hostDefaultConfigDir" | "baseEnv" | "onRateLimit" | "resolveRepoGuard" | "protectedFiles">;
 }
 
 /**
