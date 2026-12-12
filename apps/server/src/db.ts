@@ -12,8 +12,10 @@ import {
   splitAgyModelId,
   isEffortLevel,
   isPersonaEngine,
+  isTurnProvenance,
   sanitizeContextUsage,
   type GrokTranscriptMode,
+  type TurnProvenance,
   type PersonaEngine,
   type UsageSignal
 } from "@luka-ai-hub/core";
@@ -27,6 +29,7 @@ import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
 import { migrateResearchRunsSchema, RESEARCH_RUNS_SCHEMA, ResearchRunStore } from "./research/store.js";
 import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js";
+import { WALK_CAPTURE_SCHEMA, WalkCaptureStore } from "./walkCaptureStore.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo" | "scratch";
@@ -86,7 +89,12 @@ export interface ThreadContextUsage {
   updatedAt: string;
 }
 
-export type ThreadKind = "execution" | "council";
+/** `brainstorm` (ADR 0042, ledger P03): a walk; it gets the End-of-Walk Say-Back. */
+export type ThreadKind = "execution" | "council" | "brainstorm";
+
+function parseThreadKind(raw: string | null | undefined): ThreadKind {
+  return raw === "council" || raw === "brainstorm" ? raw : "execution";
+}
 
 export interface ThreadRecord {
   id: string;
@@ -205,6 +213,12 @@ export interface MessageRecord {
   agent: string | null;
   content: string;
   metadata: Record<string, unknown> | null;
+  /**
+   * Who wrote a user turn (ADR 0042, ledger P03): `owner_voice` (dictated), `owner_text`
+   * (typed) or `third_party` (pasted). Null on assistant turns and turns from before it existed;
+   * walk capture reads only owner turns.
+   */
+  provenance: TurnProvenance | null;
   createdAt: string;
 }
 
@@ -215,6 +229,8 @@ export interface AddMessageInput {
   agent?: string | null;
   content: string;
   metadata?: Record<string, unknown> | null;
+  /** User turns only; anything else is stored as null. */
+  provenance?: TurnProvenance | null;
 }
 
 export interface UsageEventInput {
@@ -453,6 +469,7 @@ interface MessageRow {
   agent: string | null;
   content: string;
   metadata_json: string | null;
+  provenance?: string | null;
   created_at: string;
 }
 
@@ -589,7 +606,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     title: row.title,
     activeAgent: row.active_agent,
     mode: row.mode,
-    threadKind: (row as { thread_kind?: string | null }).thread_kind === "council" ? "council" : "execution",
+    threadKind: parseThreadKind((row as { thread_kind?: string | null }).thread_kind),
     participants: (row as { participants_json?: string | null }).participants_json
       ? (parseJsonArray((row as { participants_json?: string | null }).participants_json!) as string[])
       : null,
@@ -662,6 +679,7 @@ function mapMessage(row: MessageRow): MessageRecord {
     agent: row.agent,
     content: row.content,
     metadata,
+    provenance: isTurnProvenance(row.provenance) ? row.provenance : null,
     createdAt: row.created_at
   };
 }
@@ -725,6 +743,7 @@ export class HubDatabase {
   private lessonGovernanceStore: LessonGovernanceStore | null = null;
   private researchRunStore: ResearchRunStore | null = null;
   private threadStatusStore: ThreadStatusStore | null = null;
+  private walkCaptureStore: WalkCaptureStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -800,6 +819,12 @@ export class HubDatabase {
   }
 
   /** Five-state thread status (ADR 0048 A5). */
+  /** End-of-Walk Say-Back cards (ADR 0042 decision 8). */
+  get walkCaptures(): WalkCaptureStore {
+    this.walkCaptureStore ??= new WalkCaptureStore(this.db);
+    return this.walkCaptureStore;
+  }
+
   get threadStatus(): ThreadStatusStore {
     this.threadStatusStore ??= new ThreadStatusStore(this.db, (fn) => this.withWriteTx(fn));
     return this.threadStatusStore;
@@ -1088,6 +1113,7 @@ export class HubDatabase {
     this.widenHandoffAgents();
     this.db.exec(THREAD_STATE_SCHEMA);
     this.db.exec(THREAD_STATUS_SCHEMA);
+    this.db.exec(WALK_CAPTURE_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
@@ -1131,6 +1157,7 @@ export class HubDatabase {
     this.ensureColumn("threads", "suggested_branch", "TEXT");
     this.ensureColumn("threads", "persona_engine", "TEXT");
     this.ensureColumn("threads", "thread_kind", "TEXT NOT NULL DEFAULT 'execution'");
+    this.ensureColumn("messages", "provenance", "TEXT");
     this.ensureColumn("threads", "participants_json", "TEXT");
     this.ensureColumn("threads", "current_turn_seq", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("threads", "ledger_version", "INTEGER NOT NULL DEFAULT 0");
@@ -1178,7 +1205,7 @@ export class HubDatabase {
   private backfillThreadStates(): void {
     const rows = this.db
       .prepare(
-        `SELECT id, thread_id, role, agent, content, metadata_json, created_at FROM messages
+        `SELECT id, thread_id, role, agent, content, metadata_json, provenance, created_at FROM messages
          WHERE role = 'assistant' AND metadata_json LIKE '%"baton":%'
            AND thread_id NOT IN (SELECT thread_id FROM thread_state_versions)
          ORDER BY created_at ASC, rowid ASC`
@@ -1500,6 +1527,12 @@ export class HubDatabase {
   }
 
   /** Pin or unpin (ADR 0048 B4). Leaves `updated_at` alone so the list order holds. */
+  /** Brainstorm on or off (the thread chip); council threads keep their kind. */
+  setThreadKind(id: string, kind: "execution" | "brainstorm"): ThreadRecord | null {
+    this.db.prepare(`UPDATE threads SET thread_kind = ? WHERE id = ? AND thread_kind != 'council'`).run(kind, id);
+    return this.getThread(id);
+  }
+
   setThreadPinned(id: string, pinned: boolean): ThreadRecord | null {
     this.db.prepare(`UPDATE threads SET pinned_at = ? WHERE id = ?`).run(pinned ? new Date().toISOString() : null, id);
     return this.getThread(id);
@@ -1539,16 +1572,25 @@ export class HubDatabase {
 
       this.db
         .prepare(
-          `INSERT INTO messages (id, thread_id, role, agent, content, metadata_json, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO messages (id, thread_id, role, agent, content, metadata_json, provenance, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(id, input.threadId, input.role, input.agent ?? null, input.content, metadataJson, now);
+        .run(
+          id,
+          input.threadId,
+          input.role,
+          input.agent ?? null,
+          input.content,
+          metadataJson,
+          input.role === "user" && isTurnProvenance(input.provenance) ? input.provenance : null,
+          now
+        );
 
       this.db.prepare(`UPDATE threads SET updated_at = ? WHERE id = ?`).run(now, input.threadId);
 
       const row = this.db
         .prepare(
-          `SELECT id, thread_id, role, agent, content, metadata_json, created_at
+          `SELECT id, thread_id, role, agent, content, metadata_json, provenance, created_at
            FROM messages WHERE id = ?`
         )
         .get(id) as unknown as MessageRow;
@@ -1578,7 +1620,7 @@ export class HubDatabase {
   listMessages(threadId: string): MessageRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT id, thread_id, role, agent, content, metadata_json, created_at
+        `SELECT id, thread_id, role, agent, content, metadata_json, provenance, created_at
          FROM messages WHERE thread_id = ?
          ORDER BY created_at ASC, rowid ASC`
       )
@@ -1693,7 +1735,7 @@ export class HubDatabase {
   getMessage(id: string): MessageRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, thread_id, role, agent, content, metadata_json, created_at
+        `SELECT id, thread_id, role, agent, content, metadata_json, provenance, created_at
          FROM messages WHERE id = ?`
       )
       .get(id) as unknown as MessageRow | undefined;

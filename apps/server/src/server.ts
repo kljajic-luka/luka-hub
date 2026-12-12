@@ -53,7 +53,8 @@ import {
   type PlanTodoItem,
   type RunSummaryData,
   type SessionSummary,
-  type UsageSignal
+  type UsageSignal,
+  isTurnProvenance
 } from "@luka-ai-hub/core";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -265,6 +266,8 @@ import type { PushSender } from "./watch/push.js";
 import type { WatchService } from "./watch/service.js";
 import type { RepoGuardCard, RepoGuardDecision, RepoGuardStore } from "./repoGuard.js";
 import type { BrainDeliveryService } from "./brainDelivery.js";
+import { BrainCaptureService, SayBackError, shouldStartAsBrainstorm } from "./brainCapture.js";
+import type { LocalChatModel } from "./localModel.js";
 
 interface PersonaTurnResult {
   text: string;
@@ -304,6 +307,11 @@ export interface AppServerDeps {
   brainDir?: string;
   /** How each engine gets the brain core (ADR 0051 decision 5). Absent: the core rides in every bundle. */
   brainDelivery?: BrainDeliveryService;
+  /**
+   * End-of-Walk Say-Back (ADR 0042 decision 8). `fileProvisional` writes records into
+   * `brainDir`; only the live hub's entry point turns it on.
+   */
+  brainCapture?: { model?: LocalChatModel; modelName?: string; fileProvisional?: boolean };
   projectsRoot?: string;
   extraAllowedRoots?: string[];
   workspaceRepos?: string[];
@@ -718,6 +726,24 @@ export function createAppServer(deps: AppServerDeps) {
   }, 60 * 60_000);
   voicePruneTimer.unref?.();
   db.markOrphanedRunsInterrupted();
+  db.walkCaptures.failStaleRuns();
+  // Writes into the brain only with an explicit brainDir and fileProvisional (the live entry point).
+  const brainCapture = new BrainCaptureService({
+    db,
+    model: deps.brainCapture?.model,
+    modelName: deps.brainCapture?.modelName,
+    ...(deps.brainCapture?.fileProvisional && deps.brainDir ? { brainDir: deps.brainDir, fileProvisional: true } : {}),
+    personalGitName: deps.personalGitName,
+    personalGitEmail: deps.personalGitEmail,
+    onBrainChanged: async () => {
+      await deps.brainDelivery?.compile();
+    }
+  });
+  void brainCapture.expire().catch(() => undefined);
+  const brainExpiryTimer = setInterval(() => {
+    void brainCapture.expire().catch(() => undefined);
+  }, 6 * 60 * 60_000);
+  brainExpiryTimer.unref?.();
   const workspaces = new WorkspaceRegistry({
     db,
     brainDir: deps.brainDir ?? path.join(os.homedir(), "luka-brain"),
@@ -2495,10 +2521,13 @@ export function createAppServer(deps: AppServerDeps) {
       /** The agent field is final: mentions inside the (quoted) prompt do not reroute. */
       explicitTarget?: boolean;
       questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
+      /** Who wrote this turn (ADR 0042): dictated, typed or pasted. Missing: not captured. */
+      provenance?: string;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
     }
+    const provenance = isTurnProvenance(body.provenance) ? body.provenance : null;
 
     const handoffIntent = readHandoffIntent(body.handoffIntent);
     const handoffOverride = readHandoffOverride(body.handoffOverrideMarkdown);
@@ -2623,8 +2652,12 @@ export function createAppServer(deps: AppServerDeps) {
       const userMessage = target.activeThread
         ? reply
           ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText)
-          : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText })
+          : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText, provenance })
         : null;
+      // ADR 0042: a thread whose first turn is dictated is a walk (the Brainstorm command flips it).
+      if (target.activeThread && userMessage && shouldStartAsBrainstorm(target.activeThread, priorMessages, provenance)) {
+        target.activeThread = db.setThreadKind(target.activeThread.id, "brainstorm") ?? target.activeThread;
+      }
       // ADR 0038: name the thread in the background; the turn below never waits for it.
       if (target.activeThread) void threadNamer.schedule(target.activeThread.id);
       if (target.activeThread && reply) {
@@ -6428,6 +6461,38 @@ export function createAppServer(deps: AppServerDeps) {
   };
 
   // End session (ADR 0025): run the retro now on what happened since the last one.
+  // End-of-Walk Say-Back (ADR 0042 decision 8): the local model reads the walk, the card
+  // shows what it heard, and up to 3 provisional records are filed, each one tap from revert.
+  const sayBackError = (err: unknown): never => {
+    if (err instanceof SayBackError) throw new HttpError(err.status, err.message);
+    throw err;
+  };
+  app.get("/api/threads/:id/say-back", (c) => {
+    const id = c.req.param("id");
+    if (!db.getThread(id)) throw new HttpError(404, `Unknown thread: ${id}`);
+    return c.json({ card: brainCapture.get(id), ...brainCapture.status() });
+  });
+  app.post("/api/threads/:id/say-back", (c) => {
+    try {
+      const { card } = brainCapture.start(c.req.param("id"));
+      return c.json({ card }, 202);
+    } catch (err) {
+      return sayBackError(err);
+    }
+  });
+  app.post("/api/threads/:id/say-back/:action", async (c) => {
+    const action = c.req.param("action");
+    if (action !== "file" && action !== "revert") throw new HttpError(404, "Unknown Say-Back action");
+    const body = await readJsonBody<{ key?: string }>(c);
+    if (!body.key) throw new HttpError(400, "key is required");
+    try {
+      const card = action === "file" ? await brainCapture.file(c.req.param("id"), body.key) : await brainCapture.revert(c.req.param("id"), body.key);
+      return c.json({ card });
+    } catch (err) {
+      return sayBackError(err);
+    }
+  });
+
   app.post("/api/threads/:id/retro", async (c) => {
     const threadId = c.req.param("id");
     const thread = db.getThread(threadId);
@@ -7421,7 +7486,12 @@ export function createAppServer(deps: AppServerDeps) {
       pinned?: boolean;
       archived?: boolean;
       workspaceId?: string;
+      /** The Brainstorm chip (ADR 0042): a walk gets the End-of-Walk Say-Back. */
+      kind?: string;
     }>(c);
+    if (body.kind !== undefined && body.kind !== "brainstorm" && body.kind !== "execution") {
+      throw new HttpError(400, "kind must be 'brainstorm' or 'execution'");
+    }
     if (body.mode !== undefined && body.mode !== "ask" && body.mode !== "edit") {
       throw new HttpError(400, "mode must be 'ask' or 'edit'");
     }
@@ -7436,6 +7506,7 @@ export function createAppServer(deps: AppServerDeps) {
       db.moveThread(id, target.id);
       if (target.kind !== "repo" && current.mode === "edit") db.updateThread(id, { mode: "ask", keepUpdatedAt: true });
     }
+    if (body.kind === "brainstorm" || body.kind === "execution") db.setThreadKind(id, body.kind);
     if (typeof body.archived === "boolean") db.setThreadArchived(id, body.archived);
     if (typeof body.pinned === "boolean") db.setThreadPinned(id, body.pinned);
     const newTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120) || undefined;
