@@ -11,6 +11,7 @@ Luka Hub is a project, app and product accelerator. The product idea (ADR 0050):
 1. **Shared State (`STATE.md`)**
    - `STATE.md` holds the live session handoff state in four sections: `Done`, `In flight`, `Next`, `Open questions`.
    - Update `STATE.md` at the end of a work session (via `endSession` or `POST /api/context/state`).
+   - Keep `STATE.md` under 2,400 characters (about 600 tokens; a test checks it). Done keeps the last three milestones in one line each; move older entries, in full, to the top of `docs/archive/state-log.md` (ADR 0042 decision 7).
 2. **Architecture Decision Records (`docs/adr/`)**
    - Record significant architectural decisions as sequentially numbered Markdown files (`docs/adr/NNNN-slug.md`).
 3. **Ideas (`docs/ideas/`)**
