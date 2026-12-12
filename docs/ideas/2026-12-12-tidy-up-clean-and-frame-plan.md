@@ -157,6 +157,20 @@ One slice per session and pull request. Each ends with typecheck, lint, test and
 | 4. Questions and Restructure | Question chips with defaults, Decided and Open lines. Restructure action and third toggle state. | Both work from the phone with one thumb. | You dismiss question chips unanswered on most tidies in the first week (from the log). |
 | 5. Eval and gate | The set, code checks, pairwise judge, weekly numbers. Clash chips, checked against the set. Ledger rows updated. | The gate runs in one command and blocks a deliberately bad prompt. | Clash chips are wrong more than 1 in 5 times; they stay off. |
 
+### Build models
+
+Chosen by Luka on 2026-12-12. Strong models go where the risk is; lighter ones follow the patterns those slices set. Every slice passes the same five checks and its own stop gate, whatever the model. This is about who builds each slice. The model Tidy up itself runs on stays Sonnet (decision 2).
+
+| Slice | Model | Effort | Why |
+| --- | --- | --- | --- |
+| 1. Server | Fable 5.2 | high | Touches the sign-in guard and env scrub; sets the stream protocol and the clean prompt. |
+| 2. Composer | Fable 5.2 | high | The feel of the feature: streaming into the web and native iOS fields, edits in flight, the craft gate. |
+| 3. Grounding | Sonnet 5.5 | high | Follows `packages/core/src/brain/brainFts.ts`; chips reuse the slice 2 row. |
+| 4. Questions and Restructure | Sonnet 5.5 | high | Reuses slice 2 components; one extra prompt. |
+| 5. Eval and gate | Opus 5.5 | high | The harness is mechanical; the attack cases, judge rubric and clash chips take judgment. |
+
+If a Sonnet slice hits its stop gate, rerun that slice on Opus 5.5 before changing the plan.
+
 ## Ledger and ADR changes
 
 | Row | Outcome |
@@ -181,8 +195,14 @@ ADR 0061 records decisions 1 to 9 above. ADR 0047 carries a note: decisions 6, 7
 
 ## Slice 1 kickoff
 
+Paste this into a new Claude Code session in the hub, with the model set to Fable 5.2 and effort high.
+
 ```text
-Build slice 1 of Tidy up v3 (ADR 0061) in luka-ai-hub. Read AGENTS.md, docs/LESSONS.md,
+Build slice 1 of Tidy up v3 (ADR 0061) in luka-ai-hub. Run it on Fable 5.2 at high effort.
+First run `git fetch origin` and start the branch from origin/main: the local main on the
+Mac can be behind and may not have ADR 0061 yet.
+
+Read AGENTS.md, docs/LESSONS.md,
 docs/adr/0061-tidy-up-clean-words-code-frame.md and
 docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md first, then
 apps/server/src/promptTidy.ts, the /api/prompt/tidy route in apps/server/src/server.ts,
