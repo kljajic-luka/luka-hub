@@ -67,7 +67,9 @@ async function main() {
     brainDir: config.brainDir,
     claudeConfigDir: config.claudeConfigDir,
     codexHome: process.env.CODEX_HOME,
-    refreshInstalled: true
+    // A scratch hub on Luka's real sign-ins (a rehearsal) compiles a brain folder of its own:
+    // HUB_BRAIN_REFRESH=off keeps it from ever rewriting the copies installed in his home.
+    refreshInstalled: process.env.HUB_BRAIN_REFRESH?.trim().toLowerCase() !== "off"
   });
 
   // ADR 0042 decision 12: hub turns never change core.md or a CLI settings file.

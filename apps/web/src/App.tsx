@@ -90,6 +90,7 @@ import {
 import { CapacitySwitcherBanner } from "./components/CapacitySwitcherBanner.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
+import { sendTargets } from "./utils/sendTargets.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
@@ -2432,6 +2433,7 @@ export function App() {
       observedQuestionId?: string;
       questionReply?: { messageId: string; answers: Record<string, string | string[]> };
       explicitTarget?: boolean;
+      switchAgent?: boolean;
     } & HandoffOptions): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -2516,6 +2518,7 @@ export function App() {
               observedQuestionId: observed ?? null,
               clientSendId,
               explicitTarget: opts.explicitTarget,
+              switchAgent: opts.switchAgent,
               handoffIntent: opts.handoffIntent,
               handoffOverrideMarkdown: opts.handoffOverrideMarkdown
             },
@@ -3190,7 +3193,9 @@ export function App() {
       targetThreadId: string,
       messageId: string,
       answers: Record<string, string | string[]>,
-      formattedReply: string
+      formattedReply: string,
+      /** Send and continue on this engine (ADR 0057): the thread moves with the same request. */
+      targetAgent?: string
     ) => {
       const targetThread = threadsRef.current.find((t) => t.id === targetThreadId);
       if (!targetThread || messageId.startsWith("local-")) {
@@ -3200,7 +3205,7 @@ export function App() {
         throw new Error("Wait for the active turn to finish, then try again.");
       }
       let accepted = false;
-      const turnAgent = getAgentForThread(targetThread);
+      const turnAgent = targetAgent ?? getAgentForThread(targetThread);
       const result = await runStreamingTurn({
         placeAtTop: true,
         promptText: formattedReply,
@@ -3210,8 +3215,14 @@ export function App() {
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode,
         questionReply: { messageId, answers },
+        ...(targetAgent ? { switchAgent: true } : {}),
         onAccepted: () => {
           accepted = true;
+          if (targetAgent) {
+            // The hub moved the thread with the turn; the picker follows once it said yes.
+            setSelectedAgentForThread(targetThread.id, targetAgent);
+            setThreads((prev) => prev.map((t) => (t.id === targetThread.id ? { ...t, activeAgent: targetAgent } : t)));
+          }
           updateThreadMessages(targetThread.id, (prev) =>
             prev.map((m) =>
               m.id === messageId
@@ -3231,7 +3242,18 @@ export function App() {
         throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, updateThreadMessages]
+    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, setSelectedAgentForThread, updateThreadMessages]
+  );
+
+  /** Where an answer can go besides the thread's own engine: built from what is already loaded. */
+  const questionSendTargets = useMemo(
+    () =>
+      sendTargets({
+        current: selectedAgent,
+        accounts: accountsState.accounts,
+        isAvailable: (id) => telemetry?.agents.find((a) => a.id === id)?.available ?? false
+      }),
+    [accountsState.accounts, selectedAgent, telemetry?.agents]
   );
 
   const handleHandoff = useCallback(
@@ -3925,7 +3947,7 @@ export function App() {
         if (res.switchType === "cross_agent") {
           setSelectedAgentForThread(targetThread.id, res.thread.activeAgent);
           await loadThreadMessages(targetThread.id);
-          showToast(`Handed off to ${option.label.replace(/^Hand off to /, "")}: same thread and worktree, with a compacted brief`);
+          showToast(`Handed off to ${option.label.replace(/^Hand off to /, "")}: same thread and worktree. The next turn carries the brief.`);
         } else if (res.switchType === "account_switch") {
           showToast(`${option.label}: the next turn picks up this conversation (or a handoff brief if agy can't resume it)`);
         } else {
@@ -5270,6 +5292,7 @@ export function App() {
                       onRunErrorAction={handleRunErrorAction}
                       onSaveWhatWeLearned={handleSaveWhatWeLearned}
                       onAnswerQuestions={handleAnswerQuestions}
+                      sendTargets={questionSendTargets}
                       researchRuns={activeResearchRuns}
                       researchWeeklyRuns={activeResearchWeeklyRuns}
                       threadOutputs={outputs}

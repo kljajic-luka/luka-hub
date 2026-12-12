@@ -16,6 +16,7 @@ import WebKit
 /// | runActivity | `activity` (thread, step, phase, since) or null       | run Live Activity (ADR 0048 F6) |
 /// | notify | `title`, `body`, `tag` (`thread:<id>` opens that thread)    | local notification (ADR 0048 C4) |
 /// | composer, composerText, composerFocus | see `ComposerModel`             | the native composer (ADR 0048 F4) |
+/// | contextMenu | `id`, `items`, `rect` (the pressed control's box, CSS px)  | a menu that drops from that control; the choice returns through `window.__lukaContextMenu` (`PageMenu`, ADR 0057) |
 ///
 /// Native → page: `window.__lukaSetNativeA11y(flags)` whenever an accessibility setting
 /// changes (`accessibilityFlags()`, ADR 0048 E2).
@@ -36,6 +37,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
   var onComposer: ((String, [String: Any]) -> Void)?
   /// Native sheets (ADR 0048 F5): `sheet {open, id, detent}`, `sheetPainted {id, ms}`.
   var onSheet: ((String, [String: Any]) -> Void)?
+  /// A menu for a control in the page (ADR 0057), opened by `PageMenu`.
+  var onPageMenu: (([String: Any]) -> Void)?
 
   private let runActivity = RunActivityController()
   private let impactLight = UIImpactFeedbackGenerator(style: .light)
@@ -160,6 +163,8 @@ final class AppBridge: NSObject, WKScriptMessageHandler {
       onComposer?(cmd, body)
     case "sheet", "sheetPainted":
       onSheet?(cmd, body)
+    case "contextMenu":
+      onPageMenu?(body)
     default:
       break
     }

@@ -1,9 +1,13 @@
+import * as Popover from "@radix-ui/react-popover";
 import { ArrowRight, Check, ChevronDown, ChevronUp, HelpCircle, Send } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
 import { fillBlanks, formatAnswerReply, OTHER_KEY, resolvedChoices } from "../utils/questionCard.ts";
 import { hapticFor } from "../utils/haptics.ts";
+import { sendTargetLabel, type SendTarget } from "../utils/sendTargets.ts";
+import { showNativeMenuFrom } from "../commands/nativeMenus.ts";
+import { AgentIcon } from "./AgentIcon.tsx";
 
 interface InteractiveQuestionCardProps {
   messageId: string;
@@ -12,8 +16,15 @@ interface InteractiveQuestionCardProps {
   onSubmitAnswers: (
     messageId: string,
     answers: Record<string, string | string[]>,
-    formattedReply: string
+    formattedReply: string,
+    /** Send and continue on this engine (ADR 0057); absent = the thread's own engine. */
+    targetAgent?: string
   ) => Promise<void>;
+  /**
+   * The other engines the answer can go to. With any, Send becomes a split control: the
+   * button sends as before, the chevron opens "Send and continue on".
+   */
+  sendTargets?: SendTarget[];
   /** Overrides "Send answer(s)", e.g. for Tidy up where nothing is sent to an agent. */
   submitLabel?: string;
   /** Shown left of the submit button (Tidy up puts Skip there). */
@@ -38,6 +49,7 @@ export function InteractiveQuestionCard({
   questions,
   busy,
   onSubmitAnswers,
+  sendTargets,
   submitLabel,
   secondaryAction,
   threadCard = false
@@ -47,6 +59,7 @@ export function InteractiveQuestionCard({
   const customText = draft.customText;
   const [folded, setFolded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [sendingTo, setSendingTo] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
@@ -145,25 +158,30 @@ export function InteractiveQuestionCard({
     else navigate(-1);
   }
 
-  async function handleSubmit() {
+  async function handleSubmit(target?: SendTarget) {
     if (!allAnswered || disabled || submitLock.current || (batch && !review)) return;
     submitLock.current = true;
     const answers = Object.fromEntries(questions.map((q, i) => [q.id, q.multiSelect ? choices[i] : choices[i][0]]));
     setSubmitting(true);
+    setSendingTo(target?.name ?? null);
     setSubmitError(null);
     hapticFor("question-submit");
     try {
-      await onSubmitAnswers(messageId, answers, formatAnswerReply(questions, answers));
+      await onSubmitAnswers(messageId, answers, formatAnswerReply(questions, answers), target?.agent);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Could not send answers.");
     } finally {
       submitLock.current = false;
       setSubmitting(false);
+      setSendingTo(null);
     }
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing || e.defaultPrevented) return;
+    // Keys in the Send menu (a portal, so they still bubble here) and on its chevron are theirs.
+    const el = e.target instanceof Element ? e.target : null;
+    if (!el || !cardRef.current?.contains(el) || el.closest("[data-send-menu]")) return;
     const field = e.target instanceof HTMLInputElement;
     if (e.key === "Escape") {
       e.stopPropagation();
@@ -227,6 +245,8 @@ export function InteractiveQuestionCard({
   const action = batch && !review ? (editing || position === count ? "Review" : "Next") :
     submitError ? "Retry send" : submitLabel ?? (batch ? "Send answers" : "Send answer");
   const canAct = batch && !review ? choices[index]?.length : allAnswered;
+  // The chevron sits beside a button that sends, never beside Next or Review.
+  const targets = batch && !review ? [] : sendTargets ?? [];
   const status = jump ? "All questions" : review ? `Review answers. ${progress} of ${count} answered.`
     : batch ? `Decision ${position} of ${count}. ${current.question}` : "";
 
@@ -246,7 +266,7 @@ export function InteractiveQuestionCard({
         const { clientX: x, clientY: y } = event;
         // A fast second tap can land on a new control under the same fingertip.
         if (prev && now - prev.at < 350 && Math.hypot(x - prev.x, y - prev.y) < 24 &&
-            (event.target as Element).closest("[data-submit]")) {
+            (event.target as Element).closest("[data-submit], button[data-send-menu]")) {
           event.preventDefault();
           event.stopPropagation();
         }
@@ -400,16 +420,61 @@ export function InteractiveQuestionCard({
           <div className="ml-auto flex items-center gap-2">
             {secondaryAction}
             {jump ? <button type="button" className="btn btn-ghost min-h-[44px]" onClick={() => navigate(-1)}>Review</button> :
-            <button
-              type="button"
-              data-submit
-              disabled={!canAct || disabled}
-              onClick={() => batch && !review ? advance() : void handleSubmit()}
-              className="btn btn-primary min-h-[44px] sm:pointer-fine:min-h-9"
-            >
-              {submitting ? "Sending…" : action}
-              {batch && !review ? <ArrowRight className="size-3.5" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
-            </button>}
+            <div className="flex items-stretch">
+              <button
+                type="button"
+                data-submit
+                disabled={!canAct || disabled}
+                onClick={() => batch && !review ? advance() : void handleSubmit()}
+                className={`btn btn-primary min-h-[44px] sm:pointer-fine:min-h-9 ${targets.length > 0 ? "rounded-r-none" : ""}`}
+              >
+                {submitting ? (sendingTo ? `Sending to ${sendingTo}…` : "Sending…") : action}
+                {batch && !review ? <ArrowRight className="size-3.5" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
+              </button>
+              {targets.length > 0 && (
+                <Popover.Root>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      data-send-menu
+                      disabled={!canAct || disabled}
+                      aria-label="Send and continue on another engine"
+                      title="Send and continue on another engine"
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        // A real menu on the Mac and the iPhone; the page's own in a browser.
+                        const opened = showNativeMenuFrom(
+                          e.currentTarget,
+                          [
+                            { label: "Send and continue on", disabled: true },
+                            ...targets.map((t) => ({ label: sendTargetLabel(t), run: () => void handleSubmit(t) }))
+                          ],
+                          { phone: true }
+                        );
+                        if (opened) e.preventDefault();
+                      }}
+                      className="btn btn-primary min-h-[44px] min-w-[44px] rounded-l-none border-l border-surface-canvas/30 !px-0 sm:pointer-fine:min-h-9 sm:pointer-fine:min-w-[30px]"
+                    >
+                      <ChevronDown className="size-3.5" aria-hidden />
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content side="top" align="end" sideOffset={6} data-send-menu className="menu anim-pop w-64">
+                      <div className="menu-label">Send and continue on</div>
+                      {targets.map((t) => (
+                        <Popover.Close asChild key={t.agent}>
+                          <button type="button" data-send-target={t.agent} className="menu-item" onClick={() => void handleSubmit(t)}>
+                            <AgentIcon agentId={t.agent} size={16} />
+                            <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                            {t.usage && <span className="shrink-0 text-meta tabular-nums text-fg-3">{t.usage}</span>}
+                          </button>
+                        </Popover.Close>
+                      ))}
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+              )}
+            </div>}
           </div>
         </div>
         </div>
