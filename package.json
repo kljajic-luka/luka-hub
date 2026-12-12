@@ -30,7 +30,8 @@
     "research": "node ops/research/research.mjs",
     "brain": "node ops/brain/brain.mjs",
     "eval:handoff": "node ops/eval-handoff.mjs",
-    "eval:tidy": "node ops/eval-tidy.mjs"
+    "eval:tidy": "node ops/eval-tidy.mjs",
+    "integration:observe": "npm run build -w @luka-ai-hub/core && npm run build -w @luka-ai-hub/server && node apps/server/dist/integration/cli.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.24.0",

@@ -70,12 +70,42 @@ export function readingFromClaudeSnapshot(snapshot: ClaudeRateLimitSnapshot | nu
 const WINDOW_WORDS = { "5h": "5-hour", week: "weekly" } as const;
 
 /** Whether the account has room to start a run, and the plain reason when it does not. */
-export function quotaRoom(reading: QuotaReading, min = MIN_QUOTA_HEADROOM): { ok: boolean; reason?: string } {
+export function quotaRoom(
+  reading: QuotaReading,
+  min = MIN_QUOTA_HEADROOM,
+  now?: Date
+): { ok: boolean; reason?: string; blocking?: { window: "5h" | "week"; left: number; min: number } } {
+  if (now && reading.windows.length > 0) {
+    const active = reading.windows.filter((w) => !w.resetsAt || !(Date.parse(w.resetsAt) <= now.getTime()));
+    if (active.length === 0) return { ok: true };
+    let headroom = 1;
+    let limiting: QuotaReading["limiting"] = null;
+    for (const w of active) {
+      const left = 1 - w.usedFraction;
+      if (limiting === null || left < headroom) {
+        headroom = left;
+        limiting = w.window;
+      }
+    }
+    if (headroom > min) return { ok: true };
+    const left = Math.round(headroom * 100);
+    const window = limiting ? WINDOW_WORDS[limiting] : "quota";
+    const resets = active.find((w) => w.window === limiting)?.resetsAt;
+    return {
+      ok: false,
+      reason: `the ${reading.group} ${window} window has ${left}% left${resets ? `, it resets ${resets}` : ""}`,
+      ...(limiting ? { blocking: { window: limiting, left: headroom, min } } : {})
+    };
+  }
   if (reading.headroom > min) return { ok: true };
   const left = Math.round(reading.headroom * 100);
   const window = reading.limiting ? WINDOW_WORDS[reading.limiting] : "quota";
   const resets = reading.windows.find((w) => w.window === reading.limiting)?.resetsAt;
-  return { ok: false, reason: `the ${reading.group} ${window} window has ${left}% left${resets ? `, it resets ${resets}` : ""}` };
+  return {
+    ok: false,
+    reason: `the ${reading.group} ${window} window has ${left}% left${resets ? `, it resets ${resets}` : ""}`,
+    ...(reading.limiting ? { blocking: { window: reading.limiting, left: reading.headroom, min } } : {})
+  };
 }
 
 /** A window whose reset has passed since the reading counts as full. */

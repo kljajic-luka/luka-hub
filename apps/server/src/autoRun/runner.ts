@@ -199,6 +199,8 @@ export interface RunnerHooks {
 export interface ClaudeLane {
   /** The personal config dir is set up (a cheap check, for the supervisor's card). */
   configured(): boolean;
+  /** Live personal sign-in check before claiming work (ADR 0060). */
+  signedIn?(): Promise<boolean>;
   /** The CLI answers; checked before each run. */
   available(): Promise<boolean>;
   /** The newest reading of Claude's windows, or null before the first one. */
@@ -781,7 +783,7 @@ export class AutoRunner {
       this.log(`${laneLabel(slot)}: could not read its quota; starting without the headroom check.`);
       return { reading };
     }
-    const room = slot === CLAUDE_SLOT ? claudeRoom(reading, this.now()) : quotaRoom(reading);
+    const room = slot === CLAUDE_SLOT ? claudeRoom(reading, this.now()) : quotaRoom(reading, MIN_QUOTA_HEADROOM, this.now());
     return room.ok ? { reading } : { reading, skip: lowQuotaReason(slot, reading, room) };
   }
 
@@ -843,7 +845,13 @@ export class AutoRunner {
 
     const free: number[] = [];
     for (const slot of slots) {
-      if (!accounts.find((a) => a.slot === slot)?.signedIn) {
+      const account = accounts.find((a) => a.slot === slot);
+      if (slot === CLAUDE_SLOT && this.opts.claude?.signedIn) {
+        if (!(await this.opts.claude.signedIn().catch(() => false))) {
+          reasons.push({ slot, code: "not_signed_in", text: "Claude is not signed in. Check your personal Claude sign-in in Usage." });
+          continue;
+        }
+      } else if (!account?.signedIn) {
         reasons.push({ slot, code: "not_signed_in", text: `${laneLabel(slot)} is not signed in.` });
         continue;
       }
@@ -1841,7 +1849,7 @@ export class AutoRunner {
         if (cp.code === 0) return { how: "cloned" };
         fs.rmSync(target, { recursive: true, force: true });
       }
-      const ci = await this.sh("npm", ["ci", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: worktree, logFile, timeoutMs: 15 * 60_000, ...withSignal });
+      const ci = await this.sh("npm", ["ci", "--include=dev", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: worktree, logFile, timeoutMs: 15 * 60_000, ...withSignal });
       if (ci.aborted || signal?.aborted) return { ok: false, aborted: true };
       if (ci.code !== 0) return { ok: false, reason: "npm ci failed (see checks.log)." };
       return { how: "installed" };
