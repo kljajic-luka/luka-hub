@@ -1,4 +1,5 @@
 import type { AgentActivityItem, AgentAdapter, LayeredContextStore } from "@luka-ai-hub/core";
+import { isThirdParty, textForAutomatedWrite, userSpeakerLabel } from "@luka-ai-hub/core";
 import type { AccountsService } from "./accounts.js";
 import { resolveFlashNarratorModel, type BtwModelCatalog } from "./btw.js";
 import { CaptureHttpError, extractJsonObject } from "./capture.js";
@@ -86,7 +87,8 @@ export function extractFrictionSignals(messages: MessageRecord[]): FrictionSigna
 
   for (const m of messages) {
     if (m.role === "user") {
-      if (sawAssistant && isCorrection(m.content)) {
+      // A paste is not Luka correcting anyone (ADR 0042 decision 12, `source_trust`).
+      if (sawAssistant && !isThirdParty(m.provenance) && isCorrection(m.content)) {
         raw.push({ kind: "correction", messageId: m.id, summary: `Luka: "${clip(m.content, 180)}"` });
       }
       continue;
@@ -157,9 +159,10 @@ export function retroGate(messages: MessageRecord[], signals: FrictionSignal[]):
 function transcriptOf(messages: MessageRecord[], maxPer: number): string {
   return messages
     .map((m, i) => {
-      const who = m.role === "user" ? "Luka" : m.role === "assistant" ? `agent/${m.agent ?? "?"}` : "system";
+      const who = m.role === "user" ? userSpeakerLabel(m.provenance) : m.role === "assistant" ? `agent/${m.agent ?? "?"}` : "system";
       const files = Array.isArray(m.metadata?.changedFiles) ? ` (changed ${m.metadata.changedFiles.length} files)` : "";
-      return `[m${i + 1}] ${who}${files}: ${clip(m.content, maxPer)}`;
+      const text = m.role === "user" ? textForAutomatedWrite(m.content, m.provenance) : m.content;
+      return `[m${i + 1}] ${who}${files}: ${clip(text, maxPer)}`;
     })
     .join("\n");
 }

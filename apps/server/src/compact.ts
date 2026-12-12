@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { userSpeakerLabel } from "@luka-ai-hub/core";
 import type { HubDatabase, MessageRecord, ThreadRecord, WorkspaceRecord } from "./db.js";
 import { captureHandoffLedger } from "./handoff/service.js";
 
@@ -61,7 +62,7 @@ export function buildPriorThreadContext(
       typeof m.metadata?.personaHandle === "string" && m.metadata.personaHandle.trim()
         ? m.metadata.personaHandle.trim()
         : null;
-    const speaker = m.role === "user" ? "Luka" : (personaHandle ?? m.agent ?? m.role);
+    const speaker = m.role === "user" ? userSpeakerLabel(m.provenance) : (personaHandle ?? m.agent ?? m.role);
     const entry = `[${speaker}]: ${clipText(m.content, 500)}`;
     if (lines.length > 0 && total + entry.length + 2 > maxChars) break;
     lines.unshift(entry);

@@ -30,3 +30,4 @@ export * from "./brain/resolver.js";
 export * from "./brain/brainstormPrompt.js";
 export * from "./brain/lint.js";
 export * from "./brain/digest.js";
+export * from "./brain/sourceTrust.js";
