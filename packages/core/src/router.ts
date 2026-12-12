@@ -15,6 +15,8 @@ const MENTION_ALIASES: Record<string, string> = {
   claude: "claude",
   antigravity: "antigravity",
   agy: "antigravity",
+  // Codex is pick-by-hand (Luka, 2026-12-12): a mention or the picker, never the router's own choice.
+  codex: "codex",
   grok: "grok",
   "grok-model": "grok-model"
 };
@@ -338,7 +340,7 @@ export function routePrompt(prompt: string, options: RouteOptions = {}): RouteDe
   }
 
   const mentionMatch = prompt.match(
-    new RegExp(`${LEADING_AT_BOUNDARY}@(grok-model|antigravity|agy|claude|grok)\\b`, "i")
+    new RegExp(`${LEADING_AT_BOUNDARY}@(grok-model|antigravity|agy|claude|codex|grok)\\b`, "i")
   );
   if (availableSet?.has("grok-model") || mentionMatch?.[1]?.toLowerCase() === "grok-model") {
     scores["grok-model"] = 0;

@@ -479,3 +479,78 @@ describe("Google accounts (ADR 0013)", () => {
     expect(s2.cachedAgyQuota()!.groups.length).toBeGreaterThan(0);
   });
 });
+
+// Shapes from codex-cli 0.175.0 (`account/rateLimits/read`, `model/list`), trimmed.
+const CODEX_LIMITS = {
+  limitId: "codex",
+  primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: 1797077958 },
+  secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 1797664758 },
+  planType: "plus"
+};
+const CODEX_MODELS = {
+  data: [
+    {
+      id: "gpt-6.2-sol",
+      displayName: "GPT-6.2-Sol",
+      description: "Fast, go-to model for coding and everyday work.",
+      hidden: false,
+      supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"].map((reasoningEffort) => ({ reasoningEffort })),
+      defaultReasoningEffort: "low",
+      isDefault: true
+    },
+    { id: "gpt-6.1-terra", displayName: "GPT-6.1-Terra", hidden: false, supportedReasoningEfforts: [{ reasoningEffort: "medium" }], isDefault: false },
+    { id: "secret", hidden: true }
+  ]
+};
+
+describe("Codex account (kickoff slice 2)", () => {
+  it("is hidden until Codex is set up on this machine", async () => {
+    const { service } = await makeService();
+    expect((await service.snapshots()).map((s) => s.agent)).toEqual(["claude", "antigravity"]);
+  });
+
+  it("shows Codex's own limits and models, defaults to Luka's pick and leaves out `ultra`", async () => {
+    let reads = 0;
+    const { service, stateDir } = await makeService({
+      codexRead: async () => {
+        reads++;
+        return { rateLimits: CODEX_LIMITS, models: CODEX_MODELS, accountType: "chatgpt", planType: "plus" };
+      }
+    });
+    const snap = await service.snapshot("codex");
+    expect(snap.displayName).toBe("Codex");
+    expect(snap.quota.source).toBe("live");
+    expect(snap.quota.activeGroup).toBe("ChatGPT Plus");
+    expect(snap.quota.groups[0].windows.map((w) => [w.window, w.usedFraction])).toEqual([["5h", 0.3], ["week", 0.1]]);
+    expect(snap.models.map((m) => m.id)).toEqual(["gpt-6.2-sol", "gpt-6.1-terra"]);
+    expect(snap.models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(snap.selection).toEqual({ model: "gpt-6.2-sol", effort: "medium" });
+    expect(snap.cliDefault?.model).toBe("gpt-6.2-sol");
+
+    await service.snapshot("codex");
+    expect(reads).toBe(1);
+    await service.refresh("codex");
+    expect(reads).toBe(2);
+
+    // A reading pushed during a turn keeps the window it did not mention and survives a restart.
+    service.recordCodexRateLimit({ observedAt: new Date().toISOString(), windows: [{ window: "5h", usedFraction: 1, resetsAt: null, status: "rejected" }] });
+    const reloaded = new AccountsService({ stateDir, run: fakeRunner([]) });
+    expect(reloaded.codexQuotaSnapshot()?.windows.map((w) => [w.window, w.usedFraction])).toEqual([["5h", 1], ["week", 0.1]]);
+  });
+
+  it("says how to sign in when Codex uses an API key", async () => {
+    const { service } = await makeService({
+      codexRead: async () => ({ rateLimits: null, models: CODEX_MODELS, accountType: "apiKey" })
+    });
+    const snap = await service.snapshot("codex");
+    expect(snap.quota.note).toMatch(/codex logout/);
+  });
+
+  it("saves a Codex pick and fits the effort to the model", async () => {
+    const { service } = await makeService({
+      codexRead: async () => ({ rateLimits: CODEX_LIMITS, models: CODEX_MODELS, accountType: "chatgpt" })
+    });
+    const snap = await service.setSelection("codex", { model: "gpt-6.1-terra", effort: "max" });
+    expect(snap.selection).toEqual({ model: "gpt-6.1-terra", effort: "medium" });
+  });
+});

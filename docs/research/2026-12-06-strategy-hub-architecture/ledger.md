@@ -32,7 +32,7 @@
 | S21 | Give Grok read-only GitHub access to the brain and turn its training off | open | The webhook bridge exists; the connector and the privacy setting are set inside Grok. |
 | S22 | A short handoff brief and one-click review of a diff by a different model family | built | `apps/web/src/components/DiffDrawer.tsx#Review diff with Claude`, `apps/server/src/handoff/render.ts#Independent audit`, `apps/server/src/autoRun/review.ts#export async function runReview` (auto-runs). |
 | S23 | Remove the keyword router | rejected | ADR 0029 kept a deterministic router and added quota failover. |
-| S24 | Add a Codex adapter | open | Reopened 2026-12-11 (ADR 0050): every major subscription is in scope. Undecided until the unified-workspace research is in; no adapter is built. ADR 0014 had said not a fourth engine. |
+| S24 | Add a Codex adapter | built | `packages/core/src/adapters/codexAdapter.ts#export class CodexAdapter`, `packages/core/src/router.ts#codex: "codex"`. Built 2026-12-12 (kickoff slice 2, ADR 0051 A01, ADR 0052 T01). Codex is picked by hand (an `@codex` mention or the picker), never the router's own choice, by Luka's call of 2026-12-12. Reopened 2026-12-11 (ADR 0050); ADR 0014 had said not a fourth engine. |
 | S25 | Read each project's own state, decision and lesson files without changing their format | built | Role paths in the hub rather than a manifest in the repo (ADR 0014): `apps/server/src/workspaceMap.ts#WORKSPACE_ROLES` |
 | S26 | Show pull requests and CI failures in the attention inbox | partial | `apps/server/src/watch/github.ts#If-None-Match`, `apps/web/src/components/CompanyHub.tsx#inboxFilter`. Missing: they appear in the Morning Brief only, not as inbox rows. |
 | S27 | Shape Up style pitches with appetite and no-gos | open | |

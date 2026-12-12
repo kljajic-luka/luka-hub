@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { ArrowRightLeft, Check, ChevronDown, GitBranch, Lock, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import { AgentIcon } from "./AgentIcon.tsx";
-import { AgyAccountBadge, MiniUsage, activeAgyAccountLabel } from "./AccountControls.tsx";
+import { AgyAccountBadge, MiniUsage, activeAgyAccountLabel, isAccountAgent } from "./AccountControls.tsx";
 import type {
   AccountAgentId,
   AccountSnapshot,
@@ -60,7 +60,7 @@ interface AgentStatusBarProps {
   compactLabel?: string | null;
 }
 
-const AGENT_ORDER = ["claude", "antigravity", "grok"] as const;
+const AGENT_ORDER = ["claude", "antigravity", "codex", "grok"] as const;
 
 /**
  * Composer controls: one agent chip (with a calm health dot) that opens the
@@ -127,7 +127,7 @@ export function AgentStatusBar({
     id,
     visual: getAgentVisual(id),
     telemetry: agents.find((a) => a.id === id)
-  })).filter((row) => row.id !== "grok" || row.telemetry);
+  })).filter((row) => (row.id !== "grok" && row.id !== "codex") || row.telemetry);
   const modeControl = !alwaysEdit && (
     <div
       className="segmented shrink-0"
@@ -218,7 +218,7 @@ export function AgentStatusBar({
             )}
             {(() => {
               const activeSnap =
-                selectedAgent === "claude" || selectedAgent === "antigravity"
+                isAccountAgent(selectedAgent)
                   ? accounts.find((a) => a.agent === selectedAgent)
                   : undefined;
               if (activeSnap && onPickModel && onPickEffort) {
@@ -316,7 +316,7 @@ export function AgentStatusBar({
                         >
                           {hint}
                         </span>
-                        {(id === "claude" || id === "antigravity") && (
+                        {isAccountAgent(id) && (
                           <MiniUsage snap={accounts.find((a) => a.agent === id)} />
                         )}
                         {t && t.turns > 0 && (

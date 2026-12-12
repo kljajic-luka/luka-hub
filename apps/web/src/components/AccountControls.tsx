@@ -54,8 +54,9 @@ const EFFORT_HINT: Record<EffortLevel, string> = {
   max: "Longest thinking, heaviest on quota"
 };
 
-export function isAccountAgent(agent: string): agent is AccountAgentId {
-  return agent === "claude" || agent === "antigravity";
+/** Engines with a subscription account: usage bars, model and thinking pickers, capacity switch. */
+export function isAccountAgent(agent: string | null | undefined): agent is AccountAgentId {
+  return agent === "claude" || agent === "antigravity" || agent === "codex";
 }
 
 // ---- data hook -----------------------------------------------------------

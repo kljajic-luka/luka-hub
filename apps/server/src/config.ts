@@ -31,6 +31,9 @@ export interface ServerConfig {
   alwaysEdit: boolean;
   agyEditSkipPermissions: boolean;
   agyBin: string;
+  /** Codex through `codex app-server` on Luka's ChatGPT sign-in (ADR 0051 A01). Off with HUB_CODEX=off. */
+  codexEnabled: boolean;
+  codexBin: string;
   agyModel: string;
   agyWorkspace: string;
   agyAskMode: string;
@@ -237,6 +240,8 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     alwaysEdit: process.env.HUB_ALWAYS_EDIT !== "false",
     agyEditSkipPermissions: process.env.AGY_EDIT_SKIP_PERMISSIONS !== "false",
     agyBin: process.env.AGY_BIN || "agy",
+    codexEnabled: process.env.HUB_CODEX?.trim().toLowerCase() !== "off",
+    codexBin: process.env.CODEX_BIN || "codex",
     agyModel: process.env.AGY_MODEL ?? "",
     agyWorkspace: path.resolve(expandHome(process.env.AGY_WORKSPACE || hubDir)),
     agyAskMode: process.env.AGY_ASK_MODE || "plan",

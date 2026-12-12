@@ -1,0 +1,650 @@
+import type {
+  AgentAdapter,
+  AgentCapability,
+  AgentEvent,
+  AgentId,
+  AgentRequest,
+  AgentResponse,
+  HandoffPayload,
+  ModelSelection,
+  QuotaWindow
+} from "../types.js";
+import {
+  hubContextUsage,
+  hubItemEvents,
+  hubPlanTodos,
+  type HubFileChange,
+  type HubItem,
+  type HubThread,
+  type HubTurnError
+} from "../threadModel.js";
+import { applyAgentGuards, editModeIdentityError } from "./agentGuards.js";
+import { CodexAppServer, CodexRpcError } from "./codexAppServer.js";
+import {
+  collectStreamEvents,
+  defaultCheckBinary,
+  defaultSpawn,
+  formatHandoffPrompt,
+  formatPromptWithContext,
+  refusedStream,
+  type BinaryChecker,
+  type SpawnLike
+} from "./spawnUtils.js";
+import { classifyUsageSignal, formatCooldownLabel, scrubPersonalEnv } from "./usageParser.js";
+
+/**
+ * Codex through `codex app-server` (ADR 0051 A01, ADR 0052 T01).
+ *
+ * Luka's own ChatGPT sign-in (`codex login`) and the unmodified `codex` binary. The hub
+ * never reads `~/.codex/auth.json` and never passes an OpenAI API key: a turn refuses to
+ * run when the app-server reports an API-key account. Open source only: OpenAI's terms
+ * bar a paid or hosted product from signing users in this way.
+ *
+ * One app-server child per turn, so every turn runs with its own guarded env (git
+ * identity, push guard). Threads live in Codex's own store, so the next turn resumes by
+ * id (`conversationId`).
+ */
+
+/** Luka's picks (2026-12-12): the default model and effort for hub threads. */
+export const CODEX_DEFAULT_MODEL = "gpt-6.2-sol";
+export const CODEX_DEFAULT_EFFORT = "medium";
+
+/** One reading of Codex's own limits, from `account/rateLimits/*`. */
+export interface CodexRateLimitSnapshot {
+  observedAt: string;
+  windows: QuotaWindow[];
+  planType?: string;
+  /** Codex's verdict: false while the account may not run ordinary turns. */
+  allowed?: boolean;
+}
+
+interface RateLimitWindowWire {
+  usedPercent?: number;
+  windowDurationMins?: number | null;
+  resetsAt?: number | null;
+}
+
+/** Maps a `RateLimitSnapshot` (primary = 5 h, secondary = week) onto the hub's quota windows. */
+export function parseCodexRateLimits(raw: unknown, observedAt = new Date().toISOString()): CodexRateLimitSnapshot | null {
+  if (!raw || typeof raw !== "object") return null;
+  const snap = raw as { primary?: RateLimitWindowWire | null; secondary?: RateLimitWindowWire | null; planType?: string | null };
+  const windows: QuotaWindow[] = [];
+  for (const w of [snap.primary, snap.secondary]) {
+    if (!w || typeof w.usedPercent !== "number") continue;
+    const mins = w.windowDurationMins ?? 0;
+    windows.push({
+      window: mins > 0 && mins <= 24 * 60 ? "5h" : "week",
+      usedFraction: Math.max(0, Math.min(1, w.usedPercent / 100)),
+      resetsAt: typeof w.resetsAt === "number" ? new Date(w.resetsAt * 1000).toISOString() : null,
+      ...(w.usedPercent >= 100 ? { status: "rejected" } : {})
+    });
+  }
+  if (windows.length === 0) return null;
+  return { observedAt, windows, ...(snap.planType ? { planType: snap.planType } : {}) };
+}
+
+/** Child env for `codex`: no API keys of any kind, so only Luka's ChatGPT sign-in can be used. */
+export function buildCodexChildEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return scrubPersonalEnv(baseEnv, [/^OPENAI_/i, /^CODEX_API_KEY$/i, /^AZURE_OPENAI/i, /API_KEY$/i, /^ANTHROPIC_/i]);
+}
+
+export interface CodexConfig {
+  bin?: string;
+  cwd?: string;
+  spawnFn?: SpawnLike;
+  checkBinary?: BinaryChecker;
+  baseEnv?: NodeJS.ProcessEnv;
+  getSelection?: () => ModelSelection;
+  /** Every rate-limit reading the app-server pushes during a turn (usage bars, ADR 0008). */
+  onRateLimit?: (snapshot: CodexRateLimitSnapshot) => void;
+  /** ADR 0039: commit, push `<type>/<slug>` and open PRs from Edit turns. */
+  allowPrWorkflow?: boolean;
+  personalGhConfigDir?: string;
+  gitGuardHooksDir?: string;
+  ghShimDir?: string;
+  requestTimeoutMs?: number;
+  /** How long Stop waits for Codex to confirm the interrupt before the child is killed. */
+  interruptGraceMs?: number;
+}
+
+type QueueItem = { event: AgentEvent } | { end: true };
+
+export class CodexAdapter implements AgentAdapter {
+  readonly id = "codex";
+  readonly displayName = "Codex";
+  readonly capabilities: readonly AgentCapability[] = ["code", "chat", "edits-files", "refactor", "test", "summarize"];
+  readonly stub = false;
+  readonly mode = "app-server";
+
+  private readonly bin: string;
+  private readonly spawnFn: SpawnLike;
+  private readonly checkBinary: BinaryChecker;
+  private readonly baseEnv: NodeJS.ProcessEnv;
+
+  constructor(private readonly config: CodexConfig = {}) {
+    this.bin = config.bin?.trim() || "codex";
+    this.spawnFn = config.spawnFn ?? defaultSpawn;
+    this.checkBinary = config.checkBinary ?? defaultCheckBinary;
+    this.baseEnv = config.baseEnv ?? process.env;
+  }
+
+  async available(): Promise<boolean> {
+    return this.checkBinary(this.bin);
+  }
+
+  async diagnose(): Promise<string | undefined> {
+    if (!(await this.available())) return `Codex CLI not found (${this.bin}). Install it, then run \`codex login\` with your ChatGPT account.`;
+    return undefined;
+  }
+
+  /** A short-lived app-server for reads that need no turn (limits, models, account). */
+  async withServer<T>(fn: (server: CodexAppServer) => Promise<T>, cwd?: string): Promise<T> {
+    const server = new CodexAppServer({
+      bin: this.bin,
+      cwd: cwd ?? this.config.cwd,
+      env: buildCodexChildEnv(this.baseEnv),
+      spawnFn: this.spawnFn,
+      requestTimeoutMs: this.config.requestTimeoutMs ?? 30_000
+    });
+    try {
+      await server.start();
+      return await fn(server);
+    } finally {
+      server.close();
+    }
+  }
+
+  async send(req: AgentRequest): Promise<AgentResponse> {
+    return collectStreamEvents(this.id, this.stream(req), req.onToolEvent);
+  }
+
+  async handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse> {
+    return this.send({
+      prompt: formatHandoffPrompt(from, payload),
+      context: payload.context,
+      conversationId: payload.conversationId,
+      cwd: payload.cwd,
+      executionMode: payload.executionMode,
+      gitIdentity: payload.gitIdentity
+    });
+  }
+
+  stream(req: AgentRequest): AsyncIterable<AgentEvent> {
+    const refusal = editModeIdentityError(req.executionMode, req.gitIdentity);
+    if (refusal) return refusedStream(this.id, refusal);
+    return this.runTurn(req);
+  }
+
+  private async *runTurn(req: AgentRequest): AsyncIterable<AgentEvent> {
+    const agent = this.id;
+    const selection = this.config.getSelection?.() ?? {};
+    const model = req.model?.trim() || selection.model || CODEX_DEFAULT_MODEL;
+    const effort = req.effort === null ? undefined : (req.effort ?? selection.effort ?? CODEX_DEFAULT_EFFORT);
+    const readOnly = req.executionMode !== "edit" || Boolean(req.personaTools) || Boolean(req.sideQuestion);
+    // Personas and /btw keep no saved session (ADR 0041).
+    const ephemeral = Boolean(req.personaTools) || Boolean(req.sideQuestion);
+    const cwd = req.cwd ?? this.config.cwd;
+
+    const env = applyAgentGuards(buildCodexChildEnv(this.baseEnv), {
+      gitIdentity: req.gitIdentity,
+      allowPrWorkflow: this.config.allowPrWorkflow,
+      personalGhConfigDir: this.config.personalGhConfigDir,
+      gitGuardHooksDir: this.config.gitGuardHooksDir,
+      ghShimDir: this.config.ghShimDir
+    });
+    const server = new CodexAppServer({
+      bin: this.bin,
+      cwd,
+      env,
+      spawnFn: this.spawnFn,
+      requestTimeoutMs: this.config.requestTimeoutMs ?? 60_000
+    });
+
+    const queue: QueueItem[] = [];
+    let wake: (() => void) | undefined;
+    const push = (item: QueueItem) => {
+      queue.push(item);
+      wake?.();
+    };
+    const emit = (event: AgentEvent) => push({ event });
+
+    const turnState = new CodexTurnState(agent, (snapshot) => this.config.onRateLimit?.(snapshot));
+    let threadId: string | undefined;
+    let turnId: string | undefined;
+    let finished = false;
+    const finish = (event?: AgentEvent) => {
+      if (finished) return;
+      finished = true;
+      if (event) emit(event);
+      push({ end: true });
+    };
+
+    server.onServerRequest((method) => {
+      // approvalPolicy is "never", so these should not come; decline rather than hang.
+      if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
+        return { decision: "decline" };
+      }
+      if (method === "execCommandApproval" || method === "applyPatchApproval") return { decision: "denied" };
+      return undefined;
+    });
+    server.onNotification((method, params) => {
+      if (finished) return;
+      const p = (params ?? {}) as Record<string, unknown>;
+      if (threadId && typeof p.threadId === "string" && p.threadId !== threadId) return;
+      if (turnId && typeof p.turnId === "string" && p.turnId !== turnId) return;
+      for (const event of turnState.handle(method, p, threadId)) emit(event);
+      if (method === "turn/completed") {
+        const turn = p.turn as { id?: string } | undefined;
+        if (!turnId || turn?.id === turnId) finish();
+      }
+    });
+    server.onExit((err) => {
+      if (!finished) finish(errorEvent(agent, err.message, threadId, server.stderr));
+    });
+
+    let aborted = false;
+    const onAbort = () => {
+      aborted = true;
+      if (threadId && turnId && !server.exited) {
+        void server.request("turn/interrupt", { threadId, turnId }).catch(() => undefined);
+        const grace = setTimeout(() => {
+          finish(abortedEvent(agent, threadId));
+          server.close();
+        }, this.config.interruptGraceMs ?? 5000);
+        grace.unref?.();
+      } else {
+        finish(abortedEvent(agent, threadId));
+        server.close();
+      }
+    };
+
+    const setup = (async () => {
+      await server.start();
+      const account = (await server.request("account/read", {})) as { account?: { type?: string } | null } | undefined;
+      const type = account?.account?.type;
+      if (!type) {
+        throw new SetupRefusal("Codex is not signed in. Run `codex login` once with your personal ChatGPT account.", "auth_error");
+      }
+      if (type !== "chatgpt") {
+        throw new SetupRefusal(
+          `Codex is signed in with ${type === "apiKey" ? "an API key" : type}. The hub only runs Codex on your personal ChatGPT sign-in: run \`codex logout\`, then \`codex login\`.`,
+          "auth_error"
+        );
+      }
+
+      const threadParams = {
+        cwd: cwd ?? null,
+        model,
+        sandbox: readOnly ? "read-only" : "danger-full-access",
+        approvalPolicy: "never",
+        serviceName: "luka_hub"
+      };
+      let context = req.context;
+      let thread: HubThread | undefined;
+      if (req.conversationId && !ephemeral) {
+        try {
+          const res = (await server.request("thread/resume", {
+            threadId: req.conversationId,
+            ...threadParams,
+            excludeTurns: true
+          })) as Record<string, unknown>;
+          thread = toHubThread(res, agent);
+        } catch (err) {
+          if (!req.resumeFallbackContext) throw err;
+          context = req.resumeFallbackContext;
+        }
+      }
+      if (!thread) {
+        const res = (await server.request("thread/start", { ...threadParams, ephemeral })) as Record<string, unknown>;
+        thread = toHubThread(res, agent);
+      }
+      threadId = thread.id;
+      turnState.threadModel = thread.model ?? model;
+      emit({ type: "start", agent, conversationId: threadId, model: thread.model ?? model, raw: { thread } });
+
+      const turn = (await server.request("turn/start", {
+        threadId,
+        input: [{ type: "text", text: formatPromptWithContext(req.prompt, context), text_elements: [] }],
+        cwd: cwd ?? null,
+        model,
+        ...(effort ? { effort } : {}),
+        summary: "auto",
+        approvalPolicy: "never",
+        sandboxPolicy: readOnly ? { type: "readOnly", networkAccess: false } : { type: "dangerFullAccess" }
+      })) as { turn?: { id?: string } };
+      turnId = turn?.turn?.id;
+    })();
+
+    req.signal?.addEventListener("abort", onAbort, { once: true });
+    if (req.signal?.aborted) onAbort();
+
+    setup.catch((err: unknown) => {
+      if (aborted) return;
+      const message = err instanceof Error ? err.message : String(err);
+      const code = err instanceof SetupRefusal ? err.code : undefined;
+      finish(
+        code
+          ? { type: "error", agent, error: message, usage: { status: "error", code, label: "Sign in", hint: message } }
+          : errorEvent(agent, err instanceof CodexRpcError ? `Codex ${message}` : message, threadId, server.stderr)
+      );
+      server.close();
+    });
+
+    try {
+      while (true) {
+        const next = queue.shift();
+        if (!next) {
+          await new Promise<void>((resolve) => (wake = resolve));
+          wake = undefined;
+          continue;
+        }
+        if ("end" in next) break;
+        yield next.event;
+      }
+      if (!aborted) {
+        if (turnState.wantsRateLimits() && !server.exited) {
+          // The failed turn's own update may carry no window; one free read gives the reset time.
+          const res = (await server.request("account/rateLimits/read").catch(() => undefined)) as { rateLimits?: unknown } | undefined;
+          if (res?.rateLimits) turnState.handle("account/rateLimits/updated", { rateLimits: res.rateLimits }, threadId);
+        }
+        const final = turnState.finalEvent(threadId);
+        if (final) yield final;
+      }
+    } finally {
+      req.signal?.removeEventListener("abort", onAbort);
+      server.close();
+    }
+  }
+}
+
+class SetupRefusal extends Error {
+  constructor(
+    message: string,
+    readonly code: "auth_error"
+  ) {
+    super(message);
+  }
+}
+
+function toHubThread(res: Record<string, unknown>, engine: string): HubThread {
+  const thread = (res.thread ?? {}) as Record<string, unknown>;
+  const id = typeof thread.id === "string" ? thread.id : "";
+  if (!id) throw new Error("Codex did not return a thread id");
+  return {
+    id,
+    engine,
+    ...(typeof res.cwd === "string" ? { cwd: res.cwd } : {}),
+    ...(typeof res.model === "string" ? { model: res.model } : typeof thread.model === "string" ? { model: thread.model } : {}),
+    ...(typeof res.reasoningEffort === "string" ? { effort: res.reasoningEffort } : {}),
+    ...(Array.isArray(res.instructionSources) ? { instructionSources: res.instructionSources.map(String) } : {})
+  };
+}
+
+function abortedEvent(agent: string, conversationId?: string): AgentEvent {
+  return {
+    type: "error",
+    agent,
+    error: "Stopped",
+    ...(conversationId ? { conversationId } : {}),
+    usage: { status: "error", code: "aborted", label: "Stopped" }
+  };
+}
+
+function errorEvent(agent: string, message: string, conversationId?: string, stderr?: string, code?: string): AgentEvent {
+  const usage = classifyUsageSignal({ agentId: agent, error: `${message}${code ? ` (${code})` : ""}`, stderr });
+  return { type: "error", agent, error: message, ...(conversationId ? { conversationId } : {}), usage };
+}
+
+/**
+ * Folds one turn's notifications into hub items and `AgentEvent`s. Kept apart from the
+ * transport so replay tests feed it recorded streams directly.
+ */
+export class CodexTurnState {
+  threadModel?: string;
+  private readonly items = new Map<string, HubItem>();
+  private readonly messageOrder: string[] = [];
+  private readonly messageText = new Map<string, string>();
+  private readonly answerIds = new Set<string>();
+  private readonly streamed = new Set<string>();
+  private streamedAny = false;
+  private turnError?: HubTurnError;
+  private turnStatus?: string;
+  private lastRateLimits?: CodexRateLimitSnapshot;
+  private contextUsage?: AgentEvent["contextUsage"];
+  private warnings: string[] = [];
+
+  constructor(
+    private readonly agent: string,
+    private readonly onRateLimit?: (snapshot: CodexRateLimitSnapshot) => void
+  ) {}
+
+  handle(method: string, p: Record<string, unknown>, threadId?: string): AgentEvent[] {
+    const agent = this.agent;
+    const base = { agent, ...(threadId ? { conversationId: threadId } : {}) };
+    switch (method) {
+      case "item/started":
+      case "item/completed": {
+        const item = toHubItem(p.item);
+        if (!item) return [];
+        const phase = method === "item/started" ? "started" : "completed";
+        this.items.set(item.id, item);
+        if (item.kind === "agentMessage") {
+          if (phase === "started") {
+            this.messageOrder.push(item.id);
+            // Steps stream into one text; keep them apart like Claude's message blocks.
+            if (this.streamedAny) return [{ type: "delta", ...base, text: "\n\n" }];
+            return [];
+          }
+          if (item.text !== undefined) this.messageText.set(item.id, item.text);
+          if (item.phase === "answer") this.answerIds.add(item.id);
+          if (!this.messageOrder.includes(item.id)) this.messageOrder.push(item.id);
+          // A message that arrived with no deltas still has to show up.
+          if (!this.streamed.has(item.id) && item.text) {
+            this.streamedAny = true;
+            return [{ type: "delta", ...base, text: item.text }];
+          }
+          return [];
+        }
+        return hubItemEvents(item, phase, agent, threadId);
+      }
+      case "item/agentMessage/delta": {
+        const delta = typeof p.delta === "string" ? p.delta : "";
+        const itemId = typeof p.itemId === "string" ? p.itemId : "";
+        if (!delta) return [];
+        this.streamed.add(itemId);
+        this.messageText.set(itemId, (this.messageText.get(itemId) ?? "") + delta);
+        this.streamedAny = true;
+        return [{ type: "delta", ...base, text: delta }];
+      }
+      case "item/reasoning/summaryTextDelta": {
+        const delta = typeof p.delta === "string" ? p.delta : "";
+        return delta ? [{ type: "thinking", ...base, text: delta }] : [];
+      }
+      case "turn/plan/updated": {
+        const plan = Array.isArray(p.plan) ? (p.plan as Array<{ step: string; status: string }>) : [];
+        const todos = hubPlanTodos(plan);
+        return todos.length ? [{ type: "todos", ...base, todos }] : [];
+      }
+      case "thread/tokenUsage/updated": {
+        const usage = p.tokenUsage as
+          | { last?: { inputTokens?: number; cachedInputTokens?: number; outputTokens?: number }; modelContextWindow?: number | null }
+          | undefined;
+        if (!usage?.last || typeof usage.last.inputTokens !== "number") return [];
+        this.contextUsage = hubContextUsage(agent, {
+          inputTokens: usage.last.inputTokens,
+          cachedInputTokens: usage.last.cachedInputTokens,
+          outputTokens: usage.last.outputTokens,
+          contextWindow: usage.modelContextWindow,
+          model: this.threadModel
+        });
+        return [{ type: "delta", ...base, text: "", contextUsage: this.contextUsage }];
+      }
+      case "account/rateLimits/updated": {
+        const snapshot = parseCodexRateLimits(p.rateLimits);
+        if (snapshot) {
+          this.lastRateLimits = snapshot;
+          this.onRateLimit?.(snapshot);
+        }
+        return [];
+      }
+      case "thread/compacted":
+        return [{ type: "start", ...base, sessionCompacted: true }];
+      case "error": {
+        const error = p.error as { message?: string; codexErrorInfo?: unknown } | undefined;
+        if (p.willRetry === true) {
+          if (error?.message) this.warnings.push(error.message);
+          return [];
+        }
+        if (error?.message) this.turnError = { message: error.message, ...errorCode(error.codexErrorInfo) };
+        return [];
+      }
+      case "turn/completed": {
+        const turn = p.turn as { status?: string; error?: { message?: string; codexErrorInfo?: unknown } | null } | undefined;
+        this.turnStatus = turn?.status;
+        if (turn?.error?.message) this.turnError = { message: turn.error.message, ...errorCode(turn.error.codexErrorInfo) };
+        return [];
+      }
+      default:
+        return [];
+    }
+  }
+
+  /** A usage-limit failure with no reset time known yet. */
+  wantsRateLimits(): boolean {
+    return this.turnError?.code === "usageLimitExceeded" && !this.lastRateLimits;
+  }
+
+  /** The `done` (or `error`) that closes the turn. */
+  finalEvent(threadId?: string): AgentEvent | undefined {
+    const base = { agent: this.agent, ...(threadId ? { conversationId: threadId } : {}) };
+    const model = this.threadModel;
+    if (this.turnStatus === "completed") {
+      return {
+        type: "done",
+        ...base,
+        text: this.answerText(),
+        usage: classifyUsageSignal({ agentId: this.agent }),
+        ...(this.contextUsage ? { contextUsage: this.contextUsage } : {}),
+        ...(this.contextUsage?.contextWindow ? { contextWindow: this.contextUsage.contextWindow } : {}),
+        ...(model ? { model } : {})
+      };
+    }
+    if (this.turnStatus === "interrupted") return abortedEvent(this.agent, threadId);
+    if (this.turnStatus === "failed" || this.turnError) {
+      const message = this.turnError?.message ?? "Codex turn failed";
+      const event = errorEvent(this.agent, message, threadId, undefined, this.turnError?.code);
+      const reset = this.lastRateLimits?.windows.find((w) => w.usedFraction >= 1 && w.resetsAt)?.resetsAt;
+      if (this.turnError?.code === "usageLimitExceeded" && event.usage) {
+        event.usage = {
+          ...event.usage,
+          status: "rate_limited",
+          code: "quota_exceeded",
+          ...(reset ? { cooldownUntil: reset, label: formatCooldownLabel(reset) } : {})
+        };
+      }
+      return event;
+    }
+    return undefined;
+  }
+
+  private answerText(): string {
+    const ids = this.answerIds.size > 0 ? this.messageOrder.filter((id) => this.answerIds.has(id)) : this.messageOrder.slice(-1);
+    return ids
+      .map((id) => this.messageText.get(id) ?? "")
+      .filter((t) => t.trim())
+      .join("\n\n");
+  }
+}
+
+function errorCode(info: unknown): { code?: string } {
+  if (typeof info === "string") return { code: info };
+  if (info && typeof info === "object") {
+    const key = Object.keys(info)[0];
+    if (key) return { code: key };
+  }
+  return {};
+}
+
+/** One Codex `ThreadItem` as a hub item. */
+export function toHubItem(raw: unknown): HubItem | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === "string" ? item.id : "";
+  if (!id) return undefined;
+  const durationMs = typeof item.durationMs === "number" ? item.durationMs : undefined;
+  const status = (s: unknown): HubItem["status"] =>
+    s === "inProgress" ? "running" : s === "failed" || s === "declined" ? "error" : "done";
+  switch (item.type) {
+    case "userMessage":
+      return { id, kind: "userMessage", status: "done" };
+    case "agentMessage":
+      return {
+        id,
+        kind: "agentMessage",
+        status: "done",
+        ...(typeof item.text === "string" ? { text: item.text } : {}),
+        ...(item.phase === "final_answer" ? { phase: "answer" } : item.phase === "commentary" ? { phase: "commentary" } : {})
+      };
+    case "reasoning": {
+      const summary = Array.isArray(item.summary) ? item.summary.filter((s) => typeof s === "string").join("\n\n") : "";
+      return { id, kind: "reasoning", status: "done", ...(summary ? { text: summary } : {}) };
+    }
+    case "commandExecution": {
+      const command = typeof item.command === "string" ? item.command : "";
+      const exitCode = typeof item.exitCode === "number" ? item.exitCode : undefined;
+      return {
+        id,
+        kind: "command",
+        text: "Bash",
+        status: exitCode !== undefined && exitCode !== 0 ? "error" : status(item.status),
+        command,
+        detail: command,
+        ...(typeof item.aggregatedOutput === "string" ? { output: item.aggregatedOutput } : {}),
+        ...(exitCode !== undefined ? { exitCode } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {})
+      };
+    }
+    case "fileChange": {
+      const changes = Array.isArray(item.changes) ? (item.changes as Array<Record<string, unknown>>) : [];
+      const files: HubFileChange[] = changes
+        .filter((c) => typeof c.path === "string")
+        .map((c) => {
+          const kind = (c.kind as { type?: string } | undefined)?.type;
+          return {
+            path: c.path as string,
+            kind: kind === "add" ? "add" : kind === "delete" ? "delete" : "update",
+            ...(typeof c.diff === "string" ? { diff: c.diff } : {})
+          };
+        });
+      return {
+        id,
+        kind: "fileChange",
+        text: "Edit",
+        status: status(item.status),
+        files,
+        ...(files[0] ? { path: files[0].path } : {}),
+        detail: files.map((f) => f.path).join(", ")
+      };
+    }
+    case "mcpToolCall":
+    case "dynamicToolCall": {
+      const tool = typeof item.tool === "string" ? item.tool : "tool";
+      const server = typeof item.server === "string" ? item.server : typeof item.namespace === "string" ? item.namespace : "";
+      const args = item.arguments === undefined ? "" : JSON.stringify(item.arguments);
+      return {
+        id,
+        kind: "toolCall",
+        text: server ? `${server}.${tool}` : tool,
+        status: status(item.status),
+        ...(args && args !== "{}" && args !== "null" ? { detail: args.length > 160 ? `${args.slice(0, 159)}…` : args } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {})
+      };
+    }
+    case "webSearch":
+      return { id, kind: "webSearch", text: "WebSearch", status: "done", ...(typeof item.query === "string" && item.query ? { detail: item.query } : {}) };
+    case "contextCompaction":
+      return { id, kind: "compaction", status: "done" };
+    default:
+      return { id, kind: "other", status: "done" };
+  }
+}

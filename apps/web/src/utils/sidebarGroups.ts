@@ -289,6 +289,7 @@ export function agentShortName(agent: string | undefined): { short: string; name
   const id = agent.toLowerCase();
   if (id === "antigravity") return { short: "AG", name: "Antigravity" };
   if (id === "claude") return { short: "CL", name: "Claude Code" };
+  if (id === "codex") return { short: "CX", name: "Codex" };
   if (id === "grok" || id === "grok-model") return { short: "GK", name: "Grok" };
   return { short: agent.slice(0, 2).toUpperCase(), name: agent };
 }

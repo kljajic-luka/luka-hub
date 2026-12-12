@@ -53,3 +53,7 @@ Follow `docs/ideas/2026-12-10-second-brain-slice-1-kickoff.md` (ADR 0042), with 
 - Branch `<type>/<slug>`; check `git branch --show-current` before pushing. Small Conventional Commits. `node ops/qa/checks.mjs` before pushing, then `gh pr create` and `gh pr merge --squash --auto --delete-branch`.
 - Every question to Luka is a clickable card with the recommended option first.
 - End with `STATE.md` (Done, In flight, Next, Open questions) and say which slice is next.
+
+## Slice 2 done (2026-12-12)
+
+Slice 2 is built (`feat/claude-guard-codex-adapter-2`; see the Done entry in `STATE.md`). Next is slice 3: start a session and say "Run the kickoff in `docs/ideas/2026-12-11-unified-workspace-build-kickoff.md`, slice 3".

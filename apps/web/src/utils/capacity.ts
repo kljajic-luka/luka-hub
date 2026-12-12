@@ -113,6 +113,7 @@ export function shortPoolName(name: string): string {
   return name.replace(/\s+models?$/i, "").replace(/\s+and\s+/i, " & ").trim() || name;
 }
 
+/** Codex is never a capacity target of its own (picked by hand, kickoff slice 2); from Codex the way out is Claude. */
 function otherAgent(agent: AccountAgentId): AccountAgentId {
   return agent === "claude" ? "antigravity" : "claude";
 }
@@ -133,7 +134,7 @@ function hasRoom(five: number | null, week: number | null): five is number {
 }
 
 function displayName(agent: AccountAgentId, accounts: AccountSnapshot[]): string {
-  return accounts.find((a) => a.agent === agent)?.displayName ?? (agent === "claude" ? "Claude Code" : "Antigravity");
+  return accounts.find((a) => a.agent === agent)?.displayName ?? (agent === "claude" ? "Claude Code" : agent === "codex" ? "Codex" : "Antigravity");
 }
 
 /** The usage signal on the latest assistant turn, when it ended on a quota limit. */
@@ -155,7 +156,7 @@ export function capacityTrigger(opts: {
   now?: number;
 }): CapacityTrigger | null {
   const agent = opts.selectedAgent;
-  if (agent !== "claude" && agent !== "antigravity") return null;
+  if (agent !== "claude" && agent !== "antigravity" && agent !== "codex") return null;
   const snap = opts.accounts?.find((a) => a.agent === agent);
   const now = opts.now ?? Date.now();
   const activeGroup = snap?.quota.activeGroup ?? null;
@@ -223,7 +224,7 @@ export function rankCapacityOptions(opts: {
 }): CapacityOption[] {
   const accounts = opts.accounts ?? [];
   const from = opts.selectedAgent;
-  if (from !== "claude" && from !== "antigravity") return [];
+  if (from !== "claude" && from !== "antigravity" && from !== "codex") return [];
   const now = opts.now ?? Date.now();
   const available = opts.isAgentAvailable ?? (() => true);
   const scored: Array<CapacityOption & { score: number }> = [];

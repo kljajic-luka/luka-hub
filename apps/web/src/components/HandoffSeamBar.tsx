@@ -1,7 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { fetchHandoffPreview } from "../api.ts";
-import type { HandoffIntentMode, HandoffSeamPayload } from "../types.ts";
+import type { AccountAgentId, HandoffIntentMode, HandoffSeamPayload } from "../types.ts";
 import { CopyFieldButton } from "./CopyFieldButton.tsx";
 
 const INTENTS = [
@@ -12,7 +12,7 @@ const INTENTS = [
 
 interface HandoffSeamBarProps {
   threadId: string;
-  targetAgent: "claude" | "antigravity";
+  targetAgent: AccountAgentId;
   intent: HandoffIntentMode;
   briefOverride?: string;
   onIntent: (intent: HandoffIntentMode) => void;

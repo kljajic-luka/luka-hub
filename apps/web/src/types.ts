@@ -1191,7 +1191,7 @@ export interface HandoffSeamPayload {
   budget: { estimatedTokens: number; maxTokens: number };
   provenance: {
     fromAgent: string | null;
-    toAgent: "claude" | "antigravity";
+    toAgent: AccountAgentId;
     turnSeq: number;
     ledgerVersion: number;
     synthesisStatus: "deterministic_only";
@@ -1296,7 +1296,7 @@ export interface ActiveChainState {
 // ---- Subscription accounts (usage windows + model/thinking pickers) ----
 
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
-export type AccountAgentId = "claude" | "antigravity";
+export type AccountAgentId = "claude" | "antigravity" | "codex";
 
 export interface QuotaWindow {
   window: "5h" | "week";

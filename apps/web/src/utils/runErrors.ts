@@ -67,12 +67,14 @@ function findAlternateAgyAccount(
 function agentLabel(agent?: string | null): string {
   if (agent === "antigravity") return "Antigravity";
   if (agent === "claude") return "Claude";
+  if (agent === "codex") return "Codex";
   return agent ? agent : "The agent";
 }
 
 function otherAgentTarget(agent?: string | null): "claude" | "antigravity" | undefined {
   if (agent === "claude") return "antigravity";
-  if (agent === "antigravity") return "claude";
+  // Codex is picked by hand (kickoff slice 2); when it stops, Claude is the way back.
+  if (agent === "antigravity" || agent === "codex") return "claude";
   return undefined;
 }
 

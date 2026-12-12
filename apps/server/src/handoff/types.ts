@@ -1,6 +1,6 @@
 import type { HandoffIntentMode } from "@luka-ai-hub/core";
 
-export type HandoffAgent = "claude" | "antigravity";
+export type HandoffAgent = "claude" | "antigravity" | "codex";
 export type HandoffSyncMode = "fresh_ledger" | "resume_delta";
 
 export interface AgentSessionCursor {

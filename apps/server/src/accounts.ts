@@ -6,6 +6,9 @@ import {
   EFFORT_LEVELS,
   buildAntigravityChildEnv,
   isEffortLevel,
+  CODEX_DEFAULT_EFFORT,
+  CODEX_DEFAULT_MODEL,
+  parseCodexRateLimits,
   parseAgyModels,
   parseAgyUsage,
   quotaGroupForModel,
@@ -13,6 +16,7 @@ import {
   type AgyModelOption,
   type AgyQuotaGroup,
   type ClaudeRateLimitSnapshot,
+  type CodexRateLimitSnapshot,
   type EffortLevel,
   type ModelSelection,
   type QuotaWindow
@@ -44,8 +48,16 @@ import { parseStatusLineFile } from "./watch/quota.js";
  *   fresh one; nothing calls Anthropic APIs directly or reads OAuth tokens.
  */
 
-export type AccountAgentId = "claude" | "antigravity";
-export const ACCOUNT_AGENTS: AccountAgentId[] = ["claude", "antigravity"];
+export type AccountAgentId = "claude" | "antigravity" | "codex";
+export const ACCOUNT_AGENTS: AccountAgentId[] = ["claude", "antigravity", "codex"];
+
+/** What one short-lived `codex app-server` returns: limits, models and the account type. Free: no model turn. */
+export interface CodexAccountRead {
+  rateLimits: unknown;
+  models: unknown;
+  accountType: string | null;
+  planType?: string | null;
+}
 
 export interface AccountModelOption {
   id: string;
@@ -191,6 +203,8 @@ export interface AccountsServiceOptions {
   claudeProbe?: () => Promise<void>;
   /** Path to Claude Code statusline bridge file (`~/.hub/claude-statusline.json` / `.hub/claude-statusline.json`). */
   statusLineFile?: string;
+  /** Reads Codex's limits and models through `codex app-server` (ADR 0051 A01). Unset = Codex is not set up. */
+  codexRead?: () => Promise<CodexAccountRead>;
   run?: CommandRunner;
   now?: () => number;
   usageTtlMs?: number;
@@ -250,6 +264,9 @@ export class AccountsService {
   private agyModels = new Map<AgyKey, Cached<{ models: AgyModelOption[]; error?: string }>>();
   private agyDefault = new Map<AgyKey, Cached<{ id: string; label: string } | null>>();
   private claudeDefault: Cached<string | null> | null = null;
+  private readonly codexUsagePath: string;
+  private codexReading: CodexRateLimitSnapshot | null;
+  private codexCatalog: Cached<{ models: AccountModelOption[]; defaultModel: string | null; accountType: string | null; error?: string }> | null = null;
   private inflight = new Map<string, Promise<unknown>>();
 
   constructor(private readonly opts: AccountsServiceOptions) {
@@ -267,6 +284,8 @@ export class AccountsService {
     this.catalogTtlMs = opts.catalogTtlMs ?? 30 * 60_000;
     this.selections = this.readJson<SelectionFile>(this.selectionPath) ?? {};
     this.claudeReading = this.readJson<ClaudeRateLimitSnapshot>(this.claudeUsagePath);
+    this.codexUsagePath = path.join(opts.stateDir, "codex-usage.json");
+    this.codexReading = this.readJson<CodexRateLimitSnapshot>(this.codexUsagePath);
     const savedAgyUsage = this.readJson<Record<string, Cached<AgyUsage>>>(this.agyUsageCachePath);
     if (savedAgyUsage && typeof savedAgyUsage === "object") {
       for (const [k, v] of Object.entries(savedAgyUsage)) {
@@ -729,9 +748,85 @@ export class AccountsService {
     };
   }
 
+  // ---- Codex -------------------------------------------------------------
+
+  /** A reading Codex pushed during a turn (`account/rateLimits/updated`). */
+  recordCodexRateLimit(snapshot: CodexRateLimitSnapshot): void {
+    // Rolling updates can be sparse; keep the windows a previous reading had.
+    const prev = this.codexReading;
+    const windows = [...snapshot.windows];
+    for (const w of prev?.windows ?? []) if (!windows.some((x) => x.window === w.window)) windows.push(w);
+    this.codexReading = { ...snapshot, windows, planType: snapshot.planType ?? prev?.planType };
+    this.writeJson(this.codexUsagePath, this.codexReading);
+  }
+
+  codexQuotaSnapshot(): CodexRateLimitSnapshot | null {
+    return this.codexReading;
+  }
+
+  private async loadCodex(force: boolean): Promise<void> {
+    const read = this.opts.codexRead;
+    if (!read) return;
+    const fresh = this.codexCatalog && this.now() - this.codexCatalog.at < this.catalogTtlMs;
+    const usageFresh = this.codexReading && this.now() - Date.parse(this.codexReading.observedAt) < this.usageTtlMs;
+    if (!force && fresh && usageFresh) return;
+    await this.once("codex-read", async () => {
+      try {
+        const res = await read();
+        const snap = parseCodexRateLimits(res.rateLimits, new Date(this.now()).toISOString());
+        if (snap) {
+          this.codexReading = { ...snap, ...(res.planType ? { planType: res.planType } : {}) };
+          this.writeJson(this.codexUsagePath, this.codexReading);
+        }
+        const { models, defaultModel } = parseCodexModels(res.models);
+        this.codexCatalog = { at: this.now(), value: { models, defaultModel, accountType: res.accountType } };
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        this.codexCatalog = { at: this.now(), value: { models: this.codexCatalog?.value.models ?? [], defaultModel: null, accountType: null, error } };
+      }
+    });
+  }
+
+  private async codexSnapshot(refresh: boolean): Promise<AccountSnapshot> {
+    await this.loadCodex(refresh);
+    const catalog = this.codexCatalog?.value;
+    const models = catalog?.models.length ? catalog.models : [fallbackCodexModel()];
+    const saved = this.getSelection("codex");
+    const modelId = saved.model && models.some((m) => m.id === saved.model) ? saved.model : CODEX_DEFAULT_MODEL;
+    const model = models.find((m) => m.id === modelId) ?? models[0];
+    const effort = fitEffort(saved.effort ?? (CODEX_DEFAULT_EFFORT as EffortLevel), model.efforts);
+    const reading = this.codexReading;
+    const signedOut = catalog && catalog.accountType !== "chatgpt" && !catalog.error;
+    return {
+      agent: "codex",
+      displayName: "Codex",
+      quota: {
+        source: reading ? "live" : "none",
+        observedAt: reading?.observedAt ?? null,
+        groups: reading ? [{ name: reading.planType ? `ChatGPT ${capitalize(reading.planType)}` : "ChatGPT", windows: reading.windows }] : [],
+        activeGroup: reading ? (reading.planType ? `ChatGPT ${capitalize(reading.planType)}` : "ChatGPT") : null,
+        note: signedOut
+          ? catalog?.accountType === "apiKey"
+            ? "Codex is signed in with an API key. Run `codex logout`, then `codex login` with your ChatGPT account."
+            : "Codex is not signed in. Run `codex login` once with your personal ChatGPT account."
+          : reading
+            ? "From Codex's own rate-limit report (free to check)."
+            : "No reading yet.",
+        ...(catalog?.error ? { error: catalog.error } : {})
+      },
+      models,
+      selection: { model: model.id, effort },
+      cliDefault: catalog?.defaultModel
+        ? { model: catalog.defaultModel, label: models.find((m) => m.id === catalog.defaultModel)?.label ?? catalog.defaultModel, effort: null }
+        : null,
+      ...(catalog?.error ? { modelsError: catalog.error } : {})
+    };
+  }
+
   // ---- Public ------------------------------------------------------------
 
   async snapshot(agent: AccountAgentId, opts: { refresh?: boolean } = {}): Promise<AccountSnapshot> {
+    if (agent === "codex") return this.codexSnapshot(Boolean(opts.refresh));
     return agent === "claude" ? this.claudeSnapshot() : this.antigravitySnapshot(Boolean(opts.refresh));
   }
 
@@ -740,6 +835,11 @@ export class AccountsService {
    * it to pick a fast model the CLI accepts.
    */
   async modelCatalog(agent: AccountAgentId): Promise<{ models: AccountModelOption[]; selection: ModelSelection }> {
+    if (agent === "codex") {
+      await this.loadCodex(false);
+      const models = this.codexCatalog?.value.models.length ? this.codexCatalog.value.models : [fallbackCodexModel()];
+      return { models: models.map((m) => ({ ...m, efforts: [...m.efforts] })), selection: this.getSelection("codex") };
+    }
     if (agent === "claude") {
       return { models: CLAUDE_MODELS.map((m) => ({ ...m, efforts: [...m.efforts] })), selection: this.getSelection("claude") };
     }
@@ -753,16 +853,19 @@ export class AccountsService {
   }
 
   async snapshots(): Promise<AccountSnapshot[]> {
-    return Promise.all(ACCOUNT_AGENTS.map((a) => this.snapshot(a)));
+    // Codex shows only once it is set up on this machine.
+    const agents = ACCOUNT_AGENTS.filter((a) => a !== "codex" || this.opts.codexRead);
+    return Promise.all(agents.map((a) => this.snapshot(a)));
   }
 
-  /** Fresh usage: free for Antigravity; one tiny Haiku turn for Claude. */
+  /** Fresh usage: free for Antigravity and Codex; one tiny Haiku turn for Claude. */
   async refresh(agent: AccountAgentId): Promise<AccountSnapshot> {
     if (agent === "claude") {
       if (!this.opts.claudeProbe) throw new Error("Claude usage check is not configured");
       await this.once("claude-probe", () => this.opts.claudeProbe!());
       return this.claudeSnapshot();
     }
+    if (agent === "codex") return this.codexSnapshot(true);
     return this.antigravitySnapshot(true);
   }
 
@@ -801,4 +904,38 @@ export function isAccountAgent(value: string): value is AccountAgentId {
 
 function firstLine(text: string): string {
   return text.split(/\r?\n/).map((l) => l.trim()).find(Boolean)?.slice(0, 300) ?? "";
+}
+
+function capitalize(text: string): string {
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/** Shown until the first `model/list` read: Luka's default. */
+function fallbackCodexModel(): AccountModelOption {
+  return { id: CODEX_DEFAULT_MODEL, label: "GPT-6.2-Sol", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "low" };
+}
+
+/** `model/list` → picker options. Efforts outside the hub's levels (Codex's `ultra`) are left out. */
+export function parseCodexModels(raw: unknown): { models: AccountModelOption[]; defaultModel: string | null } {
+  const data = (raw as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return { models: [], defaultModel: null };
+  const models: AccountModelOption[] = [];
+  let defaultModel: string | null = null;
+  for (const entry of data as Array<Record<string, unknown>>) {
+    const id = typeof entry.id === "string" ? entry.id : typeof entry.model === "string" ? entry.model : "";
+    if (!id || entry.hidden === true) continue;
+    const efforts = (Array.isArray(entry.supportedReasoningEfforts) ? entry.supportedReasoningEfforts : [])
+      .map((e) => (e as { reasoningEffort?: unknown }).reasoningEffort)
+      .filter(isEffortLevel);
+    const defaultEffort = isEffortLevel(entry.defaultReasoningEffort) ? entry.defaultReasoningEffort : undefined;
+    models.push({
+      id,
+      label: typeof entry.displayName === "string" && entry.displayName ? entry.displayName : id,
+      ...(typeof entry.description === "string" && entry.description ? { detail: entry.description } : {}),
+      efforts: efforts.length ? efforts : [...EFFORT_LEVELS],
+      ...(defaultEffort ? { defaultEffort } : {})
+    });
+    if (entry.isDefault === true) defaultModel = id;
+  }
+  return { models, defaultModel };
 }
