@@ -273,7 +273,7 @@ async function main() {
   if (config.grokResearchEnabled && !dropMode) {
     console.warn("[luka-ai-hub] HUB_GROK_RESEARCH is on, but HUB_DROP_REPO and HUB_DROP_GITHUB_TOKEN are not set: research runs are off");
   }
-  const { server, db, runs, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService } = createAppServer({
+  const { server, db, runs, autoRun, updater, commands, company, builder, stopRetroScheduler, grokDropPoller, researchService, resumeAfterReset } = createAppServer({
     adapters: [
       claudeAdapter,
       antigravityAdapter,
@@ -416,7 +416,8 @@ async function main() {
         }
       : {})
   });
-  accounts.startResetChecks(db, agent => runs.listActive().some(run => run.agent === agent));
+  // A request Luka left waiting for a reset is the clock's one job kind so far (ADR 0057 decision 4).
+  accounts.startResetChecks(db, agent => runs.listActive().some(run => run.agent === agent), { resume_request: resumeAfterReset });
   runs.onLifecycle(event => {
     if (event.phase === "start") accounts.noteActivity(runs.get(event.runId)?.agent ?? "");
   });
