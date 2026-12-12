@@ -1,7 +1,8 @@
 import { ChevronDown, ChevronRight, GitCommit, MessageSquarePlus, RefreshCw, X } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { applyGitHunk, fetchBranchDiff, fetchGitDiff, undoGitHunkRevert } from "../../api.ts";
-import type { GitStatusResult } from "../../types.ts";
+import { applyGitHunk, fetchBranchDiff, undoGitHunkRevert } from "../../api.ts";
+import { useReviewBody } from "../../hooks/useUncommitted.ts";
+import type { ReviewRow, Uncommitted } from "../../types.ts";
 import {
   commentAnchor,
   formatReviewComments,
@@ -25,15 +26,18 @@ import {
 import { parseUnifiedDiff, splitRows, type DiffFile, type DiffHunk, type DiffLine } from "../../utils/diffParse.ts";
 
 export interface ReviewFile extends DiffFile {
+  row?: ReviewRow;
   staged: boolean;
   key: string;
 }
 
-interface Loaded {
-  scope: ChangesScope;
-  files: ReviewFile[];
-  truncated: boolean;
-  note: string | null;
+function reviewFile(row: ReviewRow, summary: Uncommitted, scope: ChangesScope): ReviewFile {
+  return {
+    row, path: row.path, oldPath: row.oldPath, hunks: [], additions: row.additions, deletions: row.deletions,
+    staged: row.side === "staged", isBinary: row.label === "Binary", isNew: row.status === "A",
+    isDeleted: row.status === "D", fingerprint: [summary.checkout, scope, row.bodyKey].join(":"),
+    key: `${row.side}:${row.path}`
+  };
 }
 
 /** How long a hunk revert can be undone (Luka's choice: no confirm, Undo instead). */
@@ -51,43 +55,45 @@ export function ChangesReview({
   workspaceId,
   threadId,
   lastTurnPaths,
-  changedPaths,
-  refreshKey,
+  summary,
+  error,
+  reload,
+  fromBadge,
+  writable,
   focusFile,
   onOpenCommit,
   canRevert = false,
-  onStatus,
   onSendComments
 }: {
   workspaceId: string;
   threadId: string | null;
   lastTurnPaths: readonly string[];
-  /** Paths the git status lists as changed; the scope opens on All if Last turn has none of them. */
-  changedPaths: readonly string[];
-  /** Changes whenever the git status does, so the review follows the agent's edits live. */
-  refreshKey: string;
+  summary: Uncommitted | null;
+  error?: string;
+  reload: () => Promise<void>;
+  fromBadge: boolean;
+  writable: boolean;
   /** A file to open and scroll to (an edit chip, a run footer's file). */
   focusFile?: string | null;
   onOpenCommit?: () => void;
   /** Revert edits files, so only in the thread's own worktree (like Discard). */
   canRevert?: boolean;
-  /** The git status after a hunk action, so the app's counts follow at once. */
-  onStatus?: (status: GitStatusResult) => void;
   /** Sends the batched comments as one message (queued if the agent is running). */
   onSendComments?: (text: string) => void;
 }) {
-  const [scope, setScope] = useState<ChangesScope>(() => initialScope(lastTurnPaths, changedPaths));
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [choice, setScope] = useState<ChangesScope | null>(fromBadge || focusFile ? "all" : null);
+  const scope = choice ?? initialScope(lastTurnPaths, summary?.files.map(f => f.path) ?? []);
+  const [staging, setStaging] = useState(false);
+  const [branch, setBranch] = useState<{ files: ReviewFile[]; note: string; truncated: boolean }>();
   const [busy, setBusy] = useState(false);
   const [marks, setMarks] = useState<ViewedMarks>(() => readViewed(threadId));
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [width, setWidth] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
-  const seq = useRef(0);
+  const jumped = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [undo, setUndo] = useState<{ filePath: string; patch: string; label: string } | null>(null);
+  const [undo, setUndo] = useState<{ token: string; expires: number; label: string } | null>(null);
   const [comments, setComments] = useState<ReviewComment[]>(() => readDraftComments(threadId));
   const [editing, setEditing] = useState<{ key: string; draft: string } | null>(null);
 
@@ -101,7 +107,7 @@ export function ChangesReview({
 
   useEffect(() => {
     if (!undo) return;
-    const t = window.setTimeout(() => setUndo(null), UNDO_MS);
+    const t = window.setTimeout(() => setUndo(null), Math.min(UNDO_MS, Math.max(0, undo.expires - Date.now())));
     return () => window.clearTimeout(t);
   }, [undo]);
 
@@ -114,48 +120,34 @@ export function ChangesReview({
   }, []);
 
   const load = useCallback(async () => {
-    const n = ++seq.current;
     setBusy(true);
-    setError(null);
     try {
-      let next: Loaded;
-      if (scope === "branch") {
-        const res = await fetchBranchDiff({ workspaceId, threadId: threadId ?? undefined });
-        next = {
-          scope,
-          files: parseUnifiedDiff(res.diff).map((f) => ({ ...f, staged: false, key: viewedKey("branch", f) })),
-          truncated: res.truncated,
-          note: res.sourceBranch && res.sourceBranch !== res.baseBranch
-            ? `${res.sourceBranch} since ${res.baseBranch}`
-            : `On ${res.baseBranch}: nothing to compare. A thread in Edit mode gets its own branch.`
-        };
-      } else {
-        const [work, staged] = await Promise.all([
-          fetchGitDiff({ workspaceId, threadId: threadId ?? undefined }),
-          fetchGitDiff({ workspaceId, threadId: threadId ?? undefined, staged: true })
-        ]);
-        const files = [
-          ...parseUnifiedDiff(staged.diff).map((f) => ({ ...f, staged: true, key: viewedKey(scope, f, true) })),
-          ...parseUnifiedDiff(work.diff).map((f) => ({ ...f, staged: false, key: viewedKey(scope, f) }))
-        ];
-        next = { scope, files, truncated: work.truncated || staged.truncated, note: null };
-      }
-      if (n === seq.current) setLoaded(next);
-    } catch (err) {
-      if (n === seq.current) setError(err instanceof Error ? err.message : "Could not load the diff");
+      if (scope !== "branch") return await reload();
+      const res = await fetchBranchDiff({ workspaceId, threadId: threadId ?? undefined });
+      setBranch({
+        files: parseUnifiedDiff(res.diff).map(f => ({ ...f, staged: false, key: viewedKey("branch", f) })),
+        truncated: res.truncated,
+        note: res.sourceBranch && res.sourceBranch !== res.baseBranch
+          ? `${res.sourceBranch} since ${res.baseBranch}` : `On ${res.baseBranch}`
+      });
+    } catch {
+      setActionError("Could not load this branch. Retry.");
     } finally {
-      if (n === seq.current) setBusy(false);
+      setBusy(false);
     }
-  }, [scope, workspaceId, threadId]);
+  }, [scope, reload, workspaceId, threadId]);
 
   useEffect(() => {
-    void load();
-  }, [load, refreshKey]);
+    if (scope === "branch") void load();
+  }, [load, scope]);
 
-  const shown = useMemo(
-    () => (loaded && loaded.scope === scope ? filesForScope(scope, loaded.files, lastTurnPaths) : []),
-    [loaded, scope, lastTurnPaths]
-  );
+  const shown = useMemo(() => {
+    if (scope === "branch") return branch?.files ?? [];
+    if (!summary) return [];
+    return filesForScope(scope, summary.files, lastTurnPaths).map(row => reviewFile(row, summary, scope));
+  }, [summary, scope, branch, lastTurnPaths]);
+  const sides = useMemo(() => summary && summary.staged.length && scope === "all"
+    ? [...summary.staged, ...summary.work].map(row => reviewFile(row, summary, scope)) : [], [summary, scope]);
   const counts = viewedCount(marks, shown.map((f) => ({ key: f.key, fingerprint: f.fingerprint })));
   const split = splitViewFor(width);
 
@@ -173,23 +165,24 @@ export function ChangesReview({
 
   // An edit chip or run footer asked for one file: open it and bring it into view.
   useEffect(() => {
-    if (!focusFile || !loaded) return;
-    const target = loaded.files.find((f) => f.path === focusFile);
+    if (!focusFile || jumped.current) return;
+    const target = shown.find((f) => f.path === focusFile);
     if (!target) return;
-    if (scope === "last" && !lastTurnPaths.includes(focusFile)) setScope("all");
+    jumped.current = true;
     setOpen((prev) => ({ ...prev, [target.key]: true }));
     requestAnimationFrame(() =>
       rootRef.current?.querySelector(`[data-review-file="${CSS.escape(target.key)}"]`)?.scrollIntoView({ block: "start" })
     );
-  }, [focusFile, loaded, scope, lastTurnPaths]);
+  }, [focusFile, shown]);
 
   const runHunk = async (file: ReviewFile, hunk: DiffHunk, action: "stage" | "unstage" | "revert") => {
-    if (!threadId) return;
+    if (!threadId || !summary || !file.row) return;
     const id = `${file.key}#${hunk.index}`;
     setPending(id);
     setActionError(null);
     try {
       const res = await applyGitHunk({
+        id: summary.id, key: file.row.bodyKey,
         workspaceId,
         threadId,
         filePath: file.path,
@@ -197,8 +190,7 @@ export function ChangesReview({
         hunkHeader: hunk.header,
         action
       });
-      onStatus?.(res);
-      if (action === "revert") setUndo({ filePath: file.path, patch: res.patch, label: `Reverted a hunk in ${file.path}` });
+      if (res.token && res.expires) setUndo({ token: res.token, expires: res.expires, label: `Reverted a hunk in ${file.path}` });
       await load();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "That didn't work");
@@ -213,7 +205,7 @@ export function ChangesReview({
     const u = undo;
     setUndo(null);
     try {
-      onStatus?.(await undoGitHunkRevert({ workspaceId, threadId, filePath: u.filePath, patch: u.patch }));
+      await undoGitHunkRevert({ workspaceId, threadId, token: u.token });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not undo the revert");
     }
@@ -229,14 +221,15 @@ export function ChangesReview({
   const commitEditing = (): ReviewComment[] => {
     if (!editing) return comments;
     const text = editing.draft.trim();
-    const rest = comments.filter((c) => `${c.path}:${c.side}:${c.line}` !== editing.key);
-    const existing = comments.find((c) => `${c.path}:${c.side}:${c.line}` === editing.key);
+    const rest = comments.filter((c) => c.fingerprint !== editingFile.current || `${c.path}:${c.side}:${c.line}` !== editing.key);
+    const existing = comments.find((c) => c.fingerprint === editingFile.current && `${c.path}:${c.side}:${c.line}` === editing.key);
     const anchor = editing.key.split(":");
     const next = text
       ? [
           ...rest,
           {
             id: existing?.id ?? `c-${Date.now()}`,
+            fingerprint: editingFile.current,
             path: anchor.slice(0, -2).join(":"),
             side: anchor.at(-2) as ReviewComment["side"],
             line: Number(anchor.at(-1)),
@@ -250,6 +243,12 @@ export function ChangesReview({
     return next;
   };
   const editingQuote = useRef("");
+  const editingFile = useRef("");
+
+  // A refresh can remove a line while its comment box is open.
+  useEffect(() => {
+    if (editing && ![...shown, ...sides].some(f => f.fingerprint === editingFile.current)) commitEditing();
+  }, [shown, sides, editing]);
 
   const sendComments = () => {
     const all = commitEditing();
@@ -273,8 +272,8 @@ export function ChangesReview({
       ? (file, line) => {
           if (line.kind === "note") return null;
           const a = commentAnchor(file.path, line);
-          const saved = comments.find((c) => `${c.path}:${c.side}:${c.line}` === a.key);
-          const isEditing = editing?.key === a.key;
+          const saved = comments.find((c) => c.fingerprint === file.fingerprint && `${c.path}:${c.side}:${c.line}` === a.key);
+          const isEditing = editing?.key === a.key && editingFile.current === file.fingerprint;
           return (
             <>
               {!isEditing && (
@@ -283,11 +282,12 @@ export function ChangesReview({
                   aria-label={`Comment on ${file.path} line ${a.line}`}
                   onClick={() => {
                     if (editing) commitEditing();
+                    editingFile.current = file.fingerprint;
                     editingQuote.current = a.quote;
                     setEditing({ key: a.key, draft: saved?.text ?? "" });
                   }}
                   data-craft="comment-plus"
-                  className="absolute left-0.5 top-0 flex h-[1.55em] w-4 items-center justify-center rounded-xs bg-accent text-on-accent opacity-0 transition-opacity focus-visible:opacity-100 group-hover/line:opacity-100"
+                  className="absolute left-0.5 top-0 flex h-[1.55em] w-4 items-center justify-center rounded-xs bg-accent text-on-accent opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 focus-visible:!opacity-100 group-hover/line:!opacity-100"
                 >
                   <MessageSquarePlus className="h-3 w-3" />
                 </button>
@@ -326,6 +326,7 @@ export function ChangesReview({
                         type="button"
                         className="min-w-0 flex-1 whitespace-pre-wrap text-left"
                         onClick={() => {
+                          editingFile.current = file.fingerprint;
                           editingQuote.current = saved!.quote;
                           setEditing({ key: a.key, draft: saved!.text });
                         }}
@@ -350,10 +351,11 @@ export function ChangesReview({
       : undefined;
 
   const hunkTools = (file: ReviewFile) => (hunk: DiffHunk) => {
-    if (scope === "branch" || file.isBinary || !threadId) return null;
-    // An untracked file has no hunks in git yet: stage it or discard it from the drawer.
+    if (scope !== "all" || !writable || file.isBinary || !threadId || !file.row) return null;
+    if (file.row.side === "net" && (summary?.staged.length || file.oldPath)) return null;
+    // New working files are committed or discarded as a whole in the drawer.
     if (file.isNew && !file.staged) return null;
-    const busyHere = pending === `${file.key}#${hunk.index}`;
+    const busyHere = pending !== null;
     const btn = "rounded-xs px-1.5 py-px text-caption font-sans text-fg-3 hover:bg-surface-raised hover:text-fg disabled:opacity-50";
     return (
       <span className="flex shrink-0 items-center gap-0.5" data-craft="hunk-actions">
@@ -377,8 +379,30 @@ export function ChangesReview({
     );
   };
 
+  const renderFile = (f: ReviewFile) => {
+    const viewed = isViewed(marks, f.key, f.fingerprint);
+    const expanded = Boolean(open[f.key]);
+    return (
+      <FileBlock key={f.key} file={f} summary={summary} viewed={viewed} expanded={expanded} split={split}
+        onToggle={() => {
+          if (!expanded && Object.values(open).filter(Boolean).length >= 5) {
+            setActionError("Close a file before opening another. Five files can be open at once.");
+            return;
+          }
+          setOpen(prev => ({ ...prev, [f.key]: !expanded }));
+        }}
+        onToggleViewed={() => toggleViewed(f)}
+        hunkTools={hunkTools(f)}
+        lineTools={lineTools ? l => lineTools(f, l) : undefined}
+      />
+    );
+  };
+  const ready = scope === "branch" ? Boolean(branch) : Boolean(summary);
+  const drift = comments.filter(c => ![...shown, ...sides].some(f => f.fingerprint === c.fingerprint));
+
   return (
-    <div ref={rootRef} onKeyDown={onKeyDown} data-craft="changes-review" data-split={split ? "true" : "false"} className="flex min-h-full flex-col">
+    <div ref={rootRef} onKeyDown={onKeyDown} data-craft="changes-review" data-review-id={summary?.id} data-checkout={summary?.checkout}
+      data-revision={summary?.revision} data-scope={scope} data-split={split ? "true" : "false"} className="flex min-h-full flex-col">
       <div className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center gap-2 bg-surface-sidebar px-4 pb-2.5 pt-0.5">
         <div className="segmented" role="tablist" aria-label="Scope">
           {CHANGES_SCOPES.map((s) => (
@@ -388,15 +412,15 @@ export function ChangesReview({
               role="tab"
               aria-selected={scope === s.id}
               data-active={scope === s.id ? "true" : undefined}
-              onClick={() => setScope(s.id)}
+              onClick={() => { setScope(s.id); setOpen({}); }}
               className="whitespace-nowrap !px-2"
             >
-              {s.label}
+              {s.id === "all" ? "Uncommitted" : s.label}
             </button>
           ))}
         </div>
         <span data-craft="viewed-count" className="text-meta tabular-nums text-fg-3">
-          {counts.total > 0 ? `${counts.viewed} of ${counts.total} viewed` : busy ? "" : "No changes"}
+          {counts.total > 0 ? `${counts.viewed} of ${counts.total} viewed` : error ? "" : !ready ? "Loading…" : scope === "all" && summary?.staged.length ? "No net changes" : "No changes"}
         </span>
         <span className="ml-auto flex items-center gap-1">
           <button type="button" onClick={() => void load()} aria-label="Reload changes" className="btn-icon btn-icon-sm">
@@ -411,38 +435,42 @@ export function ChangesReview({
         </span>
       </div>
 
-      {(error || actionError) && <p role="alert" className="mb-2 rounded-lg bg-surface-raised p-3 text-ui text-danger-fg">{error || actionError}</p>}
-      {loaded?.note && scope === "branch" && <p className="pb-2 text-meta text-fg-3">{loaded.note}</p>}
-      {loaded && !busy && shown.length === 0 && !error && (
-        <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
-          {scope === "last"
-            ? "The last turn left no uncommitted changes. All shows everything in the worktree."
-            : scope === "branch"
-              ? "No commits on this branch yet."
-              : "No uncommitted changes."}
-        </p>
+      {summary && scope !== "branch" && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-meta text-fg-3">
+          <span className="min-w-0 truncate" title={`${summary.head} · ${new Date(summary.capturedAt).toLocaleString()}`}>{summary.branch} · {summary.head.slice(0, 7)}</span>
+          {summary.staged.length > 0 && (
+            <button type="button" className="btn btn-sm" aria-expanded={scope === "all" && staging}
+              onClick={() => { setScope("all"); setStaging(scope !== "all" || !staging); }}>
+              {summary.staged.length} staged · {scope === "all" && staging ? "Hide patches" : "Review staging"}
+            </button>
+          )}
+          {Object.values(open).some(Boolean) && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen({})}>Collapse all</button>}
+        </div>
       )}
-
-      <div className="space-y-2 pb-4">
-        {shown.map((f) => {
-          const viewed = isViewed(marks, f.key, f.fingerprint);
-          const expanded = open[f.key] ?? !viewed;
-          return (
-            <FileBlock
-              key={f.key}
-              file={f}
-              viewed={viewed}
-              expanded={expanded}
-              split={split}
-              onToggle={() => setOpen((prev) => ({ ...prev, [f.key]: !expanded }))}
-              onToggleViewed={() => toggleViewed(f)}
-              hunkTools={hunkTools(f)}
-              lineTools={lineTools ? (l) => lineTools(f, l) : undefined}
-            />
-          );
-        })}
-        {loaded?.truncated && <p className="text-meta text-fg-3">The diff is too large to show in full.</p>}
-      </div>
+      {error && <p role="alert" className="mb-2 text-ui text-danger-fg">{summary ? "Stale · " : "Unavailable · "}{error} <button className="btn btn-sm" onClick={reload}>Retry</button></p>}
+      {actionError && <p role="alert" className="mb-2 text-ui text-danger-fg">{actionError} <button className="btn btn-sm" onClick={() => { setActionError(null); void load(); }}>Retry</button></p>}
+      {scope === "branch" && branch && <p className="pb-2 text-meta text-fg-3">{branch.note}{branch.truncated && " · Partial diff"}</p>}
+      {scope === "last" && !shown.length && ready && !error && <p className="text-meta text-fg-3">No remaining changes from the last turn.</p>}
+      <div className="space-y-2 pb-4" data-net-list>{shown.map(renderFile)}</div>
+      {staging && sides.length > 0 && (
+        <div className="space-y-2 pb-4" data-staging>
+          <h3 className="text-meta">Staged · HEAD to index</h3>
+          {sides.filter(f => f.staged).map(renderFile)}
+          <h3 className="text-meta">Unstaged · index to disk</h3>
+          {sides.filter(f => !f.staged).map(renderFile)}
+          {!summary?.work.length && <p className="text-meta text-fg-3">No unstaged changes</p>}
+        </div>
+      )}
+      {drift.length > 0 && (
+        <details className="text-meta">
+          <summary>Comments from an earlier version or another view ({drift.length})</summary>
+          {drift.map(c => <div key={c.id} className="break-words p-2">
+            <code>{c.path}:{c.line} {c.quote}</code>
+            <p>{c.text}</p>
+            <button type="button" className="btn btn-sm" onClick={() => saveComments(comments.filter(other => other.id !== c.id))}>Delete comment</button>
+          </div>)}
+        </details>
+      )}
       {(comments.length > 0 || undo) && (
         <div className="sticky bottom-0 -mx-4 mt-auto space-y-1.5 bg-surface-sidebar px-4 pb-3 pt-2">
           {undo && (
@@ -470,6 +498,7 @@ export function ChangesReview({
 }
 
 const FileBlock = memo(function FileBlock({
+  summary,
   file,
   viewed,
   expanded,
@@ -479,6 +508,7 @@ const FileBlock = memo(function FileBlock({
   hunkTools,
   lineTools
 }: {
+  summary: Uncommitted | null;
   file: ReviewFile;
   viewed: boolean;
   expanded: boolean;
@@ -488,36 +518,43 @@ const FileBlock = memo(function FileBlock({
   hunkTools?: (hunk: DiffHunk) => ReactNode;
   lineTools?: (line: DiffLine) => ReactNode;
 }) {
+  const oversized = (file.row?.size ?? 0) > 1024 ** 2;
+  const detail = useReviewBody(summary, expanded && !oversized ? file.row : undefined);
+  const parsed = useMemo(() => detail?.body ? parseUnifiedDiff(detail.body.diff)[0] : undefined, [detail]);
+  const hunks = file.row ? parsed?.hunks ?? [] : file.hunks;
+  const slash = file.path.lastIndexOf("/") + 1;
   return (
-    <section data-review-file={file.key} className="overflow-hidden rounded-lg bg-surface-raised">
+    <section data-review-file={file.key} data-body-key={file.row?.bodyKey} className="overflow-hidden rounded-lg bg-surface-raised">
       <div className="flex items-center gap-2 py-1.5 pl-2 pr-2.5">
         <button
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="flex min-h-[36px] min-w-0 flex-1 items-center gap-1.5 text-left"
+          aria-label={`${file.row?.status ?? ""} ${file.oldPath ? file.oldPath + " to " : ""}${file.path}, ${file.row?.label ?? file.additions + " additions, " + file.deletions + " deletions"}`}
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 text-left"
         >
           {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-3" />}
-          <span className="min-w-0 truncate font-mono text-meta text-fg" title={file.path}>
-            {file.oldPath ? `${file.oldPath} → ` : ""}
-            {file.path}
+          <span className="font-mono text-caption text-fg-3">{file.row?.status}</span>
+          <span className="flex min-w-0 flex-1 font-mono text-meta text-fg" title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}>
+            <span className="min-w-0 truncate text-fg-3">{file.oldPath && file.oldPath + " → "}{file.path.slice(0, slash)}</span>
+            <span className="max-w-full shrink-0 truncate">{file.path.slice(slash)}</span>
           </span>
-          {file.staged && <span className="shrink-0 rounded-xs bg-surface-hover px-1 text-caption text-fg-3">Staged</span>}
-          {file.isNew && <span className="shrink-0 text-caption text-fg-3">new</span>}
+          <span className="shrink-0 font-mono text-caption tabular-nums">
+            {file.row?.label ?? <><span className="text-diff-add-fg">+{file.additions}</span> <span className="text-diff-del-fg">−{file.deletions}</span></>}
+          </span>
         </button>
-        <span className="shrink-0 font-mono text-caption tabular-nums">
-          <span className="text-diff-add-fg">+{file.additions}</span> <span className="text-diff-del-fg">−{file.deletions}</span>
-        </span>
-        <label className="flex shrink-0 cursor-default items-center gap-1.5 text-caption text-fg-3">
+        <label className="flex min-h-[44px] shrink-0 cursor-default items-center gap-1.5 text-caption text-fg-3">
           <input type="checkbox" checked={viewed} onChange={onToggleViewed} aria-label={`Viewed ${file.path}`} />
           Viewed
         </label>
       </div>
       {expanded && (
         <div className="border-t border-hairline font-mono text-caption leading-[1.55]">
-          {file.isBinary && <p className="px-3 py-2 text-fg-3">Binary file</p>}
-          {!file.isBinary && file.hunks.length === 0 && <p className="px-3 py-2 text-fg-3">Renamed, no content changes</p>}
-          {file.hunks.map((h) => (
+          {oversized && <p className="px-3 py-2 text-fg-3">File exceeds the 1 MiB detail limit.</p>}
+          {file.row && !oversized && !detail && <p className="px-3 py-2 text-fg-3">Loading lines…</p>}
+          {detail?.error && <p role="alert" className="px-3 py-2 text-fg-3">{detail.error}</p>}
+          {(!file.row || parsed) && !hunks.length && <p className="px-3 py-2 text-fg-3">{file.row?.label ?? "No text changes"}</p>}
+          {hunks.map((h) => (
             <div key={h.index} data-hunk={h.index} className="group/hunk">
               <div className="flex items-center gap-2 bg-surface-hover/60 px-3 py-0.5 text-fg-3">
                 <span className="min-w-0 flex-1 truncate">{h.header}</span>

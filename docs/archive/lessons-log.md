@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-12 (moved by Changes slice 2)
+
+- 2026-12-11: Picked the next ADR number from main only, and a PR branch already held it (0044) → before numbering an ADR, also check open and recent PRs for `docs/adr/NNNN`.
+
 ## Moved 2026-12-12
 
 - 2026-12-11: CI had failed twice on a test that commits (it sets `GIT_AUTHOR_NAME`, which beats `-c user.name`) while the app's cached PR status still said pending → code that commits sets the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables itself, and a check that looks stuck is read with `gh pr view <n> --json statusCheckRollup`.

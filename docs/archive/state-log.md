@@ -2,6 +2,11 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by Changes slice 2)
+
+- **Thread experience (2026-12-12, `feat/thread-decisions`)** All six slices, TX01 to TX17. Touch actions, set-aside receipts, live status, immediate prose, prompt placement and review before sending. See `docs/ideas/2026-12-12-thread-experience-plan.md`.
+- **Auto-run Start tells the truth (2026-12-12, `feat/auto-run-start-truth`):** agents plan slice a, ADR 0057. Start shows a checklist, then a run or reasons with one fix each. Queue-first sheet, Run on a finding, sweep off the click, "Queue as Auto Run". Rehearsed in dry runs on a scratch hub.
+
 ## 2026-12-12 (moved by switch like one agent)
 
 - **Zero-spend quota checks (2026-12-12, `fix/zero-spend-kickoffs`):** ADR 0056 blocks all three prompt paths and Claude probes. Legacy opt-ins become read-only.

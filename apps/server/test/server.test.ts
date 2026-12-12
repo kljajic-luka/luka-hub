@@ -856,11 +856,12 @@ describe("HTTP/SSE Hono server", () => {
       expect.objectContaining({ threadId: thread.id, changedCount: 1, aheadCommits: 0 })
     ]);
 
+    const review = await fetch(`${baseUrl}/api/git/uncommitted?threadId=${thread.id}`).then(r => r.json()) as { id: string };
     // Commit inside worktree
     const commitRes = await fetch(`${baseUrl}/api/git/commit`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ threadId: thread.id, message: "feat: bump version to 2" })
+      body: JSON.stringify({ id: review.id, threadId: thread.id, message: "feat: bump version to 2" })
     });
     expect(commitRes.status).toBe(200);
 

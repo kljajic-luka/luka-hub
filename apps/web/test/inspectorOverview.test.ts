@@ -128,3 +128,12 @@ describe("Session overview headlines (ADR 0048 D2)", () => {
     expect(h).toMatchObject({ tone: "error", line: "Claude Code now runs -p in bare mode. Turns are stopped." });
   });
 });
+
+it("keeps index-only work distinct from clean, stale and unavailable", () => {
+  const canceled = { ...status([]), clean: false, staged: [file("one", 1, 1)] };
+  expect(changesSummary(canceled)).toMatchObject({ files: 0, counts: null, line: "No net changes · 1 staged" });
+  expect(changesSummary(canceled, [], "offline").line).toContain("Stale");
+  expect(changesSummary(null, [], "gone").line).toContain("Unavailable");
+  const mixed = { ...canceled, files: [file("one", 1, 1)] };
+  expect(changesSummary(mixed)).toMatchObject({ files: 1, counts: "+1 −1" });
+});

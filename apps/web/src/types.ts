@@ -1733,3 +1733,27 @@ export interface DigestView {
   /** The Sunday 3-number health check as one line (ADR 0042 decision 14). */
   health?: { line: string; alarm: boolean };
 }
+
+export interface ReviewRow extends FileChangeSummary {
+  side: "net" | "staged" | "work";
+  bodyKey: string;
+  size: number;
+  oldPath: string | null;
+  label: string | null;
+}
+export interface Uncommitted extends GitStatusResult {
+  workspaceId: string;
+  threadId: string | null;
+  scope: "Uncommitted";
+  id: string;
+  generation: string;
+  revision: number;
+  checkout: string;
+  index: string;
+  head: string;
+  target: string;
+  capturedAt: number;
+  files: ReviewRow[];
+  staged: ReviewRow[];
+  work: ReviewRow[];
+}

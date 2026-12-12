@@ -31,12 +31,12 @@ export interface ChangesSummary {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * Totals are the sum of the status's per-file counts, which the server reads from
- * `git diff --numstat` (unstaged plus staged) and counts untracked files by lines.
+ * Only net rows contribute to totals. Staging stays separate.
  */
 export function changesSummary(
   status: GitStatusResult | null,
-  lastTurn: readonly FileChangeSummary[] = []
+  lastTurn: readonly FileChangeSummary[] = [],
+  error?: string
 ): ChangesSummary {
   const files = status?.files ?? [];
   const additions = files.reduce((a, f) => a + (f.additions ?? 0), 0);
@@ -44,6 +44,7 @@ export function changesSummary(
   const touched = new Set(lastTurn.map((f) => f.path));
   const inLastTurn = files.filter((f) => touched.has(f.path)).length;
   const aheadCommits = status?.isWorktree ? (status.aheadCommits ?? 0) : 0;
+  const staged = status && "staged" in status && Array.isArray(status.staged) ? status.staged.length : 0;
   if (files.length === 0) {
     return {
       additions: 0,
@@ -52,10 +53,12 @@ export function changesSummary(
       inLastTurn: 0,
       aheadCommits,
       counts: null,
-      line: aheadCommits > 0 ? `Clean · ${plural(aheadCommits, "commit")} to merge` : "No changes"
+      line: error ? (status ? "Stale · Retry" : "Unavailable · Retry") : staged ? `No net changes · ${staged} staged` : aheadCommits > 0 ? `Clean · ${plural(aheadCommits, "commit")} to merge` : "No changes"
     };
   }
   const parts = [plural(files.length, "file")];
+  if (error) parts.unshift("Stale");
+  if (staged) parts.push(`${staged} staged`);
   if (inLastTurn > 0) parts.push(`${inLastTurn} in last turn`);
   if (aheadCommits > 0) parts.push(`${plural(aheadCommits, "commit")} to merge`);
   return {

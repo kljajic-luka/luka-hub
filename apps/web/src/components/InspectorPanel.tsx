@@ -310,7 +310,7 @@ export function InspectorPanel({
         {view === "overview" && (
           <SessionOverview
             changes={overview.changes}
-            isRepo={contextData?.workspace.kind === "repo"}
+            isRepo={Boolean(changesReview)}
             outputs={outputs}
             context={overview.context}
             health={overview.health}
@@ -648,7 +648,7 @@ export function InspectorPanel({
 
         {view === "changes" && (
           <>
-            {contextData?.workspace.kind === "repo" && changesReview ? (
+            {changesReview ? (
               changesReview
             ) : contextData?.workspace.kind !== "repo" ? (
               <p className="rounded-lg bg-surface-raised p-4 text-ui leading-relaxed text-fg-3">
@@ -663,7 +663,7 @@ export function InspectorPanel({
                         {gitStatus?.worktreeBranch || gitStatus?.branch || "—"}
                       </span>
                       <span className="shrink-0 text-meta text-fg-3">
-                        {changedCount > 0
+                        {!gitStatus ? "Unavailable" : changedCount > 0
                           ? `${changedCount} changed`
                           : (gitStatus?.aheadCommits ?? 0) > 0
                             ? `${gitStatus?.aheadCommits} to merge`

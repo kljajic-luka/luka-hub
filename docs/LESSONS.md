@@ -6,7 +6,6 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 <!-- Example (format is fixed: `- YYYY-MM-DD: <situation or mistake> → <rule>`):
 -->
 
-- 2026-12-11: Picked the next ADR number from main only, and a PR branch already held it (0044) → before numbering an ADR, also check open and recent PRs for `docs/adr/NNNN`.
 - 2026-12-11: The updater's failed-build cleanup ran `git reset --hard` in the live folder assuming nothing else had touched it, while other sessions pull and switch branches there → before resetting a shared folder, check HEAD, branch and local edits are still as you left them, and name the commit you want instead of "whatever was there".
 - 2026-12-11: Told Luka "I'm blocked" on pushing/merging from an Antigravity turn instead of fixing the root cause (isolated `HOME` prevented `gh` from reading macOS Keychain) → Never stop at "I'm blocked" when Luka asks for an action: diagnose and fix the hub mechanism so future turns work seamlessly, and only ask Luka for the exact minimal step that genuinely requires his host permissions.
 - 2026-12-11: Gave Luka a `.env` line with `<the Gemini automation's webhook URL>` as its value, and he pasted it as is, so the first Deep Research run failed → never put a `<placeholder>` in a copy-paste block: fill in the real value yourself, or give the exact click path to copy it from and a separate line saying what to replace.
@@ -46,3 +45,4 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 - 2026-12-12: A read-only quota check left Luka without automatic prompts → when a missing signal blocks the goal, show the measured trade-off in a decision card before settling for observation alone.
 - 2026-12-12: A sent-action simulator test passed alone but earlier tests left a draft, keyboard and more turns in the sample thread → run the suite together, scroll to the original message and sample transient feedback immediately.
 - 2026-12-12: Ran the full checks and a real-engine rehearsal that spends quota, then found main had moved by five PRs and rewritten the card under the change, so both had to run again → fetch and merge `origin/main` before the last checks and before any rehearsal that spends quota.
+- 2026-12-12: I ended a planning turn with an unanswered card and started at question two → number the first interactive decision one, wait for Luka’s actual answer to each card and keep the discussion open until the agreed plan is ready.
