@@ -50,10 +50,10 @@ describe("quota refresh when the agent is picked (F1)", () => {
     expect(policy!({ agent: "antigravity", snapshot: snap("antigravity", { observedAgoMin: 30 }), busy: true, now: NOW })).toBe("live");
   });
 
-  it("probes Claude when its reading is stale and a probe is configured", () => {
+  it("reloads even stale or missing Claude data on legacy servers offering probes", () => {
     expect(policy).toBeTypeOf("function");
-    expect(policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: 45, probe: true }), now: NOW })).toBe("live");
-    expect(policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: null, probe: true }), now: NOW })).toBe("live");
+    expect(policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: 45, probe: true }), now: NOW })).toBe("reload");
+    expect(policy!({ agent: "claude", snapshot: snap("claude", { observedAgoMin: null, probe: true }), now: NOW })).toBe("reload");
   });
 
   it("only reloads Claude's saved reading when it is fresh, so a pick never spends a turn for nothing", () => {

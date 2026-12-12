@@ -1,5 +1,6 @@
 # 0055. Opt-in subscription window kickoff
 
+- [ADR 0056](0056-zero-spend-quota-checks.md) supersedes prompt dispatch and the one-time spending confirmation.
 - Accepted 2026-12-12 by Luka in eight interactive answers. Implemented by Codex.
 - Extends [the original idea](../ideas/2026-12-12-subscription-window-kickoff.md), ADR 0008, 0013, 0024, 0033 and 0052.
 

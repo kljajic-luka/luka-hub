@@ -7121,9 +7121,9 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.put("/api/accounts/:agent/reset-check", async (c) => {
     const agent = accountAgentParam(c.req.param("agent"));
-    const body = await readJsonBody<{ enabled?: unknown; automatic?: boolean; includedOnly?: boolean }>(c);
+    const body = await readJsonBody<{ enabled?: unknown; automatic?: unknown }>(c);
     if (typeof body.enabled !== "boolean") throw new HttpError(400, "Expected enabled");
-    if (body.enabled && body.automatic && body.includedOnly !== true) throw new HttpError(400, "Confirm paid usage is off");
+    if (body.automatic !== undefined && typeof body.automatic !== "boolean") throw new HttpError(400, "Expected automatic flag");
     try {
       return c.json(await requireAccounts().setResetCheck(body.enabled, agent, body.automatic === true));
     } catch (err) {

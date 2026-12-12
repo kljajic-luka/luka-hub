@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Codex, from Luka's experience with Claude Code
-- Status: opt-in dispatch under [ADR 0055](../adr/0055-subscription-window-kickoff.md). Luka wants every eligible reset covered, including overnight.
+- Status: read-only under [ADR 0056](../adr/0056-zero-spend-quota-checks.md). The hard $0 cap blocks all three prompt paths.
 
 ## What Luka wants
 
