@@ -16,7 +16,7 @@ export const CHECKS = {
   "press": { mode: "enforce", title: "Press: a mouse press scales to 0.97 and springs back; Space never scales" },
   "inspector": { mode: "enforce", title: "Inspector: ⌥⌘I opens and closes it with no animation, the toolbar button animates, width and open state survive a reload per project" },
   "inspector-overview": { mode: "enforce", title: "Session overview: Changes equals git diff --numstat on the fixture repo, Health is one line when OK, all four cards fit in 600 px" },
-  "changes-review": { mode: "enforce", title: "Changes drill-in: opens on Last turn with only that turn's files, All shows the rest, Viewed counts and persists, split view only at a pane width of 900 px or more" },
+  "changes-review": { mode: "enforce", title: "Changes drill-in: opens on This thread, a turn without saved lines says so, Uncommitted matches the badge, Viewed counts and persists, split view only at a pane width of 900 px or more" },
   "files-context": { mode: "enforce", title: "Files and Context drill-ins: category segments sum to the meter %, a memory edit can be undone, Send feedback pre-fills the composer" },
   "review-comments": { mode: "enforce", title: "Changes review comments: nothing is sent before ⌘↩, then the agent gets every comment in one message" },
   "a11y-modes": { mode: "enforce", title: "Accessibility flags: media queries and the native bridge set data-* on <html> without a reload; Reduce Transparency leaves no backdrop-filter; Reduce Motion runs no transform animation; Increase Contrast rings ≥ 3:1" },

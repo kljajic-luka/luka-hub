@@ -1,15 +1,105 @@
 /**
- * Changes review state (ADR 0048 D3): scopes, the "Viewed" marks and the split-view rule.
+ * Changes review state (ADR 0048 D3, ADR 0058): scopes, the "Viewed" marks and the split-view rule.
  */
-import type { DiffFile } from "./diffParse.ts";
+import type { ChangesPublication, ComparisonView, ThreadScope } from "../types.ts";
 
-export type ChangesScope = "last" | "all" | "branch";
+export type ChangesScope = "thread" | "uncommitted" | "last" | "branch";
 
-export const CHANGES_SCOPES: { id: ChangesScope; label: string }[] = [
-  { id: "last", label: "Last turn" },
-  { id: "all", label: "All" },
-  { id: "branch", label: "Branch" }
-];
+/** This thread and Uncommitted stay in view; the other two sit under More (ADR 0058, slice 3). */
+export const PRIMARY_SCOPES: readonly ChangesScope[] = ["thread", "uncommitted"];
+export const MORE_SCOPES: readonly ChangesScope[] = ["last", "branch"];
+export const SCOPE_LABELS: Record<ChangesScope, string> = {
+  thread: "This thread",
+  uncommitted: "Uncommitted",
+  last: "Last turn",
+  branch: "Branch"
+};
+
+/** This thread is the default. Without a thread only the main folder's Uncommitted exists. */
+export function activeScope(choice: ChangesScope | undefined, threadId: string | null): ChangesScope {
+  return threadId ? choice ?? "thread" : "uncommitted";
+}
+
+/** What one scope shows, from one publication. Nothing here reads another scope's files. */
+export interface ScopeSelection {
+  scope: ChangesScope;
+  label: string;
+  /** Null while the comparison is loading or does not exist. */
+  view: ComparisonView | null;
+  /** Loading, or a short word for a comparison that is missing or not current. */
+  status: "loading" | "ready" | "empty" | "unavailable" | "held" | "stale";
+  note?: string;
+  /** Held revisions: what the comparison would show if the movement were accepted. */
+  preview?: ComparisonView | null;
+  /** Track from now or Start fresh would help here. */
+  track?: "Track from now" | "Start fresh";
+}
+
+const THREAD_NOTES: Partial<Record<ThreadScope["state"], string>> = {
+  none: "No editing turn yet. This fills in when a turn first edits files here.",
+  moved: "Base changed. Showing the last trusted version.",
+  replaced: "Folder replaced. Showing the last trusted version."
+};
+
+export function selectScope(scope: ChangesScope, changes: ChangesPublication | null, error?: string): ScopeSelection {
+  const base = { scope, label: SCOPE_LABELS[scope] };
+  if (!changes) return { ...base, view: null, status: error ? "unavailable" : "loading", ...(error ? { note: error } : {}) };
+  if (scope === "uncommitted") {
+    const u = changes.uncommitted;
+    const note = changes.error ?? error;
+    if (!u) return { ...base, view: null, status: "unavailable", note };
+    const view = { id: u.id, capturedAt: u.capturedAt, files: u.files, totalAdditions: u.totalAdditions ?? 0, totalDeletions: u.totalDeletions ?? 0 };
+    return { ...base, view, status: error ? "stale" : "ready", ...(error ? { note: error } : {}) };
+  }
+  if (scope === "thread") {
+    const t = changes.thread;
+    if (!t) return { ...base, view: null, status: "empty" };
+    const note = t.reason && t.state !== "moved" && t.state !== "replaced" ? t.reason : THREAD_NOTES[t.state];
+    if (t.state === "ready") return { ...base, view: t.view, status: error ? "stale" : "ready", ...(error ? { note: error } : {}) };
+    if (t.state === "none" || t.state === "armed") return { ...base, view: null, status: "empty", note };
+    if (t.state === "stale") return { ...base, view: t.view, status: "stale", note };
+    if (t.state === "moved" || t.state === "replaced") {
+      return { ...base, view: t.view, status: "held", note: `${THREAD_NOTES[t.state]} ${t.reason ?? ""}`.trim(), preview: t.preview, track: "Start fresh" };
+    }
+    return { ...base, view: null, status: "unavailable", note, track: "Track from now" };
+  }
+  if (scope === "last") {
+    const l = changes.last;
+    if (!l || l.state === "none") return { ...base, view: null, status: "empty", note: l?.interrupted ? CUT_OFF : "No finished turn yet." };
+    if (l.state === "unavailable") return { ...base, view: null, status: "unavailable", note: l.reason };
+    const notes = [
+      l.status === "cancelled" ? "Stopped before it finished." : l.status === "error" ? "Ended with an error." : "",
+      l.moved ? "The base moved during this turn, so it can include other people's commits." : "",
+      l.interrupted ? CUT_OFF : ""
+    ].filter(Boolean);
+    return { ...base, view: l.view, status: "ready", ...(notes.length ? { note: notes.join(" ") } : {}) };
+  }
+  const b = changes.branch;
+  if (!b) return { ...base, view: null, status: error ? "unavailable" : "loading", ...(error ? { note: error } : {}) };
+  if (b.state === "unavailable") return { ...base, view: null, status: "unavailable", note: b.reason };
+  return { ...base, view: b.view, status: error ? "stale" : "ready", note: error ?? `Committed since ${b.target}` };
+}
+
+const CUT_OFF = "A later turn was cut off by a hub restart before its end was saved.";
+
+/**
+ * Whether a finished turn's own saved comparison can still be read. When it cannot, its message
+ * opens an explanation: current files never stand in for a past turn.
+ */
+export function turnSaved(runId: string | null, changes: ChangesPublication | null): boolean {
+  return Boolean(runId) && changes?.last?.state === "ready" && changes.last.runId === runId;
+}
+
+/** The comparison that holds a file as it is now: This thread first, then Uncommitted. */
+export function scopeWithFile(path: string, changes: ChangesPublication | null): ChangesScope | null {
+  if (changes?.thread?.state === "ready" && changes.thread.view?.files.some((f) => f.path === path)) return "thread";
+  return changes?.uncommitted?.files.some((f) => f.path === path) ? "uncommitted" : null;
+}
+
+/** While a turn runs, its files are part of This thread, or of Uncommitted when the start is unknown. */
+export function liveScope(changes: ChangesPublication | null): ChangesScope {
+  return changes?.thread?.state === "ready" ? "thread" : "uncommitted";
+}
 
 /** Split view only when the pane itself is at least this wide (report 5.4). */
 export const SPLIT_MIN_WIDTH = 900;
@@ -18,34 +108,10 @@ export function splitViewFor(paneWidth: number): boolean {
   return paneWidth >= SPLIT_MIN_WIDTH;
 }
 
-/**
- * Luka's choice (ADR 0048 decision 15): open on Last turn, or on All when the last turn left
- * nothing that is still uncommitted.
- */
-export function initialScope(lastTurnPaths: readonly string[], changedPaths: readonly string[]): ChangesScope {
-  const changed = new Set(changedPaths);
-  return lastTurnPaths.some((p) => changed.has(p)) ? "last" : "all";
-}
-
-/** Last turn shows only files the latest turn touched; the others show everything. */
-export function filesForScope<T extends { path: string }>(
-  scope: ChangesScope,
-  files: readonly T[],
-  lastTurnPaths: readonly string[]
-): T[] {
-  if (scope !== "last") return [...files];
-  const touched = new Set(lastTurnPaths);
-  return files.filter((f) => touched.has(f.path));
-}
-
 /** A file's "Viewed" mark is kept with its diff's fingerprint, and lapses when the diff changes. */
 export type ViewedMarks = Record<string, string>;
 
 const VIEWED_PREFIX = "luka_hub_viewed:";
-
-export function viewedKey(scope: ChangesScope, file: Pick<DiffFile, "path">, staged = false): string {
-  return `${scope === "branch" ? "branch" : staged ? "staged" : "work"}:${file.path}`;
-}
 
 export function readViewed(threadId: string | null | undefined): ViewedMarks {
   if (!threadId) return {};

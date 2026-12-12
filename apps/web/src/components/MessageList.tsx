@@ -103,7 +103,8 @@ interface MessageListProps {
     reply: string;
     personaId?: string;
   }) => Promise<void>;
-  onOpenFileDiff: (filePath: string | null) => void;
+  /** `runId` is the finished turn the files came from, null when it was never saved, undefined while it runs. */
+  onOpenFileDiff: (filePath: string | null, runId?: string | null) => void;
   onOpenOutput: (output: RunOutputRecord) => void;
   gitFiles?: FileChangeSummary[];
   agyAccounts?: AgyAccountInfo[];
@@ -174,7 +175,8 @@ interface MessageRowProps {
     reply: string;
     personaId?: string;
   }) => Promise<void>;
-  onOpenFileDiff: (filePath: string | null) => void;
+  /** `runId` is the finished turn the files came from, null when it was never saved, undefined while it runs. */
+  onOpenFileDiff: (filePath: string | null, runId?: string | null) => void;
   onOpenOutput: (output: RunOutputRecord) => void;
   gitFiles?: FileChangeSummary[];
   agyAccounts?: AgyAccountInfo[];
@@ -233,7 +235,7 @@ const MessageRow = memo(function MessageRow({
   onToggleCompact,
   onGrokDraftChange,
   onSubmitGrokReply,
-  onOpenFileDiff,
+  onOpenFileDiff: openTurnFile,
   onOpenOutput,
   gitFiles,
   agyAccounts,
@@ -260,6 +262,8 @@ const MessageRow = memo(function MessageRow({
   );
   const packedPrompt = pendingGrokRecord?.packedPrompt || meta.packedPrompt || msg.content;
   const changedFiles = Array.isArray(meta.changedFiles) ? meta.changedFiles : [];
+  const reviewRun = isStreamingThis ? undefined : meta.review?.runId ?? null;
+  const onOpenFileDiff = useCallback((path: string | null) => openTurnFile(path, reviewRun), [openTurnFile, reviewRun]);
   const outputs = Array.isArray(meta.outputs) ? meta.outputs : [];
   const questions = Array.isArray(meta.questions) ? meta.questions : [];
   const activity = Array.isArray(meta.activity) ? meta.activity : [];

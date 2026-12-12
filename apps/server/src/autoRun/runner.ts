@@ -169,6 +169,10 @@ export const realShell: Shell = (cmd, args, opts) =>
 
 /** One agy turn's events, for the hub thread that shows the run (ADR 0027). */
 export interface TurnSink {
+  /** Before the agent starts: take the folder and capture where the turn begins (ADR 0058). */
+  begin?(signal: AbortSignal): Promise<void>;
+  /** Always called last, also when the turn threw before `end`. */
+  settle?(): Promise<void>;
   event(ev: AgentEvent): void;
   /** `interrupted` says why the turn ended early: Luka steered, stopped, or it timed out. */
   end(result: AgentTurnResult, run: AutoRunRecord, interrupted: "steer" | "stop" | "timeout" | null): void | Promise<void>;
@@ -1682,6 +1686,12 @@ export class AutoRunner {
     this.writeBoard(id);
     let lastLive = 0;
     const engine = laneEngine(rec.slot);
+    try {
+      await sink?.begin?.(signal);
+    } catch (err) {
+      this.log(`${laneLabel(rec.slot)} ${id}: turn start not captured: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    try {
     const res = await this.turnFor(rec.slot)({
       ...(rec.slot === CLAUDE_SLOT ? {} : { home: this.accountHome(rec.slot) }),
       cwd: p.worktree,
@@ -1751,6 +1761,9 @@ export class AutoRunner {
     const interrupted = control.steer !== null ? "steer" : control.stopRequested ? "stop" : res.timedOut ? "timeout" : null;
     await sink?.end(res, this.ledger.get(id) ?? rec, interrupted);
     return res;
+    } finally {
+      await sink?.settle?.();
+    }
   }
 
   /**

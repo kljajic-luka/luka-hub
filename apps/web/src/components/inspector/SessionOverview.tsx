@@ -26,7 +26,7 @@ export function SessionOverview({
   onOpen: (view: InspectorDetailView) => void;
 }) {
   const newest = outputs.slice(0, 3);
-  const empty = changes?.line === "No changes" && outputs.length === 0 && context.percent === null;
+  const empty = changes?.files === 0 && /No changes$/.test(changes.line) && outputs.length === 0 && context.percent === null;
   return (
     <div data-craft="session-overview" className="space-y-2">
       {empty && (

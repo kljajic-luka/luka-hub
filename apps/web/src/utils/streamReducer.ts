@@ -421,6 +421,9 @@ export function applyStreamEventToMessage(
     const changedFiles = Array.isArray(ev.data.changedFiles)
       ? (ev.data.changedFiles as NonNullable<ThreadMessage["metadata"]>["changedFiles"])
       : undefined;
+    const review = ev.data.review && typeof ev.data.review === "object"
+      ? (ev.data.review as NonNullable<ThreadMessage["metadata"]>["review"])
+      : undefined;
     const worktreeBranch =
       typeof ev.data.worktreeBranch === "string" ? ev.data.worktreeBranch : undefined;
     const evOutputs = Array.isArray(ev.data.outputs)
@@ -454,6 +457,7 @@ export function applyStreamEventToMessage(
         metadata: {
           ...msg.metadata,
           ...(changedFiles ? { changedFiles } : {}),
+          ...(review ? { review } : {}),
           ...(worktreeBranch ? { worktreeBranch } : {}),
           ...(evOutputs ? { outputs: evOutputs } : {}),
           ...(evQuestions ? { questions: evQuestions } : {}),

@@ -1,7 +1,6 @@
 import type { IntentCard, TidyChip } from "./utils/promptTidy.ts";
 import type {
   AccountAgentId,
-  FileChangeSummary,
   ProjectColor,
   InteractiveQuestion,
   AccountSnapshot,
@@ -19,6 +18,7 @@ import type {
   DecisionStatus,
   DiscoveredRepo,
   GitDiffResult,
+  ChangesPublication,
   Uncommitted,
   GitStatusResult,
   PersonaEngine,
@@ -796,13 +796,26 @@ export async function fetchGitDiff(opts: {
   return apiJson<GitDiffResult>(`/api/git/diff?${params.toString()}`);
 }
 
-export function fetchUncommitted(workspaceId: string, threadId: string | null, signal: AbortSignal) {
+export function fetchChanges(workspaceId: string, threadId: string | null, branch: boolean, signal: AbortSignal) {
   const params = new URLSearchParams({ workspaceId });
   if (threadId) params.set("threadId", threadId);
-  return apiJson<Uncommitted>(`/api/git/uncommitted?${params}`, { signal, cache: "no-store" });
+  if (branch) params.set("branch", "1");
+  return apiJson<ChangesPublication>(`/api/git/changes?${params}`, { signal, cache: "no-store" });
 }
 
-export function fetchReviewBody(summary: Uncommitted, key: string, whole: boolean, signal: AbortSignal) {
+/** Track from now, or Start fresh: This thread begins again at the files as they are. */
+export function trackFromNow(threadId: string): Promise<{ ok: true }> {
+  return apiJson("/api/git/track", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ threadId })
+  });
+}
+
+/** Whose frozen capture a body is read from. */
+export type BodySource = Pick<Uncommitted, "id" | "workspaceId" | "threadId">;
+
+export function fetchReviewBody(summary: BodySource, key: string, whole: boolean, signal: AbortSignal) {
   const params = new URLSearchParams({ workspaceId: summary.workspaceId, id: summary.id, key });
   if (summary.threadId) params.set("threadId", summary.threadId);
   if (whole) params.set("whole", "1");
@@ -837,20 +850,6 @@ export async function undoGitHunkRevert(payload: {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload)
   });
-}
-
-/** Everything committed on the thread's branch since it left the default branch (ADR 0048 D3). */
-export async function fetchBranchDiff(opts: { workspaceId?: string; threadId?: string }): Promise<{
-  diff: string;
-  files: FileChangeSummary[];
-  truncated: boolean;
-  baseBranch: string;
-  sourceBranch: string | null;
-}> {
-  const params = new URLSearchParams({ scope: "branch" });
-  if (opts.workspaceId) params.set("workspaceId", opts.workspaceId);
-  if (opts.threadId) params.set("threadId", opts.threadId);
-  return apiJson(`/api/git/diff?${params.toString()}`);
 }
 
 export async function fetchGitFile(opts: {

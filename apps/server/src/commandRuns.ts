@@ -131,6 +131,8 @@ interface Entry {
   stopping: boolean;
   waiters: Set<() => void>;
   done: Promise<void>;
+  /** Stops a command that is still waiting for the folder. */
+  waiting: AbortController;
 }
 
 export interface CommandRunnerOptions extends CommandEnvOptions {
@@ -149,7 +151,13 @@ export class CommandRunner {
     return [...this.runs.values()].filter((e) => e.view.status === "running").length;
   }
 
-  start(input: { threadId: string; source: string; command: string; cwd: string; folder: string; branch: string | null }): CommandRunView {
+  /**
+   * `wait` lets an agent that is editing the folder finish first (ADR 0058, slice 3): the run
+   * shows why it waits and Stop ends the wait. A command never holds the folder itself, so a
+   * dev server left running does not block the next turn.
+   */
+  start(input: { threadId: string; source: string; command: string; cwd: string; folder: string; branch: string | null;
+    wait?: (signal: AbortSignal, note: (text: string) => void) => Promise<void> }): CommandRunView {
     const now = this.opts.now ?? (() => new Date());
     const env = commandEnv(this.opts.baseEnv ?? process.env, input.command, this.opts);
     const view: CommandRunView = {
@@ -165,19 +173,11 @@ export class CommandRunner {
       endedAt: null,
       dropped: 0
     };
-    const entry: Entry = { view, output: "", pgid: null, stopping: false, waiters: new Set(), done: Promise.resolve() };
+    const entry: Entry = { view, output: "", pgid: null, stopping: false, waiters: new Set(), done: Promise.resolve(), waiting: new AbortController() };
     this.runs.set(view.id, entry);
     this.prune();
 
     const spawnFn = this.opts.spawnFn ?? (nodeSpawn as unknown as SpawnLike);
-    // A login shell, so the command finds what it finds in Terminal. No stdin: a command that
-    // asks a question ends instead of waiting forever. Its own group, so Stop gets all of it.
-    const child = spawnFn(env.SHELL || "/bin/zsh", ["-lc", input.command], { cwd: input.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    entry.pgid = child.pid ?? null;
-    for (const stream of [child.stdout, child.stderr]) {
-      const decoder = new StringDecoder("utf8");
-      stream?.on("data", (d: Buffer) => this.append(entry, decoder.write(d)));
-    }
     entry.done = new Promise((resolve) => {
       let settled = false;
       const settle = async (patch: Partial<CommandRunView>) => {
@@ -190,11 +190,24 @@ export class CommandRunner {
         this.wake(entry);
         resolve();
       };
-      const exited = (code: number | null) => void settle({ status: entry.stopping ? "stopped" : "exited", exitCode: code });
-      child.on("error", (err) => void settle({ status: "failed", error: err.message }));
-      child.on("close", (code) => exited(code));
-      // A background child can hold the pipes open after the shell ended, so `close` never comes.
-      (child as unknown as NodeJS.EventEmitter).on("exit", (code: number | null) => setTimeout(() => exited(code), 400));
+      const launch = () => {
+        if (entry.stopping) return void settle({ status: "stopped", exitCode: null });
+        // A login shell, so the command finds what it finds in Terminal. No stdin: a command that
+        // asks a question ends instead of waiting forever. Its own group, so Stop gets all of it.
+        const child = spawnFn(env.SHELL || "/bin/zsh", ["-lc", input.command], { cwd: input.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+        entry.pgid = child.pid ?? null;
+        for (const stream of [child.stdout, child.stderr]) {
+          const decoder = new StringDecoder("utf8");
+          stream?.on("data", (d: Buffer) => this.append(entry, decoder.write(d)));
+        }
+        const exited = (code: number | null) => void settle({ status: entry.stopping ? "stopped" : "exited", exitCode: code });
+        child.on("error", (err) => void settle({ status: "failed", error: err.message }));
+        child.on("close", (code) => exited(code));
+        // A background child can hold the pipes open after the shell ended, so `close` never comes.
+        (child as unknown as NodeJS.EventEmitter).on("exit", (code: number | null) => setTimeout(() => exited(code), 400));
+      };
+      if (!input.wait) launch();
+      else input.wait(entry.waiting.signal, (text) => this.append(entry, text)).then(launch, () => void settle({ status: "stopped", exitCode: null }));
     });
     return { ...view };
   }
@@ -245,6 +258,7 @@ export class CommandRunner {
     if (!e) return null;
     if (e.view.status === "running") {
       e.stopping = true;
+      e.waiting.abort(new Error("Stopped"));
       if (e.pgid) await killProcessGroup(e.pgid, this.opts.killGraceMs);
       await e.done;
     }
