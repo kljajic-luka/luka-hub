@@ -311,9 +311,15 @@ type QueuedPrompt = {
   unconfirmed?: boolean;
 } & HandoffOptions;
 
+function pendingBatch(messages: readonly ThreadMessage[]) {
+  const latest = messages.findLast(m => m.role === "user" || m.role === "assistant");
+  const meta = latest?.metadata;
+  return latest?.role === "assistant" && meta?.questions?.length && !meta.questionAnswers &&
+    !meta.questionSupersededBy && !meta.error && !meta.interrupted && !meta.cancelled ? latest : undefined;
+}
+
 function pendingQuestionCount(messages: readonly ThreadMessage[]): number {
-  const latest = messages.findLast((message) => message.role === "assistant");
-  return latest?.metadata?.questionAnswers ? 0 : (latest?.metadata?.questions?.length ?? 0);
+  return pendingBatch(messages)?.metadata?.questions?.length ?? 0;
 }
 
 function getInitialTheme(): "dark" | "light" {
@@ -646,12 +652,13 @@ export function App() {
     scrollRef: mainScrollRef,
     contentRef: threadContentRef,
     isPinned: isNearBottom,
+    placePrompt,
     jumpToLatest,
     saveScrollPosition,
     forgetScrollPosition,
     navigateToHistory,
     preserveAnchorDuringToggle
-  } = useThreadScrollLock(activeViewKey, messages.length > 0);
+  } = useThreadScrollLock(activeViewKey, messages.length);
   const { density, setDensity } = useThreadDensity(activeViewKey);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
@@ -1329,12 +1336,18 @@ export function App() {
           r: current.map((x) => `${x.id}:${x.status}:${x.lastSeq ?? ""}:${x.latestStep?.title ?? ""}:${x.latestNarration?.at ?? ""}`),
           n: nextNeeds,
           s: (polledStatuses ?? []).map((x) => `${x.threadId}:${x.status}:${x.reason ?? ""}`),
-          q: (polledQuestions ?? []).map((x) => `${x.threadId}:${x.question}`),
+          q: (polledQuestions ?? []).map((x) => `${x.threadId}:${x.askedAt}:${x.question}`),
           p: nextPending.map((x) => x.id),
           u: filteredUpdates.map((x) => `${x.threadId}:${x.kind}:${x.headline}`),
           b: nextBatons.map((x) => `${x.threadId}:${x.status}:${x.turnsUsed}:${x.turnBudget}:${x.currentHolder ?? ""}:${x.updatedAt}`)
         });
         if (sig !== lastPollSigRef.current) {
+          const open = activeThreadIdRef.current;
+          if (open && !runsByThreadRef.current[open] && messagesByThreadRef.current[open]) {
+            const local = pendingBatch(messagesByThreadRef.current[open]);
+            const remote = polledQuestions?.find(q => q.threadId === open);
+            if (local?.createdAt !== remote?.askedAt) void loadThreadMessages(open).catch(() => undefined);
+          }
           lastPollSigRef.current = sig;
           setActiveRuns(current);
           setThreadsAwaitingReply(new Set(nextNeeds));
@@ -1427,7 +1440,10 @@ export function App() {
     const shouldPollFast = anyRunBusy || viewMode === "hub";
     const interval = window.setInterval(schedulePoll, shouldPollFast ? 3500 : 12000);
     const onVisibility = () => {
-      if (typeof document !== "undefined" && !document.hidden) void poll();
+      if (typeof document !== "undefined" && !document.hidden) {
+        lastPollSigRef.current = "";
+        void poll();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     // The iPhone app asks while it is off screen with a run on the Lock Screen (ADR 0048 F6).
@@ -2230,9 +2246,8 @@ export function App() {
       let streamErr: string | undefined;
       let cancelled = false;
 
-      let flushScheduled = false;
       let rafHandle: number | null = null;
-      let timeoutHandle: number | null = null;
+      let hasText = Boolean(currentMsg.content.trim());
       let pendingUpdates: Array<{
         worktreeBranch?: string;
         liveContextUsage?: ThreadRecord["contextUsage"];
@@ -2244,12 +2259,6 @@ export function App() {
           window.cancelAnimationFrame(rafHandle);
           rafHandle = null;
         }
-        if (timeoutHandle !== null) {
-          window.clearTimeout(timeoutHandle);
-          timeoutHandle = null;
-        }
-        flushScheduled = false;
-
         const nextMsg = currentMsg;
         const assistantIdToMatch = activeAssistantId;
         updateThreadMessages(opts.threadId, (prev) =>
@@ -2273,26 +2282,12 @@ export function App() {
       };
 
       const scheduleFlush = () => {
-        if (flushScheduled) return;
-        flushScheduled = true;
-        if (
-          typeof window !== "undefined" &&
-          typeof window.requestAnimationFrame === "function" &&
-          (typeof document === "undefined" || document.visibilityState !== "hidden")
-        ) {
-          rafHandle = window.requestAnimationFrame(flushNow);
-        } else {
-          timeoutHandle = window.setTimeout(flushNow, document.visibilityState === "hidden" ? 100 : 16);
-        }
+        if (document.hidden) flushNow();
+        else rafHandle ??= window.requestAnimationFrame(flushNow);
       };
 
       const flushIfHidden = () => {
-        if (document.visibilityState === "hidden" && rafHandle !== null) {
-          window.cancelAnimationFrame(rafHandle);
-          rafHandle = null;
-          flushScheduled = false;
-          scheduleFlush();
-        }
+        if (document.hidden && rafHandle !== null) flushNow();
       };
       document.addEventListener("visibilitychange", flushIfHidden);
       try {
@@ -2385,7 +2380,10 @@ export function App() {
             setThreadError(opts.threadId, res.error);
           }
 
-          if ((ev.type === "delta" || ev.type === "thinking") && prevId === currentMsg.id) {
+          if (!hasText && currentMsg.content.trim()) {
+            hasText = true;
+            flushNow();
+          } else if ((ev.type === "delta" || ev.type === "thinking") && prevId === currentMsg.id) {
             scheduleFlush();
           } else {
             flushNow();
@@ -2405,7 +2403,7 @@ export function App() {
       }
 
       const hasPendingQuestions = Boolean(
-        currentMsg.metadata?.questions?.length && !currentMsg.metadata?.questionAnswers
+        pendingBatch([currentMsg])
       );
       return { finalText, error: streamErr, hasPendingQuestions, cancelled };
     },
@@ -2431,6 +2429,8 @@ export function App() {
       workspaceId: string;
       mode: ThreadMode;
       onAccepted?: () => void;
+      placeAtTop?: boolean;
+      observedQuestionId?: string;
       questionReply?: { messageId: string; answers: Record<string, string | string[]> };
       explicitTarget?: boolean;
       switchAgent?: boolean;
@@ -2486,7 +2486,15 @@ export function App() {
         abortController: ac,
         startedAt: new Date().toISOString()
       });
-      updateThreadMessages(opts.threadId, (prev) => [...prev, userMsg, placeholder]);
+      const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
+        ? placePrompt(opts.threadId, userId) : undefined;
+      const observed = opts.observedQuestionId;
+      const clientSendId = observed || opts.questionReply ? userId : undefined;
+      updateThreadMessages(opts.threadId, (prev) => [
+        ...(observed ? prev.map(m => m.id === observed
+          ? { ...m, metadata: { ...m.metadata, questionSupersededBy: userId } } : m) : prev),
+        userMsg, placeholder
+      ]);
 
       let finalText = "";
       let streamErr: string | undefined;
@@ -2507,6 +2515,8 @@ export function App() {
               mode: opts.mode,
               provenance: opts.provenance,
               questionReply: opts.questionReply,
+              observedQuestionId: observed ?? null,
+              clientSendId,
               explicitTarget: opts.explicitTarget,
               switchAgent: opts.switchAgent,
               handoffIntent: opts.handoffIntent,
@@ -2531,23 +2541,30 @@ export function App() {
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
-          if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
-          if (opts.threadId !== activeThreadIdRef.current) {
-            const label =
-              threadsRef.current.find((t) => t.id === opts.threadId)?.title ?? "Background thread";
-            showToast(`${label}: ${streamErr}`, "error");
-          }
         }
       }
 
       if (!accepted && !streamErr && !ac.signal.aborted) {
         streamErr = "The hub did not confirm the message. Check the thread before trying again.";
-        if (!opts.questionReply) setThreadError(opts.threadId, streamErr);
       }
+      let reconciled = false;
       if (!accepted) {
-        updateThreadMessages(opts.threadId, (prev) =>
-          prev.filter((message) => message.clientKey !== userId && message.clientKey !== assistantId)
-        );
+        // A lost first SSE packet can hide a committed send. Only our own nonce proves delivery.
+        if (clientSendId) {
+          const remote = await fetchThread(opts.threadId).catch(() => null);
+          if (remote?.messages.some(m => m.role === "user" && m.metadata?.clientSendId === clientSendId)) {
+            // Only delivery is known. Leave the run outcome to the refresh below.
+            reconciled = true;
+            streamErr = undefined;
+            accepted = true;
+            opts.onAccepted?.();
+          }
+        }
+        if (!accepted) restorePosition?.();
+        updateThreadMessages(opts.threadId, prev => prev
+          .filter(m => m.clientKey !== userId && m.clientKey !== assistantId)
+          .map(m => !accepted && m.metadata?.questionSupersededBy === userId
+            ? { ...m, metadata: { ...m.metadata, questionSupersededBy: undefined } } : m));
       }
 
       const viewingThisThread =
@@ -2588,13 +2605,15 @@ export function App() {
         setThreadError(opts.threadId, null);
         if (viewingThisThread) showToast("Run stopped");
       } else if (streamErr) {
+        if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
+        if (opts.threadId !== activeThreadIdRef.current) showToast(`${runThreadTitle}: ${streamErr}`, "error");
         setErrorThreadIds((prev) => {
           const next = new Set(prev);
           next.add(opts.threadId);
           return next;
         });
         notifyRunMoment("error", streamErr.slice(0, 140));
-      } else if (!ac.signal.aborted) {
+      } else if (!ac.signal.aborted && !reconciled) {
         if (hasPendingQuestions) {
           notifyRunMoment("needs_you", "Please answer the pending questions to continue.");
         } else {
@@ -2627,6 +2646,7 @@ export function App() {
     },
     [
       waitForSelection,
+      placePrompt,
       consumeRunEvents,
       loadThreadMessages,
       loadWorkspaceDetails,
@@ -3062,7 +3082,6 @@ export function App() {
     }
     hapticFor("send");
     playSound("sent");
-    jumpToLatest();
     if (activeThread?.autoRunId) {
       await steerFromComposer(trimmed);
       return;
@@ -3145,6 +3164,8 @@ export function App() {
 
       await runStreamingTurn({
         promptText: trimmed,
+        placeAtTop: true,
+        observedQuestionId: pendingBatch(messages)?.id,
         provenance,
         agent: selectedAgent,
         persona: turnPersonaFor(selectedAgent, selectedPersona),
@@ -3183,10 +3204,10 @@ export function App() {
       if (runsByThreadRef.current[targetThread.id]) {
         throw new Error("Wait for the active turn to finish, then try again.");
       }
-      if (activeThreadIdRef.current === targetThreadId && viewModeRef.current === "thread") jumpToLatest();
       let accepted = false;
       const turnAgent = targetAgent ?? getAgentForThread(targetThread);
       const result = await runStreamingTurn({
+        placeAtTop: true,
         promptText: formattedReply,
         agent: turnAgent,
         persona: turnPersonaFor(turnAgent, selectedPersona),
@@ -3221,7 +3242,7 @@ export function App() {
         throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, jumpToLatest, loadWorkspaceDetails, runStreamingTurn, selectedPersona, setSelectedAgentForThread, updateThreadMessages]
+    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, setSelectedAgentForThread, updateThreadMessages]
   );
 
   /** Where an answer can go besides the thread's own engine: built from what is already loaded. */
@@ -4317,6 +4338,7 @@ export function App() {
   // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
   const nativeComposer = hasNativeComposer();
   const composerRunning = busy && !activeThread?.autoRunId;
+  const touchOnly = useMediaQuery("(hover: none)");
   const composerPlaceholderText = composerPlaceholder({
     autoRun: !activeThread?.autoRunId
       ? null
@@ -4334,7 +4356,7 @@ export function App() {
     agentName: agentDisplayName,
     editMode: isEditMode,
     workspaceName: activeWorkspace.name,
-    touch: nativeComposer
+    touch: nativeComposer || touchOnly || narrow
   });
   const handleNativeComposerMenu = (id: string) => {
     const [kind, value] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
@@ -4401,7 +4423,6 @@ export function App() {
   };
 
   // Every command once: the palette, the shortcuts and the Mac menu bar (ADR 0048 F1).
-  const touchOnly = useMediaQuery("(hover: none)");
   const commands = useAppCommands(
     {
       workspaces,

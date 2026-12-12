@@ -781,6 +781,9 @@ export interface KickoffPlanData {
 }
 
 export interface AgentActivityItem {
+  historyTruncated?: boolean;
+  /** First preview item only. Failed check scopes whose output rolled off. */
+  earlierFailedChecks?: string[];
   id?: string;
   kind: "thinking" | "tool";
   title: string;
@@ -846,6 +849,8 @@ export interface MessageMetadata {
   kickoffPlan?: KickoffPlanData;
   questionAnswers?: Record<string, string | string[]>;
   questionAnsweredAt?: string;
+  questionSupersededBy?: string;
+  clientSendId?: string;
   /** The repo preflight card (ADR 0051 decision 4): a repo's hooks and MCP servers the hub has not seen. */
   repoGuard?: RepoGuardCardData;
   repoGuardDecisions?: Record<string, "allow" | "block">;

@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSeenFor } from "../utils/seenFor.ts";
-import { useSmoothText } from "../hooks/useSmoothText.ts";
+import { useProseReveal } from "../hooks/useProseReveal.ts";
 import { noteTurnRender } from "../craft/renderProbe.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
@@ -35,11 +35,13 @@ import type {
 } from "../types.ts";
 import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
 import { loadCommandRuns } from "../utils/commandRuns.ts";
+import { QuestionReceipt } from "./QuestionReceipt.tsx";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
-import { classifyStep, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
+import { summarizePlanTodos } from "../utils/planChecklist.ts";
+import { summarizeActivity, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { queueNoteFrom } from "../utils/autoRunStart.ts";
 import { seamLine, type SendTarget } from "../utils/sendTargets.ts";
@@ -56,7 +58,7 @@ import { RunErrorCard } from "./RunErrorCard.tsx";
 import { RunSummaryCard } from "./RunSummaryCard.tsx";
 import { RunCommandContext, type RunCommandScope } from "./thread/CommandRun.tsx";
 import { RunFooter } from "./thread/RunFooter.tsx";
-import { TurnActivity } from "./thread/TurnActivity.tsx";
+import { EditChips, TurnActivity, WarningRows } from "./thread/TurnActivity.tsx";
 import { WaitingLine } from "./thread/WaitingLine.tsx";
 import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
@@ -145,7 +147,6 @@ interface MessageRowProps {
   isSettled: boolean;
   preserveAnchorDuringToggle: MessageListProps["preserveAnchorDuringToggle"];
   isLastAssistant: boolean;
-  recentlyFinished: boolean;
   animateRise: boolean;
   busy: boolean;
   workspacePath?: string | null;
@@ -210,7 +211,6 @@ const MessageRow = memo(function MessageRow({
   isSettled,
   preserveAnchorDuringToggle,
   isLastAssistant,
-  recentlyFinished,
   animateRise,
   busy,
   workspacePath,
@@ -274,14 +274,19 @@ const MessageRow = memo(function MessageRow({
   const msgAdd = changedFiles.reduce((sum, f) => sum + (f.additions ?? 0), 0);
   const msgDel = changedFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0);
 
-  const liveStep = isStreamingThis ? activity.findLast((a) => a.kind === "tool" && a.status === "running") : undefined;
+  const summary = useMemo(() => summarizeActivity(activity), [activity]);
+  const plan = meta.todos?.length ? summarizePlanTodos(meta.todos) : null;
+  const [manualOpen, setManualOpen] = useState<boolean>();
+  const historyOpen = manualOpen ?? density === "verbose";
+  const toggleHistory = activity.length || plan
+    ? () => preserveAnchorDuringToggle(null, () => setManualOpen(!historyOpen)) : undefined;
 
   // Streamed prose is released in whole words, once per frame (ADR 0048 C2).
-  const streamedText = useSmoothText(msg.content, isStreamingThis);
   const { displayText, preparingQuestions } = useMemo(
-    () => maskStreamingHubQuestions(streamedText, isStreamingThis),
-    [streamedText, isStreamingThis]
+    () => maskStreamingHubQuestions(msg.content, isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)),
+    [msg.content, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
+  const article = useProseReveal(displayText, isStreamingThis && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
   const handoffEntries: MenuEntry[] = [
@@ -313,7 +318,7 @@ const MessageRow = memo(function MessageRow({
 
   if (isUser) {
     return (
-      <div data-message-id={msg.id} data-user-prompt className={`flex justify-end ${rowClass}`}>
+      <div data-message-id={msg.id} data-user-prompt data-prompt-key={msg.clientKey} className={`flex justify-end ${rowClass}`}>
         <div className="group flex min-w-0 max-w-[85%] flex-col items-end sm:max-w-[75%]">
           <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>
@@ -420,6 +425,7 @@ const MessageRow = memo(function MessageRow({
 
   return (
     <article
+      ref={article}
       data-message-id={msg.id}
       className={`group ${rowClass}`}
       onContextMenu={(e) => {
@@ -503,23 +509,7 @@ const MessageRow = memo(function MessageRow({
         )}
       </div>
 
-      {/* Turn anatomy: thinking, one activity row, failed steps, edit chips (ADR 0048 C1) */}
-      {(isStreamingThis ||
-        activity.length > 0 ||
-        Boolean(meta.todos?.length) ||
-        turnFiles.length > 0 ||
-        recentlyFinished) && (
-        <TurnActivity
-          activity={activity}
-          density={density}
-          streaming={isStreamingThis}
-          preserveAnchorDuringToggle={preserveAnchorDuringToggle}
-          todos={meta.todos}
-          files={turnFiles}
-          onOpenFileDiff={onOpenFileDiff}
-          onOpenWorkspaceFile={onOpenWorkspaceFile}
-        />
-      )}
+      {turnFiles.length > 0 && <div className="mb-3"><EditChips files={turnFiles} onOpenFileDiff={onOpenFileDiff} /></div>}
 
       {/* Body (suppress raw "Error: ..." when shown inside RunErrorCard) */}
       {displayText && !((meta.error || meta.interrupted) && /^Error:\s/i.test(displayText.trim())) ? (
@@ -536,14 +526,20 @@ const MessageRow = memo(function MessageRow({
         </RunCommandContext.Provider>
       ) : null}
 
-      {isStreamingThis && (
+      <WarningRows failures={summary.failed} />
+
+      {isStreamingThis && !preparingQuestions && (
         <WaitingLine
           sentAt={Date.parse(msg.createdAt)}
           firstEventAt={meta.firstModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
           lastEventAt={meta.lastModelEventAt ?? (activity.length || msg.content ? meta.lastEventAt : undefined)}
-          step={liveStep ? stepPhrase(liveStep) : null}
-          progressVisible={Boolean(msg.content) || (density !== "summary" && activity.at(-1)?.kind === "thinking")}
-          stepCount={activity.filter((a) => a.kind === "tool" && classifyStep(a) !== "plan").length}
+          step={summary.current ? stepPhrase(summary.current) : plan?.inProgress?.activeForm ||
+            plan?.inProgress?.content || (activity.at(-1)?.kind === "thinking" ? "Thinking" :
+            activity.length && msg.content ? "Writing reply" : null)}
+          plan={plan?.label}
+          progressVisible={Boolean(msg.content)}
+          onToggle={toggleHistory}
+          expanded={historyOpen}
           agentName={msg.agent === "claude" ? "Claude Code" : visual.shortName}
         />
       )}
@@ -588,11 +584,11 @@ const MessageRow = memo(function MessageRow({
 
       {/* Interactive decision / brainstorm questions */}
       {questions.length > 0 && !isStreamingThis && (
+        meta.questionSupersededBy || meta.questionAnswers || meta.interrupted || meta.cancelled || meta.error ?
+        <QuestionReceipt messageId={msg.id} questions={questions} answers={meta.questionAnswers} answeredAt={meta.questionAnsweredAt} /> :
         <InteractiveQuestionCard
           messageId={msg.id}
           questions={questions}
-          savedAnswers={meta.questionAnswers}
-          answeredAt={meta.questionAnsweredAt}
           busy={busy}
           threadCard
           sendTargets={sendTargets}
@@ -603,7 +599,7 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {/* Day one: structured kickoff plan + one-click Start building */}
-      {meta.kickoffPlan && !isStreamingThis && !meta.error && !meta.interrupted && (
+      {meta.kickoffPlan && !meta.questionSupersededBy && !isStreamingThis && !meta.error && !meta.interrupted && (
         <KickoffPlanCard
           plan={meta.kickoffPlan}
           busy={busy}
@@ -734,11 +730,13 @@ const MessageRow = memo(function MessageRow({
 
       {finishedAt !== null && (
         <RunFooter
+          onToggle={toggleHistory}
+          expanded={historyOpen}
           kind={finishKind(meta)}
           workedMs={meta.durationMs ?? meta.activityDurationMs}
           finishedAtMs={finishedAt}
           files={changedFiles}
-          checks={meta.runSummary?.checks}
+          checks={summary.failed.length ? meta.runSummary?.checks.filter(c => c.status !== "passed") : meta.runSummary?.checks}
           onReviewChanges={() => onOpenFileDiff(null)}
           onSaveWhatWeLearned={
             density !== "verbose" && isLastAssistant && meta.runSummary && !alreadyDistilled
@@ -747,6 +745,11 @@ const MessageRow = memo(function MessageRow({
           }
           distilling={distilling}
         />
+      )}
+
+      {toggleHistory && (
+        <TurnActivity activity={activity} density={density} streaming={isStreamingThis}
+          todos={meta.todos} open={historyOpen} onOpenWorkspaceFile={onOpenWorkspaceFile} />
       )}
 
       {/* Actions: copy, hand off, and the rest behind ⋯ */}
@@ -962,10 +965,7 @@ export function MessageList({
     messageId: string;
     kind: "idea" | "adr" | "state";
   } | null>(null);
-  const [celebratingMessageId, setCelebratingMessageId] = useState<string | null>(null);
   const [expandedCompacts, setExpandedCompacts] = useState<Record<string, boolean>>({});
-  const prevStreamingIdRef = useRef<string | null>(null);
-  const prevThreadIdRef = useRef<string | null | undefined>(threadId);
   const stablePreserveAnchor = useStable(preserveAnchorDuringToggle)!;
   const stableEditResend = useStable(onEditResend);
   const stableOpenWorkspaceFile = useStable(onOpenWorkspaceFile);
@@ -1026,27 +1026,6 @@ export function MessageList({
     () => (researchRuns ?? []).filter((r) => !firstMessageByResearchRun.has(r.id)),
     [researchRuns, firstMessageByResearchRun]
   );
-
-  useEffect(() => {
-    const prevThread = prevThreadIdRef.current;
-    prevThreadIdRef.current = threadId;
-    if (prevThread !== threadId) {
-      prevStreamingIdRef.current = streamingMessageId;
-      setCelebratingMessageId(null);
-      return undefined;
-    }
-    const prev = prevStreamingIdRef.current;
-    prevStreamingIdRef.current = streamingMessageId;
-    if (prev && !streamingMessageId && lastAssistantId) {
-      const lastMsg = messages.find((m) => m.id === lastAssistantId);
-      if (lastMsg && !lastMsg.metadata?.error && !lastMsg.metadata?.pending && !lastMsg.metadata?.cancelled) {
-        setCelebratingMessageId(lastAssistantId);
-        const timer = window.setTimeout(() => setCelebratingMessageId(null), 3500);
-        return () => window.clearTimeout(timer);
-      }
-    }
-    return undefined;
-  }, [threadId, streamingMessageId, lastAssistantId, messages]);
 
   const handleCopy = useCallback(async (id: string, text: string) => {
     const ok = await copyToClipboard(text);
@@ -1152,7 +1131,6 @@ export function MessageList({
             isSettled={idx < messages.length - 1 && !isStreamingThis}
             preserveAnchorDuringToggle={stablePreserveAnchor}
             isLastAssistant={msg.id === lastAssistantId}
-            recentlyFinished={celebratingMessageId === msg.id}
             animateRise={Boolean(
               isStreamingThis || msg.clientKey?.startsWith("local-") || msg.id.startsWith("local-")
             )}

@@ -278,7 +278,7 @@ const TIMER = `(() => {
   const look = () => {
     if (t.chevron !== null && t.menu === null && document.querySelector("div[data-send-menu]")) { t.menu = performance.now(); t.requestsAtMenu = requests(); }
     if (t.pick === null) return;
-    if (t.sending === null && /Sending to /.test(document.querySelector("[data-question-card] [role=status]")?.textContent ?? "")) t.sending = performance.now();
+    if (t.sending === null && /Sending to /.test(document.querySelector("[data-question-card] [data-submit]")?.textContent ?? "")) t.sending = performance.now();
     const el = row();
     if (t.reply === null && el) t.reply = performance.now();
   };

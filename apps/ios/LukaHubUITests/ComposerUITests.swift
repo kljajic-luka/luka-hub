@@ -156,10 +156,17 @@ final class ComposerUITests: HubUITestCase {
 extension ComposerUITests {
   func test07_sentMessageActions() {
     launch()
-    openThread("Practice streaks on the home screen")
+    // The pinned fixture stays reachable after other tests have reordered recent threads.
+    openThread("Release checklist")
     let copy = app.webViews.buttons["Copy message"].firstMatch
     let edit = app.webViews.buttons["Edit and resend"].firstMatch
     XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    // Earlier tests can leave a draft, the keyboard and a second turn in this thread.
+    for _ in 0..<3 where !edit.isHittable {
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 280)))
+      settle()
+    }
     shot("sent")
     print("F4-PROOF sent copy \(copy.frame) edit \(edit.frame)")
     for button in [copy, edit] {
@@ -169,10 +176,11 @@ extension ComposerUITests {
     }
     XCTAssertGreaterThanOrEqual(edit.frame.minX - copy.frame.maxX, 8)
     copy.tap()
-    XCTAssertTrue(app.webViews.buttons["Copied"].firstMatch.waitForExistence(timeout: 2))
+    // XCTest's first waitForExistence poll can land after the transient label has cleared.
+    wait("Copy to confirm", timeout: 2) { self.app.webViews.buttons["Copied"].firstMatch.exists }
     edit.tap()
     wait("Edit to load the original prompt") {
-      self.fieldText == "Show my practice streak on the home screen, and keep it honest when I skip a day."
+      self.fieldText == "Keep the release checklist here."
     }
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     shot("sent-edit")

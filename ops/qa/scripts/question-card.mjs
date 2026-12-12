@@ -11,8 +11,8 @@ import fs from "node:fs";
  * the pending card. In dark the card is answered with the keyboard alone, and these controls
  * run:
  *   - the card takes focus when it appears (1440 only: a touch screen keeps its focus)
- *   - 1 picks the first option, 3 moves to the typed answer, ⏎ sends
- *   - its height changes 0 px from first paint until answered
+ *   - 1 picks the first option, 3 moves to the typed answer, ⏎ reviews, a separate ⏎ sends
+ *   - the second question replaces the first, leaving the first line anchored
  *   - it collapses to "You chose: Device time zone · Widget · 11:40"
  *   - Esc and any letter go to the composer
  * At 390 every option row is at least 44 px tall.
@@ -112,12 +112,9 @@ export default async function ({ page, width, theme, assert, control, record, ag
     await page.sleep(100);
   }
   await page.sleep(600);
-  await page.evaluate(`(() => { window.__qaCard.card.scrollIntoView({ block: "center" }); return true; })()`);
-  await page.sleep(300);
-
   if (!desktop) {
-    await control("390: every option row is at least 44 px tall", async () => {
-      const short = await page.evaluate(`[...window.__qaCard.card.querySelectorAll("button[data-option], label")]
+    await control("390: every card control is at least 44 px tall", async () => {
+      const short = await page.evaluate(`[...window.__qaCard.card.querySelectorAll("button, label")]
         .map((el) => Math.round(el.getBoundingClientRect().height)).filter((h) => h < 44)`);
       assert.deepEqual(short, []);
     });
@@ -130,10 +127,24 @@ export default async function ({ page, width, theme, assert, control, record, ag
   });
 
   const answer = async () => {
+    const state = () => page.evaluate(`(() => {
+      const card = window.__qaCard.card;
+      return { top: card.getBoundingClientRect().top, groups: card.querySelectorAll("[data-question-index]").length,
+        index: card.querySelector("[data-question-index]")?.dataset.questionIndex, review: !!card.querySelector("[data-review]") };
+    })()`);
+    const first = await state();
+    assert.equal(first.groups, 1);
     await page.press("1");
+    await page.sleep(100);
+    const second = await state();
+    assert.equal(second.index, "1");
+    assert.ok(Math.abs(second.top - first.top) < 1, `question heading moved from ${first.top} to ${second.top}`);
     await page.press("3");
     for (const ch of "Widget") await page.press(ch);
     await page.sleep(300);
+    await page.press("Enter");
+    await page.sleep(200);
+    assert.ok((await state()).review, "custom text advances to review without sending");
     await page.press("Enter");
     await page.sleep(400);
   };
@@ -150,16 +161,10 @@ export default async function ({ page, width, theme, assert, control, record, ag
     const records = [...document.querySelectorAll('[data-craft="question-record"]')];
     return { heights: log.heights, pending, record: records.at(-1)?.textContent ?? null };
   })()`);
-  await control("keyboard only: 1, 3, typing and ⏎ answer both questions", async () => {
+  await control("keyboard only: 1, 3, typing, review and send", async () => {
     assert.equal(result.pending, false, "the card was answered");
     assert.match(result.record ?? "", /^You chose: Device time zone · Widget\s*· \d{1,2}:\d{2}/);
   });
-  await control("the card's height changed 0 px from first paint until answered", async () => {
-    const [first, ...rest] = result.heights;
-    const moved = rest.filter((h) => Math.abs(h - first) > 0.5);
-    assert.deepEqual(moved, [], `first paint ${first} px, then ${rest.join(", ")}`);
-  });
-
   // The follow-up turn asks again: Esc and a letter both go to the composer.
   const againBy = Date.now() + 15_000;
   while (!(await page.evaluate(`Boolean(document.querySelector(${JSON.stringify(CARD)}))`))) {

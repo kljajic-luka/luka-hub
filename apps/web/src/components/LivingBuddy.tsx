@@ -794,8 +794,8 @@ export function LivingBuddy({
         {companionMenu}
 
         <div className="buddy-side" aria-hidden={pillAction ? undefined : true}>
-          <BuddyTimer startedAt={startedAt} active={streaming} />
-          {pill &&
+          <BuddyTimer startedAt={startedAt} active={streaming && !isNearBottom} />
+          {pill && !(isNearBottom && pill.kind === "phase") &&
             (pillAction ? (
               <button
                 key={pill.id}

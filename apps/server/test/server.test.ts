@@ -2111,6 +2111,34 @@ describe("HTTP/SSE Hono server", () => {
     expect(await statusOf()).toBeUndefined();
   });
 
+  it.each(["/api/chat", "/api/chat/stream"])("only sets aside the observed batch on accepted chat via %s", async path => {
+    const { baseUrl, db } = await startTestServer();
+    const { id: threadId } = db.createThread({ workspaceId: "global", title: "Decision" });
+    const card = db.addMessage({ threadId, role: "assistant", content: "Which?",
+      metadata: { questions: [{ id: "q", question: "Pick?", options: [{ label: "A" }, { label: "B" }] }] } });
+    const post = (route: string, body: Record<string, unknown>) => fetch(baseUrl + route, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    });
+    const turn = { threadId, agent: "claude", prompt: "Something else" };
+    expect((await post(path, turn)).status).toBe(409);
+    expect(db.listThreadQuestionPreviews()[0]?.threadId).toBe(threadId);
+    expect(db.listMessages(threadId)).toHaveLength(1);
+    const observed = { ...turn, observedQuestionId: card.id, clientSendId: "local-123" };
+    const res = await post(path, observed);
+    expect(res.status).toBe(200);
+    await res.text();
+    const user = db.listMessages(threadId)[1]!;
+    expect(user.metadata?.clientSendId).toBe("local-123");
+    expect(db.getMessage(card.id)?.metadata?.questionSupersededBy).toBe(user.id);
+    expect(db.getMessage(card.id)?.metadata?.questionAnswers).toBeUndefined();
+    expect(db.threadStatus.waitOf(threadId)).toBeNull();
+    expect(db.listThreadsAwaitingReply()).not.toContain(threadId);
+    expect((await post(path, observed)).status).toBe(409);
+    expect((await post(`/api/messages/${card.id}/answers`, { answers: { q: "A" } })).status).toBe(409);
+    expect((await post(`/api/needs-you/${threadId}/answer`, { messageId: card.id, choice: "A" })).status).toBe(409);
+    expect(db.listMessages(threadId).filter(m => m.role === "user")).toHaveLength(1);
+  });
+
   it("saves answers with the accepted follow-up, and rejects duplicate submissions", async () => {
     const { baseUrl, db } = await startTestServer();
     const thread = db.createThread({ workspaceId: "global", title: "Choose a rollout" });
@@ -2148,12 +2176,13 @@ describe("HTTP/SSE Hono server", () => {
     expect(db.listMessages(thread.id)).toHaveLength(1);
     expect(db.listMessages(otherThread.id)).toHaveLength(0);
 
-    const [first, second] = await Promise.all([submit(), submit()]);
+    const [first, second] = await Promise.all([submit({ clientSendId: "first" }), submit({ clientSendId: "second" })]);
     expect([first.status, second.status].sort()).toEqual([200, 409]);
     const accepted = first.ok ? first : second;
     expect(await accepted.text()).toContain("event: run");
     expect((await submit()).status).toBe(409);
     expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual(answers);
+    expect(db.listMessages(thread.id)[1]?.metadata?.clientSendId).toBe(first.ok ? "first" : "second");
     expect(db.listMessages(thread.id).filter((message) => message.role === "user").map((message) => message.content))
       .toEqual([prompt]);
   });

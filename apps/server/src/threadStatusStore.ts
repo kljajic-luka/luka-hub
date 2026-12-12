@@ -81,7 +81,7 @@ export class ThreadStatusStore {
     const row = this.db
       .prepare(
         `SELECT m.role, m.metadata_json FROM messages AS m
-         WHERE m.thread_id = ? ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1`
+         WHERE m.thread_id = ? AND m.role IN ('assistant','user') ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1`
       )
       .get(threadId) as unknown as { role: string; metadata_json: string | null } | undefined;
     // A later user message means Luka already acted on it.
@@ -92,7 +92,7 @@ export class ThreadStatusStore {
     } catch {
       return null;
     }
-    if (meta.error || meta.interrupted === true || meta.cancelled === true) return null;
+    if (meta.questionSupersededBy || meta.error || meta.interrupted === true || meta.cancelled === true) return null;
     if (Array.isArray(meta.questions) && meta.questions.length > 0 && meta.questionAnswers == null) return "question";
     if (meta.kickoffPlan && typeof meta.kickoffPlan === "object") return "plan";
     return null;

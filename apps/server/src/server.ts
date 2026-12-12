@@ -118,6 +118,7 @@ import {
 import { listNeedsYou, menuAnswerTurn } from "./needsYou.js";
 import {
   HubDatabase,
+  QuestionConflict,
   isProjectColor,
   MAX_BOT_TURNS_PER_USER_MESSAGE,
   PROJECT_COLORS,
@@ -2124,6 +2125,8 @@ export function createAppServer(deps: AppServerDeps) {
       handoffOverrideMarkdown?: string;
       explicitTarget?: boolean;
       provenance?: string;
+      clientSendId?: string;
+      observedQuestionId?: string | null;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
@@ -2171,6 +2174,8 @@ export function createAppServer(deps: AppServerDeps) {
           card: personaTarget.card,
           cards: personaTarget.cards,
           engine: personaTarget.engine,
+          clientSendId: body.clientSendId,
+          observedQuestionId: body.observedQuestionId,
           prompt: body.prompt
         });
         const result = await turn.done;
@@ -2253,12 +2258,11 @@ export function createAppServer(deps: AppServerDeps) {
           ? buildPriorThreadContext(priorMessages)
           : undefined;
       const userMessage = target.activeThread
-        ? db.addMessage({
+        ? db.addChatMessage({
             threadId: target.activeThread.id,
-            role: "user",
             content: body.prompt,
             provenance: chatProvenance
-          })
+          }, body.observedQuestionId, body.clientSendId)
         : null;
       if (target.activeThread) {
         void threadNamer.schedule(target.activeThread.id);
@@ -2563,7 +2567,7 @@ export function createAppServer(deps: AppServerDeps) {
         !Array.isArray(questions) || questions.length === 0) {
       throw new HttpError(404, "This question card could not be found in the thread");
     }
-    if (message.metadata?.questionAnswers) {
+    if (message.metadata?.questionAnswers || message.metadata?.questionSupersededBy) {
       throw new HttpError(409, "These questions have already been answered");
     }
     const { answers } = reply;
@@ -2601,6 +2605,8 @@ export function createAppServer(deps: AppServerDeps) {
       questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
       /** Who wrote this turn (ADR 0042): dictated, typed or pasted. Missing: not captured. */
       provenance?: string;
+      clientSendId?: string;
+      observedQuestionId?: string | null;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
@@ -2659,6 +2665,8 @@ export function createAppServer(deps: AppServerDeps) {
           card: personaTarget.card,
           cards: personaTarget.cards,
           engine: personaTarget.engine,
+          clientSendId: body.clientSendId,
+          observedQuestionId: body.observedQuestionId,
           prompt: body.prompt,
           reply
         });
@@ -2737,8 +2745,8 @@ export function createAppServer(deps: AppServerDeps) {
           : undefined;
       const userMessage = target.activeThread
         ? reply
-          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText)
-          : db.addMessage({ threadId: target.activeThread.id, role: "user", content: promptText, provenance })
+          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId)
+          : db.addChatMessage({ threadId: target.activeThread.id, content: promptText, provenance }, body.observedQuestionId, body.clientSendId)
         : null;
       // ADR 0042: a thread whose first turn is dictated is a walk (the Brainstorm command flips it).
       if (target.activeThread && userMessage && shouldStartAsBrainstorm(target.activeThread, priorMessages, provenance)) {
@@ -3474,7 +3482,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!thread) throw new HttpError(404, `Unknown thread: ${threadId}`);
     refuseAutoRunThread(thread.id, "a menu bar answer");
     const message = lastAssistantMessage(thread.id);
-    if (!message || message.id !== body.messageId) {
+    if (!message || message.id !== body.messageId || !db.threadStatus.waitOf(threadId)) {
       throw new HttpError(409, "This thread has moved on. Open it to see the latest reply.");
     }
     const workspace = db.listWorkspaces().find((w) => w.id === thread.workspaceId);
@@ -4499,6 +4507,8 @@ export function createAppServer(deps: AppServerDeps) {
     cards: RoleCard[];
     engine: LocalPersonaEngine;
     prompt: string;
+    clientSendId?: string;
+    observedQuestionId?: string | null;
     reply?: ReturnType<typeof validateQuestionReply>;
   }) {
     const { workspace, store, thread, card, reply } = opts;
@@ -4516,8 +4526,8 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const userMessage = thread
       ? reply
-        ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt)
-        : db.addMessage({ threadId: thread.id, role: "user", content: opts.prompt })
+        ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId)
+        : db.addChatMessage({ threadId: thread.id, content: opts.prompt }, opts.observedQuestionId, opts.clientSendId)
       : null;
     if (thread) void threadNamer.schedule(thread.id);
     if (thread && reply) {
@@ -6152,11 +6162,15 @@ export function createAppServer(deps: AppServerDeps) {
     if (!body.answers || typeof body.answers !== "object" || Array.isArray(body.answers)) {
       throw new HttpError(400, "answers object is required");
     }
-    const message = db.updateMessageMetadata(id, {
-      questionAnswers: body.answers,
-      questionAnsweredAt: new Date().toISOString()
-    });
-    db.threadStatus.apply(existing.threadId, { type: "answered" });
+    // Legacy callers can send a single choice as a one-element array.
+    const normalized = { ...body.answers };
+    const questions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
+    if (Array.isArray(questions)) for (const q of questions) {
+      const value = normalized[q.id];
+      if (!q.multiSelect && Array.isArray(value) && value.length === 1) normalized[q.id] = value[0]!;
+    }
+    validateQuestionReply(existing.threadId, { messageId: id, answers: normalized });
+    const message = db.saveQuestionAnswers(id, existing.threadId, body.answers);
     const msgQuestions = existing.metadata?.questions as InteractiveQuestion[] | undefined;
     if (Array.isArray(msgQuestions) && msgQuestions.length > 0) {
       const thread = db.getThread(existing.threadId);
@@ -8622,7 +8636,7 @@ export function createAppServer(deps: AppServerDeps) {
   });
 
   app.onError((err, c) => {
-    if (err instanceof HttpError || err instanceof CaptureHttpError || err instanceof GitError) {
+    if (err instanceof QuestionConflict || err instanceof HttpError || err instanceof CaptureHttpError || err instanceof GitError) {
       return c.json(
         { error: err.message },
         err.status as 400 | 401 | 403 | 404 | 409 | 413 | 500 | 502 | 503

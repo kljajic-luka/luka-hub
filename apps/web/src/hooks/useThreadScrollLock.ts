@@ -70,7 +70,19 @@ export function restoredTop(saved: { top: number; offset?: number }, currentOffs
   return saved.offset === undefined || currentOffset === undefined ? saved.top : saved.top + currentOffset - saved.offset;
 }
 
-export function useThreadScrollLock(threadKey: string | null, hasMessages: boolean) {
+// The last part of a tall prompt leaves room for at least the speaker and first lines.
+// Measure only natural content. The flexible space is outside the observed subtree.
+export function replySpace(viewport: number, promptHeight: number, fromPrompt: number) {
+  const top = Math.min(16, viewport - Math.min(160, viewport / 3) - promptHeight);
+  return Math.max(0, viewport - top - fromPrompt);
+}
+
+type Placement = { thread: string; key: string; row?: HTMLElement };
+
+export function useThreadScrollLock(threadKey: string | null, messageCount: number) {
+  const hasMessages = messageCount > 0;
+  const placement = useRef<Placement | null>(null);
+  const rollback = useRef<{ top: number; pinned: boolean } | null>(null);
   const scrollRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const lock = useRef<ScrollLock>("PINNED");
@@ -96,6 +108,22 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     if (!el) return;
     if (moveFocus) el.focus({ preventScroll: true });
     pinElement(el);
+  }, [dispatch]);
+
+  // Only an intentional send takes ownership. Enqueue, resume and history never call this.
+  const placePrompt = useCallback((thread: string, key: string) => {
+    const previous = placement.current;
+    const start = { top: scrollRef.current?.scrollTop ?? 0, pinned: lock.current === "PINNED" };
+    const next = { thread, key };
+    placement.current = next;
+    anchor.current = null;
+    downwardIntentUntil.current = 0;
+    dispatch("jump");
+    return () => {
+      if (placement.current !== next) return;
+      placement.current = previous;
+      if (lock.current === "PINNED") rollback.current = start;
+    };
   }, [dispatch]);
 
   const saveScrollPosition = useCallback((key: string) => {
@@ -152,6 +180,7 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     let touchY: number | undefined;
     let scrollbarPointer: number | undefined;
     let previousScrollTop = el.scrollTop;
+    let decision: { card: Element; height: number; width: number } | undefined;
 
     let anchorFrame = 0;
     // Takes any layout shift since the anchor was taken back out of scrollTop, then re-takes
@@ -165,8 +194,13 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
       const a = anchor.current;
       if (a?.node.isConnected && content.contains(a.node)) {
         const delta = offsetIn(a.node, content) - a.offset;
-        if (Math.abs(delta) >= 0.5) {
-          el.scrollTop += delta;
+        if (delta) {
+          // scrollTop is quantized on some displays. Keep the fractional remainder
+          // in layout so an expanding header cannot move the text by half a pixel.
+          const target = el.scrollTop + delta - (parseFloat(content.style.top) || 0);
+          el.scrollTop = target;
+          const remainder = el.scrollTop - target;
+          content.style.top = Math.abs(remainder) < 1 ? remainder + "px" : "";
           previousScrollTop = el.scrollTop;
         }
       }
@@ -190,7 +224,7 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     };
     const onTouchMove = (event: TouchEvent) => {
       const currentY = event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
-      if (currentY === undefined || touchY === undefined || Math.abs(currentY - touchY) <= 6) return;
+      if (currentY === undefined || touchY === undefined || Math.abs(currentY - touchY) < 1) return;
       const direction = currentY > touchY ? "up" : "down";
       touchY = currentY;
       if (!nestedScrollerCanScroll(event.target, el, direction)) setIntent(direction);
@@ -235,8 +269,37 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
 
     // Runs after layout and before paint, so a correction is never seen.
     onHistoryMount.current = () => {
-      if (lock.current === "PINNED") pinElement(el);
-      else settleAnchor();
+      const active = placement.current;
+      let space = 0;
+      if (active && active.thread === threadKey) {
+        if (!active.row?.isConnected) {
+          active.row = content.querySelector<HTMLElement>(`[data-prompt-key="${CSS.escape(active.key)}"]`) ?? undefined;
+        }
+        if (active.row) {
+          const prompt = active.row.getBoundingClientRect();
+          space = replySpace(el.clientHeight, prompt.height, content.getBoundingClientRect().bottom - prompt.top);
+        }
+      }
+      // Let a shorter question or review leave whitespace below the turn. Keep its
+      // heading in place without stretching the card or measuring hidden options.
+      const card = content.querySelector('[data-question-card=true][data-craft=question-card]');
+      if (card) {
+        const { height, width } = card.getBoundingClientRect();
+        if (decision?.card !== card || decision.width !== width) decision = { card, height, width };
+        decision.height = Math.max(height, Math.min(decision.height, el.clientHeight * 0.75));
+        space = Math.max(space, decision.height - height);
+      } else decision = undefined;
+      const value = space ? space + "px" : "";
+      if (el.style.getPropertyValue("--reply-space") !== value) el.style.setProperty("--reply-space", value);
+      if (rollback.current && !rollback.current.pinned) {
+        el.scrollTop = rollback.current.top;
+        dispatch("upward-intent");
+      }
+      rollback.current = null;
+      if (lock.current === "PINNED") {
+        content.style.top = "";
+        pinElement(el);
+      } else settleAnchor();
     };
     const observer = new ResizeObserver(onHistoryMount.current);
     observer.observe(el);
@@ -254,6 +317,8 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
       cancelAnimationFrame(anchorFrame);
       anchor.current = null;
       onHistoryMount.current = null;
+      if (placement.current?.thread === threadKey) placement.current = null;
+      rollback.current = null;
       observer.disconnect();
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
@@ -265,6 +330,10 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
       el.removeEventListener("scroll", onScroll);
     };
   }, [dispatch, jumpToLatest, threadKey]);
+
+  useLayoutEffect(() => {
+    if (placement.current || rollback.current) onHistoryMount.current?.();
+  }, [messageCount, threadKey]);
 
   // Folding a row is a layout change like any other: re-take the anchor first, and the
   // ResizeObserver above keeps the reader's line still while the row animates.
@@ -278,7 +347,7 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
   return {
     onHistoryMount,
     hasSavedPosition: !!threadKey && savedPositions.current.has(threadKey),
-    scrollRef, contentRef, isPinned, jumpToLatest, saveScrollPosition, forgetScrollPosition,
+    scrollRef, contentRef, isPinned, jumpToLatest, placePrompt, saveScrollPosition, forgetScrollPosition,
     navigateToHistory, preserveAnchorDuringToggle
   };
 }

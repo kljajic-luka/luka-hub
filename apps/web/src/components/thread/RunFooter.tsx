@@ -1,8 +1,10 @@
-import { Sparkles } from "lucide-react";
+import { ChevronRight, Sparkles } from "lucide-react";
 import { finishedLine, formatClock, type FinishKind } from "../../utils/finishedStamp.ts";
 import { runFooterParts, type FooterFile } from "../../utils/turnAnatomy.ts";
 
 interface RunFooterProps {
+  expanded?: boolean;
+  onToggle?: () => void;
   kind: FinishKind;
   workedMs: number | null | undefined;
   finishedAtMs: number;
@@ -19,12 +21,11 @@ interface RunFooterProps {
  * with Review changes. 12/15 meta, tabular numbers; checks read "tests ✓" in success text.
  */
 export function RunFooter({
-  kind, workedMs, finishedAtMs, files, checks, onReviewChanges, onSaveWhatWeLearned, distilling = false
+  expanded, onToggle, kind, workedMs, finishedAtMs, files, checks, onReviewChanges, onSaveWhatWeLearned, distilling = false
 }: RunFooterProps) {
   const now = Date.now();
   const parts = runFooterParts({ kind, workedMs, clock: formatClock(finishedAtMs, Math.max(now, finishedAtMs)), files, checks });
-  return (
-    <div data-craft="run-summary" data-run-footer="" className="mt-3 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
+  const stamp = (
       <time
         dateTime={new Date(finishedAtMs).toISOString()}
         title={finishedLine(kind, finishedAtMs, Math.max(now, finishedAtMs))}
@@ -47,6 +48,17 @@ export function RunFooter({
           </>
         )}
       </time>
+  );
+  return (
+    <div data-craft="run-summary" data-run-footer="" className="mt-3 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
+      {onToggle ? (
+        <button type="button" onClick={onToggle} aria-expanded={expanded}
+          className="flex min-h-8 items-center gap-1 rounded-sm text-left text-fg-3 hover:text-fg pointer-coarse:min-h-11">
+          {stamp}
+          <ChevronRight className={`size-3 shrink-0 ${expanded ? "rotate-90" : ""}`} aria-hidden />
+          <span className="sr-only">Activity</span>
+        </button>
+      ) : stamp}
       <span className="ml-auto flex items-center gap-1">
         {onSaveWhatWeLearned && (
           <button type="button" disabled={distilling} onClick={onSaveWhatWeLearned} className="btn btn-ghost btn-sm hit-44">

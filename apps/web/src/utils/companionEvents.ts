@@ -4,6 +4,7 @@
 import type { AgentActivityItem } from "../types.ts";
 import { deriveBuddyStep, stepGroup } from "./buddyVerbs.ts";
 import type { CompanionEvent } from "./companionPolicy.ts";
+import { unresolvedFailures } from "@luka-ai-hub/core/activity";
 import { failedStepLine, stepPhrase } from "./turnAnatomy.ts";
 
 export interface CompanionSnapshot {
@@ -48,7 +49,7 @@ export function companionDoneText(changedFiles: number): string {
 }
 
 export function companionFailedText(activity: readonly AgentActivityItem[]): string {
-  const failed = [...activity].reverse().find((item) => item.kind !== "thinking" && item.status === "error");
+  const failed = unresolvedFailures(activity).at(-1);
   return failed ? failedStepLine(failed) : "The run failed";
 }
 

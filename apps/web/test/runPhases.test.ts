@@ -80,7 +80,7 @@ describe("deriveRunPhaseState", () => {
       ]
     );
     expect(res.visible).toEqual([
-      { path: "math.mjs", additions: 8, deletions: 0 },
+      { path: "math.mjs", additions: 0, deletions: 0 },
       { path: "e353030d-5dd4-4180/extra.mjs", additions: 0, deletions: 0 }
     ]);
   });

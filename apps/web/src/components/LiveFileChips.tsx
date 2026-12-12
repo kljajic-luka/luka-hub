@@ -6,34 +6,23 @@ export interface LiveFileChip {
   deletions: number;
 }
 
-const EDIT_TOOL_RE = /(edit|write|replace|patch|create|delete|multi_edit|multiedit|notebookedit)/i;
+import { classifyStep } from "@luka-ai-hub/core/activity";
 
-/** Combines edited files from activity with live git status counts. */
+/** Live paths require edit evidence. Git may resolve a path but cannot attribute line counts. */
 export function buildLiveFileChips(
   activity: AgentActivityItem[],
   gitFiles: FileChangeSummary[] | undefined,
   maxChips = 5
 ): { visible: LiveFileChip[]; overflow: number } {
   const byPath = new Map<string, LiveFileChip>();
-  for (const f of gitFiles ?? []) {
-    byPath.set(f.path, {
-      path: f.path,
-      additions: f.additions,
-      deletions: f.deletions
-    });
-  }
   for (const item of activity) {
-    if (item.kind !== "tool" || !item.detail) continue;
-    if (!EDIT_TOOL_RE.test(item.title)) continue;
-    const candidate = (item.detail.trim().split(/\s+/)[0] ?? "").replace(/\\/g, "/");
-    if (!candidate || (!candidate.includes("/") && !candidate.includes("."))) continue;
-    const alreadyMatched = Array.from(byPath.keys()).some((existing) => {
-      const norm = existing.replace(/\\/g, "/");
-      return norm === candidate || candidate.endsWith(`/${norm}`) || norm.endsWith(`/${candidate}`);
-    });
-    if (!alreadyMatched) {
-      byPath.set(candidate, { path: candidate, additions: 0, deletions: 0 });
-    }
+    if (item.kind !== "tool" || item.status === "error" || classifyStep(item) !== "edit") continue;
+    const candidate = item.detail?.trim().replace(/\\/g, "/");
+    if (!candidate || !/^[\w./@ -]+$/.test(candidate)) continue;
+    const matches = gitFiles?.filter(f => f.path === candidate || candidate.endsWith(`/${f.path}`));
+    const path = matches?.length === 1 ? matches[0]!.path : candidate;
+    // The working tree can contain earlier edits to this same file. Only saved turn counts are scoped.
+    byPath.set(path, { path, additions: 0, deletions: 0 });
   }
 
   const all = Array.from(byPath.values());

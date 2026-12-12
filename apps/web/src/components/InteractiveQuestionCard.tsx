@@ -1,9 +1,9 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Check, ChevronDown, HelpCircle, Send, Sparkles } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowRight, Check, ChevronDown, ChevronUp, HelpCircle, Send } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
-import { answerRecord, formatAnswerReply, OTHER_KEY } from "../utils/questionCard.ts";
+import { fillBlanks, formatAnswerReply, OTHER_KEY, resolvedChoices } from "../utils/questionCard.ts";
 import { hapticFor } from "../utils/haptics.ts";
 import { sendTargetLabel, type SendTarget } from "../utils/sendTargets.ts";
 import { showNativeMenuFrom } from "../commands/nativeMenus.ts";
@@ -12,9 +12,6 @@ import { AgentIcon } from "./AgentIcon.tsx";
 interface InteractiveQuestionCardProps {
   messageId: string;
   questions: InteractiveQuestion[];
-  savedAnswers?: Record<string, string | string[]>;
-  /** When the answers were saved; the record line shows the time. */
-  answeredAt?: string;
   busy: boolean;
   onSubmitAnswers: (
     messageId: string,
@@ -46,18 +43,10 @@ function focusComposer(): boolean {
   return true;
 }
 
-/**
- * A question card (ADR 0048 C5, report 5.3 cards). Pending: an amber ring and header strip,
- * options as full-width rows with number hints, and a typed answer row, all present from the
- * first paint so nothing changes height until it is answered. Keyboard: 1–9 pick in the
- * current question, ⏎ sends, Esc goes to the composer, and any other letter goes there too
- * (type to steer). Answered: one line, "You chose: … · 11:40".
- */
+/** Tidy keeps its stacked form. A thread uses one decision at a time and an explicit review. */
 export function InteractiveQuestionCard({
   messageId,
   questions,
-  savedAnswers,
-  answeredAt,
   busy,
   onSubmitAnswers,
   sendTargets,
@@ -68,54 +57,77 @@ export function InteractiveQuestionCard({
   const [draft, updateDraft] = useQuestionDraft(messageId);
   const selected = draft.selected;
   const customText = draft.customText;
+  const [folded, setFolded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  /** The engine a Send-and-continue is going to, for the status line. */
   const [sendingTo, setSendingTo] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
-  const answered = Boolean(savedAnswers && Object.keys(savedAnswers).length > 0);
 
-  const recommendations = useMemo(
-    () => questions.flatMap((q) => {
-      const option = q.options.find((o) => o.recommended);
-      return option ? [{ id: q.id, label: option.label }] : [];
-    }),
-    [questions]
-  );
-  const canFillRecommended = recommendations.some(({ id }) => !selected[id]?.length);
+  const batch = threadCard && questions.length > 1;
+  const choices = questions.map(q => resolvedChoices(q, draft));
+  const missing = choices.findIndex(values => values.length === 0);
+  const allAnswered = missing < 0;
+  const index = batch ? Math.max(0, questions.findIndex(q => q.id === draft.position?.questionId)) : 0;
+  const review = batch && draft.position?.screen === "review";
+  const editing = batch && draft.position?.screen === "edit";
+  const [jump, setJump] = useState(false);
+  const current = questions[index];
+  const disabled = busy || submitting;
+  const canFill = questions.some((q, i) => !choices[i].length && !customText[q.id]?.trim() && q.options.some(o => o.recommended));
+  const focusNext = useRef(false);
+  const submitLock = useRef(false);
+  const reviewScroll = useRef(0);
+  const lastTap = useRef<{ x: number; y: number; at: number } | null>(null);
+
+  function navigate(to: number, edit = false) {
+    const keyboard = document.documentElement.dataset.input === "keyboard";
+    if (!edit && to >= 0) reviewScroll.current = 0;
+    focusNext.current = keyboard || !!cardRef.current?.contains(document.activeElement);
+    setJump(false);
+    updateDraft(prev => ({
+      ...prev,
+      position: { questionId: (questions[to] ?? current).id, screen: to < 0 ? "review" : edit ? "edit" : "question" }
+    }));
+  }
+
+  function toggleJump() {
+    if (review && !jump) reviewScroll.current = cardRef.current?.querySelector("[data-review]")?.scrollTop ?? 0;
+    focusNext.current = true;
+    setJump(!jump);
+  }
+
+  function advance() {
+    navigate(editing || index === questions.length - 1 ? -1 : index + 1);
+  }
+
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const list = el.querySelector<HTMLElement>("[data-review]");
+    if (review && !jump && list) list.scrollTop = reviewScroll.current;
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    const target = jump ? "[data-jump]" : review ? "[data-review]" : "[data-option]";
+    const selected = jump && el.querySelector<HTMLElement>("[data-jump][aria-current=step]");
+    if (selected && selected.parentElement) selected.parentElement.scrollTop = selected.offsetTop - selected.parentElement.offsetTop;
+    (selected || el.querySelector<HTMLElement>(target) || el).focus({ preventScroll: true });
+  }, [index, review, jump, folded]);
 
   // A card that appears while nothing is being typed takes the keyboard, so 1 and ⏎ answer it.
   // Not on touch screens: focus there would only move the page.
   useEffect(() => {
-    if (!threadCard || answered) return;
+    if (!threadCard) return;
     if (!window.matchMedia?.("(pointer: fine)").matches) return;
+    if (Object.keys(draft.customText).length || Object.keys(draft.selected).length) return;
+    const main = cardRef.current?.closest("main");
+    if (main?.parentElement?.querySelector('[aria-label="Jump to latest"]')) return;
     const active = document.activeElement as HTMLElement | null;
     const emptyComposer = active instanceof HTMLTextAreaElement && active.getAttribute("aria-label") === "Message" && !active.value;
-    const idle = !active || active === document.body || (active.closest("main") && !active.matches("input, textarea, select, [contenteditable]"));
+    const idle = !active || active === document.body || active === main;
     if (!emptyComposer && !idle) return;
     cardRef.current?.querySelector<HTMLButtonElement>("button[data-option]")?.focus({ preventScroll: true });
   }, []); // only when the card first appears
-
-  if (answered && savedAnswers) {
-    const record = answerRecord(questions, savedAnswers);
-    const time = answeredAt ? new Date(answeredAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
-    return (
-      <div
-        data-craft="question-record"
-        className="mt-3 flex min-w-0 items-center gap-2 text-meta text-fg-3"
-        title={record.detail}
-        aria-label={`Answered. ${record.detail}`}
-        role="note"
-      >
-        <Check className="h-3.5 w-3.5 shrink-0 text-success-fg" aria-hidden />
-        <span className="min-w-0 truncate">
-          You chose: <span className="font-medium text-fg-2">{record.short}</span>
-        </span>
-        {time && <span className="shrink-0 tabular-nums">· {time}</span>}
-      </div>
-    );
-  }
 
   function pick(q: InteractiveQuestion, value: string) {
     // A value is changing: the selection tick (report 4.8).
@@ -126,46 +138,30 @@ export function InteractiveQuestionCard({
         ? current.includes(value)
           ? current.filter((v) => v !== value)
           : [...current, value]
-        : current.length === 1 && current[0] === value && value !== OTHER_KEY
+        : !threadCard && current.length === 1 && current[0] === value && value !== OTHER_KEY
           ? []
           : [value];
       return { ...prev, selected: { ...prev.selected, [q.id]: nextList } };
     });
   }
 
-  function resolveAnswerForQuestion(q: InteractiveQuestion): string[] {
-    const out: string[] = [];
-    for (const p of selected[q.id] ?? []) {
-      if (p === OTHER_KEY) {
-        const custom = (customText[q.id] ?? "").trim();
-        if (custom) out.push(custom);
-      } else {
-        out.push(p);
-      }
-    }
-    return out;
+  function choose(q: InteractiveQuestion, label: string) {
+    pick(q, label);
+    if (batch && !q.multiSelect) advance();
   }
 
-  const allAnswered = questions.every((q) => resolveAnswerForQuestion(q).length > 0);
-
   function fillRecommended() {
-    if (!canFillRecommended) return;
-    updateDraft((prev) => {
-      const next = { ...prev.selected };
-      for (const { id, label } of recommendations) {
-        if (!next[id]?.length) next[id] = [label];
-      }
-      return { ...prev, selected: next };
-    });
+    if (!canFill) return;
+    updateDraft(prev => fillBlanks(questions, prev));
+    if (!batch) return;
+    if (review) cardRef.current?.querySelector<HTMLElement>("[data-review]")?.focus({ preventScroll: true });
+    else navigate(-1);
   }
 
   async function handleSubmit(target?: SendTarget) {
-    if (!allAnswered || busy || submitting) return;
-    const answers: Record<string, string | string[]> = {};
-    for (const q of questions) {
-      const vals = resolveAnswerForQuestion(q);
-      answers[q.id] = q.multiSelect ? vals : vals[0];
-    }
+    if (!allAnswered || disabled || submitLock.current || (batch && !review)) return;
+    submitLock.current = true;
+    const answers = Object.fromEntries(questions.map((q, i) => [q.id, q.multiSelect ? choices[i] : choices[i][0]]));
     setSubmitting(true);
     setSendingTo(target?.name ?? null);
     setSubmitError(null);
@@ -175,62 +171,64 @@ export function InteractiveQuestionCard({
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Could not send answers.");
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
       setSendingTo(null);
     }
   }
 
-  /** The question the keys act on: the one holding focus, else the first unanswered one. */
-  function currentQuestionIndex(target: EventTarget | null): number {
-    const group = target instanceof HTMLElement ? target.closest<HTMLElement>("[data-question-index]") : null;
-    if (group) return Number(group.dataset.questionIndex);
-    const open = questions.findIndex((q) => resolveAnswerForQuestion(q).length === 0);
-    return open === -1 ? questions.length - 1 : open;
-  }
-
-  function focusQuestion(index: number) {
-    const next = cardRef.current?.querySelector<HTMLElement>(`[data-question-index="${index}"] button[data-option]`);
-    if (next) next.focus({ preventScroll: true });
-    else cardRef.current?.querySelector<HTMLButtonElement>("button[data-submit]")?.focus({ preventScroll: true });
-  }
-
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing || e.defaultPrevented) return;
     // Keys in the Send menu (a portal, so they still bubble here) and on its chevron are theirs.
     const el = e.target instanceof Element ? e.target : null;
     if (!el || !cardRef.current?.contains(el) || el.closest("[data-send-menu]")) return;
-    const inField = e.target instanceof HTMLInputElement;
+    const field = e.target instanceof HTMLInputElement;
     if (e.key === "Escape") {
+      e.stopPropagation();
       if (focusComposer()) e.preventDefault();
       return;
     }
+    if (e.repeat && /^(Enter| |[1-9])$/.test(e.key) && (!field || e.key === "Enter")) {
+      e.preventDefault();
+      return;
+    }
+    if (disabled || folded || jump) return;
+    const group = (e.target as HTMLElement).closest<HTMLElement>("[data-question-index]");
+    const i = threadCard ? index : group ? Number(group.dataset.questionIndex) : Math.max(0, missing);
+    const q = questions[i];
     if (e.key === "Enter" && !e.shiftKey) {
-      if (allAnswered) {
+      if (review && (e.target as HTMLElement).matches("[data-review]")) {
         e.preventDefault();
         void handleSubmit();
-      } else if (inField) {
-        e.preventDefault();
-        focusQuestion(currentQuestionIndex(e.target) + 1);
+      } else if (field || group) {
+        if (batch && choices[i].length && (field || q.multiSelect)) {
+          e.preventDefault();
+          advance();
+        } else if (!threadCard && allAnswered) {
+          e.preventDefault();
+          void handleSubmit();
+        } else if (field) {
+          e.preventDefault();
+          cardRef.current?.querySelector<HTMLElement>(threadCard ? "[data-submit]" : `[data-question-index="${i + 1}"] [data-option]`)?.focus();
+        }
       }
-      return; // on an option, ⏎ picks it (the button's own click)
+      return;
     }
-    if (inField || busy || submitting) return;
+    if (field) return;
     if (/^[1-9]$/.test(e.key)) {
-      const qi = currentQuestionIndex(e.target);
-      const q = questions[qi];
+      if (review || (!group && e.target !== cardRef.current)) return;
       const n = Number(e.key);
       if (!q || n > q.options.length + 1) return;
       e.preventDefault();
-      if (n === q.options.length + 1) {
-        pick(q, OTHER_KEY);
-        cardRef.current?.querySelector<HTMLInputElement>(`[data-question-index="${qi}"] input`)?.focus();
-        return;
+      const parent = cardRef.current?.querySelector<HTMLElement>(`[data-question-index="${i}"]`);
+      if (n > q.options.length) {
+        if (customText[q.id]?.trim() && !selected[q.id]?.includes(OTHER_KEY)) pick(q, OTHER_KEY);
+        parent?.querySelector("input")?.focus();
+      } else {
+        choose(q, q.options[n - 1].label);
+        if (!threadCard && !q.multiSelect) cardRef.current?.querySelector<HTMLElement>(`[data-question-index="${i + 1}"] [data-option]`)?.focus();
+        else if (!batch || q.multiSelect) parent?.querySelector<HTMLElement>(`[data-option="${n}"]`)?.focus({ preventScroll: true });
       }
-      const label = q.options[n - 1].label;
-      pick(q, label);
-      const row = cardRef.current?.querySelector<HTMLElement>(`[data-question-index="${qi}"] button[data-option="${n}"]`);
-      if (q.multiSelect) row?.focus({ preventScroll: true });
-      else focusQuestion(qi + 1);
       return;
     }
     // Any other letter is the start of a typed reply: it goes to the composer, letter included.
@@ -240,11 +238,17 @@ export function InteractiveQuestionCard({
     }
   }
 
-  const targets = sendTargets ?? [];
-
-  const hint = questions.length > 0
-    ? `1–${Math.min(9, Math.max(...questions.map((q) => q.options.length + 1)))} pick · ⏎ send · Esc type instead`
-    : "";
+  const count = questions.length;
+  const reviewing = review || jump;
+  const position = index + 1;
+  const progress = review ? choices.filter(v => v.length).length : position;
+  const action = batch && !review ? (editing || position === count ? "Review" : "Next") :
+    submitError ? "Retry send" : submitLabel ?? (batch ? "Send answers" : "Send answer");
+  const canAct = batch && !review ? choices[index]?.length : allAnswered;
+  // The chevron sits beside a button that sends, never beside Next or Review.
+  const targets = batch && !review ? [] : sendTargets ?? [];
+  const status = jump ? "All questions" : review ? `Review answers. ${progress} of ${count} answered.`
+    : batch ? `Decision ${position} of ${count}. ${current.question}` : "";
 
   return (
     <div
@@ -255,182 +259,224 @@ export function InteractiveQuestionCard({
       role="group"
       aria-label={questions.length === 1 ? "Decision needed" : `${questions.length} decisions needed`}
       onKeyDown={onKeyDown}
-      className="mt-4 scroll-mt-3 overflow-hidden rounded-xl bg-surface-raised ring-1 ring-attention focus:outline-none"
+      onClickCapture={event => {
+        if (!threadCard || !event.detail) return;
+        const prev = lastTap.current;
+        const now = performance.now();
+        const { clientX: x, clientY: y } = event;
+        // A fast second tap can land on a new control under the same fingertip.
+        if (prev && now - prev.at < 350 && Math.hypot(x - prev.x, y - prev.y) < 24 &&
+            (event.target as Element).closest("[data-submit], button[data-send-menu]")) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        lastTap.current = { x, y, at: now };
+      }}
+      className={`mt-3 scroll-mt-3 touch-manipulation rounded-xl focus:outline-none ${folded ? "" : "bg-surface-raised hairline"}`}
     >
-      <div className="flex h-10 items-center justify-between gap-2 bg-attention-tint px-4">
-        <div className="flex items-center gap-2 text-meta font-semibold text-fg">
-          <HelpCircle className="h-4 w-4 text-attention" aria-hidden />
-          <span>{questions.length === 1 ? "Decision needed" : `${questions.length} decisions`}</span>
-        </div>
-        {recommendations.length > 0 && (
-          <button
-            type="button"
-            disabled={busy || submitting}
-            aria-disabled={!canFillRecommended || undefined}
-            onClick={fillRecommended}
-            title="Fill unanswered questions with recommended choices"
-            className="btn btn-ghost btn-sm text-meta aria-disabled:opacity-40"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-accent-fg" aria-hidden />
-            Fill recommended
+      <div className="flex min-h-[44px] items-center gap-1 px-3 text-meta font-medium">
+        <HelpCircle className="mr-1 size-4 shrink-0 text-attention" aria-hidden />
+        <span className="mr-auto text-fg-2">{folded ? "Decision needed" : review ? "Review" : threadCard ? "Decision" : "Questions"}</span>
+        {batch && !folded && (
+          <button type="button" className="flex min-h-[44px] items-center gap-1 rounded-md px-2 tabular-nums text-fg-2 hover:text-fg"
+            aria-expanded={jump} aria-label={`Questions, ${progress} of ${count}`}
+            onClick={toggleJump}>
+            {progress} of {count}
+            <ChevronDown className={`size-3.5 ${jump ? "rotate-180" : ""}`} />
           </button>
         )}
+        {threadCard && (
+          <button type="button" aria-label={folded ? "Resume decisions" : "Collapse decisions"} aria-expanded={!folded}
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-md text-fg-2 hover:text-fg"
+            onClick={() => { setFolded(!folded); setJump(false); }}>
+            {folded ? <>Resume <ChevronDown className="size-4" /></> : <ChevronUp className="size-4" />}
+          </button>
+        )}
+        {!threadCard && questions.some(q => q.options.some(o => o.recommended)) && <button type="button" disabled={disabled || !canFill} className="btn btn-ghost btn-sm" onClick={fillRecommended}>Fill recommended</button>}
       </div>
 
-      <div className="space-y-4 p-4">
-        {questions.map((q, qIdx) => {
-          const picks = selected[q.id] ?? [];
-          const otherSelected = picks.includes(OTHER_KEY);
-          const questionLabelId = `${cardId}-${qIdx}`;
-          const otherNumber = q.options.length + 1;
-          return (
-            <div key={q.id} role="group" aria-labelledby={questionLabelId} data-question-index={qIdx} className="space-y-2">
-              <div id={questionLabelId} className="break-words text-ui font-medium leading-snug text-fg">
-                {questions.length > 1 ? `${qIdx + 1}. ` : ""}
-                {q.question}
-                {q.multiSelect && <span className="ml-1.5 text-caption font-normal text-fg-3">(select all that apply)</span>}
-              </div>
+      <div className="activity-body" data-expanded={!folded} inert={folded}>
+        <div className="min-h-0 overflow-hidden">
+        <span role="status" aria-atomic="true" className="sr-only">{status}</span>
+        {reviewing ? (
+          <div key={jump ? "list" : "review"} tabIndex={-1} data-review aria-label={jump ? "All questions" : "Review answers"} role="group" className="thin-scroll scroll-chain mx-2 max-h-[46dvh] overflow-y-auto rounded-lg">
+            {questions.map((q, i) => (
+              <button type="button" key={q.id} data-jump disabled={disabled} aria-current={jump && i === index ? "step" : undefined}
+                onClick={e => {
+                  if (review) reviewScroll.current = e.currentTarget.parentElement?.scrollTop ?? 0;
+                  navigate(i, review);
+                }}
+                className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-meta text-fg-2 hover:bg-surface-hover aria-current:bg-surface-hover">
+                <span className="w-5 shrink-0 text-center tabular-nums text-fg-3">{i + 1}</span>
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <span className="block truncate" title={q.question}>{q.question}</span>
+                  {choices[i].length ? <span className="block font-medium text-fg">{choices[i].join(", ")}</span>
+                    : <span className="text-attention">Unanswered</span>}
+                </span>
+                <span className="text-accent-fg">{choices[i].length ? "Edit" : "Choose"}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+        <div className="space-y-4 px-3 pb-2">
+          {questions.map((q, qIdx) => {
+            if (threadCard && qIdx !== index) return null;
+            const picks = selected[q.id] ?? [];
+            const otherSelected = picks.includes(OTHER_KEY);
+            const questionLabelId = `${cardId}-${qIdx}`;
+            const otherNumber = q.options.length + 1;
+            return (
+              <div key={q.id} role="group" aria-labelledby={questionLabelId} data-question-index={qIdx} className="space-y-2">
+                <div id={questionLabelId} className="pb-1 text-base font-medium leading-snug text-fg [overflow-wrap:anywhere]">
+                  {!threadCard && questions.length > 1 ? `${qIdx + 1}. ` : ""}
+                  {q.question}
+                  {q.multiSelect && <span className="ml-1.5 text-caption font-normal text-fg-3">(select all that apply)</span>}
+                </div>
 
-              <div className="space-y-1.5">
-                {q.options.map((opt, oIdx) => {
-                  const active = picks.includes(opt.label);
-                  return (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      data-option={oIdx + 1}
-                      disabled={busy || submitting}
-                      aria-pressed={active}
-                      aria-keyshortcuts={oIdx < 9 ? String(oIdx + 1) : undefined}
-                      onClick={() => pick(q, opt.label)}
-                      className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors motion-reduce:transition-none sm:min-h-0 ${
-                        active ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised hover:bg-surface-hover"
-                      }`}
-                    >
-                      <OptionMark index={oIdx + 1} active={active} multi={Boolean(q.multiSelect)} />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="min-w-0 break-words text-ui font-medium text-fg">{opt.label}</span>
-                          {opt.recommended && (
-                            <span className="rounded-full bg-surface-overlay px-2 py-0.5 text-caption font-semibold text-fg hairline">
-                              Recommended
-                            </span>
+                <div className="space-y-1.5">
+                  {q.options.map((opt, oIdx) => {
+                    const active = picks.includes(opt.label);
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        data-option={oIdx + 1}
+                        disabled={busy || submitting}
+                        aria-pressed={active}
+                        aria-keyshortcuts={oIdx < 9 ? String(oIdx + 1) : undefined}
+                        onClick={() => choose(q, opt.label)}
+                        className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors motion-reduce:transition-none ${
+                          active ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised hover:bg-surface-hover"
+                        }`}
+                      >
+                        <OptionMark index={oIdx + 1} active={active} multi={Boolean(q.multiSelect)} />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="min-w-0 [overflow-wrap:anywhere] text-ui font-medium text-fg">{opt.label}</span>
+                            {opt.recommended && (
+                              <span className="rounded-full text-caption font-medium text-accent-fg">
+                                Recommended
+                              </span>
+                            )}
+                          </span>
+                          {opt.reason && (
+                            <span className="mt-0.5 block text-meta leading-snug text-fg-2 [overflow-wrap:anywhere]">{opt.reason}</span>
                           )}
                         </span>
-                        {opt.reason && (
-                          <span className="mt-0.5 block break-words text-meta leading-snug text-fg-3">{opt.reason}</span>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
 
-                {/* A typed answer: always there, so choosing it never grows the card. */}
-                <label
-                  className={`flex min-h-[44px] w-full cursor-text items-center gap-2.5 rounded-lg border px-3 transition-colors motion-reduce:transition-none sm:min-h-[40px] ${
-                    otherSelected ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised"
-                  }`}
-                >
-                  <OptionMark index={otherNumber} active={otherSelected && Boolean(customText[q.id]?.trim())} multi={Boolean(q.multiSelect)} />
-                  <input
-                    type="text"
-                    disabled={busy || submitting}
-                    aria-label={`Your own answer to ${q.question}`}
-                    aria-keyshortcuts={otherNumber <= 9 ? String(otherNumber) : undefined}
-                    placeholder="Or type your own answer"
-                    value={customText[q.id] ?? ""}
-                    onFocus={() => { if (!otherSelected && !q.multiSelect) pick(q, OTHER_KEY); }}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      updateDraft((prev) => {
-                        const current = prev.selected[q.id] ?? [];
-                        const withOther = current.includes(OTHER_KEY) ? current : q.multiSelect ? [...current, OTHER_KEY] : [OTHER_KEY];
-                        return {
-                          selected: { ...prev.selected, [q.id]: withOther },
-                          customText: { ...prev.customText, [q.id]: val }
-                        };
-                      });
-                    }}
-                    className="h-9 min-w-0 flex-1 bg-transparent text-ui text-fg placeholder:text-fg-3 focus:outline-none"
-                  />
-                </label>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* One line, whatever it says: sending, an error or the key hint never move the card. */}
-      <div className="flex h-12 items-center justify-between gap-3 border-t border-hairline px-4">
-        <p
-          role={submitError ? "alert" : "status"}
-          className={`min-w-0 truncate text-meta ${submitError ? "text-danger-fg" : "text-fg-3"}`}
-          title={submitError ?? undefined}
-        >
-          {submitError
-            ? `${submitError} Your choices are still here.`
-            : submitting
-              ? sendingTo ? `Sending to ${sendingTo}…` : "Sending…"
-              : <span className="pointer-coarse:hidden">{hint}</span>}
-        </p>
-        <div className="flex shrink-0 items-center gap-2">
-          {secondaryAction}
-          <div className="flex items-stretch">
-            <button
-              type="button"
-              data-submit
-              disabled={!allAnswered || (busy && !submitting)}
-              aria-disabled={submitting || undefined}
-              onClick={() => void handleSubmit()}
-              className={`btn btn-primary btn-sm min-h-[44px] sm:min-h-0 ${targets.length > 0 ? "rounded-r-none" : ""}`}
-            >
-              <Send className="h-3.5 w-3.5" aria-hidden />
-              {submitError ? "Retry send" : submitLabel ?? (questions.length === 1 ? "Send answer" : "Send answers")}
-            </button>
-            {targets.length > 0 && (
-              <Popover.Root>
-                <Popover.Trigger asChild>
-                  <button
-                    type="button"
-                    data-send-menu
-                    disabled={!allAnswered || busy || submitting}
-                    aria-label="Send and continue on another engine"
-                    title="Send and continue on another engine"
-                    aria-haspopup="menu"
-                    onClick={(e) => {
-                      // A real menu on the Mac and the iPhone; the page's own in a browser.
-                      const opened = showNativeMenuFrom(
-                        e.currentTarget,
-                        [
-                          { label: "Send and continue on", disabled: true },
-                          ...targets.map((t) => ({ label: sendTargetLabel(t), run: () => void handleSubmit(t) }))
-                        ],
-                        { phone: true }
-                      );
-                      if (opened) e.preventDefault();
-                    }}
-                    className="btn btn-primary btn-sm min-h-[44px] min-w-[44px] rounded-l-none border-l border-surface-canvas/30 !px-0 sm:min-h-0 sm:min-w-[30px]"
+                  {/* A typed answer: always there, so choosing it never grows the card. */}
+                  <label
+                    className={`flex min-h-[44px] w-full cursor-text items-center gap-2.5 rounded-lg border px-2.5 transition-colors motion-reduce:transition-none focus-within:border-accent-fg ${
+                      otherSelected ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised"
+                    }`}
                   >
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                  </button>
-                </Popover.Trigger>
-                <Popover.Portal>
-                  <Popover.Content side="top" align="end" sideOffset={6} data-send-menu className="menu anim-pop w-64">
-                    <div className="menu-label">Send and continue on</div>
-                    {targets.map((t) => (
-                      <Popover.Close asChild key={t.agent}>
-                        <button type="button" data-send-target={t.agent} className="menu-item" onClick={() => void handleSubmit(t)}>
-                          <AgentIcon agentId={t.agent} size={16} />
-                          <span className="min-w-0 flex-1 truncate">{t.name}</span>
-                          {t.usage && <span className="shrink-0 text-meta tabular-nums text-fg-3">{t.usage}</span>}
-                        </button>
-                      </Popover.Close>
-                    ))}
-                  </Popover.Content>
-                </Popover.Portal>
-              </Popover.Root>
-            )}
+                    <OptionMark index={otherNumber} active={otherSelected && Boolean(customText[q.id]?.trim())} multi={Boolean(q.multiSelect)} />
+                    <input
+                      type="text"
+                      disabled={busy || submitting}
+                      aria-label={`Your own answer to ${q.question}`}
+                      aria-keyshortcuts={otherNumber <= 9 ? String(otherNumber) : undefined}
+                      placeholder="Write my own answer"
+                      value={customText[q.id] ?? ""}
+                      onClick={() => { if (!otherSelected && customText[q.id]?.trim()) pick(q, OTHER_KEY); }}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateDraft((prev) => {
+                          const current = prev.selected[q.id] ?? [];
+                          const withOther = current.includes(OTHER_KEY) ? current : q.multiSelect ? [...current, OTHER_KEY] : [OTHER_KEY];
+                          return {
+                            ...prev,
+                            selected: { ...prev.selected, [q.id]: withOther },
+                            customText: { ...prev.customText, [q.id]: val }
+                          };
+                        });
+                      }}
+                      className="h-9 min-w-0 flex-1 bg-transparent text-base sm:text-ui text-fg placeholder:text-fg-3 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        )}
+
+        {submitError && <p role="alert" className="px-3 text-meta text-danger-fg">{submitError}</p>}
+        <div className="flex min-h-14 flex-wrap items-center justify-between gap-1 px-3 pb-1">
+          {jump ? (
+            <button type="button" className="btn btn-ghost min-h-[44px]" onClick={toggleJump}>Back</button>
+          ) : batch && canFill ? (
+            <button type="button" className="min-h-[44px] rounded-md text-meta font-medium text-accent-fg hover:underline"
+              disabled={disabled} onClick={fillRecommended}>Fill recommended</button>
+          ) : batch && !review && index > 0 ? (
+            <button type="button" className="btn btn-ghost min-h-[44px]" onClick={() => navigate(editing ? -1 : index - 1)}>Back</button>
+          ) : <span className="hidden text-meta text-fg-3 sm:pointer-fine:inline">
+            {review ? (allAnswered ? "Enter to send" : "Choose the missing answers") : "Number to pick · Esc to type"}
+          </span>}
+          <div className="ml-auto flex items-center gap-2">
+            {secondaryAction}
+            {jump ? <button type="button" className="btn btn-ghost min-h-[44px]" onClick={() => navigate(-1)}>Review</button> :
+            <div className="flex items-stretch">
+              <button
+                type="button"
+                data-submit
+                disabled={!canAct || disabled}
+                onClick={() => batch && !review ? advance() : void handleSubmit()}
+                className={`btn btn-primary min-h-[44px] sm:pointer-fine:min-h-9 ${targets.length > 0 ? "rounded-r-none" : ""}`}
+              >
+                {submitting ? (sendingTo ? `Sending to ${sendingTo}…` : "Sending…") : action}
+                {batch && !review ? <ArrowRight className="size-3.5" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
+              </button>
+              {targets.length > 0 && (
+                <Popover.Root>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      data-send-menu
+                      disabled={!canAct || disabled}
+                      aria-label="Send and continue on another engine"
+                      title="Send and continue on another engine"
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        // A real menu on the Mac and the iPhone; the page's own in a browser.
+                        const opened = showNativeMenuFrom(
+                          e.currentTarget,
+                          [
+                            { label: "Send and continue on", disabled: true },
+                            ...targets.map((t) => ({ label: sendTargetLabel(t), run: () => void handleSubmit(t) }))
+                          ],
+                          { phone: true }
+                        );
+                        if (opened) e.preventDefault();
+                      }}
+                      className="btn btn-primary min-h-[44px] min-w-[44px] rounded-l-none border-l border-surface-canvas/30 !px-0 sm:pointer-fine:min-h-9 sm:pointer-fine:min-w-[30px]"
+                    >
+                      <ChevronDown className="size-3.5" aria-hidden />
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content side="top" align="end" sideOffset={6} data-send-menu className="menu anim-pop w-64">
+                      <div className="menu-label">Send and continue on</div>
+                      {targets.map((t) => (
+                        <Popover.Close asChild key={t.agent}>
+                          <button type="button" data-send-target={t.agent} className="menu-item" onClick={() => void handleSubmit(t)}>
+                            <AgentIcon agentId={t.agent} size={16} />
+                            <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                            {t.usage && <span className="shrink-0 text-meta tabular-nums text-fg-3">{t.usage}</span>}
+                          </button>
+                        </Popover.Close>
+                      ))}
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+              )}
+            </div>}
           </div>
+        </div>
         </div>
       </div>
     </div>

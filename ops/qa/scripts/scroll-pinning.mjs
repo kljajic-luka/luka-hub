@@ -36,6 +36,14 @@ export default async function ({ page, width, theme, assert, control, record }) 
 
   const main = `document.querySelector('main[aria-label="Conversation"]')`;
   const turn = `[...document.querySelectorAll("article[data-message-id]")].find((el) => !${JSON.stringify(before)}.includes(el.dataset.messageId))`;
+  await page.waitFor("[data-prompt-key]", 10_000);
+  await control("a new prompt starts at the reading edge", async () => {
+    const top = await page.evaluate(`(() => {
+      const row = [...document.querySelectorAll("[data-user-prompt]")].at(-1);
+      return row.getBoundingClientRect().top - ${main}.getBoundingClientRect().top;
+    })()`);
+    assert.ok(Math.abs(top - 16) < 1, `prompt started at ${top}px`);
+  });
   const tallBy = Date.now() + 40_000;
   while (!(await page.evaluate(`(() => { const t = ${turn}; return Boolean(t) && t.getBoundingClientRect().height > ${main}.clientHeight + 500; })()`))) {
     assert.ok(Date.now() < tallBy, "the streaming turn grew taller than the thread");
@@ -44,12 +52,17 @@ export default async function ({ page, width, theme, assert, control, record }) 
 
   if (theme === "dark") {
     // Two seconds following, then the same intent a 400 px wheel gives, then holding still.
-    await page.evaluate(`(() => { setTimeout(() => { const m = ${main}; m.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true })); m.scrollBy(0, -400); }, 2000); return true; })()`);
-    await record("scroll-up", { seconds: 7, fps: 12, selector: 'main[aria-label="Conversation"]' });
+    // Without --record, record() returns immediately. Always await the gesture
+    // before measuring the detached reader, even in a screenshots-only run.
+    await Promise.all([
+      record("scroll-up", { seconds: 7, fps: 12, selector: 'main[aria-label="Conversation"]' }),
+      page.sleep(2000).then(() => page.evaluate(`(() => { const m = ${main}; m.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true })); m.scrollBy(0, -400); return true; })()`))
+    ]);
   } else {
     const at = await page.evaluate(`(() => { const r = ${main}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     await page.wheel(at.x, at.y, -400);
   }
+  await page.waitFor('button[aria-label="Jump to latest"]', 1000);
   await page.sleep(600);
 
   await control("scrolled up while streaming: Jump to latest shows and the top line holds still", async () => {

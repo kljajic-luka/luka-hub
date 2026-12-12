@@ -2,43 +2,23 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "../src/components/Markdown.tsx";
-import { BASE_CHARS_PER_MS, CATCH_UP_MS, nextReveal } from "../src/hooks/useSmoothText.ts";
+import { appendedLength } from "../src/hooks/useProseReveal.ts";
+import { maskStreamingHubQuestions } from "../src/utils/streamReducer.ts";
 
-describe("streamed-text word buffer (ADR 0048 C2)", () => {
-  const text = "The cache key hashes the whole repository so any commit invalidates it. ";
-
-  it("releases whole words only", () => {
-    for (let shown = 0, dt = 7; shown < text.length; dt += 3) {
-      const next = nextReveal(shown, text, dt);
-      expect(next).toBeGreaterThan(shown);
-      expect(/\s/.test(text[next - 1]!), `boundary at ${next}`).toBe(true);
-      shown = next;
+describe("paint-only prose reveal", () => {
+  it("never holds a partial word, multibyte text or a long burst", () => {
+    for (const suffix of ["Provera", "👋Želim", "a".repeat(20000)]) {
+      expect(appendedLength("Hi", "Hi" + suffix)).toBe(suffix.length);
     }
   });
-
-  it("holds a word that is still arriving", () => {
-    expect(nextReveal(0, "Hello wor", 1000)).toBe(6);
-    expect(nextReveal(6, "Hello wor", 1000)).toBe(6);
-    expect(nextReveal(6, "Hello world ", 16)).toBe(12);
+  it("leaves unchanged history, repaired blocks and replacement snapshots alone", () => {
+    for (const next of ["Hello", "Hell", "New answer", "Hel lo"]) expect(appendedLength("Hello", next)).toBe(0);
   });
-
-  it("goes at about one word per 10 ms when the buffer is small", () => {
-    const shown = nextReveal(0, text, 16);
-    expect(shown).toBeLessThanOrEqual(Math.ceil(BASE_CHARS_PER_MS * 16) + 12);
-    expect(shown).toBeGreaterThan(0);
-  });
-
-  it("catches up so a big chunk drains within the catch-up window", () => {
-    const big = "word ".repeat(2000);
-    let shown = 0;
-    let elapsed = 0;
-    while (shown < big.length && elapsed < 2000) {
-      shown = nextReveal(shown, big, 16);
-      elapsed += 16;
+  it("keeps the structured payload invisible at every chunk boundary", () => {
+    const fence = '```hub-questions\n{"questions":[{"text":"private"}]}\n```';
+    for (let i = 0; i <= fence.length; i++) {
+      expect(maskStreamingHubQuestions("Ready\n" + fence.slice(0, i), true).displayText).not.toContain("{");
     }
-    expect(shown).toBe(big.length);
-    // Geometric catch-up: most of it is out after one window.
-    expect(nextReveal(0, big, CATCH_UP_MS)).toBe(big.length);
   });
 });
 
