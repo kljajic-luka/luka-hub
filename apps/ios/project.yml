@@ -47,6 +47,33 @@ targets:
         PRODUCT_NAME: LukaHubWidget
         INFOPLIST_FILE: LukaHubWidget/Info.plist
         SKIP_INSTALL: YES
+  # Unit tests for the native composer's rules (ADR 0048 F4).
+  LukaHubTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LukaHubTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kljajicluka.lukahub.tests
+        GENERATE_INFOPLIST_FILE: YES
+        # The app's product is "Luka Hub", not the target's name.
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Luka Hub.app/Luka Hub"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: LukaHub
+  # Simulator checks against a throwaway QA hub: `node ops/qa/iphone-sim.mjs` (ADR 0048 F4).
+  LukaHubUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: LukaHubUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kljajicluka.lukahub.uitests
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: LukaHub
 schemes:
   LukaHub:
     build:
@@ -55,5 +82,10 @@ schemes:
         LukaHubWidget: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - LukaHubTests
+        - LukaHubUITests
     archive:
       config: Release

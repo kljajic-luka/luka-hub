@@ -5,7 +5,7 @@ import WebKit
 
 /// Owns the one WKWebView showing the hub, Tailscale/network recovery, deep links, and JS bridges.
 @MainActor
-final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
   @Published var loadError: String?
   @Published var isLoading = true
   @Published var isSlowLoading = false
@@ -21,6 +21,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   let webView: WKWebView
   let bridge = VoiceBridge()
   let appBridge = AppBridge()
+  /// The native message bar above the keyboard (ADR 0048 F4).
+  let composer = ComposerModel()
 
   private let pathMonitor = NWPathMonitor()
   private var isPathSatisfied = true
@@ -56,6 +58,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     bridge.webView = webView
     bridge.openSettings = { [weak self] in self?.showSettings = true }
     appBridge.onFirstPaint = { [weak self] in self?.hasPainted = true }
+    composer.webView = webView
+    appBridge.onComposer = { [weak self] cmd, body in self?.composer.handle(cmd, body) }
     appBridge.onTheme = { [weak self] theme in
       HubSettings.lastTheme = theme
       if self?.theme != theme { self?.theme = theme }
@@ -67,10 +71,22 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     settingsGesture.cancelsTouchesInView = false
     webView.addGestureRecognizer(settingsGesture)
 
+    // Sees every touch on the page without taking it (see `gestureRecognizer(_:shouldReceive:)`).
+    let touchWatcher = UIPanGestureRecognizer(target: self, action: #selector(onWatchedPan(_:)))
+    touchWatcher.cancelsTouchesInView = false
+    touchWatcher.delaysTouchesBegan = false
+    touchWatcher.delaysTouchesEnded = false
+    touchWatcher.delegate = self
+    webView.addGestureRecognizer(touchWatcher)
+
     for name in AppBridge.accessibilityNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(accessibilityChanged(_:)), name: name, object: nil)
     }
     NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged(_:)), name: UserDefaults.didChangeNotification, object: nil)
+    for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification,
+                 UIResponder.keyboardDidHideNotification, UIResponder.keyboardDidChangeFrameNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved(_:)), name: name, object: nil)
+    }
 
     startPathMonitor()
     SigningInfo.scheduleExpiryReminderIfNeeded()
@@ -86,6 +102,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     controller.removeAllUserScripts()
     controller.addUserScript(AppBridge.themeScript)
     controller.addUserScript(AppBridge.notifyScript)
+    // The way back: `defaults write com.kljajicluka.lukahub webComposer -bool YES` keeps the page's own composer.
+    if !UserDefaults.standard.bool(forKey: "webComposer") { controller.addUserScript(ComposerModel.capabilityScript) }
     controller.addUserScript(WKUserScript(
       source: AppBridge.accessibilitySource(AppBridge.accessibilityFlags()),
       injectionTime: .atDocumentStart,
@@ -112,6 +130,51 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     webView.evaluateJavaScript(AppBridge.soundsSource(on), completionHandler: nil)
   }
   private var sentSounds = HubSettings.soundsEnabled
+
+  /// The keyboard resizes the web view: the room the page leaves for the composer changes
+  /// with it. Dragging the thread down also puts the keyboard away, following the finger.
+  @objc private func keyboardMoved(_ note: Notification) {
+    if note.name == UIResponder.keyboardWillShowNotification { Self.makeScrollersDismissKeyboard(in: webView, isRoot: true) }
+    composer.remeasure()
+  }
+
+  /// A thread too short to scroll has no scroller to carry the keyboard away: there, a
+  /// plain downward drag on the page dismisses it.
+  @objc private func onWatchedPan(_ gesture: UIPanGestureRecognizer) {
+    guard gesture.state == .ended, composer.isFocused, !pageHasScroller else { return }
+    let move = gesture.translation(in: webView)
+    if move.y > 60, abs(move.x) < move.y { composer.blur() }
+  }
+
+  private var pageHasScroller = false
+
+  nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    MainActor.assumeIsolated {
+      // At touch-down, so the scroller under the finger has the mode before it starts to pan.
+      if composer.isFocused { pageHasScroller = Self.makeScrollersDismissKeyboard(in: webView, isRoot: true) }
+    }
+    return true
+  }
+
+  nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                                     shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    true
+  }
+
+  /// The page scrolls inside its own scrollers, which WebKit backs with scroll views below
+  /// the web view. Each gets the system's interactive keyboard dismissal, so dragging the
+  /// thread down into the keyboard carries it away with the finger. Returns whether the page
+  /// has a scroller that can move (the web view's own scroll view never does here).
+  @discardableResult
+  private static func makeScrollersDismissKeyboard(in view: UIView, isRoot: Bool = false) -> Bool {
+    var found = false
+    if let scroll = view as? UIScrollView {
+      scroll.keyboardDismissMode = .interactive
+      if !isRoot, scroll.isScrollEnabled, scroll.contentSize.height > scroll.bounds.height + 1 { found = true }
+    }
+    for sub in view.subviews where makeScrollersDismissKeyboard(in: sub) { found = true }
+    return found
+  }
 
   /// A Settings → Accessibility change reaches the open page at once, without a reload (ADR 0048 E2).
   @objc private func accessibilityChanged(_ note: Notification) {
@@ -273,6 +336,11 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
       pendingDeepLink = nil
       dispatchDeepLink(pending)
     }
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    // A new document: the old page's composer state is gone with it.
+    composer.pageDidStartLoading()
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

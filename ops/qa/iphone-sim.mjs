@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+/* global console, fetch */
+/**
+ * Runs the iPhone app's simulator checks against a throwaway QA hub (ADR 0048 F4/F5).
+ *
+ *   node ops/qa/iphone-sim.mjs                       every UI test
+ *   node ops/qa/iphone-sim.mjs --only ComposerUITests/test04_twentyKeyboardCyclesKeepTheThreadOnTheBar
+ *   node ops/qa/iphone-sim.mjs --unit                the unit tests only (no hub)
+ *   node ops/qa/iphone-sim.mjs --device "iPhone 17" --out /tmp/shots --appearance dark
+ *
+ * What it does: builds the web app if stale, boots this checkout's hub on a free port with
+ * sample data and a replayed Antigravity stream (no real agent runs), builds the app for
+ * testing, lets the scratch build load plain http from this Mac (`NSAllowsLocalNetworking`,
+ * never committed), and runs XCUITest on a simulator of its own. Screenshots land in --out.
+ * It never touches the live hub or a real device.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
+import { writeLongStream } from "./fixtures/longStream.mjs";
+
+const BUNDLE_ID = "com.kljajicluka.lukahub";
+const DEFAULT_DEVICE = "LukaHub-QA";
+
+function parseArgs(argv) {
+  const o = { only: [], unit: false, device: DEFAULT_DEVICE, out: null, derived: path.join(os.tmpdir(), "luka-hub-ios-dd") };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    const next = () => argv[(i += 1)];
+    if (a === "--only") o.only.push(next());
+    else if (a === "--unit") o.unit = true;
+    else if (a === "--device") o.device = next();
+    else if (a === "--out") o.out = path.resolve(next());
+    else if (a === "--derived") o.derived = path.resolve(next());
+    else if (a === "--appearance") o.appearance = next();
+    else if (a === "--help" || a === "-h") o.help = true;
+    else throw new Error(`Unknown option ${a}`);
+  }
+  return o;
+}
+
+function sh(cmd, args, opts = {}) {
+  return execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
+}
+
+/** The simulator's UDID: an existing device by name or UDID, else a new iPhone 17 named `name`. */
+function ensureDevice(name) {
+  const devices = Object.values(JSON.parse(sh("xcrun", ["simctl", "list", "devices", "available", "-j"])).devices).flat();
+  const found = devices.find((d) => d.udid === name || d.name === name);
+  if (found) return found.udid;
+  if (name !== DEFAULT_DEVICE) throw new Error(`No available simulator named ${name}.`);
+  return sh("xcrun", ["simctl", "create", name, "iPhone 17"]).trim();
+}
+
+function patchForLocalHttp(app) {
+  const plist = path.join(app, "Info.plist");
+  const buddy = (c) => spawnSync("/usr/libexec/PlistBuddy", ["-c", c, plist]);
+  buddy("Add :NSAppTransportSecurity dict");
+  buddy("Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true");
+  const widget = path.join(app, "PlugIns", "LukaHubWidget.appex");
+  if (fs.existsSync(widget)) sh("codesign", ["-f", "-s", "-", widget]);
+  sh("codesign", ["-f", "-s", "-", app]);
+}
+
+async function main() {
+  const o = parseArgs(process.argv.slice(2));
+  if (o.help) {
+    console.log(fs.readFileSync(import.meta.filename, "utf8").split("*/")[0]);
+    return 0;
+  }
+  const out = o.out ?? fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-iphone-sim-"));
+  fs.mkdirSync(out, { recursive: true });
+  const udid = ensureDevice(o.device);
+  const project = path.join(ROOT, "apps", "ios", "LukaHub.xcodeproj");
+  const xcode = (args) =>
+    spawnSync("xcodebuild", ["-project", project, "-scheme", "LukaHub", "-destination", `id=${udid}`, "-derivedDataPath", o.derived, ...args], {
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+      env: process.env
+    });
+
+  console.log(`iphone-sim: simulator ${udid}, proof in ${out}`);
+  const build = xcode(["build-for-testing"]);
+  fs.writeFileSync(path.join(out, "xcodebuild-build.log"), `${build.stdout}\n${build.stderr}`);
+  if (build.status !== 0) {
+    console.error(build.stdout.split("\n").filter((l) => /error:|BUILD FAILED/.test(l)).slice(0, 30).join("\n"));
+    throw new Error(`The iPhone build failed; see ${path.join(out, "xcodebuild-build.log")}`);
+  }
+  console.log("iphone-sim: app and tests built");
+
+  let hub = null;
+  const env = { ...process.env };
+  const only = [...o.only];
+  if (o.unit) {
+    only.push("LukaHubTests");
+  } else {
+    console.log(`iphone-sim: web build ${ensureBuild(out)}`);
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-iphone-qa-"));
+    const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: 900, wordsPerSecond: 8 });
+    hub = await bootHub(scratch, { agyReplay });
+    const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
+    patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"));
+    spawnSync("xcrun", ["simctl", "boot", udid]);
+    sh("xcrun", ["simctl", "bootstatus", udid, "-b"]);
+    spawnSync("xcrun", ["simctl", "ui", udid, "appearance", o.appearance === "dark" ? "dark" : "light"]);
+    // A clean app each run: no drafts or last thread from an earlier run.
+    spawnSync("xcrun", ["simctl", "uninstall", udid, BUNDLE_ID]);
+    env.TEST_RUNNER_QA_HUB_URL = hub.base;
+    env.TEST_RUNNER_QA_THREADS = threads.map((t) => `${t.title}=${t.id}`).join("|");
+    env.TEST_RUNNER_QA_SHOTS_DIR = out;
+    console.log(`iphone-sim: QA hub at ${hub.base}`);
+  }
+
+  try {
+    const args = ["test-without-building", "-parallel-testing-enabled", "NO"];
+    for (const t of only) args.push("-only-testing", t.includes("/") && !t.startsWith("LukaHub") ? `LukaHubUITests/${t}` : t);
+    if (!o.unit && only.length === 0) args.push("-only-testing", "LukaHubUITests");
+    const run = spawnSync("xcodebuild", ["-project", project, "-scheme", "LukaHub", "-destination", `id=${udid}`, "-derivedDataPath", o.derived, ...args], {
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+      env
+    });
+    const log = `${run.stdout}\n${run.stderr}`;
+    fs.writeFileSync(path.join(out, "xcodebuild-test.log"), log);
+    const lines = log.split("\n").filter((l) => /Test Case .*(passed|failed)|error:|F[45]-PROOF|XCTAssert|timed out|Executed \d+ tests/.test(l));
+    console.log(lines.join("\n"));
+    console.log(run.status === 0 ? "iphone-sim: PASS" : `iphone-sim: FAIL (see ${path.join(out, "xcodebuild-test.log")})`);
+    return run.status ?? 1;
+  } finally {
+    hub?.child.kill("SIGKILL");
+  }
+}
+
+main().then(
+  (code) => process.exit(code),
+  (err) => {
+    console.error(err.message);
+    process.exit(1);
+  }
+);
