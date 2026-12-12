@@ -3,6 +3,23 @@ import os from "node:os";
 import path from "node:path";
 import { expandHome } from "./workspaces.js";
 
+/**
+ * Where the local capture model is by default: the Qwen3.5-9B Q4_K_M GGUF in the Hugging Face
+ * cache (`hf download unsloth/Qwen3.5-9B-GGUF Qwen3.5-9B-Q4_K_M.gguf`). "" when it isn't there.
+ */
+export function defaultLocalModelPath(home = os.homedir()): string {
+  const snapshots = path.join(home, ".cache", "huggingface", "hub", "models--unsloth--Qwen3.5-9B-GGUF", "snapshots");
+  try {
+    for (const snap of fs.readdirSync(snapshots).sort().reverse()) {
+      const file = path.join(snapshots, snap, "Qwen3.5-9B-Q4_K_M.gguf");
+      if (fs.existsSync(file)) return file;
+    }
+  } catch {
+    // No cache folder: capture reports the model as missing.
+  }
+  return "";
+}
+
 export interface ServerConfig {
   port: number;
   host: string;
@@ -81,6 +98,12 @@ export interface ServerConfig {
   whisperLanguage: string;
   whisperPrompt: string;
   whisperIdleMs: number;
+  /** Local model for walk capture (ADR 0042 decision 9): Qwen3.5-9B GGUF under llama-server. */
+  localModelPath: string;
+  llamaServerBin: string;
+  localModelIdleMs: number;
+  /** File Say-Back records into the brain (HUB_BRAIN_CAPTURE=off turns it off). */
+  brainCaptureFiling: boolean;
   voiceEnabled: boolean;
   /** ADR 0024: collectors + 07:15 morning brief run only where this is true (the Mac mini). */
   morningBrief: boolean;
@@ -297,6 +320,15 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
       const v = Number.parseInt(process.env.WHISPER_IDLE_MINUTES || "15", 10);
       return Number.isFinite(v) && v >= 0 ? v * 60_000 : 15 * 60_000;
     })(),
+    localModelPath: process.env.LOCAL_MODEL_PATH
+      ? path.resolve(expandHome(process.env.LOCAL_MODEL_PATH))
+      : defaultLocalModelPath(),
+    llamaServerBin: expandHome(process.env.LLAMA_SERVER_BIN || "llama-server"),
+    localModelIdleMs: (() => {
+      const v = Number.parseInt(process.env.LOCAL_MODEL_IDLE_MINUTES || "2", 10);
+      return Number.isFinite(v) && v >= 0 ? v * 60_000 : 2 * 60_000;
+    })(),
+    brainCaptureFiling: process.env.HUB_BRAIN_CAPTURE !== "off",
     voiceEnabled: process.env.HUB_VOICE !== "false",
     morningBrief: process.env.HUB_MORNING_BRIEF === "true",
     morningBriefTime: process.env.HUB_MORNING_BRIEF_TIME || "07:15",

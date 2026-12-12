@@ -4,6 +4,7 @@
 - Author: Claude Code
 - Decisions: [ADR 0042](../adr/0042-personal-second-brain-decisions.md), [ADR 0051](../adr/0051-unified-workspace-engineering-decisions.md) decision 5. Plan: [execution plan](2026-12-10-second-brain-execution-plan.md).
 - Use: start a hub thread in `~/projects/luka-ai-hub` (personal profile, `CLAUDE_CONFIG_DIR=~/.claude-personal`) and say "Run the kickoff in `docs/ideas/2026-12-10-second-brain-slice-2-kickoff.md`".
+- Status: run on 2026-12-12 (`feat/second-brain-slice-2-capture`); the outcome is in the execution plan's Slice 2 notes.
 
 ---
 

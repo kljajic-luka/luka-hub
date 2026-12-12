@@ -315,6 +315,8 @@ export interface ThreadRecord {
   branchSource?: "derived" | "model" | "manual" | null;
   suggestedBranch?: string | null;
   personaEngine?: PersonaEngine | null;
+  /** `brainstorm`: a walk, with the End-of-Walk Say-Back (ADR 0042). */
+  threadKind?: "execution" | "council" | "brainstorm";
   createdAt: string;
   updatedAt: string;
 }
@@ -1568,4 +1570,51 @@ export interface CommandRunRecord {
 export interface CommandIssue {
   kind: "placeholder" | "risky" | "terminal";
   reason: string;
+}
+
+/** End-of-Walk Say-Back (ADR 0042 decision 8); mirrors `apps/server/src/walkCaptureStore.ts`. */
+export type SayBackRecordType = "principle" | "decision" | "killed_idea" | "goal" | "open_question";
+
+export interface SayBackItem {
+  key: string;
+  type: SayBackRecordType;
+  stance: "confirmed" | "exploring";
+  title: string;
+  statement: string;
+  yes?: string;
+  no?: string;
+  quote: string;
+  matchScore: number;
+  confidence: number;
+  sensitivity: "local_only" | "cloud_safe";
+  provenance: "owner_voice" | "owner_text";
+  turnId: string;
+  filed?: { id: string; relPath: string; expires: string; commit?: string; revertedAt?: string };
+}
+
+export interface SayBackCard {
+  threadId: string;
+  status: "running" | "ready" | "empty" | "failed";
+  upToMessageId: string | null;
+  startedAt: string;
+  finishedAt?: string;
+  model?: string;
+  items: SayBackItem[];
+  stats: {
+    ownerTurns: number;
+    words: number;
+    voiceMinutes: number;
+    chunks: number;
+    localOnlyChunks: number;
+    rejected: Partial<Record<string, number>>;
+    seconds?: number;
+  };
+  escalationEligible?: boolean;
+  error?: string;
+}
+
+export interface SayBackState {
+  card: SayBackCard | null;
+  model: { available: boolean; running: boolean; model: string; reason?: string } | null;
+  filing: boolean;
 }

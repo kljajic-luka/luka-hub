@@ -62,7 +62,9 @@ import type {
   CommandRunRecord,
   OutcomeVerdict,
   HubUpdateState,
-  ProjectCompany
+  ProjectCompany,
+  SayBackCard,
+  SayBackState
 } from "./types.ts";
 
 const TOKEN_STORAGE_KEY = "luka_hub_token";
@@ -326,6 +328,8 @@ export async function updateThread(
     pinned?: boolean;
     archived?: boolean;
     workspaceId?: string;
+    /** The Brainstorm chip (ADR 0042). */
+    kind?: "brainstorm" | "execution";
   }
 ): Promise<ThreadRecord> {
   const data = await apiJson<{ thread: ThreadRecord }>(`/api/threads/${encodeURIComponent(id)}`, {
@@ -1142,6 +1146,8 @@ export async function* streamChat(
     threadId?: string;
     workspaceId?: string;
     mode?: ThreadMode;
+    /** Dictated, typed or pasted (ADR 0042); walk capture reads only Luka's own turns. */
+    provenance?: "owner_voice" | "owner_text" | "third_party";
     questionReply?: { messageId: string; answers: Record<string, string | string[]> };
     /** `agent` is final: mentions quoted inside the prompt do not reroute it. */
     explicitTarget?: boolean;
@@ -1897,4 +1903,27 @@ export async function decideRepoGuard(messageId: string, itemId: string, decisio
     method: "POST",
     body: JSON.stringify({ messageId, itemId, decision })
   });
+}
+
+// ---------------------------------------------------------------------------
+// End-of-Walk Say-Back (ADR 0042 decision 8)
+
+export async function fetchSayBack(threadId: string): Promise<SayBackState> {
+  return apiJson(`/api/threads/${encodeURIComponent(threadId)}/say-back`);
+}
+
+export async function startSayBack(threadId: string): Promise<SayBackCard> {
+  const data = await apiJson<{ card: SayBackCard }>(`/api/threads/${encodeURIComponent(threadId)}/say-back`, {
+    method: "POST",
+    body: "{}"
+  });
+  return data.card;
+}
+
+export async function sayBackAction(threadId: string, action: "file" | "revert", key: string): Promise<SayBackCard> {
+  const data = await apiJson<{ card: SayBackCard }>(
+    `/api/threads/${encodeURIComponent(threadId)}/say-back/${action}`,
+    { method: "POST", body: JSON.stringify({ key }) }
+  );
+  return data.card;
 }
