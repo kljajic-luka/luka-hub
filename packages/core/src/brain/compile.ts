@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import {
   BRAIN_GENERATED_DIR,
@@ -51,11 +52,19 @@ function oneLine(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-function topicIndex(topics: BrainTopic[]): string {
+/** `~/…` when the brain is under the home folder, so the text is the same on every Mac. */
+function displayDir(brainDir: string | undefined): string {
+  if (!brainDir) return "~/luka-brain";
+  const home = os.homedir();
+  return brainDir === home || brainDir.startsWith(`${home}${path.sep}`) ? `~${brainDir.slice(home.length)}` : brainDir;
+}
+
+function topicIndex(topics: BrainTopic[], brainDir?: string): string {
   if (topics.length === 0) return "";
+  const dir = displayDir(brainDir);
   return [
-    "On-demand topics (skills; load one when the turn touches it):",
-    ...topics.map((t) => `- ${skillName(t.slug)}: ${oneLine(t.description || t.title, 140)}`)
+    "On-demand topics (load one when the turn touches it: the skill if installed, else read the file):",
+    ...topics.map((t) => `- ${skillName(t.slug)} (${dir}/${t.relPath}): ${oneLine(t.description || t.title, 140)}`)
   ].join("\n");
 }
 
@@ -76,9 +85,9 @@ export function redactForGrok(text: string): string {
 }
 
 /** The core block every engine receives, already wrapped in `<user_memory_data>`. */
-export function renderCloudCore(core: string, topics: BrainTopic[]): string {
+export function renderCloudCore(core: string, topics: BrainTopic[], brainDir?: string): string {
   if (!core.trim()) return "";
-  const index = topicIndex(topics);
+  const index = topicIndex(topics, brainDir);
   return wrapUserMemory([core.trim(), index].filter(Boolean).join("\n\n"));
 }
 
@@ -107,7 +116,7 @@ export async function compileBrain(brainDir: string): Promise<CompiledBrain> {
   const [loaded, topicResult] = await Promise.all([loadBrainCore(brainDir), listCloudSafeTopics(brainDir)]);
   const issues = [...loaded.issues, ...topicResult.issues];
   const topics = topicResult.topics;
-  const cloudCore = renderCloudCore(loaded.text, topics);
+  const cloudCore = renderCloudCore(loaded.text, topics, brainDir);
 
   const files: Record<string, string> = {};
   if (cloudCore) {

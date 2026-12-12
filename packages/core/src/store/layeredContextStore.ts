@@ -492,7 +492,7 @@ export class LayeredContextStore implements ContextStore {
    */
   async readBrainCoreBlock(): Promise<{ text: string; issues: BrainIssue[] }> {
     const [loaded, topics] = await Promise.all([loadBrainCore(this.brainDir), listCloudSafeTopics(this.brainDir)]);
-    return { text: renderCloudCore(loaded.text, topics.topics), issues: [...loaded.issues, ...topics.issues] };
+    return { text: renderCloudCore(loaded.text, topics.topics, this.brainDir), issues: [...loaded.issues, ...topics.issues] };
   }
 
   /**
