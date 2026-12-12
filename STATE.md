@@ -1,9 +1,9 @@
 # State
 
-Updated: 2026-12-12T18:06:26.000Z
+Updated: 2026-12-12T18:13:59.442Z
 
 ## Done
-- **Changes slice 1 (2026-12-12, `test/changes-measure`)** Four Chrome contradictions. Frozen 125 ms, live 80 ms p95 for 25 files. ADR 0058. Stopped before production storage and UI.
+- **Changes slice 1 (2026-12-12, `test/changes-s1-verify`)** Four Chrome contradictions. Frozen 149 ms, live 78 ms p95 for 25 files. ADR 0058. Stopped before production storage and UI.
 - **Thread experience (2026-12-12, `feat/thread-decisions`)** All six slices, TX01 to TX17. Touch actions, set-aside receipts, live status, immediate prose, prompt placement and review before sending. See `docs/ideas/2026-12-12-thread-experience-plan.md`.
 - **Auto-run Start tells the truth (2026-12-12, `feat/auto-run-start-truth`):** agents plan slice a, ADR 0057. Start shows a checklist, then a run or reasons with one fix each. Queue-first sheet, Run on a finding, sweep off the click, "Queue as Auto Run". Rehearsed in dry runs on a scratch hub.
 
