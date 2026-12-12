@@ -414,6 +414,7 @@ What is still open now that F4 and F5 are merged:
 - **The iPhone simulator tests run by hand:** `node ops/qa/iphone-sim.mjs` needs Xcode and a simulator, so CI does not run them. Run it after any change in `apps/ios` or to the composer and sheet bridges.
 
 - **Live Activity from the hub (U31).** It stands still about 30 s after the app leaves the screen. To keep it moving, the hub has to send updates through APNs: a push key from Luka's Apple Developer account, `pushType: .token` in `RunActivityController`, and a sender in the hub that reuses the Lock Screen rules of `runActivity.ts`.
+- **File cards (U14):** generating, done and missing in the thread and Files list. `ops/qa/scripts/file-cards.mjs` checks the swap for all four kinds, Reduce Motion and a missing file after a content request.
 - **Long threads (U12):** newest viewport first, older rows in batches. `thread-open` enforces the 500 ms budget (88, 79 and 71 ms on CI), full mount, long tasks, reader shift and immediate rail and keyboard jumps.
 - **The native probes run by hand.** `native-probe`, `sidebar-probe` and `launch-probe` need a Mac with a window server, so CI does not run them. Run all three after any change in `apps/mac`.
 - **The native sidebar is a second document.** Find in page, Craft Lab and point-and-note see the page only, not the sidebar.

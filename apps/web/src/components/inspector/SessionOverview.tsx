@@ -1,6 +1,6 @@
 import { ChevronRight, FileCode2, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import type { ReactNode } from "react";
-import { getOutputContentUrl } from "../../api.ts";
+import { getOutputContentUrl, outputAvailable } from "../../api.ts";
 import type { RunOutputRecord } from "../../types.ts";
 import type { InspectorDetailView } from "../../utils/inspectorPrefs.ts";
 import type { ChangesSummary, ContextSummary, HealthSummary } from "../../utils/inspectorOverview.ts";
@@ -155,8 +155,9 @@ function FileChip({ output }: { output: RunOutputRecord }) {
     output.kind === "image" ? ImageIcon : output.kind === "mockup" ? FileCode2 : output.kind === "report" ? FileText : Paperclip;
   return (
     <span className="flex min-w-0 max-w-[33%] items-center gap-1">
-      {output.kind === "image" ? (
+      {output.kind === "image" && !output.missing && !output.generating ? (
         <img
+          onError={() => void outputAvailable(output.id)}
           src={getOutputContentUrl(output.id)}
           alt=""
           loading="lazy"
@@ -165,7 +166,7 @@ function FileChip({ output }: { output: RunOutputRecord }) {
       ) : (
         <Icon aria-hidden className="h-3.5 w-3.5 shrink-0" />
       )}
-      <span className="truncate">{output.filename}</span>
+      <span className={output.missing ? "truncate line-through" : "truncate"}>{output.filename}</span>
     </span>
   );
 }

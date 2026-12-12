@@ -42,6 +42,7 @@ import {
   fetchLessons,
   fetchMeWithPolicy,
   fetchOutputs,
+  outputAvailable,
   fetchResearchRuns,
   fetchReviewItems,
   fetchTelemetry,
@@ -2340,6 +2341,11 @@ export function App() {
             continue;
           }
 
+          if ((ev.type === "outputs" || ev.type === "done") && Array.isArray(ev.data.outputs) &&
+              activeWorkspaceIdRef.current === opts.workspaceId) {
+            const saved = (ev.data.outputs as RunOutputRecord[]).filter(o => !o.generating);
+            if (saved.length) setOutputs(prev => [...saved, ...prev.filter(o => o.runId !== saved[0]!.runId)]);
+          }
           const prevId = currentMsg.id;
           const res = applyStreamEventToMessage(currentMsg, ev);
           currentMsg = res.msg;
@@ -2377,6 +2383,9 @@ export function App() {
         throw err;
       } finally {
         document.removeEventListener("visibilitychange", flushIfHidden);
+        if (currentMsg.metadata?.outputs?.some(o => o.generating)) {
+          currentMsg = { ...currentMsg, metadata: { ...currentMsg.metadata, outputs: [] } };
+        }
         flushNow();
         if (acknowledged && streamErr && !cancelled) pauseFollowUps(opts.threadId);
         clearThreadRun(opts.threadId, activeAssistantId);
@@ -4182,7 +4191,36 @@ export function App() {
   const openMascotLab = useCallback(() => {
     if (mascotLabAllowed) setMascotLabOpen(true);
   }, [mascotLabAllowed]);
-  const openOutputPreview = useCallback((out: RunOutputRecord) => setPreviewOutput(out), []);
+  const openOutputPreview = useCallback(async (out: RunOutputRecord) => {
+    if (!out.missing && !out.generating && await outputAvailable(out.id)) setPreviewOutput(out);
+  }, []);
+  useEffect(() => {
+    const missing = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      const mark = (out: RunOutputRecord) => out.id === id ? { ...out, missing: true } : out;
+      setPreviewOutput(out => out?.id === id ? null : out);
+      setOutputs(prev => prev.map(mark));
+      for (const [tid, rows] of Object.entries(messagesByThreadRef.current)) {
+        if (!rows.some(m => m.metadata?.outputs?.some(o => o.id === id))) continue;
+        updateThreadMessages(tid, prev => prev.map(m => m.metadata?.outputs?.some(o => o.id === id)
+          ? { ...m, metadata: { ...m.metadata, outputs: m.metadata.outputs.map(mark) } } : m));
+      }
+    };
+    window.addEventListener("hub-output-missing", missing);
+    return () => window.removeEventListener("hub-output-missing", missing);
+  }, [updateThreadMessages]);
+
+  // The inspector covers the workspace, including runs in background threads.
+  const inspectorFiles = useMemo(() => {
+    const pending = Object.values(runsByThread).flatMap(run => {
+      if (run.workspaceId !== activeWorkspaceId) return [];
+      const reply = messagesByThread[run.threadId]?.findLast(m => m.id === run.streamingMessageId);
+      return reply?.metadata?.outputs?.filter(o => o.generating) ?? [];
+    });
+    if (!pending.length) return outputs;
+    const liveIds = new Set(pending.map(o => o.runId));
+    return [...pending, ...outputs.filter(o => !liveIds.has(o.runId))];
+  }, [activeWorkspaceId, messagesByThread, outputs, runsByThread]);
 
   const activeAccountModel = useMemo(() => {
     if (!isAccountAgent(selectedAgent)) return undefined;
@@ -4675,7 +4713,7 @@ export function App() {
         lessons={lessons}
         decisionsSource={decisionsSource}
         lessonsSource={lessonsSource}
-        outputs={outputs}
+        outputs={inspectorFiles}
         pendingReviewCount={reviewItems.length}
         telemetry={telemetry}
         gitStatus={gitStatus}
@@ -4697,7 +4735,7 @@ export function App() {
           setDecisionModalOpen(true);
         }}
         onOpenDistillReview={() => setDistillSheetOpen(true)}
-        onOpenOutput={(out) => setPreviewOutput(out)}
+        onOpenOutput={openOutputPreview}
         onToggleTheme={toggleTheme}
         onSaveToken={(token) => {
           setSavedToken(token);

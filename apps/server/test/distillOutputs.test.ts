@@ -379,6 +379,53 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
     expect(dropRes.status).toBe(200);
   });
 
+  it.each(["cancelled", "failed", "done"])("streams safe files, reconnects and settles a %s run", async outcome => {
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    let dir = "";
+    const adapter = new ScriptedAdapter("claude", "Claude", async () => ({ agent: "claude", text: "" }), async function* (r) {
+      dir = extractOutputDirFromContext(r.context)!;
+      await fs.writeFile(path.join(dir, "notes.md"), "Notes");
+      await fs.writeFile(path.join(dir, ".hidden"), "");
+      await fs.symlink(path.join(dir, "notes.md"), path.join(dir, "link.md"));
+      yield { type: "tool", agent: "claude", text: "Write", toolStatus: "done" };
+      yield { type: "tool", agent: "claude", text: "Write", toolStatus: "running", toolDetail: path.join(dir, "later.png") };
+      await ready;
+      if (outcome === "failed") throw new Error("Broken turn");
+      if (outcome === "done") yield { type: "done", agent: "claude", text: "Saved" };
+    });
+    const { req, db } = await createTestApp(adapter);
+    const thread = db.createThread({ workspaceId: "global", title: "Files", activeAgent: "claude", mode: "ask" });
+    const stream = await req("/api/chat/stream", {
+      method: "POST", body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "Write notes" })
+    });
+    const read = async () => (await req(`/api/threads/${thread.id}`)).json();
+    try {
+      await expect.poll(async () => (await read()).activeRun?.state.outputs?.length).toBe(2);
+      const { activeRun } = await read();
+      expect(activeRun.state.outputs).toMatchObject([
+        { relPath: "later.png", kind: "image", generating: true },
+        { relPath: "notes.md", kind: "report", generating: true }
+      ]);
+      expect(db.listRunOutputs()).toEqual([]);
+      if (outcome === "cancelled") await req(`/api/runs/${activeRun.id}/cancel`, { method: "POST" });
+    } finally {
+      release();
+    }
+    const frames = await stream.text();
+    expect(frames).toContain("event: outputs");
+    if (outcome === "cancelled") expect(frames).toContain('"status":"cancelled"');
+    const [output] = db.listRunOutputs();
+    expect(output?.filename).toBe("notes.md");
+    expect((await read()).messages.at(-1).metadata.outputs).toEqual([output]);
+    await fs.unlink(path.join(dir, "notes.md"));
+    expect((await read()).messages.at(-1).metadata.outputs[0].missing).toBe(true);
+    expect((await (await req("/api/outputs?workspaceId=global")).json()).outputs[0].missing).toBe(true);
+    expect((await req(`/api/outputs/${output!.id}/content`)).status).toBe(404);
+    await fs.writeFile(path.join(dir, "notes.md"), "Restored");
+    expect((await read()).messages.at(-1).metadata.outputs[0].missing).toBeUndefined();
+  });
+
   it("creates per-run output dir, skips symlinks, indexes image/mockup/report, serves with safe CSP, and deletes", async () => {
     const secretFile = path.join(os.tmpdir(), `luka-secret-${Date.now()}.txt`);
     await fs.writeFile(secretFile, "DO_NOT_LEAK", "utf8");
