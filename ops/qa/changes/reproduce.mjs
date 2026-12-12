@@ -1,4 +1,4 @@
-/* global console, window, URL, performance, document, MutationObserver, requestAnimationFrame */
+/* global console, fetch, window, URL, performance, document, MutationObserver, requestAnimationFrame */
 // ADR 0058. Check the real committed DOM, animation frames and independent Git state.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -25,10 +25,12 @@ process.env.GIT_CONFIG_NOSYSTEM = "1";
 // Delay delivery of a real response, without changing its content. Never log paths or patches.
 function observe(ids) {
   const original = window.fetch;
-  const summaries = new Map();
-  const stats = window.stats = { commits: 0, mutations: 0, frames: 0, pairs: 0, errors: [], bodies: 0, folded: 0, events: [] };
+  const pubs = new Map();
+  const stats = window.stats = { commits: 0, mutations: 0, frames: 0, pairs: 0, scopes: {}, errors: [], bodies: 0, folded: 0, events: [] };
   const now = () => Math.round(performance.now());
   const fail = reason => { if (stats.errors.length < 10) stats.errors.push([reason, now()]); };
+  const labels = { thread: "This thread", uncommitted: "Uncommitted", last: "Last turn", branch: "Branch" };
+  const sides = { thread: "thread:", uncommitted: "net:", last: "turn:", branch: "branch:" };
   const sample = kind => {
     const active = document.querySelector("[data-review-thread]")?.dataset.reviewThread;
     if (!ids[active]) return;
@@ -36,34 +38,63 @@ function observe(ids) {
     const badge = document.querySelector("[data-review-badge]");
     const list = document.querySelector('[data-craft="changes-review"]');
     const drawer = document.querySelector("[data-review-drawer]");
-    const id = badge?.dataset.reviewBadge ?? list?.dataset.reviewId ?? drawer?.dataset.reviewDrawer;
-    if (!id) {
-      if (list?.querySelector("[data-review-file]") || list?.textContent.includes("No changes")) fail("false empty or leftover");
+    const rows = [...list?.querySelectorAll("[data-net-list] [data-review-file]") ?? []];
+    const shown = list ?? badge;
+    if (drawer && ![...pubs.values()].some(p => p.threadId === active && p.uncommitted?.id === drawer.dataset.reviewDrawer && p.uncommitted.revision === Number(drawer.dataset.revision))) fail("drawer");
+    if (!shown) return;
+    // A past turn without saved lines, or a comparison still loading, shows no rows and claims nothing.
+    if (list?.dataset.scope === "expired" || shown.dataset.state === "loading") {
+      if (rows.length || list?.querySelector("[data-hunk]") || /No changes/.test(list?.textContent ?? "")) fail("false empty or leftover");
       return;
     }
-    const snap = summaries.get(id);
-    if (!snap || snap.threadId !== active) return fail("wrong checkout");
+    const folder = shown.dataset.folder === "main" ? "main" : active;
+    const pub = pubs.get(folder + "|" + shown.dataset.revision);
+    if (!pub) {
+      if (rows.length || badge?.dataset.reviewBadge) fail("wrong checkout");
+      return;
+    }
+    const scope = shown.dataset.scope;
+    if (scope === "preview") {
+      const keys = pub.thread?.preview?.files.map(f => f.bodyKey) ?? [];
+      if (list.dataset.reviewId !== pub.thread?.preview?.id || rows.map(r => r.dataset.bodyKey).join() !== keys.join()) fail("preview");
+      stats.previews = (stats.previews ?? 0) + 1;
+      return;
+    }
+    if (badge && list && (badge.dataset.scope !== scope || badge.dataset.revision !== list.dataset.revision || badge.dataset.folder !== list.dataset.folder)) fail("badge and list disagree");
+    if (shown.dataset.checkout !== (pub.uncommitted?.checkout ?? undefined)) fail("checkout");
+    const snap = scope === "uncommitted" ? pub.uncommitted : pub[scope]?.view;
+    const count = list?.querySelector("[data-uncommitted-count]");
+    if (count && folder !== "main" && Number(count.textContent) !== pub.uncommitted.files.length) fail("secondary count");
+    if (!snap) {
+      if (rows.length) fail("rows without a comparison");
+      return;
+    }
     const n = snap.files.length;
-    if (Boolean(badge) !== Boolean(n || snap.staged.length)) fail("missing badge");
-    if (badge && (badge.title !== `Review ${n} changed file${n === 1 ? "" : "s"} (+${snap.totalAdditions} −${snap.totalDeletions})` ||
-        badge.dataset.checkout !== snap.checkout || Number(badge.dataset.revision) !== snap.revision)) fail("badge");
-    if (drawer && (drawer.dataset.reviewDrawer !== id || Number(drawer.dataset.revision) !== snap.revision)) fail("drawer");
+    const staged = scope === "uncommitted" ? snap.staged.length : 0;
+    if (shown.dataset.state === "ready" && Boolean(badge) !== Boolean(n || staged)) fail("missing badge");
+    if (badge && (badge.title !== `Review ${labels[scope]}: ${n} changed file${n === 1 ? "" : "s"} (+${snap.totalAdditions} −${snap.totalDeletions})` ||
+        badge.dataset.reviewBadge !== snap.id)) fail("badge");
     if (!list) return;
-    if (list.dataset.reviewId !== id || Number(list.dataset.revision) !== snap.revision || list.dataset.checkout !== snap.checkout) fail("list identity");
-    if (list.dataset.scope !== "all") return;
+    if (list.dataset.reviewId !== snap.id) fail("list identity");
     stats.pairs++;
-    const rows = [...list.querySelectorAll("[data-net-list] [data-review-file]")];
+    stats.scopes[scope] = (stats.scopes[scope] ?? 0) + 1;
     const sums = [0, 0];
     if (rows.length !== n) fail("row count");
     rows.forEach((el, i) => {
       const row = snap.files[i];
-      if (!row || el.dataset.reviewFile !== "net:" + row.path || el.dataset.bodyKey !== row.bodyKey) return fail("wrong row");
+      if (!row || el.dataset.reviewFile !== sides[scope] + row.path || el.dataset.bodyKey !== row.bodyKey) return fail("wrong row");
       const counts = [...el.querySelectorAll("button[aria-expanded] .tabular-nums span")].map(e => Number(e.textContent.slice(1)));
       if (counts[0] !== row.additions || counts[1] !== row.deletions) fail("row counts");
       sums[0] += counts[0]; sums[1] += counts[1];
-      if (window.expectedBody && id !== window.beforeBody && el.querySelector("[data-hunk]")) {
-        const added = [...el.querySelectorAll("[data-kind=add]")];
+      const added = [...el.querySelectorAll("[data-kind=add]")];
+      if (window.expectedBody && snap.id !== window.beforeBody && el.querySelector("[data-hunk]")) {
         if (added.length !== 15 || added.some(l => !l.textContent.includes(window.expectedBody))) fail("stale hunk");
+      }
+      // A past turn's lines are its own, whatever is on disk now.
+      if (window.frozen && added.length) {
+        const text = added.map(l => l.textContent).join(" ");
+        if (scope === "last" ? !text.includes(window.frozen.then) || text.includes(window.frozen.now) : text.includes(window.frozen.gone)) fail("historical body");
+        else stats.historical = (stats.historical ?? 0) + 1;
       }
       if (el.querySelector("button[aria-expanded=false]") && el.querySelector("[data-hunk]")) fail("folded DOM");
     });
@@ -77,7 +108,8 @@ function observe(ids) {
   requestAnimationFrame(function tick() { sample("frames"); requestAnimationFrame(tick); });
   window.fetch = async (...args) => {
     const url = new URL(args[0].url ?? args[0], window.location.href);
-    const checkout = ids[url.searchParams.get("threadId")];
+    const thread = url.searchParams.get("threadId");
+    const checkout = thread ? ids[thread] : "main";
     if (!checkout || !url.pathname.startsWith("/api/git/")) return original(...args);
     if (url.pathname === "/api/git/body") {
       stats.bodies++;
@@ -93,7 +125,7 @@ function observe(ids) {
       return original(...args);
     }
     if (url.pathname === "/api/git/diff") stats.folded++;
-    if (url.pathname !== "/api/git/uncommitted") return original(...args);
+    if (url.pathname !== "/api/git/changes") return original(...args);
     const held = window.hold === checkout;
     if (held) {
       window.hold = null;
@@ -102,16 +134,53 @@ function observe(ids) {
     const start = now();
     const response = await original(...args);
     const data = await response.clone().json();
-    if (!response.ok || !data.worktreePath?.endsWith("/" + data.threadId) || ids[data.threadId] !== checkout) {
+    if (!response.ok || data.threadId !== thread || (thread && data.uncommitted && !data.uncommitted.worktreePath?.endsWith("/" + thread))) {
       fail("response"); return response;
     }
-    summaries.set(data.id, data);
-    const event = { checkout, start, received: now(), revision: data.revision, files: data.files.length, held };
+    pubs.set((thread ?? "main") + "|" + data.revision, data);
+    const event = { checkout, start, received: now(), revision: data.revision, files: data.uncommitted?.files.length, error: data.error ?? undefined, held };
     stats.events.push(event);
     if (held) await new Promise(r => window.release = r);
     event.delivered = now();
     return response;
   };
+}
+
+// The page helpers every scenario uses.
+const list = 'document.querySelector(\'[data-craft="changes-review"]\')';
+function helpers(page) {
+  const until = async (expr) => {
+    for (let n = 0; n < 250; n++) {
+      if (await page.evaluate(expr)) return;
+      await page.sleep(40);
+    }
+    throw new Error("Timeout waiting for " + expr + "\n" + await page.evaluate(`JSON.stringify({ list: { ...${list}?.dataset }, text: ${list}?.innerText?.slice(0, 400), badge: document.querySelector("[data-review-badge]")?.title, errors: window.stats?.errors })`));
+  };
+  const reload = () => page.evaluate(`document.querySelector('[aria-label="Reload changes"]').click()`);
+  const scope = async (label) => {
+    const primary = label === "This thread" || label === "Uncommitted";
+    if (!primary) {
+      await page.evaluate(`${list}.querySelector('[aria-label^="More comparisons"]').click()`);
+      await until(`Boolean(document.querySelector('[data-craft="scope-more"]'))`);
+    }
+    await page.evaluate(`[...${primary ? `${list}.querySelectorAll('[role=tab]')` : `document.querySelectorAll('[data-craft="scope-more"] button')`}].find(b => b.textContent.startsWith(${JSON.stringify(label)})).click()`);
+    await until(`${list}.dataset.scope === ${JSON.stringify({ "This thread": "thread", Uncommitted: "uncommitted", "Last turn": "last", Branch: "branch" }[label])}`);
+  };
+  return { until, reload, scope };
+}
+
+/** Git's own answer through a private index: every path from a commit to the files on disk. */
+function truth(cwd, from, to) {
+  const index = path.join(scratch, "truth-index");
+  fs.rmSync(index, { force: true });
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
+  if (!to) {
+    git("read-tree", "HEAD");
+    git("add", "-A");
+  }
+  const rows = (to ? git("diff", "--numstat", "-M", from, to) : git("diff", "--cached", "--numstat", "-M", from)).trim().split("\n").filter(Boolean).map(l => l.split("\t"));
+  return { files: rows.length, add: rows.reduce((n, r) => n + Number(r[0]), 0), del: rows.reduce((n, r) => n + Number(r[1]), 0) };
 }
 
 async function run(browser, name, root) {
@@ -161,18 +230,19 @@ async function run(browser, name, root) {
     await page.addInitScript(`localStorage.clear(); (${observe})(${JSON.stringify(ids)})`);
     await page.goto(hub.base);
     await page.clickText(titles.A);
+    const { until, reload, scope } = helpers(page);
+    // No editing turn has run here, so This thread says so and never borrows the Uncommitted files.
+    await until("window.stats.events.some(e => e.checkout === 'A' && e.delivered)");
+    assert.equal(await page.evaluate("Boolean(document.querySelector('[data-review-badge]'))"), false);
+    await page.press("Meta+Shift+d");
+    await until(`${list}?.dataset.scope === "thread" && ${list}.textContent.includes("No editing turn yet")`);
+    assert.equal(await page.evaluate("document.querySelectorAll('[data-net-list] [data-review-file]').length"), 0);
+    await scope("Uncommitted");
     await page.waitFor(badge);
-    const until = async (expr) => {
-      for (let n = 0; n < 200; n++) {
-        if (await page.evaluate(expr)) return;
-        await page.sleep(40);
-      }
-      throw new Error("Timeout waiting for " + expr);
-    };
-    const reload = () => page.evaluate(`document.querySelector('[aria-label="Reload changes"]').click()`);
-    const list = 'document.querySelector(\'[data-craft="changes-review"]\')';
+    await page.click('[data-craft="inspector"] button[aria-keyshortcuts="Escape"]');
+    await until(`!${list}`);
     await page.evaluate(`window.clicked = performance.now(); document.querySelector('${badge}').click()`);
-    await until(`${list}?.dataset.scope === "all" && window.stats.openMs !== undefined`);
+    await until(`${list}?.dataset.scope === "uncommitted" && window.stats.openMs !== undefined`);
     assert.equal(await page.evaluate("window.stats.bodies"), 0);
     assert.equal(await page.evaluate("!!document.querySelector('[data-hunk]')"), false);
     if (name === "commit" || name === "newline") {
@@ -200,12 +270,14 @@ async function run(browser, name, root) {
       assert.equal(await page.evaluate('!!document.querySelector("[data-review-badge]")'), false);
       await page.evaluate("window.release()");
       if (!(await page.evaluate(`Boolean(${list})`))) await page.press("Meta+Shift+d");
+      await until(`${list}?.dataset.scope === "thread"`);
+      await scope("Uncommitted");
       assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: dirs.B, encoding: "utf8" }), "");
     }
-    await until(`${list}?.dataset.reviewId && ${list}.dataset.scope === "all"`);
+    await until(`${list}?.dataset.reviewId && ${list}.dataset.scope === "uncommitted"`);
     if (name === "mixed") {
       const check = async (add, staged) => {
-        await until(`document.querySelector("[data-review-badge]")?.title === "Review 1 changed file (+${add} −0)" && Boolean(document.querySelector("[data-review-badge]")?.textContent.includes("staged")) === ${Boolean(staged)}`);
+        await until(`document.querySelector("[data-review-badge]")?.title === "Review Uncommitted: 1 changed file (+${add} −0)" && Boolean(document.querySelector("[data-review-badge]")?.textContent.includes("staged")) === ${Boolean(staged)}`);
         assert.equal(git("diff", "--numstat", "HEAD"), add + "\t0\tREADME.md");
         assert.equal(git("diff", "--cached", "--numstat"), staged ? staged + "\t0\tREADME.md" : "");
       };
@@ -231,7 +303,7 @@ async function run(browser, name, root) {
       const truth = spawnSync("git", ["diff", "--no-index", "--numstat", "/dev/null", "new.txt"], { cwd: dirs.A, encoding: "utf8" });
       assert.equal(truth.status, 1);
       assert.match(truth.stdout, /^15\s+0/);
-      assert.equal(await page.evaluate(`document.querySelector('${badge}').title`), "Review 1 changed file (+15 −0)");
+      assert.equal(await page.evaluate(`document.querySelector('${badge}').title`), "Review Uncommitted: 1 changed file (+15 −0)");
       await page.click('[data-craft="inspector"] button[aria-keyshortcuts="Escape"]');
       await page.waitFor('[data-card="changes"]');
       assert.ok(await page.evaluate(`document.querySelector('[data-card="changes"]').textContent.includes("+15 −0")`));
@@ -259,7 +331,7 @@ async function run(browser, name, root) {
       if (name === "cancel") {
         assert.equal(git("diff", "--numstat", "HEAD"), "");
         assert.match(git("diff", "--cached", "--numstat"), /^1\s+1/);
-        assert.equal(await page.evaluate(`document.querySelector('${badge}').title`), "Review 0 changed files (+0 −0)");
+        assert.equal(await page.evaluate(`document.querySelector('${badge}').title`), "Review Uncommitted: 0 changed files (+0 −0)");
         await page.clickText("Review staging");
         assert.equal(await page.evaluate('document.querySelectorAll("[data-staging] [data-review-file]").length'), 2);
         assert.equal(await page.evaluate("window.stats.bodies"), 0);
@@ -286,12 +358,207 @@ async function run(browser, name, root) {
   }
 }
 
+/**
+ * Slice 3: real editing turns through the hub, then every comparison against Git. The agent is the
+ * replay CLI, which edits the turn's checkout with a shell, so no model runs.
+ */
+async function history(browser, root) {
+  const replay = path.join(scratch, "turn.jsonl");
+  fs.writeFileSync(replay, "");
+  const hub = await bootHub(root, { agyReplay: replay });
+  const page = await browser.page();
+  const call = async (url, body) => {
+    const response = await fetch(hub.base + url, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+    const text = await response.text();
+    assert.ok(response.ok, `${url}: ${text.slice(0, 300)}`);
+    return text;
+  };
+  const turn = async (threadId, run) => {
+    const id = "conv-" + threadId;
+    fs.writeFileSync(replay, [
+      { replay: { everyTurn: true } },
+      { event: "init", conversation_id: id, init: { model: "gemini-4-hydrogen", permission_mode: "accept-edits" } },
+      { replay: { run } },
+      { event: "step_update", step_update: { conversation_id: id, step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "Done." } },
+      { event: "result", result: { conversation_id: id, status: "SUCCESS", response: "Done.", duration_seconds: 0.1, num_turns: 1 } }
+    ].map(l => JSON.stringify(l)).join("\n"));
+    const events = await call("/api/chat/stream", { workspaceId: "qa-rhythm", threadId, agent: "antigravity", prompt: "Edit the files.", mode: "edit" });
+    const done = events.split("\n").filter(l => l.startsWith("data:")).map(l => JSON.parse(l.slice(5))).findLast(d => d.type === "done");
+    assert.ok(done?.review?.runId, "The turn was not saved: " + events.slice(-600));
+    return done;
+  };
+  try {
+    const threads = {};
+    for (const key of ["A", "B"]) threads[key] = JSON.parse(await call("/api/threads", { workspaceId: "qa-rhythm", title: `History ${key}`, agent: "antigravity", mode: "edit" }));
+    const id = k => (threads[k].thread ?? threads[k]).id;
+    const commit = "git -c user.name=QA -c user.email=qa@example.invalid commit -qm";
+    const first = await turn(id("A"), `for n in 1 2 3; do printf 'one\\ntwo\\n' > h$n.txt; done; git add h1.txt h2.txt h3.txt; ${commit} three; printf 'one\\n' > h4.txt; printf 'first\\n' > h5.txt`);
+    assert.equal(first.changedFiles.length, 5);
+    await turn(id("B"), "printf 'other\\n' > b.txt");
+    const dir = k => path.join(root, "projects/rhythm/.worktrees", id(k));
+    const found = k => fs.existsSync(dir(k)) ? dir(k) : execFileSync("git", ["worktree", "list", "--porcelain"], { cwd: path.join(root, "projects/rhythm"), encoding: "utf8" }).split("\n").filter(l => l.startsWith("worktree ")).map(l => l.slice(9)).find(d => d.endsWith(id(k)));
+    const cwd = found("A");
+    const main = path.join(root, "projects/rhythm");
+    const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    const base = git("merge-base", "HEAD", execFileSync("git", ["rev-parse", "HEAD"], { cwd: main, encoding: "utf8" }).trim());
+    for (const n of [1, 2, 3]) fs.writeFileSync(path.join(main, `unrelated-${n}.txt`), "main\n");
+
+    await page.setViewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+    await page.addInitScript(`localStorage.clear(); (${observe})(${JSON.stringify({ [id("A")]: "A", [id("B")]: "B" })})`);
+    await page.goto(hub.base);
+    await page.clickText("History A");
+    const { until, reload, scope } = helpers(page);
+    const titled = (label, t) => `Review ${label}: ${t.files} changed file${t.files === 1 ? "" : "s"} (+${t.add} −${t.del})`;
+    const agrees = async (label, t, count) => {
+      await until(`${list}.querySelectorAll("[data-net-list] [data-review-file]").length === ${t.files} && ${t.files ? `document.querySelector("[data-review-badge]")?.title === ${JSON.stringify(titled(label, t))}` : `!document.querySelector("[data-review-badge]")`}`);
+      if (count !== undefined) await until(`${list}.querySelector("[data-uncommitted-count]")?.textContent === "${count}"`);
+    };
+    const thread = () => truth(cwd, base);
+    const live = () => truth(cwd, "HEAD");
+    const openRow = async (key) => {
+      await page.evaluate(`${list}.querySelector('[data-review-file="${key}"] button[aria-expanded=false]')?.click()`);
+      await until(`Boolean(${list}.querySelector('[data-review-file="${key}"] [data-hunk]'))`);
+    };
+
+    // The default, and the approved five, two, zero example.
+    await page.waitFor(badge);
+    assert.equal(await page.evaluate(`document.querySelector("[data-review-badge]").title`), titled("This thread", thread()));
+    await page.evaluate(`window.clicked = performance.now(); document.querySelector("[data-review-badge]").click()`);
+    await until(`${list}?.dataset.scope === "thread" && window.stats.openMs !== undefined`);
+    assert.equal(thread().files, 5);
+    assert.equal(live().files, 2);
+    await agrees("This thread", thread(), 2);
+    assert.equal(await page.evaluate("window.stats.bodies"), 0);
+    await scope("Uncommitted");
+    await agrees("Uncommitted", live(), 2);
+    await scope("Last turn");
+    await agrees("Last turn", thread(), 2);
+    await scope("Branch");
+    await agrees("Branch", truth(cwd, base, "HEAD"), 2);
+    assert.equal(truth(cwd, base, "HEAD").files, 3);
+    await until("window.stats.scopes.branch > 10");
+
+    // A response from before a commit arrives after the one from after it, across a scope switch.
+    await page.evaluate('window.hold = "A"');
+    await scope("This thread");
+    await reload();
+    await until("window.stats.events.some(e => e.checkout === 'A' && e.held && !e.delivered)");
+    git("add", "-A");
+    git("commit", "-qm", "rest");
+    await scope("Uncommitted");
+    await reload();
+    await agrees("Uncommitted", { files: 0, add: 0, del: 0 }, 0);
+    await page.evaluate("window.release()");
+    await page.sleep(160);
+    await agrees("Uncommitted", { files: 0, add: 0, del: 0 }, 0);
+    await scope("This thread");
+    await agrees("This thread", thread(), 0);
+    assert.equal(thread().files, 5);
+
+    // Main folder: its own publication, held while the reader goes back to the thread.
+    await scope("Uncommitted");
+    await page.evaluate('window.hold = "main"; document.querySelector(\'[data-craft="main-folder"]\').click()');
+    await until("window.stats.events.some(e => e.checkout === 'main' && e.held)");
+    assert.equal(await page.evaluate("document.querySelectorAll('[data-net-list] [data-review-file]').length"), 0);
+    await page.evaluate("window.release()");
+    assert.ok(truth(main, "HEAD").files > 3);
+    await agrees("Uncommitted", truth(main, "HEAD"));
+    assert.equal(await page.evaluate(`${list}.dataset.folder`), "main");
+    assert.ok(await page.evaluate(`document.querySelector("[data-review-badge]").textContent.includes("Main folder")`));
+    await openRow("net:unrelated-1.txt");
+    assert.equal(await page.evaluate("document.querySelectorAll('[data-craft=hunk-actions] button').length"), 0);
+    await scope("This thread");
+    await agrees("This thread", thread(), 0);
+    await scope("Uncommitted");
+    await agrees("Uncommitted", live(), 0);
+
+    // A second turn, then a hand edit. Last turn keeps the turn's own lines, also after a reload.
+    await turn(id("A"), "printf 'second\\n' > h5.txt");
+    await page.evaluate('window.frozen = { then: "second", now: "by hand", gone: "never" }; true');
+    await scope("Last turn");
+    await agrees("Last turn", { files: 1, add: 1, del: 1 });
+    await openRow("turn:h5.txt");
+    fs.writeFileSync(path.join(cwd, "h5.txt"), "by hand\n");
+    await reload();
+    await until("window.stats.historical > 3");
+    await agrees("Last turn", { files: 1, add: 1, del: 1 }, 1);
+    await openRow("turn:h5.txt");
+    assert.ok(await page.evaluate(`${list}.querySelector("[data-kind=add]").textContent.includes("second")`));
+    assert.equal(await page.evaluate("document.querySelectorAll('[data-craft=hunk-actions] button').length"), 0);
+    await scope("This thread");
+    await openRow("thread:h5.txt");
+    await until(`${list}.querySelector("[data-kind=add]")?.textContent.includes("by hand")`);
+
+    // The first turn's chip has no saved lines left. It explains, and never shows current ones.
+    await page.clickText("History B");
+    await page.clickText("History A");
+    await until(`[...document.querySelectorAll(".edit-chip")].filter(b => b.textContent.includes("h5.txt")).length === 2`);
+    await page.sleep(400);
+    const bodies = await page.evaluate("window.stats.bodies");
+    await page.evaluate(`[...document.querySelectorAll(".edit-chip")].find(b => b.textContent.includes("h1.txt")).click()`);
+    await until(`${list}?.dataset.scope === "expired" && ${list}.textContent.includes("not saved")`);
+    assert.equal(await page.evaluate("document.querySelectorAll('[data-net-list] [data-review-file]').length"), 0);
+    assert.equal(await page.evaluate("window.stats.bodies"), bodies);
+    // The second turn's chip opens exactly its own comparison.
+    await page.evaluate(`[...document.querySelectorAll(".edit-chip")].findLast(b => b.textContent.includes("h5.txt")).click()`);
+    await until(`${list}?.dataset.scope === "last" && Boolean(${list}.querySelector('[data-review-file="turn:h5.txt"] [data-hunk]'))`);
+
+    // Reversed threads: B's answer is late while the reader is back on A.
+    await page.evaluate('window.hold = "B"');
+    await page.clickText("History B");
+    await until("window.stats.events.some(e => e.checkout === 'B' && e.held)");
+    assert.equal(await page.evaluate("Boolean(document.querySelector('[data-review-badge]'))"), false);
+    await page.clickText("History A");
+    await until(`document.querySelector("[data-review-badge]")?.dataset.scope === "last"`);
+    await page.evaluate("window.release()");
+    await page.sleep(160);
+    if (!(await page.evaluate(`Boolean(${list})`))) await page.press("Meta+Shift+d");
+    await until(`${list}?.dataset.scope === "last"`);
+
+    // Revert everything the thread did in a later commit.
+    git("checkout", "-q", base, "--", ".");
+    git("rm", "-qf", "--cached", "h1.txt", "h2.txt", "h3.txt", "h4.txt", "h5.txt");
+    for (const n of [1, 2, 3, 4, 5]) fs.rmSync(path.join(cwd, `h${n}.txt`));
+    git("commit", "-qm", "revert the thread");
+    assert.deepEqual(thread(), { files: 0, add: 0, del: 0 });
+    await scope("This thread");
+    await reload();
+    await agrees("This thread", thread(), 0);
+    await until(`${list}.textContent.includes("No changes")`);
+
+    // Someone else's commit under the branch is not this thread's work: hold, then start fresh.
+    git("reset", "-q", "--hard", git("commit-tree", "HEAD^{tree}", "-p", base, "-m", "upstream"));
+    await reload();
+    await until(`${list}.dataset.state === "held" && ${list}.textContent.includes("Base changed")`);
+    const press = text => page.evaluate(`[...${list}.querySelectorAll("button")].find(b => b.textContent === ${JSON.stringify(text)}).click()`);
+    await press("Preview");
+    await until("window.stats.previews > 0");
+    await press("Back to last trusted");
+    await press("Start fresh");
+    await until(`${list}.dataset.state === "ready"`);
+
+    await page.sleep(120);
+    const stats = await page.evaluate("window.stats");
+    console.log(JSON.stringify({ name: "history", ...stats, events: stats.events.length }));
+    assert.deepEqual(stats.errors, []);
+    assert.equal(stats.folded, 0);
+    for (const s of ["thread", "uncommitted", "last", "branch"]) assert.ok(stats.scopes[s] > 10, s);
+    const old = stats.events.find(e => e.held);
+    assert.ok(stats.events.some(e => e.checkout === old.checkout && e.start > old.start && e.delivered < old.delivered), "reversed");
+  } finally {
+    hub.child.kill("SIGKILL");
+    await page.close();
+  }
+}
+
 let chrome, browser;
 try {
   ensureBuild(scratch);
   const { wsUrl } = await launchChrome(findChrome(), path.join(scratch, "chrome"), { onSpawn: c => chrome = c });
   browser = await connect(wsUrl);
-  for (const name of ["commit", "switch", "cancel", "newline", "mixed"]) await run(browser, name, path.join(scratch, name));
+  const only = process.argv[2];
+  for (const name of ["commit", "switch", "cancel", "newline", "mixed"]) if (!only || only === name) await run(browser, name, path.join(scratch, name));
+  if (!only || only === "history") await history(browser, path.join(scratch, "history"));
 } finally {
   await browser?.shutdown();
   browser?.close();

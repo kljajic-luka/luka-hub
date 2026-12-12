@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /* global process, console, setTimeout */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 
 /**
@@ -90,6 +91,11 @@ if (replayLines.length && (count === 1 || everyTurn)) {
       // `{"replay":{"sleep":ms}}` paces a long fixture stream (ADR 0048 C2) and is never printed.
       if (parsed.replay && typeof parsed.replay.sleep === "number") {
         await sleep(parsed.replay.sleep);
+        continue;
+      }
+      // `{"replay":{"run":"sh"}}` edits the turn's checkout for real, like an agent's shell (ADR 0058).
+      if (parsed.replay && typeof parsed.replay.run === "string") {
+        execFileSync("/bin/sh", ["-ec", parsed.replay.run], { stdio: "ignore" });
         continue;
       }
     } catch {
