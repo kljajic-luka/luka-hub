@@ -6,7 +6,7 @@ import {
   fetchAccounts,
   refreshAccount,
   saveAccountSelection,
-  setCodexResetCheck,
+  setAutoStart,
   setActiveAgyAccount
 } from "../api.ts";
 import type { CapacityOption } from "../utils/capacity.ts";
@@ -461,28 +461,49 @@ function RefreshButton({
 
 function ResetCheck({ snap, apply }: { snap: AccountSnapshot; apply: AccountsState["apply"] }) {
   const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const check = snap.resetCheck;
-  const reason = snap.agent === "claude" ? "Claude drops expired windows and cannot confirm inactivity."
-    : snap.agent === "antigravity" ? "Google does not confirm that a message starts the clock."
-    : check?.available ? "Work and Codex share a limit. An idle window cannot be confirmed."
-    : "No verified five-hour Plus window.";
+  const reason = snap.agent === "claude" ? "Needs a personal Claude reading with weekly usage and overage off."
+    : snap.agent === "antigravity" ? "Needs an active Google account and Gemini quota."
+    : "Needs personal ChatGPT Plus with a five-hour window.";
+  const model = snap.agent === "claude" ? "Haiku" : snap.agent === "codex" ? "GPT-6 Luna" : "Gemini Hydrogen";
+  const save = async (enabled: boolean) => {
+    setSaving(true);
+    setError("");
+    try {
+      apply(await setAutoStart(snap.agent, enabled));
+      setConfirming(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Refresh usage and try again.");
+    } finally { setSaving(false); }
+  };
   return (
     <div className="mt-1.5 text-caption leading-snug text-fg-3">
-      <p>Auto-start unavailable · {reason}</p>
-      {check && (check.available || check.enabled) && (
-        <label className="mt-1 flex min-h-8 items-center gap-2 text-fg-2">
-          <input type="checkbox" checked={check.enabled} disabled={saving} onChange={async (event) => {
-            setSaving(true);
-            setError("");
-            try { apply(await setCodexResetCheck(event.target.checked)); }
-            catch { setError("Could not save. Refresh Codex usage and try again."); }
-            finally { setSaving(false); }
-          }} />
-          Check after reset · no prompt
-          {check.checkAt && <span className="ml-auto tabular-nums">{formatResetAt(check.checkAt)}</span>}
-        </label>
+      <label className="flex min-h-8 items-center gap-2 text-fg-2">
+        <input type="checkbox" aria-label={`Auto-start quota window for ${snap.displayName}`}
+          checked={!!check?.automatic} disabled={saving || (!check?.available && !check?.enabled)}
+          onChange={() => check?.automatic ? void save(false) : setConfirming(!confirming)} />
+        Auto-start quota window
+        {check?.automatic && <span className="ml-auto">{model}</span>}
+      </label>
+      {!check?.available && !check?.enabled && <p>{reason}</p>}
+      {confirming && (
+        <div className="space-y-1">
+          <p>Send “Reply only OK” with {model} Low one minute after eligible resets, including overnight. Uses weekly allowance. Other devices may start the window first.</p>
+          {snap.agent === "antigravity" && <p>Gemini only. Google may save a CLI conversation. First-message activation is unverified.</p>}
+          {snap.agent === "codex" && <p>Once on this Mac, sign in to the same Plus account in Terminal with <code>mkdir -p -m 700 ~/.codex-quota &amp;&amp; CODEX_HOME="$HOME/.codex-quota" codex login</code>.</p>}
+          <p>Confirm this is your personal account and paid usage and automatic credit purchases are off.</p>
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-sm" disabled={saving} onClick={() => void save(true)}>Confirm and enable</button>
+            <button type="button" className="btn btn-sm" disabled={saving} onClick={() => setConfirming(false)}>Cancel</button>
+          </div>
+        </div>
       )}
+      {check?.enabled && !check.automatic && <button type="button" className="btn btn-sm" onClick={() => void save(false)}>Stop read-only checks</button>}
+      {check?.enabled && <p className="tabular-nums">{check.checkAt
+        ? `Next reset ${formatResetAt(new Date(Date.parse(check.checkAt) - 60000).toISOString())} · ${check.automatic ? "Kickoff check" : "Check"} ${formatResetAt(check.checkAt)}`
+        : "Waiting for a new reset"}</p>}
       {check?.result && <p>Last reset {check.lastReset && formatResetAt(check.lastReset)} · {check.result}</p>}
       {error && <p role="alert">{error}</p>}
     </div>
