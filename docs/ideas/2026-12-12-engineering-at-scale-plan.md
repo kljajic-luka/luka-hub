@@ -1,6 +1,6 @@
 # Engineering at Scale implementation plan
 
-2026-12-12 · Codex · [ADR 0062](../adr/0062-engineering-at-scale.md) · [Repository audit and live comparison](2026-12-12-engineering-at-scale-audit.md)
+2026-12-12 · Codex · [ADR 0062](../adr/0062-engineering-at-scale.md) · [Repository audit and live comparison](2026-12-12-engineering-at-scale-audit.md) · [Phase 2 proof and activation plan](2026-12-12-engineering-at-scale-phase2-proof.md)
 
 | Phase | Scope and exit criteria |
 | --- | --- |
