@@ -129,7 +129,14 @@ async function main() {
         gitGuardHooksDir,
         ghShimDir: ghShimPath ? ghShimDir : undefined,
         getSelection: () => late.accounts?.getSelection("codex") ?? {},
-        onRateLimit: (snapshot) => late.accounts?.recordCodexRateLimit(snapshot)
+        onRateLimit: (snapshot) => late.accounts?.recordCodexRateLimit(snapshot),
+        // ADR 0057 slice b2: the next turn's child waits, signed in and checked, sending nothing.
+        startAhead: config.codexAhead,
+        onAheadDrop: (threadId, reason) => {
+          if (reason === "inputs_changed" || reason === "account_changed") {
+            console.warn(`[luka-ai-hub] Codex child started ahead for thread ${threadId} was not used: ${reason}`);
+          }
+        }
       })
     : undefined;
   const codexInstalled = codexAdapter ? await codexAdapter.available() : false;
@@ -160,7 +167,12 @@ async function main() {
     codexRead:
       codexAdapter && codexInstalled
         ? (quotaOnly) =>
-            codexAdapter.withServer(server => readCodex(server, quotaOnly), stateDir)
+            codexAdapter.withServer(async server => {
+              const read = await readCodex(server, quotaOnly);
+              // A fresh read of the sign-in: a child started ahead on another one goes.
+              codexAdapter.noteAccountKey(read.accountKey);
+              return read;
+            }, stateDir)
         : undefined,
     quotaLogin: quotaCodex ? () => isolated(cwd => quotaCodex.withServer(server => readCodex(server, true), cwd)) : undefined,
     codexKickoff: quotaCodex ? (prompt, scope, guard) => codexTurn(quotaCodex, prompt, scope, guard) : undefined
@@ -457,6 +469,7 @@ async function main() {
   process.on("exit", () => {
     transcriber?.close();
     captureModel.close();
+    codexAdapter?.stopAhead();
   });
 
   let stopping = false;
@@ -464,6 +477,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     for (const check of accounts.resetChecks) check.stop();
+    codexAdapter?.stopAhead();
     if (code === RESTART_EXIT_CODE) console.warn("[luka-ai-hub] restarting on the updated build");
     transcriber?.close();
     captureModel.close();
