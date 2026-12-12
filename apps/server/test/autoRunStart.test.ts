@@ -7,6 +7,7 @@ import type { AgentTurn } from "../src/autoRun/agentTurn.js";
 import { frictionFinding, type FindingInput, type FindingStore } from "../src/autoRun/findings.js";
 import { CLAUDE_SLOT, SEAT_ORDER } from "../src/autoRun/lanes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "../src/autoRun/routes.js";
+import type { AccountsService } from "../src/accounts.js";
 import { AutoRunner, START_STEPS, type ClaudeLane, type QaSweep, type Shell, type ShellOptions, type StartStepReport } from "../src/autoRun/runner.js";
 import { AutoRunService, nextSeat, sweepDue, type AutoRunState } from "../src/autoRun/service.js";
 import { HubDatabase } from "../src/db.js";
@@ -95,7 +96,7 @@ function runnerFixture(shell: Shell, agentTurn: AgentTurn, extra: { findings?: F
 function serviceFixture(
   shell: Shell,
   agentTurn: AgentTurn,
-  extra: { findings?: number; qaSweep?: boolean; forceDryRun?: boolean; claudeLane?: Omit<ClaudeLane, "quota">; resolveGitIdentity?: () => Promise<{ name: string; email: string }> } = {}
+  extra: { findings?: number; qaSweep?: boolean; forceDryRun?: boolean; claudeLane?: Omit<ClaudeLane, "quota">; accounts?: AccountsService; resolveGitIdentity?: () => Promise<{ name: string; email: string }> } = {}
 ) {
   const { repoDir, stateDir } = repo();
   const db = new HubDatabase(path.join(repoDir, "hub.db"));
@@ -113,6 +114,7 @@ function serviceFixture(
     qaSweep: extra.qaSweep ?? false,
     ...(extra.forceDryRun ? { forceDryRun: true } : {}),
     ...(extra.claudeLane ? { claudeLane: extra.claudeLane } : {}),
+    ...(extra.accounts ? { accounts: extra.accounts } : {}),
     ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
     resolveGitIdentity: extra.resolveGitIdentity ?? (async () => ({ name: "Luka", email: "luka@example.com" }))
   });
@@ -391,6 +393,21 @@ describe("the start state (agents plan, slice a)", () => {
     expect((taken.body.reasons as { code: string; text: string }[]).at(-1)).toMatchObject({ slot: 3, code: "empty_queue", text: "That finding was already taken." });
     service.stopAll();
     await until(() => service.state().runs.every((r) => r.status !== "running"));
+  });
+
+  it("judges the Claude seat by its last reading before any Start, so the next-seat line is true from the first look", async () => {
+    const soon = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    const accounts = {
+      claudeQuotaSnapshot: () => ({ observedAt: new Date().toISOString(), windows: [{ window: "5h" as const, usedFraction: 0.88, resetsAt: soon }, { window: "week" as const, usedFraction: 0.3, resetsAt: soon }] }),
+      claudeFiveHourLeft: () => ({ left: 0.12, resetsAt: soon })
+    } as unknown as AccountsService;
+    const lane = claudeLane(fakeTurn(writes()).turn);
+    const { service } = serviceFixture(shellWith().shell, fakeTurn(writes()).turn, { claudeLane: { configured: lane.configured, available: lane.available, turn: lane.turn }, accounts });
+    const state = service.state();
+    const claude = state.accounts.find((a) => a.slot === CLAUDE_SLOT)!;
+    expect(claude.quota).toMatchObject({ headroomPercent: 12, limiting: "5h", belowMinimum: true, neededPercent: 40 });
+    // A1 is next: Claude is first in the order and under its minimum.
+    expect(state.nextSeat).toEqual({ slot: 1 });
   });
 
   it("with the dry-run setting on, every start is a dry run whatever the request says", async () => {

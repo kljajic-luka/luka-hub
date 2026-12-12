@@ -595,7 +595,8 @@ export class AutoRunService {
         pausedUntil: ledger.pausedUntil(a.slot)?.toISOString() ?? null,
         pauseReason: ledger.pauseReason(a.slot),
         liveRunId: liveRun?.id ?? null,
-        quota: quotaView(this.runner.lastQuota(a.slot), a.slot, now)
+        // Claude's reading is always at hand (the status line), so its seat is judged before the first Start too.
+        quota: quotaView((a.slot === CLAUDE_SLOT ? readingFromClaudeSnapshot(this.opts.accounts?.claudeQuotaSnapshot()) : null) ?? this.runner.lastQuota(a.slot), a.slot, now)
       };
     });
     const { cap, source } = this.cap();
