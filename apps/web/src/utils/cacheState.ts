@@ -7,8 +7,9 @@ import { formatModelBadge, getAgentVisual } from "./format.ts";
  * window, both from the hub, so it stays right without asking again.
  */
 export interface CacheView {
-  state: "warm" | "cold" | "unmeasured";
-  /** "Warm until 21:45", "Cold since 21:45", "Not measured". */
+  /** "open": measured, but the hub knows no window for this engine, so it claims neither. */
+  state: "warm" | "cold" | "open" | "unmeasured";
+  /** "Warm until 21:45", "Cold since 21:45", "No known window", "Not measured". */
   label: string;
   /** What that means for the next turn. */
   detail: string;
@@ -92,8 +93,8 @@ export function resolveCacheView(thread: ThreadRecord | null, agent: string, now
   const expiresAt = Date.parse(cache.lastRequestAt) + windowSec * 1000;
   const warm = windowSec > 0 && now < expiresAt;
   return {
-    state: warm ? "warm" : "cold",
-    label: warm ? `Warm until ${clock(expiresAt)}` : windowSec > 0 ? `Cold since ${clock(expiresAt)}` : "Cold",
+    state: warm ? "warm" : windowSec > 0 ? "cold" : "open",
+    label: warm ? `Warm until ${clock(expiresAt)}` : windowSec > 0 ? `Cold since ${clock(expiresAt)}` : "No known window",
     detail: warm
       ? "The next turn reuses what the engine already read."
       : windowSec > 0

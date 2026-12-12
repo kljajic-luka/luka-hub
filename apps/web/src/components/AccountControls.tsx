@@ -914,7 +914,7 @@ export function UsageHeaderPill({
           <GoogleAccountsSection state={state} />
           <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
           <p className="px-3 pb-1.5 pt-1 text-caption leading-snug text-fg-3">
-            Codex and Antigravity usage checks are free. Refreshing Claude may use a small part of your allowance.
+            Usage checks are free and send no prompt.
           </p>
         </Popover.Content>
       </Popover.Portal>

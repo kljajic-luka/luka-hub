@@ -36,8 +36,9 @@ describe("warm or cold", () => {
     expect(resolveCacheView(null, "codex", T0)).toBeNull();
   });
 
-  it("an engine with no window is cold at once", () => {
-    expect(resolveCacheView(thread(cache({ windowSec: 0 })), "codex", T0)).toMatchObject({ state: "cold", label: "Cold" });
+  it("claims neither warm nor cold for an engine with no window", () => {
+    expect(resolveCacheView(thread(cache({ windowSec: 0 })), "codex", T0))
+      .toMatchObject({ state: "open", label: "No known window", firstRequest: "25.3k tokens, 12.0k from cache (47%)", expiresAt: null });
   });
 
   it("says why in one sentence", () => {

@@ -104,7 +104,7 @@ export function ContextRing({
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, expiresAt - Date.now()) + 1000);
     return () => window.clearTimeout(timer);
   }, [expiresAt]);
-  const cacheWord = cache && !busy && cache.state !== "unmeasured" ? cache.state : null;
+  const cacheWord = !busy && (cache?.state === "warm" || cache?.state === "cold") ? cache.state : null;
 
   const strokeColor =
     fraction >= 0.9
