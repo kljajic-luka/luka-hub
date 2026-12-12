@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Codex, from Luka's experience with Claude Code
-- Status: observation mode only. Luka wants every eligible reset covered, including overnight.
+- Status: opt-in dispatch under [ADR 0055](../adr/0055-subscription-window-kickoff.md). Luka wants every eligible reset covered, including overnight.
 
 ## What Luka wants
 
@@ -43,7 +43,7 @@ Use a fake clock and stub adapters. A 1:00 pm reset sends nothing at 1:00:59 and
 
 Related research: [AU13 on live quota readings](../research/2026-12-12-agents-usage-auto-runs/ledger.md) and [A10 on using spare capacity before expiry](../research/2026-12-11-strategy-unified-ai-workspace/ledger.md). This idea concerns the first turn **after** expiry.
 
-## Implementation check, 2026-12-12 (Codex)
+## Initial read-only implementation (superseded by ADR 0055), 2026-12-12 (Codex)
 
 Observation only. No live prompt was sent. Usage → Codex → Check after reset opts the current personal Plus account into one quota read per observed active window. The other providers have no verified idle signal. There is no live send callback or change to manual selection.
 
