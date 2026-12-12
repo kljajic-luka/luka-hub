@@ -219,7 +219,7 @@ describe("isolation", () => {
     fs.writeFileSync(path.join(wt, "package-lock.json"), '{"other":true}');
     const res = await runner.prepareDeps(wt, tmp());
     expect(res).toMatchObject({ ok: true, how: "installed" });
-    expect(m.calls.some((c) => c.cmd === "npm" && c.args[0] === "ci")).toBe(true);
+    expect(m.calls.some((c) => c.cmd === "npm" && c.args[0] === "ci" && c.args.includes("--include=dev"))).toBe(true);
     // Installed once: a second call finds the install marker.
     expect((await runner.prepareDeps(wt, tmp())).how).toBe("ready");
   });

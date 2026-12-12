@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-12T20:10:00.000Z
+Updated: 2026-12-12T23:05:00.000Z
 
 ## Done
-- **Changes slice 3 (2026-12-12, `feat/changes-s3`)** Opens on This thread, through commits and engine switches. Last turn and Branch under More, one hub writer per folder, bounded history. See `docs/research/2026-12-12-ux-changes-view/slice-3.md`.
-- **Codex starts ahead (2026-12-12, `feat/codex-starts-ahead`)** Agents plan slice b2, ADR 0057. The next turn's own child waits, checked. Request to engine start 79 to 121 ms, was 1.4 s.
-- **Quota kickoff (2026-12-12, `fix/claude-clock`)** ADR 0059 restores opt-in starts on Claude, dedicated Codex Plus and active Gemini. Auto-runs use remaining quota until exhausted.
+- **Engineering at Scale (2026-12-12, `docs/engineering-scale-phase2-proof`)** ADR 0062 Phase 1 live observation & Phase 2 enforcement proof complete; production stays in observation awaiting Luka's decision.
+- **Tidy up v3 plan (2026-12-12, `docs/tidy-up-clean-and-frame-plan`)** ADR 0061, amends 0047. The model cleans the words, code builds the frame, one streamed Sonnet call on the subscription. Nine decisions, five slices. No code yet.
+- **Measure and clock (2026-12-12, `feat/measure-and-clock`)** Agents plan slice c, ADR 0057. Warm or cold with the cause, the hub's own calls today in Usage, a one-shot reset clock and one gate for hub turns.
 
 Older entries and full text: `docs/archive/state-log.md`
 
@@ -13,12 +13,14 @@ Older entries and full text: `docs/archive/state-log.md`
 - Changes slice 4 (`feat/changes-s4`): code written, no PR. Finish from `docs/ideas/2026-12-12-changes-slice-4-handoff.md`.
 
 ## Next
-- Next session: slice c ("Measure and clock") of the agents plan, on Opus 5.5 high; kickoff under "Slice c" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
+- Luka: on the next genuine Claude sign-in, approve in Anthropic and confirm the personal account. Check phone return. Never force a logout.
+- Next session: slice d ("Guards") of the agents plan, on Fable 5.2 high; kickoff under "Slice d" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
+- Next session: Tidy up v3 slice 1 (server only) on Fable 5.2 high (models per slice in the plan); kickoff at the end of `docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md`.
 - Luka: check correction flags and hit counts after self-update.
 - Next session: "Run the kickoff in `docs/ideas/2026-12-12-brain-core-gaps-kickoff.md`" (propose core.md edits for the replay gaps, Luka accepts, re-run the 40 cases).
 - Luka, Sundays: the digest and the new health line on Home (two Sundays under 4 minutes, 40%+ accepted).
 - Luka, phone and Mac checks for craft F4-F6 (list in the archive's 2026-12-12 Next).
-- Tidy up v2 slice 2; Threads v2 PR 3; Deep Research setup in Grok (ADR 0044). Auto-runs stay paused (ADR 0031, 0032).
+- Threads v2 PR 3; Deep Research setup in Grok (ADR 0044). Auto-runs stay paused (ADR 0031, 0032).
 
 ## Open questions
 - Deny-rule gaps: an interpreter still reads `.env`; Codex and Antigravity have no per-path deny. Sandbox later?

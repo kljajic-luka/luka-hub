@@ -123,7 +123,7 @@ function seatName(account: AutoRunAccountView): string {
 function seatDetail(account: AutoRunAccountView, now: Date): { text: string; warn: boolean } | null {
   if (!account.signedIn) {
     return {
-      text: account.slot === CLAUDE_SLOT ? "Set up the personal Claude login (CLAUDE_CONFIG_DIR) so it can take findings." : "Sign this Google account in from the usage popover so it can take findings.",
+      text: account.slot === CLAUDE_SLOT ? "Check or confirm your personal Claude sign-in in Usage so it can take findings." : "Sign this Google account in from the usage popover so it can take findings.",
       warn: false
     };
   }

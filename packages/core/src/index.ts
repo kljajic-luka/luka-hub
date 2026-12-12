@@ -6,6 +6,7 @@ export * from "./store/layeredContextStore.js";
 export * from "./store/notionStore.js";
 export * from "./adapters/spawnUtils.js";
 export * from "./adapters/usageParser.js";
+export * from "./adapters/requestUsage.js";
 export * from "./adapters/agentGuards.js";
 export * from "./adapters/claudeCodeAdapter.js";
 export * from "./adapters/claudeGuard.js";

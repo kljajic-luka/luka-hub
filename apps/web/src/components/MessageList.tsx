@@ -558,6 +558,7 @@ const MessageRow = memo(function MessageRow({
       {/* Plain-word error / interrupted recovery card */}
       {(meta.error || meta.interrupted) && (
         <RunErrorCard
+          review={() => onOpenFileDiff(null)}
           rawError={meta.error ?? "Run interrupted by server restart"}
           agent={msg.agent}
           usage={meta.usage}

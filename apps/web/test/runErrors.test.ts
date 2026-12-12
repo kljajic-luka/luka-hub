@@ -68,3 +68,11 @@ describe("classifyRunError", () => {
     expect(/[—–]/.test(`${rate.headline} ${rate.summary} ${unk.headline} ${unk.summary}`)).toBe(false);
   });
 });
+
+it("separates Claude expiry from quota, outages and unreachable login", () => {
+  for (const [message, kind] of [["Login reached its time limit", "auth"], ["Not logged in", "auth"],
+    ["OAuth token has expired", "auth"], ["Login timeout", "network"], ["529 overloaded", "overloaded"],
+    ["429 too many requests", "rate_limit"], ["usage limit", "quota"]]) {
+    expect(classifyRunError(message!, { agent: "claude" }).kind).toBe(kind);
+  }
+});

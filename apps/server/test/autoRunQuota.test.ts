@@ -49,6 +49,19 @@ describe("reading and judging a quota", () => {
     expect(low.ok).toBe(false);
     expect(low.reason).toBe("the Gemini Models weekly window has 0% left, it resets 2026-12-13T10:00:00.000Z");
     expect(quotaRoom(readingFromUsage(JSON.parse(usage(0.9, 0)), "Gemini 4 Hydrogen", now)!).reason).toMatch(/^the Gemini Models 5-hour window has 0% left/);
+
+    const afterFiveHourReset = new Date("2026-12-09T14:00:00Z");
+    expect(quotaRoom(readingFromUsage(JSON.parse(usage(0.9, 0)), "Gemini 4 Hydrogen", now)!, MIN_QUOTA_HEADROOM, afterFiveHourReset)).toEqual({ ok: true });
+
+    const stillBlockedByWeek = quotaRoom(readingFromUsage(JSON.parse(usage(0, 0)), "Gemini 4 Hydrogen", now)!, MIN_QUOTA_HEADROOM, afterFiveHourReset);
+    expect(stillBlockedByWeek).toMatchObject({
+      ok: false,
+      blocking: { window: "week", left: 0, min: 0 }
+    });
+    expect(stillBlockedByWeek.reason).toBe("the Gemini Models weekly window has 0% left, it resets 2026-12-13T10:00:00.000Z");
+
+    const afterAllResets = new Date("2026-12-13T10:00:00Z");
+    expect(quotaRoom(readingFromUsage(JSON.parse(usage(0, 0)), "Gemini 4 Hydrogen", now)!, MIN_QUOTA_HEADROOM, afterAllResets)).toEqual({ ok: true });
   });
 
   it("shows what a run spent per window, and ignores a window that reset in between", () => {
@@ -140,6 +153,7 @@ function setup(readings: Record<number, () => { code: number; stdout?: string } 
     agentTurn: agent,
     ciPollMs: 5,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+    now: () => now,
     owner: "hub",
     findings,
     qaSweep: false,

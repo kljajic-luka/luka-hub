@@ -1510,6 +1510,20 @@ export async function fetchAccounts(): Promise<AccountSnapshot[]> {
   return (await apiJson<{ accounts: AccountSnapshot[] }>("/api/accounts")).accounts ?? [];
 }
 
+export interface BackgroundSpendRow {
+  agent: string;
+  kind: string;
+  calls: number;
+  /** Null when no call reported its tokens. */
+  tokens: number | null;
+  models: string[];
+}
+
+/** The hub's own model calls today, by engine and kind. */
+export async function fetchBackgroundSpend(): Promise<BackgroundSpendRow[]> {
+  return (await apiJson<{ rows: BackgroundSpendRow[] }>("/api/usage/background")).rows;
+}
+
 export async function refreshAccount(agent: AccountAgentId): Promise<AccountSnapshot> {
   return apiJson<AccountSnapshot>(`/api/accounts/${agent}/refresh`, { method: "POST" });
 }
@@ -2118,4 +2132,16 @@ export async function brainDigestAction(id: string, action: "accept" | "edit" | 
 
 export async function undoBrainDigestAction(actionId: string): Promise<DigestView> {
   return apiJson("/api/brain/digest/undo", { method: "POST", body: JSON.stringify({ actionId }) });
+}
+
+export type ClaudeStatus = {
+  state: "unavailable" | "ready" | "confirm" | "missing" | "blocked" | "waiting" | "unknown";
+  id?: string; url?: string; sent?: boolean; expires?: number; email?: string; failure?: string;
+};
+
+export function claudeConnection(owner: string, action: string, id?: string, value?: string) {
+  return apiJson<ClaudeStatus>("/api/accounts/claude/connection", {
+    method: "POST", cache: "no-store", referrerPolicy: "same-origin", redirect: "error", signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ owner, action, id, value })
+  });
 }

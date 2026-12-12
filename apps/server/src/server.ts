@@ -19,6 +19,7 @@ import {
   appendProgressText,
   buildRoleCards,
   classifyUsageSignal,
+  TurnRequestMeter,
   detectGrokMention,
   detectRoleMention,
   findRoleCard,
@@ -60,6 +61,7 @@ import {
   type PlanTodoItem,
   type RunSummaryData,
   type SessionSummary,
+  type TurnRequestUsage,
   type UsageSignal,
   isTurnProvenance,
   brainstormStandingPrompt,
@@ -230,6 +232,9 @@ import { createToolEvidenceCollector, isHandoffAgent } from "./handoff/capture.j
 import { BRIEF_TOKEN_LIMIT, estimateHandoffTokens } from "./handoff/render.js";
 import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff, readSentHandoffBrief, seamMessageMeta } from "./handoff/service.js";
 import type { HandoffSeamPayload } from "./handoff/types.js";
+import { warmWindowSec } from "./handoff/router.js";
+import { classifyCacheBreak, threadCacheState } from "./usage/cacheBreak.js";
+import { startOfLocalDay } from "./usage/kinds.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
   RolePathError,
@@ -350,6 +355,7 @@ export interface AppServerDeps {
   /** Override 7-day retention for `.hub/voice/` recordings (mainly for tests). */
   voiceRetentionMs?: number;
   /** Subscription usage + model/thinking pickers (Claude Code, Antigravity). */
+  connection?: import("./claudeConnection.js").ClaudeConnection;
   accounts?: AccountsService;
   /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
   watch?: WatchService;
@@ -1420,6 +1426,8 @@ export function createAppServer(deps: AppServerDeps) {
     handoffErrorTrace?: string;
     sessionCompacted?: boolean;
     contextUsage?: ContextWindowUsage;
+    /** The turn's model requests (agents plan, slice c); absent when the engine did not show them. */
+    requests?: TurnRequestUsage;
     activity?: AgentActivityItem[];
     todos?: PlanTodoItem[];
     runSummary?: RunSummaryData;
@@ -1662,6 +1670,17 @@ export function createAppServer(deps: AppServerDeps) {
       error: opts.errorMsg,
       usage: opts.usageSignal
     });
+    // Warm or cold: did this turn's first request find the conversation in the engine's cache?
+    const ownTurn = isHandoffAgent(opts.agentId) && !opts.personaEngine && !opts.adapterIsStub;
+    const resumed = Boolean(opts.usedSavedSessionId && opts.sessionConversationId === opts.usedSavedSessionId);
+    const previousCache = ownTurn && threadId && resumed ? db.previousTurnCache(threadId, opts.agentId) : null;
+    const windowSec = isHandoffAgent(opts.agentId) ? warmWindowSec(opts.agentId, claudeOnUsageCredits()) : 0;
+    const cacheBreak = ownTurn ? classifyCacheBreak({ resumed, requests: opts.requests, previous: previousCache, windowSec }) : null;
+    if (ownTurn && threadId && !opts.pending) {
+      const cache = threadCacheState({ resumed, requests: opts.requests, windowSec, cacheBreak });
+      // A turn that failed before its first request leaves the last reading alone.
+      if (cache || (!opts.errorMsg && !opts.cancelled)) db.setThreadCache(threadId, opts.agentId, cache ?? null);
+    }
     db.recordUsage({
       threadId,
       workspaceId: opts.workspace.id,
@@ -1676,7 +1695,12 @@ export function createAppServer(deps: AppServerDeps) {
       contextChars: opts.contextChars,
       outputChars: cleanedText.length,
       durationMs: opts.durationMs,
-      detail: opts.errorMsg ?? null
+      detail: opts.errorMsg ?? null,
+      kind: opts.personaEngine ? "persona" : "thread",
+      model: opts.model ?? null,
+      ...(opts.requests ? { requests: opts.requests } : {}),
+      ...(ownTurn ? { resumed, cacheBreak } : {}),
+      firstIdleMs: previousCache && opts.requests?.first ? opts.requests.first.startedAt - previousCache.lastRequestAt : null
     });
 
     if (!opts.cancelled && !opts.pending && !currentThread?.autoRunId && threadId) {
@@ -1930,6 +1954,7 @@ export function createAppServer(deps: AppServerDeps) {
       for (const id of ["claude", "antigravity"]) {
         const candidate = adapterMap.get(id);
         if (!candidate || candidate.stub || !(await candidate.available().catch(() => false))) continue;
+        if (deps.accounts?.guardHubTurn(candidate.id, "naming").ok === false) continue;
         const catalog: BtwModelCatalog | undefined =
           deps.accounts && isAccountAgent(candidate.id)
             ? await deps.accounts.modelCatalog(candidate.id).catch(() => undefined)
@@ -2190,6 +2215,12 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json(decision);
   });
 
+  async function checkClaude(agent: string) {
+    if (agent === "claude" && deps.connection && !await deps.connection.allowed()) {
+      throw new HttpError(409, "Check your personal Claude sign-in in Usage.");
+    }
+  }
+
   app.post("/api/chat", async (c) => {
     const body = await readJsonBody<{
       agent?: string;
@@ -2247,6 +2278,7 @@ export function createAppServer(deps: AppServerDeps) {
         skipMentions: Boolean(handoffIntent || handoffOverride !== undefined || body.explicitTarget)
       });
       if (personaTarget && personaTarget.engine !== "grok") {
+        await checkClaude(personaTarget.engine);
         const turn = await startPersonaChatTurn({
           workspace,
           store,
@@ -2292,6 +2324,7 @@ export function createAppServer(deps: AppServerDeps) {
           personaTarget || handoffIntent || handoffOverride !== undefined || body.explicitTarget
         )
       });
+      await checkClaude(route.agentId);
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
@@ -2548,6 +2581,7 @@ export function createAppServer(deps: AppServerDeps) {
         cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
         handoffSeam: handoff?.payload,
         sessionCompacted: rawResponse.sessionCompacted,
+        requests: rawResponse.requests,
         model: chatModel,
         effort: savedSelection?.effort ?? undefined,
         suppressDoneNotification: chatHasBaton
@@ -2733,6 +2767,7 @@ export function createAppServer(deps: AppServerDeps) {
         skipMentions
       });
       if (personaTarget && personaTarget.engine !== "grok") {
+        await checkClaude(personaTarget.engine);
         const turn = await startPersonaChatTurn({
           workspace,
           store,
@@ -2763,6 +2798,7 @@ export function createAppServer(deps: AppServerDeps) {
         agentHealth: buildAgentRouteHealth(workspace.id),
         skipGrokMentionOverride: Boolean(personaTarget) || skipMentions
       });
+      await checkClaude(route.agentId);
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
@@ -2980,6 +3016,7 @@ export function createAppServer(deps: AppServerDeps) {
         let streamUsage: UsageSignal | undefined;
         let latestContextUsage: ContextWindowUsage | undefined;
         let sessionCompacted = false;
+        const requestMeter = new TurnRequestMeter();
         let handoffFellBack = false;
         const activity: AgentActivityItem[] = [];
         let latestTodos: PlanTodoItem[] = [];
@@ -3043,6 +3080,7 @@ export function createAppServer(deps: AppServerDeps) {
             signal
           })) {
             if (handoff) toolEvidence.record(ev);
+            requestMeter.add(ev);
             sessionCompacted ||= Boolean(ev.sessionCompacted);
             if (ev.resumedFresh && !handoffFellBack) {
               handoffFellBack = true;
@@ -3332,6 +3370,7 @@ export function createAppServer(deps: AppServerDeps) {
           cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
           handoffSeam: handoff?.payload, handoffFellBack,
           sessionCompacted,
+          requests: requestMeter.summary(),
           handoffErrorTrace,
           activity,
           todos: latestTodos,
@@ -3962,7 +4001,7 @@ export function createAppServer(deps: AppServerDeps) {
             ...(fast.model ? { model: fast.model } : {}),
             ...(fast.effort ? { effort: fast.effort } : {})
           });
-          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}) };
+          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}), response: res };
         }
       });
       let model: string | undefined;
@@ -3993,7 +4032,7 @@ export function createAppServer(deps: AppServerDeps) {
             ...(model ? { model } : {}),
             ...(effort ? { effort } : {})
           });
-          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}) };
+          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}), response: res };
         }
       });
     }
@@ -4034,7 +4073,7 @@ export function createAppServer(deps: AppServerDeps) {
                 threadId: thread?.id ?? null,
                 model: (runner as { model?: string }).model ?? null,
                 kind: "prompt_tidy_card",
-                response: { text: result.text, ...(result.error ? { error: result.error } : {}) },
+                response: result.response ?? result,
                 durationMs
               });
             }
@@ -4057,7 +4096,7 @@ export function createAppServer(deps: AppServerDeps) {
             threadId: thread?.id ?? null,
             model: runner.id === "claude" ? "sonnet" : null,
             kind: "prompt_tidy",
-            response: { text: result.text, ...(result.error ? { error: result.error } : {}) },
+            response: result.response ?? result,
             durationMs
           });
         }
@@ -4456,6 +4495,7 @@ export function createAppServer(deps: AppServerDeps) {
           let resolvedModel = model;
           let doneEvent: Record<string, unknown> | null = null;
           const activity: AgentActivityItem[] = [];
+          const requestMeter = new TurnRequestMeter();
           try {
             for await (const ev of adapter.stream({
               prompt: opts.prompt,
@@ -4469,6 +4509,7 @@ export function createAppServer(deps: AppServerDeps) {
               threadId: thread?.id,
               signal
             })) {
+              requestMeter.add(ev);
               if (ev.model) resolvedModel = ev.model;
               if (ev.usage) usage = ev.usage;
               if (ev.type === "thinking" || ev.type === "tool") upsertRunActivity(activity, ev, 200);
@@ -4518,6 +4559,7 @@ export function createAppServer(deps: AppServerDeps) {
             usageSignal: finalUsage,
             contextChars: built.usedChars,
             durationMs: Date.now() - startedAt,
+            requests: requestMeter.summary(),
             activity,
             model: resolvedModel,
             effort: effort ?? undefined,
@@ -5102,6 +5144,7 @@ export function createAppServer(deps: AppServerDeps) {
           let streamUsage: UsageSignal | undefined;
           let latestContextUsage: ContextWindowUsage | undefined;
           let sessionCompacted = false;
+          const requestMeter = new TurnRequestMeter();
           const activity: AgentActivityItem[] = [];
           let latestTodos: PlanTodoItem[] = [];
           let deferredDoneEvent: Record<string, unknown> | null = null;
@@ -5134,6 +5177,7 @@ export function createAppServer(deps: AppServerDeps) {
               signal
             })) {
               if (handoff) toolEvidence.record(ev);
+              requestMeter.add(ev);
               sessionCompacted ||= Boolean(ev.sessionCompacted);
               if (ev.conversationId) sessionConversationId = ev.conversationId;
               if (ev.model) resolvedModel = ev.model;
@@ -5253,6 +5297,7 @@ export function createAppServer(deps: AppServerDeps) {
             toolEvidence: toolEvidence.events,
             handoffSeam: handoff?.payload,
             sessionCompacted,
+            requests: requestMeter.summary(),
             handoffErrorTrace,
             activity,
             todos: latestTodos,
@@ -5670,7 +5715,8 @@ export function createAppServer(deps: AppServerDeps) {
       status: "ok",
       signalCode: "ok",
       outputChars: grokCleanedReply.length,
-      detail: `reply:${personaMeta?.handle ?? "grok"}`
+      detail: `reply:${personaMeta?.handle ?? "grok"}`,
+      kind: "thread"
     });
 
     await store.recordTurn({
@@ -7229,6 +7275,28 @@ export function createAppServer(deps: AppServerDeps) {
     return value;
   }
 
+  app.post("/api/accounts/claude/connection", async c => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    if (!deps.connection) return c.json({ state: "unavailable" });
+    const origin = c.req.header("origin");
+    const host = c.req.header("host");
+    const local = /^(localhost|127[.]0[.]0[.]1|\[::1\])(:\d+)?$/.test(host ?? "");
+    if (!host || !(origin === "https://" + host || (local && origin === "http://" + host)) ||
+        (!local && c.get("auth").authMethod === "open") || !c.req.header("content-type")?.startsWith("application/json")) {
+      return c.json({ state: "unknown" }, 403);
+    }
+    try {
+      const { owner, action, value, id } = await c.req.json();
+      if (typeof owner !== "string" || !/^[a-f0-9-]{36}$/.test(owner)) return c.json({ state: "unknown" }, 400);
+      const res = await deps.connection.act(owner, action, value, id);
+      autoRun?.changed(true);
+      return c.json(res);
+    } catch {
+      return c.json({ state: "unknown" }, 400);
+    }
+  });
+
   app.get("/api/accounts", async (c) => {
     return c.json({ accounts: await requireAccounts().snapshots() });
   });
@@ -8020,6 +8088,12 @@ export function createAppServer(deps: AppServerDeps) {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const summary = db.getUsageSummary(workspaceId);
     return c.json({ summary });
+  });
+
+  /** The hub's own model calls today (its local day), by engine and kind. */
+  app.get("/api/usage/background", (c) => {
+    const since = startOfLocalDay(new Date());
+    return c.json({ since: since.toISOString(), rows: db.backgroundSpend(since) });
   });
 
   // Phase 3: Git / Worktree, Brain Sync, Host Tools & Honest Telemetry

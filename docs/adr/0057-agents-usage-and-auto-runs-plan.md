@@ -83,6 +83,16 @@ Luka can override any of these.
 - **`HUB_CODEX_AHEAD=off`** turns it off.
 - **Measured** (real Codex CLI 0.175.0 on a scratch hub, request to engine start): 1,377 ms without a waiting child, 79 ms for a Codex turn after a Codex turn, 121 ms for "Send and continue on Codex" including the brief.
 
+## What slice c built
+
+- **The first request of every turn.** Each adapter reads it from its own stream: prompt, cached and written tokens, the model that answered and when it started. `usage_events` gained these columns, a kind and the idle time. Old rows are not rewritten and stay out of the meter.
+- **Why a cache was lost.** A resumed turn whose first request reads under half of what the turn before left is logged as compaction, idle, model, prefix (with the parts that changed) or unknown.
+- **Warm or cold as text.** The context popover says "Warm until 21:45" or "Cold since 21:45", the first request's cached share and the cause. The ring's button carries the one word. Antigravity has no known window, so it shows neither.
+- **One meter.** Usage lists the hub's own calls today by engine and kind. It names the model that answered, not the one that was asked.
+- **The reset clock** (`quota_windows`, `quota_jobs`). A job is claimed before it runs, runs at most once, and one that is over a minute late is marked missed. Accounts are hashed. It shares one timer with the kickoffs of ADR 0059, which keep their own opt-in and behaviour.
+- **One gate for turns the hub starts** (`apps/server/src/usage/guard.ts`): paused, not signed in, out of quota, or Gemini's last 5% for extras. Each refusal has a code and a sentence.
+- **Measured for real** (scratch hub, 2026-12-12; Claude Code 2.1.340, Codex 0.175.0, agy 1.5.30), first request of a thread's second turn: Claude 27,105 tokens with 66% from cache, Codex 21,775 with 98%, Antigravity 11,937 with 78%. A change from Haiku to Sonnet on Claude read 43% and was logged as a model change.
+
 ## Consequences
 
 - The auto-run loop is not rewritten. The report's separate jobs and attempts tables, a Tauri shell, native question tools and an MCP history tool are not built.

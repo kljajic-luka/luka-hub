@@ -1,3 +1,4 @@
+import { ClaudeRecovery } from "./ClaudeConnection.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +12,7 @@ import {
 } from "../api.ts";
 import type { CapacityOption } from "../utils/capacity.ts";
 import { activeAgyAccount, pct, quotaRefreshOnPick } from "../utils/capacity.ts";
+import { BackgroundSpend } from "./BackgroundSpend.tsx";
 import { CapacityOptionIcon } from "./CapacitySwitcherBanner.tsx";
 import type {
   AccountAgentId,
@@ -570,6 +572,7 @@ export function AccountUsageList({
               );
             })
           )}
+          {snap.agent === "claude" && <ClaudeRecovery place="usage" />}
           <ResetCheck snap={snap} apply={apply} />
           {snap.agent === "claude" && snap.quota.source !== "none" && (
             <p className="mt-1.5 text-caption leading-snug text-fg-3">{snap.quota.note}</p>
@@ -909,10 +912,11 @@ export function UsageHeaderPill({
             onRefresh={(a) => void state.refresh(a)}
             highlight={snap.agent}
           />
+          <BackgroundSpend />
           <GoogleAccountsSection state={state} />
           <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
           <p className="px-3 pb-1.5 pt-1 text-caption leading-snug text-fg-3">
-            Codex and Antigravity usage checks are free. Refreshing Claude may use a small part of your allowance.
+            Usage checks are free and send no prompt.
           </p>
         </Popover.Content>
       </Popover.Portal>

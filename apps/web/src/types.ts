@@ -276,7 +276,25 @@ export interface DiscoveredRepo {
   workspaceId?: string;
 }
 
+/** Why a resumed turn did not find its conversation in the engine's cache (agents plan, slice c). */
+export interface CacheBreak {
+  cause: "compaction" | "idle" | "model" | "prefix" | "unknown";
+  changes: Array<{ part: string; before: string | null; after: string | null }>;
+}
+
+/** The last turn's first request, and how long the cache it left lives. */
+export interface ThreadCacheState {
+  lastRequestAt: string;
+  /** 0 when the hub counts on no cache for this engine. */
+  windowSec: number;
+  first: { promptTokens: number; cacheReadTokens: number; cacheWriteTokens: number | null };
+  resumed: boolean;
+  cacheBreak: CacheBreak | null;
+}
+
 export interface ThreadContextUsage {
+  /** Absent or null: the engine did not show the turn's first request. */
+  cache?: ThreadCacheState | null;
   usedTokens: number;
   contextWindow?: number | null;
   outputTokens?: number | null;

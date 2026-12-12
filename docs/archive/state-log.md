@@ -2,6 +2,22 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 · Archived Done
+
+- **Claude reconnect (2026-12-12)** ADR 0060. Personal login check, inline browser handoff and optional one-time code. Drafts stay local. No replay.
+
+## 2026-12-12 (moved by the Tidy up v3 plan)
+
+- **Changes slice 3 (2026-12-12, `feat/changes-s3`)** Opens on This thread, through commits and engine switches. Last turn and Branch under More, one hub writer per folder, bounded history. See `docs/research/2026-12-12-ux-changes-view/slice-3.md`.
+
+## 2026-12-12 (moved by measure and clock)
+
+- **Codex starts ahead (2026-12-12, `feat/codex-starts-ahead`)** Agents plan slice b2, ADR 0057. The next turn's own child waits, checked. Request to engine start 79 to 121 ms, was 1.4 s.
+
+## 2026-12-12 (moved by Claude reconnect)
+
+- **Quota kickoff (2026-12-12, `fix/claude-clock`)** ADR 0059 restores opt-in starts on Claude, dedicated Codex Plus and active Gemini. Auto-runs use remaining quota until exhausted.
+
 ## 2026-12-12 (moved by Changes slice 3)
 
 - **Changes slice 2 (2026-12-12, `feat/changes-s2`)** One Uncommitted revision, folded rows, separate staging and guarded actions. Temporary trees only. See `docs/research/2026-12-12-ux-changes-view/slice-2.md`.

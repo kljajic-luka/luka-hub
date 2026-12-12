@@ -1,6 +1,7 @@
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { CLAUDE_SLOT } from "./autoRun/lanes.js";
 import { checkGoogleHome, claudeArgs, claudeResult, claudeWindow, googleArgs, isolated, personalEnv, printOnce, providerWindow, scopeFor } from "./kickoffTurns.js";
+import { hashAccount, type QuotaClock, type QuotaJobKind, type QuotaJobRunner } from "./quotaClock.js";
 import { codexWindow, type QuotaKickoff, type WindowCheck } from "./quotaKickoff.js";
 import type { HubDatabase } from "./db.js";
 import { execFile } from "node:child_process";
@@ -40,6 +41,8 @@ import {
   writeAgySignInScript,
   type AgyAccountSlot
 } from "./agyAccounts.js";
+import { guardHubTurn, type HubTurnVerdict } from "./usage/guard.js";
+import type { UsageKind } from "./usage/kinds.js";
 import { parseStatusLineFile } from "./watch/quota.js";
 
 /**
@@ -205,6 +208,7 @@ export interface AccountsServiceOptions {
   realHome?: string;
   /** Opens the sign-in script in a Terminal window. */
   openSignIn?: (scriptPath: string) => Promise<void>;
+  claudeScope?: () => Promise<string | null>;
   claudeBin?: string;
   claudeEnv?: () => NodeJS.ProcessEnv;
   claudeUsage?: (bin: string, env: NodeJS.ProcessEnv) => Promise<ClaudeRateLimitSnapshot>;
@@ -368,6 +372,7 @@ export class AccountsService {
   recordClaudeRateLimit(snapshot: ClaudeRateLimitSnapshot): void {
     this.claudeReading = snapshot;
     this.recordDeadlines("claude", snapshot.windows);
+    this.recordWindows("claude", "subscription", snapshot.windows, snapshot.observedAt);
     this.writeJson(this.claudeUsagePath, snapshot);
   }
 
@@ -444,16 +449,29 @@ export class AccountsService {
   }
 
   /**
-   * Non-blocking check against cached quota for the active Google account's Gemini
-   * pool. Returns true only when a live reading already shows <= 5% remaining.
+   * Whether the hub may start a turn of this kind on its own, from cached readings only
+   * (`usage/guard.ts`). Every automatic call asks here first; a turn Luka starts does not.
    */
-  isAgyGeminiLowQuota(thresholdUsedFraction = 0.95): boolean {
-    const cached = this.agyUsage.get(this.activeKey());
-    if (!cached) return false;
-    if (cached.value.signedOut) return true;
-    const geminiGroup = cached.value.groups.find((g) => g.name.toLowerCase().includes("gemini"));
-    if (!geminiGroup) return false;
-    return geminiGroup.windows.some((w) => w.usedFraction >= thresholdUsedFraction);
+  guardHubTurn(agent: string, kind: UsageKind, now: Date = new Date()): HubTurnVerdict {
+    const slot = agent === "claude" ? CLAUDE_SLOT : agent === "antigravity" ? this.activeAgySlot() : null;
+    const pausedUntil = slot ? this.autoRunLedger().pausedUntil(slot) : null;
+    if (agent === "claude") {
+      return guardHubTurn({ agent, kind }, { pausedUntil, signedIn: null, windows: this.effectiveClaudeReading()?.windows ?? [] }, now);
+    }
+    if (agent === "codex") {
+      const account = this.codexCatalog?.value.accountType;
+      const signedIn = !this.codexCatalog || this.codexCatalog.value.error ? null : account === "chatgpt";
+      return guardHubTurn({ agent, kind }, { pausedUntil, signedIn, windows: this.codexReading?.windows ?? [] }, now);
+    }
+    // The hub's own Antigravity calls all run on Gemini.
+    const usage = agent === "antigravity" ? this.agyUsage.get(this.activeKey())?.value : undefined;
+    const windows = usage?.groups.find((g) => g.name.toLowerCase().includes("gemini"))?.windows ?? [];
+    return guardHubTurn({ agent, kind }, { pausedUntil, signedIn: usage?.signedOut ? false : null, windows }, now);
+  }
+
+  private ledgerReader?: AutoRunLedger;
+  private autoRunLedger(): AutoRunLedger {
+    return (this.ledgerReader ??= new AutoRunLedger(path.join(this.stateDir, "auto-run", "ledger.json")));
   }
 
   /**
@@ -524,6 +542,7 @@ export class AccountsService {
         };
       }
       this.agyUsage.set(key, { at: this.now(), value });
+      this.recordAgyWindows(key);
       try {
         this.writeJson(this.agyUsageCachePath, Object.fromEntries(this.agyUsage.entries()));
       } catch {
@@ -771,6 +790,7 @@ export class AccountsService {
   private window: WindowCheck | null = null;
 
   private async claudeIdentity() {
+    if (this.opts.claudeScope) return this.opts.claudeScope();
     const env = this.opts.claudeEnv?.();
     if (!env || env.ANTHROPIC_API_KEY || !env.CLAUDE_CONFIG_DIR || claudeConfigIsolationError(env.CLAUDE_CONFIG_DIR)) return null;
     const response = await this.run(this.opts.claudeBin ?? "claude", ["auth", "status", "--json"], personalEnv(env));
@@ -834,18 +854,77 @@ export class AccountsService {
     });
   }
 
-  startResetChecks(db: HubDatabase, busy: (agent: AccountAgentId) => boolean) {
-    const ledger = new AutoRunLedger(path.join(this.stateDir, "auto-run", "ledger.json"));
+  private clock?: QuotaClock;
+  /** Which ChatGPT sign-in the last full read named, hashed. */
+  private codexAccount: string | null = null;
+
+  /** The reset clock; only the live hub opens it. Slices d and e add jobs here. */
+  get quotaClock(): QuotaClock | undefined {
+    return this.clock;
+  }
+
+  /** The clock's key for a Claude, Codex or Google window. An account is always hashed. */
+  private clockAccount(agent: AccountAgentId, agyKey: AgyKey = this.activeKey()): string | null {
+    if (agent === "claude") return hashAccount(this.opts.claudeEnv?.().CLAUDE_CONFIG_DIR ?? "default");
+    if (agent === "codex") return this.codexAccount;
+    const slot = agyKey === "host" ? null : (Number(agyKey) as AgyAccountSlot);
+    return hashAccount((slot && this.agyAccountEmail(slot)) || `google:${agyKey}`);
+  }
+
+  private recordWindows(agent: AccountAgentId, pool: string, windows: QuotaWindow[], observedAt: string, agyKey?: AgyKey): void {
+    if (!this.clock) return;
+    const account = this.clockAccount(agent, agyKey);
+    if (account) this.clock.observe({ provider: agent, account, pool }, windows, Date.parse(observedAt));
+  }
+
+  private recordAgyWindows(key: AgyKey): void {
+    const usage = this.agyUsage.get(key);
+    for (const group of usage?.value.groups ?? []) {
+      this.recordWindows("antigravity", group.name, group.windows, new Date(usage!.at).toISOString(), key);
+    }
+  }
+
+  startResetChecks(
+    db: HubDatabase,
+    busy: (agent: AccountAgentId) => boolean,
+    runners?: Partial<Record<QuotaJobKind, QuotaJobRunner>>
+  ) {
+    const ledger = this.autoRunLedger();
+    this.clock = db.openQuotaClock(runners);
+    const claude = this.effectiveClaudeReading();
+    if (claude) this.recordWindows("claude", "subscription", claude.windows, claude.observedAt);
+    for (const key of this.agyUsage.keys()) this.recordAgyWindows(key);
     for (const agent of ACCOUNT_AGENTS) {
       if (agent === "codex" && !this.opts.codexRead) continue;
       if (agent === "claude" && !this.opts.claudeEnv) continue;
       this.checks[agent] = db.startQuotaChecks({
         provider: agent,
         read: due => this.preflight(agent, due, this.checks[agent]?.status().automatic),
-        send: (prompt, scope, guard) => this.kickoff(agent, prompt, scope, guard),
+        send: async (prompt, scope, guard) => {
+          const startedAt = Date.now();
+          const record = (tokens: number | null, error?: string) => db.recordAgentUsage({
+            agent, kind: "kickoff", durationMs: Date.now() - startedAt,
+            ...(tokens !== null ? { inputTokens: tokens } : {}),
+            response: { text: "", ...(error ? { error } : {}) }
+          });
+          try {
+            const tokens = await this.kickoff(agent, prompt, scope, guard);
+            record(tokens);
+            return tokens;
+          } catch (err) {
+            // Sent but not confirmed still counts; a kickoff refused before it was sent does not.
+            const message = err instanceof Error ? err.message : String(err);
+            if (message.startsWith("Unconfirmed")) record(null, message);
+            throw err;
+          }
+        },
         blocked: () => {
           const slot = agent === "claude" ? CLAUDE_SLOT : agent === "antigravity" ? this.activeAgySlot() : null;
-          if (slot && ledger.pausedUntil(slot)) return "Automation paused";
+          // The Codex kickoff runs on its own sign-in, and a reset check reads the window afresh,
+          // so only the pause and the sign-in count here, not the last reading's percentage.
+          const verdict = this.guardHubTurn(agent, "kickoff");
+          if (!verdict.ok && verdict.code === "paused") return "Automation paused";
+          if (!verdict.ok && verdict.code === "not_signed_in" && agent !== "codex") return "Not signed in";
           if (slot && ledger.runs().some(r => r.slot === slot && r.status === "running")) return "Automation running";
           return busy(agent) ? "Turn running" : null;
         }
@@ -853,8 +932,9 @@ export class AccountsService {
     }
   }
 
-  get resetChecks() {
-    return Object.values(this.checks);
+  /** Everything that waits for a reset: the opt-in kickoffs and the clock. */
+  get resetChecks(): Array<{ stop(): void; reconcileWake(): void }> {
+    return [...Object.values(this.checks), ...(this.clock ? [this.clock] : [])];
   }
 
   noteActivity(agent: string) {
@@ -900,6 +980,7 @@ export class AccountsService {
     const windows = [...snapshot.windows];
     for (const w of prev?.windows ?? []) if (!windows.some((x) => x.window === w.window)) windows.push(w);
     this.codexReading = { ...snapshot, windows, planType: snapshot.planType ?? prev?.planType };
+    this.recordWindows("codex", "codex", snapshot.windows, snapshot.observedAt);
     this.writeJson(this.codexUsagePath, this.codexReading);
   }
 
@@ -921,6 +1002,8 @@ export class AccountsService {
         const snap = parseCodexRateLimits(res.rateLimits, new Date(this.now()).toISOString());
         if (snap && res.accountType === "chatgpt") {
           this.codexReading = { ...snap, ...(res.planType ? { planType: res.planType } : {}) };
+          this.codexAccount = res.accountId ? hashAccount(res.accountId) : null;
+          this.recordWindows("codex", "codex", snap.windows, snap.observedAt);
           this.writeJson(this.codexUsagePath, this.codexReading);
         } else this.codexReading = null;
         const { models, defaultModel } = parseCodexModels(res.models);

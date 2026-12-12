@@ -38,6 +38,7 @@ import {
   type BinaryChecker,
   type SpawnLike
 } from "./spawnUtils.js";
+import { CodexRequestReader, hashPrefixPart, type PromptPrefix } from "./requestUsage.js";
 import { classifyUsageSignal, formatCooldownLabel, scrubPersonalEnv } from "./usageParser.js";
 
 /**
@@ -399,6 +400,7 @@ export class CodexAdapter implements AgentAdapter {
         conversationId: threadId,
         model: thread.model ?? model,
         raw: { thread, ...(ahead ? { startedAhead: true } : {}) },
+        promptPrefix: codexPromptPrefix({ cli: server.cliVersion, readOnly, cwd }),
         ...(resumedFresh ? { resumedFresh } : {})
       });
 
@@ -512,6 +514,7 @@ export class CodexTurnState {
   private lastRateLimits?: CodexRateLimitSnapshot;
   private contextUsage?: AgentEvent["contextUsage"];
   private warnings: string[] = [];
+  private readonly requests = new CodexRequestReader();
 
   constructor(
     private readonly agent: string,
@@ -522,6 +525,9 @@ export class CodexTurnState {
     const agent = this.agent;
     const base = { agent, ...(threadId ? { conversationId: threadId } : {}) };
     switch (method) {
+      case "turn/started":
+        this.requests.turnStarted((p.turn as { id?: string } | undefined)?.id);
+        return [];
       case "item/started":
       case "item/completed": {
         const item = toHubItem(p.item);
@@ -545,6 +551,7 @@ export class CodexTurnState {
           }
           return [];
         }
+        if (phase === "completed" && item.kind !== "userMessage" && item.kind !== "reasoning") this.requests.toolCompleted();
         return hubItemEvents(item, phase, agent, threadId);
       }
       case "item/agentMessage/delta": {
@@ -577,7 +584,8 @@ export class CodexTurnState {
           contextWindow: usage.modelContextWindow,
           model: this.threadModel
         });
-        return [{ type: "delta", ...base, text: "", contextUsage: this.contextUsage }];
+        const request = this.requests.tokenCount(p.turnId, p.tokenUsage, this.threadModel);
+        return [{ type: "delta", ...base, text: "", contextUsage: this.contextUsage, ...(request ? { request } : {}) }];
       }
       case "account/rateLimits/updated": {
         const snapshot = parseCodexRateLimits(p.rateLimits);
@@ -654,6 +662,15 @@ export class CodexTurnState {
       .filter((t) => t.trim())
       .join("\n\n");
   }
+}
+
+/** What decides Codex's cached prefix, as far as the hub sets it. */
+export function codexPromptPrefix(turn: { cli?: string; readOnly: boolean; cwd?: string }): PromptPrefix {
+  return {
+    ...(turn.cli ? { cli: turn.cli } : {}),
+    mode: turn.readOnly ? "read-only" : "full access",
+    ...(turn.cwd ? { folder: hashPrefixPart(turn.cwd) } : {})
+  };
 }
 
 function errorCode(info: unknown): { code?: string } {

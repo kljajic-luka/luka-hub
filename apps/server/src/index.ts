@@ -1,3 +1,4 @@
+import { ClaudeConnection } from "./claudeConnection.js";
 import { liveClaudeUsage } from "./claudeKickoff.js";
 import {
   AntigravityAdapter,
@@ -80,7 +81,17 @@ async function main() {
     home: os.homedir()
   });
 
+  const connection = config.claudeConfigDir === path.join(os.homedir(), ".claude-personal")
+    ? new ClaudeConnection({
+        home: os.homedir(), dir: config.claudeConfigDir, stateDir,
+        bin: config.claudeBin === "claude" ? path.join(os.homedir(), ".local/bin/claude") : config.claudeBin
+      }) : undefined;
+  const personalLogin = {
+    checkPersonalLogin: async () => !!connection && !config.personalAnthropicApiKey && await connection.allowed(),
+    onLoginRejected: () => connection?.reject()
+  };
   const claudeAdapter = new ClaudeCodeAdapter({
+    ...personalLogin,
     bin: config.claudeBin,
     personalAnthropicApiKey: config.personalAnthropicApiKey,
     claudeConfigDir: config.claudeConfigDir,
@@ -163,6 +174,7 @@ async function main() {
             claudeConfigDir: config.claudeConfigDir
           })
       : undefined,
+    claudeScope: async () => connection && !config.personalAnthropicApiKey ? connection.scope() : null,
     claudeUsage: liveClaudeUsage,
     codexRead:
       codexAdapter && codexInstalled
@@ -301,6 +313,7 @@ async function main() {
     webDistDir: config.webDistDir,
     transcriber,
     accounts,
+    connection,
     watch,
     push,
     publicUrl: config.publicUrl,
@@ -316,10 +329,12 @@ async function main() {
             agyMode: config.agyEditMode,
             // ADR 0053: Luka's personal Claude as a lane of its own, on the same login as his threads.
             claudeLane: {
-              configured: () => !claudeAdapter.configError(),
+              configured: () => !claudeAdapter.configError() && !config.personalAnthropicApiKey && Boolean(connection?.readySync()),
               available: () => claudeAdapter.available(),
+              signedIn: async () => !claudeAdapter.configError() && (await personalLogin.checkPersonalLogin()),
               turn: createClaudeTurn({
                 claude: {
+                  ...personalLogin,
                   bin: config.claudeBin,
                   personalAnthropicApiKey: config.personalAnthropicApiKey,
                   claudeConfigDir: config.claudeConfigDir,
@@ -476,6 +491,7 @@ async function main() {
   lifecycle.shutdown = (code: number) => {
     if (stopping) return;
     stopping = true;
+    connection?.stop();
     for (const check of accounts.resetChecks) check.stop();
     codexAdapter?.stopAhead();
     if (code === RESTART_EXIT_CODE) console.warn("[luka-ai-hub] restarting on the updated build");

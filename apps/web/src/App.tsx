@@ -117,6 +117,7 @@ import { useRunActivity } from "./hooks/useRunActivity.ts";
 import { POLL_RUNS_EVENT } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
+import { ClaudeRecovery, useClaudeConnection } from "./components/ClaudeConnection.tsx";
 import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
 import { useNativeSheet, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { hasNativeSheet } from "./utils/nativeSheet.ts";
@@ -809,7 +810,13 @@ export function App() {
   useEffect(() => {
     const flush = () => saveComposerDrafts(draftsByThreadRef.current);
     window.addEventListener("beforeunload", flush);
-    return () => window.removeEventListener("beforeunload", flush);
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", flush);
+    };
   }, []);
 
   const setPrompt = useCallback(
@@ -1898,6 +1905,18 @@ export function App() {
     [setPrompt]
   );
   // Subscription usage bars + model/thinking pickers (Claude Code, Antigravity; not Grok Bot).
+  const connection = useClaudeConnection();
+  const checkLogin = connection?.act;
+  const needsLogin = !!connection && !["ready", "unavailable"].includes(connection.status.state);
+  const blockedClaude = selectedAgent === "claude" && needsLogin;
+  useEffect(() => {
+    if (selectedAgent === "claude") checkLogin?.("status");
+  }, [selectedAgent, checkLogin]);
+  useEffect(() => {
+    if (needsLogin && queuedPromptsRef.current.some(q => q.agent === "claude" && !q.paused)) {
+      updateQueuedPrompts(prev => prev.map(q => q.agent === "claude" ? { ...q, paused: true } : q));
+    }
+  }, [needsLogin, updateQueuedPrompts]);
   const accountsState = useAccounts({ busy: anyRunBusy, selectedAgent, thread: viewMode === "thread" ? activeThread : null, onError: showToast });
   const { waitForSelection } = accountsState;
   const showAccountControls = isAccountAgent(selectedAgent);
@@ -2163,7 +2182,11 @@ export function App() {
       setThreads((prev) =>
         prev.map((t) => {
           if (t.id !== threadId) return t;
-          const liveCtx = res.liveContextUsage;
+          // A live reading carries no cache state; the last turn's stays until the thread reloads.
+          const liveCtx = res.liveContextUsage && {
+            ...res.liveContextUsage,
+            cache: t.agentContextUsage?.[res.liveContextUsage.agent]?.cache ?? null
+          };
           return {
             ...t,
             ...(res.worktreeBranch ? { worktreeBranch: res.worktreeBranch } : {}),
@@ -2562,7 +2585,10 @@ export function App() {
         });
       };
 
-      if (cancelled) {
+      if (streamErr && (opts.agent === "claude" || streamErr.includes("personal Claude sign-in"))) checkLogin?.("status");
+      if (streamErr?.includes("Check your personal Claude sign-in in Usage.")) {
+        setThreadError(opts.threadId, null);
+      } else if (cancelled) {
         setThreadError(opts.threadId, null);
         if (viewingThisThread) showToast("Run stopped");
       } else if (streamErr) {
@@ -2606,6 +2632,7 @@ export function App() {
       return { text: finalText, error: cancelled ? "Run stopped" : streamErr };
     },
     [
+      checkLogin,
       waitForSelection,
       placePrompt,
       consumeRunEvents,
@@ -2995,10 +3022,10 @@ export function App() {
       if (visitedThreads.has(next.threadId)) continue;
       visitedThreads.add(next.threadId);
       const latest = messagesByThreadRef.current[next.threadId]?.findLast((message) => message.role === "assistant");
-      if (next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
+      if ((needsLogin && next.agent === "claude") || next.paused || sendingQueue.has(next.threadId) || latest?.metadata?.error) continue;
       void sendQueuedPrompt(next);
     }
-  }, [queuedPrompts, runsByThread, threads, messagesByThread, sendingQueue, sendQueuedPrompt]);
+  }, [needsLogin, queuedPrompts, runsByThread, threads, messagesByThread, sendingQueue, sendQueuedPrompt]);
 
   const lastHandoffAssistant = messages.findLast((message) =>
     message.role === "assistant" && !message.metadata?.pending && (message.content || message.metadata?.error || message.metadata?.cancelled)
@@ -3035,7 +3062,7 @@ export function App() {
   async function handleSend(e?: FormEvent, opts: { steer?: boolean } = {}) {
     e?.preventDefault();
     const trimmed = prompt.trim();
-    if (!trimmed || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
+    if (!trimmed || blockedClaude || awaitingHistory || sendingKeysRef.current.has(draftKey) || stoppingRunsRef.current.has(draftKey)) return;
     if (tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey) {
       tidyAbortRef.current?.abort();
       tidyAbortRef.current = null;
@@ -5485,7 +5512,8 @@ export function App() {
                   />
                 )}
 
-                {renderLivingBuddy()}
+                {selectedAgent === "claude" && <ClaudeRecovery />}
+                {!blockedClaude && renderLivingBuddy()}
 
                 {nativeComposer ? (
                   <NativeComposerDock
@@ -5496,7 +5524,7 @@ export function App() {
                     canStop={Boolean(activeRunId)}
                     stopping={stopping}
                     sending={sending}
-                    canSend={!awaitingHistory}
+                    canSend={!awaitingHistory && !blockedClaude}
                     menu={{
                       agents: (["claude", "antigravity", "grok"] as const)
                         .map((id) => ({ id, telemetry: telemetry?.agents.find((a) => a.id === id) }))
@@ -5667,7 +5695,7 @@ export function App() {
                       ) : (
                         <button
                           type="submit"
-                          disabled={!prompt.trim() || awaitingHistory}
+                          disabled={!prompt.trim() || awaitingHistory || blockedClaude}
                           aria-label="Send message"
                           // Wake the Taptic Engine at touch-down, so the send haptic lands on time.
                           onPointerDown={() => prepareHaptic("send")}
