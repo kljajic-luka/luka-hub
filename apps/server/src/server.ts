@@ -2958,7 +2958,13 @@ export function createAppServer(deps: AppServerDeps) {
           })) {
             if (handoff) toolEvidence.record(ev);
             sessionCompacted ||= Boolean(ev.sessionCompacted);
-            handoffFellBack ||= Boolean(ev.resumedFresh);
+            if (ev.resumedFresh && !handoffFellBack) {
+              handoffFellBack = true;
+              // The timeline line and View brief must name what the engine really got.
+              if (handoff?.payload) {
+                await emit({ event: "handoff.seam.prepared", data: JSON.stringify({ ...handoff.payload, fellBack: true }) });
+              }
+            }
             if (ev.conversationId) {
               grokRequestId = ev.conversationId;
               if (!adapter.stub) sessionConversationId = ev.conversationId;

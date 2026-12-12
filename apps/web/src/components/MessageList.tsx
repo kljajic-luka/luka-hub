@@ -42,6 +42,8 @@ import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { classifyStep, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { queueNoteFrom } from "../utils/autoRunStart.ts";
+import { seamLine, type SendTarget } from "../utils/sendTargets.ts";
+import { HandoffBriefSheet, type HandoffBriefTarget } from "./HandoffBriefSheet.tsx";
 import { FrictionDialog } from "./FrictionButton.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
@@ -112,8 +114,11 @@ interface MessageListProps {
     threadId: string,
     messageId: string,
     answers: Record<string, string | string[]>,
-    formattedReply: string
+    formattedReply: string,
+    targetAgent?: string
   ) => Promise<void>;
+  /** The other engines an answer can be sent to (ADR 0057). */
+  sendTargets?: SendTarget[];
   researchRuns?: ResearchRunRecord[];
   researchWeeklyRuns?: number;
   threadOutputs?: RunOutputRecord[];
@@ -123,7 +128,16 @@ interface MessageListProps {
   onUseCommandOutput?: (text: string) => void;
 }
 
+/** A card that still waits for its answer. */
+function hasOpenQuestions(msg: ThreadMessage): boolean {
+  const meta = msg.metadata;
+  if (!Array.isArray(meta?.questions) || meta.questions.length === 0) return false;
+  return !(meta.questionAnswers && Object.keys(meta.questionAnswers).length > 0);
+}
+
 interface MessageRowProps {
+  /** Opens the brief this turn's engine received. */
+  onViewBrief: (msg: ThreadMessage) => void;
   runCommands: RunCommandScope | null;
   msg: ThreadMessage;
   density: Density;
@@ -176,8 +190,11 @@ interface MessageRowProps {
     threadId: string,
     messageId: string,
     answers: Record<string, string | string[]>,
-    formattedReply: string
+    formattedReply: string,
+    targetAgent?: string
   ) => Promise<void>;
+  /** The other engines an answer can be sent to (ADR 0057). */
+  sendTargets?: SendTarget[];
   researchRuns?: ResearchRunRecord[];
   researchWeeklyRuns?: number;
   threadOutputs?: RunOutputRecord[];
@@ -229,7 +246,9 @@ const MessageRow = memo(function MessageRow({
   kickoffBuildStarted = false,
   kickoffBuildAgentLabel,
   onStartKickoffStep,
-  onAnswerQuestions
+  onAnswerQuestions,
+  sendTargets,
+  onViewBrief
 }: MessageRowProps) {
   noteTurnRender(msg.id);
   const isUser = msg.role === "user";
@@ -392,6 +411,7 @@ const MessageRow = memo(function MessageRow({
     );
   }
 
+  const seam = msg.role === "assistant" ? seamLine(meta.handoff) : null;
   const routeHint =
     meta.routeReason && meta.routeReason !== "Explicit selection" ? meta.routeReason : undefined;
   const subtitle = meta.personaRole || routeHint;
@@ -409,6 +429,25 @@ const MessageRow = memo(function MessageRow({
         showNativeMenu({ x: e.clientX, y: e.clientY }, messageMenuEntries);
       }}
     >
+      {/* The thread moved to another engine with this turn (ADR 0057): one quiet line. */}
+      {seam && (
+        <div data-handoff-line className="mb-3 flex items-center gap-3">
+          <div className="h-px flex-1 bg-hairline" />
+          <button
+            type="button"
+            onClick={() => onViewBrief(msg)}
+            aria-label={`${seam.label}. View the brief that was sent`}
+            className="hit-44 inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-3 py-1 text-caption font-medium text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg hairline"
+          >
+            <ArrowRightLeft className="h-3 w-3" aria-hidden />
+            <span>{seam.label}</span>
+            <span aria-hidden>·</span>
+            <span className="text-fg-2">View brief</span>
+          </button>
+          <div className="h-px flex-1 bg-hairline" />
+        </div>
+      )}
+
       {/* Speaker line */}
       <div className="mb-2 flex min-w-0 items-center gap-2">
         <span
@@ -556,8 +595,9 @@ const MessageRow = memo(function MessageRow({
           answeredAt={meta.questionAnsweredAt}
           busy={busy}
           threadCard
-          onSubmitAnswers={(messageId, answers, formattedReply) =>
-            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply)
+          sendTargets={sendTargets}
+          onSubmitAnswers={(messageId, answers, formattedReply, targetAgent) =>
+            onAnswerQuestions(msg.threadId, messageId, answers, formattedReply, targetAgent)
           }
         />
       )}
@@ -907,6 +947,7 @@ export function MessageList({
   onRunErrorAction,
   onSaveWhatWeLearned,
   onAnswerQuestions,
+  sendTargets,
   researchRuns,
   researchWeeklyRuns = 0,
   threadOutputs,
@@ -947,6 +988,12 @@ export function MessageList({
   const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
   const stableStartKickoffStep = useStable(onStartKickoffStep);
   const stableAnswerQuestions = useStable(onAnswerQuestions)!;
+  const [briefTarget, setBriefTarget] = useState<HandoffBriefTarget | null>(null);
+  const handleViewBrief = useCallback((msg: ThreadMessage) => {
+    const seam = seamLine(msg.metadata?.handoff);
+    if (!seam) return;
+    setBriefTarget({ threadId: msg.threadId, turnSeq: seam.turnSeq, fellBack: seam.fellBack, toAgent: msg.metadata?.handoff?.toAgent ?? msg.agent ?? "claude" });
+  }, []);
 
   const pendingById = useMemo(
     () => new Map(pendingGrokRequests.map((r) => [r.id, r])),
@@ -1147,6 +1194,9 @@ export function MessageList({
             kickoffBuildAgentLabel={kickoffBuildAgentLabel}
             onStartKickoffStep={stableStartKickoffStep}
             onAnswerQuestions={stableAnswerQuestions}
+            // Only an open card reads the targets, so a usage poll leaves answered turns alone.
+            sendTargets={hasOpenQuestions(msg) ? sendTargets : undefined}
+            onViewBrief={handleViewBrief}
           />
         );
       })}
@@ -1162,6 +1212,7 @@ export function MessageList({
         />
       ))}
       <RunFooterSentinel messages={messages} busy={busy} onSeen={onRunFooterSeen} />
+      {briefTarget && <HandoffBriefSheet target={briefTarget} onClose={() => setBriefTarget(null)} />}
       <FrictionDialog
         open={queueDraft !== null}
         onOpenChange={(next) => !next && setQueueDraft(null)}

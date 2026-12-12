@@ -4,6 +4,7 @@ import type {
   InteractiveQuestion,
   PlanTodoItem,
   KickoffPlanData,
+  MessageMetadata,
   RunOutputRecord,
   RunSummaryData,
   StreamEvent,
@@ -245,7 +246,19 @@ export function applyStreamEventToMessage(
       typeof decisionReason !== "string" ||
       (intent !== "continue" && intent !== "critique" && intent !== "unstick")
     ) return { msg };
-    return { msg: { ...msg, metadata: { ...msg.metadata, handoff: { syncMode, decisionReason, intent } } } };
+    const provenance = (ev.data.provenance ?? {}) as Record<string, unknown>;
+    const budget = (ev.data.budget ?? {}) as Record<string, unknown>;
+    const handoff: NonNullable<MessageMetadata["handoff"]> = {
+      syncMode,
+      decisionReason,
+      intent,
+      ...(typeof provenance.fromAgent === "string" || provenance.fromAgent === null ? { fromAgent: provenance.fromAgent } : {}),
+      ...(typeof provenance.toAgent === "string" ? { toAgent: provenance.toAgent } : {}),
+      ...(typeof provenance.turnSeq === "number" ? { turnSeq: provenance.turnSeq } : {}),
+      ...(typeof budget.estimatedTokens === "number" ? { estimatedTokens: budget.estimatedTokens } : {}),
+      ...(ev.data.fellBack === true ? { fellBack: true } : {})
+    };
+    return { msg: { ...msg, metadata: { ...msg.metadata, handoff } } };
   }
 
   if (ACTIVITY_EVENTS.has(ev.type)) {
