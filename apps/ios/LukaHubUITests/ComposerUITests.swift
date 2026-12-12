@@ -152,3 +152,29 @@ final class ComposerUITests: HubUITestCase {
     RunLoop.current.run(until: Date().addingTimeInterval(0.9))
   }
 }
+
+extension ComposerUITests {
+  func test07_sentMessageActions() {
+    launch()
+    openThread("Practice streaks on the home screen")
+    let copy = app.webViews.buttons["Copy message"].firstMatch
+    let edit = app.webViews.buttons["Edit and resend"].firstMatch
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    shot("sent")
+    print("F4-PROOF sent copy \(copy.frame) edit \(edit.frame)")
+    for button in [copy, edit] {
+      XCTAssertTrue(button.isHittable)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+    }
+    XCTAssertGreaterThanOrEqual(edit.frame.minX - copy.frame.maxX, 8)
+    copy.tap()
+    XCTAssertTrue(app.webViews.buttons["Copied"].firstMatch.waitForExistence(timeout: 2))
+    edit.tap()
+    wait("Edit to load the original prompt") {
+      self.fieldText == "Show my practice streak on the home screen, and keep it honest when I skip a day."
+    }
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    shot("sent-edit")
+  }
+}
