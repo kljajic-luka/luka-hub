@@ -161,6 +161,12 @@ extension ComposerUITests {
     let copy = app.webViews.buttons["Copy message"].firstMatch
     let edit = app.webViews.buttons["Edit and resend"].firstMatch
     XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    // Earlier tests can leave a draft, the keyboard and a second turn in this thread.
+    for _ in 0..<3 where !edit.isHittable {
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+      start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 280)))
+      settle()
+    }
     shot("sent")
     print("F4-PROOF sent copy \(copy.frame) edit \(edit.frame)")
     for button in [copy, edit] {

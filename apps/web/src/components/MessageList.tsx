@@ -299,7 +299,7 @@ const MessageRow = memo(function MessageRow({
 
   if (isUser) {
     return (
-      <div data-message-id={msg.id} data-user-prompt className={`flex justify-end ${rowClass}`}>
+      <div data-message-id={msg.id} data-user-prompt data-prompt-key={msg.clientKey} className={`flex justify-end ${rowClass}`}>
         <div className="group flex min-w-0 max-w-[85%] flex-col items-end sm:max-w-[75%]">
           <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>

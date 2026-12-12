@@ -2098,6 +2098,17 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   overflow-anchor: none;
 }
 
+.thread-scroller > :first-child {
+  position: relative;
+}
+
+.thread-scroller::after {
+  display: block;
+  content: "";
+  height: var(--reply-space, 0px);
+  pointer-events: none;
+}
+
 .activity-body {
   display: grid;
   grid-template-rows: 0fr;
