@@ -21,7 +21,7 @@
 | S10 | Replay recorded agent streams in tests | built | `packages/core/test/adapters.test.ts#parses agy 1.5 stream-json` |
 | S11 | Stop asking for lessons at the end of every turn | built | `apps/server/test/distillOutputs.test.ts#no longer asks for or extracts per-turn hub-lessons` |
 | S12 | Log friction automatically and reflect on demand | built | `apps/server/src/retro.ts#export function extractFrictionSignals`, `apps/web/src/components/DistillReviewSheet.tsx#runThreadRetro` |
-| S13 | Filter proposals hard and turn them into checks before prose | partial | `apps/server/src/retro.ts#RETRO_MAX_LESSONS`, `apps/server/src/distill.ts#export async function graduateReviewItem`. Missing: drafting the lint rule or test itself, and weekly batching. |
+| S13 | Filter proposals hard and turn them into checks before prose | partial | `apps/server/src/retro.ts#RETRO_MAX_LESSONS`, `apps/server/src/distill.ts#export async function graduateReviewItem`, `packages/core/src/brain/digest.ts#export const DIGEST_MAX_CARDS = 7`. Weekly batching exists for brain records since 2026-12-12 (the Sunday digest, at most 7 cards). Missing: drafting the lint rule or test itself. |
 | S14 | Keep AGENTS.md short and link to detail | built | `AGENTS.md#Shared Agent Rules` |
 | S15 | Full-text and vector hybrid search over the brain | rejected | ADR 0014: no data to justify it. |
 | S16 | A nightly job that consolidates memory | rejected | ADR 0014: no data to justify it. |

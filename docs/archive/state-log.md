@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by second brain Slice 3)
+
+- **Long threads (U12, 2026-12-12):** progressive mounting and ID-based jumps. The 500-turn craft check also measures full history and reader stability.
+
 ## 2026-12-12 (moved by second brain Slice 2)
 
 - **Second brain Slice 1 + compile (kickoff slice 3, 2026-12-12, `feat/claude-guard-codex-adapter-3`, luka-brain #3):** `~/luka-brain/core.md` and 3 topics; sanitizer and `private/` block; killed ideas in bundles; compile to each engine (`npm run brain`), `brain_fts`; Claude and Codex installed; no Claude auto-memory; `STATE.md` split. Replay +3.7pp; Luka waived the gate, Slice 5 fixes the check.
