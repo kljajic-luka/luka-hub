@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Proposed. Waiting for Luka's approval. No code before that.**
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself). Nothing is built yet; slice a is next.**
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -68,7 +68,7 @@ The report was written with nothing attached. Much of what it recommends exists;
 - **Tool-output masking, deferred MCP loading and side questions on the main cache:** not adopted. The engines own their context, the hub attaches no MCP servers, and side questions already run on a small fresh Haiku call.
 - **The window kickoff (PR #192) stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice.
 
-On approval these become ADR 0055 and the ledger rows move from `open` in the same pull request as slice a.
+These become ADR 0055, and the ledger rows move from `open`, in the same pull request as slice a.
 
 ## Architecture
 
@@ -187,7 +187,7 @@ One slice per session and pull request. Each ends with the kickoff prompt for th
 - Native question tools, an MCP history tool, attachments in chat, a Tauri shell, paid API keys.
 - The window kickoff feature itself (PR #192), beyond the shared clock and guard.
 
-## Kickoff for slice a (after approval)
+## Kickoff for slice a
 
 ```text
 Run slice a of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Start tells the truth").
