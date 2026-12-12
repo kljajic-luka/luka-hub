@@ -427,6 +427,8 @@ async function history(browser, root) {
     await until(`${list}?.dataset.scope === "thread" && window.stats.openMs !== undefined`);
     assert.equal(thread().files, 5);
     assert.equal(live().files, 2);
+    // Both signed totals stay readable beside the wide review.
+    assert.ok(await page.evaluate(`(() => { const b = document.querySelector("[data-review-badge]").getBoundingClientRect(); const h = document.querySelector('[data-craft="thread-header"]').getBoundingClientRect(); return b.right <= h.right && b.left >= h.left; })()`), "the badge is cut off");
     await agrees("This thread", thread(), 2);
     assert.equal(await page.evaluate("window.stats.bodies"), 0);
     await scope("Uncommitted");
@@ -488,6 +490,28 @@ async function history(browser, root) {
     await scope("This thread");
     await openRow("thread:h5.txt");
     await until(`${list}.querySelector("[data-kind=add]")?.textContent.includes("by hand")`);
+
+    // Comments from two comparisons stay in one batch, and a Viewed mark belongs to its comparison.
+    const comment = async (text) => {
+      await page.evaluate(`${list}.querySelector('[data-kind=add] [data-craft="comment-plus"]').click()`);
+      await page.waitFor('[data-craft="review-comment"] textarea');
+      await page.type('[data-craft="review-comment"] textarea', text);
+      await page.clickText("Add comment");
+    };
+    const batch = async (n) => until(`document.querySelector('[data-craft="comment-batch"]')?.textContent.includes("${n} comment")`);
+    await comment("On this thread");
+    await batch(1);
+    await page.evaluate(`${list}.querySelector('[data-review-file="thread:h1.txt"] input').click()`);
+    await until(`${list}.textContent.includes("1 of 5 viewed")`);
+    await scope("Uncommitted");
+    await batch(1);
+    await until(`${list}.textContent.includes("0 of 1 viewed")`);
+    await openRow("net:h5.txt");
+    await comment("On uncommitted");
+    await batch(2);
+    await scope("This thread");
+    await batch(2);
+    await until(`${list}.textContent.includes("1 of 5 viewed")`);
 
     // The first turn's chip has no saved lines left. It explains, and never shows current ones.
     await page.clickText("History B");

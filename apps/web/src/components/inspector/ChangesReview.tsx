@@ -107,6 +107,13 @@ export function ChangesReview({
   const source = useMemo<BodySource | null>(() => view && changes
     ? { id: view.id, workspaceId: changes.workspaceId, threadId: changes.threadId } : null,
   [view?.id, changes?.workspaceId, changes?.threadId]);
+  const jumped = useRef(false);
+  /** A tab starts folded. Only the file the reader asked for opens by itself, once. */
+  const pickScope = (next: ChangesScope) => {
+    jumped.current = true;
+    setScope(next);
+    setOpen({});
+  };
   const setScope = (next: ChangesScope) => {
     setPreviewing(false);
     onScopeChange(next);
@@ -118,7 +125,6 @@ export function ChangesReview({
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [width, setWidth] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
-  const jumped = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [undo, setUndo] = useState<{ token: string; expires: number; label: string } | null>(null);
@@ -440,7 +446,7 @@ export function ChangesReview({
         <div className="segmented" role="tablist" aria-label="Scope">
           {PRIMARY_SCOPES.filter((s) => threadId || s === "uncommitted").map((s) => (
             <button key={s} type="button" role="tab" aria-selected={scope === s && !gone} data-active={scope === s && !gone ? "true" : undefined}
-              onClick={() => { setScope(s); setOpen({}); }} className={tab}>
+              onClick={() => pickScope(s)} className={tab}>
               {SCOPE_LABELS[s]}
               {s === "uncommitted" && uncommitted && <span className="ml-1 tabular-nums text-fg-3" data-uncommitted-count>{uncommitted.files.length}</span>}
             </button>
@@ -459,7 +465,7 @@ export function ChangesReview({
                   {MORE_SCOPES.map((s) => (
                     <Popover.Close asChild key={s}>
                       <button type="button" className="menu-item" data-active={scope === s ? "true" : undefined} aria-current={scope === s || undefined}
-                        onClick={() => { setScope(s); setOpen({}); }}>
+                        onClick={() => pickScope(s)}>
                         <span className="min-w-0 flex-1">
                           {SCOPE_LABELS[s]}
                           <span className="block text-caption text-fg-3">{s === "last" ? "What the latest turn changed" : "Commits since the target branch"}</span>
