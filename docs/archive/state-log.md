@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by zero-spend checks)
+
+- **Second brain Slice 5 (2026-12-12, `feat/second-brain-slice-5-kickoff`):** 40 hard replay cases + `npm run brain -- replay` (clean no-brain arm, blind cards, McNemar). Luka's grades: 17/40 with brain, 18/40 without (p = 1.00), gate not met. "I had to re-explain myself" command, `brain_hits`, Sunday health check + Home line, `docs/LESSONS.md` cap of 40.
+
 ## 2026-12-12 (moved by subscription kickoff)
 
 - **Second brain Slice 4 (2026-12-12, `feat/second-brain-slice-4`):** CLI deny rules on hub Claude turns; `source_trust` note and labels; "Copy Grok-safe pack". No compact hook (a real `/compact` kept the core once).

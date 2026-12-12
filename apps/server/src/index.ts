@@ -14,7 +14,7 @@ import {
 import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
 import path from "node:path";
-import { codexTurn, isolated, personalEnv, readCodex } from "./kickoffTurns.js";
+import { readCodex } from "./kickoffTurns.js";
 import { AccountsService } from "./accounts.js";
 import { BrainDeliveryService } from "./brainDelivery.js";
 import { createClaudeTurn } from "./autoRun/agentTurn.js";
@@ -131,12 +131,6 @@ async function main() {
     : undefined;
   const codexInstalled = codexAdapter ? await codexAdapter.available() : false;
 
-  // A separate official profile keeps global AGENTS.md and user plugins out.
-  // Only the CLI owns its login. Never copy credentials between profiles.
-  const quotaCodex = codexInstalled ? new CodexAdapter({
-    bin: config.codexBin,
-    baseEnv: { ...personalEnv(process.env), CODEX_HOME: path.join(os.homedir(), ".codex-quota") }
-  }) : undefined;
   const claudeIsolated = !claudeAdapter.configError();
   const accounts = new AccountsService({
     stateDir,
@@ -153,25 +147,11 @@ async function main() {
             claudeConfigDir: config.claudeConfigDir
           })
       : undefined,
-    claudeProbe: claudeIsolated
-      ? async () => {
-          const res = await claudeAdapter.send({
-            prompt: "Reply with the single word OK.",
-            model: "haiku",
-            effort: "low",
-            executionMode: "ask",
-            cwd: stateDir
-          });
-          if (res.error) throw new Error(res.error);
-        }
-      : undefined,
     codexRead:
       codexAdapter && codexInstalled
         ? (quotaOnly) =>
             codexAdapter.withServer(server => readCodex(server, quotaOnly), stateDir)
-        : undefined,
-    quotaLogin: quotaCodex ? () => isolated(cwd => quotaCodex.withServer(server => readCodex(server, true), cwd)) : undefined,
-    codexKickoff: quotaCodex ? (prompt, scope, guard) => codexTurn(quotaCodex, prompt, scope, guard) : undefined
+        : undefined
   });
   late.accounts = accounts;
 

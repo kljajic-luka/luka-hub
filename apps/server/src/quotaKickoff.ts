@@ -13,14 +13,14 @@ export interface WindowCheck {
   reset: number | null;
   weekly?: number | null;
   weekLeft: number | null;
+  /** Requires both current, uncancelled entitlement and a provider-enforced no-charge request. */
   includedOnly: boolean;
-  hasCredits?: boolean;
   state: "active" | "idle" | "unknown";
 }
 
 // Only full account reads establish identity. Sparse events are hints, never proof of idle.
 export function codexWindow(read: CodexAccountRead): WindowCheck | null {
-  const raw = read.rateLimits as { limitId?: string; credits?: { hasCredits?: boolean; unlimited?: boolean } } | null;
+  const raw = read.rateLimits as { limitId?: string } | null;
   if (read.accountType !== "chatgpt" || read.planType !== "plus" || !read.accountId || raw?.limitId !== "codex") return null;
   const snap = parseCodexRateLimits(raw);
   const five = snap?.windows.find(w => w.window === "5h");
@@ -35,8 +35,8 @@ export function codexWindow(read: CodexAccountRead): WindowCheck | null {
     observed: Date.now(), reset,
     weekly: week?.resetsAt ? Date.parse(week.resetsAt) : null,
     weekLeft: week?.resetsAt && Date.parse(week.resetsAt) > Date.now() ? 1 - week.usedFraction : null,
-    hasCredits: raw.credits?.hasCredits !== false || raw.credits.unlimited !== false,
-    includedOnly: read.allowed === true && raw.credits?.hasCredits === false && raw.credits.unlimited === false,
+    // ordinaryUsageAllowed and an empty balance cannot lock billing for a later request.
+    includedOnly: false,
     state: idle ? "idle" : reset && reset > Date.now() ? "active" : "unknown"
   };
 }
@@ -55,7 +55,8 @@ export interface KickoffSource {
   provider: string;
   read(reset: number): Promise<WindowCheck | null>;
   blocked(): string | null;
-  send?: (prompt: "Reply only OK", scope: string, stillEligible: () => boolean) => Promise<void | number>;
+  /** Only supply a transport if the provider enforces included-only billing on the request. */
+  sendIncludedOnly?: (prompt: "Reply only OK", scope: string, stillEligible: () => boolean) => Promise<void | number>;
 }
 
 const next = (row?: Pending) => Math.min(row?.reset ?? Infinity, row?.weekly ?? Infinity);
@@ -78,6 +79,10 @@ export class QuotaKickoff {
     for (const name of ["weekly", "activity"]) {
       if (!columns.some(c => c.name === name)) db.exec(`ALTER TABLE quota_kickoff ADD COLUMN ${name} INTEGER`);
     }
+    // Prior opt-ins authorized best-effort billing only. Never upgrade them again.
+    if (!source.sendIncludedOnly) {
+      db.prepare("UPDATE quota_kickoff SET enabled=1 WHERE enabled=2 AND scope LIKE ?").run(this.provider + ":%");
+    }
     this.arm();
   }
 
@@ -89,14 +94,15 @@ export class QuotaKickoff {
   status() {
     const row = this.pending();
     return {
-      enabled: !!row, automatic: row?.enabled === 2,
+      enabled: !!row, automatic: row?.enabled === 2 && !!this.source.sendIncludedOnly,
       lastReset: row?.through ? new Date(row.through).toISOString() : null,
       checkAt: Number.isFinite(next(row)) ? new Date(next(row) + minute).toISOString() : null,
       result: row?.result ?? null
     };
   }
 
-  select(reading: WindowCheck | null, automatic = !!this.source.send) {
+  select(reading: WindowCheck | null, automatic = !!this.source.sendIncludedOnly) {
+    if (reading && automatic && !this.source.sendIncludedOnly) throw new Error("No guaranteed $0 transport");
     this.db.prepare("UPDATE quota_kickoff SET enabled=0, reset=NULL, weekly=NULL WHERE enabled>0 AND scope LIKE ?")
       .run(this.provider + ":%");
     if (reading) {
@@ -193,11 +199,12 @@ export class QuotaKickoff {
     if (data.state === "active" || this.pending()?.reset) return finish("Window already started");
     const left = Math.round((data.weekLeft ?? 0) * 10000) / 10000;
     if (!(left >= MIN_QUOTA_HEADROOM && left <= 1)) return finish("Weekly reserve unavailable");
-    if (!data.includedOnly) return finish("Included usage unconfirmed");
-    if (data.state !== "idle" || !this.source.send || row.enabled !== 2) return finish("Idle window unconfirmed");
+    if (!this.source.sendIncludedOnly || row.enabled !== 2) return finish("Checked · no prompt");
+    if (data.includedOnly !== true) return finish("Included usage unconfirmed");
+    if (data.state !== "idle") return finish("Idle window unconfirmed");
     const sentAt = Date.now();
     try {
-      const tokens = await this.source.send("Reply only OK", scope, () => !blocked() && !this.pending()?.reset);
+      const tokens = await this.source.sendIncludedOnly("Reply only OK", scope, () => !blocked() && !this.pending()?.reset);
       if (this.stopped || this.pending()?.scope !== scope) return;
       // Percentage can round to zero on a tiny turn. Wait past the moving-reset
       // tolerance for a single confirmation read. Never repeat the model turn.
