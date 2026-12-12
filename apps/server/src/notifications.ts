@@ -408,6 +408,32 @@ export class HubNotificationService {
     });
   }
 
+  /** A request Luka left waiting was sent, or could not be, at the reset (ADR 0057 decision 4). */
+  async notifyResetWait(input: {
+    threadId: string;
+    threadTitle?: string;
+    agentName: string;
+    /** Null when it was sent; else the one sentence that says why not. */
+    notSent: string | null;
+  }): Promise<boolean> {
+    const url = this.threadUrl(input.threadId);
+    const title = input.threadTitle ? `${input.threadTitle}: ` : "";
+    return this.dispatch({
+      eventKey: "quota",
+      urgent: false,
+      threadId: input.threadId,
+      suppressIfViewing: false,
+      message: {
+        title: input.notSent ? `${input.agentName}: waiting request not sent` : `${input.agentName}: limit reset`,
+        body: cleanNotificationSnippet(input.notSent ? `${title}${input.notSent}` : `${title}the hub sent your waiting request.`),
+        clickUrl: url,
+        actions: url ? [{ action: "view", label: "Open thread", url, clear: true }] : undefined,
+        priority: 3,
+        tags: [input.notSent ? "warning" : "hourglass"]
+      }
+    });
+  }
+
   async notifyPrReady(input: {
     workspaceId: string;
     workspaceName: string;

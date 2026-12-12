@@ -344,6 +344,35 @@ export function rankCapacityOptions(opts: {
   });
 }
 
+/**
+ * What the strip above the composer shows (agents plan, slice d). After a turn that stopped on
+ * a limit, the card at that turn offers the other engines, so the strip keeps only the moves
+ * inside the same engine and hides when there are none. When a pool is only low and nothing
+ * here has room, the strip names the engine that does instead of saying nothing has room.
+ */
+export function capacityBanner(
+  trigger: CapacityTrigger,
+  options: CapacityOption[],
+  /** The engine with the most room besides this one; `left` is null with no reading. */
+  elsewhere: { name: string; left: number | null } | null
+): { show: boolean; options: CapacityOption[]; note: string } {
+  const open = options.filter((o) => !o.disabled);
+  if (trigger.reason === "rate_limited") {
+    const inside = open.filter((o) => o.kind !== "cross_agent").map((o, i) => ({ ...o, recommended: i === 0 }));
+    return { show: inside.length > 0, options: inside, note: "Keep working in this thread:" };
+  }
+  if (open.length > 0) return { show: true, options: open, note: "Keep working in this thread:" };
+  return {
+    show: true,
+    options: [],
+    note: !elsewhere
+      ? "No engine has room right now."
+      : elsewhere.left === null
+        ? `${elsewhere.name} is available; the hub has no usage reading for it.`
+        : `${elsewhere.name} has room, ${pct(elsewhere.left)}% left.`
+  };
+}
+
 // ---- Dismissals: per quota window / failed turn, kept for this browser session ----
 
 const DISMISS_STORAGE_KEY = "luka-hub.capacityDismissed";

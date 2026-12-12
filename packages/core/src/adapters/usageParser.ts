@@ -80,11 +80,12 @@ export function parseRetryAfterSeconds(
     }
   }
 
-  const clockMatch = text.match(/\bresets?(?:\s+at)?\s+(\d{1,2}):(\d{2})(?:\s*(am|pm))?\b/i);
+  // "resets 15:45", "resets 3:45pm" and "resets 3pm" (Claude Code at its session limit).
+  const clockMatch = text.match(/\bresets?(?:\s+at)?\s+(?:(\d{1,2}):(\d{2})(?:\s*(am|pm))?|(\d{1,2})\s*(am|pm))\b/i);
   if (clockMatch) {
-    let hours = Number.parseInt(clockMatch[1], 10);
-    const minutes = Number.parseInt(clockMatch[2], 10);
-    const meridiem = clockMatch[3]?.toLowerCase();
+    let hours = Number.parseInt(clockMatch[1] ?? clockMatch[4], 10);
+    const minutes = Number.parseInt(clockMatch[2] ?? "0", 10);
+    const meridiem = (clockMatch[3] ?? clockMatch[5])?.toLowerCase();
 
     if (meridiem === "pm" && hours < 12) hours += 12;
     if (meridiem === "am" && hours === 12) hours = 0;
@@ -172,6 +173,13 @@ export function sanitizeContextUsage(
   return usage;
 }
 
+/**
+ * A subscription limit in an engine's own words. Claude Code 2.1.340 prints "You've hit your
+ * session limit · resets 3:45pm" (also weekly, Opus and Sonnet) and exits; older versions said
+ * "usage limit" and "hit your limit".
+ */
+export const HARD_LIMIT = /usage limit|hit your (?:[a-z0-9-]+ ){0,2}limit|(?:session|weekly|5-hour) limit/i;
+
 export function classifyUsageSignal(opts: {
   agentId: string;
   error?: string;
@@ -197,12 +205,12 @@ export function classifyUsageSignal(opts: {
     (opts.exitCode !== undefined && opts.exitCode !== null && opts.exitCode !== 0);
 
   if (hasFailure) {
-    const rateLimitRegex =
-      /\b429\b|rate.?limit|too many requests|\bquota\b|resource_exhausted|usage limit|overloaded|high demand|hit your limit/i;
+    const rateLimitRegex = new RegExp(
+      `\\b429\\b|rate.?limit|too many requests|\\bquota\\b|resource_exhausted|overloaded|high demand|${HARD_LIMIT.source}`, "i");
 
     if (rateLimitRegex.test(combined)) {
       const { retryAfterSeconds, cooldownUntil } = parseRetryAfterSeconds(combined, opts.now);
-      const isHardQuota = /usage limit|hit your limit|quota\s*(?:exceeded|exhausted)|resource_exhausted/i.test(combined);
+      const isHardQuota = HARD_LIMIT.test(combined) || /quota\s*(?:exceeded|exhausted)|resource_exhausted/i.test(combined);
       const isTransientDemand = /\b429\b|too many requests|overloaded|high demand/i.test(combined);
       const code = isHardQuota
         ? "quota_exceeded"

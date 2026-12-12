@@ -116,7 +116,7 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
 
   if (
     code === "quota_exceeded" ||
-    /5[- ]hour limit|quota|out of credits|spending limit|usage limit/i.test(low)
+    /5[- ]hour limit|(?:session|weekly) limit|hit your (?:[a-z0-9-]+ ){0,2}limit|quota|out of credits|spending limit|usage limit/i.test(low)
   ) {
     const actions: RunErrorAction[] = [];
     if (altAgy) {
