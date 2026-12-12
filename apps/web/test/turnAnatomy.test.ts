@@ -82,9 +82,9 @@ describe("turn anatomy (ADR 0048 C1)", () => {
 
   it("renders a 40-tool turn with at most 3 collapsed rows above the reply in Normal", () => {
     const html = renderTurn("normal", fortyToolMetadata());
-    expect(rowsAboveProse(html)).toEqual(["thought", "activity", "edits"]);
-    has(html, "Thought for 12s");
-    has(html, "Explored 16 files, 16 searches · Ran 6 commands · Edited 2 files");
+    expect(rowsAboveProse(html)).toEqual(["edits"]);
+    hasNot(html, "Thought for 12s");
+    hasNot(html, "Explored 16 files, 16 searches · Ran 6 commands · Edited 2 files");
     // Folded: no individual step is in the markup.
     hasNot(html, "cacheKey|hashFiles 3");
   });
@@ -110,14 +110,30 @@ describe("turn anatomy (ADR 0048 C1)", () => {
     const npmTest = activity.find((a) => a.detail === "npm test")!;
     npmTest.status = "error";
     for (const density of DENSITIES) {
-      has(renderTurn(density, meta), "Bash failed · npm test", density);
+      has(renderTurn(density, meta), "npm test failed", density);
     }
-    expect(rowsAboveProse(renderTurn("normal", meta))).toEqual(["thought", "activity", "failed", "edits"]);
+    expect(rowsAboveProse(renderTurn("normal", meta))).toEqual(["edits"]);
   });
 
-  it("does not break out a failed read or search", () => {
-    const s = renderTurn("normal", { activity: [{ id: "g", kind: "tool", title: "Grep", detail: "nothing", status: "error" }] });
+  it("only suppresses a known empty search", () => {
+    const s = renderTurn("normal", { activity: [{ id: "g", kind: "tool", title: "Grep", detail: "nothing", status: "error", outputPreview: "No matches" }] });
     hasNot(s, 'data-turn-row="failed"');
+    has(renderTurn("normal", { activity: [{ kind: "tool", title: "Read", status: "error" }] }), "Could not read");
+  });
+
+  it("keeps an unresolved check through rolloff, retry and a different scope", () => {
+    const check = { text: "Bash", toolDetail: "npm test -- api", toolStatus: "error" };
+    let items = upsertActivityItem([], check, "tool");
+    for (let i = 0; i < 230; i++) items = upsertActivityItem(items, { text: "Read", toolStatus: "done" }, "tool");
+    expect(items[0]?.historyTruncated).toBe(true);
+    items = upsertActivityItem(items, { ...check, toolStatus: "done", toolDetail: "npm test -- web" }, "tool");
+    items = upsertActivityItem(items, { ...check, toolStatus: "running" }, "tool");
+    expect(summarizeActivity(items).failed).toHaveLength(1);
+    items = upsertActivityItem(items, { ...check, toolStatus: "done" }, "tool");
+    expect(summarizeActivity(items).failed).toHaveLength(0);
+    for (const detail of ["git branch new-name", "git status --unknown", "ls && npm test", "rg pattern > log"]) {
+      expect(classifyStep({ kind: "tool", title: "Bash", detail })).toBe("command");
+    }
   });
 
   it("puts Worked for, the clock, files and checks in the run footer", () => {

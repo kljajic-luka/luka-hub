@@ -1,3 +1,4 @@
+import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { waitingLine, type WaitingInput } from "../../utils/waitingTimeline.ts";
 
@@ -10,7 +11,7 @@ import { waitingLine, type WaitingInput } from "../../utils/waitingTimeline.ts";
  * appearing never moves the reply. Screen readers hear the starting line and a stall, not the
  * clock ticking.
  */
-export function WaitingLine(props: Omit<WaitingInput, "now">) {
+export function WaitingLine({ expanded, onToggle, ...props }: Omit<WaitingInput, "now"> & { expanded: boolean; onToggle?: () => void }) {
   const [, setTick] = useState(0);
   const line = waitingLine({ ...props, now: Date.now() });
 
@@ -20,15 +21,24 @@ export function WaitingLine(props: Omit<WaitingInput, "now">) {
     return () => window.clearTimeout(timer);
   }, [line.nextAt, line.text]);
 
-  const announce = line.kind === "starting" || line.kind === "stalled";
+  const clock = line.text.match(/ · \d+:\d\d(?::\d\d)?$/)?.[0] ?? "";
+  const label = line.text.slice(0, line.text.length - clock.length);
+  const content = (
+    <>
+      <span className={`min-w-0 truncate ${line.shimmer ? "shimmer-text" : ""}`}>{label}</span>
+      {clock && <span className="hidden shrink-0 sm:inline">{clock}</span>}
+      {onToggle && <ChevronRight aria-hidden className={`ml-1 size-3 shrink-0 ${expanded ? "rotate-90" : ""}`} />}
+    </>
+  );
   return (
-    <div
-      data-waiting-line={line.kind}
-      className="min-h-[18px] text-meta leading-[18px] text-fg-3 tabular-nums"
-      role="status"
-      aria-live={announce ? "polite" : "off"}
-    >
-      {line.text && <span className={line.shimmer ? "shimmer-text" : undefined}>{line.text}</span>}
+    <div data-waiting-line={line.kind} className="mt-3 min-h-8 text-meta tabular-nums text-fg-3 pointer-coarse:min-h-11">
+      <span role="status" className="sr-only">{line.kind === "stalled" ? "No update" : label}</span>
+      {onToggle && label ? (
+        <button type="button" aria-expanded={expanded} onClick={onToggle} title={line.text} aria-label={line.text}
+          className="flex min-h-8 max-w-full items-center rounded-sm hover:text-fg pointer-coarse:min-h-11">
+          {content}
+        </button>
+      ) : <span aria-hidden className="flex min-h-8 items-center">{content}</span>}
     </div>
   );
 }

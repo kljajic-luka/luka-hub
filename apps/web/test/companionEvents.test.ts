@@ -64,7 +64,7 @@ describe("companion events (ADR 0048 E5)", () => {
 
   it("names the failed step in plain words, with no joke", () => {
     const failed = tool("Bash", "npm test", "error");
-    expect(texts([snap({ streaming: true }), snap({ hasError: true, activity: [failed] })])).toEqual(["started: On it", "failed: Bash failed · npm test"]);
+    expect(texts([snap({ streaming: true }), snap({ hasError: true, activity: [failed] })])).toEqual(["started: On it", "failed: npm test failed"]);
     expect(texts([snap({ hasError: true })])).toEqual(["failed: The run failed"]);
   });
 

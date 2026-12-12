@@ -781,6 +781,7 @@ export interface KickoffPlanData {
 }
 
 export interface AgentActivityItem {
+  historyTruncated?: boolean;
   id?: string;
   kind: "thinking" | "tool";
   title: string;

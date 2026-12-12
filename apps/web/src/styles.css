@@ -2100,7 +2100,7 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
 .activity-body {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--dur-list) var(--ease-out);
+  transition: grid-template-rows var(--dur-exit) var(--ease-out);
 }
 
 .activity-body[data-expanded="true"] {

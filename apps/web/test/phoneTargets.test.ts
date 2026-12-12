@@ -94,7 +94,7 @@ describe("phone touch targets and responsive layout", () => {
 
     const chipsHtml = renderToStaticMarkup(
       createElement(LiveFileChips, {
-        activity: [],
+        activity: [{ kind: "tool", title: "Edit", detail: "index.html", status: "done" }],
         gitFiles: [{ path: "index.html", status: "M", additions: 2, deletions: 1 }],
         onOpenFileDiff: () => undefined
       })
