@@ -7,7 +7,7 @@ interface AgentIconProps {
 }
 
 /**
- * Renders the native Mac app icon for Antigravity and Claude Code, a monochrome
+ * Renders the native Mac app icon for Antigravity, Claude Code and Codex (the ChatGPT app's icon), a monochrome
  * slash-circle emblem for Grok, or a clean rounded initial badge fallback.
  */
 export function AgentIcon({ agentId, size = 20, className = "" }: AgentIconProps) {
@@ -33,6 +33,20 @@ export function AgentIcon({ agentId, size = 20, className = "" }: AgentIconProps
       <img
         src="/icons/claude.png"
         alt="Claude"
+        width={size}
+        height={size}
+        onError={() => setImgFailed(true)}
+        style={{ width: size, height: size }}
+        className={`shrink-0 rounded-sm object-cover select-none ${className}`}
+      />
+    );
+  }
+
+  if (norm === "codex" && !imgFailed) {
+    return (
+      <img
+        src="/icons/codex.png"
+        alt="Codex"
         width={size}
         height={size}
         onError={() => setImgFailed(true)}
