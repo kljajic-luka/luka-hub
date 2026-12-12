@@ -11,7 +11,12 @@ import type { CodexAppServer } from "./codexAppServer.js";
  *
  * The guard does not change (ADR 0051, 0052): a child belongs to one thread and serves one
  * turn, and the turn still runs its own sign-in check in it. A waiting child sends no prompt,
- * so ADR 0056 holds.
+ * so it spends no quota and needs no kickoff opt-in (ADR 0059).
+ *
+ * Measured on Codex CLI 0.175.0: a child that is already running answers `account/read` from
+ * memory in about 2 ms (it does not notice a sign-out made elsewhere, hence the 5-minute limit
+ * and `noteAccount`), and it reads `AGENTS.md` and `config.toml` again at every `thread/start`,
+ * so a waiting child never starts a turn on an old brain. It exits when the hub dies.
  */
 
 /** A waiting child is killed after 5 minutes. */

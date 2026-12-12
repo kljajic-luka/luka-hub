@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-12T18:53:00.000Z
+Updated: 2026-12-12T19:24:00.000Z
 
 ## Done
+- **Codex starts ahead (2026-12-12, `feat/codex-starts-ahead`)** Agents plan slice b2, ADR 0057. The next turn's own child waits, checked. Request to engine start 79 to 121 ms, was 1.4 s.
 - **Quota kickoff (2026-12-12, `fix/claude-clock`)** ADR 0059 restores opt-in starts on Claude, dedicated Codex Plus and active Gemini. Auto-runs use remaining quota until exhausted.
 - **Changes slice 2 (2026-12-12, `feat/changes-s2`)** One Uncommitted revision, folded rows, separate staging and guarded actions. Temporary trees only. See `docs/research/2026-12-12-ux-changes-view/slice-2.md`.
-- **Changes slice 1 (2026-12-12, `test/changes-s1-verify`)** Four Chrome contradictions. Frozen 149 ms, live 78 ms p95 for 25 files. ADR 0058. Stopped before production storage and UI.
 
 Older entries and full text: `docs/archive/state-log.md`
 
@@ -14,7 +14,7 @@ Older entries and full text: `docs/archive/state-log.md`
 
 ## Next
 - Changes slice 3 is separate. See ADR 0058 and the approved Changes plan for thread and turn boundaries.
-- Next session: slice b2 ("Codex starts ahead") of the agents plan, on Opus 5.5 high; kickoff under "Slice b2" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`. Then slice c.
+- Next session: slice c ("Measure and clock") of the agents plan, on Opus 5.5 high; kickoff under "Slice c" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
 - Luka: check correction flags and hit counts after self-update.
 - Next session: "Run the kickoff in `docs/ideas/2026-12-12-brain-core-gaps-kickoff.md`" (propose core.md edits for the replay gaps, Luka accepts, re-run the 40 cases).
 - Luka, Sundays: the digest and the new health line on Home (two Sundays under 4 minutes, 40%+ accepted).

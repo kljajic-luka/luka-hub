@@ -283,7 +283,9 @@ const turn = async (threadId, body) => {
         const data = /^data: (.+)$/m.exec(frame)?.[1];
         marks.startedAhead = Boolean(data && JSON.parse(data).raw?.startedAhead);
       }
-      if (name === "thinking" || name === "delta" || name === "tool") marks.firstModel ??= at;
+      // A resumed thread first reports its token count in an empty delta: not the model yet.
+      const empty = name === "delta" && !JSON.parse(/^data: (.+)$/m.exec(frame)?.[1] ?? "{}").text;
+      if (name === "thinking" || name === "tool" || (name === "delta" && !empty)) marks.firstModel ??= at;
       if (name === "error") marks.error ??= frame;
       if (name === "done" || name === "error") marks.done ??= at;
     }
