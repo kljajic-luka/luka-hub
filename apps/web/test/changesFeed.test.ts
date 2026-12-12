@@ -105,6 +105,9 @@ describe("asking", () => {
     feed.wake();
     await asked[3]!.answer({ changes: pub(2, ["c"]) });
     expect(names()).toEqual(["c"]);
+    // The retry that was waiting has nothing left to do.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toHaveLength(4);
     expect(states.slice(1).every((s) => s.changes !== null)).toBe(true);
   });
 

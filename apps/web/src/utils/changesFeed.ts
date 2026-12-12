@@ -162,7 +162,10 @@ export class ChangesFeed {
       if (answer.changes) this.opts.check(answer.changes);
       this.mark = answer.mark;
       this.etag = answer.etag;
-      if (!changes.error) this.failures = 0;
+      if (!changes.error) {
+        this.failures = 0;
+        clearTimeout(this.retry);
+      }
       this.end();
       await this.arrive({ changes }, inherited);
       // A capture that lost a race with a writer says so. Nothing else may come to correct it.
