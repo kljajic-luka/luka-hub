@@ -9,8 +9,7 @@ import {
   Plus,
   RefreshCw,
   Sparkles,
-  UploadCloud
-} from "lucide-react";
+  UploadCloud, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type {
   AccountSnapshot,
@@ -51,6 +50,8 @@ interface CompanyHubProps {
   lastBrainSyncResult: BrainSyncResult | null;
   onSyncBrain: (action: "pull" | "push" | "sync", confirmPush?: boolean) => Promise<void>;
   onOpenWorkspace: (workspaceId: string) => void;
+  /** Phone: a search field on Home that opens "Search or jump to" (ADR 0048 F5). */
+  onSearch?: () => void;
   onNewThread: (workspaceId: string) => void;
   onRegisterRepo: (repo: DiscoveredRepo) => Promise<void>;
   /** Day one: creates a project from an intention and opens its kickoff thread. Rejects with a readable message. */
@@ -198,6 +199,7 @@ export function CompanyHub({
   lastBrainSyncResult,
   onSyncBrain,
   onOpenWorkspace,
+  onSearch,
   onNewThread,
   onRegisterRepo,
   onStartProject,
@@ -325,6 +327,18 @@ export function CompanyHub({
 
         {statusQueues && onOpenThread && (
           <HomeStatusLists queues={statusQueues} workspaces={workspaces} onOpenThread={onOpenThread} alerts={agents.flatMap((a) => a.alerts ?? [])} />
+        )}
+
+        {onSearch && (
+          <button
+            type="button"
+            onClick={onSearch}
+            data-craft="home-search"
+            className="flex min-h-[var(--tap-min)] w-full items-center gap-2 rounded-lg bg-surface-raised px-3 text-ui text-fg-3 hairline transition-colors hover:bg-surface-hover md:hidden"
+          >
+            <Search aria-hidden className="h-4 w-4 shrink-0" />
+            <span className="flex-1 truncate text-left">Search or jump to…</span>
+          </button>
         )}
 
         {/* Day one: nothing to resume yet, so the first thing offered is turning an intention into work. */}

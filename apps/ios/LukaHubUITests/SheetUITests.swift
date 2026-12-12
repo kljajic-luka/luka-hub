@@ -17,7 +17,11 @@ final class SheetUITests: HubUITestCase {
 
   private func openInspector() {
     app.webViews.buttons["Open inspector"].firstMatch.tap()
-    XCTAssertTrue(app.staticTexts["Session"].waitForExistence(timeout: 10), "the inspector never appeared")
+    XCTAssertTrue(app.buttons["Close inspector"].waitForExistence(timeout: 10), "the inspector never appeared")
+    // The inspector remembers a drill-in per project: go back to the overview.
+    let back = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Session")).firstMatch
+    if !app.staticTexts["Session"].exists, back.exists { back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    XCTAssertTrue(app.staticTexts["Session"].waitForExistence(timeout: 10), "the Session overview never appeared")
     wait("the sheet to report its paint") { self.sheetValues()?.id == "inspector" }
     RunLoop.current.run(until: Date().addingTimeInterval(0.8))
   }
@@ -93,7 +97,7 @@ final class SheetUITests: HubUITestCase {
     app.webViews.buttons["Open inspector"].firstMatch.tap()
     RunLoop.current.run(until: Date().addingTimeInterval(1.5))
     shot("web-sheet-inspector")
-    XCTAssertTrue(app.staticTexts["Session"].waitForExistence(timeout: 10), "the page's own sheet is missing")
+    XCTAssertTrue(app.webViews.buttons["Close inspector"].waitForExistence(timeout: 10), "the page's own sheet is missing")
     XCTAssertFalse(sheetProbe.exists, "no native sheet may appear")
     shot("web-sheet-inspector")
   }

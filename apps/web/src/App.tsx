@@ -110,6 +110,9 @@ import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
 import { useNativeSheet, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
+import { hasNativeSheet } from "./utils/nativeSheet.ts";
+import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } from "./utils/reopenRule.ts";
+import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
 import { QueueChips } from "./components/composer/QueueChips.tsx";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
@@ -360,9 +363,13 @@ export function App() {
   const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
     () => new URLSearchParams(window.location.search).get("autoRuns") === "1"
   );
+  // iPhone app (ADR 0048 F5): left more than ten minutes ago, it opens on Home; a link to a thread still wins.
+  const [reopenHome] = useState(
+    () => isIphoneApp() && !threadIdFromSearch(window.location.search) && reopensOnHome(readLeftAt(), Date.now(), reopenLimitMs())
+  );
   const initialSavedThreadId = useMemo(
-    () => (opensOnHome ? null : (threadIdFromSearch(window.location.search) ?? getSavedLastThreadId())),
-    [opensOnHome]
+    () => (opensOnHome ? null : (threadIdFromSearch(window.location.search) ?? (reopenHome ? null : getSavedLastThreadId()))),
+    [opensOnHome, reopenHome]
   );
   const [theme, setTheme] = useState<"dark" | "light">(getInitialTheme);
   const [booting, setBooting] = useState(true);
@@ -1120,7 +1127,7 @@ export function App() {
         if (opts?.initialBoot) {
           const savedId = opensOnHome
             ? null
-            : (threadIdFromSearch(window.location.search) ?? getSavedLastThreadId());
+            : (threadIdFromSearch(window.location.search) ?? (reopenHome ? null : getSavedLastThreadId()));
           const workspacesPromise = fetchWorkspaces(true);
           const threadsPromise = fetchThreads();
 
@@ -4235,6 +4242,8 @@ export function App() {
     else if (kind === "effort" && isAccountAgent(selectedAgent)) void accountsState.select(selectedAgent, { effort: value as EffortLevel });
   };
 
+  const deepLinkAtRef = useRef<number | null>(null);
+  const [projectSheetId, setProjectSheetId] = useState<string | null>(null);
   const goHome = useCallback(() => {
     saveCurrentScrollState();
     saveLastThreadId(null);
@@ -4318,6 +4327,7 @@ export function App() {
   useEffect(() => {
     const win = window as Window & { __lukaDeepLink?: (rawUrl: string) => void };
     win.__lukaDeepLink = (rawUrl: string) => {
+      deepLinkAtRef.current = Date.now();
       try {
         const parsed = new URL(rawUrl);
         const route = [parsed.host, parsed.pathname.replace(/^\/+/, "")].filter(Boolean).join("/");
@@ -4358,6 +4368,28 @@ export function App() {
       delete win.__lukaDeepLink;
     };
   }, [goHome, handleOpenWorkspace]);
+
+  // iPhone app (ADR 0048 F5): note when the app is left; back after more than ten minutes, show Home.
+  useEffect(() => {
+    if (!isIphoneApp()) return;
+    writeLeftAt(null);
+    const left = () => writeLeftAt(Date.now());
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") return left();
+      const leftAt = readLeftAt();
+      writeLeftAt(null);
+      // A notification's link may land just after: give it a moment before deciding.
+      window.setTimeout(() => {
+        if (viewModeRef.current === "thread" && reopensOnHome(leftAt, Date.now(), reopenLimitMs(), deepLinkAtRef.current)) goHome();
+      }, 250);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", left);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", left);
+    };
+  }, [goHome]);
 
   function jumpToQuestion(focus = false) {
     const cards = mainScrollRef.current?.querySelectorAll<HTMLElement>('[data-question-card="true"]');
@@ -4953,6 +4985,7 @@ export function App() {
             onOpenThread={(t) => {
               void handleSelectThread(t);
             }}
+            onSearch={() => setCommandOpen(true)}
             pendingReviewItems={pendingReviewItems}
             openedBriefDate={openedBriefDate}
             autoRunState={autoRunState}
@@ -4974,7 +5007,11 @@ export function App() {
             brainSyncBusy={brainSyncBusy}
             lastBrainSyncResult={lastBrainSyncResult}
             onSyncBrain={handleSyncBrain}
-            onOpenWorkspace={(wsId) => void handleOpenWorkspace(wsId)}
+            onOpenWorkspace={(wsId) => {
+              // iPhone app: pick the thread in a native sheet; elsewhere open the latest one.
+              if (hasNativeSheet() && visibleThreads.some((t) => t.workspaceId === wsId)) setProjectSheetId(wsId);
+              else void handleOpenWorkspace(wsId);
+            }}
             onNewThread={(wsId) => void handleNewThread(wsId)}
             onRegisterRepo={handleRegisterRepo}
             onStartProject={handleStartProject}
@@ -5703,6 +5740,25 @@ export function App() {
                   : text
               )
             }
+          />
+        )}
+
+        {projectSheetId && viewMode === "hub" && (
+          <ProjectThreadsSheet
+            workspaceId={projectSheetId}
+            workspaceName={workspaces.find((w) => w.id === projectSheetId)?.name ?? "Project"}
+            threads={visibleThreads}
+            queues={statusQueue}
+            onOpenThread={(t) => {
+              setProjectSheetId(null);
+              void handleSelectThread(t);
+            }}
+            onNewThread={() => {
+              const id = projectSheetId;
+              setProjectSheetId(null);
+              void handleNewThread(id);
+            }}
+            onClose={() => setProjectSheetId(null)}
           />
         )}
 

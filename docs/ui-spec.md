@@ -366,6 +366,12 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Fallback:** browsers, the Mac app, an older iPhone app and screens ≥ 768 px keep the web sheets with `SheetGrabber`. Way back on the phone: `defaults write com.kljajicluka.lukahub webSheets -bool YES`.
 - **Proof:** `node ops/qa/iphone-sim.mjs --only SheetUITests`: the inspector's content is painted 130–150 ms after the request (limit 200 ms) at half height; the thread behind switches with the sheet up; swipe-down and the close button both close it and the page knows; dragging up reaches full height; a file preview takes the sheet at full height in about 30 ms.
 
+### iPhone: Home is the root (ADR 0048 F5, report 5.6)
+- **Home lists what needs Luka first:** Needs you, Running, then (phone widths) a search field that opens "Search or jump to", then Projects. The drawer stays, behind its button and as the secondary way around.
+- **A project opens a sheet** in the iPhone app (`components/ProjectThreadsSheet.tsx`): its threads at half height, the ones that need Luka first, then running, then newest; New thread in the header. Elsewhere a project opens its latest thread, as before.
+- **Where the app opens** (`utils/reopenRule.ts`, Luka's rule): back in the last thread when he left under ten minutes ago, otherwise Home. The same after the app was killed. A notification, or any link to a thread, always opens that thread. Browsers and the Mac app still open the last thread.
+- **Proof:** `node ops/qa/iphone-sim.mjs --only HomeUITests` with the limit shortened to 6 s: back after 1.5 s stays in the thread, back after 8 s shows Home; killed and relaunched at once reopens the thread, relaunched after 7 s opens Home; Needs you sits above search and Projects; the project sheet paints in under 200 ms and opens the tapped thread.
+
 ### Scroll pinning (ADR 0048 C3, report 5.3 and P11)
 - **Following:** the thread follows a stream only while pinned to the bottom. Any upward intent stops it: a wheel or touch move of 1 px, ↑ / PageUp / Home, or dragging the scrollbar up (`useThreadScrollLock`). Scrolling back within 28 px of the bottom, End, or **Jump to latest** pins it again.
 - **Jump to latest:** a pill above the composer while not pinned ("Streaming…" during a run), committed within 100 ms of leaving the bottom.
@@ -459,6 +465,7 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 
 ### Launch Behavior
 - Open directly into the **last active thread** (saved locally + synced from `/api/threads`), with a **1-tap Home icon** to open the **Company Hub** board.
+- **iPhone app:** the last thread only when Luka left under ten minutes ago, otherwise Home (see "iPhone: Home is the root").
 
 ---
 

@@ -79,6 +79,15 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **Other sheets stay web for now** (auto-run supervisor, review sheet, diff drawer, quick actions): each can move with one hook call when wanted.
     - **A dialog in the page hides the sheet until it closes,** rather than showing behind it.
 
+20. **iPhone Home root (F5) choices (Luka's, then Claude Code's defaults for him to confirm, 2026-12-12):**
+    - *Luka:* back in the last thread if he left under about ten minutes ago, otherwise Home with Needs you at the top; a notification always opens its thread; Home is the root and the drawer stays as the secondary way.
+    - **Home stays web.** A native `NavigationStack` and `List` (the report's phase 2) is not built: the web Home already has the lists, and the native parts that mattered (composer, sheets) are done.
+    - **"Left" is when the app goes to the background.** The rule is the same warm or after a kill. An app killed while in front (a crash) reopens the last thread.
+    - **The rule is the iPhone app's only;** browsers and the Mac app keep opening the last thread.
+    - **The project picker is a sheet from Home's project rows,** half height, Needs-you threads first. The header's title button still opens the palette.
+    - **Search on Home is a field that opens the palette,** below Needs you and Running, phone widths only.
+    - **The drawer keeps its button; no new edge-swipe gesture was added,** so it cannot fight the system's back swipe or the sheet.
+
 ## Consequences
 
 - Every phase is reviewable on its own and the app keeps working between PRs; no big-bang branch.

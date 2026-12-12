@@ -4,7 +4,7 @@
 - Agent: Claude Code
 - Decisions: [ADR 0048](../adr/0048-premium-craft-redesign.md)
 - Report: [docs/research/2026-12-11-ux-premium-craft/](../research/2026-12-11-ux-premium-craft/ledger.md). Full text in `text.md`; slice N of its section 7 is ledger row `U` + N.
-- Status: Phases A to E built. Phase F: F1 (#162), F2 (#168), F3 (#172) and F6 (`feat/craft-live-activity`) built; F4 and F5 belong to the iPhone session. What is left is in "After the redesign" at the end.
+- Status: every phase is built. Phase F: F1 (#162), F2 (#168), F3 (#172), F4 (#175), F5 (#176 and `feat/craft-iphone-home`) and F6 (#174). What is left is in "After the redesign" at the end.
 
 ## How every phase session works
 
@@ -407,7 +407,11 @@ Ask Luka (interactive questions, recommended first) before changing the 30 s rat
 
 ## After the redesign (2026-12-12)
 
-What is still open once F4 and F5 are merged:
+What is still open now that F4 and F5 are merged:
+
+- **Home on the iPhone is still web.** A native `NavigationStack` with a native list (back-swipe, large titles) is the report's phase 2 and is not built (ADR 0048 decision 20).
+- **More sheets can go native with one hook call each** (`useNativeSheet`): the auto-run supervisor, the review sheet, the diff drawer, quick actions.
+- **The iPhone simulator tests run by hand:** `node ops/qa/iphone-sim.mjs` needs Xcode and a simulator, so CI does not run them. Run it after any change in `apps/ios` or to the composer and sheet bridges.
 
 - **Live Activity from the hub (U31).** It stands still about 30 s after the app leaves the screen. To keep it moving, the hub has to send updates through APNs: a push key from Luka's Apple Developer account, `pushType: .token` in `RunActivityController`, and a sender in the hub that reuses the Lock Screen rules of `runActivity.ts`.
 - **One check is still a report:** `thread-open` (859 ms on the CI runner, limit 500). It needs a windowed thread that keeps the prompt rail's indexes. All other craft checks are enforced.
