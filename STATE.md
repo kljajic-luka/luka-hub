@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-12T16:03:33.000Z
+Updated: 2026-12-12T16:16:30.000Z
 
 ## Done
 - **Thread experience (2026-12-12, `feat/thread-decisions`)** All six slices, TX01 to TX17. Touch actions, set-aside receipts, live status, immediate prose, prompt placement and review before sending. See `docs/ideas/2026-12-12-thread-experience-plan.md`.
