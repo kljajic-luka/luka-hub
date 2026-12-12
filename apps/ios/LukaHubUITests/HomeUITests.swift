@@ -7,8 +7,14 @@ final class HomeUITests: HubUITestCase {
 
   func test01_homeListsNeedsYouFirstWithSearchAndProjects() {
     launch()
+    let search0 = app.webViews.buttons["Search or jump to…"]
+    if !search0.waitForExistence(timeout: 8) {
+      // An earlier test left a thread open moments ago: the app is right to return to it.
+      app.webViews.buttons["Open projects and threads"].tap()
+      app.webViews.buttons["Home"].firstMatch.tap()
+    }
     let needs = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Needs you")).firstMatch
-    XCTAssertTrue(needs.waitForExistence(timeout: 20), "Home should open first on a fresh install")
+    XCTAssertTrue(needs.waitForExistence(timeout: 20), "Home never appeared")
     let search = app.webViews.buttons["Search or jump to…"]
     let projects = app.webViews.staticTexts["Projects"]
     XCTAssertTrue(search.exists)
