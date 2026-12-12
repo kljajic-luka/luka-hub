@@ -36,6 +36,14 @@ export default async function ({ page, width, theme, assert, control, record }) 
 
   const main = `document.querySelector('main[aria-label="Conversation"]')`;
   const turn = `[...document.querySelectorAll("article[data-message-id]")].find((el) => !${JSON.stringify(before)}.includes(el.dataset.messageId))`;
+  await page.waitFor("[data-prompt-key]", 10_000);
+  await control("a new prompt starts at the reading edge", async () => {
+    const top = await page.evaluate(`(() => {
+      const row = [...document.querySelectorAll("[data-user-prompt]")].at(-1);
+      return row.getBoundingClientRect().top - ${main}.getBoundingClientRect().top;
+    })()`);
+    assert.ok(Math.abs(top - 16) < 1, `prompt started at ${top}px`);
+  });
   const tallBy = Date.now() + 40_000;
   while (!(await page.evaluate(`(() => { const t = ${turn}; return Boolean(t) && t.getBoundingClientRect().height > ${main}.clientHeight + 500; })()`))) {
     assert.ok(Date.now() < tallBy, "the streaming turn grew taller than the thread");

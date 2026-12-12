@@ -651,12 +651,13 @@ export function App() {
     scrollRef: mainScrollRef,
     contentRef: threadContentRef,
     isPinned: isNearBottom,
+    placePrompt,
     jumpToLatest,
     saveScrollPosition,
     forgetScrollPosition,
     navigateToHistory,
     preserveAnchorDuringToggle
-  } = useThreadScrollLock(activeViewKey, messages.length > 0);
+  } = useThreadScrollLock(activeViewKey, messages.length);
   const { density, setDensity } = useThreadDensity(activeViewKey);
   const threadLoad = activeThreadId ? threadLoads[activeThreadId] : undefined;
   const awaitingHistory = Boolean(threadLoad && activeThreadId && messagesByThread[activeThreadId] === undefined);
@@ -2427,6 +2428,7 @@ export function App() {
       workspaceId: string;
       mode: ThreadMode;
       onAccepted?: () => void;
+      placeAtTop?: boolean;
       observedQuestionId?: string;
       questionReply?: { messageId: string; answers: Record<string, string | string[]> };
       explicitTarget?: boolean;
@@ -2482,6 +2484,8 @@ export function App() {
         abortController: ac,
         startedAt: new Date().toISOString()
       });
+      const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
+        ? placePrompt(opts.threadId, userId) : undefined;
       const observed = opts.observedQuestionId;
       updateThreadMessages(opts.threadId, (prev) => [
         ...(observed ? prev.map(m => m.id === observed
@@ -2555,6 +2559,7 @@ export function App() {
             opts.onAccepted?.();
           }
         }
+        if (!accepted) restorePosition?.();
         updateThreadMessages(opts.threadId, prev => prev
           .filter(m => m.clientKey !== userId && m.clientKey !== assistantId)
           .map(m => !accepted && m.metadata?.questionSupersededBy === userId
@@ -2638,6 +2643,7 @@ export function App() {
     },
     [
       waitForSelection,
+      placePrompt,
       consumeRunEvents,
       loadThreadMessages,
       loadWorkspaceDetails,
@@ -3073,7 +3079,6 @@ export function App() {
     }
     hapticFor("send");
     playSound("sent");
-    jumpToLatest();
     if (activeThread?.autoRunId) {
       await steerFromComposer(trimmed);
       return;
@@ -3156,6 +3161,7 @@ export function App() {
 
       await runStreamingTurn({
         promptText: trimmed,
+        placeAtTop: true,
         observedQuestionId: pendingBatch(messages)?.id,
         provenance,
         agent: selectedAgent,
@@ -3193,10 +3199,10 @@ export function App() {
       if (runsByThreadRef.current[targetThread.id]) {
         throw new Error("Wait for the active turn to finish, then try again.");
       }
-      if (activeThreadIdRef.current === targetThreadId && viewModeRef.current === "thread") jumpToLatest();
       let accepted = false;
       const turnAgent = getAgentForThread(targetThread);
       const result = await runStreamingTurn({
+        placeAtTop: true,
         promptText: formattedReply,
         agent: turnAgent,
         persona: turnPersonaFor(turnAgent, selectedPersona),
@@ -3225,7 +3231,7 @@ export function App() {
         throw new Error(result.error ?? "The hub did not confirm the answer. Try again.");
       }
     },
-    [getAgentForThread, jumpToLatest, loadWorkspaceDetails, runStreamingTurn, selectedPersona, updateThreadMessages]
+    [getAgentForThread, loadWorkspaceDetails, runStreamingTurn, selectedPersona, updateThreadMessages]
   );
 
   const handleHandoff = useCallback(
@@ -4310,6 +4316,7 @@ export function App() {
   // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
   const nativeComposer = hasNativeComposer();
   const composerRunning = busy && !activeThread?.autoRunId;
+  const touchOnly = useMediaQuery("(hover: none)");
   const composerPlaceholderText = composerPlaceholder({
     autoRun: !activeThread?.autoRunId
       ? null
@@ -4327,7 +4334,7 @@ export function App() {
     agentName: agentDisplayName,
     editMode: isEditMode,
     workspaceName: activeWorkspace.name,
-    touch: nativeComposer
+    touch: nativeComposer || touchOnly || narrow
   });
   const handleNativeComposerMenu = (id: string) => {
     const [kind, value] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
@@ -4394,7 +4401,6 @@ export function App() {
   };
 
   // Every command once: the palette, the shortcuts and the Mac menu bar (ADR 0048 F1).
-  const touchOnly = useMediaQuery("(hover: none)");
   const commands = useAppCommands(
     {
       workspaces,
