@@ -18,8 +18,8 @@ export function QuestionReceipt({ messageId, questions, answers, answeredAt }: {
   const record = answers && answerRecord(questions, answers);
   const time = answeredAt && new Date(answeredAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return (
-    <div data-craft="question-record" className=" mt-2 text-meta text-fg-3">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex max-w-full min-h-11 list-none items-center gap-2 rounded-md hover:text-fg">
+    <div data-craft="question-record" className="mt-2 text-meta text-fg-3">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex max-w-full min-h-[44px] list-none items-center gap-2 rounded-md hover:text-fg">
         {record && <Check className="size-4 shrink-0 text-success-fg" aria-hidden />}
         <span className="min-w-0 truncate">{record ? `You chose: ${record.short}` :
           `${questions.length} question${questions.length === 1 ? "" : "s"} set aside`}</span>

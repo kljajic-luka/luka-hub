@@ -6,7 +6,6 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 <!-- Example (format is fixed: `- YYYY-MM-DD: <situation or mistake> → <rule>`):
 -->
 
-- 2026-12-11: In a worktree session, `cd` into another repo or the scratchpad silently drops the Bash tool back into the main checkout, which the live hub serves → start every command with `cd <worktree>` and reach other folders with `git -C` or absolute paths.
 - 2026-12-11: CI had failed twice on a test that commits (it sets `GIT_AUTHOR_NAME`, which beats `-c user.name`) while the app's cached PR status still said pending → code that commits sets the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables itself, and a check that looks stuck is read with `gh pr view <n> --json statusCheckRollup`.
 - 2026-12-11: Picked the next ADR number from main only, and a PR branch already held it (0044) → before numbering an ADR, also check open and recent PRs for `docs/adr/NNNN`.
 - 2026-12-11: The updater's failed-build cleanup ran `git reset --hard` in the live folder assuming nothing else had touched it, while other sessions pull and switch branches there → before resetting a shared folder, check HEAD, branch and local edits are still as you left them, and name the commit you want instead of "whatever was there".
@@ -46,3 +45,4 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 - 2026-12-12: The Decision Replay's no-brain arm ran a plain `claude -p`, which reads the brain block installed in the user `CLAUDE.md`, so "without the brain" still had it → before an A/B of an engine's context, ask each arm a canary question ("do you see X?") and run the off arm with `--setting-sources ""` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`.
 - 2026-12-12: A no-brain baseline matched 90% of Luka's past card answers because each option's reason was written to sell the recommended pick → when replaying past decisions, drop the original reasons (or probe with and without them) before trusting the baseline.
 - 2026-12-12: A read-only quota check left Luka without automatic prompts → when a missing signal blocks the goal, show the measured trade-off in a decision card before settling for observation alone.
+- 2026-12-12: A sent-action simulator test passed alone but earlier tests left a draft, keyboard and more turns in the sample thread → run the suite together, scroll to the original message and sample transient feedback immediately.

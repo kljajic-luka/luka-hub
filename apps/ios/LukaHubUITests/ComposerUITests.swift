@@ -176,7 +176,8 @@ extension ComposerUITests {
     }
     XCTAssertGreaterThanOrEqual(edit.frame.minX - copy.frame.maxX, 8)
     copy.tap()
-    XCTAssertTrue(app.webViews.buttons["Copied"].firstMatch.waitForExistence(timeout: 2))
+    // XCTest's first waitForExistence poll can land after the transient label has cleared.
+    wait("Copy to confirm", timeout: 2) { self.app.webViews.buttons["Copied"].firstMatch.exists }
     edit.tap()
     wait("Edit to load the original prompt") {
       self.fieldText == "Keep the release checklist here."

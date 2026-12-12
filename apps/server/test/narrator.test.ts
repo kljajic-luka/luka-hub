@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, AgentRequest, AgentResponse } from "@luka-ai-hub/core";
+import type { AgentActivityItem, AgentAdapter, AgentEvent, AgentRequest, AgentResponse } from "@luka-ai-hub/core";
 import { describe, expect, it } from "vitest";
 import { resolveFlashNarratorModel, type BtwModelCatalog } from "../src/btw.js";
 import {
@@ -10,7 +10,7 @@ import {
   extractRunChecks,
   summarizeCompletedRun
 } from "../src/narrator.js";
-import { RunManager } from "../src/runs.js";
+import { RunManager, upsertRunActivity } from "../src/runs.js";
 
 class MockAgyAdapter implements AgentAdapter {
   readonly id = "antigravity";
@@ -54,6 +54,23 @@ class MockAgyAdapter implements AgentAdapter {
 }
 
 describe("server Gemini Flash narrator", () => {
+  it("keeps a failed scope when all previews roll off and resolves its retry by id", () => {
+    const items: AgentActivityItem[] = [];
+    const tool = (id: string, status: string, detail?: string) => upsertRunActivity(items, {
+      type: "tool", text: detail ? "Bash" : "tool_result", toolId: id, toolDetail: detail, toolStatus: status
+    }, 2);
+    tool("1", "error", "npm test -- web");
+    tool("2", "error", "npm run lint");
+    tool("3", "running", "npm test -- web");
+    tool("4", "done", "npm test -- api");
+    expect(items).toHaveLength(2);
+    expect(extractRunChecks(items)).toContainEqual({ label: "Tests", status: "failed" });
+    tool("3", "done");
+    expect(extractRunChecks(items)).toEqual(expect.arrayContaining([
+      { label: "Tests", status: "passed" }, { label: "Lint", status: "failed" }
+    ]));
+  });
+
   it("picks flash/lite if in catalog, else lightest non-orchestrator Gemini at lowest effort", () => {
     const withFlash: BtwModelCatalog = {
       models: [

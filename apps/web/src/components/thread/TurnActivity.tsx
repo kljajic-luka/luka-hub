@@ -179,7 +179,15 @@ export function EditChips({ files, onOpenFileDiff, max = 6 }: {
 }
 
 export function WarningRows({ failures }: { failures: AgentActivityItem[] }) {
-  return failures.map((item, index) => <WarningRow key={item.id ?? index} item={item} />);
+  const [all, setAll] = useState(false);
+  return <>
+    {(all ? failures : failures.slice(-2)).map((item, index) => <WarningRow key={item.id ?? index} item={item} />)}
+    {failures.length > 2 && (
+      <button type="button" className="turn-row hit-44 text-fg-2" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? "Show fewer failures" : `Show all ${failures.length} failures`}
+      </button>
+    )}
+  </>;
 }
 
 function WarningRow({ item }: { item: AgentActivityItem }) {

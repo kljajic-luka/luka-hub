@@ -121,6 +121,31 @@ describe("turn anatomy (ADR 0048 C1)", () => {
     has(renderTurn("normal", { activity: [{ kind: "tool", title: "Read", status: "error" }] }), "Could not read");
   });
 
+  it("keeps the newest action and running tools through a burst of failures", () => {
+    let items = upsertActivityItem([], { text: "Read", toolId: "a", toolStatus: "running" }, "tool");
+    for (let i = 0; i < 230; i++) items = upsertActivityItem(items, { text: "Read", toolId: String(i), toolStatus: "error" }, "tool");
+    items = upsertActivityItem(items, { text: "Write", toolId: "new", toolStatus: "running" }, "tool");
+    expect(items).toHaveLength(200);
+    expect(items[0]?.id).toBe("a");
+    expect(items.at(-1)?.id).toBe("new");
+  });
+
+  it("bounds even distinct check failures and carries scopes through replay until their own retry passes", () => {
+    let items: AgentActivityItem[] = [];
+    const add = (scope: string, status: string) => {
+      items = upsertActivityItem(items, { text: "Bash", toolDetail: `npm test -- ${scope}`, toolStatus: status }, "tool", 2);
+      expect(items.length).toBeLessThanOrEqual(2);
+    };
+    for (const scope of ["api", "web", "core"]) add(scope, "error");
+    items = JSON.parse(JSON.stringify(items));
+    expect(summarizeActivity(items).failed).toHaveLength(3);
+    add("api", "running");
+    expect(summarizeActivity(items).failed).toHaveLength(3);
+    add("api", "done");
+    for (let i = 0; i < 5; i++) add("other", "done");
+    expect(summarizeActivity(items).failed.map(item => item.detail)).toEqual(["npm test -- web", "npm test -- core"]);
+  });
+
   it("keeps an unresolved check through rolloff, retry and a different scope", () => {
     const check = { text: "Bash", toolDetail: "npm test -- api", toolStatus: "error" };
     let items = upsertActivityItem([], check, "tool");

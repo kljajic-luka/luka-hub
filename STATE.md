@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-12T15:40:00.000Z
+Updated: 2026-12-12T16:16:30.000Z
 
 ## Done
+- **Thread experience (2026-12-12, `feat/thread-decisions`)** All six slices, TX01 to TX17. Touch actions, set-aside receipts, live status, immediate prose, prompt placement and review before sending. See `docs/ideas/2026-12-12-thread-experience-plan.md`.
 - **Auto-run Start tells the truth (2026-12-12, `feat/auto-run-start-truth`):** agents plan slice a, ADR 0057. Start shows a checklist, then a run or reasons with one fix each. Queue-first sheet, Run on a finding, sweep off the click, "Queue as Auto Run". Rehearsed in dry runs on a scratch hub.
 - **Zero-spend quota checks (2026-12-12, `fix/zero-spend-kickoffs`):** ADR 0056 blocks all three prompt paths and Claude probes. Legacy opt-ins become read-only.
-- **Subscription kickoff (2026-12-12, `feat/subscription-kickoff`):** ADR 0055 supersedes observation-only. Usage → Auto-start for Claude, Codex Plus and active Gemini. Off by default.
 
 Older entries and full text: `docs/archive/state-log.md`
 
