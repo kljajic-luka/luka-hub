@@ -10,6 +10,15 @@ At 1:00 pm the old window expires. If the next window starts with the first mess
 
 This moves the next refill earlier. It adds no quota. Even a tiny turn can spend weekly allowance, and some overnight windows may go unused.
 
+## Luka’s choices
+
+- Give Claude Code, Codex and the active Antigravity account separate on/off switches in Usage. Apply the same eligibility checks to future subscriptions.
+- After every eligible reset, including overnight, send exactly one prompt at reset plus one minute. The entire prompt is `Reply only OK`.
+- Use a private background turn with no project, tools, brain context or chat history. Keep it out of the thread list. Show the result in Usage.
+- Skip if Luka already started the window. If the hub cannot tell, show “unconfirmed” in Usage and wait for fresh data. This can mean missing a kickoff, especially when Claude Code last reported usage before the reset.
+
+If Luka uses up the allowance between 3 and 5 pm in the example above, the wait falls from three hours to about one hour. Measure time spent waiting for resets, alongside the weekly cost of kickoffs, to tell whether this helps.
+
 ## First prove which subscriptions benefit
 
 Start in observation mode. For each account and shared quota pool, compare the reset before expiry, the idle reading after expiry and the reset after the next ordinary user turn. Repeat with a different idle delay. If the clock advances on its own, the limit rolls continuously, or the evidence is ambiguous, show the reset only. Check current plan terms and support for unattended use before enabling a scheduled turn. A quota read or local hook alone is no proof the clock started.
