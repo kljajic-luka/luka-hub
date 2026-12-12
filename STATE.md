@@ -14,7 +14,7 @@ Older entries and full text: `docs/archive/state-log.md`
 
 ## Next
 - Luka: let the self-update bring Slices 1-5 live (the live checkout was at Slice 4); the correction flag and hit counts start then.
-- Luka: review the brain gaps the replay found (full access + targeted denies, agents auto-merge their own PRs, native wrappers; pr-2026-002 over-applied). Then re-run `replay run` on the same 40 cases.
+- Next session: "Run the kickoff in `docs/ideas/2026-12-12-brain-core-gaps-kickoff.md`" (propose core.md edits for the replay gaps, Luka accepts, re-run the 40 cases).
 - Luka, Sundays: the digest and the new health line on Home (two Sundays under 4 minutes, 40%+ accepted).
 - Luka, phone and Mac checks for craft F4-F6 (list in the archive's 2026-12-12 Next).
 - Tidy up v2 slice 2; Threads v2 PR 3; Deep Research setup in Grok (ADR 0044). Auto-runs stay paused (ADR 0031, 0032).
