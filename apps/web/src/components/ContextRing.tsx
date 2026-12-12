@@ -1,7 +1,8 @@
 import * as Popover from "@radix-ui/react-popover";
 import { Minimize2, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ContextBudgetMeta, ThreadRecord } from "../types.ts";
+import { resolveCacheView } from "../utils/cacheState.ts";
 import { formatChars, resolveThreadContextUsage } from "../utils/format.ts";
 
 interface ContextRingProps {
@@ -94,6 +95,17 @@ export function ContextRing({
       ? Math.round((ctxUsage.cacheReadTokens / ctxUsage.usedTokens) * 100)
       : null;
 
+  // Re-read the clock when a warm cache runs out, so "warm" never outlives it.
+  const [now, setNow] = useState(() => Date.now());
+  const cache = resolveCacheView(thread, selectedAgent, Math.max(now, Date.now()));
+  const expiresAt = cache?.expiresAt ?? null;
+  useEffect(() => {
+    if (expiresAt === null) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, expiresAt - Date.now()) + 1000);
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
+  const cacheWord = cache && !busy && cache.state !== "unmeasured" ? cache.state : null;
+
   const strokeColor =
     fraction >= 0.9
       ? "var(--color-danger)"
@@ -122,8 +134,8 @@ export function ContextRing({
       <Popover.Trigger asChild>
         <button
           type="button"
-          title={`${headline} · ${detail}`}
-          aria-label={`Session context: ${headline}`}
+          title={`${headline} · ${detail}${cache ? ` · Cache: ${cache.label}` : ""}`}
+          aria-label={`Session context: ${headline}${cacheWord ? `, cache ${cacheWord}` : ""}`}
           className="hit-44 inline-flex h-8 min-w-[32px] shrink-0 items-center justify-center gap-1.5 rounded-md px-1.5 text-caption font-medium text-fg-3 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover"
         >
           <svg
@@ -155,6 +167,7 @@ export function ContextRing({
             />
           </svg>
           {pctLabel && <span className="hidden tabular-nums sm:inline">{pctLabel}</span>}
+          {cacheWord && <span className="hidden font-normal sm:inline">{cacheWord}</span>}
         </button>
       </Popover.Trigger>
 
@@ -204,6 +217,16 @@ export function ContextRing({
               {typeof ctxUsage.outputTokens === "number" && ctxUsage.outputTokens > 0 && (
                 <span>Output: {formatTokens(ctxUsage.outputTokens)}</span>
               )}
+            </div>
+          )}
+
+          {cache && (
+            <div className="mt-2.5 space-y-1 border-t border-hairline pt-2 text-caption leading-snug text-fg-3">
+              <div>
+                <span className="text-fg-2">Cache: {cache.label}.</span> {cache.detail}
+              </div>
+              {cache.firstRequest && <div>Last turn's first request: {cache.firstRequest}</div>}
+              {cache.breakText && <div>Why it was cold: {cache.breakText}</div>}
             </div>
           )}
 

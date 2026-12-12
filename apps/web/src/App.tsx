@@ -2146,7 +2146,11 @@ export function App() {
       setThreads((prev) =>
         prev.map((t) => {
           if (t.id !== threadId) return t;
-          const liveCtx = res.liveContextUsage;
+          // A live reading carries no cache state; the last turn's stays until the thread reloads.
+          const liveCtx = res.liveContextUsage && {
+            ...res.liveContextUsage,
+            cache: t.agentContextUsage?.[res.liveContextUsage.agent]?.cache ?? null
+          };
           return {
             ...t,
             ...(res.worktreeBranch ? { worktreeBranch: res.worktreeBranch } : {}),

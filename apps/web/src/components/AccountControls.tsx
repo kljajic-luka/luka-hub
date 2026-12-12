@@ -11,6 +11,7 @@ import {
 } from "../api.ts";
 import type { CapacityOption } from "../utils/capacity.ts";
 import { activeAgyAccount, pct, quotaRefreshOnPick } from "../utils/capacity.ts";
+import { BackgroundSpend } from "./BackgroundSpend.tsx";
 import { CapacityOptionIcon } from "./CapacitySwitcherBanner.tsx";
 import type {
   AccountAgentId,
@@ -909,6 +910,7 @@ export function UsageHeaderPill({
             onRefresh={(a) => void state.refresh(a)}
             highlight={snap.agent}
           />
+          <BackgroundSpend />
           <GoogleAccountsSection state={state} />
           <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
           <p className="px-3 pb-1.5 pt-1 text-caption leading-snug text-fg-3">

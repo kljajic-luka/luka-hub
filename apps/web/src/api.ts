@@ -1401,6 +1401,20 @@ export async function fetchAccounts(): Promise<AccountSnapshot[]> {
   return (await apiJson<{ accounts: AccountSnapshot[] }>("/api/accounts")).accounts ?? [];
 }
 
+export interface BackgroundSpendRow {
+  agent: string;
+  kind: string;
+  calls: number;
+  /** Null when no call reported its tokens. */
+  tokens: number | null;
+  models: string[];
+}
+
+/** The hub's own model calls today, by engine and kind. */
+export async function fetchBackgroundSpend(): Promise<BackgroundSpendRow[]> {
+  return (await apiJson<{ rows: BackgroundSpendRow[] }>("/api/usage/background")).rows;
+}
+
 export async function refreshAccount(agent: AccountAgentId): Promise<AccountSnapshot> {
   return apiJson<AccountSnapshot>(`/api/accounts/${agent}/refresh`, { method: "POST" });
 }

@@ -228,6 +228,7 @@ import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff, readS
 import type { HandoffSeamPayload } from "./handoff/types.js";
 import { warmWindowSec } from "./handoff/router.js";
 import { classifyCacheBreak, threadCacheState } from "./usage/cacheBreak.js";
+import { startOfLocalDay } from "./usage/kinds.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
   RolePathError,
@@ -8007,6 +8008,12 @@ export function createAppServer(deps: AppServerDeps) {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const summary = db.getUsageSummary(workspaceId);
     return c.json({ summary });
+  });
+
+  /** The hub's own model calls today (its local day), by engine and kind. */
+  app.get("/api/usage/background", (c) => {
+    const since = startOfLocalDay(new Date());
+    return c.json({ since: since.toISOString(), rows: db.backgroundSpend(since) });
   });
 
   // Phase 3: Git / Worktree, Brain Sync, Host Tools & Honest Telemetry

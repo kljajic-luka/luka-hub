@@ -1,7 +1,7 @@
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { CLAUDE_SLOT } from "./autoRun/lanes.js";
 import { checkGoogleHome, claudeArgs, claudeResult, claudeWindow, googleArgs, isolated, personalEnv, printOnce, providerWindow, scopeFor } from "./kickoffTurns.js";
-import { hashAccount, type QuotaClock, type QuotaJobKind, type QuotaJobRunner, type WindowKey } from "./quotaClock.js";
+import { hashAccount, type QuotaClock, type QuotaJobKind, type QuotaJobRunner } from "./quotaClock.js";
 import { codexWindow, type QuotaKickoff, type WindowCheck } from "./quotaKickoff.js";
 import type { HubDatabase } from "./db.js";
 import { execFile } from "node:child_process";
