@@ -471,7 +471,7 @@ function ResetCheck({ snap, apply }: { snap: AccountSnapshot; apply: AccountsSta
     <div className="mt-1.5 text-caption leading-snug text-fg-3">
       <p>Auto-start unavailable · {reason}</p>
       {check && (check.available || check.enabled) && (
-        <label className="mt-1 flex min-h-8 cursor-pointer items-center gap-2 text-fg-2">
+        <label className="mt-1 flex min-h-8 items-center gap-2 text-fg-2">
           <input type="checkbox" checked={check.enabled} disabled={saving} onChange={async (event) => {
             setSaving(true);
             setError("");
