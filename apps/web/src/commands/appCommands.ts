@@ -80,6 +80,8 @@ export interface CommandActions {
   /** The Brainstorm chip: on gives the thread an End-of-Walk Say-Back (ADR 0042). */
   toggleBrainstorm?: () => void;
   syncBrain: () => void;
+  /** Home with the Sunday digest open, on any day (ADR 0042 decision 8). */
+  openBrainDigest?: () => void;
   openInspector: (view: "changes" | "files" | "context" | "health") => void;
   toggleInspector: (via?: CommandSource) => void;
   toggleSidebar: () => void;
@@ -135,6 +137,7 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       : []),
 
     { id: "sync-brain", group: "Git and brain", label: "Sync Global Brain", menu: "file", section: 2, run: () => actions().syncBrain() },
+    { id: "brain-digest", group: "Git and brain", label: "Weekly brain digest", hint: "Records from your walks", menuTitle: "Weekly Brain Digest", menu: "file", section: 2, run: () => actions().openBrainDigest?.() },
     // ⇧⌘D as in Claude Code desktop; ⌥⌘1–4 are the inspector's four views (report 5.4).
     { id: "diff-drawer", group: "Git and brain", label: "Review changes", menuTitle: "Review Changes", menu: "view", section: 2, shortcut: cmd("KeyD", { shift: true }), aliases: [cmd("Digit1", { alt: true })], run: () => actions().openInspector("changes") },
 

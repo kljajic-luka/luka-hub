@@ -28,7 +28,7 @@ export interface BrainFtsHit {
 export function brainFtsDocs(
   core: string,
   topics: BrainTopic[],
-  provisional: Array<Pick<ProvisionalRecord, "relPath" | "title" | "type" | "sensitivity"> & { body: string }> = []
+  provisional: Array<Pick<ProvisionalRecord, "relPath" | "title" | "type" | "sensitivity" | "status"> & { body: string }> = []
 ): BrainFtsDoc[] {
   const docs: BrainFtsDoc[] = [];
   if (core.trim()) docs.push({ path: "core.md", title: "Core", tags: "core", body: core });
@@ -37,7 +37,7 @@ export function brainFtsDocs(
   // check makes sure of it.
   for (const p of provisional) {
     if (p.sensitivity !== "cloud_safe" || !p.relPath.startsWith("topics/")) continue;
-    docs.push({ path: p.relPath, title: p.title, tags: `provisional ${p.type.replace("_", " ")}`, body: p.body });
+    docs.push({ path: p.relPath, title: p.title, tags: `${p.status ?? "provisional"} ${p.type.replace("_", " ")}`, body: p.body });
   }
   return docs;
 }

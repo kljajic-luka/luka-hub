@@ -280,7 +280,8 @@ async function main() {
     brainCapture: {
       model: captureModel,
       modelName: "Qwen3.5-9B Q4_K_M (llama-server)",
-      fileProvisional: config.brainCaptureFiling
+      fileProvisional: config.brainCaptureFiling,
+      quietMinutes: config.sayBackQuietMinutes
     },
     projectsRoot: config.projectsRoot,
     extraAllowedRoots: [config.hubDir],

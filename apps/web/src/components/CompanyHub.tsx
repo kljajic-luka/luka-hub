@@ -32,6 +32,7 @@ import { StartProjectCard } from "./StartProjectCard.tsx";
 import type { ResumableThread, ResumeReason } from "../utils/resumableThreads.ts";
 import type { StatusQueues } from "../utils/needsYou.ts";
 import { HomeStatusLists } from "./HomeStatusLists.tsx";
+import { BrainDigestCard } from "./BrainDigestCard.tsx";
 import { laneLabel } from "../utils/autoRunSupervisor.ts";
 
 interface CompanyHubProps {
@@ -66,6 +67,8 @@ interface CompanyHubProps {
   /** Needs you and Running, from the hub's status store (ADR 0048 B2). */
   statusQueues?: StatusQueues;
   onOpenThread?: (thread: ThreadRecord) => void;
+  /** Bumped by the palette's "Weekly brain digest": the digest shows on any day. */
+  digestRequest?: number;
 }
 
 const VISIBLE_RESUMABLE_THREADS = 4;
@@ -209,6 +212,7 @@ export function CompanyHub({
   onOpenBrainTab,
   autoRunState,
   onOpenAutoRuns,
+  digestRequest,
   statusQueues,
   onOpenThread
 }: CompanyHubProps) {
@@ -328,6 +332,9 @@ export function CompanyHub({
         {statusQueues && onOpenThread && (
           <HomeStatusLists queues={statusQueues} workspaces={workspaces} onOpenThread={onOpenThread} alerts={agents.flatMap((a) => a.alerts ?? [])} />
         )}
+
+        {/* Sunday mornings: the week's records from walks, at most 7 (ADR 0042 decision 8). */}
+        <BrainDigestCard request={digestRequest} />
 
         {onSearch && (
           <button

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { RecordType, Sensitivity } from "@luka-ai-hub/core";
+import type { RecordResolution, RecordType, Sensitivity } from "@luka-ai-hub/core";
 
 /**
  * The End-of-Walk Say-Back card of each brainstorm thread (ADR 0042 decision 8), one row per
@@ -42,6 +42,8 @@ export interface SayBackItem {
   provenance: "owner_voice" | "owner_text";
   turnId: string;
   filed?: SayBackFiled;
+  /** Stage 5 (BELIEFMEM): how it relates to the brain. DUP and DROP are not filed by themselves. */
+  resolution?: RecordResolution;
 }
 
 export interface SayBackCard {

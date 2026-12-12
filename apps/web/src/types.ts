@@ -1590,6 +1590,17 @@ export interface SayBackItem {
   provenance: "owner_voice" | "owner_text";
   turnId: string;
   filed?: { id: string; relPath: string; expires: string; commit?: string; revertedAt?: string };
+  /** Stage 5 (BELIEFMEM): how it relates to the brain. DUP and DROP are not filed by themselves. */
+  resolution?: RecordResolution;
+}
+
+export type ResolutionClass = "EXP" | "REV" | "DUP" | "CON" | "TENSION" | "DROP";
+
+export interface RecordResolution {
+  class: ResolutionClass;
+  target?: string;
+  reason: string;
+  escalate?: boolean;
 }
 
 export interface SayBackCard {
@@ -1615,6 +1626,53 @@ export interface SayBackCard {
 
 export interface SayBackState {
   card: SayBackCard | null;
+  /** When the Say-Back starts by itself (10 quiet minutes after Luka's last turn). */
+  autoAt?: string;
   model: { available: boolean; running: boolean; model: string; reason?: string } | null;
   filing: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// The Sunday review: Weekly Diff Digest and lint (ADR 0042 decisions 8 and 10)
+
+export type DigestCardKind = "conflict" | "revision" | "tension" | "new" | "duplicate";
+
+export interface DigestCard {
+  id: string;
+  kind: DigestCardKind;
+  type: SayBackRecordType;
+  title: string;
+  quote: string;
+  prior?: { id: string; text: string; source: "core" | "record" };
+  proposed: string;
+  statement: string;
+  yes?: string;
+  no?: string;
+  created: string;
+  expires: string;
+  sensitivity: "local_only" | "cloud_safe";
+  resolution?: RecordResolution;
+  needsClick: boolean;
+  editsCore?: string;
+}
+
+export interface DigestDone {
+  actionId: string;
+  recordId: string;
+  title: string;
+  action: "accept" | "edit" | "drop";
+  at: string;
+  undone: boolean;
+}
+
+export interface DigestView {
+  week: string;
+  cards: DigestCard[];
+  waiting: number;
+  visible: boolean;
+  writable: boolean;
+  done: DigestDone[];
+  lint?: Record<string, number>;
+  openedAt?: string;
+  finishedAt?: string;
 }

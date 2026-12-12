@@ -68,6 +68,7 @@ const ICONS: Record<string, typeof Home> = {
   "transcript-detail": ListCollapse,
   "diff-drawer": FileCode2,
   "sync-brain": RefreshCw,
+  "brain-digest": Sparkles,
   "toggle-sound": Volume2,
   "mascot-lab": FlaskConical,
   chain: Play,

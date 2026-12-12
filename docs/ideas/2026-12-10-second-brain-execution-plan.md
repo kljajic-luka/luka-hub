@@ -124,6 +124,22 @@ Out of scope: Claude/Antigravity hooks, Grok-Safe Pack, CLI deny rules, 40-case 
 
 Stop here if: weekly review exceeds 4 minutes OR approval rate drops below 40% for two consecutive weeks (tighten Stage 3 confidence gate rather than adding complexity).
 
+What changed from the plan (2026-12-12, Luka's answers in the session):
+- The digest is a card on Home on Sunday mornings (from 6:00 local time), not a section in Review: no new place to remember. "Weekly brain digest" in the palette and the File menu shows it on any day.
+- The Say-Back starts by itself 10 minutes after Luka's last turn in a spoken brainstorm (a server sweep every minute, so it also catches walks that went quiet while the hub was down; never for walks older than a day or with a run going). The tap still works. `HUB_SAY_BACK_QUIET_MINUTES=0` turns it off.
+- The standing prompt reaches `brainstorm` threads only. There is no planning thread kind, so "planning threads" have nothing to attach it to.
+- The resolver runs before filing, not after: DUP and DROP records are never written, so nothing needs undoing. A word-for-word duplicate needs no model; a class naming an id the model was not shown becomes EXP.
+- Accept moves a record to `topics/records/` with `status: confirmed` (no expiry); the folder decides the status. Accepting a cloud-safe REV or CON of a `core.md` record rewrites that line (same id, this month), refused when it would break the cap. A local-only record never enters the core.
+- Undo keeps before and after copies of every file an action touched, so it works for `private/` too, and refuses when Luka edited the file since.
+- The lint report is committed in the brain (one commit each Sunday), like the filings.
+- The `claude -p` second opinion is flagged on the resolution (`escalate`), not wired, as in Slice 2.
+
+Gate: the stop gate needs two real Sundays (review time under 4 minutes, 40% or more accepted), so it starts with the first digest on the live hub. Real-data run (the 5 Slice 2 walks through Say-Back and Stage 5 into a scratch copy of `~/luka-brain`, local Qwen, 2026-12-12; `real-digest.md` and screenshots in the thread's outputs): 10 candidates, 6 filed, 6 digest cards. The first run classed all 6 EXP, because the resolver only saw core lines with an id; it now sees every core bullet (`core.md:L<n>`, never rewritten by Accept). On the second run it caught "Unify all AI subscriptions" as a REV of the hub vision line, and made one wrong call (a "never refuse" principle as a REV of an unrelated Grokbot record; Accept only confirms it). An Accept through the real UI moved the record to `topics/records/` in one commit. The lint found nothing on the fresh copy.
+
+Found for later slices:
+- `claude -p` is still not wired for either escalation (a failed walk over 12 minutes, a cloud-safe core clash). Slice 4 has it as an optional step.
+- The 4-minute and 40% stop gate is measured (`brain_digest_weeks`, `recentWeeks()`), but nothing shows it yet; Slice 5's Sunday health script should read it.
+
 ### Slice 4: Unified consumer adapters, Grok-Safe Pack, CLI deny rules and Claude `MEMORY.md` migration (`P10`, `P11`, `P14`)
 
 Goal: Ensure terminal sessions, compacted sessions, Antigravity and Grok all share the exact same brain safely, and retire Claude's private `MEMORY.md` silo.
@@ -157,7 +173,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 | 0 | Done 2026-12-10 | `docs/second-brain-decisions` | Merged from `chore/rescue-leftover-work` | Report imported (`P01`-`P14`), primary terms verified, 6 rounds / 17 answers recorded in ADR 0042, design/seed doc, 5-slice plan, Slice 1 kickoff, `~/luka-brain` untouched |
 | 1 | Built 2026-12-12; gate waived by Luka | `feat/claude-guard-codex-adapter-3` (unified workspace kickoff slice 3) | luka-brain #3 + this PR | Core brain, `STATE.md` split, sanitizer, `private/` block, `<user_memory_data>`, killed ideas, Claude opt-outs; plus the compile step and `brain_fts` (ADR 0051 decision 5) and the `MEMORY.md` import. Replay: +3.7pp, not +15pp |
 | 2 | Done 2026-12-12; gate cleared (Luka: under half junk) | `feat/second-brain-slice-2-capture` | #183 | Local Qwen3.5-9B on `llama-server`, Stages 0/1/3/4, `brainstorm` threads + turn provenance, 3-part Say-Back, up to 3 provisional records (21 days, one-commit revert), provisional records in `brain_fts`. 5 real walks: 9 candidates, quotes 100% verified |
-| 3 | Pending | - | - | Brainstorm mode prompt, Stage 5 BELIEFMEM resolver, Sunday lint + <=7-card Weekly Diff Digest |
+| 3 | Built 2026-12-12; gate is two real Sundays | `feat/second-brain-slice-3-kickoff` | this PR | Brainstorm standing prompt (brainstorm threads only), Stage 5 resolver before filing, Say-Back after 10 quiet minutes, Sunday lint into `review/lint-report.md`, <=7-card digest on Home with Accept / Edit / Drop / Undo, confirmed records in `topics/records/` |
 | 4 | Pending | - | - | Claude `--append-system-prompt-file` + compact hook + `MEMORY.md` migration, Antigravity `AGENTS.md`, Grok-Safe Pack, targeted CLI denies + `source_trust` |
 | 5 | Pending | - | - | 40-case blind paired McNemar replay, `had_preference_correction` + CUSUM, `brain_hits` + `docs/LESSONS.md` cap |
 

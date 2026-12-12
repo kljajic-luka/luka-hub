@@ -15,11 +15,30 @@ import type { RecordType, Sensitivity, VerifiedCandidate } from "./capture.js";
  */
 
 export const PROVISIONAL_DIR = "provisional";
+/** Where a record goes once Luka accepts it in the Sunday digest (Slice 3): no expiry. */
+export const CONFIRMED_DIR = "records";
 export const PROVISIONAL_TTL_DAYS = 21;
 export const ARCHIVE_EXPIRED_DIR = "archive/expired";
 
+export type RecordStatus = "provisional" | "confirmed";
+
+/** Stage 5 (BELIEFMEM, ADR 0042 decision 8): how a new record relates to what the brain holds. */
+export type ResolutionClass = "EXP" | "REV" | "DUP" | "CON" | "TENSION" | "DROP";
+export const RESOLUTION_CLASSES: readonly ResolutionClass[] = ["EXP", "REV", "DUP", "CON", "TENSION", "DROP"];
+
+export interface RecordResolution {
+  class: ResolutionClass;
+  /** The record it revises, repeats, contradicts or sits in tension with (a core id or a record id). */
+  target?: string;
+  reason: string;
+  /** A cloud-safe clash with `core.md` that `claude -p` may check again (not wired yet). */
+  escalate?: boolean;
+}
+
 export interface ProvisionalRecord {
   id: string;
+  /** Absent on records written before Slice 3: those are provisional. */
+  status?: RecordStatus;
   /** Path inside the brain, e.g. `topics/provisional/pv-20261212-ship-small.md`. */
   relPath: string;
   type: RecordType;
@@ -36,6 +55,13 @@ export interface ProvisionalRecord {
   sourceTurn: string;
   confidence: number;
   quoteMatch: number;
+  resolution?: RecordResolution;
+  /** Set when an accepted record replaced a core line or another record. */
+  supersedes?: string;
+}
+
+export function confirmedDir(sensitivity: Sensitivity): string {
+  return sensitivity === "local_only" ? `${BRAIN_PRIVATE_DIR}/${CONFIRMED_DIR}` : `${BRAIN_TOPICS_DIR}/${CONFIRMED_DIR}`;
 }
 
 export function provisionalDir(sensitivity: Sensitivity): string {
@@ -82,6 +108,7 @@ export function provisionalFromCandidate(
   opts.taken?.add(id);
   return {
     id,
+    status: "provisional",
     relPath: `${provisionalDir(c.sensitivity)}/${id}.md`,
     type: c.type,
     stance: c.stance,
@@ -114,20 +141,29 @@ const TYPE_LABEL: Record<RecordType, string> = {
 };
 
 export function renderProvisionalRecord(r: ProvisionalRecord): string {
+  const status = r.status ?? "provisional";
   const meta: Array<[string, string | number]> = [
     ["id", r.id],
     ["type", r.type],
-    ["status", "provisional"],
+    ["status", status],
     ["stance", r.stance],
     ["title", r.title],
     ["created", r.created],
-    ["expires", r.expires],
+    ...(status === "provisional" ? ([["expires", r.expires]] as Array<[string, string]>) : []),
     ["sensitivity", r.sensitivity],
     ["source_thread", r.sourceThread],
     ["source_turn", r.sourceTurn],
     ["confidence", r.confidence],
     ["quote_match", r.quoteMatch],
-    ["tags", `provisional, ${r.type.replace("_", "-")}`]
+    ...(r.resolution
+      ? ([
+          ["resolution", r.resolution.class],
+          ...(r.resolution.target ? [["resolves", r.resolution.target]] : []),
+          ["resolution_reason", flat(r.resolution.reason).slice(0, 200)]
+        ] as Array<[string, string]>)
+      : []),
+    ...(r.supersedes ? ([["supersedes", r.supersedes]] as Array<[string, string]>) : []),
+    ["tags", `${status}, ${r.type.replace("_", "-")}`]
   ];
   const lines = ["---", ...meta.map(([k, v]) => `${k}: ${yamlScalar(v)}`), "---", "", `# ${TYPE_LABEL[r.type]}: ${r.title}`, "", r.statement];
   const examples = [r.yes ? `- Yes: ${r.yes}` : "", r.no ? `- No: ${r.no}` : ""].filter(Boolean);
@@ -143,7 +179,8 @@ function num(v: string | null | undefined): number {
 
 export function parseProvisionalRecord(relPath: string, text: string): ProvisionalRecord | null {
   const { meta, body } = parseFrontmatter(text);
-  if (meta.status !== "provisional" || !meta.id || !meta.type) return null;
+  if ((meta.status !== "provisional" && meta.status !== "confirmed") || !meta.id || !meta.type) return null;
+  const resolutionClass = meta.resolution as ResolutionClass | undefined;
   const statement = body
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -165,7 +202,12 @@ export function parseProvisionalRecord(relPath: string, text: string): Provision
     sourceThread: meta.source_thread ?? "",
     sourceTurn: meta.source_turn ?? "",
     confidence: num(meta.confidence),
-    quoteMatch: num(meta.quote_match)
+    quoteMatch: num(meta.quote_match),
+    status: meta.status === "confirmed" ? "confirmed" : "provisional",
+    ...(resolutionClass && RESOLUTION_CLASSES.includes(resolutionClass)
+      ? { resolution: { class: resolutionClass, ...(meta.resolves ? { target: meta.resolves } : {}), reason: meta.resolution_reason ?? "" } }
+      : {}),
+    ...(meta.supersedes ? { supersedes: meta.supersedes } : {})
   };
 }
 
@@ -180,7 +222,21 @@ export interface ProvisionalListing {
  * by anything that builds what an engine sees.
  */
 export async function listProvisionalRecords(brainDir: string, sensitivity: Sensitivity = "cloud_safe"): Promise<ProvisionalListing> {
-  const rel = provisionalDir(sensitivity);
+  return listRecordsIn(brainDir, provisionalDir(sensitivity), sensitivity, "provisional");
+}
+
+/** Records Luka accepted in a Sunday digest (`topics/records/`, or `private/records/`). */
+export async function listConfirmedRecords(brainDir: string, sensitivity: Sensitivity = "cloud_safe"): Promise<ProvisionalListing> {
+  return listRecordsIn(brainDir, confirmedDir(sensitivity), sensitivity, "confirmed");
+}
+
+/** Provisional and confirmed records together, for the compile, the resolver and the lint. */
+export async function listBrainRecords(brainDir: string, sensitivity: Sensitivity = "cloud_safe"): Promise<ProvisionalListing> {
+  const [p, c] = await Promise.all([listProvisionalRecords(brainDir, sensitivity), listConfirmedRecords(brainDir, sensitivity)]);
+  return { records: [...p.records, ...c.records], issues: [...p.issues, ...c.issues] };
+}
+
+async function listRecordsIn(brainDir: string, rel: string, sensitivity: Sensitivity, status: RecordStatus): Promise<ProvisionalListing> {
   let entries: string[];
   try {
     entries = await fs.readdir(path.join(brainDir, rel));
@@ -200,6 +256,8 @@ export async function listProvisionalRecords(brainDir: string, sensitivity: Sens
     const record = parseProvisionalRecord(relPath, vetted.text);
     // A cloud-safe folder holding a record marked local_only is skipped, not sent.
     if (!record || (sensitivity === "cloud_safe" && record.sensitivity !== "cloud_safe")) continue;
+    // A file's folder decides its status; a stray status line never moves a record between tiers.
+    if ((record.status ?? "provisional") !== status) continue;
     records.push({ ...record, body: parseFrontmatter(vetted.text).body.trim() });
   }
   return { records, issues };

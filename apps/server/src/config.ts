@@ -104,6 +104,8 @@ export interface ServerConfig {
   localModelIdleMs: number;
   /** File Say-Back records into the brain (HUB_BRAIN_CAPTURE=off turns it off). */
   brainCaptureFiling: boolean;
+  /** Minutes a brainstorm stays quiet before its Say-Back starts by itself; 0 = only on a tap. */
+  sayBackQuietMinutes: number;
   voiceEnabled: boolean;
   /** ADR 0024: collectors + 07:15 morning brief run only where this is true (the Mac mini). */
   morningBrief: boolean;
@@ -329,6 +331,10 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
       return Number.isFinite(v) && v >= 0 ? v * 60_000 : 2 * 60_000;
     })(),
     brainCaptureFiling: process.env.HUB_BRAIN_CAPTURE !== "off",
+    sayBackQuietMinutes: (() => {
+      const v = Number.parseInt(process.env.HUB_SAY_BACK_QUIET_MINUTES || "10", 10);
+      return Number.isFinite(v) && v >= 0 ? v : 10;
+    })(),
     voiceEnabled: process.env.HUB_VOICE !== "false",
     morningBrief: process.env.HUB_MORNING_BRIEF === "true",
     morningBriefTime: process.env.HUB_MORNING_BRIEF_TIME || "07:15",

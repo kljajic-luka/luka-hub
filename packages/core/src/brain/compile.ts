@@ -11,7 +11,7 @@ import {
   type CoreCapCheck
 } from "./brainCore.js";
 import { brainFtsDocs, writeBrainFts } from "./brainFts.js";
-import { listProvisionalRecords, type ProvisionalRecord } from "./provisional.js";
+import { listBrainRecords, type ProvisionalRecord } from "./provisional.js";
 import { wrapUserMemory } from "./sanitize.js";
 
 /**
@@ -27,8 +27,8 @@ import { wrapUserMemory } from "./sanitize.js";
  *   generated/skills/<name>/SKILL.md    one on-demand skill per topic (`.agents/skills/`)
  *   generated/brain_fts.sqlite          the derived FTS5 index (not committed), with provisional records
  *
- * Provisional records (`topics/provisional/`, ADR 0042 decision 8) reach `brain_fts` and the
- * manifest only: never the core, its topic index or a skill, so an unconfirmed record can be
+ * Provisional records (`topics/provisional/`, ADR 0042 decision 8) and the ones Luka accepted in
+ * a Sunday digest (`topics/records/`) reach `brain_fts` and the manifest only: never the core, its topic index or a skill, so an unconfirmed record can be
  * found when searched for but is never pushed into a turn.
  *   generated/manifest.json             source hash and file list, to tell when it is stale
  */
@@ -45,7 +45,7 @@ export interface CompiledBrain {
   core: string;
   cap: CoreCapCheck;
   topics: BrainTopic[];
-  /** Cloud-safe provisional records, for `brain_fts` only. */
+  /** Cloud-safe provisional and confirmed records (`topics/records/`), for `brain_fts` only. */
   provisional: Array<ProvisionalRecord & { body: string }>;
   issues: BrainIssue[];
 }
@@ -123,7 +123,7 @@ export async function compileBrain(brainDir: string): Promise<CompiledBrain> {
   const [loaded, topicResult, provisionalResult] = await Promise.all([
     loadBrainCore(brainDir),
     listCloudSafeTopics(brainDir),
-    listProvisionalRecords(brainDir, "cloud_safe")
+    listBrainRecords(brainDir, "cloud_safe")
   ]);
   const issues = [...loaded.issues, ...topicResult.issues, ...provisionalResult.issues];
   const provisional = provisionalResult.records;
@@ -145,7 +145,7 @@ export async function compileBrain(brainDir: string): Promise<CompiledBrain> {
   const hash = createHash("sha256");
   hash.update(loaded.text);
   for (const t of topics) hash.update(`\0${t.relPath}\0${t.body}\0${t.description}\0${t.tags.join(",")}`);
-  for (const p of provisional) hash.update(`\0${p.relPath}\0${p.body}\0${p.expires}`);
+  for (const p of provisional) hash.update(`\0${p.relPath}\0${p.body}\0${p.expires}\0${p.status ?? ""}`);
   const sourceHash = hash.digest("hex").slice(0, 16);
   files["manifest.json"] = `${JSON.stringify(
     {

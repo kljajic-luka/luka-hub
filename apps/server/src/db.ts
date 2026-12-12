@@ -30,6 +30,7 @@ import { migrateResearchRunsSchema, RESEARCH_RUNS_SCHEMA, ResearchRunStore } fro
 import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js";
 import { WALK_CAPTURE_SCHEMA, WalkCaptureStore } from "./walkCaptureStore.js";
+import { BRAIN_DIGEST_SCHEMA, BrainDigestStore } from "./brainDigestStore.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo" | "scratch";
@@ -746,6 +747,7 @@ export class HubDatabase {
   private researchRunStore: ResearchRunStore | null = null;
   private threadStatusStore: ThreadStatusStore | null = null;
   private walkCaptureStore: WalkCaptureStore | null = null;
+  private brainDigestStore: BrainDigestStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -825,6 +827,34 @@ export class HubDatabase {
   get walkCaptures(): WalkCaptureStore {
     this.walkCaptureStore ??= new WalkCaptureStore(this.db);
     return this.walkCaptureStore;
+  }
+
+  /** The Sunday digest's actions and weekly tallies (ADR 0042 decision 8). */
+  get brainDigest(): BrainDigestStore {
+    this.brainDigestStore ??= new BrainDigestStore(this.db);
+    return this.brainDigestStore;
+  }
+
+  /**
+   * Brainstorm threads gone quiet (ADR 0042 decision 8, the Say-Back that starts by itself):
+   * the last turn from Luka is between `since` and `quietBefore`, at least one turn was spoken,
+   * nothing is running, and the thread is not archived.
+   */
+  listQuietBrainstorms(quietBefore: string, since: string): Array<{ threadId: string; lastUserAt: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id AS thread_id, m.created_at AS last_user_at
+         FROM threads AS t
+         JOIN messages AS m ON m.rowid = (
+           SELECT rowid FROM messages WHERE thread_id = t.id AND role = 'user' ORDER BY created_at DESC, rowid DESC LIMIT 1
+         )
+         WHERE t.thread_kind = 'brainstorm' AND t.archived_at IS NULL
+           AND m.created_at <= ? AND m.created_at >= ?
+           AND EXISTS (SELECT 1 FROM messages WHERE thread_id = t.id AND role = 'user' AND provenance = 'owner_voice')
+           AND NOT EXISTS (SELECT 1 FROM run_checkpoints AS r WHERE r.thread_id = t.id AND r.status = 'running')`
+      )
+      .all(quietBefore, since) as Array<{ thread_id: string; last_user_at: string }>;
+    return rows.map((r) => ({ threadId: r.thread_id, lastUserAt: r.last_user_at }));
   }
 
   get threadStatus(): ThreadStatusStore {
@@ -1116,6 +1146,7 @@ export class HubDatabase {
     this.db.exec(THREAD_STATE_SCHEMA);
     this.db.exec(THREAD_STATUS_SCHEMA);
     this.db.exec(WALK_CAPTURE_SCHEMA);
+    this.db.exec(BRAIN_DIGEST_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
