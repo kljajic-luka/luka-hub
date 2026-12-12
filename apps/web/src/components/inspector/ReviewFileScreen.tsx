@@ -24,7 +24,6 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, onTog
   const scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [file.key]);
   const slash = file.path.lastIndexOf("/") + 1;
-  const where = `${at + 1} of ${total}`;
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }} modal={!sheetRoot}>
       <Dialog.Portal container={sheetRoot ?? undefined}>
@@ -42,6 +41,7 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, onTog
             <div className="min-w-0 flex-1 py-1">
               <Dialog.Title className="font-mono text-ui font-semibold text-fg [overflow-wrap:anywhere]">{file.path.slice(slash)}</Dialog.Title>
               <p className="text-caption text-fg-3 [overflow-wrap:anywhere]">{file.oldPath ? `${file.oldPath} → ${file.path}` : file.path.slice(0, slash)}</p>
+              <p role="status" className="text-caption tabular-nums text-fg-3"><span className="sr-only">{file.path.slice(slash)}, </span>{at + 1} of {total}</p>
             </div>
             <button type="button" onClick={onClose} aria-label="Close full screen" className="btn-icon"><X className="h-4 w-4" /></button>
           </div>
@@ -53,8 +53,7 @@ export function ReviewFileScreen({ file, at, total, body, viewed, updates, onTog
           </div>
           <div className="flex shrink-0 items-center gap-1 border-t border-hairline px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] pt-1">
             <button type="button" className="btn btn-ghost" disabled={at === 0} onClick={() => onMove(-1)} aria-label="Previous file"><ChevronLeft className="h-4 w-4" />Previous</button>
-            <span role="status" className="min-w-0 flex-1 truncate text-center text-meta tabular-nums text-fg-3"><span className="sr-only">{file.path.slice(slash)}, </span>{where}</span>
-            <label className="flex min-h-[44px] min-w-[44px] cursor-default items-center justify-center gap-1.5 px-1 text-meta text-fg-3">
+            <label className="mx-auto flex min-h-[44px] min-w-[44px] cursor-default items-center justify-center gap-1.5 px-1 text-meta text-fg-3">
               <input type="checkbox" checked={viewed} onChange={onToggleViewed} aria-label={`Viewed ${file.path}`} />
               Viewed
             </label>

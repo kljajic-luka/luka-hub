@@ -462,7 +462,8 @@ export function ChangesReview({
   const barRef = useRef<HTMLDivElement>(null);
   const bar = comments.length > 0 || undo !== null;
   useLayoutEffect(() => {
-    rootRef.current?.style.setProperty("--review-bar", `${barRef.current?.offsetHeight ?? 0}px`);
+    const pad = parseFloat(getComputedStyle(scrollerOf(rootRef.current) ?? document.body).paddingBottom) || 0;
+    rootRef.current?.style.setProperty("--review-bar", `${barRef.current ? barRef.current.offsetHeight - pad : 0}px`);
   }, [bar, undo, width]);
 
   const drift = comments.filter(c => ![...shown, ...sides].some(f => f.fingerprint === c.fingerprint));
@@ -494,7 +495,7 @@ export function ChangesReview({
       className="flex min-h-full flex-col [overflow-anchor:none]">
       <KeepPlace root={rootRef} scope={list} revision={changes?.revision} reading={isReading} />
       <p role="status" className="sr-only" data-craft="review-status">{said}</p>
-      <div data-review-head className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center gap-2 bg-surface-sidebar px-4 pb-2.5 pt-0.5">
+      <div data-review-head className="sticky -top-3 z-10 -mx-4 -mt-3 flex flex-wrap items-center gap-2 bg-surface-sidebar px-4 pb-2.5 pt-3.5">
         <div className="segmented" role="tablist" aria-label="Scope" onKeyDown={onTabKey}>
           {tabs.map((s) => (
             <button key={s} type="button" role="tab" tabIndex={tabStop(s)} aria-selected={scope === s && !gone} data-active={scope === s && !gone ? "true" : undefined}
@@ -631,7 +632,7 @@ export function ChangesReview({
         </details>
       )}
       {bar && (
-        <div ref={barRef} className="sticky bottom-0 z-[6] -mx-4 mt-auto space-y-1.5 bg-surface-sidebar px-4 pb-3 pt-2">
+        <div ref={barRef} className="review-bottom sticky z-[6] -mx-4 mt-auto space-y-1.5 bg-surface-sidebar px-4 pt-2">
           {undo && (
             <div role="status" className="flex items-center gap-2 rounded-lg bg-surface-raised py-1.5 pl-3 pr-1.5 text-meta text-fg-2">
               <span className="min-w-0 flex-1 truncate">{undo.label}</span>

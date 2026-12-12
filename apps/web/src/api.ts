@@ -1173,17 +1173,16 @@ async function* readSseFrames(res: Response, signal?: AbortSignal, stallMs = STR
   }
 }
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+/** Removes its abort listener either way: a stream that lives all day waits thousands of times. */
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(t);
-        resolve();
-      },
-      { once: true }
-    );
+    const done = () => {
+      clearTimeout(t);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const t = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
   });
 }
 
@@ -1193,21 +1192,14 @@ function waitUntilVisible(signal?: AbortSignal): Promise<void> {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    const onChange = () => {
-      if (document.visibilityState === "visible") {
-        document.removeEventListener("visibilitychange", onChange);
-        resolve();
-      }
+    const done = () => {
+      document.removeEventListener("visibilitychange", onChange);
+      signal?.removeEventListener("abort", done);
+      resolve();
     };
+    const onChange = () => { if (document.visibilityState === "visible") done(); };
     document.addEventListener("visibilitychange", onChange);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        document.removeEventListener("visibilitychange", onChange);
-        resolve();
-      },
-      { once: true }
-    );
+    signal?.addEventListener("abort", done, { once: true });
   });
 }
 

@@ -107,7 +107,7 @@ export class KeepPlace extends Component<{ root: RefObject<HTMLElement | null>; 
     const active = el.ownerDocument.activeElement;
     const focus = active && el.contains(active) ? keyOf(active) : null;
     const scroller = scrollerOf(el);
-    const edge = reading() && scroller ? scroller.getBoundingClientRect().top + (el.querySelector("[data-review-head]")?.getBoundingClientRect().height ?? 0) : null;
+    const edge = reading() && scroller ? el.querySelector("[data-review-head]")?.getBoundingClientRect().bottom ?? scroller.getBoundingClientRect().top : null;
     const at = edge === null ? undefined : rows.find((r) => r.getBoundingClientRect().bottom > edge);
     return { keys, key: at?.dataset.reviewFile ?? null, top: at?.getBoundingClientRect().top ?? 0, edge: edge ?? 0, focus };
   }

@@ -381,13 +381,13 @@ function LineBar({ file, hunks, picked, line, act }: { file: ReviewFile; hunks: 
   if (!line) return null;
   return (
     <div ref={ref} role="toolbar" aria-label="Line" data-craft="line-bar"
-      className="sticky z-[5] flex items-center gap-1 border-t border-hairline bg-surface-raised px-2 font-sans text-ui" style={{ bottom: "var(--review-bar, 0px)" }}>
+      className="sticky z-[5] flex items-center border-t border-hairline bg-surface-raised pl-3 pr-1 font-sans text-ui" style={{ bottom: "var(--review-bar, 0px)" }}>
       <span role="status" className="min-w-0 flex-1 truncate text-meta tabular-nums text-fg-2">
-        {line.kind === "del" ? "Removed line" : "Line"} {picked.slice(picked.indexOf(":") + 1)}<span className="sr-only">: {line.text.slice(0, 200)}</span>
+        {line.kind === "del" ? "Old line" : "Line"} {picked.slice(picked.indexOf(":") + 1)}<span className="sr-only">: {line.text.slice(0, 200)}</span>
       </span>
       <button type="button" className="btn-icon" aria-label="Previous line" onClick={() => move(-1)}><ChevronUp className="h-4 w-4" /></button>
       <button type="button" className="btn-icon" aria-label="Next line" onClick={() => move(1)}><ChevronDown className="h-4 w-4" /></button>
-      <button type="button" className="btn" onClick={() => act.startComment(file, line)}>Comment</button>
+      <button type="button" className="btn !px-2.5" onClick={() => act.startComment(file, line)}>Comment</button>
       <button type="button" className="btn-icon" aria-label="Close line tools" onClick={() => act.pick(file, null)}><X className="h-4 w-4" /></button>
     </div>
   );

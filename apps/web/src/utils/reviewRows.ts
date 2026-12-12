@@ -97,7 +97,9 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** A whole row in words: status, path, counts. */
 export function rowLabel(f: { path: string; oldPath?: string | null; row: { status?: string | null; label?: string | null }; additions: number; deletions: number }): string {
-  return `${statusWord(f.row.status)} ${f.oldPath ? `${f.oldPath} to ` : ""}${f.path}, ${f.row.label ?? `${plural(f.additions, "addition")}, ${plural(f.deletions, "deletion")}`}`;
+  const word = statusWord(f.row.status);
+  const what = f.row.label === word ? "no text changes" : f.row.label ?? `${plural(f.additions, "addition")}, ${plural(f.deletions, "deletion")}`;
+  return `${word} ${f.oldPath ? `${f.oldPath} to ` : ""}${f.path}, ${what}`;
 }
 
 export function totalsLabel(v: { files: readonly unknown[]; totalAdditions: number; totalDeletions: number }): string {

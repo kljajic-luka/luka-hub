@@ -947,6 +947,11 @@
 
 /* Changes review (ADR 0058, slice 4). "Updates available" floats under the header, so the line
    being read does not move. A tapped line is marked by its edge, in both themes and contrasts. */
+/* The pane's own bottom padding would show a strip of text under the bar. */
+.review-bottom {
+  bottom: calc(-1 * max(0.75rem, env(safe-area-inset-bottom)));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
 .review-pill {
   pointer-events: auto;
   box-shadow: var(--shadow-elevated);
