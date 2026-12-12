@@ -24,7 +24,15 @@ import {
   type DigestCard,
   type LintReport,
   type ProvisionalRecord,
-  type RepoLesson
+  type RepoLesson,
+  EVAL_RESULTS_DIR,
+  HEALTH_REPORT_PATH,
+  buildHealth,
+  countLessons,
+  healthLine,
+  parseGradesJsonl,
+  renderHealthReport,
+  type HealthInput
 } from "@luka-ai-hub/core";
 import type { BrainCaptureService } from "./brainCapture.js";
 import type { DigestAction, DigestFileChange } from "./brainDigestStore.js";
@@ -85,6 +93,8 @@ export interface DigestView extends Digest {
   lint?: Record<string, number>;
   openedAt?: string;
   finishedAt?: string;
+  /** The Sunday 3-number health check as one line for Home (ADR 0042 decision 14). */
+  health?: { line: string; alarm: boolean };
 }
 
 function titleOf(text: string | null): string {
@@ -143,13 +153,19 @@ export class BrainReviewService {
       repoLessons: lessons
     });
     const markdown = renderLintReport(report);
+    const health = renderHealthReport(await this.health());
     this.opts.db.brainDigest.markLinted(digestWeek(now), now.toISOString(), report.counts);
     if (!this.writable) return { report, markdown };
     await this.opts.capture.withBrain(async () => {
-      const abs = path.join(brainDir, LINT_REPORT_PATH);
-      await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, markdown, "utf8");
-      await this.opts.capture.commit([LINT_REPORT_PATH], `brain: Sunday lint report (${digestWeek(now)})`);
+      for (const [rel, text] of [
+        [LINT_REPORT_PATH, markdown],
+        [HEALTH_REPORT_PATH, health]
+      ] as const) {
+        const abs = path.join(brainDir, rel);
+        await fs.mkdir(path.dirname(abs), { recursive: true });
+        await fs.writeFile(abs, text, "utf8");
+      }
+      await this.opts.capture.commit([LINT_REPORT_PATH, HEALTH_REPORT_PATH], `brain: Sunday lint and health report (${digestWeek(now)})`);
     });
     return { report, markdown, written: LINT_REPORT_PATH };
   }
@@ -161,6 +177,53 @@ export class BrainReviewService {
     if (this.opts.db.brainDigest.getWeek(digestWeek(now))?.lintAt) return false;
     await this.lint();
     return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Health (ADR 0042 decision 14): zero-LLM, so it is cheap enough to compute on every view.
+
+  private async repoLessonCounts(): Promise<Array<{ repo: string; count: number }>> {
+    const out: Array<{ repo: string; count: number }> = [];
+    for (const repo of this.opts.repos?.() ?? []) {
+      try {
+        out.push({ repo: repo.name, count: countLessons(await fs.readFile(path.join(repo.path, "docs", "LESSONS.md"), "utf8")) });
+      } catch {
+        // No lessons file, nothing to count.
+      }
+    }
+    return out;
+  }
+
+  private async replayGrades(brainDir: string): Promise<Array<{ brain: boolean; at: string }>> {
+    const root = path.join(brainDir, EVAL_RESULTS_DIR);
+    const runs = await fs.readdir(root).catch(() => [] as string[]);
+    const out: Array<{ brain: boolean; at: string }> = [];
+    for (const run of runs) {
+      const text = await fs.readFile(path.join(root, run, "grades.jsonl"), "utf8").catch(() => "");
+      out.push(...parseGradesJsonl(text));
+    }
+    return out;
+  }
+
+  async health(): Promise<HealthInput> {
+    const now = this.now();
+    const brainDir = this.brainDir;
+    let brainTexts: string[] = [];
+    let grades: Array<{ brain: boolean; at: string }> = [];
+    if (brainDir) {
+      const [core, topics] = await Promise.all([loadBrainCore(brainDir), listCloudSafeTopics(brainDir)]);
+      brainTexts = [core.text, ...topics.topics.map((t) => t.body)];
+      grades = await this.replayGrades(brainDir);
+    }
+    return buildHealth({
+      now,
+      sessions: this.opts.db.recentSessionCorrections(),
+      grades,
+      brainTexts,
+      hits: this.opts.db.brainHits.list(),
+      weeks: this.opts.db.brainDigest.recentWeeks(4),
+      lessons: await this.repoLessonCounts()
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -194,9 +257,11 @@ export class BrainReviewService {
       undone: Boolean(a.undoneAt)
     }));
     const meta = store.getWeek(week);
+    const h = await this.health().catch(() => null);
     const base = {
       writable: this.writable,
       done,
+      ...(h ? { health: { line: healthLine(h), alarm: h.cusum.alarm || h.digest.tripped } } : {}),
       ...(meta?.lint ? { lint: meta.lint } : {}),
       ...(meta?.openedAt ? { openedAt: meta.openedAt } : {}),
       ...(meta?.finishedAt ? { finishedAt: meta.finishedAt } : {})

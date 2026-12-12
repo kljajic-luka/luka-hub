@@ -295,6 +295,8 @@ export interface ThreadRecord {
   pinnedAt?: string | null;
   /** Archived: out of the sidebar, still found by the filter (ADR 0048 B4). */
   archivedAt?: string | null;
+  /** Luka had to re-explain a preference in this thread (ADR 0042 decision 14). */
+  preferenceCorrectionAt?: string | null;
   activeAgent: string;
   mode: ThreadMode;
   worktreePath: string | null;
@@ -1675,4 +1677,6 @@ export interface DigestView {
   lint?: Record<string, number>;
   openedAt?: string;
   finishedAt?: string;
+  /** The Sunday 3-number health check as one line (ADR 0042 decision 14). */
+  health?: { line: string; alarm: boolean };
 }

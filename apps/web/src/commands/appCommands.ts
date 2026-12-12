@@ -60,6 +60,8 @@ export interface CommandState {
   inThread: boolean;
   /** The open thread is a brainstorm (a walk, with the Say-Back; ADR 0042). */
   brainstorm?: boolean;
+  /** Luka marked this thread "I had to re-explain myself" (ADR 0042 decision 14). */
+  reExplained?: boolean;
   activeWorkspaceId: string | null;
   /** No hover, so a phone or tablet: the sidebar is a drawer opened by hand. */
   touch: boolean;
@@ -79,6 +81,8 @@ export interface CommandActions {
   newDecision: () => void;
   /** The Brainstorm chip: on gives the thread an End-of-Walk Say-Back (ADR 0042). */
   toggleBrainstorm?: () => void;
+  /** One tap: this thread made Luka explain a preference again (the Sunday CUSUM counts it). */
+  toggleReExplained?: () => void;
   syncBrain: () => void;
   /** Home with the Sunday digest open, on any day (ADR 0042 decision 8). */
   openBrainDigest?: () => void;
@@ -135,7 +139,8 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
     },
     { id: "new-decision", group: "Capture", label: "Record decision", menuTitle: "Record Decision…", menu: "file", section: 1, run: () => actions().newDecision() },
     ...(s.inThread
-      ? [{ id: "brainstorm", group: "Capture", label: s.brainstorm ? "Not a brainstorm" : "Brainstorm: say back at the end", hint: "Say-Back on this Mac", menuTitle: "Brainstorm Thread", checked: Boolean(s.brainstorm), menu: "file", section: 1, run: () => actions().toggleBrainstorm?.() } satisfies AppCommand]
+      ? [{ id: "brainstorm", group: "Capture", label: s.brainstorm ? "Not a brainstorm" : "Brainstorm: say back at the end", hint: "Say-Back on this Mac", menuTitle: "Brainstorm Thread", checked: Boolean(s.brainstorm), menu: "file", section: 1, run: () => actions().toggleBrainstorm?.() } satisfies AppCommand,
+         { id: "re-explained", group: "Capture", label: s.reExplained ? "Unmark: had to re-explain myself" : "I had to re-explain myself here", hint: "Counts in the Sunday brain health", menuTitle: "Had to Re-explain Myself", checked: Boolean(s.reExplained), menu: "file", section: 1, run: () => actions().toggleReExplained?.() } satisfies AppCommand]
       : []),
 
     { id: "sync-brain", group: "Git and brain", label: "Sync Global Brain", menu: "file", section: 2, run: () => actions().syncBrain() },

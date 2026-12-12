@@ -4354,6 +4354,21 @@ export function App() {
     }
   };
 
+  // `had_preference_correction` (ADR 0042 decision 14): one tap when Luka had to explain a
+  // preference the brain should have known. The Sunday CUSUM reads it.
+  const toggleReExplained = async () => {
+    const thread = activeThread;
+    if (!thread || thread.autoRunId) return;
+    const preferenceCorrection = !thread.preferenceCorrectionAt;
+    try {
+      const updated = await updateThread(thread.id, { preferenceCorrection });
+      setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      showToast(preferenceCorrection ? "Marked: you re-explained yourself here" : "Unmarked", "success");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not change the thread", "error");
+    }
+  };
+
   // ⌘N (ADR 0048 B5: "Start one with ⌘N"): in the open project, else the first repo.
   const newThreadHere = () => {
     const wsId =
@@ -4375,6 +4390,7 @@ export function App() {
       sidebarCollapsed: narrow ? !mobileNavOpen : sidebarCollapsed,
       inThread: viewMode === "thread",
       brainstorm: viewMode === "thread" && activeThread?.threadKind === "brainstorm",
+      reExplained: viewMode === "thread" && Boolean(activeThread?.preferenceCorrectionAt),
       activeWorkspaceId,
       touch: touchOnly,
       mascotLab: mascotLabAllowed
@@ -4411,6 +4427,7 @@ export function App() {
         setDecisionModalOpen(true);
       },
       toggleBrainstorm: () => void toggleBrainstorm(),
+      toggleReExplained: () => void toggleReExplained(),
       syncBrain: () => void handleSyncBrain("sync", false),
       openBrainDigest: () => {
         goHome();

@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by second brain Slice 5)
+
+- **Second brain Slice 2 (2026-12-12, `feat/second-brain-slice-2-capture`):** `brainstorm` threads and turn provenance; local Qwen3.5-9B on `llama-server`; quote-verified Say-Back; up to 3 provisional records (21 days, one-commit revert).
+
 ## 2026-12-12 (moved by second brain Slice 4)
 
 - **File cards (U14, 2026-12-12):** live output discovery across stream and reconnect, final indexing on stop or failure, and unavailable files marked in the thread and Files. The 500-turn gate is enforced as of #182.

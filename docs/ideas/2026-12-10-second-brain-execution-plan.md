@@ -183,6 +183,22 @@ In scope:
 
 Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and live re-explanation stays <=15%. Stop building infrastructure and use the brain.
 
+What changed from the plan (2026-12-12, Luka's answers in the session):
+- Luka grades the replay blind in the thread: one card per case, the two arms' picks and one-line reasons as A and B (shuffled per card, cards shuffled), tap Both, Only A, Only B or Neither. The grade is "matches the call I'd make today", not the old pick (they agreed on 38 of 40).
+- Forks come from `.hub/hub.sqlite` (the hub keeps card answers in `messages.metadata_json`, 98 forks) and Luka's Claude Code question cards in `~/.claude-personal/projects/` (89), read only: 184 after dropping this session's own cards.
+- Hard cases only, as decided, but "hard" needed two passes: with the cards' option reasons Sonnet with no brain matched 90% (the reasons argue for the recommended option), so 20 cases are replayed with labels only. Killed-idea traps: 9 of 22 written were hard (generic advice agrees with most killed ideas), so the set is 15 UX/taste, 16 architecture/scope and 9 traps.
+- Both arms run `claude -p` with `--setting-sources ""` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`: a plain `claude -p` reads the brain block installed in the user `CLAUDE.md`, so Slice 1's no-brain arm may have seen the brain. The brain arm gets `generated/claude/system-append.md` plus the repo's killed ideas, as a hub turn does.
+- `had_preference_correction` is a palette and File menu command with a check mark ("I had to re-explain myself here"), like Brainstorm; no new chip in the thread header.
+- The health check is computed on every Home load (it is cheap and runs no model) and written to `review/health.md` in the same commit as the Sunday lint. A hub without the Slice 5 column reports "no data yet", not 0%. The rolling replay window never splits a run graded in one sitting.
+- `docs/LESSONS.md` keeps 40 lessons; `appendLessonLine` moves the oldest past 40, word for word, to `docs/archive/lessons-log.md` (newest moves on top). 9 moved at once.
+
+Gate (2026-12-12): not met. Blind-graded by Luka: with the brain 17/40 (42.5%), without 18/40 (45%); pairs both 15, only brain 2, only no-brain 3, neither 20; exact McNemar p = 1.00; paired t-test p = 0.66. UX/taste 7/15 both arms, architecture/scope 6/16 both arms, traps 4/9 with the brain and 5/9 without. The other two numbers have no live data yet (the live hub runs Slice 4; the correction flag and `brain_hits` start with this PR). Report: `replay-2026-12-12.md` in the thread's outputs; cases and grades in `~/luka-brain/review/`.
+
+Found for later slices:
+- The brain is over-applied on the traps: pr-2026-002 ("code-enforced guardrails beat prompt wishes") pushed the brain arm to sandbox agents and pick `dontAsk`; "never push `main`" read as "Luka merges every PR himself". The core has no line for full access plus targeted denies (ADR 0014), agents merging their own PRs with auto-merge (ADR 0039), or the native wrappers. These are proposals for Luka's next review, not edits.
+- Most misses are small product calls the brain cannot hold (Return key, Live Activity text, density toggle scope). Alignment on those needs the per-repo decisions in context, not a bigger core.
+- Hit counts for `docs/LESSONS.md` lines need ids on lessons; pruning is by age until then.
+
 ## Slice status (update at the end of every session)
 
 | Slice | Status | Branch | PR | Notes |
@@ -192,7 +208,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 | 2 | Done 2026-12-12; gate cleared (Luka: under half junk) | `feat/second-brain-slice-2-capture` | #183 | Local Qwen3.5-9B on `llama-server`, Stages 0/1/3/4, `brainstorm` threads + turn provenance, 3-part Say-Back, up to 3 provisional records (21 days, one-commit revert), provisional records in `brain_fts`. 5 real walks: 9 candidates, quotes 100% verified |
 | 3 | Built 2026-12-12; gate is two real Sundays | `feat/second-brain-slice-3-kickoff` | this PR | Brainstorm standing prompt (brainstorm threads only), Stage 5 resolver before filing, Say-Back after 10 quiet minutes, Sunday lint into `review/lint-report.md`, <=7-card digest on Home with Accept / Edit / Drop / Undo, confirmed records in `topics/records/` |
 | 4 | Built 2026-12-12 | `feat/second-brain-slice-4` | this PR | No compact hook (core survives a real `/compact` once; a hook made two), Antigravity stays on the bundle, CLI denies on hub Claude turns (`.env` variants, `core.md`, CLI settings; real turn checked), `source_trust` note + transcript label + retro/distill placeholder, "Copy Grok-safe pack" (<=2,500 tokens, Private Chat reminder) |
-| 5 | Pending | - | - | 40-case blind paired McNemar replay, `had_preference_correction` + CUSUM, `brain_hits` + `docs/LESSONS.md` cap |
+| 5 | Built 2026-12-12; gate not met (17/40 vs 18/40, p = 1.00) | `feat/second-brain-slice-5-kickoff` | this PR | 40 hard cases + `npm run brain -- replay` (clean no-brain arm, blind cards, McNemar + t-test), "I had to re-explain myself" command + CUSUM, `brain_hits`, zero-LLM health check into `review/health.md` + Home line, `docs/LESSONS.md` cap (9 moved) |
 
 ## Session protocol (every slice session follows it)
 

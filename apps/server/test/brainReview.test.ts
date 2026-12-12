@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   BRAINSTORM_HEADER,
+  HEALTH_REPORT_PATH,
   renderProvisionalRecord,
   type AgentAdapter,
   type AgentEvent,
@@ -368,9 +369,37 @@ describe("the Sunday lint", () => {
     const report = await b.read(LINT_REPORT_PATH);
     expect(report).toContain("## Expired provisional records (1)");
     expect(report).toContain("pv-old");
-    expect(b.log()[0]).toBe("brain: Sunday lint report (2026-12-27)");
+    expect(b.log()[0]).toBe("brain: Sunday lint and health report (2026-12-27)");
+    // The 3-number health check rides in the same commit (ADR 0042 decision 14).
+    expect(await b.read(HEALTH_REPORT_PATH)).toContain("# Brain health (2026-12-27)");
     // Read-only: the records themselves are untouched.
     expect(await b.exists("topics/provisional/pv-old.md")).toBe(true);
     expect((await b.review.view()).lint).toMatchObject({ expired: 1 });
+  });
+});
+
+describe("Slice 5: re-explanation flag, brain hits and the health line", () => {
+  it("counts cited brain ids per reply, keeps the one-tap flag, and puts both on the Home line", async () => {
+    const h = await hub();
+    // The engine's reply cites ids; Luka's own turn does not count.
+    const thread = await h.newThread();
+    h.db.addMessage({ threadId: thread, role: "user", content: "Remember pr-2026-001?" });
+    h.db.addMessage({ threadId: thread, role: "assistant", content: "Per pr-2026-001 and pr-2026-001 again. [Brain tension: go-2026-002, 2026-12]" });
+    h.db.addMessage({ threadId: thread, role: "assistant", content: "Still pr-2026-001." });
+    const hits = Object.fromEntries(h.db.brainHits.list().map((x) => [x.id, x.citedCount]));
+    expect(hits).toEqual({ "pr-2026-001": 2, "go-2026-002": 1 });
+
+    const patch = (body: unknown) => h.req(`/api/threads/${thread}`, { method: "PATCH", body: JSON.stringify(body) });
+    const marked = (await (await patch({ preferenceCorrection: true })).json()) as { thread: { preferenceCorrectionAt: string | null } };
+    expect(marked.thread.preferenceCorrectionAt).toMatch(/^\d{4}-/);
+    expect(h.db.recentSessionCorrections().at(-1)).toMatchObject({ threadId: thread, corrected: true });
+
+    const view = (await (await h.req("/api/brain/digest")).json()) as { health?: { line: string; alarm: boolean } };
+    expect(view.health?.line).toContain("Re-explained 1/1");
+    // CORE defines pr-2026-001 and pr-2026-004; one of the two was cited.
+    expect(view.health?.line).toContain("hygiene 50%");
+
+    const cleared = (await (await patch({ preferenceCorrection: false })).json()) as { thread: { preferenceCorrectionAt: string | null } };
+    expect(cleared.thread.preferenceCorrectionAt).toBeNull();
   });
 });

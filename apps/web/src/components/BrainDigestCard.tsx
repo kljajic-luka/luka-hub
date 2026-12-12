@@ -74,7 +74,9 @@ export function BrainDigestCard({ request = 0 }: BrainDigestCardProps) {
     void markBrainDigestSeen(view.cards.length).catch(() => undefined);
   }, [view]);
 
-  if (!view || !view.visible) return null;
+  if (!view) return null;
+  // Off Sundays, Home keeps one quiet line: the three health numbers.
+  if (!view.visible) return view.health ? <BrainHealthLine health={view.health} /> : null;
 
   const act = async (id: string, action: "accept" | "edit" | "drop", statement?: string) => {
     setBusy(id);
@@ -223,8 +225,18 @@ export function BrainDigestCard({ request = 0 }: BrainDigestCardProps) {
             ? `Lint: ${lintTotal === 0 ? "nothing to look at" : `${lintTotal} finding${lintTotal === 1 ? "" : "s"} in review/lint-report.md`}`
             : "Accepted records stop expiring; Drop removes the record. Each is one commit."}
       </p>
+      {view.health && <BrainHealthLine health={view.health} />}
       {error && <p className="mt-1 px-1 text-meta text-danger-fg">{error}</p>}
     </section>
+  );
+}
+
+/** Re-explanation, replay score and hygiene from the zero-LLM Sunday check (review/health.md). */
+export function BrainHealthLine({ health }: { health: { line: string; alarm: boolean } }) {
+  return (
+    <p data-craft="brain-health" className={`mt-1 px-1 text-meta tabular-nums ${health.alarm ? "text-attention" : "text-fg-3"}`}>
+      Brain health · {health.line}
+    </p>
   );
 }
 
