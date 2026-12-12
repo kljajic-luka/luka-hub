@@ -56,7 +56,8 @@ import {
   type UsageSignal,
   isTurnProvenance,
   brainstormStandingPrompt,
-  brainstormTurnLine
+  brainstormTurnLine,
+  sourceTrustNote
 } from "@luka-ai-hub/core";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -1125,7 +1126,9 @@ export function createAppServer(deps: AppServerDeps) {
     const delivery = deps.brainDelivery ? await deps.brainDelivery.forAgent(agentId) : undefined;
     const result = await store.buildContextBundleWithMeta(opts.maxChars, {
       mode: opts.mode,
-      omitCore: delivery?.omitCore
+      // Grok only ever gets the redacted copy (ADR 0042 decision 12): with no compile to take it
+      // from, it gets no core at all rather than the full one.
+      omitCore: delivery?.omitCore ?? (agentId?.startsWith("grok") ? true : undefined)
     });
     if (!delivery?.replacementCore) return result;
     const bundle = result.bundle ? `${delivery.replacementCore}\n\n${result.bundle}` : delivery.replacementCore;
@@ -1152,6 +1155,8 @@ export function createAppServer(deps: AppServerDeps) {
     personaReplies?: string;
     /** Luka's own turn in this thread: a brainstorm gets the partner mode (ADR 0042 decision 11). */
     brainstormThreadId?: string;
+    /** Who wrote this turn: a `third_party` paste gets the source-trust note (ADR 0042 decision 12). */
+    turnProvenance?: string | null;
   }): Promise<{ context?: string; usedChars: number }> => {
     const checkDir = opts.cwd || opts.workspace.path;
     const injectionMode = resolveContextInjectionMode({
@@ -1204,6 +1209,9 @@ export function createAppServer(deps: AppServerDeps) {
       const own = db.listMessages(brainstormThread.id).filter((m) => m.role === "user");
       baseParts.push(brainstormTurnLine({ ownerTurn: Math.max(1, own.length), spoken: own.at(-1)?.provenance === "owner_voice" }));
     }
+    // Per-turn, so it goes last with the other volatile parts.
+    const trustNote = sourceTrustNote(opts.turnProvenance);
+    if (trustNote) baseParts.push(trustNote);
     const baseContext = baseParts.join("\n\n");
     if (opts.adapterIsStub) {
       if (opts.includeContext === false) {
@@ -2103,10 +2111,12 @@ export function createAppServer(deps: AppServerDeps) {
       handoffIntent?: HandoffIntentMode;
       handoffOverrideMarkdown?: string;
       explicitTarget?: boolean;
+      provenance?: string;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
     }
+    const chatProvenance = isTurnProvenance(body.provenance) ? body.provenance : null;
 
     const handoffIntent = readHandoffIntent(body.handoffIntent);
     const handoffOverride = readHandoffOverride(body.handoffOverrideMarkdown);
@@ -2234,7 +2244,8 @@ export function createAppServer(deps: AppServerDeps) {
         ? db.addMessage({
             threadId: target.activeThread.id,
             role: "user",
-            content: body.prompt
+            content: body.prompt,
+            provenance: chatProvenance
           })
         : null;
       if (target.activeThread) {
@@ -2277,6 +2288,7 @@ export function createAppServer(deps: AppServerDeps) {
         adapterIsStub: adapter.stub,
         agentId: adapter.id,
         runId: chatRunId,
+        turnProvenance: chatProvenance,
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
         priorThreadContext,
@@ -2766,6 +2778,7 @@ export function createAppServer(deps: AppServerDeps) {
         adapterIsStub: adapter.stub,
         agentId: adapter.id,
         runId: streamRunId,
+        turnProvenance: reply ? null : provenance,
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
         priorThreadContext,
@@ -6564,6 +6577,18 @@ export function createAppServer(deps: AppServerDeps) {
     if (err instanceof BrainReviewError) throw new HttpError(err.status, err.message);
     throw err;
   };
+  // "Copy Grok-Safe Pack" (ADR 0042 decision 11): the redacted core for a Grok Private Chat.
+  app.get("/api/brain/grok-pack", async (c) => {
+    const pack = await deps.brainDelivery?.grokSafePack();
+    if (!pack) throw new HttpError(404, "No Grok-safe copy yet: the brain has no compiled core.md.");
+    if (pack.overCap) {
+      throw new HttpError(
+        409,
+        `The Grok-safe copy is ${pack.tokens} tokens, over the ${pack.maxTokens}-token cap. Trim core.md or mark lines <!-- not-grok -->.`
+      );
+    }
+    return c.json(pack);
+  });
   app.get("/api/brain/digest", async (c) => {
     return c.json(await brainReview.view({ force: c.req.query("force") === "1" }));
   });

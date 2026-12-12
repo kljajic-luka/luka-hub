@@ -154,6 +154,23 @@ Out of scope: 40-case replay harness, CUSUM script, lesson hit counts.
 
 Stop here if: `/context` in Claude Code or `agy` shows `core.md` missing, truncated or duplicated across turns, or negative tests fail to block `.env`/`core.md` edits.
 
+What changed from the plan (2026-12-12, Luka's answers in the session; ADR 0042 amendments):
+- No `SessionStart` compact hook. A real `/compact` (Claude Code 2.1.340, `-p`) kept the core once on both paths (the appended system prompt, resent every turn; the installed `CLAUDE.md`, reloaded after a compaction). A hook re-adding `core-cloud-safe.md` gave two copies, the stop gate. Tests lock the two paths instead.
+- Antigravity keeps the core in the prompt bundle (each account has its own home folder). No `~/.gemini/AGENTS.md` and no per-repo stubs.
+- Deny rules go on hub Claude turns only (threads, personas, the auto-run lane) through `--disallowedTools`; Luka's `settings.json` is unchanged. `.env.*` is named variant by variant, because `Read(**/.env.*)` also blocked `.env.example` for Read and `cat`. Claude applies the rules to matching Bash commands too, in `bypassPermissions`.
+- `source_trust` is a context note on `third_party` turns (pasted material is data, his own words are the request; a pasted kickoff still runs), a "pasted" label in transcripts, and a placeholder instead of the text in the retro and distill prompts. The memory journal only records what an agent wrote, so it needs no gate.
+- The Grok-Safe Pack is a palette and File menu command ("Copy Grok-safe pack") over `GET /api/brain/grok-pack`: the redacted core with a Private Chat reminder, refused over 2,500 tokens. The per-message Grok pack already used the redacted copy; it now also drops the core on a hub with no brain compile.
+- The `MEMORY.md` import was done in Slice 1. The optional `claude -p` second opinion was not built.
+
+Gate: tests for every deny rule (a negative test each, plus templates and code staying open), the core on one path, `source_trust` in the context, transcripts, retro and distill, and the pack's redaction and cap. One real hub Claude edit turn through `ClaudeCodeAdapter`: `.env`, `.env.local`, `core.md`, the CLI settings and the repo's `.claude/settings.json` refused; `.env.example` and `src/` writable (`slice4-real-checks.md` in the thread's outputs).
+
+Found for later slices:
+- An interpreter still reads a denied file (`python3 -c "open('.env')"` worked on the real turn). Closing it needs a sandbox, not deny rules.
+- Codex (`danger-full-access` on edit turns, no per-path deny) and Antigravity (only fail-open `hooks.json` hooks) have no equivalent deny; recheck when their CLIs add one.
+- The live hub's checkout was still at `49896d5` (before Slice 1) during this session, so Slices 1-4 run live only after the next self-update: no `provenance` column and Claude auto-memory still on in hub threads until then.
+- `third_party` covers a whole turn; marking the exact pasted span in the composer would let the note quote it.
+- The `claude -p` second opinion (a failed walk over 12 minutes, an `escalate: true` core clash) is still not wired.
+
 ### Slice 5: 40-case blind paired Decision Replay, hit counts and weekly 3-number drift script (`P13`, `P14`, `B13`, `S18`)
 
 Goal: Prove alignment empirically with small data, detect belief drift within 1-2 weeks, and close remaining lesson hygiene gaps.
@@ -174,7 +191,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 | 1 | Built 2026-12-12; gate waived by Luka | `feat/claude-guard-codex-adapter-3` (unified workspace kickoff slice 3) | luka-brain #3 + this PR | Core brain, `STATE.md` split, sanitizer, `private/` block, `<user_memory_data>`, killed ideas, Claude opt-outs; plus the compile step and `brain_fts` (ADR 0051 decision 5) and the `MEMORY.md` import. Replay: +3.7pp, not +15pp |
 | 2 | Done 2026-12-12; gate cleared (Luka: under half junk) | `feat/second-brain-slice-2-capture` | #183 | Local Qwen3.5-9B on `llama-server`, Stages 0/1/3/4, `brainstorm` threads + turn provenance, 3-part Say-Back, up to 3 provisional records (21 days, one-commit revert), provisional records in `brain_fts`. 5 real walks: 9 candidates, quotes 100% verified |
 | 3 | Built 2026-12-12; gate is two real Sundays | `feat/second-brain-slice-3-kickoff` | this PR | Brainstorm standing prompt (brainstorm threads only), Stage 5 resolver before filing, Say-Back after 10 quiet minutes, Sunday lint into `review/lint-report.md`, <=7-card digest on Home with Accept / Edit / Drop / Undo, confirmed records in `topics/records/` |
-| 4 | Pending | - | - | Claude `--append-system-prompt-file` + compact hook + `MEMORY.md` migration, Antigravity `AGENTS.md`, Grok-Safe Pack, targeted CLI denies + `source_trust` |
+| 4 | Built 2026-12-12 | `feat/second-brain-slice-4` | this PR | No compact hook (core survives a real `/compact` once; a hook made two), Antigravity stays on the bundle, CLI denies on hub Claude turns (`.env` variants, `core.md`, CLI settings; real turn checked), `source_trust` note + transcript label + retro/distill placeholder, "Copy Grok-safe pack" (<=2,500 tokens, Private Chat reminder) |
 | 5 | Pending | - | - | 40-case blind paired McNemar replay, `had_preference_correction` + CUSUM, `brain_hits` + `docs/LESSONS.md` cap |
 
 ## Session protocol (every slice session follows it)

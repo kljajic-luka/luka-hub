@@ -51,6 +51,7 @@ import {
   fetchWorkspaces,
   getSavedToken,
   packGrokPrompt,
+  fetchGrokSafePack,
   pollGrokDrop,
   registerWorkspace,
   updateWorkspaceColor,
@@ -3305,6 +3306,19 @@ export function App() {
     [selectedPersona, setError, showToast]
   );
 
+  const handleCopyGrokSafePack = useCallback(async () => {
+    try {
+      const pack = await fetchGrokSafePack();
+      const ok = await copyToClipboard(pack.text);
+      showToast(
+        ok ? `Copied the Grok-safe pack (${pack.tokens} tokens). Paste it into a Private Chat.` : "Copy failed",
+        ok ? "success" : "error"
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "No Grok-safe pack", "error");
+    }
+  }, [showToast]);
+
   const handleSubmitGrokReply = useCallback(
     async (opts: {
       grokRequestId: string;
@@ -4402,6 +4416,7 @@ export function App() {
         goHome();
         setDigestRequest((n) => n + 1);
       },
+      copyGrokSafePack: () => void handleCopyGrokSafePack(),
       openInspector: (view) => (view === "changes" ? openChanges(null) : openInspector(view)),
       toggleInspector: toggleInspectorCommand,
       // Below 900 px the sidebar is the drawer.

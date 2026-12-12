@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { textForAutomatedWrite } from "@luka-ai-hub/core";
 import path from "node:path";
 import {
   RepoHubStore,
@@ -368,7 +369,9 @@ export async function distillThread(opts: {
 
   const transcript = messages
     .map((m) => {
-      const body = m.content.length > 1500 ? `${m.content.slice(0, 1499)}…` : m.content;
+      // `source_trust`: pasted third-party text never becomes a decision, idea or lesson.
+      const content = m.role === "user" ? textForAutomatedWrite(m.content, m.provenance) : m.content;
+      const body = content.length > 1500 ? `${content.slice(0, 1499)}…` : content;
       return `[${m.agent ? `${m.role}/${m.agent}` : m.role}]: ${body}`;
     })
     .join("\n\n");

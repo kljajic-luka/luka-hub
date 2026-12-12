@@ -8,6 +8,7 @@ import {
   ensureSafeGitPrePushHook,
   GrokBotAdapter,
   GrokModelAdapter,
+  hubProtectedFiles,
   LayeredContextStore
 } from "@luka-ai-hub/core";
 import { grokDropMode, loadConfig } from "./config.js";
@@ -67,6 +68,14 @@ async function main() {
     refreshInstalled: true
   });
 
+  // ADR 0042 decision 12: hub turns never change core.md or a CLI settings file.
+  const protectedFiles = hubProtectedFiles({
+    brainDir: config.brainDir,
+    claudeConfigDir: config.claudeConfigDir,
+    codexHome: process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+    home: os.homedir()
+  });
+
   const claudeAdapter = new ClaudeCodeAdapter({
     bin: config.claudeBin,
     personalAnthropicApiKey: config.personalAnthropicApiKey,
@@ -80,6 +89,7 @@ async function main() {
     onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot),
     resolveRepoGuard: (req, cwd) => repoGuard.prepareThreadTurn(cwd, req.threadId),
     resolveSystemPromptFile: async () => (await brainDelivery.forAgent("claude")).systemPromptFile,
+    protectedFiles,
     onGuardAlerts: (alerts) => {
       for (const alert of alerts) console.warn(`[claude guard] ${alert.title}: ${alert.line}`);
     }
@@ -312,6 +322,7 @@ async function main() {
                   bin: config.claudeBin,
                   personalAnthropicApiKey: config.personalAnthropicApiKey,
                   claudeConfigDir: config.claudeConfigDir,
+                  protectedFiles,
                   onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot),
                   // Nobody is there to answer, so it asks nothing: what Luka hasn't allowed stays off.
                   resolveRepoGuard: (_req, cwd) => repoGuard.prepareThreadTurn(cwd, undefined)

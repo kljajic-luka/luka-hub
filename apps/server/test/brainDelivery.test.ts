@@ -92,3 +92,51 @@ describe("BrainDeliveryService: the core reaches each engine once", () => {
     expect(svc.issues().map((i) => i.id)).toEqual(["brain-core-over-cap"]);
   });
 });
+
+describe("Copy Grok-Safe Pack (ADR 0042 decision 11)", () => {
+  it("is the redacted core alone, with the Private Chat reminder on top", async () => {
+    const brain = await brainWithCore();
+    const pack = await new BrainDeliveryService({ brainDir: brain }).grokSafePack();
+    expect(pack).toBeDefined();
+    expect(pack!.text.split("\n")[0]).toContain("Grok Private Chat");
+    expect(pack!.text).toContain("Boring local primitives");
+    expect(pack!.text).not.toContain("someone@example.com");
+    expect(pack!.text).not.toContain("Unreleased plan");
+    expect(pack!.text).not.toMatch(/\/Users\/[^/\s]+\//);
+    expect(pack!.maxTokens).toBe(2500);
+    expect(pack!.overCap).toBe(false);
+    expect(pack!.tokens).toBeLessThanOrEqual(2500);
+  });
+
+  it("is refused over 2,500 tokens instead of clipped", async () => {
+    const { buildGrokSafePack } = await import("@luka-ai-hub/core");
+    const pack = buildGrokSafePack(`${"- a long line about how Luka works.\n".repeat(400)}`);
+    expect(pack.overCap).toBe(true);
+    expect(pack.tokens).toBeGreaterThan(2500);
+  });
+
+  it("never falls back to the unredacted core when nothing is compiled", async () => {
+    const empty = await tmp("brain-empty-");
+    expect(await new BrainDeliveryService({ brainDir: empty }).grokSafePack()).toBeUndefined();
+  });
+});
+
+describe("the core survives a Claude compaction once (ADR 0042 decision 11, amended in Slice 4)", () => {
+  // A real `/compact` on Claude Code 2.1.340 (2026-12-12) kept the core once on both paths: the
+  // appended system prompt (resent on every turn) and the installed CLAUDE.md (reloaded after a
+  // compaction). A SessionStart `compact` hook re-adding it gave two copies, so there is none.
+  it("Claude gets the core on exactly one path, never as a hook", async () => {
+    const brain = await brainWithCore();
+    const claudeDir = await tmp("claude-");
+    const svc = new BrainDeliveryService({ brainDir: brain, claudeConfigDir: claudeDir });
+    const viaFile = await svc.forAgent("claude");
+    expect(viaFile.omitCore).toBe(true);
+    expect(viaFile.systemPromptFile).toBeDefined();
+    await fs.writeFile(path.join(claudeDir, "CLAUDE.md"), "<!-- luka-brain:begin -->\nx\n<!-- luka-brain:end -->\n");
+    const viaClaudeMd = await svc.forAgent("claude");
+    // Installed: no system prompt file on top, so the two paths never stack.
+    expect(viaClaudeMd).toEqual({ omitCore: true });
+    const generated = await fs.readdir(path.join(brain, "generated", "claude"));
+    expect(generated.some((f) => /hook|settings/i.test(f))).toBe(false);
+  });
+});
