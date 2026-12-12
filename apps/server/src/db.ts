@@ -31,6 +31,7 @@ import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js";
 import { WALK_CAPTURE_SCHEMA, WalkCaptureStore } from "./walkCaptureStore.js";
 import { BRAIN_DIGEST_SCHEMA, BrainDigestStore } from "./brainDigestStore.js";
+import { BRAIN_HITS_SCHEMA, BrainHitsStore } from "./brainHitsStore.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo" | "scratch";
@@ -131,6 +132,11 @@ export interface ThreadRecord {
   pinnedAt?: string | null;
   /** Archived threads leave the sidebar but stay searchable (ADR 0048 B4). */
   archivedAt?: string | null;
+  /**
+   * `had_preference_correction` (ADR 0042 decision 14): Luka had to explain a preference again
+   * in this thread. One tap on the thread; the Sunday CUSUM reads it. Null when not marked.
+   */
+  preferenceCorrectionAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -441,6 +447,7 @@ interface ThreadRow {
   persona_engine?: string | null;
   pinned_at?: string | null;
   archived_at?: string | null;
+  preference_correction_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -628,6 +635,7 @@ function mapThread(row: ThreadRow): ThreadRecord {
     personaEngine: isPersonaEngine(row.persona_engine) ? row.persona_engine : null,
     pinnedAt: row.pinned_at ?? null,
     archivedAt: row.archived_at ?? null,
+    preferenceCorrectionAt: row.preference_correction_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -748,6 +756,7 @@ export class HubDatabase {
   private threadStatusStore: ThreadStatusStore | null = null;
   private walkCaptureStore: WalkCaptureStore | null = null;
   private brainDigestStore: BrainDigestStore | null = null;
+  private brainHitsStore: BrainHitsStore | null = null;
 
   constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
@@ -833,6 +842,27 @@ export class HubDatabase {
   get brainDigest(): BrainDigestStore {
     this.brainDigestStore ??= new BrainDigestStore(this.db);
     return this.brainDigestStore;
+  }
+
+  /** How often replies cited each brain id (ADR 0042 decision 14, ledger P14). */
+  get brainHits(): BrainHitsStore {
+    this.brainHitsStore ??= new BrainHitsStore(this.db);
+    return this.brainHitsStore;
+  }
+
+  /**
+   * The newest Luka sessions for the re-explanation CUSUM (ADR 0042 decision 14): threads he
+   * wrote in (auto-run threads left out), oldest first, each with its one-tap correction flag.
+   */
+  recentSessionCorrections(limit = 15): Array<{ threadId: string; createdAt: string; corrected: boolean }> {
+    const rows = this.db
+      .prepare(
+        `SELECT t.id, t.created_at, t.preference_correction_at FROM threads t
+         WHERE t.auto_run_id IS NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.role = 'user')
+         ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?`
+      )
+      .all(limit) as Array<{ id: string; created_at: string; preference_correction_at: string | null }>;
+    return rows.reverse().map((r) => ({ threadId: r.id, createdAt: r.created_at, corrected: Boolean(r.preference_correction_at) }));
   }
 
   /**
@@ -1147,6 +1177,7 @@ export class HubDatabase {
     this.db.exec(THREAD_STATUS_SCHEMA);
     this.db.exec(WALK_CAPTURE_SCHEMA);
     this.db.exec(BRAIN_DIGEST_SCHEMA);
+    this.db.exec(BRAIN_HITS_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
@@ -1190,6 +1221,7 @@ export class HubDatabase {
     this.ensureColumn("threads", "suggested_branch", "TEXT");
     this.ensureColumn("threads", "persona_engine", "TEXT");
     this.ensureColumn("threads", "thread_kind", "TEXT NOT NULL DEFAULT 'execution'");
+    this.ensureColumn("threads", "preference_correction_at", "TEXT");
     this.ensureColumn("messages", "provenance", "TEXT");
     this.ensureColumn("threads", "participants_json", "TEXT");
     this.ensureColumn("threads", "current_turn_seq", "INTEGER NOT NULL DEFAULT 0");
@@ -1405,14 +1437,14 @@ export class HubDatabase {
       workspaceId
         ? this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, preference_correction_at, created_at, updated_at
                FROM threads WHERE workspace_id = ?
                ORDER BY updated_at DESC, rowid DESC`
             )
             .all(workspaceId)
         : this.db
             .prepare(
-              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
+              `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, preference_correction_at, created_at, updated_at
                FROM threads
                ORDER BY updated_at DESC, rowid DESC`
             )
@@ -1424,7 +1456,7 @@ export class HubDatabase {
   getThread(id: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, preference_correction_at, created_at, updated_at
          FROM threads WHERE id = ?`
       )
       .get(id) as unknown as ThreadRow | undefined;
@@ -1434,7 +1466,7 @@ export class HubDatabase {
   getThreadByAutoRunId(autoRunId: string): ThreadRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, created_at, updated_at
+        `SELECT id, workspace_id, title, active_agent, mode, thread_kind, participants_json, worktree_path, worktree_branch, agent_sessions_json, context_usage_json, agent_context_usage_json, compacted_summary, compacted_at, auto_run_id, title_source, branch_source, suggested_branch, persona_engine, model_selections_json, pinned_at, archived_at, preference_correction_at, created_at, updated_at
          FROM threads WHERE auto_run_id = ? LIMIT 1`
       )
       .get(autoRunId) as unknown as ThreadRow | undefined;
@@ -1566,6 +1598,12 @@ export class HubDatabase {
     return this.getThread(id);
   }
 
+  /** The one-tap "I had to re-explain myself" flag. Leaves `updated_at` alone. */
+  setThreadPreferenceCorrection(id: string, corrected: boolean): ThreadRecord | null {
+    this.db.prepare(`UPDATE threads SET preference_correction_at = ? WHERE id = ?`).run(corrected ? new Date().toISOString() : null, id);
+    return this.getThread(id);
+  }
+
   setThreadPinned(id: string, pinned: boolean): ThreadRecord | null {
     this.db.prepare(`UPDATE threads SET pinned_at = ? WHERE id = ?`).run(pinned ? new Date().toISOString() : null, id);
     return this.getThread(id);
@@ -1631,6 +1669,8 @@ export class HubDatabase {
       // Same transaction: a saved turn card and its state ops never drift apart.
       this.threadStates.recordMessage(message, now);
       if (message.role === "user") this.threadStatus.apply(message.threadId, { type: "answered" }, now);
+      // Hit counts for the brain hygiene ratio: which brain ids this reply cited.
+      if (message.role === "assistant") this.brainHits.recordReply(message.content, now);
       return message;
     });
   }

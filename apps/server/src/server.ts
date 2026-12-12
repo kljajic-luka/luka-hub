@@ -7624,6 +7624,8 @@ export function createAppServer(deps: AppServerDeps) {
       workspaceId?: string;
       /** The Brainstorm chip (ADR 0042): a walk gets the End-of-Walk Say-Back. */
       kind?: string;
+      /** `had_preference_correction` (ADR 0042 decision 14): one tap, read by the Sunday CUSUM. */
+      preferenceCorrection?: boolean;
     }>(c);
     if (body.kind !== undefined && body.kind !== "brainstorm" && body.kind !== "execution") {
       throw new HttpError(400, "kind must be 'brainstorm' or 'execution'");
@@ -7644,6 +7646,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
     if (body.kind === "brainstorm" || body.kind === "execution") db.setThreadKind(id, body.kind);
     if (typeof body.archived === "boolean") db.setThreadArchived(id, body.archived);
+    if (typeof body.preferenceCorrection === "boolean") db.setThreadPreferenceCorrection(id, body.preferenceCorrection);
     if (typeof body.pinned === "boolean") db.setThreadPinned(id, body.pinned);
     const newTitle = body.title?.trim().replace(/\s+/g, " ").slice(0, 120) || undefined;
     const touchesThread =
