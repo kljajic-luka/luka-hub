@@ -304,6 +304,14 @@ export interface AgentAdapter {
   send(req: AgentRequest): Promise<AgentResponse>;
   stream(req: AgentRequest): AsyncIterable<AgentEvent>;
   handoff(from: AgentId, payload: HandoffPayload): Promise<AgentResponse>;
+  /**
+   * Starts the engine for this thread's next turn ahead of time (Codex, ADR 0057 slice b2).
+   * The turn takes it over only when it would have started the same process; otherwise it
+   * starts as usual. Sends no prompt. False when there is nothing to start.
+   */
+  startAhead?(inputs: Pick<AgentRequest, "threadId" | "cwd" | "executionMode" | "gitIdentity">): boolean;
+  /** Whether something started ahead waits for this thread's next turn. */
+  hasAhead?(threadId: string): boolean;
 }
 
 /** A hub-wide problem from an adapter, shown in Needs you and on the Health line. */

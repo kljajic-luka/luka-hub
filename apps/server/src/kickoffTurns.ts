@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  parseClaudeRateLimitEvent, type ClaudeRateLimitSnapshot, type CodexAdapter,
+  codexAccountKey, parseClaudeRateLimitEvent, type ClaudeRateLimitSnapshot, type CodexAdapter,
   type CodexAppServer, type QuotaWindow
 } from "@luka-ai-hub/core";
 import { codexWindow, type WindowCheck } from "./quotaKickoff.js";
@@ -97,7 +97,9 @@ export async function readCodex(server: CodexAppServer, quotaOnly = false) {
   return {
     rateLimits: limits?.rateLimitsByLimitId ? limits.rateLimitsByLimitId.codex : limits?.rateLimits,
     accountId: limits?.accountId, allowed: limits?.ordinaryUsageAllowed, models,
-    accountType: account?.account?.type ?? null, planType: account?.account?.planType ?? null
+    accountType: account?.account?.type ?? null, planType: account?.account?.planType ?? null,
+    // Which sign-in answered, hashed: the Codex adapter compares sign-ins by it.
+    accountKey: codexAccountKey(account?.account)
   };
 }
 

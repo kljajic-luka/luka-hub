@@ -190,6 +190,7 @@ import {
   type ThreadWorktreeSummary
 } from "./git.js";
 import { SelectionError, isAccountAgent, validatedSelection, type AccountAgentId, type AccountsService } from "./accounts.js";
+import { wantsCodexAhead } from "./codexAhead.js";
 import { buildDeterministicRunSummary, createRunNarrator, summarizeCompletedRun } from "./narrator.js";
 import {
   btwAgentName,
@@ -1809,6 +1810,48 @@ export function createAppServer(deps: AppServerDeps) {
   const adapterMap = new Map<string, AgentAdapter>(
     deps.adapters.map((adapter) => [adapter.id, adapter])
   );
+
+  /**
+   * Where the next turn of a thread would run, without creating anything: the same answer as
+   * `resolveExecutionTarget`, or null when that turn would first have to create the thread's
+   * worktree. A wrong guess costs only speed: the adapter compares the real turn's inputs.
+   */
+  const peekExecutionTarget = async (
+    workspace: WorkspaceRecord,
+    thread: ThreadRecord
+  ): Promise<{ executionMode: ExecutionMode; cwd?: string; gitIdentity?: { name: string; email: string } } | null> => {
+    const mode: ExecutionMode = deps.alwaysEdit ? "edit" : thread.mode === "edit" ? "edit" : "ask";
+    if (workspace.kind === "scratch") return { executionMode: "ask", cwd: workspace.path };
+    if (workspace.kind !== "repo") {
+      if (mode === "edit" && deps.personalGitName && deps.personalGitEmail) {
+        return { executionMode: "edit", cwd: workspaces.brainDir, gitIdentity: { name: deps.personalGitName, email: deps.personalGitEmail } };
+      }
+      return { executionMode: "ask", cwd: workspaces.brainDir };
+    }
+    if (mode === "ask") return { executionMode: "ask", cwd: thread.worktreePath ?? workspace.path };
+    if (!thread.worktreePath || !thread.worktreeBranch || !fsSync.existsSync(thread.worktreePath)) return null;
+    const gitIdentity = await assertPersonalGitIdentity(workspace.path, { name: deps.personalGitName, email: deps.personalGitEmail });
+    return { executionMode: "edit", cwd: thread.worktreePath, gitIdentity };
+  };
+
+  /**
+   * Codex starts ahead (ADR 0057, slice b2): when a thread's next turn may run on Codex, its
+   * child is started now and waits, so the turn skips the spawn and the first sign-in read.
+   * Best effort: anything missing or failing here only means the turn starts as before.
+   */
+  const startCodexAhead = async (threadId: string): Promise<void> => {
+    const codex = adapterMap.get("codex");
+    if (!codex?.startAhead) return;
+    try {
+      const thread = db.getThread(threadId);
+      if (!thread || !wantsCodexAhead(thread, db.listMessages(threadId))) return;
+      const { workspace } = resolveWorkspaceContext(thread.workspaceId);
+      const target = await peekExecutionTarget(workspace, thread);
+      if (target) codex.startAhead({ threadId, ...target });
+    } catch {
+      // A turn resolves the same inputs again and reports any problem itself.
+    }
+  };
   const orchestrator = new Orchestrator({
     adapters: deps.adapters,
     contextStore: globalContextStore
@@ -3399,6 +3442,8 @@ export function createAppServer(deps: AppServerDeps) {
             });
           }
         }
+        // The next Codex turn's child starts while Luka reads this reply (ADR 0057, slice b2).
+        if (target.activeThread && !adapter.stub) void startCodexAhead(target.activeThread.id);
       }
       );
     } finally {
@@ -7485,6 +7530,8 @@ export function createAppServer(deps: AppServerDeps) {
     if (attached.length) await markMissingOutputs(hubDir, attached);
     const activeRun = runs.activeForThreadWithState(id) ?? null;
     const baton = db.getThreadBaton(id, { turnBudget: defaultAutonomousTurnBudget });
+    // A thread that opens on Codex (or with a card that offers Codex) gets its next child now.
+    if (!activeRun && !adapterMap.get("codex")?.hasAhead?.(id)) void startCodexAhead(id);
     return c.json({ thread, messages, activeRun, baton });
   });
 

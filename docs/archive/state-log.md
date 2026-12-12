@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by Codex starts ahead)
+
+- **Changes slice 1 (2026-12-12, `test/changes-s1-verify`)** Four Chrome contradictions. Frozen 149 ms, live 78 ms p95 for 25 files. ADR 0058. Stopped before production storage and UI.
+
 ## 2026-12-12 (moved by quota kickoff)
 
 - **Switch like one agent (2026-12-12, `feat/switch-like-one-agent`):** agents plan slice b, ADR 0057. Decision brief (6,000 tokens), warm return per engine with a delta, "Send and continue on" on the card, one timeline line with View brief. Rehearsed with real Claude and Codex.

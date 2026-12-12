@@ -51,6 +51,8 @@ export interface ServerConfig {
   /** Codex through `codex app-server` on Luka's ChatGPT sign-in (ADR 0051 A01). Off with HUB_CODEX=off. */
   codexEnabled: boolean;
   codexBin: string;
+  /** Start a thread's next Codex child ahead of the turn (ADR 0057, slice b2). Off with HUB_CODEX_AHEAD=off. */
+  codexAhead: boolean;
   agyModel: string;
   agyWorkspace: string;
   agyAskMode: string;
@@ -269,6 +271,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     agyBin: process.env.AGY_BIN || "agy",
     codexEnabled: process.env.HUB_CODEX?.trim().toLowerCase() !== "off",
     codexBin: process.env.CODEX_BIN || "codex",
+    codexAhead: process.env.HUB_CODEX_AHEAD?.trim().toLowerCase() !== "off",
     agyModel: process.env.AGY_MODEL ?? "",
     agyWorkspace: path.resolve(expandHome(process.env.AGY_WORKSPACE || hubDir)),
     agyAskMode: process.env.AGY_ASK_MODE || "plan",
