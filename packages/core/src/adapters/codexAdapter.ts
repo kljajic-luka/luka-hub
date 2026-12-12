@@ -53,6 +53,7 @@ export const CODEX_DEFAULT_EFFORT = "medium";
 export interface CodexRateLimitSnapshot {
   observedAt: string;
   windows: QuotaWindow[];
+  limitId?: string;
   planType?: string;
   /** Codex's verdict: false while the account may not run ordinary turns. */
   allowed?: boolean;
@@ -67,20 +68,23 @@ interface RateLimitWindowWire {
 /** Maps a `RateLimitSnapshot` (primary = 5 h, secondary = week) onto the hub's quota windows. */
 export function parseCodexRateLimits(raw: unknown, observedAt = new Date().toISOString()): CodexRateLimitSnapshot | null {
   if (!raw || typeof raw !== "object") return null;
-  const snap = raw as { primary?: RateLimitWindowWire | null; secondary?: RateLimitWindowWire | null; planType?: string | null };
+  const snap = raw as { limitId?: string; primary?: RateLimitWindowWire | null; secondary?: RateLimitWindowWire | null; planType?: string | null };
   const windows: QuotaWindow[] = [];
   for (const w of [snap.primary, snap.secondary]) {
-    if (!w || typeof w.usedPercent !== "number") continue;
+    if (!w || typeof w.usedPercent !== "number" || !Number.isFinite(w.usedPercent) || w.usedPercent < 0 || w.usedPercent > 100) continue;
     const mins = w.windowDurationMins ?? 0;
+    if (mins !== 300 && mins !== 10080) continue;
+    const epoch = w.resetsAt;
+    const validReset = typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch > 0 && epoch <= 8.64e12;
     windows.push({
-      window: mins > 0 && mins <= 24 * 60 ? "5h" : "week",
-      usedFraction: Math.max(0, Math.min(1, w.usedPercent / 100)),
-      resetsAt: typeof w.resetsAt === "number" ? new Date(w.resetsAt * 1000).toISOString() : null,
+      window: mins === 300 ? "5h" : "week",
+      usedFraction: w.usedPercent / 100,
+      resetsAt: validReset ? new Date(epoch * 1000).toISOString() : null,
       ...(w.usedPercent >= 100 ? { status: "rejected" } : {})
     });
   }
   if (windows.length === 0) return null;
-  return { observedAt, windows, ...(snap.planType ? { planType: snap.planType } : {}) };
+  return { observedAt, windows, ...(snap.limitId ? { limitId: snap.limitId } : {}), ...(snap.planType ? { planType: snap.planType } : {}) };
 }
 
 /** Child env for `codex`: no API keys of any kind, so only Luka's ChatGPT sign-in can be used. */

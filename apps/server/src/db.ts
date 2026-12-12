@@ -1,3 +1,4 @@
+import { QuotaKickoff } from "./quotaKickoff.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -745,6 +746,10 @@ function mapRunOutput(row: RunOutputRow): RunOutputRecord {
  */
 export class HubDatabase {
   private readonly db: DatabaseSync;
+  startQuotaChecks(source: ConstructorParameters<typeof QuotaKickoff>[1]) {
+    return new QuotaKickoff(this.db, source);
+  }
+
   private txDepth = 0;
   private handoffStore?: HandoffStore;
   private threadStateStore?: ThreadStateStore;
