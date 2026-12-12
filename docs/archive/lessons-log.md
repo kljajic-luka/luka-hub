@@ -4,6 +4,8 @@ Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 deci
 
 ## Moved 2026-12-12
 
+- 2026-12-11: A run that drives a real agent, simulator and GitHub passed every test with fakes, yet its first real rehearsal threw away a correct fix (flaky gate), showed four unchanged screens as changed and would have put the agent's running commentary and local paths in a pull request → before calling such a pipeline done, rehearse it once for real against a local copy with only the outward service faked, and read every artifact it writes.
+
 - 2026-12-06: Edited files while still on `main` → Run `git branch --show-current` and branch before the first edit.
 - 2026-12-08: When git push or gh is denied by the session's permission settings → Stop retrying gh or push. Finish commits and the PR description locally, then give Luka the exact push, PR and check commands to copy and run in chat.
 - 2026-12-08: Said Finalized while PRs, held runs, branches and worktrees from before a runner change were still open → before Finalized, merge or close what the old flow left, settle its runs and remove merged branches and worktrees, instead of listing them for Luka.

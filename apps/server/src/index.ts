@@ -14,6 +14,7 @@ import {
 import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
 import path from "node:path";
+import { codexTurn, isolated, personalEnv, readCodex } from "./kickoffTurns.js";
 import { AccountsService } from "./accounts.js";
 import { BrainDeliveryService } from "./brainDelivery.js";
 import { createClaudeTurn } from "./autoRun/agentTurn.js";
@@ -130,6 +131,12 @@ async function main() {
     : undefined;
   const codexInstalled = codexAdapter ? await codexAdapter.available() : false;
 
+  // A separate official profile keeps global AGENTS.md and user plugins out.
+  // Only the CLI owns its login. Never copy credentials between profiles.
+  const quotaCodex = codexInstalled ? new CodexAdapter({
+    bin: config.codexBin,
+    baseEnv: { ...personalEnv(process.env), CODEX_HOME: path.join(os.homedir(), ".codex-quota") }
+  }) : undefined;
   const claudeIsolated = !claudeAdapter.configError();
   const accounts = new AccountsService({
     stateDir,
@@ -161,22 +168,10 @@ async function main() {
     codexRead:
       codexAdapter && codexInstalled
         ? (quotaOnly) =>
-            codexAdapter.withServer(async (server) => {
-              const [limits, models, account] = (await Promise.all([
-                server.request("account/rateLimits/read"),
-                quotaOnly ? undefined : server.request("model/list", {}),
-                server.request("account/read", {})
-              ])) as [{ rateLimits?: unknown; accountId?: string; ordinaryUsageAllowed?: boolean; rateLimitsByLimitId?: Record<string, unknown> } | undefined, unknown, { account?: { type?: string; planType?: string } | null } | undefined];
-              return {
-                rateLimits: limits?.rateLimitsByLimitId ? limits.rateLimitsByLimitId.codex : limits?.rateLimits,
-                accountId: limits?.accountId,
-                allowed: limits?.ordinaryUsageAllowed,
-                models,
-                accountType: account?.account?.type ?? null,
-                planType: account?.account?.planType ?? null
-              };
-            }, stateDir)
-        : undefined
+            codexAdapter.withServer(server => readCodex(server, quotaOnly), stateDir)
+        : undefined,
+    quotaLogin: quotaCodex ? () => isolated(cwd => quotaCodex.withServer(server => readCodex(server, true), cwd)) : undefined,
+    codexKickoff: quotaCodex ? (prompt, scope, guard) => codexTurn(quotaCodex, prompt, scope, guard) : undefined
   });
   late.accounts = accounts;
 
@@ -402,7 +397,10 @@ async function main() {
         }
       : {})
   });
-  accounts.startResetChecks(db, () => runs.listActive().some(run => run.agent === "codex"));
+  accounts.startResetChecks(db, agent => runs.listActive().some(run => run.agent === agent));
+  runs.onLifecycle(event => {
+    if (event.phase === "start") accounts.noteActivity(runs.get(event.runId)?.agent ?? "");
+  });
   lateDb.pendingReviewItems = () => db.countPendingReviewItems();
   lateDb.outcomes = db.outcomes;
   if (company) {
@@ -472,7 +470,7 @@ async function main() {
   lifecycle.shutdown = (code: number) => {
     if (stopping) return;
     stopping = true;
-    accounts.resetChecks?.stop();
+    for (const check of accounts.resetChecks) check.stop();
     if (code === RESTART_EXIT_CODE) console.warn("[luka-ai-hub] restarting on the updated build");
     transcriber?.close();
     captureModel.close();

@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by subscription kickoff)
+
+- **Second brain Slice 4 (2026-12-12, `feat/second-brain-slice-4`):** CLI deny rules on hub Claude turns; `source_trust` note and labels; "Copy Grok-safe pack". No compact hook (a real `/compact` kept the core once).
+
 ## 2026-12-12 (moved by quota checks)
 
 - **Second brain Slice 3 (2026-12-12, `feat/second-brain-slice-3-kickoff`):** Brainstorm partner prompt; Stage 5 resolver; Say-Back after 10 quiet minutes; Sunday lint; 7-card digest on Home.
