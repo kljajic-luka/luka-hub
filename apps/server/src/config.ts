@@ -143,6 +143,8 @@ export interface ServerConfig {
   autoRunDailyCap?: number;
   /** How often a run polls its PR's `verify` check (default 30 s). */
   autoRunCiPollSeconds: number;
+  /** AUTO_RUN_FORCE_DRY_RUN=on: every start is a dry run. For a scratch hub that rehearses the supervisor. */
+  autoRunForceDryRun: boolean;
 }
 
 function minutes(raw: string | undefined, fallback: number): number {
@@ -378,6 +380,7 @@ export function loadConfig(cwd = process.cwd()): ServerConfig {
     autoRunCiPollSeconds: (() => {
       const v = Number.parseInt(process.env.AUTO_RUN_CI_POLL_SECONDS || "30", 10);
       return Number.isFinite(v) && v >= 1 ? Math.min(v, 300) : 30;
-    })()
+    })(),
+    autoRunForceDryRun: process.env.AUTO_RUN_FORCE_DRY_RUN?.trim().toLowerCase() === "on"
   };
 }

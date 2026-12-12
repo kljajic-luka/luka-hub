@@ -181,6 +181,14 @@ export interface FrictionInput {
   view?: string;
   width?: number;
   theme?: string;
+  /** The thread message the note was queued from ("Queue as Auto Run"). */
+  threadId?: string;
+  messageId?: string;
+}
+
+/** A hub id as it may appear in evidence: no spaces, no control characters, short. */
+function evidenceId(value: string | undefined): string {
+  return (value ?? "").replace(/[^\w.:-]/g, "").slice(0, 80);
 }
 
 export function frictionFinding(input: FrictionInput): FindingInput | { error: string } {
@@ -191,6 +199,9 @@ export function frictionFinding(input: FrictionInput): FindingInput | { error: s
   const view = input.view?.replace(/\s+/g, " ").trim().slice(0, 120);
   const action = normalizeText(note);
   if (!action) return { error: "Say in a few words what got in your way." };
+  const threadId = evidenceId(input.threadId);
+  const messageId = evidenceId(input.messageId);
+  const origin = threadId ? `From thread ${threadId}${messageId ? `, message ${messageId}` : ""}` : "";
   return {
     source: "luka",
     journey,
@@ -201,7 +212,7 @@ export function frictionFinding(input: FrictionInput): FindingInput | { error: s
     invariant: "friction",
     title: clipWords(note, 120),
     route: (input.route || "/").slice(0, 300),
-    evidence: [`Luka: ${note}`, view ? `On screen: ${view}` : "", `Route: ${input.route || "/"}`, input.width ? `Width: ${input.width}px${input.theme ? `, ${input.theme}` : ""}` : ""]
+    evidence: [`Luka: ${note}`, view ? `On screen: ${view}` : "", `Route: ${input.route || "/"}`, input.width ? `Width: ${input.width}px${input.theme ? `, ${input.theme}` : ""}` : "", origin]
       .filter(Boolean)
       .join("\n"),
     // Luka hit it himself: high impact and confidence; effort unknown.
@@ -669,12 +680,18 @@ export class FindingStore {
    * The atomic claim: the best eligible finding (queued, or claimed with an expired lease)
    * moves to `claimed` for this run with a new fencing token, in one write transaction.
    * Both `vitest` and `browser` findings are eligible. Returns null when nothing is queued.
+   * With `only`, the pick is that one finding (Luka tapped Run on it) or nothing: the id only
+   * narrows which row is read. The write, the fence and the lease are the same either way.
    */
-  claim(runId: string, slot: number, now: Date, leaseMs = FINDING_LEASE_MS): (Finding & { claim: FindingClaim }) | null {
+  claim(runId: string, slot: number, now: Date, leaseMs = FINDING_LEASE_MS, only?: number): (Finding & { claim: FindingClaim }) | null {
     const at = now.toISOString();
     const until = new Date(now.getTime() + leaseMs).toISOString();
     return this.tx(() => {
-      const row = this.db.prepare(`SELECT * FROM findings WHERE ${CLAIMABLE} ORDER BY score DESC, created_at ASC, id ASC LIMIT 1`).get(at) as FindingRow | undefined;
+      const row = (
+        only === undefined
+          ? this.db.prepare(`SELECT * FROM findings WHERE ${CLAIMABLE} ORDER BY score DESC, created_at ASC, id ASC LIMIT 1`).get(at)
+          : this.db.prepare(`SELECT * FROM findings WHERE id = ? AND ${CLAIMABLE}`).get(only, at)
+      ) as FindingRow | undefined;
       if (!row) return null;
       const res = this.db
         .prepare(

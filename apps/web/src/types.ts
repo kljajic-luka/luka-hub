@@ -623,7 +623,7 @@ export interface AutoRunFindingsView {
   needsYou: AutoRunFindingView[];
 }
 
-/** The QA kit's last sweep of main before a batch. */
+/** The QA kit's last sweep of main. */
 export interface AutoRunSweep {
   status: "running" | "done" | "failed";
   at: string;
@@ -632,6 +632,40 @@ export interface AutoRunSweep {
   created?: number;
   reason?: string;
 }
+
+export type AutoRunStartReasonCode = "not_signed_in" | "paused_by_luka" | "paused_for_quota" | "working" | "low_quota" | "cap" | "empty_queue";
+
+/** Why a seat did not start (agents plan, slice a): a code the sheet can act on, and the server's sentence. */
+export interface AutoRunStartReason {
+  slot: number;
+  code: AutoRunStartReasonCode;
+  text: string;
+  /** When it ends: the pause, or the reset of the window that is low. */
+  until?: string;
+  quota?: { leftPercent: number; neededPercent: number; window: "5h" | "week" | null };
+}
+
+export type AutoRunStartStepId = "kill_switch" | "identity" | "seats" | "quota" | "main" | "claim";
+
+export interface AutoRunStartStep {
+  id: AutoRunStartStepId;
+  status: "pending" | "ok" | "failed";
+  detail?: string;
+}
+
+/** The last Start click: its checklist, then the runs it started or the reason each seat did not. */
+export interface AutoRunStartView {
+  at: string;
+  status: "checking" | "done";
+  /** Set when Run was tapped on one finding. */
+  findingId?: number;
+  steps: AutoRunStartStep[];
+  reasons: AutoRunStartReason[];
+  runIds: string[];
+}
+
+/** Where "Run next" would go, or why no seat can take it. */
+export type AutoRunNextSeat = { slot: number } | { slot: null; reason: string };
 
 export interface AutoRunState {
   enabled: true;
@@ -647,6 +681,11 @@ export interface AutoRunState {
   /** The finding queue (ADR 0032, slice 2); older servers don't send it. */
   findings?: AutoRunFindingsView;
   sweep?: AutoRunSweep | null;
+  /** The last Start click (agents plan, slice a); older servers don't send it. */
+  start?: AutoRunStartView | null;
+  nextSeat?: AutoRunNextSeat;
+  /** Every start on this hub is a dry run (a scratch hub that rehearses the supervisor). */
+  dryRunOnly?: boolean;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
   outcomes?: AutoRunCohortView;
 }

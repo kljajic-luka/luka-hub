@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+/* global process, setTimeout */
+/** A stub `agy` for the rehearsals in this folder: no model, no network, nothing changed. */
+const args = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const out = (o) => process.stdout.write(`${typeof o === "string" ? o : JSON.stringify(o)}\n`);
+
+if (args.includes("--help") || args.includes("-h")) {
+  out(
+    [
+      "agy stub (rehearsal)",
+      "  -p, --prompt <text>         run one non-interactive prompt",
+      "  --model <id>                model id",
+      "  --effort <level>            thinking effort",
+      "  --mode <mode>               plan | accept-edits",
+      "  --dangerously-skip-permissions",
+      "  --output-format <fmt>       text | json | stream-json",
+      "  --conversation <id>         resume conversation",
+      "  --add-dir <dir>             extra workspace dir"
+    ].join("\n")
+  );
+  process.exit(0);
+}
+if (args.includes("--version")) {
+  out("1.5.30");
+  process.exit(0);
+}
+if (args[0] === "models") {
+  out("gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)");
+  process.exit(0);
+}
+if (args[0] === "usage") {
+  // A real `agy usage` takes about a second: the checklist must show while it runs.
+  await sleep(Number(process.env.AGY_STUB_USAGE_MS ?? 1200));
+  const soon = new Date(Date.now() + 3 * 3_600_000).toISOString();
+  const week = new Date(Date.now() + 4 * 86_400_000).toISOString();
+  out({
+    command: {
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            description: "Models within this group: Gemini 4 Hydrogen, Gemini 4 Neon",
+            buckets: [
+              { window: "weekly", remaining_fraction: 0.62, reset_time: week },
+              { window: "5h", remaining_fraction: 0.81, reset_time: soon }
+            ]
+          }
+        ]
+      }
+    }
+  });
+  process.exit(0);
+}
+if (!args.includes("-p") && !args.includes("--prompt")) process.exit(0);
+if (!args.includes("stream-json")) {
+  out({ conversation_id: "conv-narrator", status: "SUCCESS", response: "Reading the finding.", usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } });
+  process.exit(0);
+}
+const conv = "conv-rehearsal-1";
+const usage = { input_tokens: 900, output_tokens: 24, thinking_tokens: 8, cache_read_tokens: 1200, total_tokens: 924 };
+out({ event: "init", conversation_id: conv, init: { model: "gemini-4-hydrogen", permission_mode: "accept-edits" } });
+out({ event: "step_update", step_update: { conversation_id: conv, step_index: 0, state: "DONE", step_type: "user_input" } });
+await sleep(Number(process.env.AGY_STUB_TURN_MS ?? 30_000));
+out({ event: "step_update", step_update: { conversation_id: conv, step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "Rehearsal: nothing to change.", usage } });
+out({ event: "result", result: { conversation_id: conv, status: "SUCCESS", response: "Rehearsal: nothing to change.", duration_seconds: 30, num_turns: 1, usage } });

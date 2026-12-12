@@ -37,6 +37,12 @@ function slots(value: unknown): number[] | undefined {
   return [...new Set(out)];
 }
 
+/** "F12", "12" or 12: the finding Luka tapped Run on. */
+function findingId(value: unknown): number | undefined {
+  const n = Number(String(value ?? "").replace(/^f/i, ""));
+  return value !== undefined && value !== null && value !== "" && Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
 export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: AutoRunService | undefined, opts: { heartbeatMs?: number } = {}): void {
   const off = { error: "Auto-runs are off on this hub." };
 
@@ -75,11 +81,15 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
     try {
       const batch = await service.startRuns({
         ...(slots(b.accounts) ? { accounts: slots(b.accounts) } : {}),
+        ...(findingId(b.findingId) !== undefined ? { findingId: findingId(b.findingId) } : {}),
+        ...(b.max === 1 ? { max: 1 } : {}),
         dryRun: b.dryRun === true,
         noMerge: b.noMerge === true
       });
       return c.json({ ...batch, state: service.state() }, batch.runs.length ? 202 : 200);
     } catch (err) {
+      // A check that failed is a step in the start state too, so the sheet gets it with the error.
+      if (err instanceof RunnerError) return c.json({ error: err.message, state: service.state() }, err.status);
       return fail(c, err);
     }
   });
@@ -290,7 +300,9 @@ export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDataba
       route: typeof b.route === "string" ? b.route.slice(0, 300) : "/",
       ...(typeof b.view === "string" ? { view: b.view.slice(0, 200) } : {}),
       ...(typeof b.width === "number" && Number.isFinite(b.width) ? { width: Math.round(b.width) } : {}),
-      ...(typeof b.theme === "string" ? { theme: b.theme.slice(0, 20) } : {})
+      ...(typeof b.theme === "string" ? { theme: b.theme.slice(0, 20) } : {}),
+      ...(typeof b.threadId === "string" ? { threadId: b.threadId } : {}),
+      ...(typeof b.messageId === "string" ? { messageId: b.messageId } : {})
     });
     if ("error" in input) return c.json({ error: input.error }, 400);
     const { finding, created } = db.findings.observe(input, now());

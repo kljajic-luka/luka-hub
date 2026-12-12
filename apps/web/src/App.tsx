@@ -370,6 +370,8 @@ export function App() {
   const [autoRunSheetOpen, setAutoRunSheetOpen] = useState(
     () => new URLSearchParams(window.location.search).get("autoRuns") === "1"
   );
+  // The supervisor's "Open Usage" (a Google seat that is not signed in) opens the usage popover.
+  const [usageOpenSignal, setUsageOpenSignal] = useState(0);
   // iPhone app (ADR 0048 F5): left more than ten minutes ago, it opens on Home; a link to a thread still wins.
   const [reopenHome] = useState(
     () => isIphoneApp() && !threadIdFromSearch(window.location.search) && reopensOnHome(readLeftAt(), Date.now(), reopenLimitMs())
@@ -4914,6 +4916,7 @@ export function App() {
                   capacityOptions={capacityOptions}
                   capacityBusyId={capacityBusyId}
                   onPickCapacity={(o) => void handlePickCapacity(o)}
+                  openSignal={usageOpenSignal}
                 />
               )}
 
@@ -5711,6 +5714,14 @@ export function App() {
             onState={setAutoRunState}
             modelLabel={autoRunModelLabel}
             onOpenThread={(threadId) => void openAutoRunThread(threadId)}
+            {...(showAccountControls
+              ? {
+                  onOpenUsage: () => {
+                    setAutoRunSheetOpen(false);
+                    setUsageOpenSignal((n) => n + 1);
+                  }
+                }
+              : {})}
           />
         )}
 

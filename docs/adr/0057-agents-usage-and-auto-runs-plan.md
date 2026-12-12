@@ -1,0 +1,72 @@
+# 0057. Agents, usage and auto runs: nine decisions and the defaults
+
+- Date: 2026-12-12
+- Status: Accepted. Slice a ("Start tells the truth") is implemented; slices b to f follow, one pull request each.
+- Deciders: Luka (nine interactive answers, then the plan itself), Claude Code (the defaults below, which Luka can override)
+- Plan: [docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md](../ideas/2026-12-12-agents-usage-auto-runs-plan.md)
+- Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
+- Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
+
+## Context
+
+Luka named three problems.
+
+1. Switching agents inside one thread must feel like the same agent continuing. The same when an agent's usage runs out mid-thread.
+2. A paused heavy session goes cold and the next message rereads the whole chat.
+3. Auto runs are tied to Antigravity, Start does nothing, and a job cannot move to Claude when Antigravity is out.
+
+A Gemini Deep Research report proposed 22 changes. It was written with nothing attached. The check against the code found that much of it exists and that the real gaps are narrower: the switch brief is too small to carry a plan, every recorded switch was cold, Start hides its reasons and waits on a QA sweep, and a quota wall fails a run. Luka's own Claude logs show idle cache expiry at about 1% of input-side spend, and model changes at about twice that.
+
+**Acceptance test.** Today a switch to Codex loses the plan, a cold send gives no warning, and a Start click that cannot run looks dead. After the six slices, a switch carries the plan and the answered cards, the thread says when it is cold and what a cheaper path is, and every Start click ends in a run or a reason with its fix.
+
+## Decision
+
+| # | Topic | Decision | Rows |
+|---|---|---|---|
+| 1 | What a switch carries | **Decision brief.** The brief stays deterministic, with no model call. It carries the last reply in full (about 6,000 tokens for the whole brief), every answered card and the full goal. Older history stays behind file pointers, and Codex is given access to them. | AU01 |
+| 2 | Going back to an engine | **Resume while warm.** Every engine keeps its own session. A return inside the engine's cache window resumes it with a delta and the files to read again. Past the window it starts fresh with the decision brief. The 40,000-token cap goes. Antigravity always starts fresh. | AU03 |
+| 3 | Answer and switch | **Engine menu on Send.** The question card's Send gets a menu: Send, or Send and continue on another engine. The timeline shows one quiet line with View brief. The hub keeps its own question cards. Native question tools stay unused. | AU02, AU05 |
+| 4 | Out of usage in a thread | **One tap, then it carries on.** A card at the failed turn names the engine that is out, the reset time and the best engine with room. One tap switches and runs the interrupted request again. "Wait for reset" queues it. Nothing switches without a tap. | AU20 |
+| 5 | Cold cache | **Measure, show, guard; ping later.** Record the first request of every turn for all engines. Show warm or cold on the thread and offer a cheaper path before a big cold send. Smoke-test pings, and enable a capped keep-warm per engine only where the test passes and the numbers show a real loss. | AU06, AU07, AU08, AU21 |
+| 6 | Other usage savers | **Model-change guard, cache-break detector, background spend meter.** The narrator stays on Gemini Flash until the meter shows what it spends. | AU09 |
+| 7 | Auto-run depth | **Keep the loop, rebuild the front.** Proof, review and the merge gate stay untouched. The front becomes queue-first with a live checklist and exact reasons. | AU11, AU12, AU22 |
+| 8 | Auto-run routing | **Ordered engine chain, Codex opt-in.** Default order: Claude Sonnet, Antigravity A1, A3. At a quota wall the run moves to the next engine in the same worktree, once per run. With no engine free it waits and restarts after the earliest reset. Codex joins only behind a switch that is off by default. Antigravity stays on `agy -p` with no API key. | AU11, AU13, AU19, AU20 |
+| 9 | Build order | **a, b, c, d, e, f.** One slice per session and pull request, each with a stop gate: a. Start tells the truth; b. Switch like one agent; c. Measure and clock; d. Guards; e. Engine chain and failover; f. Keep-warm, if justified. | AU22 |
+
+## Defaults taken without a question
+
+Luka can override any of these.
+
+- **AU16, a Tauri or Electron rewrite: rejected.** The native Mac and iPhone apps exist (ADR 0019, 0022, 0048).
+- **AU10: adopted as the report advises. No output compressors** such as RTK. Nothing to build.
+- **AU17 and AU18, zero-latency engineering and keyboard-first design:** left to the thread-experience report and the craft work. The plan adds only the surfaces it names.
+- **AU04, pre-warmed processes:** slice b first measures a switch to its first token. A shared `codex app-server` is built only if spawning costs more than 300 ms of the switch. `agy acp` stays parked.
+- **AU14 and AU15:** already built, no change. A question during an auto run still ends as `needs-luka`.
+- **Tool-output masking, deferred MCP loading and side questions on the main cache: not adopted.** The engines own their context, the hub attaches no MCP servers, and side questions already run on a small fresh Haiku call.
+- **The window kickoff stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice. (Overtaken the same day, see below.)
+- **Keep-warm gate (slice f), per engine:** the smoke test passes, 14 days of slice c data show idle-expiry rereads at 3% or more of that engine's input-side spend, and the plan terms have been read again.
+- **The kill switch stays Luka's.** No slice turns auto runs on or starts a real batch.
+
+## ADR 0055 and 0056, which merged while slice a was built
+
+- ADR 0055 built the window kickoff with a reset scheduler (one row per provider, account and pool, one timer). ADR 0056 then put a hard $0 cap on prompts the hub sends on its own: the scheduler stays, read-only.
+- Slice c reuses that scheduler for its reset clock instead of adding a second one.
+- A keep-warm ping (slice f) is a prompt the hub sends on its own. Under ADR 0056 it stays off unless Luka reopens that rule with the evidence it asks for. Slice f's card says so.
+- "Wait for reset" (slice d) and an auto-run restart after a reset (slice e) send Luka's own queued work, not a quota prompt. Each slice still checks its wording against ADR 0056 before building.
+
+## What slice a built
+
+- **Reasons with codes.** A Start that cannot run returns `{ slot, code, text, until?, quota? }` per seat. The codes are `not_signed_in`, `paused_by_luka`, `paused_for_quota`, `working`, `low_quota`, `cap` and `empty_queue`. Each has one line on the sheet and at most one action.
+- **A start checklist on the supervisor stream.** Kill switch, GitHub identity, seats, quota and cap, latest main, claim. The first step is written before anything is awaited, and the sheet draws it on the click itself.
+- **The QA sweep is off the click.** It runs after a batch settles and when Start finds the queue empty, never while a run is live or the kill switch is on.
+- **A queue-first sheet.** One line says where the next run goes. Run next is the primary button. Each finding has Run, which starts that finding.
+- **"Queue as Auto Run"** in the thread message menu, filled from the selection or the message's first 280 characters.
+- **`AUTO_RUN_FORCE_DRY_RUN=on`** makes every Start on that hub a dry run. It exists for rehearsals on a scratch hub.
+
+## Consequences
+
+- The auto-run loop is not rewritten. The report's separate jobs and attempts tables, a Tauri shell, native question tools and an MCP history tool are not built.
+- A larger brief can carry noise from the last reply. Its cap, the head-and-tail rule and `npm run eval:handoff` guard that, and slice b stops if the evals get worse.
+- Keep-warm may never ship. That is an accepted outcome when the numbers do not justify it.
+- The seat order Claude Sonnet, A1, A3 is fixed in code after slice a. Slice e stores it and adds failover.
+- The sheet has no per-seat Start button any more. Run next and Run on a finding choose the seat by the order above; Start all uses every free seat.

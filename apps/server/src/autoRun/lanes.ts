@@ -14,6 +14,12 @@ export const CLAUDE_SLOT = 9;
 /** Every lane a run can start on, in the order the supervisor shows them. */
 export const AUTO_RUN_SLOTS: readonly number[] = [...AGY_ACCOUNT_SLOTS, CLAUDE_SLOT];
 
+/**
+ * The order a single run looks for a seat in (decision 8 of the agents plan, ADR 0057):
+ * Claude Sonnet, then the Google accounts. Slice e stores this chain with the ledger settings.
+ */
+export const SEAT_ORDER: readonly number[] = [CLAUDE_SLOT, ...AGY_ACCOUNT_SLOTS];
+
 export interface LaneEngine {
   agent: "antigravity" | "claude";
   model: string;

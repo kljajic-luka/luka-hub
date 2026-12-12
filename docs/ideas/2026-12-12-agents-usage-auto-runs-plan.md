@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself). Nothing is built yet; slice a is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slice a is built; slice b is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -66,9 +66,9 @@ The report was written with nothing attached. Much of what it recommends exists;
 - **AU04 (pre-warmed processes):** measure switch-to-first-token in slice b first. A shared `codex app-server` (the installed 0.175.0 ships `daemon` and `proxy`) is built only if spawning costs more than 300 ms of the switch. `agy acp` stays parked (H09).
 - **AU14 and AU15:** already built; no change. A question during an auto run still ends as `needs-luka`.
 - **Tool-output masking, deferred MCP loading and side questions on the main cache:** not adopted. The engines own their context, the hub attaches no MCP servers, and side questions already run on a small fresh Haiku call.
-- **The window kickoff (PR #192) stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice.
+- **The window kickoff (PR #192) stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice. *Overtaken on 2026-12-12:* ADR 0055 built the kickoff with a reset scheduler, and ADR 0056 put a hard $0 cap on prompts the hub sends on its own. Slice c reuses that scheduler. Keep-warm pings (slice f) fall under ADR 0056 and stay off unless Luka reopens it. Slices d and e check their reset-time sends against it (see ADR 0057).
 
-These become ADR 0055, and the ledger rows move from `open`, in the same pull request as slice a.
+These are ADR 0057 (0055 and 0056 went to the usage work that merged the same day), and the ledger rows moved from `open`, in the same pull request as slice a.
 
 ## Architecture
 
@@ -120,7 +120,7 @@ Nothing new is introduced as a framework. Each part extends a module that exists
 ### 7. Auto-run front (`autoRun/routes.ts`, `service.ts`, `AutoRunSupervisor.tsx`, `AutoRunControls.tsx`)
 
 - The start response's `skipped` reasons are shown. Each reason has one fix action where one exists (sign in, unpause, raise the cap).
-- A click writes a preflight state at once and streams a checklist over the existing supervisor stream: kill switch, GitHub identity, sign-in, quota per engine, queue claim, worktree. The first step shows within 300 ms.
+- A click writes a preflight state at once and streams a checklist over the existing supervisor stream: kill switch, GitHub identity, seats, quota and cap, latest main, claim. The first step shows within 300 ms. (As built: the worktree is made in the run's own "preparing" phase, which the live run card shows.)
 - The QA sweep moves off the click to its own trigger (after `main` changes). Start never waits for it.
 - The sheet becomes queue-first: each queued item has Run and shows which engine would take it. Engines appear as seats with status.
 - Intake: "Queue as auto run" on a thread message, beside the existing "This got in my way" button.
@@ -173,7 +173,7 @@ A session that finds itself on another model or effort says so in its first repl
 
 Each slice ticks its own line in its pull request.
 
-- [ ] a. Start tells the truth
+- [x] a. Start tells the truth
 - [ ] b. Switch like one agent
 - [ ] c. Measure and clock
 - [ ] d. Guards
@@ -237,10 +237,10 @@ Checked against the code on 2026-12-12 (`origin/main` at 44cc9e2).
 | Change | Where | Contract |
 |---|---|---|
 | Reasons with codes | `runner.ts`, `startBatch` | Each refusal is `{ slot, code, text, until? }`. Codes: `not_signed_in`, `paused_by_luka`, `paused_for_quota`, `working`, `low_quota`, `cap`, `empty_queue`. `skipped: string[]` stays for the command line, derived from `text`. |
-| Start state | `service.ts`, `startRuns` and `AutoRunState` | New field `start`: `{ at, status, steps, reasons, runIds }` or null, with `status` either `checking` or `done`. Steps in order: kill switch, identity (Git identity, `gh` login, `origin`), seats, quota, latest main, claim. Each is `pending`, `ok` or `failed` with one line of detail. The first state goes out before the first `await`. A preflight failure lands here as a failed step, not only as a 409. Memory only; the next Start replaces it. |
-| Run one finding | `routes.ts`, `POST /api/auto-runs/start`; `findings.ts`, `claim` | The request takes `findingId`. `claim` gets an optional id that narrows its `SELECT`. Its `UPDATE`, the fence and the lease stay as they are. An id that can no longer be claimed gives `empty_queue` with "That finding was already taken." |
+| Start state | `service.ts`, `startRuns` and `AutoRunState` | New field `start`: `{ at, status, findingId?, steps, reasons, runIds }` or null, with `status` either `checking` or `done`. Steps in order: kill switch, identity (Git identity, `gh` login, `origin`), seats, quota, latest main, claim. Each is `pending`, `ok` or `failed` with one line of detail. The first state goes out before the first `await`. A preflight failure lands here as a failed step, not only as a 409. The cap is checked in the quota step. Memory only; the next Start replaces it. |
+| Run one finding | `routes.ts`, `POST /api/auto-runs/start`; `findings.ts`, `claim` | The request takes `findingId` (run that finding) or `max: 1` (Run next); both walk the seat order and start one run. `claim` gets an optional id that narrows its `SELECT`. Its `UPDATE`, the fence and the lease stay as they are. An id that can no longer be claimed gives `empty_queue` with "That finding was already taken." |
 | Next seat | `service.ts`, a pure function | The first seat in the order Claude Sonnet, A1, A3 that is signed in, not paused, not working and not under its minimum on the last reading. The state carries `nextSeat`, or the reason none is free. Slice e turns this into the stored chain. |
-| Sweep off the click | `runner.ts`, `service.ts` | `startBatch` no longer awaits `sweepMain`. The service starts a sweep when no run is live and `origin/main` moved since the last one: after a batch settles, and when Start finds the queue empty. Confirm that a sweep and a preparing run never use the dependency cache at the same time. |
+| Sweep off the click | `runner.ts`, `service.ts` | `startBatch` no longer awaits `sweepMain`. The service starts a sweep when no run is live and `origin/main` moved since the last one: after a batch settles, and when Start finds the queue empty. Confirmed in code, not by luck: `depsLock` in `runner.ts` makes the sweep and a preparing run take turns on the clone or install. A failed sweep of the same `main` is retried only from an empty-queue Start. |
 | Queue from a thread | `routes.ts`, `POST /api/findings/friction`; `findings.ts`, `frictionFinding` | Optional `threadId` and `messageId` add one evidence line. Dedup and scoring stay. |
 
 **Web** (`AutoRunSupervisor.tsx` is 982 lines; new parts go in their own files)
@@ -259,7 +259,7 @@ Checked against the code on 2026-12-12 (`origin/main` at 44cc9e2).
 | `working` | "A1 is already working." | None |
 
 - **Queue:** one line says where the next run goes ("Runs on Claude Sonnet", or why no seat is free). "Run next" is the primary button. Each queued finding has Run and Decline. "Needs you" keeps Queue again and Decline.
-- **Seats:** an idle seat is one row (badge, name, state, quota line) with Pause or Resume. A working seat keeps today's card. "Start all" stays as the secondary button beside the cap.
+- **Seats:** an idle seat is one row (badge, name, state, quota line) with Pause or Resume. A working seat keeps today's card. "Start all" stays as the secondary button beside the cap. (As built: the per-seat Start button is gone; Run next and Run pick the seat.)
 - **Thread message menu** (`MessageList.tsx`, `messageMenuEntries`): "Queue as Auto Run" opens the flag dialog from `FrictionButton.tsx`, filled with the selected text or the first 280 characters, editable, one tap to send.
 - The native iPhone app has no auto-run screen and is not touched. The sheet is checked at 390 px.
 
@@ -267,7 +267,7 @@ Checked against the code on 2026-12-12 (`origin/main` at 44cc9e2).
 
 - Server: every reason code from its guard; step order, and the first state before any `await`; Start never calls the sweep; the sweep starts after a batch settles and on an empty queue, never while a run is live; `claim` with an id takes that finding with a new fence and returns nothing for one that is taken; friction with a thread origin.
 - Web: reason to line and action; the next-seat line; queue copy for none, one and many.
-- Rehearsal: a scratch hub (`HUB_DIR` gives it its own data folder) where every Start is a dry run. The runner has a `dryRun` option, and the web's Start does not send it, so the slice adds one server setting that forces it and uses it only there. Click Run next, Run on one finding and each action above. Screenshots at 390 px and desktop, light and dark.
+- Rehearsal (`node ops/qa/rehearsals/auto-run-start.mjs`): a scratch hub (`HUB_DIR` gives it its own data folder) where every Start is a dry run. The runner has a `dryRun` option, and the web's Start does not send it, so the slice adds one server setting that forces it (`AUTO_RUN_FORCE_DRY_RUN=on`) and uses it only there. Click Run next, Run on one finding and each action above. Screenshots at 390 px and desktop, light and dark.
 
 **Ask Luka if**
 
@@ -360,4 +360,23 @@ Rules: do not change proof, review, merge or budget code. The only change near f
 Done when: every Start click shows its first check within 300 ms and ends in a run or a reason; an empty queue, a paused seat and a low quota each show their own line and action; Run on a chosen finding starts that finding.
 
 End with "Slice a is finished. Status: Finalized." and the kickoff for slice b.
+```
+
+### Slice b
+
+Written by the slice a session on 2026-12-12.
+
+```text
+Model and effort for this session: Fable 5.2, xhigh. Set both before sending this.
+
+Run slice b of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Switch like one agent").
+
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
+
+Scope: sections 1, 2 and 3 (the decision brief, session bindings, the Send menu and the timeline line) and the slice b row under "Slices b to f". Before building: run npm run eval:handoff for a baseline, time a real switch to its first token and note what spawning costs, and check that Codex can open the pointer paths under its read-only sandbox.
+Carried over from the last slice: The plan's decisions are ADR 0057. ADR 0055 and 0056 (usage work that merged the same day) built a reset scheduler and forbid prompts the hub sends on its own; slices c, d, e and f read them first, and ADR 0057 says how they meet this plan. Ledger rows AU01, AU02 and AU03 are partial and name slice b under "Missing:"; AU04 and AU05 are parked on what this slice measures; update all five. Two facts in "Facts that expire" are due: the Antigravity terms (2026-12-14) and the ChatGPT trial (2026-12-25), so check that Codex is still signed in on a plan before the Codex rehearsal. In apps/web/src/api.ts, ApiError now carries the parsed error body. ops/qa/rehearsals/auto-run-start.mjs shows how to boot a scratch hub and press controls with real mouse events through ops/qa/cdp.mjs: open a fresh tab for every page load (a reused tab stalls on its event stream), and keep CLAUDE_CONFIG_DIR different from $HOME/.claude. A dialog or sheet that closes hands focus back to its opener, which closes a menu or popover opened by the same click: point the focus at the new surface first. Run ls docs/adr on origin/main right before numbering an ADR. The craft "press" check can fail under load; run it alone before believing it.
+Rules: no model call in the brief. The warm gates stay (same branch, previous HEAD an ancestor, not compacted, at most 6 turns between). Antigravity always starts fresh. Native question tools stay unused. Codex runs only on the personal ChatGPT sign-in; never read ~/.codex/auth.json or any token. Do not change auto-run code or touch the kill switch.
+Done when: a Claude plan plus answered cards reaches Codex in full; a return within the window resumes with a delta; the timeline line opens the exact brief.
+
+End with "Slice b is finished. Status: Finalized." and the kickoff for slice c.
 ```

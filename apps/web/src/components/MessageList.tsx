@@ -10,6 +10,7 @@ import {
   FileText,
   HelpCircle,
   Layers,
+  ListPlus,
   Minimize2,
   MoreHorizontal,
   Pencil,
@@ -40,6 +41,8 @@ import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { classifyStep, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
+import { queueNoteFrom } from "../utils/autoRunStart.ts";
+import { FrictionDialog } from "./FrictionButton.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { InteractiveQuestionCard } from "./InteractiveQuestionCard.tsx";
 import { RepoGuardCard } from "./RepoGuardCard.tsx";
@@ -145,6 +148,8 @@ interface MessageRowProps {
   onContinueInterrupted?: (promptText?: string) => Promise<void>;
   onHandoff: (msg: ThreadMessage, targetAgent: string, targetPersona?: string) => Promise<void>;
   onCapture: (msg: ThreadMessage, kind: "idea" | "adr" | "state") => Promise<void>;
+  /** "Queue as Auto Run": opens the flag dialog, filled from this message. */
+  onQueueAutoRun: (msg: ThreadMessage) => void;
   onCopyForGrok?: (msg: ThreadMessage) => Promise<void>;
   onCopyText: (key: string, text: string) => Promise<void>;
   onToggleCompact: (msgId: string) => void;
@@ -205,6 +210,7 @@ const MessageRow = memo(function MessageRow({
   onContinueInterrupted,
   onHandoff,
   onCapture,
+  onQueueAutoRun,
   onCopyForGrok,
   onCopyText,
   onToggleCompact,
@@ -269,6 +275,8 @@ const MessageRow = memo(function MessageRow({
     { label: "Save as Idea", disabled: captureOff, run: () => void onCapture(msg, "idea") },
     { label: "Draft ADR", disabled: captureOff, run: () => void onCapture(msg, "adr") },
     { label: "Update STATE.md", disabled: captureOff, run: () => void onCapture(msg, "state") },
+    "separator",
+    { label: "Queue as Auto Run", run: () => onQueueAutoRun(msg) },
     ...(onCopyForGrok ? ["separator" as const, { label: "Copy for Grok", run: () => void onCopyForGrok(msg) }] : [])
   ];
   const messageMenuEntries: MenuEntry[] = [
@@ -813,6 +821,13 @@ const MessageRow = memo(function MessageRow({
                     Update STATE.md
                   </button>
                 </Popover.Close>
+                <div className="menu-sep" />
+                <Popover.Close asChild>
+                  <button type="button" className="menu-item" onClick={() => onQueueAutoRun(msg)}>
+                    <ListPlus className="h-4 w-4" />
+                    Queue as auto run
+                  </button>
+                </Popover.Close>
                 {onCopyForGrok && (
                   <>
                     <div className="menu-sep" />
@@ -994,6 +1009,12 @@ export function MessageList({
     }
   }, []);
 
+  // "Queue as Auto Run": the flag dialog, filled with the selection or the message's first lines.
+  const [queueDraft, setQueueDraft] = useState<{ note: string; threadId: string; messageId: string } | null>(null);
+  const handleQueueAutoRun = useCallback((msg: ThreadMessage) => {
+    setQueueDraft({ note: queueNoteFrom(selectionInside(msg.id), msg.content), threadId: msg.threadId, messageId: msg.id });
+  }, []);
+
   const handleCapture = useCallback(
     async (msg: ThreadMessage, kind: "idea" | "adr" | "state") => {
       setCapturingState({ messageId: msg.id, kind });
@@ -1103,6 +1124,7 @@ export function MessageList({
             onContinueInterrupted={stableContinueInterrupted}
             onHandoff={stableHandoff}
             onCapture={handleCapture}
+            onQueueAutoRun={handleQueueAutoRun}
             onCopyForGrok={stableCopyForGrok}
             onCopyText={handleCopy}
             onToggleCompact={handleToggleCompact}
@@ -1140,8 +1162,25 @@ export function MessageList({
         />
       ))}
       <RunFooterSentinel messages={messages} busy={busy} onSeen={onRunFooterSeen} />
+      <FrictionDialog
+        open={queueDraft !== null}
+        onOpenChange={(next) => !next && setQueueDraft(null)}
+        route="/thread"
+        view={workspaceName ?? "Thread"}
+        title="Queue as Auto Run"
+        initialNote={queueDraft?.note ?? ""}
+        {...(queueDraft ? { origin: { threadId: queueDraft.threadId, messageId: queueDraft.messageId } } : {})}
+      />
     </div>
   );
+}
+
+/** The text Luka selected inside one message, or nothing. */
+function selectionInside(messageId: string): string {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.anchorNode) return "";
+  const row = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+  return row?.contains(sel.anchorNode) ? String(sel) : "";
 }
 
 /** Sits under the last reply; reports when it has been on screen for a second. */

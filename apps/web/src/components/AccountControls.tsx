@@ -768,10 +768,13 @@ export function UsageHeaderPill({
   selectedAgent,
   capacityOptions = [],
   capacityBusyId = null,
-  onPickCapacity
+  onPickCapacity,
+  openSignal = 0
 }: {
   state: AccountsState;
   selectedAgent: string;
+  /** Counts up when something else asks for the popover (the supervisor's "Open Usage"). */
+  openSignal?: number;
   /** Ranked recovery options for the selected agent (see utils/capacity.ts). */
   capacityOptions?: CapacityOption[];
   capacityBusyId?: string | null;
@@ -784,6 +787,10 @@ export function UsageHeaderPill({
     const t = window.setInterval(() => tick((n) => n + 1), 60_000);
     return () => window.clearInterval(t);
   }, []);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (openSignal > 0) setOpen(true);
+  }, [openSignal]);
   if (!snap || !state.accounts) return null;
 
   const { group, five, week } = windowsOf(snap);
@@ -800,12 +807,13 @@ export function UsageHeaderPill({
     .join(" · ");
 
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"
           title={tooltip}
           aria-label={`${snap.displayName} usage${account ? ` on Google account ${account.label}` : ""}. Show all accounts`}
+          data-usage-pill
           className="hit-44 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg data-[state=open]:bg-surface-hover sm:gap-2 sm:px-2.5"
         >
           {account && <AgyAccountBadge label={account.label} active title={account.email ?? undefined} />}

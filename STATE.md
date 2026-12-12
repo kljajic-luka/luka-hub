@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-12T15:08:09.000Z
+Updated: 2026-12-12T15:40:00.000Z
 
 ## Done
+- **Auto-run Start tells the truth (2026-12-12, `feat/auto-run-start-truth`):** agents plan slice a, ADR 0057. Start shows a checklist, then a run or reasons with one fix each. Queue-first sheet, Run on a finding, sweep off the click, "Queue as Auto Run". Rehearsed in dry runs on a scratch hub.
 - **Zero-spend quota checks (2026-12-12, `fix/zero-spend-kickoffs`):** ADR 0056 blocks all three prompt paths and Claude probes. Legacy opt-ins become read-only.
 - **Subscription kickoff (2026-12-12, `feat/subscription-kickoff`):** ADR 0055 supersedes observation-only. Usage → Auto-start for Claude, Codex Plus and active Gemini. Off by default.
-- **Quota checks (2026-12-12, `feat/quota-kickoff`):** Usage can check Plus at reset + 60s. No provider proves safe idle kickoff. Manual Codex only.
 
 Older entries and full text: `docs/archive/state-log.md`
 
@@ -13,7 +13,7 @@ Older entries and full text: `docs/archive/state-log.md`
 - None
 
 ## Next
-- Next session: slice a ("Start tells the truth") of the agents, usage and auto runs plan, approved 2026-12-12; kickoff at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
+- Next session: slice b ("Switch like one agent") of the agents plan, on Fable 5.2 xhigh; kickoff under "Slice b" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
 - Luka: check correction flags and hit counts after self-update.
 - Next session: "Run the kickoff in `docs/ideas/2026-12-12-brain-core-gaps-kickoff.md`" (propose core.md edits for the replay gaps, Luka accepts, re-run the 40 cases).
 - Luka, Sundays: the digest and the new health line on Home (two Sundays under 4 minutes, 40%+ accepted).

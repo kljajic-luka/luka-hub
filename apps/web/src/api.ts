@@ -57,6 +57,7 @@ import type {
   AutoRunCohortView,
   AutoRunFindingView,
   AutoRunOutcomeView,
+  AutoRunStartReason,
   AutoRunState,
   CommandIssue,
   CommandRunRecord,
@@ -105,7 +106,9 @@ function buildHeaders(extra?: Record<string, string>): Record<string, string> {
 export class ApiError extends Error {
   constructor(
     readonly status: number,
-    message: string
+    message: string,
+    /** The JSON the server sent with the error, when it sent any. */
+    readonly body?: unknown
   ) {
     super(message);
     this.name = "ApiError";
@@ -130,7 +133,7 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error || `Request failed (${res.status})`);
+    throw new ApiError(res.status, data?.error || `Request failed (${res.status})`, data ?? undefined);
   }
   return (data ?? {}) as T;
 }
@@ -1593,8 +1596,12 @@ export async function followAutoRuns(onState: (state: AutoRunState) => void, sig
 
 type WithState<T> = T & { state?: AutoRunState };
 
-export async function startAutoRuns(payload: { accounts?: number[]; dryRun?: boolean } = {}) {
-  return apiJson<WithState<{ runs: { id: string; slot: number }[]; skipped: string[] }>>("/api/auto-runs/start", {
+/**
+ * One Start click. `max: 1` is "Run next" (one run on the next free seat), `findingId` is Run
+ * on one finding, and neither is "Start all". The checks arrive over the state stream.
+ */
+export async function startAutoRuns(payload: { accounts?: number[]; findingId?: number; max?: 1; dryRun?: boolean } = {}) {
+  return apiJson<WithState<{ runs: { id: string; slot: number }[]; skipped: string[]; reasons?: AutoRunStartReason[] }>>("/api/auto-runs/start", {
     method: "POST",
     body: JSON.stringify(payload)
   });
@@ -1648,7 +1655,7 @@ export async function setAutoRunCap(cap: number) {
 }
 
 /** "This got in my way" (ADR 0032, slice 2): one finding for the auto-run queue. */
-export async function reportFriction(payload: { note: string; route: string; view?: string; width?: number; theme?: string }) {
+export async function reportFriction(payload: { note: string; route: string; view?: string; width?: number; theme?: string; threadId?: string; messageId?: string }) {
   return apiJson<{ finding: AutoRunFindingView; created: boolean }>("/api/findings/friction", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by auto-run Start)
+
+- **Quota checks (2026-12-12, `feat/quota-kickoff`):** Usage can check Plus at reset + 60s. No provider proves safe idle kickoff. Manual Codex only.
+
 ## 2026-12-12 (moved by zero-spend checks)
 
 - **Second brain Slice 5 (2026-12-12, `feat/second-brain-slice-5-kickoff`):** 40 hard replay cases + `npm run brain -- replay` (clean no-brain arm, blind cards, McNemar). Luka's grades: 17/40 with brain, 18/40 without (p = 1.00), gate not met. "I had to re-explain myself" command, `brain_hits`, Sunday health check + Home line, `docs/LESSONS.md` cap of 40.
