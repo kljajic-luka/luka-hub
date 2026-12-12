@@ -38,6 +38,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     config.allowsInlineMediaPlayback = true
     config.mediaTypesRequiringUserActionForPlayback = []
     config.applicationNameForUserAgent = "LukaHubApp/1.0"
+    // The page opens the sheets' window at launch, before any tap (ADR 0048 F5).
+    config.preferences.javaScriptCanOpenWindowsAutomatically = true
     config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: VoiceBridge.name)
     config.userContentController.add(appBridge, contentWorld: .page, name: AppBridge.name)
     Self.installUserScripts(config.userContentController)

@@ -461,6 +461,34 @@
   opacity: 0.5;
   pointer-events: none;
 }
+/* The iPhone app's native sheet (ADR 0048 F5): iOS draws the sheet, its corners and its drag
+   indicator; the page's content fills it. The newest sheet lies on top. */
+:root[data-surface="sheet"],
+:root[data-surface="sheet"] :is(body, #root) {
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+:root[data-surface="sheet"] .native-sheet-content {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* Room for the system's drag indicator; the app owns touches here (`SheetModel.grabHeight`). */
+  padding-top: 26px;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--color-surface-sidebar);
+}
+:root[data-surface="sheet"] .native-sheet-content.mdfile-sheet {
+  background: var(--color-surface-raised);
+}
+:root[data-surface="sheet"] .native-sheet-content.native-sheet-overlay {
+  background: var(--color-surface-overlay);
+}
+:root[data-surface="sheet"] .native-sheet-content:focus {
+  outline: none;
+}
 /* A narrow Mac window has less room between the native controls: what the menus also offer
    (sound, transcript detail) goes first. Widths are of the space between the insets. */
 :root[data-mac-chrome] .titlebar-row {

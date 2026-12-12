@@ -109,6 +109,7 @@ import { POLL_RUNS_EVENT } from "./utils/runActivity.ts";
 import { composerKeyAction } from "./utils/composerKeys.ts";
 import { composerPlaceholder } from "./utils/composerPlaceholder.ts";
 import { focusNativeComposer, hasNativeComposer } from "./utils/nativeComposer.ts";
+import { useNativeSheet, usePrewarmNativeSheet } from "./hooks/useNativeSheet.ts";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
 import { QueueChips } from "./components/composer/QueueChips.tsx";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
@@ -458,6 +459,9 @@ export function App() {
   const desktopInspectorOpen = inspector.open && inspectorLayoutMode !== "sheet";
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  usePrewarmNativeSheet();
+  const closeMobileInspector = useCallback(() => setMobileInspectorOpen(false), []);
+  const inspectorSheetRoot = useNativeSheet(mobileInspectorOpen, closeMobileInspector, { id: "inspector", detent: "medium" });
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const [handoffDrafts, setHandoffDrafts] = useState<Record<string, { intent: HandoffIntentMode; brief?: string }>>({});
   const [diffInitialFile, setDiffInitialFile] = useState<string | null>(null);
@@ -5486,14 +5490,20 @@ export function App() {
       </Dialog.Root>
 
       {/* iPhone bottom sheet / iPad right sheet: the Session overview and its drill-ins */}
-      <Dialog.Root open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] lg:hidden" />
+      <Dialog.Root open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen} modal={!inspectorSheetRoot}>
+        <Dialog.Portal container={inspectorSheetRoot ?? undefined}>
+          {!inspectorSheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-40 bg-[var(--scrim)] lg:hidden" />}
           <Dialog.Content
             aria-describedby={undefined}
-            className="anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[86dvh] flex-col overflow-hidden rounded-t-2xl bg-surface-sidebar shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[380px] md:rounded-none md:border-l md:border-hairline md:pt-[env(safe-area-inset-top)] lg:hidden"
+            // In the iPhone app's native sheet the thread behind stays usable: a touch there closes nothing.
+            onInteractOutside={inspectorSheetRoot ? (e) => e.preventDefault() : undefined}
+            className={
+              inspectorSheetRoot
+                ? "native-sheet-content"
+                : "anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[86dvh] flex-col overflow-hidden rounded-t-2xl bg-surface-sidebar shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[380px] md:rounded-none md:border-l md:border-hairline md:pt-[env(safe-area-inset-top)] lg:hidden"
+            }
           >
-            <SheetGrabber className="shrink-0 md:hidden" />
+            {!inspectorSheetRoot && <SheetGrabber className="shrink-0 md:hidden" />}
             <Dialog.Title className="sr-only">Inspector</Dialog.Title>
             <div className="min-h-0 flex-1">{renderInspector(() => setMobileInspectorOpen(false))}</div>
           </Dialog.Content>

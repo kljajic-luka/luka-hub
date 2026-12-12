@@ -13,6 +13,8 @@ import WebKit
 @MainActor
 final class SheetModel: ObservableObject {
   static let windowURL = "about:blank#luka-sheet"
+  /// The page's content starts below this (`padding-top` of `.native-sheet-content`).
+  static let grabHeight: CGFloat = 26
 
   /// Set before the page's own code runs. `defaults write … webSheets -bool YES` is the way back.
   static let capabilityScript = WKUserScript(
@@ -91,8 +93,10 @@ final class SheetModel: ObservableObject {
 
   /// A new document: its child window went with the old one.
   func pageDidStartLoading() {
-    closedByPage = true
-    isPresented = false
+    if isPresented {
+      closedByPage = true
+      isPresented = false
+    }
     webView?.removeFromSuperview()
     webView = nil
   }
@@ -133,6 +137,14 @@ struct SheetContent: View {
   var body: some View {
     SheetSlot(model: model, inSheet: true)
       .ignoresSafeArea(.container, edges: .bottom)
+      // A web view keeps every touch it gets, so the sheet could not be dragged by its top.
+      // This strip over the drag indicator belongs to the sheet instead.
+      .overlay(alignment: .top) {
+        Color.clear
+          .frame(height: SheetModel.grabHeight)
+          .contentShape(Rectangle())
+          .accessibilityHidden(true)
+      }
       .presentationDetents([.medium, .large], selection: $model.detent)
       .presentationDragIndicator(.visible)
       // The thread stays usable behind a half-height sheet.
