@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { BrainTopic } from "./brainCore.js";
+import type { ProvisionalRecord } from "./provisional.js";
 
 /**
  * `brain_fts` (ADR 0042 decision 10, ledger M15): a derived SQLite FTS5 index over the
@@ -24,10 +25,20 @@ export interface BrainFtsHit {
   score: number;
 }
 
-export function brainFtsDocs(core: string, topics: BrainTopic[]): BrainFtsDoc[] {
+export function brainFtsDocs(
+  core: string,
+  topics: BrainTopic[],
+  provisional: Array<Pick<ProvisionalRecord, "relPath" | "title" | "type" | "sensitivity"> & { body: string }> = []
+): BrainFtsDoc[] {
   const docs: BrainFtsDoc[] = [];
   if (core.trim()) docs.push({ path: "core.md", title: "Core", tags: "core", body: core });
   for (const t of topics) docs.push({ path: t.relPath, title: t.title, tags: t.tags.join(" "), body: t.body });
+  // Cloud-safe provisional records only; the caller never passes `private/` ones, and this
+  // check makes sure of it.
+  for (const p of provisional) {
+    if (p.sensitivity !== "cloud_safe" || !p.relPath.startsWith("topics/")) continue;
+    docs.push({ path: p.relPath, title: p.title, tags: `provisional ${p.type.replace("_", " ")}`, body: p.body });
+  }
   return docs;
 }
 

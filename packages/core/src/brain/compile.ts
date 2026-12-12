@@ -11,6 +11,7 @@ import {
   type CoreCapCheck
 } from "./brainCore.js";
 import { brainFtsDocs, writeBrainFts } from "./brainFts.js";
+import { listProvisionalRecords, type ProvisionalRecord } from "./provisional.js";
 import { wrapUserMemory } from "./sanitize.js";
 
 /**
@@ -24,7 +25,11 @@ import { wrapUserMemory } from "./sanitize.js";
  *   generated/agents/AGENTS.md          the user-level AGENTS.md block for Codex and Antigravity
  *   generated/grok-safe-core.md         the redacted copy Grok gets
  *   generated/skills/<name>/SKILL.md    one on-demand skill per topic (`.agents/skills/`)
- *   generated/brain_fts.sqlite          the derived FTS5 index (not committed)
+ *   generated/brain_fts.sqlite          the derived FTS5 index (not committed), with provisional records
+ *
+ * Provisional records (`topics/provisional/`, ADR 0042 decision 8) reach `brain_fts` and the
+ * manifest only: never the core, its topic index or a skill, so an unconfirmed record can be
+ * found when searched for but is never pushed into a turn.
  *   generated/manifest.json             source hash and file list, to tell when it is stale
  */
 
@@ -40,6 +45,8 @@ export interface CompiledBrain {
   core: string;
   cap: CoreCapCheck;
   topics: BrainTopic[];
+  /** Cloud-safe provisional records, for `brain_fts` only. */
+  provisional: Array<ProvisionalRecord & { body: string }>;
   issues: BrainIssue[];
 }
 
@@ -113,8 +120,13 @@ function renderSkill(topic: BrainTopic): string {
 
 /** Builds every generated file in memory. Pure apart from reading the brain. */
 export async function compileBrain(brainDir: string): Promise<CompiledBrain> {
-  const [loaded, topicResult] = await Promise.all([loadBrainCore(brainDir), listCloudSafeTopics(brainDir)]);
-  const issues = [...loaded.issues, ...topicResult.issues];
+  const [loaded, topicResult, provisionalResult] = await Promise.all([
+    loadBrainCore(brainDir),
+    listCloudSafeTopics(brainDir),
+    listProvisionalRecords(brainDir, "cloud_safe")
+  ]);
+  const issues = [...loaded.issues, ...topicResult.issues, ...provisionalResult.issues];
+  const provisional = provisionalResult.records;
   const topics = topicResult.topics;
   const cloudCore = renderCloudCore(loaded.text, topics, brainDir);
 
@@ -133,12 +145,14 @@ export async function compileBrain(brainDir: string): Promise<CompiledBrain> {
   const hash = createHash("sha256");
   hash.update(loaded.text);
   for (const t of topics) hash.update(`\0${t.relPath}\0${t.body}\0${t.description}\0${t.tags.join(",")}`);
+  for (const p of provisional) hash.update(`\0${p.relPath}\0${p.body}\0${p.expires}`);
   const sourceHash = hash.digest("hex").slice(0, 16);
   files["manifest.json"] = `${JSON.stringify(
     {
       sourceHash,
       core: { chars: loaded.cap.chars, lines: loaded.cap.lines, tokens: loaded.cap.tokens, sent: Boolean(cloudCore) },
       topics: topics.map((t) => t.relPath),
+      provisional: provisional.map((p) => p.relPath),
       files: Object.keys(files).sort(),
       issues: issues.map((i) => i.id)
     },
@@ -146,7 +160,7 @@ export async function compileBrain(brainDir: string): Promise<CompiledBrain> {
     2
   )}\n`;
 
-  return { files, sourceHash, core: loaded.text, cap: loaded.cap, topics, issues };
+  return { files, sourceHash, core: loaded.text, cap: loaded.cap, topics, provisional, issues };
 }
 
 /**
@@ -163,7 +177,7 @@ export async function writeCompiledBrain(brainDir: string, compiled: CompiledBra
     await fs.writeFile(abs, text, "utf8");
     written.push(`${BRAIN_GENERATED_DIR}/${rel}`);
   }
-  writeBrainFts(path.join(outDir, BRAIN_FTS_FILE), brainFtsDocs(compiled.core, compiled.topics));
+  writeBrainFts(path.join(outDir, BRAIN_FTS_FILE), brainFtsDocs(compiled.core, compiled.topics, compiled.provisional));
   written.push(`${BRAIN_GENERATED_DIR}/${BRAIN_FTS_FILE}`);
   return written;
 }
@@ -187,7 +201,7 @@ export async function ensureBrainCompiled(brainDir: string): Promise<{ compiled:
   const compiled = await compileBrain(brainDir);
   const current = await readCompiledHash(brainDir);
   if (current === compiled.sourceHash) return { compiled, rewritten: false };
-  if (!compiled.core && compiled.topics.length === 0 && current === undefined) {
+  if (!compiled.core && compiled.topics.length === 0 && compiled.provisional.length === 0 && current === undefined) {
     return { compiled, rewritten: false };
   }
   await writeCompiledBrain(brainDir, compiled);
