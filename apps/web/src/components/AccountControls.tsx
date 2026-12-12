@@ -768,10 +768,13 @@ export function UsageHeaderPill({
   selectedAgent,
   capacityOptions = [],
   capacityBusyId = null,
-  onPickCapacity
+  onPickCapacity,
+  openSignal = 0
 }: {
   state: AccountsState;
   selectedAgent: string;
+  /** Counts up when something else asks for the popover (the supervisor's "Open Usage"). */
+  openSignal?: number;
   /** Ranked recovery options for the selected agent (see utils/capacity.ts). */
   capacityOptions?: CapacityOption[];
   capacityBusyId?: string | null;
@@ -784,6 +787,10 @@ export function UsageHeaderPill({
     const t = window.setInterval(() => tick((n) => n + 1), 60_000);
     return () => window.clearInterval(t);
   }, []);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (openSignal > 0) setOpen(true);
+  }, [openSignal]);
   if (!snap || !state.accounts) return null;
 
   const { group, five, week } = windowsOf(snap);
@@ -800,7 +807,7 @@ export function UsageHeaderPill({
     .join(" · ");
 
   return (
-    <Popover.Root>
+    <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"

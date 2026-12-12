@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  CirclePause,
   CirclePlay,
   LoaderCircle,
   MessageSquareText,
@@ -20,22 +19,9 @@ import {
   X
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  declineFinding,
-  discardAutoRun,
-  pauseAutoRunAccount,
-  requeueFinding,
-  revertAutoRun,
-  setAutoRunCap,
-  setAutoRunKillSwitch,
-  startAutoRuns,
-  steerAutoRun,
-  stopAllAutoRuns,
-  stopAutoRun
-} from "../api.ts";
+import { discardAutoRun, revertAutoRun, setAutoRunCap, setAutoRunKillSwitch, steerAutoRun, stopAllAutoRuns, stopAutoRun } from "../api.ts";
 import type { AutoRunAccountView, AutoRunLimits, AutoRunState, AutoRunView } from "../types.ts";
 import {
-  CLAUDE_SLOT,
   laneLabel,
   PHASES,
   budgetUse,
@@ -43,11 +29,8 @@ import {
   createAttentionTimer,
   diffBudget,
   elapsed,
-  pausedUntilText,
   phaseIndex,
   prNumber,
-  quotaLine,
-  queueLine,
   reasonLine,
   receiptLines,
   repairLine,
@@ -56,10 +39,12 @@ import {
   shotUrl,
   statusWords,
   steerCopy,
-  sweepLine,
   timeline
 } from "../utils/autoRunSupervisor.ts";
 import { ActionButton, ActionError, STATUS_DOT, useActions, type Actions } from "./AutoRunControls.tsx";
+import { QueueSection, SeatsSection, SlotBadge } from "./AutoRunQueue.tsx";
+import { StartPanel, useStart } from "./AutoRunStart.tsx";
+import { FrictionDialog } from "./FrictionButton.tsx";
 import { CopyFieldButton } from "./CopyFieldButton.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 import { VerdictButtons } from "./VerdictButtons.tsx";
@@ -68,21 +53,11 @@ import { VerdictButtons } from "./VerdictButtons.tsx";
  * The auto-run supervisor sheet (ADR 0027): watch, steer and control every lane: A1, A3 and Claude.
  * Bottom sheet on the phone, right sheet wider. App.tsx loads it lazily; the header
  * pill and the thread bar live in AutoRunControls.tsx so they stay in the main chunk.
+ * Queue-first since ADR 0055: the start checklist, the live runs, the queue, then the seats
+ * (AutoRunStart.tsx, AutoRunQueue.tsx).
  */
 
 // ---- Pieces ----
-
-function SlotBadge({ slot, live = false }: { slot: number; live?: boolean }) {
-  return (
-    <span
-      className={`inline-flex h-7 min-w-7 shrink-0 items-center px-1.5 justify-center rounded-md text-meta font-semibold tabular-nums ${
-        live ? "bg-accent-tint text-accent-fg" : "bg-surface-raised text-fg-2"
-      }`}
-    >
-      {laneLabel(slot)}
-    </span>
-  );
-}
 
 function PhaseTrack({ run }: { run: AutoRunView }) {
   const at = phaseIndex(run.phase);
@@ -344,7 +319,8 @@ function ShotStrip({ run }: { run: AutoRunView }) {
   );
 }
 
-function AgentCard({
+/** A working seat: what its run is doing now, with Go inside, Steer and Stop. */
+function LiveRunCard({
   account,
   run,
   state,
@@ -354,7 +330,7 @@ function AgentCard({
   takeActiveMs
 }: {
   account: AutoRunAccountView;
-  run: AutoRunView | undefined;
+  run: AutoRunView;
   state: AutoRunState;
   actions: Actions;
   onOpenThread: (threadId: string) => void;
@@ -362,10 +338,7 @@ function AgentCard({
   takeActiveMs?: () => number;
 }) {
   const [steering, setSteering] = useState(false);
-  const live = run?.status === "running";
-  const stopKey = run ? `stop:${run.id}` : "";
-  const startKey = `start:${account.slot}`;
-  const pauseKey = `pause:${account.slot}`;
+  const stopKey = `stop:${run.id}`;
 
   return (
     <section
@@ -373,117 +346,67 @@ function AgentCard({
       className="rounded-xl bg-surface-raised p-3.5 shadow-[0_0_0_1px_var(--color-hairline)]"
     >
       <div className="flex items-center gap-2.5">
-        <SlotBadge slot={account.slot} live={live} />
+        <SlotBadge slot={account.slot} live />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-ui font-semibold text-fg">{account.finding ? `${account.finding.label}: ${account.finding.title}` : account.slot === CLAUDE_SLOT ? "Sonnet on your Claude plan" : `Google account ${laneLabel(account.slot)}`}</div>
+          <div className="truncate text-ui font-semibold text-fg">{account.finding ? `${account.finding.label}: ${account.finding.title}` : laneLabel(account.slot)}</div>
           {account.email && <div className="truncate text-caption text-fg-3">{account.email}</div>}
         </div>
-        <span className="shrink-0 text-meta tabular-nums text-fg-3">
-          {live && run ? elapsed(run.startedAt, now) : !account.signedIn ? "Not signed in" : account.pausedUntil ? "Paused" : "Idle"}
-        </span>
+        <span className="shrink-0 text-meta tabular-nums text-fg-3">{elapsed(run.startedAt, now)}</span>
       </div>
 
-      {live && run ? (
-        <>
-          <div className="mt-3 text-title font-semibold leading-snug text-fg">{runTopic(run)}</div>
-          <p className="mt-1 flex items-start gap-1.5 text-ui leading-snug text-fg-2" aria-live="polite">
-            <span className="dot auto-breathe mt-[6px] bg-accent" aria-hidden />
-            <span className="min-w-0">{run.now?.text ?? "Working."}</span>
-          </p>
-          {repairLine(run) && (
-            <p className="mt-2 flex items-start gap-1.5 rounded-md bg-surface-raised px-2.5 py-1.5 text-meta font-medium leading-snug text-fg-2">
-              <Wrench className="mt-[2px] h-3.5 w-3.5 shrink-0 text-attention" aria-hidden />
-              <span className="min-w-0">{repairLine(run)}</span>
-            </p>
-          )}
-          <PhaseTrack run={run} />
-          {run.claim?.promise && (
-            <blockquote className="mt-3 border-l-2 border-accent-tint pl-2.5 text-meta leading-[1.5] text-fg-2">
-              {run.claim.promise}
-            </blockquote>
-          )}
-          <DiffMeter run={run} limits={state.limits} />
-          <BudgetMeter run={run} />
-          <FilesTouched files={run.filesTouched ?? []} />
-          {run.external && (
-            <p className="mt-2 text-meta text-fg-3">Started from the terminal, so you can watch it here but not stop or steer it.</p>
-          )}
-          {steering && <SteerBox run={run} actions={actions} onDone={() => setSteering(false)} takeActiveMs={takeActiveMs} />}
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            {run.threadId && (
-              <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => onOpenThread(run.threadId!)}>
-                <MessageSquareText className="h-3.5 w-3.5" aria-hidden />
-                Go inside
-              </button>
-            )}
-            {run.canSteer && !steering && (
-              <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => setSteering(true)} aria-label={`Steer ${laneLabel(run.slot)}`}>
-                <Send className="h-3.5 w-3.5" aria-hidden />
-                Steer
-              </button>
-            )}
-            {run.live && (
-              <ActionButton
-                actions={actions}
-                k={stopKey}
-                variant="danger"
-                label={`Stop ${laneLabel(run.slot)}`}
-                disabled={!run.canStop}
-                title={run.canStop ? `Stop ${laneLabel(run.slot)}` : "Merging: Stop waits for the merge to finish"}
-                onClick={() => actions.run(stopKey, () => stopAutoRun(run.id))}
-              >
-                <Square className="h-3 w-3 fill-current" aria-hidden />
-                {run.canStop ? "Stop" : "Merging"}
-              </ActionButton>
-            )}
-          </div>
-          <ActionError actions={actions} keys={[stopKey, `steer:${run.id}`]} />
-        </>
-      ) : (
-        <>
-          <p className="mt-2 line-clamp-2 text-meta leading-[1.5] text-fg-3">
-            {!account.signedIn
-              ? account.slot === CLAUDE_SLOT
-                ? "Set up the personal Claude login (CLAUDE_CONFIG_DIR) so it can take findings."
-                : "Sign this Google account in from the usage popover so it can take findings."
-              : account.pausedUntil
-                ? `Paused ${pausedUntilText(account.pausedUntil, now)}${account.pauseReason === "quota" ? (account.slot === CLAUDE_SLOT ? ", because Claude's limit was reached." : ", because Google pushed back.") : "."}`
-                : idleLine(state)}
-          </p>
-          {account.signedIn && quotaLine(account, now) && (
-            <p className={`mt-1 text-meta leading-snug ${quotaLine(account, now)!.tone === "warn" ? "font-medium text-attention" : "text-fg-3"}`}>{quotaLine(account, now)!.text}</p>
-          )}
-          {account.signedIn && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              {account.pausedUntil ? (
-                <ActionButton actions={actions} k={pauseKey} label={`Resume ${laneLabel(account.slot)}`} onClick={() => actions.run(pauseKey, () => pauseAutoRunAccount(account.slot, { resume: true }))}>
-                  <CirclePlay className="h-3.5 w-3.5" aria-hidden />
-                  Resume
-                </ActionButton>
-              ) : (
-                <>
-                  <ActionButton
-                    actions={actions}
-                    k={startKey}
-                    label={`Start ${laneLabel(account.slot)}`}
-                    disabled={state.killSwitch || state.usedToday >= state.cap}
-                    title={state.killSwitch ? "The kill switch is on" : state.usedToday >= state.cap ? "Today's cap is used up" : `Start ${laneLabel(account.slot)}`}
-                    onClick={() => actions.run(startKey, () => startAutoRuns({ accounts: [account.slot] }))}
-                  >
-                    <CirclePlay className="h-3.5 w-3.5" aria-hidden />
-                    Start
-                  </ActionButton>
-                  <ActionButton actions={actions} k={pauseKey} variant="ghost" label={`Pause ${laneLabel(account.slot)} for 24 hours`} onClick={() => actions.run(pauseKey, () => pauseAutoRunAccount(account.slot, { hours: 24 }))}>
-                    <CirclePause className="h-3.5 w-3.5" aria-hidden />
-                    Pause 24 h
-                  </ActionButton>
-                </>
-              )}
-            </div>
-          )}
-          <ActionError actions={actions} keys={[startKey, pauseKey]} />
-        </>
+      <div className="mt-3 text-title font-semibold leading-snug text-fg">{runTopic(run)}</div>
+      <p className="mt-1 flex items-start gap-1.5 text-ui leading-snug text-fg-2" aria-live="polite">
+        <span className="dot auto-breathe mt-[6px] bg-accent" aria-hidden />
+        <span className="min-w-0">{run.now?.text ?? "Working."}</span>
+      </p>
+      {repairLine(run) && (
+        <p className="mt-2 flex items-start gap-1.5 rounded-md bg-surface-raised px-2.5 py-1.5 text-meta font-medium leading-snug text-fg-2">
+          <Wrench className="mt-[2px] h-3.5 w-3.5 shrink-0 text-attention" aria-hidden />
+          <span className="min-w-0">{repairLine(run)}</span>
+        </p>
       )}
+      <PhaseTrack run={run} />
+      {run.claim?.promise && (
+        <blockquote className="mt-3 border-l-2 border-accent-tint pl-2.5 text-meta leading-[1.5] text-fg-2">
+          {run.claim.promise}
+        </blockquote>
+      )}
+      <DiffMeter run={run} limits={state.limits} />
+      <BudgetMeter run={run} />
+      <FilesTouched files={run.filesTouched ?? []} />
+      {run.external && (
+        <p className="mt-2 text-meta text-fg-3">Started from the terminal, so you can watch it here but not stop or steer it.</p>
+      )}
+      {steering && <SteerBox run={run} actions={actions} onDone={() => setSteering(false)} takeActiveMs={takeActiveMs} />}
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        {run.threadId && (
+          <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => onOpenThread(run.threadId!)}>
+            <MessageSquareText className="h-3.5 w-3.5" aria-hidden />
+            Go inside
+          </button>
+        )}
+        {run.canSteer && !steering && (
+          <button type="button" className="btn btn-sm hit-44 auto-tap" onClick={() => setSteering(true)} aria-label={`Steer ${laneLabel(run.slot)}`}>
+            <Send className="h-3.5 w-3.5" aria-hidden />
+            Steer
+          </button>
+        )}
+        {run.live && (
+          <ActionButton
+            actions={actions}
+            k={stopKey}
+            variant="danger"
+            label={`Stop ${laneLabel(run.slot)}`}
+            disabled={!run.canStop}
+            title={run.canStop ? `Stop ${laneLabel(run.slot)}` : "Merging: Stop waits for the merge to finish"}
+            onClick={() => actions.run(stopKey, () => stopAutoRun(run.id))}
+          >
+            <Square className="h-3 w-3 fill-current" aria-hidden />
+            {run.canStop ? "Stop" : "Merging"}
+          </ActionButton>
+        )}
+      </div>
+      <ActionError actions={actions} keys={[stopKey, `steer:${run.id}`]} />
     </section>
   );
 }
@@ -685,77 +608,14 @@ function OutcomeCohortSection({
   );
 }
 
-/**
- * The finding queue (ADR 0032, slice 2): what the next start claims, and what waits for
- * Luka. Decline keeps a finding as a tombstone; Queue again overrides one.
- */
-function FindingQueue({ state, actions, now }: { state: AutoRunState; actions: Actions; now: Date }) {
-  const q = state.findings;
-  if (!q) return null;
-  const sweep = sweepLine(state, now);
-  const keys = [...q.needsYou, ...q.next].flatMap((f) => [`decline:${f.id}`, `requeue:${f.id}`]);
-  return (
-    <section aria-label="Finding queue" className="mt-6 px-1">
-      <h3 className="text-meta font-semibold uppercase tracking-[0.04em] text-fg-3">Finding queue</h3>
-      <p className="mt-1 text-ui text-fg-2">{queueLine(state)}</p>
-      {sweep && <p className="mt-0.5 text-meta text-fg-3">{sweep}</p>}
-      {q.needsYou.length > 0 && (
-        <ul className="mt-2 space-y-1.5" aria-label="Findings that need you">
-          {q.needsYou.map((f) => (
-            <li key={f.id} className="rounded-lg bg-surface-raised px-3 py-2.5 shadow-[0_0_0_1px_var(--color-hairline)]">
-              <div className="text-ui font-medium leading-snug text-fg">
-                <span className="tabular-nums text-fg-3">{f.label}</span> {f.title}
-              </div>
-              {f.outcome && <p className="mt-0.5 line-clamp-2 text-meta leading-snug text-fg-3">{f.outcome}</p>}
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <ActionButton actions={actions} k={`requeue:${f.id}`} label={`Queue ${f.label} again`} onClick={() => actions.run(`requeue:${f.id}`, () => requeueFinding(f.id))}>
-                  <CirclePlay className="h-3.5 w-3.5" aria-hidden />
-                  Queue again
-                </ActionButton>
-                <ActionButton actions={actions} k={`decline:${f.id}`} variant="ghost" label={`Decline ${f.label}`} onClick={() => actions.run(`decline:${f.id}`, () => declineFinding(f.id))}>
-                  <X className="h-3.5 w-3.5" aria-hidden />
-                  Decline
-                </ActionButton>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {q.next.length > 0 && (
-        <ol className="mt-2 divide-y divide-hairline" aria-label="Next in the queue">
-          {q.next.map((f) => (
-            <li key={f.id} className="flex items-center gap-2 py-2">
-              <span className="min-w-0 flex-1 text-ui leading-snug text-fg-2">
-                <span className="tabular-nums text-fg-3">{f.label}</span> {f.title}
-                {f.proofKind === "browser" && <span className="ml-1 text-caption text-fg-3">(browser proof)</span>}
-              </span>
-              <ActionButton actions={actions} k={`decline:${f.id}`} variant="ghost" label={`Decline ${f.label}`} onClick={() => actions.run(`decline:${f.id}`, () => declineFinding(f.id))}>
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </ActionButton>
-            </li>
-          ))}
-        </ol>
-      )}
-      <ActionError actions={actions} keys={keys} />
-    </section>
-  );
-}
-
-/** What an idle account would do on Start: the next finding, or why nothing would start. */
-function idleLine(state: AutoRunState): string {
-  const next = state.findings?.next[0];
-  if (next) return `Start takes the top finding: ${next.label}, ${next.title}`;
-  if (!state.findings) return "Start claims a finding from the queue.";
-  return "The queue is empty, so Start does nothing. Tap the flag on any screen when something gets in your way.";
-}
-
 export function AutoRunSheet({
   open,
   onOpenChange,
   state,
   onState,
   onOpenThread,
-  modelLabel
+  modelLabel,
+  onOpenUsage
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -763,8 +623,12 @@ export function AutoRunSheet({
   onState: (state: AutoRunState) => void;
   onOpenThread: (threadId: string) => void;
   modelLabel?: string | null;
+  /** Opens the usage popover, where a Google account is signed in. */
+  onOpenUsage?: () => void;
 }) {
   const actions = useActions(onState);
+  const start = useStart(state, onState);
+  const [addingFinding, setAddingFinding] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [confirmKill, setConfirmKill] = useState(false);
   const attentionRef = useRef<ReturnType<typeof createAttentionTimer> | null>(null);
@@ -810,7 +674,10 @@ export function AutoRunSheet({
   const groups = timeline(state);
   const running = state?.runs.filter((r) => r.status === "running") ?? [];
   const liveCount = running.filter((r) => r.live).length;
-  const startable = state ? state.accounts.filter((a) => a.signedIn && !a.pausedUntil && !a.liveRunId).length : 0;
+  const working = state ? state.accounts.flatMap((account) => {
+    const run = state.runs.find((r) => r.id === account.liveRunId);
+    return run ? [{ account, run }] : [];
+  }) : [];
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -838,6 +705,7 @@ export function AutoRunSheet({
                 <p className="mt-0.5 text-meta text-fg-3">
                   {modelLabel ? `${modelLabel} · ` : ""}
                   {state.usedToday} of {state.cap} today
+                  {state.dryRunOnly ? " · dry runs only" : ""}
                 </p>
               )}
             </div>
@@ -863,34 +731,32 @@ export function AutoRunSheet({
                   </div>
                 )}
 
-                <div className="space-y-2.5">
-                  {state.accounts.map((account) => (
-                    <AgentCard
-                      key={account.slot}
-                      account={account}
-                      run={state.runs.find((r) => r.id === account.liveRunId) ?? undefined}
-                      state={state}
-                      actions={actions}
-                      onOpenThread={onOpenThread}
-                      now={now}
-                      takeActiveMs={takeActiveMs}
-                    />
-                  ))}
-                </div>
+                <StartPanel state={state} start={start} actions={actions} now={now} onAddFinding={() => setAddingFinding(true)} onOpenUsage={onOpenUsage} />
 
-                <div className="mt-3 flex flex-wrap items-center gap-2 px-1">
-                  <ActionButton
-                    actions={actions}
-                    k="start-all"
-                    variant="primary"
-                    label="Start every free account"
-                    disabled={state.killSwitch || startable === 0 || state.usedToday >= state.cap}
-                    title={state.usedToday >= state.cap ? "Today's cap is used up" : "Start every free account"}
-                    onClick={() => actions.run("start-all", () => startAutoRuns({}))}
+                {working.length > 0 && (
+                  <div className="mb-5 space-y-2.5">
+                    {working.map(({ account, run }) => (
+                      <LiveRunCard key={account.slot} account={account} run={run} state={state} actions={actions} onOpenThread={onOpenThread} now={now} takeActiveMs={takeActiveMs} />
+                    ))}
+                  </div>
+                )}
+
+                <QueueSection state={state} actions={actions} start={start} now={now} />
+
+                <SeatsSection state={state} actions={actions} now={now} />
+
+                <div className="mt-4 flex flex-wrap items-center gap-2 px-1">
+                  <button
+                    type="button"
+                    className="btn btn-sm hit-44 auto-tap"
+                    disabled={state.killSwitch || start.busy}
+                    title={state.killSwitch ? "The kill switch is on" : start.busy ? "A start is being checked" : "Start one run on every free seat"}
+                    aria-label="Start all: one run on every free seat"
+                    onClick={() => start.begin({})}
                   >
                     <CirclePlay className="h-3.5 w-3.5" aria-hidden />
                     Start all
-                  </ActionButton>
+                  </button>
                   {liveCount > 0 && (
                     <ActionButton actions={actions} k="stop-all" variant="danger" label="Stop every running agent" onClick={() => actions.run("stop-all", () => stopAllAutoRuns())}>
                       <Square className="h-3 w-3 fill-current" aria-hidden />
@@ -923,10 +789,8 @@ export function AutoRunSheet({
                   </div>
                 </div>
                 <div className="px-1">
-                  <ActionError actions={actions} keys={["start-all", "stop-all", "cap", "kill"]} />
+                  <ActionError actions={actions} keys={["stop-all", "cap", "kill"]} />
                 </div>
-
-                <FindingQueue state={state} actions={actions} now={now} />
 
                 <OutcomeCohortSection state={state} onState={onState} takeActiveMs={takeActiveMs} />
 
@@ -977,6 +841,7 @@ export function AutoRunSheet({
           </div>
         </Dialog.Content>
       </Dialog.Portal>
+      <FrictionDialog open={addingFinding} onOpenChange={setAddingFinding} route="/?autoRuns=1" view="Auto-runs" title="Add a finding" layer="z-[60]" />
     </Dialog.Root>
   );
 }
