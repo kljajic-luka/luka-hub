@@ -55,24 +55,33 @@ export function InteractiveQuestionCard({
   const choices = questions.map(q => resolvedChoices(q, draft));
   const missing = choices.findIndex(values => values.length === 0);
   const allAnswered = missing < 0;
-  const [index, setIndex] = useState(() => Math.max(0, missing));
-  const [review, setReview] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const index = batch ? Math.max(0, questions.findIndex(q => q.id === draft.position?.questionId)) : 0;
+  const review = batch && draft.position?.screen === "review";
+  const editing = batch && draft.position?.screen === "edit";
   const [jump, setJump] = useState(false);
   const current = questions[index];
   const disabled = busy || submitting;
   const canFill = questions.some((q, i) => !choices[i].length && !customText[q.id]?.trim() && q.options.some(o => o.recommended));
   const focusNext = useRef(false);
   const submitLock = useRef(false);
+  const reviewScroll = useRef(0);
   const lastTap = useRef<{ x: number; y: number; at: number } | null>(null);
 
   function navigate(to: number, edit = false) {
     const keyboard = document.documentElement.dataset.input === "keyboard";
+    if (!edit && to >= 0) reviewScroll.current = 0;
     focusNext.current = keyboard || !!cardRef.current?.contains(document.activeElement);
     setJump(false);
-    setReview(to < 0);
-    setEditing(edit);
-    if (to >= 0) setIndex(to);
+    updateDraft(prev => ({
+      ...prev,
+      position: { questionId: (questions[to] ?? current).id, screen: to < 0 ? "review" : edit ? "edit" : "question" }
+    }));
+  }
+
+  function toggleJump() {
+    if (review && !jump) reviewScroll.current = cardRef.current?.querySelector("[data-review]")?.scrollTop ?? 0;
+    focusNext.current = true;
+    setJump(!jump);
   }
 
   function advance() {
@@ -80,9 +89,12 @@ export function InteractiveQuestionCard({
   }
 
   useLayoutEffect(() => {
-    if (!focusNext.current || !cardRef.current) return;
-    focusNext.current = false;
     const el = cardRef.current;
+    if (!el) return;
+    const list = el.querySelector<HTMLElement>("[data-review]");
+    if (review && !jump && list) list.scrollTop = reviewScroll.current;
+    if (!focusNext.current) return;
+    focusNext.current = false;
     const target = jump ? "[data-jump]" : review ? "[data-review]" : "[data-option]";
     const selected = jump && el.querySelector<HTMLElement>("[data-jump][aria-current=step]");
     if (selected && selected.parentElement) selected.parentElement.scrollTop = selected.offsetTop - selected.parentElement.offsetTop;
@@ -128,7 +140,9 @@ export function InteractiveQuestionCard({
   function fillRecommended() {
     if (!canFill) return;
     updateDraft(prev => fillBlanks(questions, prev));
-    if (batch) navigate(-1);
+    if (!batch) return;
+    if (review) cardRef.current?.querySelector<HTMLElement>("[data-review]")?.focus({ preventScroll: true });
+    else navigate(-1);
   }
 
   async function handleSubmit() {
@@ -213,7 +227,8 @@ export function InteractiveQuestionCard({
   const action = batch && !review ? (editing || position === count ? "Review" : "Next") :
     submitError ? "Retry send" : submitLabel ?? (batch ? "Send answers" : "Send answer");
   const canAct = batch && !review ? choices[index]?.length : allAnswered;
-  const status = review ? "Review answers" : batch ? `Decision ${position} of ${count}. ${current.question}` : "";
+  const status = jump ? "All questions" : review ? `Review answers. ${progress} of ${count} answered.`
+    : batch ? `Decision ${position} of ${count}. ${current.question}` : "";
 
   return (
     <div
@@ -237,22 +252,22 @@ export function InteractiveQuestionCard({
         }
         lastTap.current = { x, y, at: now };
       }}
-      className={`mt-3 scroll-mt-3 rounded-xl focus:outline-none ${folded ? "" : "bg-surface-raised hairline"}`}
+      className={`mt-3 scroll-mt-3 touch-manipulation rounded-xl focus:outline-none ${folded ? "" : "bg-surface-raised hairline"}`}
     >
-      <div className="flex min-h-11 items-center gap-1 px-3 text-meta font-medium">
+      <div className="flex min-h-[44px] items-center gap-1 px-3 text-meta font-medium">
         <HelpCircle className="mr-1 size-4 shrink-0 text-attention" aria-hidden />
         <span className="mr-auto text-fg-2">{folded ? "Decision needed" : review ? "Review" : threadCard ? "Decision" : "Questions"}</span>
         {batch && !folded && (
-          <button type="button" className="flex min-h-11 items-center gap-1 rounded-md px-2 tabular-nums text-fg-2 hover:text-fg"
+          <button type="button" className="flex min-h-[44px] items-center gap-1 rounded-md px-2 tabular-nums text-fg-2 hover:text-fg"
             aria-expanded={jump} aria-label={`Questions, ${progress} of ${count}`}
-            onClick={() => { focusNext.current = true; setJump(!jump); }}>
+            onClick={toggleJump}>
             {progress} of {count}
             <ChevronDown className={`size-3.5 ${jump ? "rotate-180" : ""}`} />
           </button>
         )}
         {threadCard && (
           <button type="button" aria-label={folded ? "Resume decisions" : "Collapse decisions"} aria-expanded={!folded}
-            className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-md text-fg-2 hover:text-fg"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-md text-fg-2 hover:text-fg"
             onClick={() => { setFolded(!folded); setJump(false); }}>
             {folded ? <>Resume <ChevronDown className="size-4" /></> : <ChevronUp className="size-4" />}
           </button>
@@ -264,11 +279,14 @@ export function InteractiveQuestionCard({
         <div className="min-h-0 overflow-hidden">
         <span role="status" aria-atomic="true" className="sr-only">{status}</span>
         {reviewing ? (
-          <div key={jump ? "list" : "review"} tabIndex={-1} data-review className="thin-scroll scroll-chain mx-2 max-h-[46dvh] overflow-y-auto rounded-lg">
+          <div key={jump ? "list" : "review"} tabIndex={-1} data-review aria-label={jump ? "All questions" : "Review answers"} role="group" className="thin-scroll scroll-chain mx-2 max-h-[46dvh] overflow-y-auto rounded-lg">
             {questions.map((q, i) => (
               <button type="button" key={q.id} data-jump disabled={disabled} aria-current={jump && i === index ? "step" : undefined}
-                onClick={() => navigate(i, review)}
-                className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-meta text-fg-2 hover:bg-surface-hover aria-current:bg-surface-hover">
+                onClick={e => {
+                  if (review) reviewScroll.current = e.currentTarget.parentElement?.scrollTop ?? 0;
+                  navigate(i, review);
+                }}
+                className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-meta text-fg-2 hover:bg-surface-hover aria-current:bg-surface-hover">
                 <span className="w-5 shrink-0 text-center tabular-nums text-fg-3">{i + 1}</span>
                 <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                   <span className="block truncate" title={q.question}>{q.question}</span>
@@ -307,7 +325,7 @@ export function InteractiveQuestionCard({
                         aria-pressed={active}
                         aria-keyshortcuts={oIdx < 9 ? String(oIdx + 1) : undefined}
                         onClick={() => choose(q, opt.label)}
-                        className={`flex min-h-11 w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors motion-reduce:transition-none ${
+                        className={`flex min-h-[44px] w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors motion-reduce:transition-none ${
                           active ? "border-accent-fg bg-accent-tint" : "border-hairline bg-surface-raised hover:bg-surface-hover"
                         }`}
                       >
@@ -350,6 +368,7 @@ export function InteractiveQuestionCard({
                           const current = prev.selected[q.id] ?? [];
                           const withOther = current.includes(OTHER_KEY) ? current : q.multiSelect ? [...current, OTHER_KEY] : [OTHER_KEY];
                           return {
+                            ...prev,
                             selected: { ...prev.selected, [q.id]: withOther },
                             customText: { ...prev.customText, [q.id]: val }
                           };
@@ -366,27 +385,27 @@ export function InteractiveQuestionCard({
 
         )}
 
-        {submitError && <p role="alert" className="px-3 text-meta text-danger-fg">{submitError} Your choices are still here.</p>}
+        {submitError && <p role="alert" className="px-3 text-meta text-danger-fg">{submitError}</p>}
         <div className="flex min-h-14 flex-wrap items-center justify-between gap-1 px-3 pb-1">
           {jump ? (
-            <button type="button" className="btn btn-ghost min-h-11" onClick={() => { focusNext.current = true; setJump(false); }}>Back</button>
+            <button type="button" className="btn btn-ghost min-h-[44px]" onClick={toggleJump}>Back</button>
           ) : batch && canFill ? (
-            <button type="button" className="min-h-11 rounded-md text-meta font-medium text-accent-fg hover:underline"
+            <button type="button" className="min-h-[44px] rounded-md text-meta font-medium text-accent-fg hover:underline"
               disabled={disabled} onClick={fillRecommended}>Fill recommended</button>
           ) : batch && !review && index > 0 ? (
-            <button type="button" className="btn btn-ghost min-h-11" onClick={() => navigate(editing ? -1 : index - 1)}>Back</button>
+            <button type="button" className="btn btn-ghost min-h-[44px]" onClick={() => navigate(editing ? -1 : index - 1)}>Back</button>
           ) : <span className="hidden text-meta text-fg-3 sm:pointer-fine:inline">
-            {review ? "Enter to send" : "Number to pick · Esc to type"}
+            {review ? (allAnswered ? "Enter to send" : "Choose the missing answers") : "Number to pick · Esc to type"}
           </span>}
           <div className="ml-auto flex items-center gap-2">
             {secondaryAction}
-            {jump ? <button type="button" className="btn btn-ghost min-h-11" onClick={() => navigate(-1)}>Review</button> :
+            {jump ? <button type="button" className="btn btn-ghost min-h-[44px]" onClick={() => navigate(-1)}>Review</button> :
             <button
               type="button"
               data-submit
               disabled={!canAct || disabled}
               onClick={() => batch && !review ? advance() : void handleSubmit()}
-              className="btn btn-primary min-h-11 sm:pointer-fine:min-h-9"
+              className="btn btn-primary min-h-[44px] sm:pointer-fine:min-h-9"
             >
               {submitting ? "Sending…" : action}
               {batch && !review ? <ArrowRight className="size-3.5" aria-hidden /> : <Send className="size-3.5" aria-hidden />}

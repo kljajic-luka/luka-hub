@@ -146,6 +146,7 @@ export function extractHubQuestions(text: string): {
 
   const blockRe = /```hub-questions\s*\n([\s\S]*?)\n```/gi;
   const questions: InteractiveQuestion[] = [];
+  const ids = new Set<string>();
   const validRanges: Array<{ start: number; end: number }> = [];
 
   let match: RegExpExecArray | null;
@@ -184,10 +185,12 @@ export function extractHubQuestions(text: string): {
           ...normalizedOpts.filter((o) => !o.recommended)
         ];
 
-        const id =
-          typeof obj.id === "string" && obj.id.trim()
-            ? obj.id.trim()
-            : `q${questions.length + 1}`;
+        // A repeated id would let one tap answer two different questions. Keep the
+        // first id and allocate an independent key for every ambiguous entry.
+        let id = typeof obj.id === "string" ? obj.id.trim() : "";
+        let next = questions.length + 1;
+        while (!id || ids.has(id) || Object.hasOwn(Object.prototype, id)) id = `q${next++}`;
+        ids.add(id);
         questions.push({
           id,
           question: qText,

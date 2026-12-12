@@ -113,8 +113,8 @@ export default async function ({ page, width, theme, assert, control, record, ag
   }
   await page.sleep(600);
   if (!desktop) {
-    await control("390: every option row is at least 44 px tall", async () => {
-      const short = await page.evaluate(`[...window.__qaCard.card.querySelectorAll("button[data-option], label")]
+    await control("390: every card control is at least 44 px tall", async () => {
+      const short = await page.evaluate(`[...window.__qaCard.card.querySelectorAll("button, label")]
         .map((el) => Math.round(el.getBoundingClientRect().height)).filter((h) => h < 44)`);
       assert.deepEqual(short, []);
     });

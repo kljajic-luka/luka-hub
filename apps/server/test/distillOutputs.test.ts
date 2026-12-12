@@ -505,6 +505,12 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
     expect(cards.map((o) => o.filename).sort()).toEqual(["simulator-home.png", "verify-report.md"]);
   });
 
+  it("gives each question an independent answer even when the agent repeats or omits ids", () => {
+    const batch = ["q2", "q2", undefined, "constructor"].map(id => ({ id, question: "Choose?", options: ["A", "B"] }));
+    const { questions } = extractHubQuestions(["```hub-questions", JSON.stringify(batch), "```"].join("\n"));
+    expect(questions.map(q => q.id)).toEqual(["q2", "q3", "q4", "q5"]);
+  });
+
   it("extracts hub-questions across chat, stream, and Grok replies, sorts recommended first, and saves answers", async () => {
     const rawWithQuestions = [
       "Let's narrow down the storage model.",
