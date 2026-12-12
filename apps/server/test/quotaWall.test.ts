@@ -357,6 +357,15 @@ describe("the out-of-usage card on a thread", () => {
     expect(refused.json).toMatchObject({ code: "cannot_wait", error: view.waitNote });
   });
 
+  it("refuses to wait on a turn that failed for another reason", async () => {
+    const { db, failed, wall, call, accounts } = await setup();
+    db.updateMessageMetadata(failed.id, { usage: { status: "error", code: "exit_error" } });
+    const refused = await call("POST", `${wall}/wait`);
+    expect(refused.status).toBe(409);
+    expect(refused.json).toEqual({ code: "cannot_wait", error: "This turn did not stop on a usage limit, so there is no reset to wait for." });
+    expect(accounts.quotaClock?.waiting("resume_request")).toEqual([]);
+  });
+
   it("does not send at the reset while automation is paused on the account", async () => {
     const { accounts, claude, wall, call, reset, settle, stateDir } = await setup();
     await call("POST", `${wall}/wait`);

@@ -7665,7 +7665,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!failed || failed.role !== "assistant" || !failed.metadata?.error || !isAccountAgent(agent)) {
       throw new HttpError(404, "No stopped turn here");
     }
-    const usage = failed.metadata.usage as { cooldownUntil?: string } | undefined;
+    const usage = failed.metadata.usage as { cooldownUntil?: string; code?: unknown } | undefined;
     const request = messages.slice(0, index).findLast((message) => message.role === "user")?.content.trim() ?? "";
     const found = deps.accounts?.wallRows(agent) ?? null;
     const now = Date.now();
@@ -7678,7 +7678,8 @@ export function createAppServer(deps: AppServerDeps) {
     const wait = waitId ? clock?.job(waitId) ?? null : null;
     const row = found?.rows.find((candidate) => candidate.pool === reading.pool && candidate.window === reading.window);
     // The clock waits only for a reset the provider itself reported.
-    const waitNote = !request ? "The hub found no request to send again."
+    const waitNote = !isUsageLimitCode(usage?.code) ? "This turn did not stop on a usage limit, so there is no reset to wait for."
+      : !request ? "The hub found no request to send again."
       : index !== messages.length - 1 ? "The thread has moved on."
         : !clock || !found || !row?.resetsAt || row.confidence !== "reported" ? "The provider has not confirmed when this limit resets, so the hub cannot wait for it."
           : row.resetsAt <= now ? "This limit has already reset." : null;
