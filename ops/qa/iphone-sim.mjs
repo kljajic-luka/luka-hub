@@ -19,7 +19,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { bootHub, ensureBuild, ROOT } from "./hub.mjs";
+import { cleanGitEnv, liveHub } from "./changes/live.mjs";
+import { ensureBuild, ROOT } from "./hub.mjs";
 import { writeLongStream } from "./fixtures/longStream.mjs";
 
 const BUNDLE_ID = "com.kljajicluka.lukahub";
@@ -100,7 +101,8 @@ async function main() {
     console.log(`iphone-sim: web build ${ensureBuild(out)}`);
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "luka-hub-iphone-qa-"));
     const agyReplay = writeLongStream(path.join(scratch, "long-stream.jsonl"), { seconds: 900, wordsPerSecond: 8 });
-    hub = await bootHub(scratch, { agyReplay });
+    cleanGitEnv();
+    hub = await liveHub(scratch, { agyReplay });
     const { threads } = await (await fetch(`${hub.base}/api/threads`)).json();
     patchForLocalHttp(path.join(o.derived, "Build", "Products", "Debug-iphonesimulator", "Luka Hub.app"));
     spawnSync("xcrun", ["simctl", "boot", udid]);
@@ -111,6 +113,8 @@ async function main() {
     env.TEST_RUNNER_QA_HUB_URL = hub.base;
     env.TEST_RUNNER_QA_THREADS = threads.map((t) => `${t.title}=${t.id}`).join("|");
     env.TEST_RUNNER_QA_SHOTS_DIR = out;
+    // The sample thread's own folder: the Changes tests edit files there, as an agent would.
+    env.TEST_RUNNER_QA_FOLDER = hub.threads.A.cwd;
     console.log(`iphone-sim: QA hub at ${hub.base}`);
   }
 

@@ -10,10 +10,9 @@ Updated: 2026-12-12T20:10:00.000Z
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- None
+- Changes slice 4 (`feat/changes-s4`): code written, no PR. Finish from `docs/ideas/2026-12-12-changes-slice-4-handoff.md`.
 
 ## Next
-- Changes slice 4, live review and phone: kickoff in `docs/ideas/2026-12-12-changes-slice-4-kickoff.md`.
 - Next session: slice c ("Measure and clock") of the agents plan, on Opus 5.5 high; kickoff under "Slice c" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
 - Luka: check correction flags and hit counts after self-update.
 - Next session: "Run the kickoff in `docs/ideas/2026-12-12-brain-core-gaps-kickoff.md`" (propose core.md edits for the replay gaps, Luka accepts, re-run the 40 cases).
