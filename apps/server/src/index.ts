@@ -19,6 +19,7 @@ import { createClaudeTurn } from "./autoRun/agentTurn.js";
 import { authStartupWarnings } from "./auth.js";
 import { createAppServer } from "./server.js";
 import { WhisperServerTranscriber, resolveSocketPath } from "./transcribe.js";
+import { LlamaServerModel, LocalComputeLock } from "./localModel.js";
 import { NtfyPushSender } from "./watch/push.js";
 import { WatchService, parseBriefTime } from "./watch/service.js";
 import { WatchStore } from "./watch/store.js";
@@ -183,8 +184,19 @@ async function main() {
     apiKey: config.xaiApiKey
   });
 
+  // ADR 0042 decision 9: whisper and the capture model take turns on the Mac mini's memory.
+  const localCompute = new LocalComputeLock();
+  const captureModel = new LlamaServerModel({
+    bin: config.llamaServerBin,
+    modelPath: config.localModelPath,
+    socketPath: resolveSocketPath(path.join(config.hubDir, ".hub"), "llama.sock"),
+    idleMs: config.localModelIdleMs,
+    lock: localCompute
+  });
+
   const transcriber = config.voiceEnabled
     ? new WhisperServerTranscriber({
+        lock: localCompute,
         bin: config.whisperBin,
         modelPath: config.whisperModel,
         vadModelPath: config.whisperVadModel,
@@ -264,6 +276,12 @@ async function main() {
     dbPath: config.dbPath,
     brainDir: config.brainDir,
     brainDelivery,
+    // The live hub is the one place that files Say-Back records into ~/luka-brain.
+    brainCapture: {
+      model: captureModel,
+      modelName: "Qwen3.5-9B Q4_K_M (llama-server)",
+      fileProvisional: config.brainCaptureFiling
+    },
     projectsRoot: config.projectsRoot,
     extraAllowedRoots: [config.hubDir],
     workspaceRepos: config.workspaceRepos,
@@ -430,7 +448,10 @@ async function main() {
   });
 
   // Never leave a whisper-server child behind, however the hub exits.
-  process.on("exit", () => transcriber?.close());
+  process.on("exit", () => {
+    transcriber?.close();
+    captureModel.close();
+  });
 
   let stopping = false;
   lifecycle.shutdown = (code: number) => {
@@ -438,6 +459,7 @@ async function main() {
     stopping = true;
     if (code === RESTART_EXIT_CODE) console.warn("[luka-ai-hub] restarting on the updated build");
     transcriber?.close();
+    captureModel.close();
     watch?.stop();
     grokDropPoller?.stop();
     researchService?.stop();
