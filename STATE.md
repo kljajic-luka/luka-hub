@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-12T13:30:00.000Z
+Updated: 2026-12-12T13:46:00.000Z
 
 ## Done
 - **Second brain Slice 5 (2026-12-12, `feat/second-brain-slice-5-kickoff`):** 40 hard replay cases + `npm run brain -- replay` (clean no-brain arm, blind cards, McNemar). Luka's grades: 17/40 with brain, 18/40 without (p = 1.00), gate not met. "I had to re-explain myself" command, `brain_hits`, Sunday health check + Home line, `docs/LESSONS.md` cap of 40.
@@ -10,7 +10,7 @@ Updated: 2026-12-12T13:30:00.000Z
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- None
+- Agents, usage and auto runs plan (`docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`, `docs/agents-usage-auto-runs-plan`): 9 decisions taken, waiting for Luka's approval. No code yet.
 
 ## Next
 - Idea for a future agent: verify first-message windows and schedule eligible kickoffs one minute after every reset, including overnight (`docs/ideas/2026-12-12-subscription-window-kickoff.md`).
