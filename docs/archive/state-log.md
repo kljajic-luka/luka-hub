@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by second brain Slice 4)
+
+- **File cards (U14, 2026-12-12):** live output discovery across stream and reconnect, final indexing on stop or failure, and unavailable files marked in the thread and Files. The 500-turn gate is enforced as of #182.
+
 ## 2026-12-12 (moved by second brain Slice 3)
 
 - **Long threads (U12, 2026-12-12):** progressive mounting and ID-based jumps. The 500-turn craft check also measures full history and reader stability.
