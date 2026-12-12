@@ -203,7 +203,7 @@ export function maskStreamingHubQuestions(
     if (marker[0] === "`" && info.includes("`")) continue;
 
     const language = info.trim().toLowerCase();
-    const partial = start + line.length === content.length && language.startsWith("hub") &&
+    const partial = start + line.length === content.length && language.length > 0 &&
       HUB_QUESTIONS_LANGUAGE.startsWith(language);
     const questions = marker[0] === "`" && (language === HUB_QUESTIONS_LANGUAGE || partial);
     fence = { marker, questions, start };

@@ -2244,9 +2244,8 @@ export function App() {
       let streamErr: string | undefined;
       let cancelled = false;
 
-      let flushScheduled = false;
       let rafHandle: number | null = null;
-      let timeoutHandle: number | null = null;
+      let hasText = Boolean(currentMsg.content.trim());
       let pendingUpdates: Array<{
         worktreeBranch?: string;
         liveContextUsage?: ThreadRecord["contextUsage"];
@@ -2258,12 +2257,6 @@ export function App() {
           window.cancelAnimationFrame(rafHandle);
           rafHandle = null;
         }
-        if (timeoutHandle !== null) {
-          window.clearTimeout(timeoutHandle);
-          timeoutHandle = null;
-        }
-        flushScheduled = false;
-
         const nextMsg = currentMsg;
         const assistantIdToMatch = activeAssistantId;
         updateThreadMessages(opts.threadId, (prev) =>
@@ -2287,26 +2280,12 @@ export function App() {
       };
 
       const scheduleFlush = () => {
-        if (flushScheduled) return;
-        flushScheduled = true;
-        if (
-          typeof window !== "undefined" &&
-          typeof window.requestAnimationFrame === "function" &&
-          (typeof document === "undefined" || document.visibilityState !== "hidden")
-        ) {
-          rafHandle = window.requestAnimationFrame(flushNow);
-        } else {
-          timeoutHandle = window.setTimeout(flushNow, document.visibilityState === "hidden" ? 100 : 16);
-        }
+        if (document.hidden) flushNow();
+        else rafHandle ??= window.requestAnimationFrame(flushNow);
       };
 
       const flushIfHidden = () => {
-        if (document.visibilityState === "hidden" && rafHandle !== null) {
-          window.cancelAnimationFrame(rafHandle);
-          rafHandle = null;
-          flushScheduled = false;
-          scheduleFlush();
-        }
+        if (document.hidden && rafHandle !== null) flushNow();
       };
       document.addEventListener("visibilitychange", flushIfHidden);
       try {
@@ -2399,7 +2378,10 @@ export function App() {
             setThreadError(opts.threadId, res.error);
           }
 
-          if ((ev.type === "delta" || ev.type === "thinking") && prevId === currentMsg.id) {
+          if (!hasText && currentMsg.content.trim()) {
+            hasText = true;
+            flushNow();
+          } else if ((ev.type === "delta" || ev.type === "thinking") && prevId === currentMsg.id) {
             scheduleFlush();
           } else {
             flushNow();
