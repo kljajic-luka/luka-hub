@@ -24,6 +24,7 @@ import {
   parseLessonLine,
   parseLessonsMarkdown,
   resolveContextInjectionMode,
+  rootHasAgentsMd,
   resolveWorkspaceRoles,
   shouldInjectContextBundle,
   validateRolePaths
@@ -224,6 +225,20 @@ describe("workspace map: AGENTS.md injection rule", () => {
     ).toBe("none");
     expect(shouldInjectContextBundle({ workspaceKind: "repo", rootHasAgentsMd: true })).toBe(false);
     expect(shouldInjectContextBundle({ workspaceKind: "repo", rootHasAgentsMd: false })).toBe(true);
+  });
+
+  it("counts CLAUDE.md as native rules for Claude but not for Codex, which reads only AGENTS.md", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rules-file-"));
+    try {
+      await fs.writeFile(path.join(dir, "CLAUDE.md"), "rules\n");
+      expect(await rootHasAgentsMd(dir)).toBe(true);
+      expect(await rootHasAgentsMd(dir, "claude")).toBe(true);
+      expect(await rootHasAgentsMd(dir, "codex")).toBe(false);
+      await fs.writeFile(path.join(dir, "AGENTS.md"), "rules\n");
+      expect(await rootHasAgentsMd(dir, "codex")).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

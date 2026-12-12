@@ -220,8 +220,14 @@ export function shouldInjectContextBundle(opts: {
   return resolveContextInjectionMode(opts) === "full";
 }
 
-export async function rootHasAgentsMd(root: string): Promise<boolean> {
-  for (const filename of ["AGENTS.md", "CLAUDE.md"]) {
+/**
+ * Whether the engine will read the repo's rules file itself. Claude Code reads either file;
+ * Codex reads only `AGENTS.md` (kickoff slice 2), so a `CLAUDE.md`-only repo still gets its
+ * rules from the hub when Codex runs the turn.
+ */
+export async function rootHasAgentsMd(root: string, agentId?: string): Promise<boolean> {
+  const files = agentId === "codex" ? ["AGENTS.md"] : ["AGENTS.md", "CLAUDE.md"];
+  for (const filename of files) {
     try {
       const stat = await fs.stat(path.join(root, filename));
       if (stat.isFile()) return true;

@@ -1052,6 +1052,8 @@ export function createAppServer(deps: AppServerDeps) {
     cwd?: string;
     includeContext?: boolean;
     adapterIsStub: boolean;
+    /** The engine that runs the turn: decides which rules file it reads natively. */
+    agentId?: string;
     runId: string;
     resumedSession?: boolean;
     compactedSummary?: string | null;
@@ -1067,7 +1069,7 @@ export function createAppServer(deps: AppServerDeps) {
     const injectionMode = resolveContextInjectionMode({
       workspaceKind: opts.workspace.kind,
       rootHasAgentsMd:
-        opts.workspace.kind === "repo" && (await rootHasAgentsMd(checkDir)),
+        opts.workspace.kind === "repo" && (await rootHasAgentsMd(checkDir, opts.agentId)),
       includeContext: opts.includeContext,
       resumedSession: opts.resumedSession
     });
@@ -1163,6 +1165,7 @@ export function createAppServer(deps: AppServerDeps) {
       cwd: opts.cwd,
       includeContext: opts.includeContext,
       adapterIsStub: false,
+      agentId: opts.adapter.id,
       runId: opts.runId,
       resumedSession: false,
       compactedSummary: brief,
@@ -2173,6 +2176,7 @@ export function createAppServer(deps: AppServerDeps) {
         cwd: target.cwd,
         includeContext: handoff?.payload?.intent === "critique" ? false : body.includeContext,
         adapterIsStub: adapter.stub,
+        agentId: adapter.id,
         runId: chatRunId,
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
@@ -2653,6 +2657,7 @@ export function createAppServer(deps: AppServerDeps) {
         cwd: target.cwd,
         includeContext: handoff?.payload?.intent === "critique" ? false : body.includeContext,
         adapterIsStub: adapter.stub,
+        agentId: adapter.id,
         runId: streamRunId,
         resumedSession: Boolean(!adapter.stub && savedConversationId),
         compactedSummary: target.activeThread?.compactedSummary,
