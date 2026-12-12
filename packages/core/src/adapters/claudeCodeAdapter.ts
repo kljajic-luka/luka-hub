@@ -90,6 +90,11 @@ export interface ClaudeCodeConfig {
   resolveRepoGuard?: (req: AgentRequest, cwd: string) => Promise<ClaudeRepoGuardFlags | undefined> | ClaudeRepoGuardFlags | undefined;
   /** Called whenever the guard's alerts change (the `--bare` alarm, a missing sign-in). */
   onGuardAlerts?: (alerts: ClaudeGuardAlert[]) => void;
+  /**
+   * The compiled brain core for `--append-system-prompt-file` (ADR 0051 decision 5), asked
+   * before each turn. A request's own `systemPromptFile` wins.
+   */
+  resolveSystemPromptFile?: () => Promise<string | undefined> | string | undefined;
 }
 
 /** Claude subscription usage, exactly as Claude Code's `rate_limit_event` reported it. */
@@ -188,6 +193,12 @@ export function buildClaudeChildEnv(
   // ADR 0052 decision 7: no telemetry, error reporting or other non-essential calls. Checked on
   // 2.1.340: the `rate_limit_event` the usage bars read still arrives with this set.
   clean.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
+  // ADR 0042 decision 13: no /feedback, which can upload the session.
+  clean.DISABLE_FEEDBACK_COMMAND = "1";
+  // ADR 0051 decision 4 and ADR 0042 decision 11: the compiled brain replaces Claude's private
+  // memory, so hub turns neither read nor write `projects/<dir>/memory/`. Its notes were moved
+  // into the brain and docs/LESSONS.md first (kickoff slice 3).
+  clean.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
   return clean;
 }
 
@@ -778,6 +789,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private cliProbe?: Promise<ClaudeCliProbe>;
   private readonly readHelp?: () => Promise<string | undefined>;
   private readonly resolveRepoGuard?: ClaudeCodeConfig["resolveRepoGuard"];
+  private readonly resolveSystemPromptFile?: ClaudeCodeConfig["resolveSystemPromptFile"];
   private readonly onGuardAlerts?: (alerts: ClaudeGuardAlert[]) => void;
   private readonly alerts = new Map<ClaudeGuardAlert["id"], ClaudeGuardAlert>();
   private readonly checkBinary: BinaryChecker;
@@ -814,6 +826,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this.strictMcp = Boolean(config.strictMcp);
     this.readHelp = config.readHelp;
     this.resolveRepoGuard = config.resolveRepoGuard;
+    this.resolveSystemPromptFile = config.resolveSystemPromptFile;
     this.onGuardAlerts = config.onGuardAlerts;
   }
 
@@ -952,6 +965,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     for (const dir of req.addDirs ?? []) {
       args.push("--add-dir", dir);
     }
+    // Personas get the brain through the bundle like everyone else; a side question needs none.
+    if (req.systemPromptFile && !req.sideQuestion) {
+      args.push("--append-system-prompt-file", req.systemPromptFile);
+    }
     return args;
   }
 
@@ -985,6 +1002,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }
       const cwd = r.cwd ?? this.defaultCwd;
       const repoGuard = await this.repoGuardFlags(r, cwd);
+      // The brain core goes in the system prompt; a failed lookup only means it rides in the bundle.
+      if (!r.systemPromptFile && this.resolveSystemPromptFile) {
+        const file = await Promise.resolve(this.resolveSystemPromptFile()).catch(() => undefined);
+        if (file) r = { ...r, systemPromptFile: file };
+      }
       const dedupeEvents = createClaudeStreamDeduper(this.id);
       const events = streamChildProcessNdjson({
         agentId: this.id,
