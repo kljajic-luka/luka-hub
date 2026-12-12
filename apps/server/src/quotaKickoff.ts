@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { parseCodexRateLimits } from "@luka-ai-hub/core";
 import type { CodexAccountRead } from "./accounts.js";
-import { MIN_QUOTA_HEADROOM } from "./autoRun/quota.js";
 
 const minute = 60_000;
 const fiveHours = 300 * minute;
@@ -13,14 +12,14 @@ export interface WindowCheck {
   reset: number | null;
   weekly?: number | null;
   weekLeft: number | null;
-  /** Requires both current, uncancelled entitlement and a provider-enforced no-charge request. */
   includedOnly: boolean;
+  hasCredits?: boolean;
   state: "active" | "idle" | "unknown";
 }
 
 // Only full account reads establish identity. Sparse events are hints, never proof of idle.
 export function codexWindow(read: CodexAccountRead): WindowCheck | null {
-  const raw = read.rateLimits as { limitId?: string } | null;
+  const raw = read.rateLimits as { limitId?: string; credits?: { hasCredits?: boolean; unlimited?: boolean } } | null;
   if (read.accountType !== "chatgpt" || read.planType !== "plus" || !read.accountId || raw?.limitId !== "codex") return null;
   const snap = parseCodexRateLimits(raw);
   const five = snap?.windows.find(w => w.window === "5h");
@@ -35,8 +34,8 @@ export function codexWindow(read: CodexAccountRead): WindowCheck | null {
     observed: Date.now(), reset,
     weekly: week?.resetsAt ? Date.parse(week.resetsAt) : null,
     weekLeft: week?.resetsAt && Date.parse(week.resetsAt) > Date.now() ? 1 - week.usedFraction : null,
-    // ordinaryUsageAllowed and an empty balance cannot lock billing for a later request.
-    includedOnly: false,
+    hasCredits: raw.credits?.hasCredits !== false || raw.credits.unlimited !== false,
+    includedOnly: read.allowed === true && raw.credits?.hasCredits === false && raw.credits.unlimited === false,
     state: idle ? "idle" : reset && reset > Date.now() ? "active" : "unknown"
   };
 }
@@ -55,8 +54,7 @@ export interface KickoffSource {
   provider: string;
   read(reset: number): Promise<WindowCheck | null>;
   blocked(): string | null;
-  /** Only supply a transport if the provider enforces included-only billing on the request. */
-  sendIncludedOnly?: (prompt: "Reply only OK", scope: string, stillEligible: () => boolean) => Promise<void | number>;
+  send?: (prompt: "Reply only OK", scope: string, stillEligible: () => boolean) => Promise<void | number>;
 }
 
 const next = (row?: Pending) => Math.min(row?.reset ?? Infinity, row?.weekly ?? Infinity);
@@ -79,10 +77,6 @@ export class QuotaKickoff {
     for (const name of ["weekly", "activity"]) {
       if (!columns.some(c => c.name === name)) db.exec(`ALTER TABLE quota_kickoff ADD COLUMN ${name} INTEGER`);
     }
-    // Prior opt-ins authorized best-effort billing only. Never upgrade them again.
-    if (!source.sendIncludedOnly) {
-      db.prepare("UPDATE quota_kickoff SET enabled=1 WHERE enabled=2 AND scope LIKE ?").run(this.provider + ":%");
-    }
     this.arm();
   }
 
@@ -91,18 +85,21 @@ export class QuotaKickoff {
       .get(this.provider + ":%") as unknown as Pending | undefined;
   }
 
+  selectedScope() {
+    return this.pending()?.scope;
+  }
+
   status() {
     const row = this.pending();
     return {
-      enabled: !!row, automatic: row?.enabled === 2 && !!this.source.sendIncludedOnly,
+      enabled: !!row, automatic: row?.enabled === 2,
       lastReset: row?.through ? new Date(row.through).toISOString() : null,
       checkAt: Number.isFinite(next(row)) ? new Date(next(row) + minute).toISOString() : null,
       result: row?.result ?? null
     };
   }
 
-  select(reading: WindowCheck | null, automatic = !!this.source.sendIncludedOnly) {
-    if (reading && automatic && !this.source.sendIncludedOnly) throw new Error("No guaranteed $0 transport");
+  select(reading: WindowCheck | null, automatic = !!this.source.send) {
     this.db.prepare("UPDATE quota_kickoff SET enabled=0, reset=NULL, weekly=NULL WHERE enabled>0 AND scope LIKE ?")
       .run(this.provider + ":%");
     if (reading) {
@@ -111,6 +108,15 @@ export class QuotaKickoff {
       this.observe(reading);
     }
     this.arm();
+  }
+
+  // An explicit opt-in may arrive after expiry. Claim once even across toggles.
+  async startIfIdle(reading: WindowCheck) {
+    const row = this.pending();
+    const now = Date.now();
+    if (!row || row.enabled !== 2 || reading.scope !== row.scope || reading.state !== "idle" ||
+        row.reset || row.through > now - fiveHours || now - reading.observed > minute) return;
+    await this.check(row, now, true);
   }
 
   activity() {
@@ -166,26 +172,27 @@ export class QuotaKickoff {
     this.timer.unref?.();
   }
 
-  private async check(row: Pending, reset: number) {
+  private async check(row: Pending, reset: number, initial = false) {
     if (this.stopped) return;
-    if (Date.now() < reset + minute) return this.arm();
+    if (!initial && Date.now() < reset + minute) return this.arm();
     const { scope } = row;
     // One atomic claim handles coincident weekly and session deadlines.
     const claim = this.db.prepare(`UPDATE quota_kickoff SET through=?, result='Unconfirmed',
       reset=CASE WHEN reset>? THEN reset END, weekly=CASE WHEN weekly>? THEN weekly END
-      WHERE enabled=? AND scope=? AND (reset=? OR weekly=?) AND through < ?`)
-      .run(reset, reset, reset, row.enabled, scope, reset, reset, reset);
+      WHERE enabled=? AND scope=? AND (reset=? OR weekly=? OR (?=1 AND reset IS NULL)) AND through < ?`)
+      .run(reset, reset, reset, row.enabled, scope, reset, reset, Number(initial), initial ? reset - fiveHours + 1 : reset);
     if (!claim.changes) return;
     this.arm();
     const finish = (message: string) => {
       if (!this.stopped) this.db.prepare("UPDATE quota_kickoff SET result=? WHERE scope=? AND through=?").run(message, scope, reset);
     };
+    const deadline = Math.max(Date.now() + minute, reset + 2 * minute);
     const blocked = () => {
       if (this.stopped) return "Stopped";
       const current = this.pending();
       if (current?.scope !== scope || current.enabled !== row.enabled || current.through !== reset) return "Account or setting changed";
       if (current.activity >= reset) return "User activity";
-      return Date.now() >= reset + 2 * minute ? "Missed reset during downtime" : this.source.blocked();
+      return Date.now() >= deadline ? "Reset check timed out" : this.source.blocked();
     };
     const reason = blocked();
     if (reason) return finish(reason);
@@ -194,17 +201,15 @@ export class QuotaKickoff {
     if (skip) return finish(skip);
     if (!data) return finish("No verified account reading");
     if (data.scope !== scope) return this.select(null);
-    if (!(data.observed >= reset + minute && data.observed <= Date.now() && Date.now() - data.observed < minute)) return finish("Stale reading");
+    if (!(data.observed >= reset + (initial ? 0 : minute) && data.observed <= Date.now() && Date.now() - data.observed < minute)) return finish("Stale reading");
     this.observe(data);
     if (data.state === "active" || this.pending()?.reset) return finish("Window already started");
-    const left = Math.round((data.weekLeft ?? 0) * 10000) / 10000;
-    if (!(left >= MIN_QUOTA_HEADROOM && left <= 1)) return finish("Weekly reserve unavailable");
-    if (!this.source.sendIncludedOnly || row.enabled !== 2) return finish("Checked · no prompt");
-    if (data.includedOnly !== true) return finish("Included usage unconfirmed");
-    if (data.state !== "idle") return finish("Idle window unconfirmed");
+    if (row.enabled !== 2) return finish("Checked · no prompt");
+    if (!data.includedOnly) return finish("Included usage unconfirmed");
+    if (data.state !== "idle" || !this.source.send) return finish("Idle window unconfirmed");
     const sentAt = Date.now();
     try {
-      const tokens = await this.source.sendIncludedOnly("Reply only OK", scope, () => !blocked() && !this.pending()?.reset);
+      const tokens = await this.source.send("Reply only OK", scope, () => !blocked() && !this.pending()?.reset);
       if (this.stopped || this.pending()?.scope !== scope) return;
       // Percentage can round to zero on a tiny turn. Wait past the moving-reset
       // tolerance for a single confirmation read. Never repeat the model turn.

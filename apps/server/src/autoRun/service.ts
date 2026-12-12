@@ -52,8 +52,6 @@ import {
   type TurnSink
 } from "./runner.js";
 
-/** Below this share of Claude's 5-hour window the review does not run (and nothing merges). */
-const REVIEW_MIN_CLAUDE_LEFT = 0.3;
 const REVIEW_TIMEOUT_MS = STAGE_BUDGETS.review.timeMs;
 
 /**
@@ -193,7 +191,7 @@ function quotaView(r: QuotaReading | undefined, slot: number, now: Date): AutoRu
     return { at: r.at, headroomPercent: Math.round(left * 100), limiting: window, resetsAt: past ? null : resetsAt, belowMinimum: Boolean(blocking), neededPercent: Math.round((blocking?.min ?? MIN_QUOTA_HEADROOM) * 100) };
   }
   const resetsAt = r.windows.find((w) => w.window === r.limiting)?.resetsAt ?? null;
-  return { at: r.at, headroomPercent: Math.round(r.headroom * 100), limiting: r.limiting, resetsAt, belowMinimum: r.headroom < MIN_QUOTA_HEADROOM, neededPercent: MIN_QUOTA_HEADROOM * 100 };
+  return { at: r.at, headroomPercent: Math.round(r.headroom * 100), limiting: r.limiting, resetsAt, belowMinimum: r.headroom <= MIN_QUOTA_HEADROOM, neededPercent: MIN_QUOTA_HEADROOM * 100 };
 }
 
 export interface AutoRunAccountView {
@@ -491,8 +489,8 @@ export class AutoRunService {
     const claude = this.opts.claudeReviewAdapter?.();
     if (!claude || claude.stub) return { unavailable: "no Claude adapter in this hub" };
     const capacity = this.opts.accounts?.claudeFiveHourLeft();
-    if (capacity && capacity.left < REVIEW_MIN_CLAUDE_LEFT) {
-      return { unavailable: `Claude's 5-hour quota is at ${Math.round(capacity.left * 100)}% (needs ${REVIEW_MIN_CLAUDE_LEFT * 100}%)` };
+    if (capacity && capacity.left <= 0) {
+      return { unavailable: "Claude has exhausted its 5-hour quota" };
     }
     if (!(await claude.available().catch(() => false))) return { unavailable: "Claude is not available" };
     const model = req.model ?? "sonnet";

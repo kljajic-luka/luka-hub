@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-12T18:44:51.000Z
+Updated: 2026-12-12T18:53:00.000Z
 
 ## Done
+- **Quota kickoff (2026-12-12, `fix/claude-clock`)** ADR 0059 restores opt-in starts on Claude, dedicated Codex Plus and active Gemini. Auto-runs use remaining quota until exhausted.
 - **Changes slice 2 (2026-12-12, `feat/changes-s2`)** One Uncommitted revision, folded rows, separate staging and guarded actions. Temporary trees only. See `docs/research/2026-12-12-ux-changes-view/slice-2.md`.
 - **Changes slice 1 (2026-12-12, `test/changes-s1-verify`)** Four Chrome contradictions. Frozen 149 ms, live 78 ms p95 for 25 files. ADR 0058. Stopped before production storage and UI.
-- **Switch like one agent (2026-12-12, `feat/switch-like-one-agent`):** agents plan slice b, ADR 0057. Decision brief (6,000 tokens), warm return per engine with a delta, "Send and continue on" on the card, one timeline line with View brief. Rehearsed with real Claude and Codex.
 
 Older entries and full text: `docs/archive/state-log.md`
 
