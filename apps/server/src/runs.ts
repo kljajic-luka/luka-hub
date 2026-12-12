@@ -1,3 +1,4 @@
+import { trimActivity } from "@luka-ai-hub/core/activity";
 import { randomUUID } from "node:crypto";
 import {
   appendProgressText,
@@ -102,7 +103,7 @@ export function upsertRunActivity(
       return;
     }
     list.push({ kind: "thinking", title: ev.text.slice(0, 1600), startedAt: now });
-    if (list.length > maxItems) list.splice(0, list.length - maxItems);
+    trimActivity(list, maxItems);
     return;
   }
 
@@ -144,7 +145,7 @@ export function upsertRunActivity(
       ...(ev.toolDurationMs !== undefined ? { durationMs: ev.toolDurationMs } : {}),
       ...(ev.toolOutput ? { outputPreview: ev.toolOutput } : {})
     });
-    if (list.length > maxItems) list.splice(0, list.length - maxItems);
+    trimActivity(list, maxItems);
   }
 }
 

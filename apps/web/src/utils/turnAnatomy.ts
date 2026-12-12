@@ -1,18 +1,7 @@
 import type { AgentActivityItem } from "../types.ts";
 
-/**
- * Turn anatomy (ADR 0048 C1, report 5.3): what an agent turn shows above and below its prose.
- *
- *   ▸ Thought for 12s                          (thinking, folded)
- *   ▸ Explored 8 files · Ran 3 commands         (every tool step, folded)
- *   ! Bash failed · npm test                     (a failed step, never folded)
- *   ✎ ci.yml +12 −3   ✎ src/cache.ts +40 −8     (edit chips)
- *   …prose, never folded…
- *   Worked for 4m 12s · 11:42 · 2 files +52 −11      Review changes
- *
- * Density (⌃O, remembered per thread): Summary hides the thinking and activity rows,
- * Normal folds them, Verbose opens them. Prose and errors show in every density.
- */
+import { classifyStep, checkName, unresolvedFailures } from "@luka-ai-hub/core/activity";
+export { classifyStep, type StepKind } from "@luka-ai-hub/core/activity";
 
 export type Density = "summary" | "normal" | "verbose";
 export const DENSITIES: readonly Density[] = ["summary", "normal", "verbose"];
@@ -74,46 +63,26 @@ export function writeDensity(threadId: string, density: Density, store = storage
 
 // ---- tool classification ----
 
-const READ_TOOL = /^(?:read|view)(?:$|[_ -](?:file|files|code|text|file_outline))/i;
-const SEARCH_TOOL = /^(?:glob|grep|ls|find|search|list)(?:$|[_ -])/i;
-const WEB_TOOL = /^(?:web[_ -]?(?:fetch|search)|fetch|browse)/i;
-const EDIT_TOOL = /(?:^|[_ -])(?:edit|write|replace|patch|create|delete|multi_?edit|notebook_?edit|str_replace)(?:$|[_ -])|^(?:edit|write|multiedit|notebookedit|apply_patch|str_replace_based_edit_tool)/i;
-const COMMAND_TOOL = /^(?:bash|shell|terminal|(?:run|execute)[_ -]command|command)$/i;
-const PLAN_TOOL = /^(?:todo_?write|update_?plan|todo)$/i;
-const GIT_INSPECTION = /^git\s+(?:status|diff|log|show|branch)(?:\s|$)/i;
-
-export type StepKind = "read" | "search" | "edit" | "command" | "web" | "plan" | "other";
-
-export function classifyStep(item: AgentActivityItem): StepKind {
-  const title = item.title.trim();
-  const detail = item.detail?.trim() ?? "";
-  if (READ_TOOL.test(title)) return "read";
-  if (SEARCH_TOOL.test(title)) return "search";
-  if (PLAN_TOOL.test(title)) return "plan";
-  if (COMMAND_TOOL.test(title)) {
-    return GIT_INSPECTION.test(detail) && !/[;&|><`$\n]/.test(detail) ? "search" : "command";
-  }
-  if (WEB_TOOL.test(title)) return "web";
-  if (EDIT_TOOL.test(title)) return "edit";
-  return "other";
+function safeObject(detail?: string) {
+  if (!detail || !/^[\w./@-]+$/.test(detail)) return "";
+  return detail.split("/").slice(-2).join("/").slice(0, 64);
 }
 
-/**
- * The running step in user words for the waiting line (report 5.5 microcopy: plain verb +
- * object): "Reading package.json", "Running npm test", "Editing src/cache.ts".
- */
+function commandLabel(item: AgentActivityItem) {
+  if (!checkName(item)) return "command";
+  return item.detail!.trim().match(/^(?:(?:npm|pnpm|yarn|bun) (?:run )?|npx )?(?:node --test|vite build|[\w-]+)/)?.[0] ?? "command";
+}
+
 export function stepPhrase(item: AgentActivityItem): string {
-  const detail = (item.detail ?? "").split("\n")[0]!.trim();
-  const short = detail.length > 48 ? `${detail.slice(0, 47)}…` : detail;
-  const file = detail.split(/\s+/)[0]?.split(/[\\/]/).filter(Boolean).slice(-2).join("/") ?? "";
+  const file = safeObject(item.detail);
   switch (classifyStep(item)) {
-    case "read": return file ? `Reading ${file}` : "Reading files";
-    case "search": return short ? `Searching ${short}` : "Searching the code";
-    case "edit": return file ? `Editing ${file}` : "Editing files";
-    case "command": return short ? `Running ${short}` : "Running a command";
+    case "read": return `Reading ${file || "files"}`;
+    case "search": return item.detail?.startsWith("git ") ? "Inspecting Git" : "Searching the code";
+    case "edit": return `Editing ${file || "files"}`;
+    case "command": return checkName(item) ? `Running ${commandLabel(item)}` : "Running a command";
     case "web": return "Searching the web";
     case "plan": return "Updating the plan";
-    default: return short ? `${item.title} ${short}` : item.title;
+    default: return "Using a tool";
   }
 }
 
@@ -139,7 +108,7 @@ export function summarizeActivity(activity: readonly AgentActivityItem[]): Activ
   let readsWithoutPath = 0;
   const s: ActivitySummary = {
     toolCount: 0, filesRead: 0, searches: 0, commands: 0, edits: 0, web: 0, other: 0,
-    hasThinking: false, thinkingMs: null, failed: [], current: null
+    hasThinking: false, thinkingMs: null, failed: unresolvedFailures(activity), current: null
   };
   for (const item of activity) {
     if (item.kind === "thinking") {
@@ -150,7 +119,6 @@ export function summarizeActivity(activity: readonly AgentActivityItem[]): Activ
     const kind = classifyStep(item);
     if (kind === "plan") continue;
     s.toolCount += 1;
-    if (item.status === "error") s.failed.push(item);
     if (item.status === "running") s.current = item;
     if (kind === "read") {
       const path = item.detail?.trim().split(/\s+/)[0];
@@ -181,7 +149,7 @@ export function activityLine(s: ActivitySummary): string {
   if (s.edits) parts.push(`Edited ${plural(s.edits, "file")}`);
   if (s.web) parts.push(`Read ${plural(s.web, "web page")}`);
   if (s.other) parts.push(`Used ${plural(s.other, "other tool")}`);
-  return parts.join(" · ") || plural(s.toolCount, "step");
+  return parts.join(" · ") || "Activity";
 }
 
 /** "4m 12s", "42s", "1h 3m". Never negative. */
@@ -204,8 +172,12 @@ export function thoughtLabel(s: ActivitySummary, thinkingNow: boolean): string {
 
 /** One line per failed step: "Bash failed · npm test". */
 export function failedStepLine(item: AgentActivityItem): string {
-  const detail = item.detail?.trim().split("\n")[0];
-  return detail ? `${item.title} failed · ${detail}` : `${item.title} failed`;
+  const kind = classifyStep(item);
+  if (kind === "command") return checkName(item) ? `${commandLabel(item)} failed` : "Command failed";
+  if (kind === "read") return `Could not read ${safeObject(item.detail) || "file"}`;
+  if (kind === "search") return "Search failed";
+  if (kind === "edit") return `Could not edit ${safeObject(item.detail) || "file"}`;
+  return "Tool failed";
 }
 
 export interface FooterFile {
@@ -231,7 +203,7 @@ export function runFooterParts(opts: {
       : span ? `Worked for ${span}` : "Finished";
   const add = files.reduce((n, f) => n + (f.additions || 0), 0);
   const del = files.reduce((n, f) => n + (f.deletions || 0), 0);
-  const checks = opts.checks ?? [];
+  const checks = opts.kind === "finished" ? opts.checks ?? [] : [];
   const checksOk = checks.length > 0 && checks.every((c) => c.status === "passed");
   const failedChecks = checks.filter((c) => c.status !== "passed");
   return {

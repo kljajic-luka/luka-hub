@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { clock, stallSpan, waitingLine, type WaitingInput } from "../src/utils/waitingTimeline.ts";
 
 const SENT = 1_000_000;
-const base = (over: Partial<WaitingInput> = {}): WaitingInput => ({ sentAt: SENT, now: SENT, stepCount: 0, agentName: "Claude Code", ...over });
+const base = (over: Partial<WaitingInput> = {}): WaitingInput => ({ sentAt: SENT, now: SENT, agentName: "Claude Code", ...over });
 
 /**
  * Walks a fixture the way the component does (re-asking at `nextAt`, or when an event
@@ -19,7 +19,7 @@ function timeline(firstEventMs: number, endMs: number, opts: { replyMs?: number 
       firstEventAt: arrived ? SENT + firstEventMs : undefined,
       lastEventAt: arrived ? SENT + ms : undefined,
       progressVisible: arrived,
-      stepCount: 0
+
     }));
   };
   let ms = 0;
@@ -69,25 +69,25 @@ describe("waiting timeline (ADR 0048 C4, report 5.5)", () => {
 
   it("70 s fixture: the stall is named at 60 s", () => {
     const t = timeline(70_000, 70_000);
-    const stall = t.find(([, text]) => text.startsWith("Still waiting"));
-    expect(stall).toEqual([60_000, "Still waiting on the model · 1m 00s"]);
-    expect(t.find(([ms]) => ms === 62_000)?.[1]).toBe("Still waiting on the model · 1m 02s");
+    const stall = t.find(([, text]) => text.startsWith("No update"));
+    expect(stall).toEqual([60_000, "No update for 1m 00s"]);
+    expect(t.find(([ms]) => ms === 62_000)?.[1]).toBe("No update for 1m 02s");
     expect(t.at(-1)).toEqual([70_000, "Working · 1:10"]);
   });
 
-  it("names the running step, stays quiet while progress shows, counts steps after 10 s; never a percentage", () => {
+  it("names the running step, stays quiet while progress shows, counts only plan goals; never a percentage", () => {
     const first = SENT + 1_500;
-    expect(waitingLine(base({ now: SENT + 3_000, firstEventAt: first, lastEventAt: SENT + 2_900, step: "Reading package.json", stepCount: 2 })).text).toBe("Reading package.json");
+    expect(waitingLine(base({ now: SENT + 3_000, firstEventAt: first, lastEventAt: SENT + 2_900, step: "Reading package.json" })).text).toBe("Reading package.json");
     expect(waitingLine(base({ now: SENT + 3_000, firstEventAt: first, lastEventAt: SENT + 2_900, progressVisible: true })).kind).toBe("none");
     expect(waitingLine(base({ now: SENT + 3_000, firstEventAt: first, lastEventAt: SENT + 2_900 })).text).toBe("Working");
-    const long = waitingLine(base({ now: SENT + 42_300, firstEventAt: first, lastEventAt: SENT + 42_000, step: "Running npm test", stepCount: 12 }));
-    expect(long.text).toBe("Working · 0:42 · Running npm test · 12 steps");
+    const long = waitingLine(base({ now: SENT + 42_300, firstEventAt: first, lastEventAt: SENT + 42_000, step: "Running npm test", plan: "2 of 4" }));
+    expect(long.text).toBe("Running npm test · 2 of 4 · 0:42");
     expect(long.text).not.toMatch(/%|ETA|left/);
     expect(long.nextAt).toBe(SENT + 43_000);
   });
 
   it("counts the stall from the last model event, not the send", () => {
-    const line = waitingLine(base({ now: SENT + 130_000, firstEventAt: SENT + 2_000, lastEventAt: SENT + 68_000, stepCount: 3 }));
-    expect(line.text).toBe("Still waiting on the model · 1m 02s");
+    const line = waitingLine(base({ now: SENT + 130_000, firstEventAt: SENT + 2_000, lastEventAt: SENT + 68_000 }));
+    expect(line.text).toBe("No update for 1m 02s");
   });
 });

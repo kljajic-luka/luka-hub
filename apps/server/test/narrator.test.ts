@@ -242,6 +242,11 @@ describe("server Gemini Flash narrator", () => {
     });
     expect(fallback?.source).toBe("rules");
     expect(fallback?.summary).toContain("math.mjs");
+    const failed = { kind: "tool", title: "Bash", detail: "npm test -- api", status: "error" } as const;
+    expect(extractRunChecks([{ ...failed, detail: "echo test" }, { ...failed, status: "running" }])).toEqual([]);
+    expect(extractRunChecks([failed, { ...failed, status: "running" },
+      { ...failed, detail: "npm test -- web", status: "done" }])).toEqual([{ label: "Tests", status: "failed" }]);
+    expect(extractRunChecks([failed, { ...failed, status: "done" }])).toEqual([{ label: "Tests", status: "passed" }]);
     expect(extractRunChecks([{ kind: "tool", title: "Bash", detail: "npm run lint", status: "done" }])).toEqual([
       { label: "Lint", status: "passed" }
     ]);
