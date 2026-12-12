@@ -1,7 +1,7 @@
 # 0047. Tidy up v2: an intent compiler that keeps curiosity
 
 - Date: 2026-12-11
-- Status: Accepted, slice 1 built (intent card and mode/ambition chip); slices 2 and 3 not built
+- Status: Accepted, slice 1 built (intent card and mode/ambition chip). Decisions 6, 7 and 9 amended and slices 2 and 3 replaced by [ADR 0061](0061-tidy-up-clean-words-code-frame.md) on 2026-12-12
 - Deciders: Luka (12 interactive answers across three brainstorm rounds), Claude Code
 - Builds on: ADR 0038 (Tidy up on any prompt), ADR 0021 (voice tidy)
 - Research notes and slice 1 kickoff: [docs/ideas/2026-12-11-tidy-up-v2-research-and-kickoff.md](../ideas/2026-12-11-tidy-up-v2-research-and-kickoff.md)

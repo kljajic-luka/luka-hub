@@ -1,0 +1,218 @@
+# Tidy up v3: the model cleans your words, code builds the frame
+
+**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). No code is written yet.**
+
+- Date: 2026-12-12
+- Author: Claude Code (Fable 5.2) with Luka, nine interactive decisions
+- Sources: [report](../research/2026-12-12-ux-tidy-up-prompts/report.md), [TU ledger](../research/2026-12-12-ux-tidy-up-prompts/ledger.md), [ADR 0047](../adr/0047-tidy-up-intent-compiler.md), [v2 notes](2026-12-11-tidy-up-v2-research-and-kickoff.md)
+- Decision record: ADR 0061, which amends ADR 0047 decisions 6, 7 and 9.
+
+| Today | After this plan |
+| --- | --- |
+| Two to three blind model calls. Median 15 s before the box changes. | One streamed call. First words in about 1 s, done in about 3 s for a normal prompt. |
+| A model rewrites the whole text and writes the stance and ambition lines. | The model only cleans your words. Code adds the frame as chips you can drop. |
+| Context is two Markdown excerpts and file names. | A code-built index resolves "the reading edge ADR" to a real, current file. |
+| A warning line when a number or path is lost. | A chip with one-tap Restore, also for a lost "never". |
+| May block with 1 to 3 questions. | Never blocks. Up to 3 optional chips with defaults. |
+
+## Evidence and limits
+
+Read at `d54b1d9`: `apps/server/src/promptTidy.ts`, `voiceTidy.ts`, the `/api/prompt/tidy` route, `apps/web/src/utils/promptTidy.ts`, `TidyPanel.tsx`, `ops/eval-tidy.mjs`.
+
+- **Today's speed (measured, your usage log, 10 to 11 Dec).** Card pass (Haiku): median 5.7 s over 10 runs. Rewrite pass (Sonnet): median 10.0 s, slow end 16 to 18 s, over 19 runs. Nothing streams.
+- **New path speed (measured, 12 Dec, this Mac, 3 runs each, one 900-character sample).** Through the unmodified `claude` CLI on the personal login, with `--system-prompt` replacing Claude Code's default prompt: Sonnet at low effort gave first words in 0.8 to 1.1 s and finished in 2.8 to 3.0 s. Haiku gave 1.1 to 1.2 s and 2.6 to 2.8 s. Today's flags gave 2.7 to 6.2 s and 4.2 to 7.4 s. Not yet measured: the same call through the hub server, a cold cache after a long pause, and long input.
+- **Corpus (measured).** 176 Markdown files, 3.2 MB, about 800k tokens. 8 have frontmatter. 45 of 59 ADRs have a `- Status:` line. Caching the whole corpus is out.
+- **Quality (not measured).** The private set has 10 prompts and no ratings. Nothing yet proves that Sonnet keeps every hedge and every "never". The code guard is the only protection until slice 5.
+- **Where the report did not fit.** It was written without ADR 0047 or the code. Its "never add a done check" rule contradicts ADR 0047 decision 1. Its paid API key clashes with killed idea ki-2026-006 and ADR 0051 decision 4b. Its iOS PWA microphone section does not apply, because the hub has a native iOS app and a local whisper server. Its reversible review already exists and is kept.
+
+## Decisions
+
+| # | Topic | Luka's decision | Notes |
+| --- | --- | --- | --- |
+| 1 | Core job | **Clean words plus a code frame.** The model cleans your own words, nearly lossless. Code adds stance, ambition and references. | Amends ADR 0047 decision 6. Decisions 1 to 5 and 8 stay; code now does the adding. |
+| 2 | Engine | **Claude subscription, Sonnet as the default**, low effort, own short system prompt. | Recommended was Haiku. Cost of this pick: each tidy draws on the same 5-hour window as agent turns. Amends ADR 0047 decision 7. $0 extra. |
+| 3 | Grounding | **Code shortlists, the same call confirms.** An FTS5 index per workspace. Exact hits are instant. Vague mentions are picked by the model from code's top 8 and checked by code. | No hand-written frontmatter or aliases. |
+| 4 | Questions | **Up to 3 optional chips with defaults.** Never blocking. | Recommended was reference and clash chips only. Amends ADR 0047 decision 9 (2026-12-11), which limited asking to blockers in execute mode. |
+| 5 | Review UI | **Stream in place, frame row below.** Original and Tidied toggle, Undo and Esc as today. Diff only on demand. | Send stays the one primary action. |
+| 6 | Long input | **Restructure on request.** The clean pass never reorganizes. | One extra Sonnet call, only when tapped. |
+| 7 | Voice | **One pipeline, started by your press.** The old voice tidy is retired. The index feeds whisper a short word list. | Auto-clean was turned down: it would send a raw transcript to a cloud engine without a press. |
+| 8 | Learning | **Log now, learn later.** | Local only, in `.hub/hub.sqlite`. |
+| 9 | Order | **Build first, measure after.** | Recommended was a small eval set first. Risk accepted: no baseline until slice 5. |
+
+### Defaults approved with the plan
+
+1. A question chip never tries to settle a doubt you voiced yourself. Your hedges go to the agent in your words (ADR 0047 decision 4).
+2. A question chip you do not tap goes to the agent as an open question with "ask me before acting on this". Its default is not silently assumed.
+3. In the thread, your sent message shows your words. The frame sits behind a "Frame" disclosure on the same message.
+4. Secret-shaped strings are masked before the model call and put back after it.
+
+## Pipeline
+
+```text
+press
+  |  0 ms     snapshot, box read-only and dimmed
+  v
+pre-pass (code, a few ms)
+  |          mask secrets; pull literals and negation words;
+  |          exact reference hits -> chips now; FTS5 top 8 -> shortlist
+  v
+one streamed Sonnet call (subscription, low effort, no tools)
+  |  ~1 s    cleaned words stream into the box
+  |  ~3 s    trailer: kind, ambition, picked references, up to 3 questions
+  v
+guard (code, at stream end)
+  |          literals, negations, length, unknown paths -> chips with Restore
+  v
+frame (code, instant)
+  |          stance and ambition lines, References, Decided, Open
+  v
+you edit, tap chips, Send      -> log row
+```
+
+**Index (per workspace, code).** A `tidy_index` FTS5 table in `node:sqlite`, in the style of `packages/core/src/brain/brainFts.ts`. One row per tracked file: path, title from the H1, ADR number, status from the `- Status:` line, a superseded flag, and the first paragraph for Markdown. Rebuilt by content hash when files change. Zero-width and bidi characters are stripped at index time. Nothing is embedded.
+
+**Pre-pass.** Literals are numbers, versions, paths, code spans, links and ADR ids (today's `mustKeepTokens` and `extractPaths`, kept). Negation words are new: not, never, don't, no, without, avoid, stop, and the Serbian ne, nikad, nemoj, bez. Exact hits are an ADR number or a file name you typed. Everything else goes to FTS5 for a shortlist of 8 lines (path, title, status).
+
+**The call.** Through the Claude adapter, so the sign-in guard and env scrub still apply. Flags: `--system-prompt` with the Tidy up prompt, `--tools ""`, `--strict-mcp-config`, `--no-session-persistence`, model `sonnet`, effort `low`. Not `--bare`, so ADR 0051 decision 4 holds. The system prompt is fixed text, so the CLI's own cache hits. The user turn carries the shortlist, a recent-thread excerpt capped at 1,500 characters, and `<raw_message>` last. All of it is marked as data.
+
+**Clean rules (the system prompt, in short).** Keep every idea, hedge, question, name, number and negation in your words and your language. Remove fillers and abandoned starts. Resolve a self-correction to the final intent only when it is clearly a replacement; otherwise keep both. Fix a misheard word only when the shortlist or the thread makes it certain. Add nothing. Do not answer. No headings. Clear input comes back unchanged.
+
+**Trailer.** After the text, one sentinel line and one compact JSON object: `kind`, `ambition`, `refs` (what you said and which shortlist line it means), `questions` (at most 3, each with 2 or 3 options and one default). The client never shows the sentinel. Code drops any reference that is not in the shortlist, does not exist, or is superseded; a superseded match becomes a "superseded" chip instead.
+
+**Guard.** Runs in code when the stream ends. A literal missing from the cleaned text, or fewer negation words than the original, becomes a chip naming it. Restore puts your original sentence back in place. A cleaned text under 60% of the original length gets a "Shortened a lot" chip. A path in the output that is in neither your text nor the index is flagged. There is no repair call.
+
+**Frame.** Code composes it from the existing `STANCE_LINES` and `AMBITION_LINES`, plus References, Decided (tapped answers) and Open (untapped questions and unresolved references). It is rendered for the thread's agent at send time, per ADR 0047 decision 3: tagged sections for Claude Code, a terser inline form for Antigravity and Codex. Changing the kind chip, the ambition or the agent re-renders the frame with no model call.
+
+**Restructure.** Offered at about 150 words or more. One Sonnet call at medium effort groups your points under short headings, merges repeats and adds nothing. The same guard runs. The toggle gains a third state.
+
+**Voice.** A voice note lands in the box as raw text from the local whisper server. The same Tidy up handles it on your press. `/api/voice/tidy` and its prompt are removed. Whisper's `--prompt` gets a ranked word list from the index, tested at 0, 20 and 100 terms because long lists cause false hits.
+
+**Removed.** The intent card call, the repair call, the blocking questions phase, the elapsed-time spinner, the second voice prompt.
+
+## Model and cost
+
+| Step | Model | When | Expected time |
+| --- | --- | --- | --- |
+| Clean | Sonnet, low effort | Every tidy | First words about 1 s, done about 3 s per 900 characters (measured) |
+| Restructure | Sonnet, medium effort | On tap, long input | 5 to 8 s, streamed (estimate) |
+| Frame, guard, chips | Code | Always | Instant |
+
+- **Money:** $0 extra. No API key. Every call runs on the personal Claude login through the unmodified CLI.
+- **Quota:** each clean is roughly 3k tokens in (mostly cached) and 250 to 300 out per 900 characters. It is recorded as `prompt_tidy` so the usage view shows Tidy up's share of the window.
+- **Long input:** output is about as long as input. From the measured rates (Sonnet about 130 tokens a second, Haiku about 180), an 8,900-character note streams for about 18 s on Sonnet. It is visible from the first second.
+- **Fallback, in order:** Claude Sonnet, Claude Haiku, Antigravity's fast model, then fail open. Fail open means your text is untouched and the frame holds only what code found.
+- **Budgets:** first words within 1.5 s median and 3 s at the slow end. No first word by 4 s moves to the next runner once. The clean call is capped at 30 s, down from 180 s.
+- **No pre-warm in slice 1.** If the first tidy after a long pause is slower than 2.5 s to first words, we decide then whether a focus pre-warm is worth its quota.
+
+## UI behavior
+
+```text
++----------------------------------------------+
+| The tidy thing feels slow. Could we make it  |
+| stream into the box? I don't know if Haiku   |   streams in place,
+| is good enough for that though. Don't touch  |   dimmed until final
+| the voice tidy.                              |
++----------------------------------------------+
+ [Plan · solid v] [promptTidy.ts x] [voiceTidy.ts x]
+ [Dropped: "never"  Restore]  [Stream where?  In the box v]
+ [Original | Tidied]   Undo                    [ Send ]
+```
+
+- **Press.** ⌘⇧U or the button. Within 100 ms the button shows a pressed state and the box dims and becomes read-only. One status line says "Cleaning". No spinner unless nothing arrives for 3 s.
+- **Stream.** Cleaned words replace the box content as they arrive. Esc or Cancel brings back your exact text.
+- **Frame row.** One row under the box, two on the phone at most. Order: kind chip, guard chips, question chips, reference chips, Restructure. At most 3 chips that want a tap are visible; the rest fold into "+2".
+- **Kind chip.** `Plan · solid`. Changing it is instant.
+- **Reference chips.** File or ADR name with an x. "Which one?" appears when two docs match, with the candidates as options.
+- **Guard chips.** Attention color plus an icon and plain text, never color alone. One tap restores.
+- **Question chips.** Question and its default. Tap to pick another option or "Use defaults" for all.
+- **What gets sent.** A disclosure shows the exact frame text that will follow your words.
+- **Changes on demand.** "Show changes" opens a read-only view with removed words struck through. The box itself stays a plain text field.
+- **Kept from today.** Original and Tidied toggle that keeps edits to both, Undo, the "you kept typing" protection, never auto-send, Send never blocked.
+- **Failure.** Your text stays. One plain line says what happened. Retry is offered.
+- **Native iOS composer.** Text reaches the native field through the existing `postNativeComposerText` bridge. Updates are batched to about 12 a second. If the native field flickers or the caret jumps on a real iPhone, iOS shows the status line and the text lands whole after about 3 s.
+- **Accessibility.** One live region. Streamed words are not announced. One announcement at the end: "Tidied. 2 things to check." Chips are buttons with 44 pt targets. Reduced motion needs no change, because nothing animates beyond the existing rise.
+
+## Log and eval set
+
+**Log (slice 1).** A `tidy_runs` table, local only: raw text, cleaned text, what was sent, chips shown and dropped, guard hits and restores, answers, time to first words, total time, and the outcome (sent as is, edited, undone). A weekly line reports three numbers: sent-as-is rate, undo rate, median first words.
+
+**Eval (slice 5).**
+
+- **Set:** the 10 prompts in `.hub/tidy-eval/`, about 20 more taken from `tidy_runs`, and about 15 written to attack known failures: negations, numbers and versions, self-corrections, Serbian fragments, misheard identifiers, a request that clashes with an accepted ADR, a mention of a superseded ADR, pasted code, a secret.
+- **Code checks, in vitest:** no lost literal, no lost negation, no unknown path, length within 60 to 105% of the original, no preamble, sentinel parsed.
+- **Judge:** pairwise, new against the previous prompt version, both orders, a flip counts as a tie (ADR 0047 decision 10). One question per failure mode: dropped hedge, added requirement, flattened tone.
+- **Gate from slice 5 on, for any prompt or model change:** zero lost literals or negations across the set, no net pairwise loss, median first words within 1.5 s.
+- **Tool:** vitest and `ops/eval-tidy.mjs`. No promptfoo.
+- **Dropped from the report:** the four-way strategy comparison and the two-week raw-versus-tidied A/B. The live log replaces them.
+
+## Phases
+
+One slice per session and pull request. Each ends with typecheck, lint, test and build.
+
+| Slice | Scope | Done when | Stop here if |
+| --- | --- | --- | --- |
+| 1. Server | Adapter option for a replacement system prompt. Streaming endpoint. Clean prompt and trailer parser. Guard with negations. `tidy_runs`. Unit tests. The old endpoint stays. | A script streams a tidy through the hub and prints first-word and total times for the 10-prompt set. | Median first words through the server is over 1.5 s, or the guard fires falsely on more than 2 of the 10 prompts. |
+| 2. Composer | Stream in place on web and iOS. Frame row with the kind chip and guard chips. Restore. Toggle and Undo on the new state. Show changes. Voice notes use the same button; `/api/voice/tidy` removed. | Craft checks pass at 1440 and 390 px, and a real iPhone run shows no flicker. | The native field flickers and the land-whole fallback also feels wrong. |
+| 3. Grounding | `tidy_index`. Exact and shortlist references. Reference and "Which one?" chips. References block. Frame rendered per agent. Whisper word list. | "The reading edge ADR" resolves to the right file on the Hub and Rhythm workspaces. | More than 1 in 5 picked references is wrong on the set's reference cases. |
+| 4. Questions and Restructure | Question chips with defaults, Decided and Open lines. Restructure action and third toggle state. | Both work from the phone with one thumb. | You dismiss question chips unanswered on most tidies in the first week (from the log). |
+| 5. Eval and gate | The set, code checks, pairwise judge, weekly numbers. Clash chips, checked against the set. Ledger rows updated. | The gate runs in one command and blocks a deliberately bad prompt. | Clash chips are wrong more than 1 in 5 times; they stay off. |
+
+## Ledger and ADR changes
+
+| Row | Outcome |
+| --- | --- |
+| TU01 | Build with a change: clean only, frame by code (slice 1). |
+| TU02 | Moved after the build (slice 5). Strategy comparison and A/B rejected. |
+| TU03 | Build (slice 1), vocabulary hints in slice 3. |
+| TU04 | Build with a change: FTS5 index and a shortlist of 8, no document bodies in the call. Whole-corpus caching rejected (about 800k tokens). |
+| TU05 | Rejected: no Messages API key (ki-2026-006, ADR 0051 decision 4b). Sonnet on the subscription instead. |
+| TU06 | Rejected: no fixed Task and Requirements shape. "The model adds nothing" is kept. |
+| TU07 | Build (slices 1 and 2). |
+| TU08 | Build (slice 2). |
+| TU09 | Build (slice 4). |
+| TU10 | Build last, behind the eval (slice 5). |
+| TU11 | Build (slice 1). |
+| TU12 | Done for the CLI path on 2026-12-12. Measured again through the server in slice 1. |
+| TU13 | Changed: the native app and local whisper already exist. Voice joins the one pipeline (slice 2). |
+| TU14 | Parked. Too slow for this speed bar. Reopen for offline use. |
+| TU15 | Build (slice 5), vitest only. |
+
+ADR 0061 records decisions 1 to 9 above. ADR 0047 carries a note: decisions 6, 7 and 9 amended, slices 2 and 3 replaced by this plan.
+
+## Slice 1 kickoff
+
+```text
+Build slice 1 of Tidy up v3 (ADR 0061) in luka-ai-hub. Read AGENTS.md, docs/LESSONS.md,
+docs/adr/0061-tidy-up-clean-words-code-frame.md and
+docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md first, then
+apps/server/src/promptTidy.ts, the /api/prompt/tidy route in apps/server/src/server.ts,
+and buildArgs in packages/core/src/adapters/claudeCodeAdapter.ts.
+
+Scope for this PR (server only, no UI):
+- Adapter: an AgentRequest option that replaces the system prompt for a side question
+  (`--system-prompt`), keeping the sign-in guard, env scrub, `--tools ""`,
+  `--strict-mcp-config` and `--no-session-persistence`. Never `--bare`.
+- A streaming endpoint (hono streamSSE) next to the current one: events for text deltas,
+  the parsed trailer, guard results and done. The current endpoint stays untouched.
+- The clean prompt (rules in the plan's Pipeline section) and a trailer parser: one
+  sentinel line, then JSON with kind, ambition, refs and questions. Strict parsing with a
+  safe fallback (no trailer means text only, kind unknown).
+- Guard in code: today's literal and path checks plus negation words (English and
+  Serbian) and the 60% length floor. No repair call. Return which sentence to restore.
+- Secret masking before the call and unmasking after.
+- A local `tidy_runs` table and one row per run. Record usage as `prompt_tidy`.
+- Runner order: Claude Sonnet low, Claude Haiku low, Antigravity fast, fail open.
+  No first word by 4 s moves on once. Cap the call at 30 s.
+- Unit tests for the parser, the guard, masking, the fallback order and the log row.
+- A script in ops/ that streams the 10 private prompts through the running hub and
+  prints first-word and total times.
+
+Not in this slice: any web or iOS change, the index and references, question chips,
+Restructure, removing /api/voice/tidy, the eval.
+
+Stop and report instead of continuing if median first words through the server is over
+1.5 s, or the guard fires falsely on more than 2 of the 10 prompts.
+
+Work on a feat/<slug> branch; run typecheck, lint, test and build; open a PR with the
+.github template.
+```
