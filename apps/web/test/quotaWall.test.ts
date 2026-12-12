@@ -81,7 +81,7 @@ describe("the out-of-usage card", () => {
       "The provider has not confirmed when this limit resets, so the hub cannot wait for it."
     ]);
     const week = card({ view: view({ window: "week", resetAt: new Date(at(9, 0, 15)).toISOString() }) });
-    expect(week.lines[0]).toMatch(/^Its weekly limit resets at \S+ 09:00\.$/);
+    expect(week.lines[0]).toMatch(/^Its weekly limit resets \S+ at 09:00\.$/);
   });
 
   it("offers no wait when nothing says when the limit resets, and says so once", () => {

@@ -205,6 +205,68 @@ export async function seedDatabase(root, dbPath, repoDir) {
   }
 }
 
+/**
+ * Out of usage and the two send hints (agents plan, slice d). Opt-in (`--guards`), because a
+ * used-up Claude reading changes what every other screenshot shows. Written before the hub
+ * starts: it reads the two usage files at startup and puts their windows on the reset clock.
+ */
+export async function seedGuards(root, dbPath, stateDir) {
+  const { HubDatabase } = await import(pathToFileURL(path.join(root, "apps", "server", "dist", "db.js")).href);
+  const db = new HubDatabase(dbPath);
+  const now = Date.now();
+  const iso = (min) => new Date(now + min * 60_000).toISOString();
+  try {
+    const cacheAt = (min, tokens) => ({
+      lastRequestAt: iso(-min), windowSec: 3300, resumed: true, cacheBreak: null,
+      first: { promptTokens: tokens, cacheReadTokens: Math.round(tokens * 0.95), cacheWriteTokens: Math.round(tokens * 0.05) }
+    });
+    const sized = (title, tokens, idleMin) => {
+      const t = db.createThread({ workspaceId: "qa-rhythm", title, activeAgent: "claude", mode: "edit", titleSource: "model" });
+      db.addMessage({ threadId: t.id, role: "user", content: `${title}: keep going from the notes in STATE.md.` });
+      db.addMessage({ threadId: t.id, role: "assistant", agent: "claude", content: "Done so far: the data shape and the first screen. Next is the empty state." });
+      db.updateThread(t.id, {
+        agentSessions: { claude: `qa-${tokens}` },
+        contextUsage: { usedTokens: tokens, contextWindow: 1_000_000, agent: "claude", model: "opus", updatedAt: iso(-idleMin) }
+      });
+      db.setThreadCache(t.id, "claude", cacheAt(idleMin, tokens));
+    };
+    // Cold and over 100k tokens: the composer offers "Fresh with brief".
+    sized("Weekly summary card", 140_000, 90);
+    // Warm and over 50k tokens: the model picker lists Thinking first.
+    sized("Lesson notes on the phone", 62_000, 3);
+
+    // A turn that stopped on Claude's session limit after it had changed a file and run the tests.
+    const wall = db.createThread({ workspaceId: "qa-rhythm", title: "Tap tempo from the keyboard", activeAgent: "claude", mode: "edit", titleSource: "model" });
+    db.addMessage({ threadId: wall.id, role: "user", content: "Let me tap the tempo on the space bar, then run the tests and write the result to NOTES.md." });
+    db.addMessage({
+      threadId: wall.id,
+      role: "assistant",
+      agent: "claude",
+      content: "",
+      metadata: {
+        model: "opus",
+        durationMs: 95_000,
+        error: "You've hit your session limit · resets 3:45pm",
+        usage: { status: "rate_limited", code: "quota_exceeded", cooldownUntil: iso(160) },
+        interruptedWork: { files: ["src/tap.ts"], moreFiles: 0, commands: [{ command: "npm test", exitCode: 0 }], earlierCommands: 0 },
+        activity: [
+          { kind: "tool", title: "Edit", detail: "src/tap.ts", status: "done" },
+          { kind: "tool", title: "Bash", detail: "npm test", status: "done" }
+        ]
+      }
+    });
+    db.threadStatus.apply(wall.id, { type: "run-finished", outcome: "error", error: "Claude is out of usage" }, iso(0));
+  } finally {
+    db.close();
+  }
+  const windows = (five, week) => [
+    { window: "5h", usedFraction: five, resetsAt: iso(160), ...(five >= 1 ? { status: "rejected" } : {}) },
+    { window: "week", usedFraction: week, resetsAt: iso(4 * 24 * 60) }
+  ];
+  write(path.join(stateDir, "claude-usage.json"), JSON.stringify({ observedAt: iso(0), status: "rejected", usingOverage: false, windows: windows(1, 0.61) }));
+  write(path.join(stateDir, "codex-usage.json"), JSON.stringify({ observedAt: iso(0), planType: "team", allowed: true, windows: windows(0.58, 0.2) }));
+}
+
 /** Signed-in account folders for A1 to A3, before the hub starts (ADR 0013 layout). */
 export function seedAccounts(stateDir) {
   for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });

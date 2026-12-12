@@ -1,4 +1,4 @@
-import type { AccountAgentId, AccountSnapshot } from "../types.ts";
+import type { AccountAgentId, AccountSnapshot, ThreadMessage } from "../types.ts";
 import { pct, windowRemaining } from "./capacity.ts";
 import { getAgentVisual } from "./format.ts";
 
@@ -92,11 +92,12 @@ export interface WallCard {
   recheckAt: number | null;
 }
 
-function clock(ms: number, now: number): string {
+/** "at 15:45" today, "Sun at 00:43" on another day. */
+function when(ms: number, now: number): string {
   const at = new Date(ms);
   const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
   const sameDay = at.toDateString() === new Date(now).toDateString();
-  return sameDay ? time : `${at.toLocaleDateString([], { weekday: "short" })} ${time}`;
+  return sameDay ? `at ${time}` : `${at.toLocaleDateString([], { weekday: "short" })} at ${time}`;
 }
 
 const limitName = (window: QuotaWallView["window"]) => (window === "week" ? "weekly limit" : "5-hour limit");
@@ -143,8 +144,8 @@ export function wallCard(input: {
   const resetLine = resetAt === null
     ? `The provider has not said when its ${limit} resets.`
     : passed
-      ? view.confirmed ? `Its ${limit} has reset.` : `Its ${limit} should have reset at ${clock(resetAt, now)} (unconfirmed).`
-      : view.confirmed ? `Its ${limit} resets at ${clock(resetAt, now)}.` : `Its ${limit} should reset at ${clock(resetAt, now)} (unconfirmed).`;
+      ? view.confirmed ? `Its ${limit} has reset.` : `Its ${limit} should have reset ${when(resetAt, now)} (unconfirmed).`
+      : view.confirmed ? `Its ${limit} resets ${when(resetAt, now)}.` : `Its ${limit} should reset ${when(resetAt, now)} (unconfirmed).`;
 
   const own = isEngine(view.agent) ? view.prompts[view.agent] : undefined;
   const onward = target ? view.prompts[target.agent] : undefined;
@@ -163,7 +164,7 @@ export function wallCard(input: {
     return {
       headline,
       lines: [
-        `The hub sends this request to ${name} at ${clock(wait.dueAt, now)}, one minute after the reset.`,
+        `The hub sends this request to ${name} ${when(wait.dueAt, now)}, one minute after the reset.`,
         "A new message in this thread cancels it."
       ],
       actions: [{ id: "cancel_wait", label: "Cancel wait", primary: false }, ...carryOn(false)],
@@ -218,4 +219,10 @@ export function wallCard(input: {
 /** Whether a failed turn gets this card: it ended on a subscription limit of one of the engines. */
 export function isQuotaWall(kind: string, agent: string | null | undefined): boolean {
   return kind === "quota" && Boolean(agent) && isEngine(agent as string);
+}
+
+/** A reply that a usage limit stopped. The turn was not stuck, so the next one carries on. */
+export function isUsageLimitStop(msg: ThreadMessage | undefined): boolean {
+  const code = msg?.metadata?.usage?.code;
+  return code === "quota_exceeded" || code === "rate_limited";
 }

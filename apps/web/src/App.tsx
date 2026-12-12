@@ -95,7 +95,7 @@ import { ColdThreadHint, useSendHints } from "./components/SendHints.tsx";
 import type { CaptureDraft } from "./components/CaptureModal.tsx";
 import { HandoffSeamBar } from "./components/HandoffSeamBar.tsx";
 import { sendTargets } from "./utils/sendTargets.ts";
-import { wallTarget } from "./utils/quotaWall.ts";
+import { isUsageLimitStop, wallTarget } from "./utils/quotaWall.ts";
 import { BatonStrip } from "./components/BatonStrip.tsx";
 import { ThreadStatePanel } from "./components/ThreadStatePanel.tsx";
 import { ChainStrip } from "./components/ChainStrip.tsx";
@@ -3036,7 +3036,8 @@ export function App() {
   const handoffKey = activeThreadId ? `${activeThreadId}:${selectedAgent}` : "";
   const handoffDraft = handoffDrafts[handoffKey];
   const handoffIntent = handoffDraft?.intent ??
-    (lastHandoffAssistant?.metadata?.error || lastHandoffAssistant?.metadata?.cancelled ? "unstick" : "continue");
+    // A turn that ran out of usage was not stuck (the hub's own rule in handoff/router.ts).
+    (!isUsageLimitStop(lastHandoffAssistant) && (lastHandoffAssistant?.metadata?.error || lastHandoffAssistant?.metadata?.cancelled) ? "unstick" : "continue");
   const showHandoff = Boolean(activeThread && !activeThread.autoRunId && isAccountAgent(selectedAgent) && (
     (lastHandoffAssistant?.agent && lastHandoffAssistant.agent !== selectedAgent) || handoffIntent !== "continue" ||
     handoffDraft !== undefined

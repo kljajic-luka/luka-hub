@@ -1011,9 +1011,7 @@ export function ModelPicker({
               <div className="menu-sep" />
             </div>
           )}
-          <div className="menu-label">
-            {snap.displayName} model{hint ? " · another one reads the thread again" : ""}
-          </div>
+          <div className="menu-label">{snap.displayName} model</div>
           {snap.modelsError && snap.models.length === 0 && (
             <p className="px-2.5 py-2 text-meta text-attention">{snap.modelsError}</p>
           )}
