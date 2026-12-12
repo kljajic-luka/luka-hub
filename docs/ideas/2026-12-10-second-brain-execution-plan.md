@@ -72,6 +72,8 @@ What changed from the plan (2026-12-12, run as unified workspace kickoff slice 3
 - Killed ideas also reach repos with their own `AGENTS.md` (global-only bundles), since agents don't read ledgers by themselves.
 - Gate: Luka approved `core.md` as is. The quick paired replay (18 past decisions, Sonnet, 3 runs per arm, option order shuffled, exact-match grading, cases and runner in the thread's outputs) gave 44/54 with the brain and 42/54 without: +3.7pp. The no-brain baseline was already 78%, so the gate cannot be met with easy cases; the misses both arms shared were the `dontAsk` call, the on-disk `STATE.md` split and Cmd+Enter while running.
 
+Luka's call on the gate (2026-12-12): go on to Slice 2 on his own read of `core.md`; Slice 5 fixes the check.
+
 Found for later slices:
 - Slice 5's replay needs harder cases (calls where a reasonable default differs from Luka's), or the +15pp gate measures the baseline, not the brain.
 - Codex reads `~/.codex/AGENTS.md` and `~/.agents/skills` natively; Antigravity runs with each account's own home folder, so it still gets the core in the prompt.
@@ -125,7 +127,7 @@ Stop here if: `/context` in Claude Code or `agy` shows `core.md` missing, trunca
 Goal: Prove alignment empirically with small data, detect belief drift within 1-2 weeks, and close remaining lesson hygiene gaps.
 
 In scope:
-1. Freeze 40 historical decision forks from `.hub/hub.sqlite` into `brain/review/eval-cases/` (15 UX/taste, 15 architectural/scope, 10 killed-idea traps) and build a blind paired replay CLI script (no-brain vs. with-brain, shuffled A/B, human-graded, exact two-sided McNemar's test + paired t-test).
+1. Freeze 40 historical decision forks from `.hub/hub.sqlite` into `brain/review/eval-cases/` (15 UX/taste, 15 architectural/scope, 10 killed-idea traps). Pick hard cases only: keep a case only if a no-brain run misses it at least once in 3 tries, so the gate measures the brain, not an easy baseline (Slice 1's 18 easy cases scored 78% without the brain; they are in the kickoff-slice-3 thread's outputs under `replay/`) and build a blind paired replay CLI script (no-brain vs. with-brain, shuffled A/B, human-graded, exact two-sided McNemar's test + paired t-test).
 2. Add 1-tap `had_preference_correction` toggle to hub threads.
 3. Add SQLite `brain_hits` (`cited_count`, `last_cited_at`) and on-disk cap/pruning checks on `docs/LESSONS.md` (`B13`).
 4. Build zero-LLM Sunday 3-number health script (re-explanation CUSUM + rolling 15-session window, rolling 20-case replay score, Brain Hygiene Ratio).
@@ -137,7 +139,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 | Slice | Status | Branch | PR | Notes |
 |---|---|---|---|---|
 | 0 | Done 2026-12-10 | `docs/second-brain-decisions` | Merged from `chore/rescue-leftover-work` | Report imported (`P01`-`P14`), primary terms verified, 6 rounds / 17 answers recorded in ADR 0042, design/seed doc, 5-slice plan, Slice 1 kickoff, `~/luka-brain` untouched |
-| 1 | Built 2026-12-12, gate not cleared | `feat/claude-guard-codex-adapter-3` (unified workspace kickoff slice 3) | luka-brain #3 + this PR | Core brain, `STATE.md` split, sanitizer, `private/` block, `<user_memory_data>`, killed ideas, Claude opt-outs; plus the compile step and `brain_fts` (ADR 0051 decision 5) and the `MEMORY.md` import. Replay: +3.7pp, not +15pp |
+| 1 | Built 2026-12-12; gate waived by Luka | `feat/claude-guard-codex-adapter-3` (unified workspace kickoff slice 3) | luka-brain #3 + this PR | Core brain, `STATE.md` split, sanitizer, `private/` block, `<user_memory_data>`, killed ideas, Claude opt-outs; plus the compile step and `brain_fts` (ADR 0051 decision 5) and the `MEMORY.md` import. Replay: +3.7pp, not +15pp |
 | 2 | Pending | - | - | Local Qwen3.5-9B (`llama-server` / `mlx-lm`), Stages 0/1/3/4, `brain_fts` FTS5, 30s Say-Back + 21d provisional |
 | 3 | Pending | - | - | Brainstorm mode prompt, Stage 5 BELIEFMEM resolver, Sunday lint + <=7-card Weekly Diff Digest |
 | 4 | Pending | - | - | Claude `--append-system-prompt-file` + compact hook + `MEMORY.md` migration, Antigravity `AGENTS.md`, Grok-Safe Pack, targeted CLI denies + `source_trust` |
