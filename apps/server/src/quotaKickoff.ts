@@ -11,8 +11,10 @@ export interface WindowCheck {
   scope: string;
   observed: number;
   reset: number | null;
+  weekly?: number | null;
   weekLeft: number | null;
   includedOnly: boolean;
+  hasCredits?: boolean;
   state: "active" | "idle" | "unknown";
 }
 
@@ -25,81 +27,111 @@ export function codexWindow(read: CodexAccountRead): WindowCheck | null {
   const week = snap?.windows.find(w => w.window === "week");
   if (!five || (snap?.planType && snap.planType !== read.planType)) return null;
   const reset = five.resetsAt ? Date.parse(five.resetsAt) : null;
+  // Zero can be rounded. Only consider it idle at a claimed boundary, when the
+  // reported reset is absent, expired, or moving in lockstep with read time.
+  const idle = five.usedFraction === 0 && (!reset || reset <= Date.now() || Math.abs(reset - Date.now() - fiveHours) < 15000);
   return {
     scope: "codex:" + createHash("sha256").update(read.accountId).digest("hex") + ":codex",
     observed: Date.now(), reset,
+    weekly: week?.resetsAt ? Date.parse(week.resetsAt) : null,
     weekLeft: week?.resetsAt && Date.parse(week.resetsAt) > Date.now() ? 1 - week.usedFraction : null,
+    hasCredits: raw.credits?.hasCredits !== false || raw.credits.unlimited !== false,
     includedOnly: read.allowed === true && raw.credits?.hasCredits === false && raw.credits.unlimited === false,
-    state: reset && reset > Date.now() && five.usedFraction > 0 ? "active" : "unknown"
+    state: idle ? "idle" : reset && reset > Date.now() ? "active" : "unknown"
   };
 }
 
-interface Pending { scope: string; reset: number | null; through: number; result: string | null }
-interface Source {
-  read(): Promise<WindowCheck | null>;
-  blocked(): string | null;
-  // No production provider currently proves idle and guarantees subscription-only isolation.
-  send?: (prompt: "Reply only OK") => Promise<void>;
+interface Pending {
+  scope: string;
+  enabled: number;
+  reset: number | null;
+  weekly: number | null;
+  activity: number;
+  through: number;
+  result: string | null;
 }
 
-/** One selected pool. The high-water mark survives disable, sign-out and process loss. */
+export interface KickoffSource {
+  provider: string;
+  read(reset: number): Promise<WindowCheck | null>;
+  blocked(): string | null;
+  send?: (prompt: "Reply only OK", scope: string, stillEligible: () => boolean) => Promise<void | number>;
+}
+
+const next = (row?: Pending) => Math.min(row?.reset ?? Infinity, row?.weekly ?? Infinity);
+
+/** One selected account and pool per provider. Retain claims when a login is disabled. */
 export class QuotaKickoff {
   private timer?: NodeJS.Timeout;
   private stopped = false;
   private due = Infinity;
+  private readonly provider: string;
 
-  // The existing server heartbeat can notice a wall-clock jump while Node timers
-  // were suspended. No timer, DB access or network request added to idle ticks.
-  reconcileWake() {
-    if (Date.now() >= this.due) this.arm();
-  }
-
-  constructor(private db: DatabaseSync, private source: Source) {
+  constructor(private db: DatabaseSync, private source: KickoffSource) {
+    this.provider = source.provider;
     db.exec(`CREATE TABLE IF NOT EXISTS quota_kickoff (
       scope TEXT PRIMARY KEY, enabled INTEGER NOT NULL, reset INTEGER,
       through INTEGER NOT NULL DEFAULT 0, result TEXT
     )`);
+    // Existing mode 1 is read-only. Only a new explicit opt-in sets mode 2.
+    const columns = db.prepare("PRAGMA table_info(quota_kickoff)").all();
+    for (const name of ["weekly", "activity"]) {
+      if (!columns.some(c => c.name === name)) db.exec(`ALTER TABLE quota_kickoff ADD COLUMN ${name} INTEGER`);
+    }
     this.arm();
   }
 
   private pending() {
-    return this.db.prepare("SELECT scope, reset, through, result FROM quota_kickoff WHERE enabled=1").get() as unknown as Pending | undefined;
+    return this.db.prepare("SELECT * FROM quota_kickoff WHERE enabled>0 AND scope LIKE ?")
+      .get(this.provider + ":%") as unknown as Pending | undefined;
   }
 
   status() {
     const row = this.pending();
     return {
-      enabled: !!row,
+      enabled: !!row, automatic: row?.enabled === 2,
       lastReset: row?.through ? new Date(row.through).toISOString() : null,
-      checkAt: row?.reset ? new Date(row.reset + minute).toISOString() : null,
+      checkAt: Number.isFinite(next(row)) ? new Date(next(row) + minute).toISOString() : null,
       result: row?.result ?? null
     };
   }
 
-  select(reading: WindowCheck | null) {
-    this.db.prepare("UPDATE quota_kickoff SET enabled=0, reset=NULL WHERE enabled=1").run();
+  select(reading: WindowCheck | null, automatic = !!this.source.send) {
+    this.db.prepare("UPDATE quota_kickoff SET enabled=0, reset=NULL, weekly=NULL WHERE enabled>0 AND scope LIKE ?")
+      .run(this.provider + ":%");
     if (reading) {
-      this.db.prepare(`INSERT INTO quota_kickoff(scope,enabled) VALUES(?,1)
-        ON CONFLICT(scope) DO UPDATE SET enabled=1`).run(reading.scope);
+      this.db.prepare(`INSERT INTO quota_kickoff(scope,enabled) VALUES(?,?)
+        ON CONFLICT(scope) DO UPDATE SET enabled=excluded.enabled`).run(reading.scope, automatic ? 2 : 1);
       this.observe(reading);
     }
     this.arm();
+  }
+
+  activity() {
+    const row = this.pending();
+    if (row) this.db.prepare("UPDATE quota_kickoff SET activity=? WHERE scope=?").run(Date.now(), row.scope);
   }
 
   observe(reading: WindowCheck | null) {
     const row = this.pending();
     if (!row) return;
     if (!reading || reading.scope !== row.scope) return this.select(null);
-    if (reading.state === "active") this.updateReset(reading.reset);
+    this.updateReset(reading.state === "active" ? reading.reset : null, reading.weekly);
   }
 
-  updateReset(reset: number | null) {
+  updateReset(reset: number | null, weekly?: number | null) {
     const row = this.pending();
-    if (!row || !reset || reset <= Date.now() || reset > Date.now() + fiveHours || row.reset === reset) return;
-    const started = row.reset !== null && row.reset <= Date.now();
-    this.db.prepare(`UPDATE quota_kickoff SET reset=?, through=CASE WHEN ? THEN reset ELSE through END,
-      result=CASE WHEN ? THEN 'Window already started' ELSE result END
-      WHERE scope=? AND enabled=1 AND through < ?`).run(reset, Number(started), Number(started), row.scope, reset);
+    if (!row) return;
+    const now = Date.now();
+    const valid = (at: number | null | undefined, duration: number) =>
+      !!at && at > now && at <= now + duration && at > row.through;
+    const five = valid(reset, fiveHours) ? reset! : row.reset;
+    const week = valid(weekly, 7 * 24 * 60 * minute) ? weekly! : row.weekly;
+    if (five === row.reset && week === row.weekly) return;
+    const started = row.reset && row.reset <= now && five !== row.reset && (!row.weekly || row.weekly > row.reset);
+    this.db.prepare(`UPDATE quota_kickoff SET reset=?, weekly=?, through=?, result=?
+      WHERE scope=? AND enabled>0 AND through=?`).run(five, week, started ? row.reset : row.through,
+      started ? "Window already started" : row.result, row.scope, row.through);
     this.arm();
   }
 
@@ -108,62 +140,78 @@ export class QuotaKickoff {
     clearTimeout(this.timer);
   }
 
+  // The existing server heartbeat notices wall-clock jumps on wake.
+  reconcileWake() {
+    if (Date.now() >= this.due) this.arm();
+  }
+
   private arm() {
     clearTimeout(this.timer);
     this.due = Infinity;
     if (this.stopped) return;
     const row = this.pending();
-    if (!row?.reset) return;
-    const { scope, reset } = row;
+    const reset = next(row);
+    if (!row || !Number.isFinite(reset)) return;
     this.due = reset + minute;
     this.timer = setTimeout(() => {
       this.due = Infinity;
-      void this.check(scope, reset).catch(() => console.warn("Quota check unavailable"));
-    }, Math.max(0, reset + minute - Date.now()));
+      void this.check(row, reset).catch(() => console.warn("Quota check unavailable"));
+    }, Math.max(0, this.due - Date.now()));
     this.timer.unref?.();
   }
 
-  private async check(scope: string, reset: number) {
+  private async check(row: Pending, reset: number) {
     if (this.stopped) return;
     if (Date.now() < reset + minute) return this.arm();
-    // Claim before any I/O. A crash, lost reply or concurrent timer cannot retry it.
-    const claim = this.db.prepare(`UPDATE quota_kickoff SET through=?, reset=NULL, result='Unconfirmed'
-      WHERE enabled=1 AND scope=? AND reset=? AND through < ?`).run(reset, scope, reset, reset);
+    const { scope } = row;
+    // One atomic claim handles coincident weekly and session deadlines.
+    const claim = this.db.prepare(`UPDATE quota_kickoff SET through=?, result='Unconfirmed',
+      reset=CASE WHEN reset>? THEN reset END, weekly=CASE WHEN weekly>? THEN weekly END
+      WHERE enabled=? AND scope=? AND (reset=? OR weekly=?) AND through < ?`)
+      .run(reset, reset, reset, row.enabled, scope, reset, reset, reset);
     if (!claim.changes) return;
+    this.arm();
     const finish = (message: string) => {
       if (!this.stopped) this.db.prepare("UPDATE quota_kickoff SET result=? WHERE scope=? AND through=?").run(message, scope, reset);
     };
-    const blocked = () => Date.now() >= reset + 2 * minute ? "Missed reset during downtime" : this.source.blocked();
+    const blocked = () => {
+      if (this.stopped) return "Stopped";
+      const current = this.pending();
+      if (current?.scope !== scope || current.enabled !== row.enabled || current.through !== reset) return "Account or setting changed";
+      if (current.activity >= reset) return "User activity";
+      return Date.now() >= reset + 2 * minute ? "Missed reset during downtime" : this.source.blocked();
+    };
     const reason = blocked();
     if (reason) return finish(reason);
-    const data = await this.source.read().catch(() => null);
-    if (this.stopped || this.pending()?.scope !== scope) return;
-    if (!data) return finish("No verified account reading");
-    if (data.scope !== scope) return this.select(null);
+    const data = await this.source.read(reset).catch(() => null);
     const skip = blocked();
     if (skip) return finish(skip);
+    if (!data) return finish("No verified account reading");
+    if (data.scope !== scope) return this.select(null);
     if (!(data.observed >= reset + minute && data.observed <= Date.now() && Date.now() - data.observed < minute)) return finish("Stale reading");
-    if (data.reset && data.reset > Date.now()) {
-      if (data.state === "active") this.updateReset(data.reset);
-      return finish(data.state === "active" ? "Window already started" : "New reset reported, activity unconfirmed");
-    }
-    if (this.pending()?.reset) return finish("Reset changed");
+    this.observe(data);
+    if (data.state === "active" || this.pending()?.reset) return finish("Window already started");
     const left = Math.round((data.weekLeft ?? 0) * 10000) / 10000;
     if (!(left >= MIN_QUOTA_HEADROOM && left <= 1)) return finish("Weekly reserve unavailable");
     if (!data.includedOnly) return finish("Included usage unconfirmed");
-    if (data.state !== "idle" || !this.source.send) {
-      return finish(data.reset ? "Previous reset still reported, idle unconfirmed" : "No reset reported, idle unconfirmed");
-    }
+    if (data.state !== "idle" || !this.source.send || row.enabled !== 2) return finish("Idle window unconfirmed");
     const sentAt = Date.now();
     try {
-      await this.source.send("Reply only OK");
-      const after = await this.source.read();
+      const tokens = await this.source.send("Reply only OK", scope, () => !blocked() && !this.pending()?.reset);
+      if (this.stopped || this.pending()?.scope !== scope) return;
+      // Percentage can round to zero on a tiny turn. Wait past the moving-reset
+      // tolerance for a single confirmation read. Never repeat the model turn.
+      if (this.source.provider === "codex" || this.source.provider === "antigravity") {
+        await new Promise<void>(resolve => setTimeout(resolve, 16000).unref());
+      }
+      if (this.stopped || this.pending()?.scope !== scope) return;
+      const after = await this.source.read(reset);
       if (this.stopped || this.pending()?.scope !== scope || after?.scope !== scope || after.state !== "active" ||
           after.observed < sentAt || after.observed > Date.now() || !after.reset || after.reset <= Date.now() || after.reset > Date.now() + fiveHours) return;
-      finish("Confirmed");
-      this.updateReset(after.reset);
+      finish(tokens ? `Confirmed · ${tokens} tokens` : "Confirmed");
+      this.observe(after);
     } catch {
-      // Leave the durable claim unconfirmed. Never repeat a possibly delivered request.
+      // Keep the claim unconfirmed. Never repeat a possibly delivered request.
     }
   }
 }

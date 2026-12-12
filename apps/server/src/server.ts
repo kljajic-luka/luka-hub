@@ -7119,11 +7119,13 @@ export function createAppServer(deps: AppServerDeps) {
     }
   });
 
-  app.put("/api/accounts/codex/reset-check", async (c) => {
-    const body = await readJsonBody<{ enabled?: unknown }>(c);
+  app.put("/api/accounts/:agent/reset-check", async (c) => {
+    const agent = accountAgentParam(c.req.param("agent"));
+    const body = await readJsonBody<{ enabled?: unknown; automatic?: boolean; includedOnly?: boolean }>(c);
     if (typeof body.enabled !== "boolean") throw new HttpError(400, "Expected enabled");
+    if (body.enabled && body.automatic && body.includedOnly !== true) throw new HttpError(400, "Confirm paid usage is off");
     try {
-      return c.json(await requireAccounts().setResetCheck(body.enabled));
+      return c.json(await requireAccounts().setResetCheck(body.enabled, agent, body.automatic === true));
     } catch (err) {
       if (err instanceof SelectionError) throw new HttpError(400, err.message);
       throw err;
@@ -8606,7 +8608,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   const stallThresholdMs = deps.stallThresholdMs ?? 4 * 60_000;
   const checkStalledRuns = () => {
-    deps.accounts?.resetChecks?.reconcileWake();
+    for (const check of deps.accounts?.resetChecks ?? []) check.reconcileWake();
     const nowMs = Date.now();
     for (const run of runs.listActive()) {
       if (!run.threadId) continue;
