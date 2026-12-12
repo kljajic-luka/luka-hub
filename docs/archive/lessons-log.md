@@ -1,0 +1,17 @@
+# Lessons log
+
+Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
+
+## Moved 2026-12-12
+
+- 2026-12-06: Edited files while still on `main` → Run `git branch --show-current` and branch before the first edit.
+- 2026-12-08: When git push or gh is denied by the session's permission settings → Stop retrying gh or push. Finish commits and the PR description locally, then give Luka the exact push, PR and check commands to copy and run in chat.
+- 2026-12-08: Said Finalized while PRs, held runs, branches and worktrees from before a runner change were still open → before Finalized, merge or close what the old flow left, settle its runs and remove merged branches and worktrees, instead of listing them for Luka.
+- 2026-12-08: Headless Chrome started in an agy turn (HOME has no keychain, ADR 0013) put "Keychain Not Found" on Luka's screen → start any browser through `launchChrome` in `ops/qa/cdp.mjs` (or with `--use-mock-keychain`), and never link a keychain into the account folders.
+- 2026-12-08: Luka was told to relaunch the hub and opened the old Safari web app with the same name, which cannot start the server ("load failed") → name the exact app (`/Applications/Luka Hub.app`) whenever asking for a relaunch.
+- 2026-12-08: Audited a worktree that was behind `main` and told Luka there was one research report when there were three → before reporting what the repo holds, run `git log HEAD..origin/main` and read from the latest main.
+- 2026-12-09: Ran `grep --include=*.ts` unquoted in the Bash tool (zsh: "no matches found", so the check silently searched nothing) and used `sed -i` without a backup suffix (BSD sed) → quote globs (`--include='*.ts'`) or use the Grep tool, and edit files with Python or the Edit tool, not `sed -i`.
+- 2026-12-09: Wrote `git push origin "refs/heads/$b:refs/heads/$b"` in the Bash tool (zsh reads `$b:r` as a modifier and mangled the refspec; the pushes failed safely) → write `${b}` with braces whenever a variable is followed by a colon, and push with explicit `refs/heads/` refspecs so `main` can never be hit by accident.
+- 2026-12-09: Copied earlier replies' output files into a new run's outputs folder, so one thread held two cards with the same name and one was later deleted and broken → save each output once and point to the existing card; copy it again only when the old one is gone.
+- 2026-12-09: When Luka has to do manual steps (commands, settings, account changes) → Give only the 3 or fewer steps he must do, as a short numbered list with one copy-paste command or exact click path each. Skip the audit dump, optional extras and background.
+- 2026-12-11: Called the mini's push settings empty because `grep -o "^KEY="` prints only the name up to `=`, and missed `~/projects/MaliRitam` because a zsh glob with no match aborted the whole `ls` → check a setting by its value's length (never print secrets), and run a glob alone or with `(N)` before concluding something is missing.

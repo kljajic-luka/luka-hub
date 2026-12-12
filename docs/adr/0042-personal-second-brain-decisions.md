@@ -40,6 +40,13 @@ A deep research report ("Personal AI Second Brain Design", 2026-12-09) was impor
 - **Decision 12, deny rules: hub turns only**, through `--disallowedTools` (`claudeProtectedFileDenies`); Luka's own `settings.json` is unchanged. `.env.*` is named one variant at a time (`.env.local`, `.env.*.local`, `.env.production`, ...), because a deny rule has no exceptions and `.env.example` / `.sample` / `.template` are templates agents edit. Known gaps: an interpreter (`python3 -c "open('.env')"`) still reads a denied file; Codex (`danger-full-access` on edit turns, no per-path deny) and Antigravity (only fail-open `hooks.json` hooks) have no equivalent.
 - **Decision 12, `source_trust`: a context note, not a whole-turn quarantine.** A `third_party` turn tells the engine that pasted material is data and Luka's own words are the request (a pasted kickoff still runs); transcripts label the turn as pasted; capture, the session retro and distill leave its text out.
 
+## Amendments (Slice 5, 2026-12-12, Luka's answers in the session)
+
+- **Decision 14, grading: Luka, blind, in the thread** (one card per case: both arms' picks and reasons as A and B, shuffled). Forks come from `hub.sqlite` card answers and Luka's Claude Code question cards, read only. A case is kept only when Sonnet with no brain misses it at least once in 3; option reasons are dropped where they gave the answer away.
+- **Decision 14, replay arms:** both run `claude -p` with no settings sources and no `CLAUDE.md` (`--setting-sources ""`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`), because the installed brain block in the user `CLAUDE.md` otherwise reaches the no-brain arm.
+- **Decision 14, lessons cap:** `docs/LESSONS.md` keeps 40 lessons; older ones move word for word to `docs/archive/lessons-log.md`, as with `STATE.md`.
+- **First result:** 17/40 with the brain, 18/40 without (exact McNemar p = 1.00). The brain gives no measurable lift on hard cases yet; the stop gate (75-80%) is not met. Next is content (what the core says), not more infrastructure.
+
 ## Interaction with ADR 0036 (Handoff Ledger)
 
 The second brain (`core.md` + `topics/` + repo killed ideas) models **who Luka is and how he decides across months** and sits in the static prompt prefix (KV-cache warm). The ADR 0036 Living Handoff Ledger (900-1,400 tokens) models **what happened in this coding thread** and sits in the dynamic suffix only on cross-agent switches or fresh retries (0 tokens on fresh brainstorms). Both share the 16,000-character (~4,000-token) bundle ceiling; dynamic tail items trim first and `core.md` is never truncated.
