@@ -4135,6 +4135,15 @@ export function App() {
     [runStreamingTurn, setSelectedAgentForThread]
   );
 
+  /** The hub sent a waiting request at the reset: load it, and follow its run if it is still going. */
+  const handleQuotaHubSent = useCallback(
+    (threadId: string) => {
+      if (runsByThreadRef.current[threadId]) return;
+      void loadThreadMessages(threadId).catch(() => undefined);
+    },
+    [loadThreadMessages]
+  );
+
   /** ADR 0048 A5: the run footer was on screen for a second, so a finished or failed run is reviewed. */
   const handleRunFooterSeen = useCallback(
     (threadId: string) => {
@@ -5359,6 +5368,7 @@ export function App() {
                       onRunErrorAction={handleRunErrorAction}
                       quotaTargetFor={quotaTargetFor}
                       onQuotaSend={handleQuotaSend}
+                      onQuotaHubSent={handleQuotaHubSent}
                       onSaveWhatWeLearned={handleSaveWhatWeLearned}
                       onAnswerQuestions={handleAnswerQuestions}
                       sendTargets={questionSendTargets}

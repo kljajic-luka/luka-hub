@@ -15,6 +15,8 @@ export interface QuotaWallContext {
   target: WallTarget | null;
   /** Sends the request the hub composed to an engine; the same engine is a retry. */
   onSend: (agent: AccountAgentId, prompt: string) => void;
+  /** The hub sent the waiting request itself: the thread on this page should catch up. */
+  onHubSent: () => void;
 }
 
 /** setTimeout holds at most 2^31 - 1 ms; a weekly reset fits. */
@@ -47,7 +49,8 @@ export function QuotaWallCard({
   const hasView = useRef(false);
 
   // A reply that is neither last nor waiting has nothing to ask the hub: it only says so.
-  const wanted = (isLast || hasWait) && !messageId.startsWith("local-");
+  // A wait this card has seen keeps it asking until the page's own copy of the reply catches up.
+  const wanted = (isLast || hasWait || Boolean(view?.wait)) && !messageId.startsWith("local-");
   useEffect(() => {
     if (!wanted) return;
     let live = true;
@@ -97,6 +100,16 @@ export function QuotaWallCard({
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [recheckAt, now]);
+
+  // The hub's own send reaches the open thread at once, so its reply streams in without a reload.
+  const sent = view?.wait?.state === "running" || view?.wait?.state === "done" ? view.wait.state : null;
+  const toldSent = useRef<string | null>(null);
+  const onHubSent = wall.onHubSent;
+  useEffect(() => {
+    if (!sent || !isLast || toldSent.current === sent) return;
+    toldSent.current = sent;
+    onHubSent();
+  }, [sent, isLast, onHubSent]);
 
   useEffect(() => {
     if (!acting) return;

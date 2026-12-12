@@ -117,6 +117,8 @@ interface MessageListProps {
   /** Out of usage (agents plan, slice d): the best engine to carry a stopped request on, and how it is sent. */
   quotaTargetFor?: (from: string) => WallTarget | null;
   onQuotaSend?: (msg: ThreadMessage, agent: AccountAgentId, prompt: string) => void;
+  /** The hub sent a waiting request in this thread by itself; the page loads what it missed. */
+  onQuotaHubSent?: (threadId: string) => void;
   onSaveWhatWeLearned?: () => void;
   onAnswerQuestions: (
     threadId: string,
@@ -193,6 +195,8 @@ interface MessageRowProps {
   isLastMessage?: boolean;
   quotaTargetFor?: (from: string) => WallTarget | null;
   onQuotaSend?: (msg: ThreadMessage, agent: AccountAgentId, prompt: string) => void;
+  /** The hub sent a waiting request in this thread by itself; the page loads what it missed. */
+  onQuotaHubSent?: (threadId: string) => void;
   onSaveWhatWeLearned?: () => void;
   threadMode?: ThreadMode;
   kickoffBuildStarted?: boolean;
@@ -255,6 +259,7 @@ const MessageRow = memo(function MessageRow({
   isLastMessage,
   quotaTargetFor,
   onQuotaSend,
+  onQuotaHubSent,
   onSaveWhatWeLearned,
   threadMode = "ask",
   kickoffBuildStarted = false,
@@ -589,7 +594,8 @@ const MessageRow = memo(function MessageRow({
             isLast: Boolean(isLastMessage),
             hasWait: Boolean(meta.resetWait),
             target: quotaTargetFor(msg.agent ?? ""),
-            onSend: (agent, prompt) => onQuotaSend(msg, agent, prompt)
+            onSend: (agent, prompt) => onQuotaSend(msg, agent, prompt),
+            onHubSent: () => onQuotaHubSent?.(msg.threadId)
           } : undefined}
           onAction={(action) => {
             if (action.id === "continue_session" && onContinueInterrupted) {
@@ -980,6 +986,7 @@ export function MessageList({
   onRunErrorAction,
   quotaTargetFor,
   onQuotaSend,
+  onQuotaHubSent,
   onSaveWhatWeLearned,
   onAnswerQuestions,
   sendTargets,
@@ -1018,6 +1025,7 @@ export function MessageList({
   }, [runCommands]);
   const stableRunErrorAction = useStable(onRunErrorAction);
   const stableQuotaSend = useStable(onQuotaSend);
+  const stableQuotaHubSent = useStable(onQuotaHubSent);
   const stableSaveWhatWeLearned = useStable(onSaveWhatWeLearned);
   const stableStartKickoffStep = useStable(onStartKickoffStep);
   const stableAnswerQuestions = useStable(onAnswerQuestions)!;
@@ -1201,6 +1209,7 @@ export function MessageList({
             isLastMessage={msg.metadata?.error ? idx === messages.length - 1 : undefined}
             quotaTargetFor={msg.metadata?.error ? quotaTargetFor : undefined}
             onQuotaSend={msg.metadata?.error ? stableQuotaSend : undefined}
+            onQuotaHubSent={msg.metadata?.error ? stableQuotaHubSent : undefined}
             onSaveWhatWeLearned={stableSaveWhatWeLearned}
             threadMode={threadMode}
             kickoffBuildStarted={

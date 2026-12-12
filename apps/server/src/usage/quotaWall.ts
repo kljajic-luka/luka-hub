@@ -95,8 +95,21 @@ export function resumePrompt(input: {
       ...work.commands.map((entry) => `- \`${entry.command}\`${entry.exitCode === null ? "" : ` (exit ${entry.exitCode})`}`));
   }
   if (!work) lines.push("", "The hub saw no file change and no command from the stopped turn.");
-  lines.push("", "The request:", input.request.trim());
+  lines.push("", "The request:", originalRequest(input.request));
   return lines.join("\n");
+}
+
+const REQUEST_MARK = "\n\nThe request:\n";
+
+/**
+ * The request Luka wrote. A request that was already sent again once (a second limit, on the
+ * next engine) is unwrapped, so the hub's own lines are never nested inside themselves.
+ */
+export function originalRequest(text: string): string {
+  const trimmed = text.trim();
+  const at = trimmed.indexOf(REQUEST_MARK);
+  const wrapped = at > 0 && /^(?:The usage limit stopped your last turn|\S+ ran out of usage) before /.test(trimmed);
+  return wrapped ? trimmed.slice(at + REQUEST_MARK.length).trim() : trimmed;
 }
 
 export interface WallReading {

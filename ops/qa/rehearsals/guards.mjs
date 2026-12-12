@@ -259,6 +259,18 @@ const jobs = () => {
   }
 };
 const report = {};
+/** The longest stretch of a reply with no Markdown in it, which the page shows as written. */
+const plainPart = (text) => (text.match(/[A-Za-z][A-Za-z ,]{10,}[A-Za-z]/g) ?? [text.trim().slice(0, 12)]).sort((a, b) => b.length - a.length)[0];
+/** A failed page check leaves a picture and the page's text, so the next run is not a guess. */
+const onPage = async (page, name, checks) => {
+  try {
+    await checks();
+  } catch (err) {
+    await page.screenshot(path.join(OUT, `failed-${name}.png`)).catch(() => undefined);
+    fs.writeFileSync(path.join(OUT, `failed-${name}.txt`), String(await page.evaluate("document.body.innerText").catch(() => "")));
+    throw err;
+  }
+};
 
 // 1. Continue on Codex: the card's own button moves the thread and carries the request on. ------
 if (!only || only === "continue") {
@@ -282,12 +294,14 @@ if (!only || only === "continue") {
   assert.equal(t.thread.activeAgent, "codex", "the thread moved to Codex");
   const sent = t.messages.filter((m) => m.role === "user").at(-1).content;
   assert.match(sent, /^Claude ran out of usage before it finished this request\. Carry on with it\./);
-  assert.match(sent, /Commands the stopped turn already ran, in order:\n- `[^`]*tools\/bump\.sh/);
+  assert.match(sent, /Commands the stopped turn already ran, in order:\n(?:- .*\n)*- `sh tools\/bump\.sh` \(exit 0\)/);
   assert.ok(sent.endsWith(REQUEST), "the request is sent whole");
   const end = outcome(t);
   assert.deepEqual(end, { notes: 1, bumps: 1, done: true }, `nothing was done twice and the request was finished: ${JSON.stringify(end)}`);
-  await until("the page to show Codex's reply without a reload", () => page.evaluate(`document.body.innerText.includes(${JSON.stringify(reply.content.trim().slice(0, 40))})`), 20_000);
-  assert.match(await cardText(page), /The thread has moved on\./);
+  await onPage(page, "continue", async () => {
+    await until("the page to show Codex's reply without a reload", () => page.evaluate(`document.body.innerText.includes(${JSON.stringify(plainPart(reply.content))})`), 20_000);
+    await until("the card to step back", async () => /The thread has moved on\./.test(await cardText(page)), 10_000);
+  });
   await page.screenshot(path.join(OUT, "continued-1440-light.png"));
   await page.close();
   report.continue = { end, brief: reply.metadata?.handoff ?? null, said: reply.content.slice(0, 400) };
@@ -331,8 +345,12 @@ if (!only || only === "wait") {
   assert.deepEqual(after.map((j) => j.state), ["cancelled", "done"], JSON.stringify(after));
   assert.match(after[1].result, /^Sent to Claude at \d\d:\d\d\.$/);
   // The open page learned all of it without a reload: the hub's own send is marked, the card says when.
-  await until("the page to mark the hub's own send", () => page.evaluate("Boolean(document.querySelector('[data-sent-after-reset]'))"), 20_000);
-  await until("the card to say it was sent", async () => /Sent to Claude at \d\d:\d\d\./.test(await cardText(page)), 20_000);
+  await onPage(page, "wait", async () => {
+    await until("the page to mark the hub's own send", () => page.evaluate("Boolean(document.querySelector('[data-sent-after-reset]'))"), 20_000);
+    await until("the card to say it was sent", async () => /Sent to Claude at \d\d:\d\d\./.test(await cardText(page)), 20_000);
+  });
+  await page.evaluate(`document.querySelector(${JSON.stringify(CARD)}).scrollIntoView({ block: "center" })`);
+  await sleep(400);
   await page.screenshot(path.join(OUT, "sent-390-dark.png"));
   // Another minute changes nothing: a job runs at most once.
   await sleep(20_000);

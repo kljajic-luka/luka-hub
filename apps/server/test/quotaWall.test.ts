@@ -11,7 +11,7 @@ import { CLAUDE_SLOT } from "../src/autoRun/lanes.js";
 import { suggestHandoffIntent } from "../src/handoff/router.js";
 import type { QuotaWindowRow } from "../src/quotaClock.js";
 import { createAppServer } from "../src/server.js";
-import { interruptedWork, resumePrompt, resumeRefusal, wallReading } from "../src/usage/quotaWall.js";
+import { interruptedWork, originalRequest, resumePrompt, resumeRefusal, wallReading } from "../src/usage/quotaWall.js";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -71,6 +71,19 @@ describe("the request as it is sent again", () => {
       "Do the three steps.",
       "Then say so."
     ]);
+  });
+
+  it("never nests its own lines when a request meets a second limit", () => {
+    const first = resumePrompt({ request: "Do the three steps.\n\nThe request:\nis my own heading.", from: "claude", to: "codex", work: null });
+    expect(originalRequest(first)).toBe("Do the three steps.\n\nThe request:\nis my own heading.");
+    const second = resumePrompt({ request: first, from: "codex", to: "antigravity", work: null });
+    expect(second.startsWith("Codex ran out of usage before it finished this request.")).toBe(true);
+    expect(second.match(/ran out of usage before/g)).toHaveLength(1);
+    expect(second.endsWith("The request:\nDo the three steps.\n\nThe request:\nis my own heading.")).toBe(true);
+    const again = resumePrompt({ request: resumePrompt({ request: "Go", from: "claude", to: "claude", work: null }), from: "claude", to: "claude", work: null });
+    expect(again.match(/The usage limit stopped your last turn/g)).toHaveLength(1);
+    // Only a text that opens with the hub's own lead is unwrapped.
+    expect(originalRequest("Please read this.\n\nThe request:\nfix it")).toBe("Please read this.\n\nThe request:\nfix it");
   });
 
   it("speaks to the same engine after a reset, and says so when the hub saw nothing done", () => {
