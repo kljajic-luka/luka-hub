@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself). Nothing is built yet; slice a is next.**
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself). Nothing is built yet; slice a is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -147,12 +147,131 @@ One slice per session and pull request. Each ends with the kickoff prompt for th
 
 | Slice | Scope | Done when | Stop here if |
 |---|---|---|---|
-| a. Start tells the truth | Section 7 | Every Start click shows a run or a reason within a second; an empty queue, a paused seat and a low quota each show their own message | The checklist needs changes inside the proof or merge code |
+| a. Start tells the truth | Section 7 and its build spec | Every Start click shows its first check within 300 ms and ends in a run or a reason; an empty queue, a paused seat and a low quota each show their own line and action; Run on a chosen finding starts that finding | The checklist needs changes inside the proof or merge code |
 | b. Switch like one agent | Sections 1, 2, 3 | A Claude plan plus answered cards reaches Codex in full; a return within the window resumes with a delta; the timeline line opens the exact brief | `eval:handoff` shows the larger brief makes continuation worse |
 | c. Measure and clock | Section 5 | A cold first request is visible per engine; the meter shows the hub's own calls; a fake-clock job fires once across a restart | First-request usage cannot be read reliably for an engine (then that engine shows "not measured") |
 | d. Guards | Sections 4, 6 | A quota wall offers Continue and Wait for reset and both work; the cold and model-change hints appear only above their thresholds | Re-running an interrupted request repeats a step with side effects in rehearsal |
 | e. Engine chain and failover | Section 8 | A rehearsed quota wall moves a run to the next seat in the same worktree and the gate still holds; an all-out queue restarts after the reset | Failover weakens any part of the proof, review or fencing |
 | f. Keep-warm, if justified | Section 9 | The smoke tests are recorded; keep-warm is enabled or parked per engine with the numbers behind it | A smoke test fails or the 3% gate is not met (then park with a reopen trigger) |
+
+### Progress
+
+Each slice ticks its own line in its pull request.
+
+- [ ] a. Start tells the truth
+- [ ] b. Switch like one agent
+- [ ] c. Measure and clock
+- [ ] d. Guards
+- [ ] e. Engine chain and failover
+- [ ] f. Keep-warm, if justified
+
+## How every slice runs
+
+Every slice session follows this, so a kickoff prompt can stay short. Added on 2026-12-12 at Luka's request: a slice runs on its own, asks only what matters, and hands over to the next one.
+
+**Start**
+
+1. Fetch `origin` and work in a new worktree cut from `origin/main`. Never pull or build in the main checkout; the live hub runs from it.
+2. Read this plan (the slice's row, its architecture section and its spec below), `docs/LESSONS.md` and the ledger rows the slice touches.
+3. Check the spec against the code as it is that day. Code moves between slices. Where a file, a function or a number differs, follow the code and say so in the pull request.
+4. Check "Facts that expire" for rows due on or before that day.
+
+**Decide alone**
+
+Anything inside the slice's scope that can be undone: names, file layout, exact copy, numbers the plan calls starting values, test design, how to split commits.
+
+**Ask Luka** (an interactive card, the recommended option first, and say so when the recommendation clashes with an ADR, a ledger row or this plan)
+
+- A row of the Decisions table would change.
+- A "Stop here if" condition is met.
+- An item on the slice's "Ask Luka if" list comes up.
+- A hard rule is near: accounts, spend, the kill switch, `main`, private notes, removing a feature.
+- An idea that Luka would see as a new control or a new concept.
+
+Ask early, with every open question in one round where possible, and keep building what does not depend on the answer. Never end a reply on a plain-text question.
+
+**Build bar**
+
+- **Interface:** every state is designed (loading, empty, error, long text, offline). Anything that takes over 300 ms shows what it is doing; anything faster shows no spinner. At most three choices in one place. Existing components and tokens first (`ActionButton`, the sheet, native menus). No new motion. 44-point touch targets. Checked at 390 px and on desktop, light and dark, with a real click on every new control. Screenshots go in the pull request.
+- **Server:** decisions live in pure functions with unit tests. A guard is code with a test, never a sentence in a prompt. Every refusal carries a reason code and a plain sentence. No new dependency. No new table where a column or an existing store fits. Nothing on a click path waits on the network without a streamed state.
+- **Size:** build what the spec names. An idea outside it becomes one line in `docs/ideas/`, not code. No abstraction before its second use inside the slice. A slice may ship as two pull requests when that keeps each one easy to review; it never merges an interface that half works.
+
+**Finish**
+
+1. `node ops/qa/checks.mjs` passes. The real rehearsal named in Tests is done on a scratch hub (its own data folder, never the live `.hub`). The live hub's kill switch is not touched.
+2. Pull request from the template, auto-merge on, watched until it shows as merged. A red check or a conflict is fixed on the branch.
+3. In the same pull request: the ledger rows, `STATE.md`, the Progress line above and any spec line the code proved wrong.
+4. Leftovers cleared: worktree, local branch, scratch hub, stray processes.
+5. The last reply says what was and was not verified, then ends with exactly one of these:
+   - Slices a to e: "Slice x is finished. Status: Finalized." and the kickoff for the next slice in one fenced block, from the template under Kickoffs, with every fact the next slice needs.
+   - Slice f: "All six slices are finished. Status: Finalized." with no kickoff. It also sets this plan's status to complete.
+   - A stop gate or an open question: "Status: Not finalized", what is merged, what waits, and the question as a card.
+
+## Slice a: build spec
+
+Checked against the code on 2026-12-12 (`origin/main` at 44cc9e2).
+
+**Why Start looks dead today**
+
+- `startBatch` (`apps/server/src/autoRun/runner.ts`) collects its refusals as plain strings in `skipped` and returns `{ runs: [], skipped }` with status 200.
+- `useActions` (`apps/web/src/components/AutoRunControls.tsx`) reads only `res.state`, so the strings never reach the screen.
+- The click also waits for `git fetch` and the QA sweep (`sweepMain`, up to 10 minutes) before it claims anything, and the sheet shows nothing while it waits.
+
+**Server**
+
+| Change | Where | Contract |
+|---|---|---|
+| Reasons with codes | `runner.ts`, `startBatch` | Each refusal is `{ slot, code, text, until? }`. Codes: `not_signed_in`, `paused_by_luka`, `paused_for_quota`, `working`, `low_quota`, `cap`, `empty_queue`. `skipped: string[]` stays for the command line, derived from `text`. |
+| Start state | `service.ts`, `startRuns` and `AutoRunState` | New field `start`: `{ at, status, steps, reasons, runIds }` or null, with `status` either `checking` or `done`. Steps in order: kill switch, identity (Git identity, `gh` login, `origin`), seats, quota, latest main, claim. Each is `pending`, `ok` or `failed` with one line of detail. The first state goes out before the first `await`. A preflight failure lands here as a failed step, not only as a 409. Memory only; the next Start replaces it. |
+| Run one finding | `routes.ts`, `POST /api/auto-runs/start`; `findings.ts`, `claim` | The request takes `findingId`. `claim` gets an optional id that narrows its `SELECT`. Its `UPDATE`, the fence and the lease stay as they are. An id that can no longer be claimed gives `empty_queue` with "That finding was already taken." |
+| Next seat | `service.ts`, a pure function | The first seat in the order Claude Sonnet, A1, A3 that is signed in, not paused, not working and not under its minimum on the last reading. The state carries `nextSeat`, or the reason none is free. Slice e turns this into the stored chain. |
+| Sweep off the click | `runner.ts`, `service.ts` | `startBatch` no longer awaits `sweepMain`. The service starts a sweep when no run is live and `origin/main` moved since the last one: after a batch settles, and when Start finds the queue empty. Confirm that a sweep and a preparing run never use the dependency cache at the same time. |
+| Queue from a thread | `routes.ts`, `POST /api/findings/friction`; `findings.ts`, `frictionFinding` | Optional `threadId` and `messageId` add one evidence line. Dedup and scoring stay. |
+
+**Web** (`AutoRunSupervisor.tsx` is 982 lines; new parts go in their own files)
+
+- **Sheet order:** header, kill-switch banner, start checklist, live runs, Queue, Seats, cap, outcomes, history, kill switch.
+- **Start checklist:** appears on the click. Steps tick as the stream reports them. When it ends with a run it gives way to the live run. When it ends without one it stays as the reasons, each with at most one action:
+
+| Code | Line (example) | Action |
+|---|---|---|
+| `empty_queue` | "The queue is empty. Checking main for new findings." | Add a finding (opens the flag dialog) |
+| `paused_by_luka` | "A1 is paused until 19:18." | Resume |
+| `paused_for_quota` | "A1 hit its limit. It resets at 19:18." | Resume anyway |
+| `low_quota` | "Claude has 12% left of its 5-hour window and a run needs 40%. It resets at 19:18." | None |
+| `cap` | "Today's cap of 3 is used up." | Raise the cap to 4 |
+| `not_signed_in` | "A3 is not signed in." | Open Usage (Google seats only) |
+| `working` | "A1 is already working." | None |
+
+- **Queue:** one line says where the next run goes ("Runs on Claude Sonnet", or why no seat is free). "Run next" is the primary button. Each queued finding has Run and Decline. "Needs you" keeps Queue again and Decline.
+- **Seats:** an idle seat is one row (badge, name, state, quota line) with Pause or Resume. A working seat keeps today's card. "Start all" stays as the secondary button beside the cap.
+- **Thread message menu** (`MessageList.tsx`, `messageMenuEntries`): "Queue as Auto Run" opens the flag dialog from `FrictionButton.tsx`, filled with the selected text or the first 280 characters, editable, one tap to send.
+- The native iPhone app has no auto-run screen and is not touched. The sheet is checked at 390 px.
+
+**Tests**
+
+- Server: every reason code from its guard; step order, and the first state before any `await`; Start never calls the sweep; the sweep starts after a batch settles and on an empty queue, never while a run is live; `claim` with an id takes that finding with a new fence and returns nothing for one that is taken; friction with a thread origin.
+- Web: reason to line and action; the next-seat line; queue copy for none, one and many.
+- Rehearsal: a scratch hub (`HUB_DIR` gives it its own data folder) where every Start is a dry run. The runner has a `dryRun` option, and the web's Start does not send it, so the slice adds one server setting that forces it and uses it only there. Click Run next, Run on one finding and each action above. Screenshots at 390 px and desktop, light and dark.
+
+**Ask Luka if**
+
+- Running one chosen finding needs a change to the claim's `UPDATE`, the fence or the lease.
+- The sweep cannot move off the click without a change to proof or merge code.
+
+**Not in slice a:** the stored engine chain, failover, a Codex seat, the reset clock, and any change to proof, review, merge or budgets.
+
+## Slices b to f: first check and questions
+
+The architecture sections above are the spec. Each session starts with the check named here, writes its file-level notes in the pull request, and asks only the listed questions. The slice before it adds what it learned to the kickoff.
+
+| Slice | First, before building | Ask Luka if | Interface to get right |
+|---|---|---|---|
+| b | Run `npm run eval:handoff` for a baseline. Time a real switch to the first token and note what spawning costs. Check that Codex can open the pointer paths under its read-only sandbox. | The evals get worse with the larger brief. Codex needs more than the thread's handoff folder as a readable root. The ChatGPT plan has ended (check by 2026-12-25), so the Codex rehearsal cannot run. | The Send menu opens with no wait and is a native menu on Mac and iPhone. One timeline line. View brief shows the exact text that was sent. |
+| c | Print one real turn's raw usage per engine and confirm which fields give the first request. Read the window kickoff idea again so the clock fits it. | Old usage rows would have to be rewritten. (An engine with no first-request numbers needs no question: it shows "not measured".) | Warm or cold is quiet text, never an animation. The meter is one table: engine, kind, today. |
+| d | Verify what Claude Code prints at the limit in `-p` mode and whether it waits. Rehearse a re-run after a failed turn that had already changed files. | The re-run repeats a step with side effects. "Wait for reset" needs a push path that does not exist yet. | The card sits at the failed turn with two actions. Hints appear only above their thresholds and never block Send. |
+| e | Read the proof, review and fencing code first and list what failover may not touch. Rehearse on a scratch hub with `--no-merge`. | Failover needs any change to proof, review or fencing. (No free reviewer needs no question: the pull request waits as `ready`.) | The seat list shows order and state. A failover is one line on the run, with the reason. The Codex switch is off and says what it does. |
+| f | Run the smoke tests. Pull 14 days of slice c numbers. Reread the plan terms. | Always: enable or park, per engine, as one card with the numbers and the recommended answer first. | One switch per engine in Usage. Every ping shows in the meter. |
 
 ## Tests
 
@@ -187,16 +306,39 @@ One slice per session and pull request. Each ends with the kickoff prompt for th
 - Native question tools, an MCP history tool, attachments in chat, a Tauri shell, paid API keys.
 - The window kickoff feature itself (PR #192), beyond the shared clock and guard.
 
-## Kickoff for slice a
+## Kickoffs
+
+Every kickoff has this shape. The session that finishes one slice fills it for the next.
+
+```text
+Run slice <letter> of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("<name>").
+
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
+
+Scope: <the slice's row, its architecture sections and its row under "Slices b to f">.
+Carried over from the last slice: <facts, names and numbers this slice needs, or "nothing">.
+Rules: <the slice's limits>.
+Done when: <the row's "Done when">.
+
+End with "Slice <letter> is finished. Status: Finalized." and the kickoff for slice <next>.
+```
+
+Slice f ends with "All six slices are finished. Status: Finalized." and no kickoff.
+
+### Slice a
 
 ```text
 Run slice a of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Start tells the truth").
 
-Scope: section 7 of the plan only. Show the start response's skipped reasons with one fix action each; write a preflight state on click and stream the checklist over the supervisor stream; move the QA sweep off the click; make the sheet queue-first with Run on each queued item; add "Queue as auto run" on a thread message.
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
 
-Also in this pull request: record the plan's nine decisions as ADR 0055 and update ledger rows AU01 to AU22 in docs/research/2026-12-12-agents-usage-auto-runs/ledger.md (run the whole npm test after the ledger edit).
+Scope: section 7 and "Slice a: build spec". Reasons with codes and one fix action each. A start checklist streamed over the supervisor stream, with its first step out before any wait. The QA sweep off the click. A queue-first sheet with Run next and Run on each finding. "Queue as Auto Run" in the thread message menu.
 
-Rules: do not touch proof, review, merge or fencing code. Do not turn the kill switch off and do not start a real batch. Stop and ask if the checklist needs changes inside the proof or merge code.
+Also in this pull request: record the plan's nine decisions and its defaults as the next ADR (0055 today), and update ledger rows AU01 to AU22 in docs/research/2026-12-12-agents-usage-auto-runs/ledger.md (run the whole npm test after the ledger edit).
 
-Done when: every Start click shows a run or a reason within a second, and an empty queue, a paused seat and a low quota each show their own message. End with the kickoff prompt for slice b.
+Rules: do not change proof, review, merge or budget code. The only change near fencing is the optional finding id in the claim's SELECT. Do not turn the kill switch off, do not start a real batch, and rehearse only on a scratch hub in dry-run mode.
+
+Done when: every Start click shows its first check within 300 ms and ends in a run or a reason; an empty queue, a paused seat and a low quota each show their own line and action; Run on a chosen finding starts that finding.
+
+End with "Slice a is finished. Status: Finalized." and the kickoff for slice b.
 ```
