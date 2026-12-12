@@ -58,7 +58,7 @@ export function seedProjectRepo(dir) {
   git(dir, ["commit", "-q", "-m", "feat: weekly practice minutes"]);
   // One uncommitted edit, so the diff pill and "changes" surfaces have something to show.
   fs.appendFileSync(path.join(dir, "src", "streaks.ts"), "\nexport const best = (runs: number[]) => Math.max(0, ...runs);\n");
-  // A second one that no thread's last turn made, so "Last turn" and "All" differ (ADR 0048 D3).
+  // A second one that no thread's last turn made, so a turn and Uncommitted differ (ADR 0058).
   fs.appendFileSync(path.join(dir, "src", "summary.ts"), "export const average = (minutes: number[]) => (minutes.length ? weekly(minutes) / minutes.length : 0);\n");
   return dir;
 }

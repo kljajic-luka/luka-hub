@@ -4,6 +4,10 @@ Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7)
 
 ## 2026-12-12 (moved by measure and clock)
 
+- **Quota kickoff (2026-12-12, `fix/claude-clock`)** ADR 0059 restores opt-in starts on Claude, dedicated Codex Plus and active Gemini. Auto-runs use remaining quota until exhausted.
+
+## 2026-12-12 (moved by Changes slice 3)
+
 - **Changes slice 2 (2026-12-12, `feat/changes-s2`)** One Uncommitted revision, folded rows, separate staging and guarded actions. Temporary trees only. See `docs/research/2026-12-12-ux-changes-view/slice-2.md`.
 
 ## 2026-12-12 (moved by Codex starts ahead)

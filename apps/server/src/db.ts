@@ -30,6 +30,7 @@ import {
   type ThreadBatonRecord
 } from "./baton.js";
 import { HANDOFF_SCHEMA, HandoffStore } from "./handoff/store.js";
+import { CHANGE_HISTORY_SCHEMA, ChangeHistoryStore } from "./changeHistory.js";
 import { migrateResearchRunsSchema, RESEARCH_RUNS_SCHEMA, ResearchRunStore } from "./research/store.js";
 import { THREAD_STATE_SCHEMA, ThreadStateStore } from "./threadStateStore.js";
 import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js";
@@ -791,6 +792,7 @@ export class HubDatabase {
 
   private txDepth = 0;
   private handoffStore?: HandoffStore;
+  private changeHistoryStore?: ChangeHistoryStore;
   private threadStateStore?: ThreadStateStore;
   private findingStore: FindingStore | null = null;
   private companyFindingStore: CompanyFindingStore | null = null;
@@ -940,6 +942,11 @@ export class HubDatabase {
   get researchRuns(): ResearchRunStore {
     this.researchRunStore ??= new ResearchRunStore(this.db, (fn) => this.withWriteTx(fn));
     return this.researchRunStore;
+  }
+
+  get changeHistory(): ChangeHistoryStore {
+    this.changeHistoryStore ??= new ChangeHistoryStore(this.db, (fn) => this.withWriteTx(fn));
+    return this.changeHistoryStore;
   }
 
   get handoffs(): HandoffStore {
@@ -1216,6 +1223,7 @@ export class HubDatabase {
 
     // The finding queue & outcome ledger for auto-runs (ADR 0032, slices 2, 5 & 6).
     this.db.exec(HANDOFF_SCHEMA);
+    this.db.exec(CHANGE_HISTORY_SCHEMA);
     this.widenHandoffAgents();
     this.db.exec(THREAD_STATE_SCHEMA);
     this.db.exec(THREAD_STATUS_SCHEMA);

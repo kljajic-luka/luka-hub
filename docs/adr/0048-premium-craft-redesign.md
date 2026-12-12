@@ -42,7 +42,7 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **⌘⏎ while an agent runs** stops it, then sends the message at once (⏎ alone queues it).
 
 15. **Phase D decisions (Luka, 2026-12-11):**
-    - **Amended by [ADR 0058](0058-changes-review.md).** This thread becomes the default at the scope cutover. Until then the existing drill-in opens on Last turn, or on All when the last turn left nothing still uncommitted.
+    - **Amended by [ADR 0058](0058-changes-review.md).** Changes opens on This thread, with Uncommitted beside it and Last turn and Branch under More. The earlier Last turn default is gone (slice 3, 2026-12-12).
     - **Per-hunk Revert doesn't ask first.** It reverts at once and offers Undo for about 8 s, which re-applies the hunk.
     - **The Context bar measures what it can, estimates the rest, and always adds up.** The hub measures instructions and memory from the files it injects. Tools and files read are marked estimates (≈). Conversation is what remains, so the categories always sum to the meter's %.
     - **"Learned this session" is a server journal of every hub memory write**, with each file's previous content. That covers panel edits, STATE.md, ideas, ADRs, decisions, lessons, captures and approved review items. Undo restores the previous content and refuses when the file changed since.

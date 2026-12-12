@@ -1,6 +1,6 @@
 # 0058. One comparison for the Changes badge and review
 
-Accepted product decisions, 2026-12-12. Luka approved the [plan](../ideas/2026-12-12-changes-view-plan.md). Codex measured slice 1. Production storage remains undecided.
+Accepted product decisions, 2026-12-12. Luka approved the [plan](../ideas/2026-12-12-changes-view-plan.md). Codex measured slice 1 and built slice 2. Claude built slice 3, thread and turn history, with its storage (see below).
 
 ## Why
 
@@ -20,3 +20,14 @@ The plan governs all fourteen decisions, including 6a and 6b. This record amends
 ## Measurement gate
 
 Both candidates met the 25-file capture target. Recommend private frozen trees for the next isolated implementation because an open review retained its original body through rewrites and collection. Live checks rejected the stale read but could no longer supply it. This recommendation authorizes no persistent store or UI change. Prove the storage bound, pin recovery, isolation and end-to-end interaction in their delivery slices before enabling them.
+
+## Thread and turn history (slice 3)
+
+Built and enabled after the proofs in [slice 3](../research/2026-12-12-ux-changes-view/slice-3.md). These are engineering choices inside the decisions above.
+
+- **One publication per thread** carries all comparisons from one capture. Branch joins it while someone looks at it. The main folder has its own publication and replaces only Uncommitted.
+- **A boundary is a full private manifest** of the folder, taken inside the writer slot right before and right after an editing run. Agent events are never a source of counts.
+- **A folder is its device and inode**, so any path to it shares one first-come queue. Runs wait and say for whom. Clicks on Git actions are refused at once with the reason. User commands wait but do not hold the slot.
+- **Trusted movement** is a HEAD the thread already had, or an unbroken reflog of commits, amends and reverts since the last trusted capture. Everything else holds and offers Preview and Start fresh.
+- **At most four captures per thread**: start, latest trusted, last turn, turn in flight. 512 MiB in `.hub/changes`, 64 MiB reserved before a boundary. When it is full a boundary is refused with the reason and the run goes ahead. Protected captures are never evicted.
+- **Unavailable is a state, not a fallback.** Threads from before this slice, uncapturable starts and expired copies offer Track from now. A past turn without saved lines says so and never opens current files in its place.
