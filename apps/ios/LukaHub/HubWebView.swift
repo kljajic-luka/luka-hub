@@ -23,6 +23,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
   let appBridge = AppBridge()
   /// The native message bar above the keyboard (ADR 0048 F4).
   let composer = ComposerModel()
+  /// Native sheets that show the page's inspector and file previews (ADR 0048 F5).
+  let sheets = SheetModel()
 
   private let pathMonitor = NWPathMonitor()
   private var isPathSatisfied = true
@@ -60,6 +62,9 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     appBridge.onFirstPaint = { [weak self] in self?.hasPainted = true }
     composer.webView = webView
     appBridge.onComposer = { [weak self] cmd, body in self?.composer.handle(cmd, body) }
+    sheets.page = webView
+    sheets.onPresent = { [weak self] in self?.composer.blur() }
+    appBridge.onSheet = { [weak self] cmd, body in self?.sheets.handle(cmd, body) }
     appBridge.onTheme = { [weak self] theme in
       HubSettings.lastTheme = theme
       if self?.theme != theme { self?.theme = theme }
@@ -104,6 +109,8 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     controller.addUserScript(AppBridge.notifyScript)
     // The way back: `defaults write com.kljajicluka.lukahub webComposer -bool YES` keeps the page's own composer.
     if !UserDefaults.standard.bool(forKey: "webComposer") { controller.addUserScript(ComposerModel.capabilityScript) }
+    // Likewise `webSheets` keeps the page's own bottom sheets.
+    if !UserDefaults.standard.bool(forKey: "webSheets") { controller.addUserScript(SheetModel.capabilityScript) }
     controller.addUserScript(WKUserScript(
       source: AppBridge.accessibilitySource(AppBridge.accessibilityFlags()),
       injectionTime: .atDocumentStart,
@@ -340,7 +347,9 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     // A new document: the old page's composer state is gone with it.
+    guard webView === self.webView else { return }
     composer.pageDidStartLoading()
+    sheets.pageDidStartLoading()
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -370,6 +379,10 @@ final class HubModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    if webView === self.webView, navigationAction.targetFrame == nil,
+       navigationAction.request.url?.absoluteString == SheetModel.windowURL {
+      return sheets.adopt(configuration, uiDelegate: self)
+    }
     if let url = navigationAction.request.url {
       if isHub(url) { webView.load(navigationAction.request) } else { UIApplication.shared.open(url) }
     }

@@ -44,6 +44,10 @@ struct ContentView: View {
       // Edge to edge (the page pads itself for the notch and home bar), but not under the
       // keyboard: the web view shrinks above it, so the composer rises with the keyboard
       // instead of the page scrolling to find the caret.
+      // The sheets' web view waits here, behind the page, laid out and painting.
+      SheetSlot(model: model.sheets, active: !model.sheets.isPresented)
+        .ignoresSafeArea(.container)
+        .accessibilityHidden(true)
       HubWebView(model: model)
         .ignoresSafeArea(.container)
         .opacity(model.loadError == nil && model.hasPainted ? 1 : 0)
@@ -72,6 +76,9 @@ struct ContentView: View {
     }
     .sheet(isPresented: $model.showSettings) {
       SettingsView(model: model)
+    }
+    .sheet(isPresented: $model.sheets.isPresented, onDismiss: model.sheets.didDismiss) {
+      SheetContent(model: model.sheets)
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
