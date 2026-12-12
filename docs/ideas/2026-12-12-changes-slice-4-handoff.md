@@ -24,12 +24,12 @@ Scope and gate: [kickoff](2026-12-12-changes-slice-4-kickoff.md). Decisions: [AD
 | Edit to visible frame, 25 files | 277 / 297 ms. Target 500 |
 | Capture, 250 / 1,000 files / 1,900 untracked, p95 | 314 / 601 / 552 ms, over 250. The target was set for 25 files |
 | Main thread | No long task at 1x or 4x CPU slowdown. Before: up to 1,915 ms |
-| 200 edit cycles | First run leaked about one listener every four cycles. Fixed. The rerun stayed at 303, heap 8 to 10.3 MiB, storage back to 92 KiB |
+| 200 edit cycles | First run leaked about one listener every four cycles. Fixed. The rerun stayed at 303, heap 8 to 10.3 MiB, storage back to 92 KiB. I stopped the rerun before its last line, so 0 watches and 0 captures after the last page closes is proven only by the first run |
 | Tailscale to the iPhone, 10 pings | 6 to 124 ms, one at 1.4 s |
 
 ## Not done
 
-1. The simulator tests never ran. `ChangesUITests.swift` is new, not compiled and not proven. `iphone-sim.mjs` now gives the two sample threads their own worktrees for every UI test, so the older UI tests need a run too. The run was stopped during the build.
+1. The simulator tests fail. `ChangesUITests.swift` builds and runs, and all three tests stop at the same first step: "no Changes badge" (line 36). Nothing after that step has been checked in the real app. Likely cause, not confirmed: the test looks for "uncommitted" in the badge's label, but the review opens on This thread, so the label starts with "Review changes. This thread". Try matching "Review changes", then choose Uncommitted in the list. If the badge is really missing, it is a product bug. `iphone-sim.mjs` now gives the two sample threads their own worktrees for every UI test, so the older UI tests need a run too.
 2. The full `npm test`, craft and `checks.mjs` on the final code.
 3. The full `reproduce.mjs`, `measure-history.mjs` and `measure-review.mjs` on the final code.
 4. Scrolling through a windowed large file: no blank lines, and selection and comments survive.
