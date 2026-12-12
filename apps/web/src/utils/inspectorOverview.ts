@@ -2,74 +2,47 @@
  * The Session overview's four headlines (ADR 0048 D2, report 5.4): Changes, Files, Context and
  * Health. Pure functions over data the app already has, so each line is testable.
  */
-import type { AgentTelemetry, FileChangeSummary, GitStatusResult, PersonalToolsSnapshot, ThreadMessage } from "../types.ts";
-
-/** Files the latest finished agent turn changed (its `changedFiles`), newest turn only. */
-export function lastTurnChangedFiles(messages: readonly ThreadMessage[]): FileChangeSummary[] {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const m = messages[i]!;
-    if (m.role !== "assistant" || m.metadata?.pending) continue;
-    return m.metadata?.changedFiles ?? [];
-  }
-  return [];
-}
+import type { AgentTelemetry, ChangesPublication, PersonalToolsSnapshot } from "../types.ts";
+import type { ScopeSelection } from "./changesReview.ts";
 
 export interface ChangesSummary {
   additions: number;
   deletions: number;
   files: number;
-  /** Changed files that the latest turn touched. */
+  /** Files in the saved Last turn comparison. */
   inLastTurn: number;
   /** Commits on the thread's branch that main doesn't have yet. */
   aheadCommits: number;
   /** "+120 −34", or null when nothing is changed. */
   counts: string | null;
-  /** "6 files · 2 in last turn", "Clean · 3 commits to merge", "No changes". */
+  /** "This thread · 6 files · 2 in last turn", "Uncommitted · No changes · 3 commits to merge". */
   line: string;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * Only net rows contribute to totals. Staging stays separate.
+ * The Changes card and badge read the selected comparison, so both say what opens on a click.
+ * Null while the first publication loads. Staging and commits to merge stay separate facts.
  */
-export function changesSummary(
-  status: GitStatusResult | null,
-  lastTurn: readonly FileChangeSummary[] = [],
-  error?: string
-): ChangesSummary {
-  const files = status?.files ?? [];
-  const additions = files.reduce((a, f) => a + (f.additions ?? 0), 0);
-  const deletions = files.reduce((a, f) => a + (f.deletions ?? 0), 0);
-  const touched = new Set(lastTurn.map((f) => f.path));
-  const inLastTurn = files.filter((f) => touched.has(f.path)).length;
-  const aheadCommits = status?.isWorktree ? (status.aheadCommits ?? 0) : 0;
-  const staged = status && "staged" in status && Array.isArray(status.staged) ? status.staged.length : 0;
-  if (files.length === 0) {
-    return {
-      additions: 0,
-      deletions: 0,
-      files: 0,
-      inLastTurn: 0,
-      aheadCommits,
-      counts: null,
-      line: error ? (status ? "Stale · Retry" : "Unavailable · Retry") : staged ? `No net changes · ${staged} staged` : aheadCommits > 0 ? `Clean · ${plural(aheadCommits, "commit")} to merge` : "No changes"
-    };
-  }
-  const parts = [plural(files.length, "file")];
-  if (error) parts.unshift("Stale");
+export function changesSummary(selected: ScopeSelection | null, changes: ChangesPublication | null): ChangesSummary | null {
+  if (selected?.status === "loading") return null;
+  const u = changes?.uncommitted;
+  const files = selected?.view?.files.length ?? 0;
+  const additions = selected?.view?.totalAdditions ?? 0;
+  const deletions = selected?.view?.totalDeletions ?? 0;
+  const inLastTurn = selected?.scope !== "last" && changes?.last?.state === "ready" ? changes.last.view?.files.length ?? 0 : 0;
+  const aheadCommits = u?.isWorktree ? changes?.aheadCommits ?? 0 : 0;
+  const staged = selected?.scope === "uncommitted" ? u?.staged.length ?? 0 : 0;
+  const parts = selected && changes?.threadId ? [selected.label] : [];
+  if (selected?.status === "stale") parts.push("Stale");
+  if (selected?.status === "held") parts.push("Base changed");
+  if (selected?.status === "unavailable") parts.push("Unavailable");
+  else parts.push(files ? plural(files, "file") : staged ? "No net changes" : "No changes");
   if (staged) parts.push(`${staged} staged`);
-  if (inLastTurn > 0) parts.push(`${inLastTurn} in last turn`);
-  if (aheadCommits > 0) parts.push(`${plural(aheadCommits, "commit")} to merge`);
-  return {
-    additions,
-    deletions,
-    files: files.length,
-    inLastTurn,
-    aheadCommits,
-    counts: `+${additions} −${deletions}`,
-    line: parts.join(" · ")
-  };
+  if (inLastTurn) parts.push(`${inLastTurn} in last turn`);
+  if (aheadCommits) parts.push(`${plural(aheadCommits, "commit")} to merge`);
+  return { additions, deletions, files, inLastTurn, aheadCommits, counts: files ? `+${additions} −${deletions}` : null, line: parts.join(" · ") };
 }
 
 export function formatTokenCount(n: number): string {

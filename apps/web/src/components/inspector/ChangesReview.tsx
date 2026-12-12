@@ -1,8 +1,9 @@
-import { ChevronDown, ChevronRight, GitCommit, MessageSquarePlus, RefreshCw, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, GitCommit, MessageSquarePlus, RefreshCw, X } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { applyGitHunk, fetchBranchDiff, undoGitHunkRevert } from "../../api.ts";
-import { useReviewBody } from "../../hooks/useUncommitted.ts";
-import type { ReviewRow, Uncommitted } from "../../types.ts";
+import { applyGitHunk, trackFromNow, undoGitHunkRevert, type BodySource } from "../../api.ts";
+import { useReviewBody } from "../../hooks/useChanges.ts";
+import type { ChangesPublication, ReviewRow } from "../../types.ts";
 import {
   commentAnchor,
   formatReviewComments,
@@ -11,14 +12,15 @@ import {
   type ReviewComment
 } from "../../utils/reviewComments.ts";
 import {
-  CHANGES_SCOPES,
-  filesForScope,
-  initialScope,
+  MORE_SCOPES,
+  PRIMARY_SCOPES,
+  SCOPE_LABELS,
   isViewed,
+  liveScope,
   readViewed,
+  selectScope,
   splitViewFor,
   viewedCount,
-  viewedKey,
   writeViewed,
   type ChangesScope,
   type ViewedMarks
@@ -26,16 +28,17 @@ import {
 import { parseUnifiedDiff, splitRows, type DiffFile, type DiffHunk, type DiffLine } from "../../utils/diffParse.ts";
 
 export interface ReviewFile extends DiffFile {
-  row?: ReviewRow;
+  row: ReviewRow;
   staged: boolean;
   key: string;
 }
 
-function reviewFile(row: ReviewRow, summary: Uncommitted, scope: ChangesScope): ReviewFile {
+/** `place` keeps marks and comments of one folder, scope and content apart from every other. */
+function reviewFile(row: ReviewRow, place: string): ReviewFile {
   return {
     row, path: row.path, oldPath: row.oldPath, hunks: [], additions: row.additions, deletions: row.deletions,
     staged: row.side === "staged", isBinary: row.label === "Binary", isNew: row.status === "A",
-    isDeleted: row.status === "D", fingerprint: [summary.checkout, scope, row.bodyKey].join(":"),
+    isDeleted: row.status === "D", fingerprint: [place, row.bodyKey].join(":"),
     key: `${row.side}:${row.path}`
   };
 }
@@ -46,45 +49,70 @@ const UNDO_MS = 8000;
 type LineTools = (file: ReviewFile, line: DiffLine) => ReactNode;
 
 /**
- * The Changes drill-in (ADR 0048 D3 and D4, report 5.4): a scope selector (Last turn / All /
- * Branch), every file's unified diff with per-file collapse, "N of M viewed", split view when the
- * pane is at least 900 px wide, Stage / Unstage / Revert per hunk (Revert undoable for 8 s), and
- * line comments drafted with the hover + and sent to the agent together with ⌘↩.
+ * The Changes drill-in (ADR 0048 D3 and D4, ADR 0058): This thread and Uncommitted side by side,
+ * Last turn and Branch under More, each from the same publication. Every file's unified diff with
+ * per-file collapse, "N of M viewed", split view when the pane is at least 900 px wide, and line
+ * comments drafted with the hover + and sent together with ⌘↩. Stage, Unstage and Revert exist
+ * only on the thread's live Uncommitted files; a past comparison is read-only.
  */
 export function ChangesReview({
   workspaceId,
   threadId,
-  lastTurnPaths,
-  summary,
+  changes,
   error,
+  main = false,
+  onMainChange,
+  scope,
+  onScopeChange,
   reload,
-  fromBadge,
   writable,
   focusFile,
+  turn,
   onOpenCommit,
   canRevert = false,
   onSendComments
 }: {
   workspaceId: string;
   threadId: string | null;
-  lastTurnPaths: readonly string[];
-  summary: Uncommitted | null;
+  /** The thread's publication, or the main folder's while `main` is on. */
+  changes: ChangesPublication | null;
+  /** The last request failed. What is shown is older than that. */
   error?: string;
+  /** Uncommitted reads the main folder instead of this thread's own. */
+  main?: boolean;
+  onMainChange?: (main: boolean) => void;
+  scope: ChangesScope;
+  onScopeChange: (scope: ChangesScope) => void;
   reload: () => Promise<void>;
-  fromBadge: boolean;
   writable: boolean;
   /** A file to open and scroll to (an edit chip, a run footer's file). */
   focusFile?: string | null;
+  /** A past turn asked for its files: still checking, or its saved comparison is gone. */
+  turn?: "checking" | "gone";
   onOpenCommit?: () => void;
   /** Revert edits files, so only in the thread's own worktree (like Discard). */
   canRevert?: boolean;
   /** Sends the batched comments as one message (queued if the agent is running). */
   onSendComments?: (text: string) => void;
 }) {
-  const [choice, setScope] = useState<ChangesScope | null>(fromBadge || focusFile ? "all" : null);
-  const scope = choice ?? initialScope(lastTurnPaths, summary?.files.map(f => f.path) ?? []);
+  const [previewing, setPreviewing] = useState(false);
+  const [tracking, setTracking] = useState(false);
+  const gone = turn !== undefined;
+  const selected = selectScope(scope, changes, error);
+  const summary = changes?.uncommitted ?? null;
+  const preview = previewing ? selected.preview : undefined;
+  const view = gone ? null : preview ?? selected.view;
+  const live = scope === "uncommitted";
+  const place = live ? `${summary?.checkout}:uncommitted` : `history:${scope}`;
+  const source = useMemo<BodySource | null>(() => view && changes
+    ? { id: view.id, workspaceId: changes.workspaceId, threadId: changes.threadId } : null,
+  [view?.id, changes?.workspaceId, changes?.threadId]);
+  const setScope = (next: ChangesScope) => {
+    setPreviewing(false);
+    onScopeChange(next);
+    if (next !== "uncommitted" && main) onMainChange?.(false);
+  };
   const [staging, setStaging] = useState(false);
-  const [branch, setBranch] = useState<{ files: ReviewFile[]; note: string; truncated: boolean }>();
   const [busy, setBusy] = useState(false);
   const [marks, setMarks] = useState<ViewedMarks>(() => readViewed(threadId));
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -122,32 +150,15 @@ export function ChangesReview({
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      if (scope !== "branch") return await reload();
-      const res = await fetchBranchDiff({ workspaceId, threadId: threadId ?? undefined });
-      setBranch({
-        files: parseUnifiedDiff(res.diff).map(f => ({ ...f, staged: false, key: viewedKey("branch", f) })),
-        truncated: res.truncated,
-        note: res.sourceBranch && res.sourceBranch !== res.baseBranch
-          ? `${res.sourceBranch} since ${res.baseBranch}` : `On ${res.baseBranch}`
-      });
-    } catch {
-      setActionError("Could not load this branch. Retry.");
+      await reload();
     } finally {
       setBusy(false);
     }
-  }, [scope, reload, workspaceId, threadId]);
+  }, [reload]);
 
-  useEffect(() => {
-    if (scope === "branch") void load();
-  }, [load, scope]);
-
-  const shown = useMemo(() => {
-    if (scope === "branch") return branch?.files ?? [];
-    if (!summary) return [];
-    return filesForScope(scope, summary.files, lastTurnPaths).map(row => reviewFile(row, summary, scope));
-  }, [summary, scope, branch, lastTurnPaths]);
-  const sides = useMemo(() => summary && summary.staged.length && scope === "all"
-    ? [...summary.staged, ...summary.work].map(row => reviewFile(row, summary, scope)) : [], [summary, scope]);
+  const shown = useMemo(() => (view?.files ?? []).map((row) => reviewFile(row, place)), [view, place]);
+  const sides = useMemo(() => summary && summary.staged.length && live
+    ? [...summary.staged, ...summary.work].map(row => reviewFile(row, place)) : [], [summary, live, place]);
   const counts = viewedCount(marks, shown.map((f) => ({ key: f.key, fingerprint: f.fingerprint })));
   const split = splitViewFor(width);
 
@@ -167,16 +178,16 @@ export function ChangesReview({
   useEffect(() => {
     if (!focusFile || jumped.current) return;
     const target = shown.find((f) => f.path === focusFile);
-    if (!target) return;
+    if (!target || gone) return;
     jumped.current = true;
     setOpen((prev) => ({ ...prev, [target.key]: true }));
     requestAnimationFrame(() =>
       rootRef.current?.querySelector(`[data-review-file="${CSS.escape(target.key)}"]`)?.scrollIntoView({ block: "start" })
     );
-  }, [focusFile, shown]);
+  }, [focusFile, shown, gone]);
 
   const runHunk = async (file: ReviewFile, hunk: DiffHunk, action: "stage" | "unstage" | "revert") => {
-    if (!threadId || !summary || !file.row) return;
+    if (!threadId || !summary || !live || main) return;
     const id = `${file.key}#${hunk.index}`;
     setPending(id);
     setActionError(null);
@@ -210,6 +221,22 @@ export function ChangesReview({
       setActionError(err instanceof Error ? err.message : "Could not undo the revert");
     }
     await load();
+  };
+
+  // An explicit new start. Nothing else ever moves where This thread begins.
+  const track = async () => {
+    if (!threadId || tracking) return;
+    setTracking(true);
+    setActionError(null);
+    try {
+      await trackFromNow(threadId);
+      setPreviewing(false);
+      await load();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not start fresh");
+    } finally {
+      setTracking(false);
+    }
   };
 
   const saveComments = (next: ReviewComment[]) => {
@@ -351,7 +378,7 @@ export function ChangesReview({
       : undefined;
 
   const hunkTools = (file: ReviewFile) => (hunk: DiffHunk) => {
-    if (scope !== "all" || !writable || file.isBinary || !threadId || !file.row) return null;
+    if (!live || main || !writable || file.isBinary || !threadId) return null;
     if (file.row.side === "net" && (summary?.staged.length || file.oldPath)) return null;
     // New working files are committed or discarded as a whole in the drawer.
     if (file.isNew && !file.staged) return null;
@@ -383,7 +410,7 @@ export function ChangesReview({
     const viewed = isViewed(marks, f.key, f.fingerprint);
     const expanded = Boolean(open[f.key]);
     return (
-      <FileBlock key={f.key} file={f} summary={summary} viewed={viewed} expanded={expanded} split={split}
+      <FileBlock key={f.key} file={f} source={source} viewed={viewed} expanded={expanded} split={split}
         onToggle={() => {
           if (!expanded && Object.values(open).filter(Boolean).length >= 5) {
             setActionError("Close a file before opening another. Five files can be open at once.");
@@ -397,36 +424,62 @@ export function ChangesReview({
       />
     );
   };
-  const ready = scope === "branch" ? Boolean(branch) : Boolean(summary);
   const drift = comments.filter(c => ![...shown, ...sides].some(f => f.fingerprint === c.fingerprint));
+  const moreActive = MORE_SCOPES.includes(scope);
+  // The Uncommitted tab always carries its own exact count, whichever comparison is open.
+  const uncommitted = main ? null : summary;
+  const tab = "whitespace-nowrap !px-2";
+  const placeholder = gone ? (turn === "checking" ? "Loading…" : "") : selected.status === "loading" ? "Loading…"
+    : !view ? "" : live && summary?.staged.length ? "No net changes" : "No changes";
 
   return (
-    <div ref={rootRef} onKeyDown={onKeyDown} data-craft="changes-review" data-review-id={summary?.id} data-checkout={summary?.checkout}
-      data-revision={summary?.revision} data-scope={scope} data-split={split ? "true" : "false"} className="flex min-h-full flex-col">
+    <div ref={rootRef} onKeyDown={onKeyDown} data-craft="changes-review" data-review-id={view?.id} data-checkout={summary?.checkout}
+      data-revision={changes?.revision} data-scope={gone ? "expired" : preview ? "preview" : scope} data-folder={main || changes?.folder === "main" ? "main" : "thread"}
+      data-state={selected.status} data-split={split ? "true" : "false"} className="flex min-h-full flex-col">
       <div className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center gap-2 bg-surface-sidebar px-4 pb-2.5 pt-0.5">
         <div className="segmented" role="tablist" aria-label="Scope">
-          {CHANGES_SCOPES.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              role="tab"
-              aria-selected={scope === s.id}
-              data-active={scope === s.id ? "true" : undefined}
-              onClick={() => { setScope(s.id); setOpen({}); }}
-              className="whitespace-nowrap !px-2"
-            >
-              {s.id === "all" ? "Uncommitted" : s.label}
+          {PRIMARY_SCOPES.filter((s) => threadId || s === "uncommitted").map((s) => (
+            <button key={s} type="button" role="tab" aria-selected={scope === s && !gone} data-active={scope === s && !gone ? "true" : undefined}
+              onClick={() => { setScope(s); setOpen({}); }} className={tab}>
+              {SCOPE_LABELS[s]}
+              {s === "uncommitted" && uncommitted && <span className="ml-1 tabular-nums text-fg-3" data-uncommitted-count>{uncommitted.files.length}</span>}
             </button>
           ))}
+          {threadId && (
+            <Popover.Root>
+              <Popover.Trigger asChild>
+                <button type="button" role="tab" aria-selected={moreActive && !gone} data-active={moreActive && !gone ? "true" : undefined}
+                  aria-label={moreActive ? `More comparisons, ${SCOPE_LABELS[scope]} selected` : "More comparisons"} className={`${tab} inline-flex items-center gap-0.5`}>
+                  {moreActive ? SCOPE_LABELS[scope] : "More"}
+                  <ChevronDown aria-hidden className="h-3 w-3" />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content side="bottom" align="start" sideOffset={6} collisionPadding={12} data-craft="scope-more" className="menu anim-pop z-[80] w-56 p-1.5">
+                  {MORE_SCOPES.map((s) => (
+                    <Popover.Close asChild key={s}>
+                      <button type="button" className="menu-item" data-active={scope === s ? "true" : undefined} aria-current={scope === s || undefined}
+                        onClick={() => { setScope(s); setOpen({}); }}>
+                        <span className="min-w-0 flex-1">
+                          {SCOPE_LABELS[s]}
+                          <span className="block text-caption text-fg-3">{s === "last" ? "What the latest turn changed" : "Commits since the target branch"}</span>
+                        </span>
+                      </button>
+                    </Popover.Close>
+                  ))}
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          )}
         </div>
         <span data-craft="viewed-count" className="text-meta tabular-nums text-fg-3">
-          {counts.total > 0 ? `${counts.viewed} of ${counts.total} viewed` : error ? "" : !ready ? "Loading…" : scope === "all" && summary?.staged.length ? "No net changes" : "No changes"}
+          {counts.total > 0 ? `${counts.viewed} of ${counts.total} viewed` : placeholder}
         </span>
         <span className="ml-auto flex items-center gap-1">
           <button type="button" onClick={() => void load()} aria-label="Reload changes" className="btn-icon btn-icon-sm">
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
           </button>
-          {onOpenCommit && (
+          {onOpenCommit && !main && (
             <button type="button" onClick={onOpenCommit} className="btn btn-ghost btn-sm min-h-[44px] lg:min-h-0">
               <GitCommit className="h-3.5 w-3.5" />
               Commit…
@@ -435,22 +488,59 @@ export function ChangesReview({
         </span>
       </div>
 
-      {summary && scope !== "branch" && (
-        <div className="mb-2 flex flex-wrap items-center gap-2 text-meta text-fg-3">
-          <span className="min-w-0 truncate" title={`${summary.head} · ${new Date(summary.capturedAt).toLocaleString()}`}>{summary.branch} · {summary.head.slice(0, 7)}</span>
-          {summary.staged.length > 0 && (
-            <button type="button" className="btn btn-sm" aria-expanded={scope === "all" && staging}
-              onClick={() => { setScope("all"); setStaging(scope !== "all" || !staging); }}>
-              {summary.staged.length} staged · {scope === "all" && staging ? "Hide patches" : "Review staging"}
+      {turn === "checking" ? null : gone ? (
+        <div className="rounded-lg bg-surface-raised p-3 text-ui text-fg-2" data-craft="review-expired">
+          <p>This turn's line changes are not saved. The hub keeps them for the latest turn only. Its files and counts stay in the message, and nothing newer is shown in its place.</p>
+          <button type="button" className="btn btn-sm mt-2 min-h-[44px] lg:min-h-0" onClick={() => setScope(liveScope(changes))}>
+            {focusFile ? `Open ${focusFile.split("/").at(-1)} as it is now` : "Review current changes"}
+          </button>
+        </div>
+      ) : <>
+      {live && summary && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-meta text-fg-3" data-craft="review-place">
+          <span className="inline-flex min-w-0 items-center gap-1.5" title={`${summary.head} · ${new Date(summary.capturedAt).toLocaleString()}`}>
+            {!summary.isWorktree && <><Folder aria-hidden className="h-3.5 w-3.5 shrink-0" />Main folder ·</>}
+            <span className="truncate">{summary.branch} · {summary.head.slice(0, 7)}</span>
+          </span>
+          {threadId && onMainChange && (main || summary.isWorktree) && (
+            <button type="button" aria-pressed={main} className="btn btn-sm min-h-[44px] lg:min-h-0" data-craft="main-folder"
+              onClick={() => { onMainChange(!main); setOpen({}); }}>
+              {main ? "This thread's folder" : "Main folder"}
             </button>
           )}
-          {Object.values(open).some(Boolean) && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen({})}>Collapse all</button>}
+          {summary.staged.length > 0 && (
+            <button type="button" className="btn btn-sm" aria-expanded={staging} onClick={() => setStaging(!staging)}>
+              {summary.staged.length} staged · {staging ? "Hide patches" : "Review staging"}
+            </button>
+          )}
         </div>
       )}
-      {error && <p role="alert" className="mb-2 text-ui text-danger-fg">{summary ? "Stale · " : "Unavailable · "}{error} <button className="btn btn-sm" onClick={reload}>Retry</button></p>}
+      {selected.note && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-meta text-fg-3" role={selected.status === "ready" || selected.status === "empty" ? undefined : "status"} data-craft="scope-note">
+          <span className="min-w-0 flex-1 basis-48">
+            {selected.status === "stale" && "Stale · "}{selected.status === "unavailable" && "Unavailable · "}
+            {previewing ? "Preview with the new base. Nothing is saved until you start fresh." : selected.note}
+          </span>
+          {selected.preview && (
+            <button type="button" aria-pressed={previewing} className="btn btn-sm min-h-[44px] lg:min-h-0" onClick={() => { setPreviewing(!previewing); setOpen({}); }}>
+              {previewing ? "Back to last trusted" : "Preview"}
+            </button>
+          )}
+          {selected.track && threadId && (
+            <button type="button" disabled={tracking || !writable} className="btn btn-sm min-h-[44px] lg:min-h-0" onClick={() => void track()}
+              title="This thread will start at the files as they are now. Earlier changes leave this comparison.">
+              {tracking ? "Saving…" : selected.track}
+            </button>
+          )}
+          {(selected.status === "stale" || (selected.status === "unavailable" && !selected.track)) && (
+            <button type="button" className="btn btn-sm min-h-[44px] lg:min-h-0" onClick={() => void load()}>Retry</button>
+          )}
+        </div>
+      )}
+      {changes?.writer && !writable && live && <p className="mb-2 text-meta text-fg-3">{changes.writer.label} is editing this folder. Git actions wait until it finishes.</p>}
+      {Object.values(open).some(Boolean) && <div className="mb-2"><button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen({})}>Collapse all</button></div>}
+      </>}
       {actionError && <p role="alert" className="mb-2 text-ui text-danger-fg">{actionError} <button className="btn btn-sm" onClick={() => { setActionError(null); void load(); }}>Retry</button></p>}
-      {scope === "branch" && branch && <p className="pb-2 text-meta text-fg-3">{branch.note}{branch.truncated && " · Partial diff"}</p>}
-      {scope === "last" && !shown.length && ready && !error && <p className="text-meta text-fg-3">No remaining changes from the last turn.</p>}
       <div className="space-y-2 pb-4" data-net-list>{shown.map(renderFile)}</div>
       {staging && sides.length > 0 && (
         <div className="space-y-2 pb-4" data-staging>
@@ -498,7 +588,7 @@ export function ChangesReview({
 }
 
 const FileBlock = memo(function FileBlock({
-  summary,
+  source,
   file,
   viewed,
   expanded,
@@ -508,7 +598,7 @@ const FileBlock = memo(function FileBlock({
   hunkTools,
   lineTools
 }: {
-  summary: Uncommitted | null;
+  source: BodySource | null;
   file: ReviewFile;
   viewed: boolean;
   expanded: boolean;
@@ -518,29 +608,30 @@ const FileBlock = memo(function FileBlock({
   hunkTools?: (hunk: DiffHunk) => ReactNode;
   lineTools?: (line: DiffLine) => ReactNode;
 }) {
-  const oversized = (file.row?.size ?? 0) > 1024 ** 2;
-  const detail = useReviewBody(summary, expanded && !oversized ? file.row : undefined);
+  const closed = file.row.label === "Protected" ? "Content of protected and ignored files is never shown."
+    : file.row.size > 1024 ** 2 ? "File exceeds the 1 MiB detail limit." : null;
+  const detail = useReviewBody(source, expanded && !closed ? file.row : undefined);
   const parsed = useMemo(() => detail?.body ? parseUnifiedDiff(detail.body.diff)[0] : undefined, [detail]);
-  const hunks = file.row ? parsed?.hunks ?? [] : file.hunks;
+  const hunks = parsed?.hunks ?? [];
   const slash = file.path.lastIndexOf("/") + 1;
   return (
-    <section data-review-file={file.key} data-body-key={file.row?.bodyKey} className="overflow-hidden rounded-lg bg-surface-raised">
+    <section data-review-file={file.key} data-body-key={file.row.bodyKey} className="overflow-hidden rounded-lg bg-surface-raised">
       <div className="flex items-center gap-2 py-1.5 pl-2 pr-2.5">
         <button
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          aria-label={`${file.row?.status ?? ""} ${file.oldPath ? file.oldPath + " to " : ""}${file.path}, ${file.row?.label ?? file.additions + " additions, " + file.deletions + " deletions"}`}
+          aria-label={`${file.row.status ?? ""} ${file.oldPath ? file.oldPath + " to " : ""}${file.path}, ${file.row.label ?? file.additions + " additions, " + file.deletions + " deletions"}`}
           className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 text-left"
         >
           {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-3" />}
-          <span className="font-mono text-caption text-fg-3">{file.row?.status}</span>
+          <span className="font-mono text-caption text-fg-3">{file.row.status}</span>
           <span className="flex min-w-0 flex-1 font-mono text-meta text-fg" title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}>
             <span className="min-w-0 truncate text-fg-3">{file.oldPath && file.oldPath + " → "}{file.path.slice(0, slash)}</span>
             <span className="max-w-full shrink-0 truncate">{file.path.slice(slash)}</span>
           </span>
           <span className="shrink-0 font-mono text-caption tabular-nums">
-            {file.row?.label ?? <><span className="text-diff-add-fg">+{file.additions}</span> <span className="text-diff-del-fg">−{file.deletions}</span></>}
+            {file.row.label ?? <><span className="text-diff-add-fg">+{file.additions}</span> <span className="text-diff-del-fg">−{file.deletions}</span></>}
           </span>
         </button>
         <label className="flex min-h-[44px] shrink-0 cursor-default items-center gap-1.5 text-caption text-fg-3">
@@ -550,10 +641,10 @@ const FileBlock = memo(function FileBlock({
       </div>
       {expanded && (
         <div className="border-t border-hairline font-mono text-caption leading-[1.55]">
-          {oversized && <p className="px-3 py-2 text-fg-3">File exceeds the 1 MiB detail limit.</p>}
-          {file.row && !oversized && !detail && <p className="px-3 py-2 text-fg-3">Loading lines…</p>}
+          {closed && <p className="px-3 py-2 text-fg-3">{closed}</p>}
+          {!closed && !detail && <p className="px-3 py-2 text-fg-3">Loading lines…</p>}
           {detail?.error && <p role="alert" className="px-3 py-2 text-fg-3">{detail.error}</p>}
-          {(!file.row || parsed) && !hunks.length && <p className="px-3 py-2 text-fg-3">{file.row?.label ?? "No text changes"}</p>}
+          {parsed && !hunks.length && <p className="px-3 py-2 text-fg-3">{file.row.label ?? "No text changes"}</p>}
           {hunks.map((h) => (
             <div key={h.index} data-hunk={h.index} className="group/hunk">
               <div className="flex items-center gap-2 bg-surface-hover/60 px-3 py-0.5 text-fg-3">

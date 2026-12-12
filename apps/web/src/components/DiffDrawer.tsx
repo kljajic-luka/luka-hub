@@ -29,7 +29,7 @@ import {
   renameWorktreeBranch,
   type BranchPrInfo
 } from "../api.ts";
-import { useReviewBody } from "../hooks/useUncommitted.ts";
+import { useReviewBody } from "../hooks/useChanges.ts";
 import type { Uncommitted } from "../types.ts";
 import {
   getDiffFooterPlan,
