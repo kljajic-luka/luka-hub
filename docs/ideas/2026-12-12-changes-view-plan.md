@@ -1,6 +1,6 @@
 # Changes you can trust at a glance
 
-**Plan for Luka’s approval · 12 December 2026 · Luka and Codex**
+**Plan and kickoff approved by Luka · 12 December 2026 · Luka and Codex**
 
 Tap a number and see exactly what it counted. Review a thread’s work even after it commits. Scan filenames and line totals without loading a single line of code.
 
@@ -148,7 +148,7 @@ Extend `apps/server/test`, `apps/web/test` and `ops/qa/craft.mjs`, including `ch
 
 ## Kickoff for the next session
 
-Use only after Luka approves this plan.
+Luka approved starting with slice 1 in the next session. Stop at its measurement gate before choosing a production storage design.
 
 ```text
 Work in kljajic-luka/luka-hub. Read AGENTS.md, docs/LESSONS.md, STATE.md and docs/ideas/2026-12-12-changes-view-plan.md on docs/changes-view-plan. If the plan is absent from your checkout, read it from that local branch. Follow Luka’s recorded decisions. Read the Changes report and ledger, ADR 0048 decision 15, and craft U18/U19. Check current source before changing it.

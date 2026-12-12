@@ -1,6 +1,6 @@
 # State
 
-Updated: 2026-12-12T17:45:09.000Z
+Updated: 2026-12-12T17:47:06.000Z
 
 ## Done
 - **Thread experience (2026-12-12, `feat/thread-decisions`)** All six slices, TX01 to TX17. Touch actions, set-aside receipts, live status, immediate prose, prompt placement and review before sending. See `docs/ideas/2026-12-12-thread-experience-plan.md`.
@@ -10,9 +10,10 @@ Updated: 2026-12-12T17:45:09.000Z
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- Changes view planning only. Luka settled the decisions. Awaiting approval of `docs/ideas/2026-12-12-changes-view-plan.md` on `docs/changes-view-plan`. Slice 1 kickoff is at the end. No implementation yet.
+- None
 
 ## Next
+- Changes view approved by Luka. Run the kickoff at the end of `docs/ideas/2026-12-12-changes-view-plan.md` on `docs/changes-view-plan`. Start with regression cases and the snapshot benchmark. Stop at the slice 1 gate.
 - Next session: slice b ("Switch like one agent") of the agents plan, on Fable 5.2 xhigh; kickoff under "Slice b" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
 - Luka: check correction flags and hit counts after self-update.
 - Next session: "Run the kickoff in `docs/ideas/2026-12-12-brain-core-gaps-kickoff.md`" (propose core.md edits for the replay gaps, Luka accepts, re-run the 40 cases).
