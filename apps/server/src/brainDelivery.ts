@@ -5,6 +5,8 @@ import {
   BRAIN_GENERATED_DIR,
   ensureBrainCompiled,
   hasInstalledBrain,
+  installCompiledBrain,
+  type BrainInstallTarget,
   type BrainIssue
 } from "@luka-ai-hub/core";
 
@@ -37,6 +39,13 @@ export interface BrainDeliveryOptions {
   claudeConfigDir?: string;
   /** `CODEX_HOME`, default `~/.codex`. */
   codexHome?: string;
+  /** Home folder holding `.agents/skills` (tests); default the user's home. */
+  agentsSkillsHome?: string;
+  /**
+   * Refresh copies Luka installed in the engines' user files after a recompile. Only the live
+   * hub turns this on, so a test or a scratch hub never writes into his real home folder.
+   */
+  refreshInstalled?: boolean;
 }
 
 export function claudeUserRulesFile(claudeConfigDir: string | undefined): string | undefined {
@@ -61,6 +70,15 @@ export class BrainDeliveryService {
     try {
       const { compiled, rewritten } = await ensureBrainCompiled(this.opts.brainDir);
       this.lastIssues = compiled.issues;
+      // Copies Luka installed (`npm run brain -- install`) follow every change; files without
+      // the block are never touched, so installing stays his choice.
+      if (rewritten && this.opts.refreshInstalled) {
+        const targets: BrainInstallTarget[] = [];
+        for (const t of this.installTargets()) {
+          if (await hasInstalledBrain(t.rulesFile)) targets.push(t);
+        }
+        if (targets.length > 0) await installCompiledBrain(compiled, targets);
+      }
       return { rewritten, issues: compiled.issues };
     } catch (err) {
       const issue: BrainIssue = {
@@ -72,6 +90,21 @@ export class BrainDeliveryService {
       this.lastIssues = [issue];
       return { rewritten: false, issues: [issue] };
     }
+  }
+
+  /** The same targets `npm run brain -- install` writes. */
+  installTargets(): BrainInstallTarget[] {
+    const targets: BrainInstallTarget[] = [];
+    const claudeRules = claudeUserRulesFile(this.opts.claudeConfigDir);
+    if (claudeRules && this.opts.claudeConfigDir) {
+      targets.push({ rulesFile: claudeRules, block: "claude/CLAUDE.md", skillsDir: path.join(this.opts.claudeConfigDir, "skills") });
+    }
+    targets.push({
+      rulesFile: codexUserRulesFile(this.opts.codexHome),
+      block: "agents/AGENTS.md",
+      skillsDir: path.join(this.opts.agentsSkillsHome ?? os.homedir(), ".agents", "skills")
+    });
+    return targets;
   }
 
   private generated(rel: string): string {

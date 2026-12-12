@@ -62,7 +62,8 @@ async function main() {
   const brainDelivery = new BrainDeliveryService({
     brainDir: config.brainDir,
     claudeConfigDir: config.claudeConfigDir,
-    codexHome: process.env.CODEX_HOME
+    codexHome: process.env.CODEX_HOME,
+    refreshInstalled: true
   });
 
   const claudeAdapter = new ClaudeCodeAdapter({

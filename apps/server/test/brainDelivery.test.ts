@@ -68,6 +68,22 @@ describe("BrainDeliveryService: the core reaches each engine once", () => {
     expect(bundle.bundle).toContain("Boring local primitives");
   });
 
+  it("refreshes an installed copy when core.md changes, and leaves uninstalled files alone", async () => {
+    const brain = await brainWithCore();
+    const claudeDir = await tmp("claude-");
+    const codexHome = await tmp("codex-");
+    const home = await tmp("home-");
+    await fs.writeFile(path.join(claudeDir, "CLAUDE.md"), "mine\n\n<!-- luka-brain:begin -->\nold\n<!-- luka-brain:end -->\n");
+    await fs.writeFile(path.join(codexHome, "AGENTS.md"), "codex only\n");
+    const svc = new BrainDeliveryService({ brainDir: brain, claudeConfigDir: claudeDir, codexHome, agentsSkillsHome: home, refreshInstalled: true });
+    await svc.forAgent("claude");
+    const claudeMd = await fs.readFile(path.join(claudeDir, "CLAUDE.md"), "utf8");
+    expect(claudeMd).toContain("mine");
+    expect(claudeMd).toContain("Boring local primitives");
+    expect(claudeMd).not.toContain("\nold\n");
+    expect(await fs.readFile(path.join(codexHome, "AGENTS.md"), "utf8")).toBe("codex only\n");
+  });
+
   it("an over-cap core is an issue for Needs you", async () => {
     const brain = await tmp("brain-");
     await fs.writeFile(path.join(brain, "core.md"), "x\n".repeat(120));
