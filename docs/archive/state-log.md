@@ -4,6 +4,11 @@ Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7)
 
 ## 2026-12-12 (moved by quota kickoff)
 
+- **Switch like one agent (2026-12-12, `feat/switch-like-one-agent`):** agents plan slice b, ADR 0057. Decision brief (6,000 tokens), warm return per engine with a delta, "Send and continue on" on the card, one timeline line with View brief. Rehearsed with real Claude and Codex.
+
+## 2026-12-12 (moved by Changes slice 2)
+
+- **Thread experience (2026-12-12, `feat/thread-decisions`)** All six slices, TX01 to TX17. Touch actions, set-aside receipts, live status, immediate prose, prompt placement and review before sending. See `docs/ideas/2026-12-12-thread-experience-plan.md`.
 - **Auto-run Start tells the truth (2026-12-12, `feat/auto-run-start-truth`):** agents plan slice a, ADR 0057. Start shows a checklist, then a run or reasons with one fix each. Queue-first sheet, Run on a finding, sweep off the click, "Queue as Auto Run". Rehearsed in dry runs on a scratch hub.
 
 ## 2026-12-12 (moved by switch like one agent)

@@ -10,7 +10,7 @@ import type { ObservationInput, ObservationStatus } from "./store.js";
  * Never `/api/oauth/usage` (ADR 0024).
  */
 
-/** Warning thresholds only. ADR 0058 keeps remaining capacity usable. */
+/** Warning thresholds only. ADR 0059 keeps remaining capacity usable. */
 export const CLAUDE_WEEKLY_GATE = 0.6;
 /** Antigravity counts as low at 95% used in any window (same as the capacity switcher). */
 export const AGY_LOW_USED = 0.95;

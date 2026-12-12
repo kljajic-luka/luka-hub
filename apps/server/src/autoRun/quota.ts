@@ -6,7 +6,7 @@ import { parseAgyUsage, quotaGroupForModel, type ClaudeRateLimitSnapshot } from 
  * Reset epochs are never guessed across: a reset boundary yields `reset` / `unknown`.
  */
 
-/** Exclusive floor. Every positive share is usable (ADR 0058). */
+/** Exclusive floor. Every positive share is usable (ADR 0059). */
 export const MIN_QUOTA_HEADROOM = 0;
 const RESET_SHIFT_MS = 60_000;
 

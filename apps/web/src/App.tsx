@@ -1,3 +1,6 @@
+import { InspectorPanel } from "./components/InspectorPanel.tsx";
+import { ChangesReview } from "./components/inspector/ChangesReview.tsx";
+import { useUncommitted } from "./hooks/useUncommitted.ts";
 import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -36,7 +39,6 @@ import {
   fetchBrainSyncStatus,
   fetchContext,
   fetchDecisions,
-  fetchGitStatus,
   fetchGrokPending,
   fetchPersonas,
   fetchLessons,
@@ -150,14 +152,8 @@ const LazyDiffDrawer = lazy(() =>
 const LazyDistillReviewSheet = lazy(() =>
   import("./components/DistillReviewSheet.tsx").then((m) => ({ default: m.DistillReviewSheet }))
 );
-const LazyChangesReview = lazy(() =>
-  import("./components/inspector/ChangesReview.tsx").then((m) => ({ default: m.ChangesReview }))
-);
 const LazyContextDetail = lazy(() =>
   import("./components/inspector/ContextDetail.tsx").then((m) => ({ default: m.ContextDetail }))
-);
-const LazyInspectorPanel = lazy(() =>
-  import("./components/InspectorPanel.tsx").then((m) => ({ default: m.InspectorPanel }))
 );
 const LazyCraftLabPanel = lazy(() =>
   import("./components/CraftLabPanel.tsx").then((m) => ({ default: m.CraftLabPanel }))
@@ -180,7 +176,6 @@ import type {
   ContextPayload,
   DecisionRecord,
   DiscoveredRepo,
-  GitStatusResult,
   HandoffIntentMode,
   HandoffOptions,
   PersonaEngine,
@@ -447,7 +442,10 @@ export function App() {
   const [reviewItems, setReviewItems] = useState<ReviewItemRecord[]>([]);
   const [outputs, setOutputs] = useState<RunOutputRecord[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryPayload | null>(null);
-  const [gitStatus, setGitStatus] = useState<GitStatusResult | null>(null);
+  const { gitStatus, gitError, reload: reloadChanges } = useUncommitted(
+    activeWorkspaceId, activeThreadId, threads.find(t => t.id === activeThreadId)?.worktreePath ?? null,
+    workspaces.some(w => w.id === activeWorkspaceId && w.kind === "repo") && viewMode === "thread"
+  );
   const [brainSyncStatus, setBrainSyncStatus] = useState<BrainSyncStatus | null>(null);
   const [lastBrainSyncResult, setLastBrainSyncResult] = useState<BrainSyncResult | null>(null);
   const [brainSyncBusy, setBrainSyncBusy] = useState(false);
@@ -977,29 +975,10 @@ export function App() {
         opts?.onlyIfStale &&
         lastLoadedWsRef.current?.wsId === wsId &&
         Date.now() - lastLoadedWsRef.current.at < 15_000;
-      if (recentSameWs) {
-        if (wsKindHint === "repo" || contextData?.workspace.kind === "repo") {
-          const seq = wsLoadSeqRef.current;
-          try {
-            const git = await fetchGitStatus({
-              workspaceId: wsId,
-              threadId: threadId ?? undefined
-            });
-            if (
-              wsLoadSeqRef.current === seq &&
-              activeWorkspaceIdRef.current === wsId &&
-              (threadId ?? null) === activeThreadIdRef.current
-            ) {
-              setGitStatus(git);
-            }
-          } catch {
-            if (wsLoadSeqRef.current === seq && activeWorkspaceIdRef.current === wsId) {
-              setGitStatus(null);
-            }
-          }
-        }
-        return;
+      if (wsKindHint !== "brain" && wsId === activeWorkspaceIdRef.current && (threadId ?? null) === activeThreadIdRef.current) {
+        void reloadChanges();
       }
+      if (recentSameWs) return;
 
       const seq = ++wsLoadSeqRef.current;
       const [ctx, tel, personaList, pendingReqs, syncSt, decList, lessonList, revList, outList] =
@@ -1032,31 +1011,8 @@ export function App() {
       setReviewItems(revList);
       setOutputs(outList);
       if (syncSt) setBrainSyncStatus(syncSt);
-
-      const kind = wsKindHint ?? ctx.workspace.kind;
-      if (kind === "repo") {
-        try {
-          const git = await fetchGitStatus({
-            workspaceId: wsId,
-            threadId: threadId ?? undefined
-          });
-          if (
-            wsLoadSeqRef.current === seq &&
-            activeWorkspaceIdRef.current === wsId &&
-            (threadId ?? null) === activeThreadIdRef.current
-          ) {
-            setGitStatus(git);
-          }
-        } catch {
-          if (wsLoadSeqRef.current === seq && activeWorkspaceIdRef.current === wsId) {
-            setGitStatus(null);
-          }
-        }
-      } else {
-        setGitStatus(null);
-      }
     },
-    [contextData?.workspace.kind]
+    [reloadChanges]
   );
 
   const attachToRunRef = useRef<(threadId: string, run: RunSnapshotWithState) => Promise<void>>(
@@ -1665,9 +1621,6 @@ export function App() {
         });
       });
       saveLastThreadId(thread.id);
-      if (prevWs !== thread.workspaceId) {
-        setGitStatus(null);
-      }
       void loadWorkspaceDetails(thread.workspaceId, thread.id, undefined, {
         onlyIfStale: prevWs === thread.workspaceId
       }).catch(() => undefined);
@@ -2178,17 +2131,8 @@ export function App() {
     const last = lastGitRefreshRef.current[threadId] ?? 0;
     if (now - last < 2500) return;
     lastGitRefreshRef.current[threadId] = now;
-    void fetchGitStatus({ workspaceId, threadId })
-      .then((git) => {
-        if (
-          activeWorkspaceIdRef.current === workspaceId &&
-          activeThreadIdRef.current === threadId
-        ) {
-          setGitStatus(git);
-        }
-      })
-      .catch(() => undefined);
-  }, []);
+    void reloadChanges();
+  }, [reloadChanges]);
 
   const applyThreadLiveUpdates = useCallback(
     (
@@ -3801,11 +3745,6 @@ export function App() {
     setDiffInitialFile(filePath);
     setDiffDrawerOpen(true);
   }, []);
-  const applyDiffStatus = useCallback((next: GitStatusResult) => {
-    if (next.workspaceId === activeWorkspaceIdRef.current && (next.threadId ?? null) === activeThreadIdRef.current) {
-      setGitStatus(next);
-    }
-  }, []);
   const openInspector = useCallback(
     (view?: InspectorView) => {
       if (view) inspector.setView(view);
@@ -3818,13 +3757,14 @@ export function App() {
     [inspector.setView, inspector.setOpen, inspectorLayoutMode]
   );
   // Edit chips, the run footer, the changes pill and ⌘⇧D land in the Changes drill-in (ADR 0048 D3).
-  const [reviewFocus, setReviewFocus] = useState<{ path: string | null; at: number }>({ path: null, at: 0 });
+  const [reviewFocus, setReviewFocus] = useState<{ path: string | null; at: number; badge?: boolean; thread?: string | null }>({ path: null, at: 0 });
   const openChanges = useCallback(
-    (filePath: string | null = null) => {
-      setReviewFocus({ path: filePath, at: Date.now() });
+    (filePath: string | null = null, badge = false) => {
+      setReviewFocus({ path: filePath, at: Date.now(), badge, thread: activeThreadIdRef.current });
+      void reloadChanges();
       openInspector("changes");
     },
-    [openInspector]
+    [openInspector, reloadChanges]
   );
 
   const toggleInspectorCommand = useCallback((via: CommandSource = "keyboard") => {
@@ -4709,7 +4649,7 @@ export function App() {
     const running = runningRuns.length;
     const threadStatus = activeThreadId ? threadStatuses.get(activeThreadId) : undefined;
     return {
-      changes: isRepo ? (gitStatus ? changesSummary(gitStatus, lastTurnChangedFiles(messages)) : null) : changesSummary(null),
+      changes: isRepo ? (gitStatus || gitError ? changesSummary(gitStatus, lastTurnChangedFiles(messages), gitError) : null) : changesSummary(null),
       context,
       health: healthSummary({
         agents: telemetry?.agents ?? [],
@@ -4726,10 +4666,10 @@ export function App() {
         startedAt: r.startedAt
       }))
     };
-  }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, gitStatus, messages, threads]);
+  }, [activeWorkspace.kind, activeThread, selectedAgent, activeAccountModel, telemetry, activeRuns, activeWorkspaceId, activeThreadId, threadStatuses, gitStatus, gitError, messages, threads]);
 
   const lastTurnPaths = useMemo(() => lastTurnChangedFiles(messages).map((f) => f.path), [messages]);
-  const gitFilesKey = (gitStatus?.files ?? []).map((f) => `${f.path}:${f.additions}:${f.deletions}:${f.staged ? 1 : 0}`).join("|");
+
   // Review comments go to the agent as one turn (ADR 0048 D4): through the queue, so they wait
   // behind a running turn and go out at once when the thread is idle.
   const sendReviewComments = (text: string) => {
@@ -4752,17 +4692,19 @@ export function App() {
 
   const changesReview =
     activeWorkspace.kind === "repo" ? (
-      <LazyChangesReview
-        key={activeThreadId ?? activeWorkspaceId}
+      <ChangesReview
+        key={JSON.stringify([activeWorkspaceId, activeThreadId, reviewFocus.at])}
         workspaceId={activeWorkspaceId}
         threadId={activeThreadId}
         lastTurnPaths={lastTurnPaths}
-        changedPaths={(gitStatus?.files ?? []).map((f) => f.path)}
-        refreshKey={`${gitFilesKey}#${reviewFocus.at}`}
-        focusFile={reviewFocus.path}
+        summary={gitStatus}
+        error={gitError}
+        fromBadge={reviewFocus.thread === activeThreadId && Boolean(reviewFocus.badge)}
+        focusFile={reviewFocus.thread === activeThreadId ? reviewFocus.path : null}
+        reload={reloadChanges}
+        writable={Boolean(activeThread) && !activeThread?.autoRunId && !busy && !gitError}
         onOpenCommit={() => openDiffDrawer(null)}
         canRevert={Boolean(gitStatus?.isWorktree) && !activeThread?.autoRunId}
-        onStatus={applyDiffStatus}
         onSendComments={activeThread && !activeThread.autoRunId ? sendReviewComments : undefined}
       />
     ) : undefined;
@@ -4808,9 +4750,9 @@ export function App() {
 
   const renderInspector = (onClose?: () => void) => (
     <Suspense fallback={null}>
-      <LazyInspectorPanel
+      <InspectorPanel
         view={inspector.view}
-        onViewChange={inspector.setView}
+        onViewChange={view => view === "changes" ? openChanges(null, true) : inspector.setView(view)}
         overview={inspectorOverview}
         changesReview={changesReview}
         contextDetail={contextDetail}
@@ -4889,7 +4831,7 @@ export function App() {
 
       {/* Center canvas */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header data-craft="thread-header" className="safe-pt shrink-0">
+        <header data-review-thread={activeThreadId ?? undefined} data-craft="thread-header" className="safe-pt shrink-0">
           <div ref={titlebarRow} className="titlebar-row flex h-[var(--titlebar-h)] items-center gap-1 px-1.5 sm:px-3">
             <button
               type="button"
@@ -4983,28 +4925,39 @@ export function App() {
                 </span>
               )}
 
-              {viewMode === "thread" && changedCount > 0 && (
+              {viewMode === "thread" && gitStatus && (changedCount > 0 || gitStatus.staged.length > 0) && (
                 <button
                   type="button"
-                  onClick={() => openChanges(null)}
+                  onClick={() => openChanges(null, true)}
+                  data-review-badge={gitStatus.id}
+                  data-checkout={gitStatus.checkout}
+                  data-revision={gitStatus.revision}
                   title={`Review ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${totalAdditions} −${totalDeletions})`}
                   className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg sm:gap-1.5 sm:px-2.5 sm:text-meta"
                 >
                   <GitBranch className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden lg:inline">Uncommitted</span>
+                  {gitError && <span>Stale</span>}
                   <span>{changedCount}</span>
+                  {gitStatus.staged.length > 0 && <span>· {gitStatus.staged.length} staged</span>}
                   <span className="hidden sm:inline">
                     {changedCount === 1 ? "file" : "files"}
                   </span>
                   <span className="font-mono text-caption text-diff-add-fg">
                     +{totalAdditions}
                   </span>
-                  <span className="hidden font-mono text-caption text-diff-del-fg sm:inline">
+                  <span className="font-mono text-caption text-diff-del-fg">
                     −{totalDeletions}
                   </span>
                 </button>
               )}
 
-              {viewMode === "thread" && changedCount === 0 && aheadCommits > 0 && (
+              {viewMode === "thread" && gitError && !changedCount && !gitStatus?.staged.length && (
+                <button type="button" onClick={() => openChanges(null, true)} className="btn btn-ghost btn-sm">
+                  {gitStatus ? "Changes stale" : "Changes unavailable"}
+                </button>
+              )}
+              {viewMode === "thread" && gitStatus?.clean && !gitError && aheadCommits > 0 && (
                 <button
                   type="button"
                   onClick={() => openChanges(null)}
@@ -5743,7 +5696,10 @@ export function App() {
             threadTitle={activeThread?.title}
             initialFilePath={diffInitialFile}
             onReviewWithClaude={activeThread && !activeThread.autoRunId && !busy ? reviewDiffWithClaude : undefined}
-            onStatusChange={applyDiffStatus}
+            key={JSON.stringify([activeWorkspaceId, activeThreadId])}
+            status={gitStatus}
+            statusError={gitError}
+            reload={reloadChanges}
             onAfterMutate={async () => {
               await refreshAll();
             }}

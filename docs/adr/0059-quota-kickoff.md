@@ -1,4 +1,4 @@
-# 0058. Start idle subscription windows without percentage reserves
+# 0059. Start idle subscription windows without percentage reserves
 
 Accepted by Luka on 2026-12-12. Supersedes ADR 0056 and the reserve thresholds in ADRs 0024, 0032, 0053 and 0055.
 

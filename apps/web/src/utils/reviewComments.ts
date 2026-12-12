@@ -6,6 +6,7 @@ import type { DiffLine } from "./diffParse.ts";
 
 export interface ReviewComment {
   id: string;
+  fingerprint?: string;
   path: string;
   /** The new-side line number, or the old side's for a deleted line. */
   line: number;
