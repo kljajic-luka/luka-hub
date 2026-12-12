@@ -7119,6 +7119,17 @@ export function createAppServer(deps: AppServerDeps) {
     }
   });
 
+  app.put("/api/accounts/codex/reset-check", async (c) => {
+    const body = await readJsonBody<{ enabled?: unknown }>(c);
+    if (typeof body.enabled !== "boolean") throw new HttpError(400, "Expected enabled");
+    try {
+      return c.json(await requireAccounts().setResetCheck(body.enabled));
+    } catch (err) {
+      if (err instanceof SelectionError) throw new HttpError(400, err.message);
+      throw err;
+    }
+  });
+
   app.put("/api/accounts/:agent/selection", async (c) => {
     const agent = accountAgentParam(c.req.param("agent"));
     const body = await readJsonBody<{ model?: unknown; effort?: unknown; threadId?: string }>(c);
@@ -8595,6 +8606,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   const stallThresholdMs = deps.stallThresholdMs ?? 4 * 60_000;
   const checkStalledRuns = () => {
+    deps.accounts?.resetChecks?.reconcileWake();
     const nowMs = Date.now();
     for (const run of runs.listActive()) {
       if (!run.threadId) continue;

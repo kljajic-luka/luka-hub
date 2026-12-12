@@ -1,3 +1,5 @@
+import { codexWindow, type QuotaKickoff, type WindowCheck } from "./quotaKickoff.js";
+import type { HubDatabase } from "./db.js";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -53,6 +55,8 @@ export const ACCOUNT_AGENTS: AccountAgentId[] = ["claude", "antigravity", "codex
 
 /** What one short-lived `codex app-server` returns: limits, models and the account type. Free: no model turn. */
 export interface CodexAccountRead {
+  accountId?: string;
+  allowed?: boolean;
   rateLimits: unknown;
   models: unknown;
   accountType: string | null;
@@ -88,6 +92,7 @@ export interface AccountQuota {
 }
 
 export interface AccountSnapshot {
+  resetCheck?: { enabled: boolean; lastReset: string | null; checkAt: string | null; result: string | null; available: boolean };
   agent: AccountAgentId;
   displayName: string;
   quota: AccountQuota;
@@ -204,7 +209,7 @@ export interface AccountsServiceOptions {
   /** Path to Claude Code statusline bridge file (`~/.hub/claude-statusline.json` / `.hub/claude-statusline.json`). */
   statusLineFile?: string;
   /** Reads Codex's limits and models through `codex app-server` (ADR 0051 A01). Unset = Codex is not set up. */
-  codexRead?: () => Promise<CodexAccountRead>;
+  codexRead?: (quotaOnly?: boolean) => Promise<CodexAccountRead>;
   run?: CommandRunner;
   now?: () => number;
   usageTtlMs?: number;
@@ -750,8 +755,37 @@ export class AccountsService {
 
   // ---- Codex -------------------------------------------------------------
 
-  /** A reading Codex pushed during a turn (`account/rateLimits/updated`). */
+  private checks?: QuotaKickoff;
+  private window: WindowCheck | null = null;
+
+  startResetChecks(db: HubDatabase, busy: () => boolean) {
+    const read = this.opts.codexRead;
+    if (!read) return;
+    this.checks = db.startQuotaChecks({
+      read: async () => codexWindow(await read(true)),
+      blocked: () => busy() ? "Codex turn running" : null
+    });
+  }
+
+  get resetChecks() {
+    return this.checks;
+  }
+
+  async setResetCheck(enabled: boolean) {
+    if (!this.checks) throw new SelectionError("Codex quota checks unavailable");
+    if (enabled) {
+      await this.loadCodex(true);
+      if (!this.window) throw new SelectionError("A personal ChatGPT Plus five-hour reading is required");
+    }
+    this.checks.select(enabled ? this.window : null);
+    return this.codexSnapshot(false);
+  }
+
+  /** Sparse events may move the deadline but never authorize a kickoff. */
   recordCodexRateLimit(snapshot: CodexRateLimitSnapshot): void {
+    if (snapshot.limitId && snapshot.limitId !== "codex") return;
+    const reset = snapshot.windows.find(w => w.window === "5h" && w.usedFraction > 0)?.resetsAt;
+    if (snapshot.limitId === "codex" && reset) this.checks?.updateReset(Date.parse(reset));
     // Rolling updates can be sparse; keep the windows a previous reading had.
     const prev = this.codexReading;
     const windows = [...snapshot.windows];
@@ -773,15 +807,18 @@ export class AccountsService {
     await this.once("codex-read", async () => {
       try {
         const res = await read();
+        this.window = codexWindow(res);
+        this.checks?.observe(this.window);
         const snap = parseCodexRateLimits(res.rateLimits, new Date(this.now()).toISOString());
-        if (snap) {
+        if (snap && res.accountType === "chatgpt") {
           this.codexReading = { ...snap, ...(res.planType ? { planType: res.planType } : {}) };
           this.writeJson(this.codexUsagePath, this.codexReading);
-        }
+        } else this.codexReading = null;
         const { models, defaultModel } = parseCodexModels(res.models);
         this.codexCatalog = { at: this.now(), value: { models, defaultModel, accountType: res.accountType } };
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
+        this.window = null;
         this.codexCatalog = { at: this.now(), value: { models: this.codexCatalog?.value.models ?? [], defaultModel: null, accountType: null, error } };
       }
     });
@@ -800,6 +837,7 @@ export class AccountsService {
     return {
       agent: "codex",
       displayName: "Codex",
+      ...(this.checks ? { resetCheck: { ...this.checks.status(), available: !!this.window } } : {}),
       quota: {
         source: reading ? "live" : "none",
         observedAt: reading?.observedAt ?? null,

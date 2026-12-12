@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Codex, from Luka's experience with Claude Code
-- Status: idea only. Luka wants every eligible reset covered, including overnight.
+- Status: observation mode only. Luka wants every eligible reset covered, including overnight.
 
 ## What Luka wants
 
@@ -42,3 +42,17 @@ Start in observation mode. For each account and shared quota pool, compare the r
 Use a fake clock and stub adapters. A 1:00 pm reset sends nothing at 1:00:59 and exactly one turn at 1:01, including across a restart or duplicate event. Repeat at 1:00 am. A user turn at 1:00:30 cancels the kickoff. A reported 6:00 pm reset schedules 6:01 pm. Fixed windows, missing resets, paused automation and exhausted weekly budgets send nothing.
 
 Related research: [AU13 on live quota readings](../research/2026-12-12-agents-usage-auto-runs/ledger.md) and [A10 on using spare capacity before expiry](../research/2026-12-11-strategy-unified-ai-workspace/ledger.md). This idea concerns the first turn **after** expiry.
+
+## Implementation check, 2026-12-12 (Codex)
+
+Observation only. No live prompt was sent. Usage → Codex → Check after reset opts the current personal Plus account into one quota read per observed active window. The other providers have no verified idle signal. There is no live send callback or change to manual selection.
+
+| Provider | Documented | Observed on this Mac | Remaining blocker |
+|---|---|---|---|
+| Claude Code 2.1.340 | [First message starts five hours](https://support.claude.com/en/articles/11647753), with plan exceptions. [Status line](https://code.claude.com/docs/en/statusline) drops expired windows. [Signed-in print mode](https://support.claude.com/en/articles/15036540) draws subscription allowance. | Personal Hub cache has 5h and weekly resets. The existing refresh runs a Haiku turn. | Absence cannot prove inactivity. A probe would itself spend allowance. [Claude Code rules](https://code.claude.com/docs/en/legal-and-compliance) and [consumer terms](https://www.anthropic.com/legal/consumer-terms) do not establish a specific exception for quota priming. |
+| Codex 0.175.0 | [Shared Work and Codex](https://help.openai.com/en/articles/20001516) starts on the first message. Plus has both limits. Pro tiers listed there lack 5h. [App-server](https://learn.chatgpt.com/docs/app-server) reports bucket, duration, percentage and epoch seconds. | Read-only personal ChatGPT Plus response had one codex bucket, 300 and 10080 minutes, ordinary usage allowed and no credits. Generated CLI types make reset nullable. | Neither zero percent nor a missing or elapsed reset establishes inactivity. [Scheduled tasks](https://learn.chatgpt.com/docs/automations) exist, but manual selection still applies. No verified guarantee of tool-free, included-only kickoff. |
+| Antigravity 1.5.30 | [Google AI Pro](https://antigravity.google/docs/plans/) has five-hour and weekly limits and configurable credit overage. [Model groups](https://antigravity.google/docs/cli/commands/usage/) share limits. [Terms](https://antigravity.google/terms/) permit headless CLI use. | Active account cache showed a Gemini group at zero usage with a reset about five hours out and less than 20% weekly headroom. | A future reset alone cannot distinguish a moving estimate from a started window. No documented first-message trigger found. No switching. |
+
+The observation uses the existing account reader without model listing, thread creation or a turn. A positive 300-minute reading arms one unreferenced timer. SQLite retains a hashed account and pool key, opt-in, next reset, last claimed reset and result. The existing heartbeat notices overdue timers after sleep. Claim before reading. Skip a minute or more late, then wait for fresh activity. No recurring quota poll.
+
+Compare the last reset and check outcome against the next ordinary turn's reset over two different idle delays. Record whether a fresh read shows an absent, previous or future reset. A zero reading alone must never authorize sending. Before any live enablement verify isolation, paid-credit exclusion, exact plan and automation approval. [Pricing](https://developers.openai.com/codex/pricing/) suggests Luna for small Codex tasks. Haiku is the existing Claude probe model. No cheapest qualifying model or full request overhead is verified for any pool. The 13-byte prompt would be only part of the input. At exactly 301 minutes between kickoffs there could be up to 34 turns in seven days.

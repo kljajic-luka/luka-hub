@@ -1363,6 +1363,13 @@ export async function refreshAccount(agent: AccountAgentId): Promise<AccountSnap
   return apiJson<AccountSnapshot>(`/api/accounts/${agent}/refresh`, { method: "POST" });
 }
 
+export function setCodexResetCheck(enabled: boolean) {
+  return apiJson<AccountSnapshot>("/api/accounts/codex/reset-check", {
+    method: "PUT",
+    body: JSON.stringify({ enabled })
+  });
+}
+
 export async function saveAccountSelection(
   agent: AccountAgentId,
   selection: { model?: string; effort?: EffortLevel | null },
