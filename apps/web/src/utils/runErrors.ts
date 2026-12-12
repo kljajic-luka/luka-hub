@@ -179,7 +179,8 @@ export function classifyRunError(rawError: string, ctx: RunErrorContext = {}): F
     };
   }
 
-  if (code === "auth_error" || /not authenticated|sign in|login|api key|\bunauthorized\b|\b401\b/i.test(low)) {
+  if (code === "auth_error" || (!/(timed out|timeout|econnrefused|econnreset|network|fetch failed)/i.test(low) &&
+    /not authenticated|not logged in|sign[ -]in|login|authentication_error|oauth token (?:has )?expired|api key|\bunauthorized\b|\b401\b/i.test(low))) {
     return {
       kind: "auth",
       headline: `${who} needs a fresh sign-in`,

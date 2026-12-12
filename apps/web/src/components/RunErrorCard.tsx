@@ -1,3 +1,4 @@
+import { ClaudeRecovery, useClaudeConnection } from "./ClaudeConnection.tsx";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { AgyAccountInfo, UsageSignal } from "../types.ts";
@@ -5,6 +6,7 @@ import { classifyRunError, type RunErrorAction } from "../utils/runErrors.ts";
 import { MascotSprite } from "./MascotSprite.tsx";
 
 interface RunErrorCardProps {
+  review?: () => void;
   rawError: string;
   agent?: string | null;
   usage?: UsageSignal | null;
@@ -16,6 +18,7 @@ interface RunErrorCardProps {
 }
 
 export function RunErrorCard({
+  review,
   rawError,
   agent,
   usage,
@@ -34,6 +37,10 @@ export function RunErrorCard({
     activeAgySlot
   });
 
+  const connection = useClaudeConnection();
+  if (agent === "claude" && parsed.kind === "auth" && connection && connection.status.state !== "unavailable") {
+    return <ClaudeRecovery place="turn" review={review} />;
+  }
   return (
     <div
       role="status"

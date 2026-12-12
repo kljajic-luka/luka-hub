@@ -82,6 +82,7 @@ export function parseClaudeHelp(help: string | undefined): ClaudeCliProbe {
 
 const MISSING_SIGN_IN_PATTERNS: readonly RegExp[] = [
   /not logged in/i,
+  /login (?:expired|reached its time limit)/i,
   /please run \/login/i,
   /invalid api key/i,
   /oauth token (?:has )?expired/i,

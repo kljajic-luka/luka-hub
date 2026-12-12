@@ -53,6 +53,8 @@ import {
 } from "./claudeGuard.js";
 
 export interface ClaudeCodeConfig {
+  checkPersonalLogin?: () => Promise<boolean>;
+  onLoginRejected?: () => void;
   bin?: string;
   personalAnthropicApiKey?: string;
   claudeConfigDir?: string;
@@ -796,6 +798,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly readHelp?: () => Promise<string | undefined>;
   private readonly resolveRepoGuard?: ClaudeCodeConfig["resolveRepoGuard"];
   private readonly resolveSystemPromptFile?: ClaudeCodeConfig["resolveSystemPromptFile"];
+  private readonly checkPersonalLogin?: ClaudeCodeConfig["checkPersonalLogin"];
+  private readonly onLoginRejected?: ClaudeCodeConfig["onLoginRejected"];
   private readonly onGuardAlerts?: (alerts: ClaudeGuardAlert[]) => void;
   private readonly alerts = new Map<ClaudeGuardAlert["id"], ClaudeGuardAlert>();
   private readonly checkBinary: BinaryChecker;
@@ -835,6 +839,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     this.readHelp = config.readHelp;
     this.resolveRepoGuard = config.resolveRepoGuard;
     this.resolveSystemPromptFile = config.resolveSystemPromptFile;
+    this.checkPersonalLogin = config.checkPersonalLogin;
+    this.onLoginRejected = config.onLoginRejected;
     this.onGuardAlerts = config.onGuardAlerts;
   }
 
@@ -999,6 +1005,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }
     );
     const run = async function* (this: ClaudeCodeAdapter, r: AgentRequest): AsyncGenerator<AgentEvent> {
+      if (this.checkPersonalLogin && !(await this.checkPersonalLogin())) {
+        yield* refusedStream(this.id, "Check your personal Claude sign-in in Usage.");
+        return;
+      }
       const probe = await this.probeCli();
       // ADR 0051 decision 4: bare skips the personal sign-in. With no flag to keep it and no
       // API key Luka set himself, stop rather than let the CLI look for another credential.
@@ -1043,7 +1053,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         }
       });
       for await (const ev of events) {
-        if (ev.type === "error" && isClaudeMissingSignIn(ev.error)) this.setAlert("signin-missing", missingSignInAlert());
+        if (ev.type === "error" && isClaudeMissingSignIn(ev.error)) {
+          if (this.onLoginRejected) this.onLoginRejected();
+          else this.setAlert("signin-missing", missingSignInAlert());
+        }
         else if (ev.type === "done") this.setAlert("signin-missing", undefined);
         yield ev;
       }
