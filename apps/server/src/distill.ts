@@ -60,13 +60,14 @@ export function buildInteractiveQuestionsHint(): string {
     '    "question": "Short clear question?",',
     '    "multiSelect": false,',
     '    "options": [',
-    '      { "label": "Best option", "reason": "Why this is the strongest choice", "recommended": true },',
-    '      { "label": "Alternative option", "reason": "When to prefer this instead" }',
+    '      { "label": "Best option", "reason": "The concrete benefit and the cost", "recommended": true },',
+    '      { "label": "Alternative option", "reason": "What improves and what you give up" }',
     "    ]",
     "  }",
     "]",
     "```",
-    "Rules: always include at least one `recommended: true` option listed first with a crisp `reason` explaining why; keep 2–4 concise options per question; omit this block when no decision is needed."
+    "Prefer two or three short choices. Put your recommendation first with recommended: true. Give each choice a concrete benefit and cost in its reason.",
+    "Flag any conflict with a relevant ADR or research ledger in the reason. Give every question a unique id. Omit the block when no decision is needed."
   ].join("\n");
 }
 

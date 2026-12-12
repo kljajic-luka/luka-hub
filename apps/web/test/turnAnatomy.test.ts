@@ -121,6 +121,15 @@ describe("turn anatomy (ADR 0048 C1)", () => {
     has(renderTurn("normal", { activity: [{ kind: "tool", title: "Read", status: "error" }] }), "Could not read");
   });
 
+  it("keeps the newest action and running tools through a burst of failures", () => {
+    let items = upsertActivityItem([], { text: "Read", toolId: "a", toolStatus: "running" }, "tool");
+    for (let i = 0; i < 230; i++) items = upsertActivityItem(items, { text: "Read", toolId: String(i), toolStatus: "error" }, "tool");
+    items = upsertActivityItem(items, { text: "Write", toolId: "new", toolStatus: "running" }, "tool");
+    expect(items).toHaveLength(200);
+    expect(items[0]?.id).toBe("a");
+    expect(items.at(-1)?.id).toBe("new");
+  });
+
   it("keeps an unresolved check through rolloff, retry and a different scope", () => {
     const check = { text: "Bash", toolDetail: "npm test -- api", toolStatus: "error" };
     let items = upsertActivityItem([], check, "tool");

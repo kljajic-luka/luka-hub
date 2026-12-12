@@ -45,9 +45,19 @@ export function unresolvedFailures(items: readonly AgentActivityItem[]) {
 export function trimActivity(items: AgentActivityItem[], limit: number) {
   if (items.length <= limit) return;
   const pinned = new Set(unresolvedFailures(items));
+  // An older in-flight operation still owns its completion. Never discard the newest
+  // action because earlier failures filled the entire preview.
+  for (const item of items) if (item.status === "running") pinned.add(item);
   let excess = items.length - limit;
-  for (let i = 0; i < items.length && excess; ) {
+  for (let i = 0; i < items.length - 1 && excess; ) {
     if (pinned.has(items[i]!)) i++;
+    else { items.splice(i, 1); excess--; }
+  }
+  // Keep scoped checks even in a storm of distinct tool errors. Ordinary failed
+  // inspections roll off only when nothing else can give up its slot.
+  for (let i = 0; i < items.length - 1 && excess; ) {
+    const item = items[i]!;
+    if (checkName(item) || item.status === "running") i++;
     else { items.splice(i, 1); excess--; }
   }
   if (items[0]) items[0] = { ...items[0], historyTruncated: true };

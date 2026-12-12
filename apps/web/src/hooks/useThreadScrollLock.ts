@@ -180,6 +180,7 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
     let touchY: number | undefined;
     let scrollbarPointer: number | undefined;
     let previousScrollTop = el.scrollTop;
+    let decision: { card: Element; height: number; width: number } | undefined;
 
     let anchorFrame = 0;
     // Takes any layout shift since the anchor was taken back out of scrollTop, then re-takes
@@ -279,6 +280,15 @@ export function useThreadScrollLock(threadKey: string | null, messageCount: numb
           space = replySpace(el.clientHeight, prompt.height, content.getBoundingClientRect().bottom - prompt.top);
         }
       }
+      // Let a shorter question or review leave whitespace below the turn. Keep its
+      // heading in place without stretching the card or measuring hidden options.
+      const card = content.querySelector('[data-question-card=true][data-craft=question-card]');
+      if (card) {
+        const { height, width } = card.getBoundingClientRect();
+        if (decision?.card !== card || decision.width !== width) decision = { card, height, width };
+        decision.height = Math.max(height, Math.min(decision.height, el.clientHeight * 0.75));
+        space = Math.max(space, decision.height - height);
+      } else decision = undefined;
       const value = space ? space + "px" : "";
       if (el.style.getPropertyValue("--reply-space") !== value) el.style.setProperty("--reply-space", value);
       if (rollback.current && !rollback.current.pinned) {
