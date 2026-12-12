@@ -220,8 +220,9 @@ import { createThreadNamer, fallbackThreadTitle } from "./threadNaming.js";
 import { isPlaceholderText } from "./branchName.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
 import { createToolEvidenceCollector, isHandoffAgent } from "./handoff/capture.js";
-import { estimateHandoffTokens, HANDOFF_TOKEN_LIMIT } from "./handoff/render.js";
-import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff } from "./handoff/service.js";
+import { BRIEF_TOKEN_LIMIT, estimateHandoffTokens } from "./handoff/render.js";
+import { captureHandoffLedger, HandoffOverrideBudgetError, prepareHandoff, readSentHandoffBrief, seamMessageMeta } from "./handoff/service.js";
+import type { HandoffSeamPayload } from "./handoff/types.js";
 import { RunManager, upsertRunActivity, type RunSnapshot } from "./runs.js";
 import {
   RolePathError,
@@ -1295,8 +1296,8 @@ export function createAppServer(deps: AppServerDeps) {
 
   function readHandoffOverride(value: unknown): string | undefined {
     if (value === undefined) return undefined;
-    if (typeof value !== "string" || !value.trim() || estimateHandoffTokens(value.trim()) > HANDOFF_TOKEN_LIMIT) {
-      throw new HttpError(400, "handoffOverrideMarkdown must contain between 1 and 1500 estimated tokens");
+    if (typeof value !== "string" || !value.trim() || estimateHandoffTokens(value.trim()) > BRIEF_TOKEN_LIMIT) {
+      throw new HttpError(400, `handoffOverrideMarkdown must contain between 1 and ${BRIEF_TOKEN_LIMIT} estimated tokens`);
     }
     return value.trim();
   }
@@ -1386,6 +1387,10 @@ export function createAppServer(deps: AppServerDeps) {
     effort?: string;
     suppressDoneNotification?: boolean;
     extraMessageMetadata?: Record<string, unknown>;
+    /** The seam this turn started with, kept on the reply so the timeline can draw it (ADR 0057). */
+    handoffSeam?: HandoffSeamPayload;
+    /** The engine refused the saved session, so the full brief was sent instead of the delta. */
+    handoffFellBack?: boolean;
   }): Promise<{
     messageId: string | null;
     cleanedText: string;
@@ -1475,6 +1480,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(opts.personaEngine ? personaFields : {}),
               // ADR 0048 C1: the run footer's "Worked for" survives a reload.
               ...(opts.durationMs > 0 ? { durationMs: opts.durationMs } : {}),
+              ...seamMessageMeta(opts.handoffSeam, opts.handoffFellBack),
               usage: opts.usageSignal
             }
           : {
@@ -1509,6 +1515,7 @@ export function createAppServer(deps: AppServerDeps) {
               ...(opts.model ? { model: opts.model } : {}),
               ...(opts.effort ? { effort: opts.effort } : {}),
               ...(opts.durationMs > 0 && !opts.pending ? { durationMs: opts.durationMs } : {}),
+              ...seamMessageMeta(opts.handoffSeam, opts.handoffFellBack),
               ...(opts.extraMessageMetadata ?? {}),
               usage: opts.usageSignal
             }
@@ -1854,7 +1861,12 @@ export function createAppServer(deps: AppServerDeps) {
     },
     isBranchPublished,
     uniqueBranch: resolveUniqueBranchName,
-    renameBranch: (opts) => renameWorktreeBranch(opts),
+    renameBranch: async (opts) => {
+      const res = await renameWorktreeBranch(opts);
+      // The same commits under a new name: a saved session may still resume warm.
+      db.handoffs.renameBranch(opts.worktreePath, opts.currentBranch, res.branch);
+      return res;
+    },
     recordUsage: ({ agent, threadId, model, response, durationMs }) => {
       const thread = db.getThread(threadId);
       db.recordAgentUsage({
@@ -2454,6 +2466,7 @@ export function createAppServer(deps: AppServerDeps) {
         usedSavedSessionId: savedConversationId,
         contextUsage: chatContextUsage,
         cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
+        handoffSeam: handoff?.payload,
         sessionCompacted: rawResponse.sessionCompacted,
         model: chatModel,
         effort: savedSelection?.effort ?? undefined,
@@ -2581,6 +2594,8 @@ export function createAppServer(deps: AppServerDeps) {
       handoffOverrideMarkdown?: string;
       /** The agent field is final: mentions inside the (quoted) prompt do not reroute. */
       explicitTarget?: boolean;
+      /** "Send and continue on" (ADR 0057 decision 3): the thread moves to `agent` with this turn. */
+      switchAgent?: boolean;
       questionReply?: { messageId?: string; answers?: Record<string, string | string[]> };
       /** Who wrote this turn (ADR 0042): dictated, typed or pasted. Missing: not captured. */
       provenance?: string;
@@ -2589,6 +2604,9 @@ export function createAppServer(deps: AppServerDeps) {
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
+    }
+    if (body.switchAgent && !isAccountAgent(body.agent ?? "")) {
+      throw new HttpError(400, "switchAgent needs agent to be claude, antigravity or codex");
     }
     const provenance = isTurnProvenance(body.provenance) ? body.provenance : null;
 
@@ -2621,7 +2639,7 @@ export function createAppServer(deps: AppServerDeps) {
         store.listPersonas()
       ]);
       const skipMentions = Boolean(
-        reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget
+        reply || handoffIntent || handoffOverride !== undefined || body.explicitTarget || body.switchAgent
       );
       const personaTarget = resolvePersonaTarget({
         prompt: body.prompt,
@@ -2694,6 +2712,11 @@ export function createAppServer(deps: AppServerDeps) {
         target.activeThread &&
           (isGrokTurn || shouldInjectBatonHint(target.activeThread.id, priorMessages, body.prompt))
       );
+
+      // Send and continue on another engine: the thread moves with the turn, in the same request.
+      if (body.switchAgent && target.activeThread && isAccountAgent(adapter.id) && target.activeThread.activeAgent !== adapter.id) {
+        target.activeThread = db.updateThread(target.activeThread.id, { activeAgent: adapter.id }) ?? target.activeThread;
+      }
 
       const promptText = body.prompt;
       const streamRunId = randomUUID();
@@ -2873,6 +2896,7 @@ export function createAppServer(deps: AppServerDeps) {
         let streamUsage: UsageSignal | undefined;
         let latestContextUsage: ContextWindowUsage | undefined;
         let sessionCompacted = false;
+        let handoffFellBack = false;
         const activity: AgentActivityItem[] = [];
         let latestTodos: PlanTodoItem[] = [];
         let deferredDoneEvent: Record<string, unknown> | null = null;
@@ -2936,6 +2960,13 @@ export function createAppServer(deps: AppServerDeps) {
           })) {
             if (handoff) toolEvidence.record(ev);
             sessionCompacted ||= Boolean(ev.sessionCompacted);
+            if (ev.resumedFresh && !handoffFellBack) {
+              handoffFellBack = true;
+              // The timeline line and View brief must name what the engine really got.
+              if (handoff?.payload) {
+                await emit({ event: "handoff.seam.prepared", data: JSON.stringify({ ...handoff.payload, fellBack: true }) });
+              }
+            }
             if (ev.conversationId) {
               grokRequestId = ev.conversationId;
               if (!adapter.stub) sessionConversationId = ev.conversationId;
@@ -3224,6 +3255,7 @@ export function createAppServer(deps: AppServerDeps) {
           usedSavedSessionId: savedConversationId,
           contextUsage: latestContextUsage,
           cwd: target.cwd, baseHead: handoff?.baseHead, toolEvidence: toolEvidence.events,
+          handoffSeam: handoff?.payload, handoffFellBack,
           sessionCompacted,
           handoffErrorTrace,
           activity,
@@ -5132,6 +5164,7 @@ export function createAppServer(deps: AppServerDeps) {
             cwd: target.cwd,
             baseHead: handoff?.baseHead,
             toolEvidence: toolEvidence.events,
+            handoffSeam: handoff?.payload,
             sessionCompacted,
             handoffErrorTrace,
             activity,
@@ -7717,6 +7750,24 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json(prepared.payload);
   });
 
+  /** View brief (ADR 0057 decision 3): the brief exactly as that turn's engine received it. */
+  app.get("/api/threads/:id/handoffs/:turnSeq", async (c) => {
+    const thread = db.getThread(c.req.param("id"));
+    if (!thread) throw new HttpError(404, "Unknown thread");
+    const turnSeq = Number(c.req.param("turnSeq"));
+    if (!Number.isInteger(turnSeq) || turnSeq < 1) throw new HttpError(400, "turnSeq must be a turn number");
+    const sent = await readSentHandoffBrief({
+      db, hubDir, threadId: thread.id, turnSeq, fellBack: c.req.query("fellBack") === "1"
+    });
+    if (!sent) throw new HttpError(404, "The brief for this turn is no longer on disk.");
+    const { syncMode, decisionReason, intent, provenance, budget } = sent.seam;
+    return c.json({
+      markdown: sent.markdown, syncMode, decisionReason, intent,
+      fromAgent: provenance.fromAgent, toAgent: provenance.toAgent, turnSeq: provenance.turnSeq,
+      estimatedTokens: estimateHandoffTokens(sent.markdown), maxTokens: budget.maxTokens
+    });
+  });
+
   app.post("/api/threads/:id/reset-session", async (c) => {
     const id = c.req.param("id");
     refuseAutoRunThread(id, "resetting its session");
@@ -7789,8 +7840,9 @@ export function createAppServer(deps: AppServerDeps) {
    *   account and tries to resume, and if agy refuses, reruns fresh with a handoff brief.
    * - Same agent (agy quota-pool hop, or a model/effort change): saves the pick and keeps the
    *   thread's CLI session, so the next turn continues the same `agy --conversation`.
-   * - Another agent: compiles the deterministic ledger, clears stale sessions and moves the
-   *   thread to the selected agent on the same worktree.
+   * - Another agent: moves the thread to the selected agent on the same worktree. Both
+   *   engines keep their sessions (ADR 0057 decision 2); the next turn goes through the same
+   *   seam as any switch, so it resumes warm with a delta or starts fresh with the brief.
    */
   app.post("/api/threads/:id/switch-capacity", async (c) => {
     const id = c.req.param("id");
@@ -7852,34 +7904,14 @@ export function createAppServer(deps: AppServerDeps) {
         });
       }
 
-      const { workspace } = resolveWorkspaceContext(existing.workspaceId);
-      const compacted = await compactThreadSession({
-        db,
-        thread: existing,
-        workspace,
-        agent: fromAgent,
-        hubDir
-      });
-      const nextSessions = { ...compacted.thread.agentSessions };
-      delete nextSessions[targetAgent];
-      const nextAgentContextUsage = { ...compacted.thread.agentContextUsage };
-      delete nextAgentContextUsage[targetAgent];
-      const thread = db.withWriteTx(() => {
-        db.handoffs.clearCursors(id, targetAgent);
-        return db.updateThread(id, {
-          activeAgent: targetAgent,
-          agentSessions: nextSessions,
-          agentContextUsage: nextAgentContextUsage,
-          ...(compacted.thread.contextUsage?.agent === targetAgent ? { contextUsage: null } : {})
-        }) ?? compacted.thread;
-      });
+      const thread = db.updateThread(id, { activeAgent: targetAgent }) ?? existing;
       return c.json({
         switchType: "cross_agent" as const,
         fromAgent,
         thread,
         account: account ?? (targetAgent === "claude" ? await accounts.snapshot(targetAgent).catch(() => null) : null),
-        summary: compacted.summary,
-        message: compacted.message
+        summary: null,
+        message: null
       });
     } finally {
       runs.releaseReservation(id);

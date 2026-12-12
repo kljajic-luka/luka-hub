@@ -6,6 +6,8 @@ import type { AgentEvent } from "@luka-ai-hub/core";
 import type { MessageRecord } from "../db.js";
 import type { AgentSessionCursor, GitHandoffFile, HandoffAgent, GitHandoffTruth, HandoffPointer, LivingHandoffLedger, VerificationReceipt } from "./types.js";
 
+const FAILED_TURN = "[Turn failed. See verification and failure evidence.]";
+
 const OFFLOAD_BYTES = 4096;
 const EMPTY_GIT: GitHandoffTruth = { branch: null, base: null, head: null, treeHash: null, commits: [], files: [] };
 
@@ -206,41 +208,61 @@ async function offloadOutput(dir: string, seq: number, label: string, output: st
   return writeHandoffPointer(dir, `artifacts/t${String(seq).padStart(4, "0")}_${name}_${hash(output).slice(0, 12)}.log`, output, "full tool output");
 }
 
+/** The answered question cards of each card-carrying reply, oldest reply first, word for word. */
+export function answeredCardGroups(messages: MessageRecord[]): string[][] {
+  const groups: string[][] = [];
+  for (const message of messages) {
+    if (message.role !== "assistant" || message.metadata?.pending) continue;
+    const questions = message.metadata?.questions;
+    const answers = message.metadata?.questionAnswers as Record<string, string | string[]> | undefined;
+    if (!Array.isArray(questions) || !answers) continue;
+    const cards: string[] = [];
+    for (const question of questions) {
+      const answer = answers[question.id];
+      if (typeof question.question !== "string" || answer === undefined) continue;
+      cards.push(`${question.question}\n  ${Array.isArray(answer) ? answer.join("\n  ") : answer}`);
+    }
+    if (cards.length) groups.push(cards);
+  }
+  return groups;
+}
+
 export function makeLivingHandoffLedger(input: {
   title: string; messages: MessageRecord[]; git: GitHandoffTruth;
   verification?: VerificationReceipt[]; pointers?: HandoffPointer[];
   lastError?: LivingHandoffLedger["lastError"];
 }): LivingHandoffLedger {
   const firstUser = input.messages.find((message) => message.role === "user" && message.content.trim());
-  const pinnedDecisions: string[] = [];
   const recentTurns: LivingHandoffLedger["recentTurns"] = [];
   let lastPrompt = "";
   let lastAssistant: MessageRecord | undefined;
+  let lastRequest = "";
   for (const message of input.messages) {
     if (message.role === "user") lastPrompt = message.content;
     if (message.role !== "assistant") continue;
     if (message.metadata?.pending) continue;
     lastAssistant = message;
+    lastRequest = lastPrompt;
     recentTurns.push({
       user: lastPrompt.trim().slice(0, 220),
-      assistant: message.metadata?.error ? "[Turn failed. See verification and failure evidence.]"
-        : message.content.trim().slice(-260)
+      assistant: message.metadata?.error ? FAILED_TURN : message.content.trim().slice(-260)
     });
-    const questions = message.metadata?.questions;
-    const answers = message.metadata?.questionAnswers as Record<string, string | string[]> | undefined;
-    if (!Array.isArray(questions) || !answers) continue;
-    for (const question of questions) {
-      const answer = answers[question.id];
-      if (typeof question.question !== "string" || answer === undefined) continue;
-      pinnedDecisions.push(`${question.question}\n  ${Array.isArray(answer) ? answer.join("\n  ") : answer}`);
-    }
   }
+  const groups = answeredCardGroups(input.messages);
   const lastError = input.lastError ?? (lastAssistant?.metadata?.error || lastAssistant?.metadata?.cancelled
     ? { text: String(lastAssistant.metadata.error || "Turn aborted") } : undefined);
+  const failed = Boolean(lastAssistant?.metadata?.error);
   return {
     goal: firstUser?.content.trim() || input.title,
-    git: input.git, pinnedDecisions, verification: input.verification ?? [],
+    git: input.git, pinnedDecisions: groups.flat(), decisionGroups: groups.map((cards) => cards.length),
+    verification: input.verification ?? [],
     pointers: input.pointers ?? [], recentTurns: recentTurns.slice(-4).reverse(),
+    ...(lastAssistant && (failed || lastAssistant.content.trim()) ? {
+      lastExchange: {
+        agent: lastAssistant.agent ?? null, user: lastRequest.trim(),
+        assistant: failed ? FAILED_TURN : lastAssistant.content.trim(), ...(failed ? { failed } : {})
+      }
+    } : {}),
     lastError, synthesisStatus: "deterministic_only"
   };
 }
@@ -281,6 +303,7 @@ export async function captureTurnEvidence(input: {
     lastError = { text: Buffer.byteLength(text) <= 2048 ? text : text.slice(0, 180), pointer };
   }
   const receipts = [...verification.values()].sort((a, b) => Number(b.failed) - Number(a.failed) || b.turnSeq - a.turnSeq);
-  const recentPointers = input.prior?.pointers.filter((pointer) => /[/](artifacts|turns)[/]/.test(pointer.path)).slice(0, 12) ?? [];
-  return { verification: receipts, pointers: [...pointers, ...recentPointers], lastError };
+  // Newest first: this turn's files, then the ones before it (the service puts the turn file in front).
+  const recentPointers = input.prior?.pointers.filter((pointer) => /[/](artifacts|turns)[/]/.test(pointer.path)) ?? [];
+  return { verification: receipts, pointers: [...pointers, ...recentPointers].slice(0, 12), lastError };
 }

@@ -77,17 +77,20 @@ describe("handoff cursors for Codex (kickoff slice 2)", () => {
     new HubDatabase(file).close();
   });
 
-  it("starts Codex from the fresh ledger, like Antigravity", () => {
-    const decision = chooseHandoffSyncMode({
+  it("resumes Codex inside its own window and starts it fresh past it (ADR 0057 decision 2)", () => {
+    const now = Date.now();
+    const input = {
       toAgent: "codex",
       intentMode: "continue",
-      cursor: cursor("codex-thread"),
       gitBranchChangedOrReset: false,
-      nowMs: Date.now(),
+      nowMs: now,
       onUsageCredits: false,
       interveningTurns: 1,
       deltaPatchTokens: 10
-    });
-    expect(decision).toEqual({ syncMode: "fresh_ledger", decisionReason: "codex_requires_fresh" });
+    } as const;
+    expect(chooseHandoffSyncMode({ ...input, cursor: cursor("codex-thread") }))
+      .toEqual({ syncMode: "resume_delta", decisionReason: "codex_warm_delta" });
+    expect(chooseHandoffSyncMode({ ...input, cursor: { ...cursor("codex-thread"), lastActiveAtMs: now - 1_501_000 } }))
+      .toEqual({ syncMode: "fresh_ledger", decisionReason: "cache_ttl_expired" });
   });
 });

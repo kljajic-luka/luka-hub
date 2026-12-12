@@ -1180,6 +1180,8 @@ export async function* streamChat(
     questionReply?: { messageId: string; answers: Record<string, string | string[]> };
     /** `agent` is final: mentions quoted inside the prompt do not reroute it. */
     explicitTarget?: boolean;
+    /** Send and continue on another engine (ADR 0057): the thread moves to `agent` with this turn. */
+    switchAgent?: boolean;
   } & HandoffOptions,
   signal?: AbortSignal
 ): AsyncIterable<StreamEvent> {
@@ -1194,6 +1196,25 @@ export async function* streamChat(
     throw new ApiError(res.status, errText || `Stream failed (${res.status})`);
   }
   yield* followRun(res, undefined, signal);
+}
+
+export interface SentHandoffBrief {
+  markdown: string;
+  syncMode: "fresh_ledger" | "resume_delta";
+  decisionReason: string;
+  intent: string;
+  fromAgent: string | null;
+  toAgent: string;
+  turnSeq: number;
+  estimatedTokens: number;
+  maxTokens: number;
+}
+
+/** The brief exactly as one turn's engine received it (ADR 0057). */
+export async function fetchSentHandoffBrief(threadId: string, turnSeq: number, fellBack = false): Promise<SentHandoffBrief> {
+  return apiJson<SentHandoffBrief>(
+    `/api/threads/${encodeURIComponent(threadId)}/handoffs/${turnSeq}${fellBack ? "?fellBack=1" : ""}`
+  );
 }
 
 /** Re-attaches to a run that is still executing on the server (e.g. after an app reload). */
