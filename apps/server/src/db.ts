@@ -1,3 +1,4 @@
+import { QuotaClock } from "./quotaClock.js";
 import { QuotaKickoff } from "./quotaKickoff.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -18,6 +19,8 @@ import {
   type GrokTranscriptMode,
   type TurnProvenance,
   type PersonaEngine,
+  type PromptPrefix,
+  type TurnRequestUsage,
   type UsageSignal
 } from "@luka-ai-hub/core";
 import {
@@ -33,6 +36,8 @@ import { THREAD_STATUS_SCHEMA, ThreadStatusStore } from "./threadStatusStore.js"
 import { WALK_CAPTURE_SCHEMA, WalkCaptureStore } from "./walkCaptureStore.js";
 import { BRAIN_DIGEST_SCHEMA, BrainDigestStore } from "./brainDigestStore.js";
 import { BRAIN_HITS_SCHEMA, BrainHitsStore } from "./brainHitsStore.js";
+import type { CacheBreak, PreviousTurnCache, ThreadCacheState } from "./usage/cacheBreak.js";
+import { usageKind, type BackgroundSpendRow, type UsageKind } from "./usage/kinds.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
 
 export type WorkspaceKind = "brain" | "repo" | "scratch";
@@ -90,6 +95,8 @@ export interface ThreadContextUsage {
   model?: string | null;
   agent: string;
   updatedAt: string;
+  /** The last turn's first request and when the cache it left runs out; absent = not measured. */
+  cache?: ThreadCacheState | null;
 }
 
 /** `brainstorm` (ADR 0042, ledger P03): a walk; it gets the End-of-Walk Say-Back. */
@@ -272,6 +279,17 @@ export interface UsageEventInput {
   outputChars?: number;
   durationMs?: number;
   detail?: string | null;
+  /** What the call was for. Rows from before 2026-12-12 have none and stay as they are. */
+  kind?: UsageKind;
+  /** The model that answered, or the one asked for when the engine does not say. */
+  model?: string | null;
+  /** The turn's own requests; absent when the engine did not show them. */
+  requests?: TurnRequestUsage;
+  /** Thread turns only: whether it resumed the engine's saved session. */
+  resumed?: boolean;
+  cacheBreak?: CacheBreak | null;
+  /** Milliseconds between the previous turn's last request and this turn's first. */
+  firstIdleMs?: number | null;
 }
 
 export interface AgentUsageSummary {
@@ -764,6 +782,11 @@ export class HubDatabase {
   private readonly db: DatabaseSync;
   startQuotaChecks(source: ConstructorParameters<typeof QuotaKickoff>[1]) {
     return new QuotaKickoff(this.db, source);
+  }
+
+  /** The reset clock over this database: quota windows and the one-shot jobs that wait for them. */
+  openQuotaClock(runners?: ConstructorParameters<typeof QuotaClock>[1]): QuotaClock {
+    return new QuotaClock(this.db, runners);
   }
 
   private txDepth = 0;
@@ -1284,6 +1307,14 @@ export class HubDatabase {
     this.ensureColumn("usage_events", "suggested_handoff_to", "TEXT");
     this.ensureColumn("usage_events", "input_tokens", "INTEGER");
     this.ensureColumn("usage_events", "output_tokens", "INTEGER");
+    // Agents plan, slice c. Nullable on purpose: older rows are never rewritten.
+    for (const column of ["kind", "model", "cache_break", "cache_json"]) this.ensureColumn("usage_events", column, "TEXT");
+    for (const column of [
+      "resumed", "prompt_tokens", "cache_read_tokens", "cache_write_tokens",
+      "first_prompt_tokens", "first_cache_read_tokens", "first_cache_write_tokens", "first_idle_ms", "last_request_at"
+    ]) this.ensureColumn("usage_events", column, "INTEGER");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_usage_thread_agent ON usage_events(thread_id, agent, id)");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_events(created_at)");
     this.backfillThreadStates();
   }
 
@@ -1912,14 +1943,37 @@ export class HubDatabase {
     });
   }
 
+  /** Keeps the engine's cache state on the thread's reading. No reading yet means nothing to show it on. */
+  setThreadCache(threadId: string, agent: string, cache: ThreadCacheState | null): void {
+    const thread = this.getThread(threadId);
+    const own = thread?.agentContextUsage[agent];
+    if (!thread || !own) return;
+    this.updateThread(threadId, {
+      keepUpdatedAt: true,
+      agentContextUsage: { ...thread.agentContextUsage, [agent]: { ...own, cache } },
+      ...(thread.contextUsage?.agent === agent ? { contextUsage: { ...thread.contextUsage, cache } } : {})
+    });
+  }
+
   recordUsage(input: UsageEventInput): void {
     const now = new Date().toISOString();
+    const { requests } = input;
+    // What the next turn's cache-break check compares with, and what changed this time.
+    const cacheState = {
+      ...(requests?.prefix ? { prefix: requests.prefix } : {}),
+      ...(requests?.lastPromptTokens !== undefined ? { lastPromptTokens: requests.lastPromptTokens } : {}),
+      ...(requests?.compactedAfterLast ? { compactedAfterLast: true } : {}),
+      ...(input.cacheBreak?.changes.length ? { changes: input.cacheBreak.changes } : {})
+    };
     this.db
       .prepare(
         `INSERT INTO usage_events (
            thread_id, workspace_id, agent, status, signal_code, cooldown_until, hint, suggested_handoff_to,
-           input_tokens, output_tokens, context_chars, output_chars, duration_ms, detail, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           input_tokens, output_tokens, context_chars, output_chars, duration_ms, detail, created_at,
+           kind, model, resumed, prompt_tokens, cache_read_tokens, cache_write_tokens,
+           first_prompt_tokens, first_cache_read_tokens, first_cache_write_tokens, first_idle_ms,
+           last_request_at, cache_break, cache_json
+         ) VALUES (${Array(28).fill("?").join(", ")})`
       )
       .run(
         input.threadId ?? null,
@@ -1931,13 +1985,76 @@ export class HubDatabase {
         input.hint ?? null,
         input.suggestedHandoffTo ?? null,
         input.inputTokens ?? null,
-        input.outputTokens ?? null,
+        input.outputTokens ?? requests?.outputTokens ?? null,
         input.contextChars ?? 0,
         input.outputChars ?? 0,
         input.durationMs ?? 0,
         input.detail ?? null,
-        now
+        now,
+        input.kind ?? null,
+        requests?.model ?? input.model ?? null,
+        input.resumed === undefined ? null : Number(input.resumed),
+        requests?.promptTokens ?? null,
+        requests?.cacheReadTokens ?? null,
+        requests?.cacheWriteTokens ?? null,
+        requests?.first?.promptTokens ?? null,
+        requests?.first?.cacheReadTokens ?? null,
+        requests?.first?.cacheWriteTokens ?? null,
+        input.firstIdleMs ?? null,
+        requests?.lastStartedAt ?? null,
+        input.cacheBreak?.cause ?? null,
+        Object.keys(cacheState).length ? JSON.stringify(cacheState) : null
       );
+  }
+
+  /** What the thread's last measured turn on this engine left in the engine's prompt cache. */
+  previousTurnCache(threadId: string, agent: string): PreviousTurnCache | null {
+    const row = this.db
+      .prepare(
+        `SELECT last_request_at, model, cache_json FROM usage_events
+         WHERE thread_id = ? AND agent = ? AND kind = 'thread' AND last_request_at IS NOT NULL
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(threadId, agent) as { last_request_at: number; model: string | null; cache_json: string | null } | undefined;
+    if (!row) return null;
+    const state = JSON.parse(row.cache_json ?? "{}") as {
+      prefix?: PromptPrefix; lastPromptTokens?: number; compactedAfterLast?: boolean;
+    };
+    return {
+      lastRequestAt: Number(row.last_request_at),
+      model: row.model,
+      lastPromptTokens: state.lastPromptTokens ?? null,
+      prefix: state.prefix ?? null,
+      compactedAfterLast: state.compactedAfterLast === true
+    };
+  }
+
+  /** The hub's own calls since `since`, by engine and kind, biggest first. Rows with no kind are not counted. */
+  backgroundSpend(since: Date): BackgroundSpendRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT agent, kind, model, COUNT(*) AS calls,
+           SUM(COALESCE(prompt_tokens - COALESCE(cache_read_tokens, 0), input_tokens)) AS input,
+           SUM(output_tokens) AS output
+         FROM usage_events
+         WHERE created_at >= ? AND kind IS NOT NULL AND kind <> 'thread'
+         GROUP BY agent, kind, model ORDER BY calls DESC`
+      )
+      .all(since.toISOString()) as unknown as Array<{
+        agent: string; kind: string; model: string | null; calls: number; input: number | null; output: number | null;
+      }>;
+    const byKind = new Map<string, BackgroundSpendRow>();
+    for (const row of rows) {
+      const key = `${row.agent} ${row.kind}`;
+      const entry = byKind.get(key) ?? { agent: row.agent, kind: usageKind(row.kind), calls: 0, tokens: null, models: [] };
+      entry.calls += Number(row.calls);
+      if (row.input !== null || row.output !== null) {
+        entry.tokens = (entry.tokens ?? 0) + Number(row.input ?? 0) + Number(row.output ?? 0);
+      }
+      if (row.model) entry.models.push(row.model);
+      byKind.set(key, entry);
+    }
+    return [...byKind.values()].sort((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0) || b.calls - a.calls);
   }
 
   /** Records usage for side-channel turns (btw, voice_tidy, compact, distill, retro, narrator, handoff, plan). */
@@ -1952,6 +2069,7 @@ export class HubDatabase {
       error?: string;
       usage?: UsageSignal;
       contextUsage?: { model?: string } | null;
+      requests?: TurnRequestUsage;
     } | null;
     durationMs?: number;
     /** Tokens counted by the caller (auto-run turns), which win over any in `response.usage`. */
@@ -1984,7 +2102,10 @@ export class HubDatabase {
       outputTokens: opts.outputTokens ?? signal.outputTokens ?? null,
       outputChars: res?.text?.length ?? 0,
       durationMs: opts.durationMs ?? 0,
-      detail: detailParts.join(" · ")
+      detail: detailParts.join(" · "),
+      kind: usageKind(opts.kind),
+      model,
+      ...(res?.requests ? { requests: res.requests } : {})
     });
   }
 
