@@ -6,6 +6,7 @@ import {
   fetchAccounts,
   refreshAccount,
   saveAccountSelection,
+  setCodexResetCheck,
   setActiveAgyAccount
 } from "../api.ts";
 import type { CapacityOption } from "../utils/capacity.ts";
@@ -443,7 +444,7 @@ function RefreshButton({
   const title =
     snap.agent === "claude"
       ? `Check Claude usage now. ${snap.quota.refreshCost ?? ""}`.trim()
-      : "Check Antigravity usage now (free, no model turn)";
+      : `Check ${snap.displayName} usage now (free, no model turn)`;
   return (
     <button
       type="button"
@@ -458,13 +459,45 @@ function RefreshButton({
   );
 }
 
+function ResetCheck({ snap, apply }: { snap: AccountSnapshot; apply: AccountsState["apply"] }) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const check = snap.resetCheck;
+  const reason = snap.agent === "claude" ? "Claude drops expired windows and cannot confirm inactivity."
+    : snap.agent === "antigravity" ? "Google does not confirm that a message starts the clock."
+    : check?.available ? "Work and Codex share a limit. An idle window cannot be confirmed."
+    : "No verified five-hour Plus window.";
+  return (
+    <div className="mt-1.5 text-caption leading-snug text-fg-3">
+      <p>Auto-start unavailable · {reason}</p>
+      {check && (check.available || check.enabled) && (
+        <label className="mt-1 flex min-h-8 cursor-pointer items-center gap-2 text-fg-2">
+          <input type="checkbox" checked={check.enabled} disabled={saving} onChange={async (event) => {
+            setSaving(true);
+            setError("");
+            try { apply(await setCodexResetCheck(event.target.checked)); }
+            catch { setError("Could not save. Refresh Codex usage and try again."); }
+            finally { setSaving(false); }
+          }} />
+          Check after reset · no prompt
+          {check.checkAt && <span className="ml-auto tabular-nums">{formatResetAt(check.checkAt)}</span>}
+        </label>
+      )}
+      {check?.result && <p>Last reset {check.lastReset && formatResetAt(check.lastReset)} · {check.result}</p>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
 /** Full usage for every account and quota group (strip popover + agent menu). */
 export function AccountUsageList({
+  apply,
   accounts,
   refreshing,
   onRefresh,
   highlight
 }: {
+  apply: AccountsState["apply"];
   accounts: AccountSnapshot[];
   refreshing: AccountAgentId | null;
   onRefresh: (agent: AccountAgentId) => void;
@@ -516,6 +549,7 @@ export function AccountUsageList({
               );
             })
           )}
+          <ResetCheck snap={snap} apply={apply} />
           {snap.agent === "claude" && snap.quota.source !== "none" && (
             <p className="mt-1.5 text-caption leading-snug text-fg-3">{snap.quota.note}</p>
           )}
@@ -836,10 +870,11 @@ export function UsageHeaderPill({
           align="end"
           sideOffset={8}
           collisionPadding={12}
-          className="menu anim-pop w-[min(26rem,calc(100vw-24px))] p-1.5"
+          className="menu anim-pop max-h-[var(--radix-popover-content-available-height)] w-[min(26rem,calc(100vw-24px))] overflow-y-auto p-1.5"
         >
           <div className="menu-label">Usage across accounts</div>
           <AccountUsageList
+            apply={state.apply}
             accounts={state.accounts}
             refreshing={state.refreshing}
             onRefresh={(a) => void state.refresh(a)}
@@ -848,8 +883,7 @@ export function UsageHeaderPill({
           <GoogleAccountsSection state={state} />
           <CapacitySection options={capacityOptions} busyId={capacityBusyId} onPick={onPickCapacity} />
           <p className="px-3 pb-1.5 pt-1 text-caption leading-snug text-fg-3">
-            Numbers come from each provider: Antigravity from <code>agy usage</code>, Claude from the rate-limit report
-            Claude Code sends with every run.
+            Codex and Antigravity usage checks are free. Refreshing Claude may use a small part of your allowance.
           </p>
         </Popover.Content>
       </Popover.Portal>
