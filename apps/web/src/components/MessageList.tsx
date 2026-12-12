@@ -35,6 +35,7 @@ import type {
 } from "../types.ts";
 import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
 import { loadCommandRuns } from "../utils/commandRuns.ts";
+import { QuestionReceipt } from "./QuestionReceipt.tsx";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { RunErrorAction } from "../utils/runErrors.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
@@ -549,11 +550,11 @@ const MessageRow = memo(function MessageRow({
 
       {/* Interactive decision / brainstorm questions */}
       {questions.length > 0 && !isStreamingThis && (
+        meta.questionSupersededBy || meta.questionAnswers || meta.interrupted || meta.cancelled || meta.error ?
+        <QuestionReceipt messageId={msg.id} questions={questions} answers={meta.questionAnswers} answeredAt={meta.questionAnsweredAt} /> :
         <InteractiveQuestionCard
           messageId={msg.id}
           questions={questions}
-          savedAnswers={meta.questionAnswers}
-          answeredAt={meta.questionAnsweredAt}
           busy={busy}
           threadCard
           onSubmitAnswers={(messageId, answers, formattedReply) =>
@@ -563,7 +564,7 @@ const MessageRow = memo(function MessageRow({
       )}
 
       {/* Day one: structured kickoff plan + one-click Start building */}
-      {meta.kickoffPlan && !isStreamingThis && !meta.error && !meta.interrupted && (
+      {meta.kickoffPlan && !meta.questionSupersededBy && !isStreamingThis && !meta.error && !meta.interrupted && (
         <KickoffPlanCard
           plan={meta.kickoffPlan}
           busy={busy}

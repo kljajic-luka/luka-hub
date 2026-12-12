@@ -156,7 +156,8 @@ final class ComposerUITests: HubUITestCase {
 extension ComposerUITests {
   func test07_sentMessageActions() {
     launch()
-    openThread("Practice streaks on the home screen")
+    // The pinned fixture stays reachable after other tests have reordered recent threads.
+    openThread("Release checklist")
     let copy = app.webViews.buttons["Copy message"].firstMatch
     let edit = app.webViews.buttons["Edit and resend"].firstMatch
     XCTAssertTrue(edit.waitForExistence(timeout: 5))
@@ -172,7 +173,7 @@ extension ComposerUITests {
     XCTAssertTrue(app.webViews.buttons["Copied"].firstMatch.waitForExistence(timeout: 2))
     edit.tap()
     wait("Edit to load the original prompt") {
-      self.fieldText == "Show my practice streak on the home screen, and keep it honest when I skip a day."
+      self.fieldText == "Keep the release checklist here."
     }
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     shot("sent-edit")

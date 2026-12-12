@@ -341,7 +341,7 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
 
     const streamRes = await req("/api/chat/stream", {
       method: "POST",
-      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "hi2" })
+      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "hi2", observedQuestionId: db.listMessages(thread.id).at(-1)?.id })
     });
     const doneFrame = (await streamRes.text()).split("\n\n").find((f) => f.startsWith("event: done"));
     expect(doneFrame).toBeTruthy();
@@ -538,7 +538,7 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
         yield { type: "done", agent: "claude" };
       }
     );
-    const { req } = await createTestApp(adapter);
+    const { req, db } = await createTestApp(adapter);
 
     const threadRes = await req("/api/threads", {
       method: "POST",
@@ -562,7 +562,7 @@ describe("Decisions, Distill/Approve, After-Turn Lessons & Outputs", () => {
     // 2. POST /api/chat/stream emits questions in SSE done
     const streamRes = await req("/api/chat/stream", {
       method: "POST",
-      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "stream" })
+      body: JSON.stringify({ workspaceId: "global", threadId: thread.id, agent: "claude", prompt: "stream", observedQuestionId: db.listMessages(thread.id).at(-1)?.id })
     });
     const sseText = await streamRes.text();
     const doneFrame = sseText.split("\n\n").find((f) => f.startsWith("event: done"));
