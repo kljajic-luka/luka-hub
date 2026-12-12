@@ -1,3 +1,4 @@
+import type { EditingTurn, EditingTurns } from "../editingTurns.js";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -67,6 +68,8 @@ const REVIEW_TIMEOUT_MS = STAGE_BUDGETS.review.timeMs;
 export interface AutoRunServiceOptions {
   repoDir: string;
   stateDir: string;
+  /** Captures and the writer slot of every turn (ADR 0058, slice 3). */
+  editing?: EditingTurns;
   agyBin: string;
   agyMode?: string;
   db: HubDatabase;
@@ -1154,7 +1157,19 @@ export class AutoRunService {
     });
     this.changed(true);
 
+    let editingTurn: EditingTurn | null = null;
     return {
+      // The same boundaries and writer slot as every other editing run (ADR 0058, slice 3).
+      begin: async (signal: AbortSignal) => {
+        const live = this.opts.db.getThread(threadId);
+        if (!this.opts.editing || !live || !rec.worktree) return;
+        editingTurn = await this.opts.editing.start({
+          workspace: { id: live.workspaceId, path: this.opts.repoDir, kind: "repo" }, thread: live, executionMode: "edit",
+          cwd: rec.worktree, runId: hubRun.id, label: `Auto-run ${laneLabel(rec.slot)}`, signal,
+          onWait: (holder) => emit("narration", { text: `Waiting for ${holder.label} to finish in this folder.`, phase: "waiting", at: new Date().toISOString() })
+        });
+      },
+      settle: async () => { await editingTurn?.end("error"); },
       event: (ev: AgentEvent) => {
         if (ev.type === "thinking" || ev.type === "tool") {
           upsertRunActivity(activity, ev, 200);
@@ -1182,7 +1197,7 @@ export class AutoRunService {
       },
       end: async (result, run, interrupted) => {
         try {
-          await this.endTurn({ result, run, interrupted, threadId, activity, progressText, doneText, startedAt, emit });
+          await this.endTurn({ result, run, interrupted, threadId, activity, progressText, doneText, startedAt, emit, editingTurn });
         } catch (err) {
           this.opts.log?.(`[auto-run] could not record the turn in its thread: ${err instanceof Error ? err.message : String(err)}`);
         } finally {
@@ -1205,12 +1220,16 @@ export class AutoRunService {
     doneText: string | undefined;
     startedAt: number;
     emit: (event: string, data: unknown) => void;
+    editingTurn?: EditingTurn | null;
   }): Promise<void> {
     const { result, run, interrupted, threadId, activity, progressText, doneText, startedAt, emit } = t;
     const engine = laneEngine(run.slot);
     {
         const text = finalTurnText(progressText, doneText ?? result.finalText).trim();
-        const changedFiles = run.worktree && fs.existsSync(run.worktree) ? await branchChanges(run.worktree) : undefined;
+        const failed = !interrupted && result.errors.length > 0;
+        // With history on, this turn's own captures; never the branch standing in for the turn.
+        const ended = t.editingTurn ? await t.editingTurn.end(interrupted ? "cancelled" : failed ? "error" : "completed") : null;
+        const changedFiles = ended ? ended.files : run.worktree && fs.existsSync(run.worktree) ? await branchChanges(run.worktree) : undefined;
         const note =
           interrupted === "steer"
             ? "_Paused here so Luka could steer._"
@@ -1229,6 +1248,7 @@ export class AutoRunService {
           metadata: {
             ...(activity.length ? { activity } : {}),
             ...(changedFiles ? { changedFiles } : {}),
+            ...(ended?.review ? { review: ended.review } : {}),
             ...(interrupted ? { cancelled: true } : {}),
             ...(error ? { error } : {}),
             worktreePath: run.worktree,

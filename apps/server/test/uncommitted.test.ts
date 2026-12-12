@@ -195,3 +195,12 @@ it("checks admission across simultaneous owners and reclaims released objects", 
     await small.collect(Infinity);
   }
 });
+
+it("waits for running captures when several threads are opened at once", async () => {
+  await write(edit);
+  const tight = new Reviews(60000, 42 * 1024 ** 2);
+  const all = await Promise.all(["a", "b", "c", "d", "e"].map((threadId) => tight.summary({ ...s, threadId })));
+  expect(all.map((u) => u.threadId)).toEqual(["a", "b", "c", "d", "e"]);
+  expect(all.every((u) => u.changedCount === 1)).toBe(true);
+  await tight.collect(Infinity);
+});

@@ -1429,6 +1429,8 @@ export async function commitLocalFileIfClean(opts: {
   worktreePath?: string | null;
   personalGitName?: string;
   personalGitEmail?: string;
+  /** Hold the worktree's writer slot while it is fast-forwarded (ADR 0058, slice 3). */
+  inWorktree?: (dir: string, fn: () => Promise<void>) => Promise<void>;
 }): Promise<boolean> {
   const realRepo = await fs.realpath(opts.repoPath);
   return withRepoGitLock(realRepo, async () => {
@@ -1465,15 +1467,17 @@ export async function commitLocalFileIfClean(opts: {
     if (opts.worktreePath && status.branch && status.branch !== "HEAD") {
       try {
         const realWt = await fs.realpath(opts.worktreePath);
-        if (await isGitRepoWithHead(realWt)) {
-          const wtStatus = await getGitStatus(realWt);
+        const forward = async () => {
+          if (!(await isGitRepoWithHead(realWt))) return;
+          const wtStatus = await getGitStatus(realWt, { bypassCache: true });
           if (wtStatus.clean) {
-            await runGit(["merge", "--ff-only", status.branch], {
+            await runGit(["merge", "--ff-only", status.branch!], {
               cwd: realWt,
               allowFailure: true
             });
           }
-        }
+        };
+        await (opts.inWorktree ? opts.inWorktree(realWt, forward) : forward());
       } catch {
         // Best-effort sync for an idle worktree.
       }
