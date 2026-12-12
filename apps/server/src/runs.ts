@@ -311,6 +311,10 @@ class AgentRun {
         }
         break;
       }
+      case "outputs": {
+        if (Array.isArray(payload.outputs)) this.state.outputs = payload.outputs as RunOutputRecord[];
+        break;
+      }
       case "done": {
         this.state.done = true;
         if (typeof payload.model === "string" && payload.model) this.state.model = payload.model;
@@ -337,6 +341,7 @@ class AgentRun {
 
   finish(status: RunStatus): void {
     if (this.status !== "running") return;
+    if (this.state.outputs?.some(o => o.generating)) this.emit("outputs", { outputs: [] });
     this.status = status;
     this.finishedAt = new Date().toISOString();
     this.emit("end", { runId: this.id, status });

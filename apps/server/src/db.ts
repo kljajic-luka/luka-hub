@@ -357,6 +357,8 @@ export interface CreateReviewItemInput {
 export type RunOutputKind = "image" | "mockup" | "report" | "file";
 
 export interface RunOutputRecord {
+  generating?: boolean;
+  missing?: boolean;
   id: string;
   runId: string;
   workspaceId: string;

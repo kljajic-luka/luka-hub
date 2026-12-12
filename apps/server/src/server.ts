@@ -155,6 +155,8 @@ import {
   detectIosProject,
   ensureRunOutputsDir,
   indexRunOutputs,
+  markMissingOutputs,
+  trackRunOutputs,
   resolveOutputFilePath
 } from "./outputs.js";
 import {
@@ -1375,7 +1377,7 @@ export function createAppServer(deps: AppServerDeps) {
 
     let savedMessageId: string | null = null;
     // A card-only reply (e.g. a turn-card repair, ADR 0041) is still saved so its chip shows.
-    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton)) {
+    if (threadId && (cleanedText || opts.errorMsg || opts.cancelled || baton || outputs.length)) {
       const errorContent =
         opts.errorMsg === "Aborted" && cleanedText.trim()
           ? `${cleanedText}\n\n_(Stopped)_`
@@ -1389,6 +1391,7 @@ export function createAppServer(deps: AppServerDeps) {
         metadata: opts.errorMsg
           ? {
               error: opts.errorMsg,
+              ...(outputs.length ? { outputs } : {}),
               ...(opts.errorMsg === "Aborted" && cleanedText.trim()
                 ? { partialText: cleanedText }
                 : {}),
@@ -2441,7 +2444,7 @@ export function createAppServer(deps: AppServerDeps) {
           target.worktreeBranch ??
           rawResponse.worktreeBranch,
         persona: personaMeta ?? rawResponse.persona,
-        ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+        outputs: finalized.outputs,
         ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {})
       };
       return c.json({ route, response, ...(handoff?.payload ? { handoff: handoff.payload } : {}) }, response.error ? 502 : 200);
@@ -2727,6 +2730,7 @@ export function createAppServer(deps: AppServerDeps) {
           ...(userMessage ? { userMessageId: userMessage.id } : {})
         },
       async (emitRaw, signal) => {
+        const tracking = adapter.stub ? null : trackRunOutputs(hubDir, streamRunId, workspace.id, target.activeThread?.id ?? null, adapter.id, emitRaw);
         const emit = async (frame: { event: string; data: string }) => {
           emitRaw(frame.event, frame.data);
         };
@@ -2971,6 +2975,7 @@ export function createAppServer(deps: AppServerDeps) {
               });
             }
 
+            if (ev.type === "tool") tracking?.tool(ev);
             if (ev.type === "done") {
               deferredDoneEvent = { ...ev };
               continue;
@@ -3093,6 +3098,7 @@ export function createAppServer(deps: AppServerDeps) {
             : null;
         const streamHasBaton = Boolean(streamCard?.baton || (batonEngaged && streamCard?.invalidCard));
 
+        tracking?.stop();
         const finalized = await finalizeCompletedTurn({
           workspace,
           store,
@@ -3144,6 +3150,7 @@ export function createAppServer(deps: AppServerDeps) {
           });
         }
 
+        if (!deferredDoneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
         if (deferredDoneEvent) {
           const enrichedDone = {
             ...deferredDoneEvent,
@@ -3157,7 +3164,7 @@ export function createAppServer(deps: AppServerDeps) {
             ...(resolvedModel ? { model: resolvedModel } : {}),
             ...(resolvedEffort ? { effort: resolvedEffort } : {}),
             ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
-            ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+            outputs: finalized.outputs,
             ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
             ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
             ...(runSummary ? { runSummary } : {}),
@@ -4215,6 +4222,7 @@ export function createAppServer(deps: AppServerDeps) {
         ...(opts.baton?.userMessageId ? { userMessageId: opts.baton.userMessageId } : {})
       },
       async (emitRaw, signal) => {
+        const tracking = adapter.stub ? null : trackRunOutputs(hubDir, runId, workspace.id, thread?.id ?? null, engine, emitRaw);
         let result: PersonaTurnResult = { text: "", questions: [] };
         try {
           emitRaw("route", JSON.stringify(route));
@@ -4250,6 +4258,7 @@ export function createAppServer(deps: AppServerDeps) {
               if (ev.type === "error" && signal.aborted) continue;
               // The CLI's conversation id is dropped: a persona turn is never resumed.
               const { conversationId: _conversationId, raw: _raw, ...safe } = ev;
+              if (ev.type === "tool") tracking?.tool(ev);
               if (ev.type === "done") {
                 doneEvent = safe;
                 continue;
@@ -4270,6 +4279,7 @@ export function createAppServer(deps: AppServerDeps) {
             const found = extractHubBaton(rawText);
             return Boolean(found.baton || found.invalidCard);
           })();
+          tracking?.stop();
           const finalized = await finalizeCompletedTurn({
             workspace,
             store,
@@ -4296,11 +4306,13 @@ export function createAppServer(deps: AppServerDeps) {
             questions: finalized.questions,
             ...(errorMsg && !signal.aborted ? { error: errorMsg } : {})
           };
+          if (!doneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
           if (doneEvent) {
             emitRaw(
               "done",
               JSON.stringify({
                 ...doneEvent,
+                outputs: finalized.outputs,
                 ...(finalized.messageId ? { messageId: finalized.messageId } : {}),
                 ...(finalized.cleanedText ? { text: finalized.cleanedText } : {}),
                 persona: personaMeta,
@@ -4828,6 +4840,7 @@ export function createAppServer(deps: AppServerDeps) {
           ...(baton.userMessageId ? { userMessageId: baton.userMessageId } : {})
         },
         async (emitRaw, signal) => {
+          const tracking = adapter.stub ? null : trackRunOutputs(hubDir, streamRunId, workspace.id, opts.thread.id, adapter.id, emitRaw);
           const emit = async (frame: { event: string; data: string }) => {
             emitRaw(frame.event, frame.data);
           };
@@ -4947,6 +4960,7 @@ export function createAppServer(deps: AppServerDeps) {
                 });
                 lastCheckpointAt = Date.now();
               }
+              if (ev.type === "tool") tracking?.tool(ev);
               if (ev.type === "done") {
                 deferredDoneEvent = { ...ev };
                 continue;
@@ -4995,6 +5009,7 @@ export function createAppServer(deps: AppServerDeps) {
               ) ?? undefined;
           }
 
+          tracking?.stop();
           const finalized = await finalizeCompletedTurn({
             workspace,
             store,
@@ -5038,6 +5053,7 @@ export function createAppServer(deps: AppServerDeps) {
             }
           );
 
+          if (!deferredDoneEvent && tracking) emitRaw("outputs", { outputs: finalized.outputs });
           if (deferredDoneEvent) {
             emit({
               event: "done",
@@ -5052,7 +5068,7 @@ export function createAppServer(deps: AppServerDeps) {
                 ...(resolvedModel ? { model: resolvedModel } : {}),
                 ...(resolvedEffort ? { effort: resolvedEffort } : {}),
                 ...(sessionConversationId ? { conversationId: sessionConversationId } : {}),
-                ...(finalized.outputs.length > 0 ? { outputs: finalized.outputs } : {}),
+                outputs: finalized.outputs,
                 ...(finalized.questions.length > 0 ? { questions: finalized.questions } : {}),
                 ...(latestTodos.length > 0 ? { todos: latestTodos } : {}),
                 usage: finalUsage
@@ -6619,7 +6635,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   // ---- Step 5: Per-Run Outputs ----
 
-  app.get("/api/outputs", (c) => {
+  app.get("/api/outputs", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threadId = c.req.query("threadId") || undefined;
     const kindParam = c.req.query("kind");
@@ -6631,6 +6647,7 @@ export function createAppServer(deps: AppServerDeps) {
         ? kindParam
         : undefined;
     const outputs = db.listRunOutputs({ workspaceId, threadId, kind });
+    await markMissingOutputs(hubDir, outputs);
     return c.json({ workspaceId: workspaceId ?? null, outputs });
   });
 
@@ -6652,6 +6669,7 @@ export function createAppServer(deps: AppServerDeps) {
       if (stat.isSymbolicLink() || !stat.isFile()) {
         throw new HttpError(403, "Output must be a regular file");
       }
+      if (c.req.raw.method === "HEAD") return c.body(null, 200);
       content = await fs.readFile(absPath);
     } catch (err) {
       if (err instanceof HttpError) throw err;
@@ -7217,13 +7235,15 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json({ thread }, 201);
   });
 
-  app.get("/api/threads/:id", (c) => {
+  app.get("/api/threads/:id", async (c) => {
     const id = c.req.param("id");
     const thread = db.getThread(id);
     if (!thread) {
       throw new HttpError(404, `Unknown thread: ${id}`);
     }
     const messages = db.listMessages(id);
+    const attached = messages.flatMap(m => Array.isArray(m.metadata?.outputs) ? m.metadata.outputs as RunOutputRecord[] : []);
+    if (attached.length) await markMissingOutputs(hubDir, attached);
     const activeRun = runs.activeForThreadWithState(id) ?? null;
     const baton = db.getThreadBaton(id, { turnBudget: defaultAutonomousTurnBudget });
     return c.json({ thread, messages, activeRun, baton });
