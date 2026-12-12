@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself). Nothing is built yet; slice a is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0055). Slice a is built; slice b is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -68,7 +68,7 @@ The report was written with nothing attached. Much of what it recommends exists;
 - **Tool-output masking, deferred MCP loading and side questions on the main cache:** not adopted. The engines own their context, the hub attaches no MCP servers, and side questions already run on a small fresh Haiku call.
 - **The window kickoff (PR #192) stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice.
 
-These become ADR 0055, and the ledger rows move from `open`, in the same pull request as slice a.
+These are ADR 0055, and the ledger rows moved from `open`, in the same pull request as slice a.
 
 ## Architecture
 
@@ -120,7 +120,7 @@ Nothing new is introduced as a framework. Each part extends a module that exists
 ### 7. Auto-run front (`autoRun/routes.ts`, `service.ts`, `AutoRunSupervisor.tsx`, `AutoRunControls.tsx`)
 
 - The start response's `skipped` reasons are shown. Each reason has one fix action where one exists (sign in, unpause, raise the cap).
-- A click writes a preflight state at once and streams a checklist over the existing supervisor stream: kill switch, GitHub identity, sign-in, quota per engine, queue claim, worktree. The first step shows within 300 ms.
+- A click writes a preflight state at once and streams a checklist over the existing supervisor stream: kill switch, GitHub identity, seats, quota and cap, latest main, claim. The first step shows within 300 ms. (As built: the worktree is made in the run's own "preparing" phase, which the live run card shows.)
 - The QA sweep moves off the click to its own trigger (after `main` changes). Start never waits for it.
 - The sheet becomes queue-first: each queued item has Run and shows which engine would take it. Engines appear as seats with status.
 - Intake: "Queue as auto run" on a thread message, beside the existing "This got in my way" button.
@@ -173,7 +173,7 @@ A session that finds itself on another model or effort says so in its first repl
 
 Each slice ticks its own line in its pull request.
 
-- [ ] a. Start tells the truth
+- [x] a. Start tells the truth
 - [ ] b. Switch like one agent
 - [ ] c. Measure and clock
 - [ ] d. Guards
@@ -237,10 +237,10 @@ Checked against the code on 2026-12-12 (`origin/main` at 44cc9e2).
 | Change | Where | Contract |
 |---|---|---|
 | Reasons with codes | `runner.ts`, `startBatch` | Each refusal is `{ slot, code, text, until? }`. Codes: `not_signed_in`, `paused_by_luka`, `paused_for_quota`, `working`, `low_quota`, `cap`, `empty_queue`. `skipped: string[]` stays for the command line, derived from `text`. |
-| Start state | `service.ts`, `startRuns` and `AutoRunState` | New field `start`: `{ at, status, steps, reasons, runIds }` or null, with `status` either `checking` or `done`. Steps in order: kill switch, identity (Git identity, `gh` login, `origin`), seats, quota, latest main, claim. Each is `pending`, `ok` or `failed` with one line of detail. The first state goes out before the first `await`. A preflight failure lands here as a failed step, not only as a 409. Memory only; the next Start replaces it. |
-| Run one finding | `routes.ts`, `POST /api/auto-runs/start`; `findings.ts`, `claim` | The request takes `findingId`. `claim` gets an optional id that narrows its `SELECT`. Its `UPDATE`, the fence and the lease stay as they are. An id that can no longer be claimed gives `empty_queue` with "That finding was already taken." |
+| Start state | `service.ts`, `startRuns` and `AutoRunState` | New field `start`: `{ at, status, findingId?, steps, reasons, runIds }` or null, with `status` either `checking` or `done`. Steps in order: kill switch, identity (Git identity, `gh` login, `origin`), seats, quota, latest main, claim. Each is `pending`, `ok` or `failed` with one line of detail. The first state goes out before the first `await`. A preflight failure lands here as a failed step, not only as a 409. The cap is checked in the quota step. Memory only; the next Start replaces it. |
+| Run one finding | `routes.ts`, `POST /api/auto-runs/start`; `findings.ts`, `claim` | The request takes `findingId` (run that finding) or `max: 1` (Run next); both walk the seat order and start one run. `claim` gets an optional id that narrows its `SELECT`. Its `UPDATE`, the fence and the lease stay as they are. An id that can no longer be claimed gives `empty_queue` with "That finding was already taken." |
 | Next seat | `service.ts`, a pure function | The first seat in the order Claude Sonnet, A1, A3 that is signed in, not paused, not working and not under its minimum on the last reading. The state carries `nextSeat`, or the reason none is free. Slice e turns this into the stored chain. |
-| Sweep off the click | `runner.ts`, `service.ts` | `startBatch` no longer awaits `sweepMain`. The service starts a sweep when no run is live and `origin/main` moved since the last one: after a batch settles, and when Start finds the queue empty. Confirm that a sweep and a preparing run never use the dependency cache at the same time. |
+| Sweep off the click | `runner.ts`, `service.ts` | `startBatch` no longer awaits `sweepMain`. The service starts a sweep when no run is live and `origin/main` moved since the last one: after a batch settles, and when Start finds the queue empty. Confirmed in code, not by luck: `depsLock` in `runner.ts` makes the sweep and a preparing run take turns on the clone or install. A failed sweep of the same `main` is retried only from an empty-queue Start. |
 | Queue from a thread | `routes.ts`, `POST /api/findings/friction`; `findings.ts`, `frictionFinding` | Optional `threadId` and `messageId` add one evidence line. Dedup and scoring stay. |
 
 **Web** (`AutoRunSupervisor.tsx` is 982 lines; new parts go in their own files)
@@ -259,7 +259,7 @@ Checked against the code on 2026-12-12 (`origin/main` at 44cc9e2).
 | `working` | "A1 is already working." | None |
 
 - **Queue:** one line says where the next run goes ("Runs on Claude Sonnet", or why no seat is free). "Run next" is the primary button. Each queued finding has Run and Decline. "Needs you" keeps Queue again and Decline.
-- **Seats:** an idle seat is one row (badge, name, state, quota line) with Pause or Resume. A working seat keeps today's card. "Start all" stays as the secondary button beside the cap.
+- **Seats:** an idle seat is one row (badge, name, state, quota line) with Pause or Resume. A working seat keeps today's card. "Start all" stays as the secondary button beside the cap. (As built: the per-seat Start button is gone; Run next and Run pick the seat.)
 - **Thread message menu** (`MessageList.tsx`, `messageMenuEntries`): "Queue as Auto Run" opens the flag dialog from `FrictionButton.tsx`, filled with the selected text or the first 280 characters, editable, one tap to send.
 - The native iPhone app has no auto-run screen and is not touched. The sheet is checked at 390 px.
 
@@ -267,7 +267,7 @@ Checked against the code on 2026-12-12 (`origin/main` at 44cc9e2).
 
 - Server: every reason code from its guard; step order, and the first state before any `await`; Start never calls the sweep; the sweep starts after a batch settles and on an empty queue, never while a run is live; `claim` with an id takes that finding with a new fence and returns nothing for one that is taken; friction with a thread origin.
 - Web: reason to line and action; the next-seat line; queue copy for none, one and many.
-- Rehearsal: a scratch hub (`HUB_DIR` gives it its own data folder) where every Start is a dry run. The runner has a `dryRun` option, and the web's Start does not send it, so the slice adds one server setting that forces it and uses it only there. Click Run next, Run on one finding and each action above. Screenshots at 390 px and desktop, light and dark.
+- Rehearsal: a scratch hub (`HUB_DIR` gives it its own data folder) where every Start is a dry run. The runner has a `dryRun` option, and the web's Start does not send it, so the slice adds one server setting that forces it (`AUTO_RUN_FORCE_DRY_RUN=on`) and uses it only there. Click Run next, Run on one finding and each action above. Screenshots at 390 px and desktop, light and dark.
 
 **Ask Luka if**
 
