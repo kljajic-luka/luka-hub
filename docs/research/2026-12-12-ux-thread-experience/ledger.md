@@ -1,0 +1,37 @@
+# Thread experience: how to design agent statuses, smooth streaming, interactive questions, and mobile message actions
+
+- Report date: 2026-12-12
+- Run: by hand in the Gemini app (Deep Research), [chat](https://gemini.google.com/u/3/app/6a882e2205198240).
+- Drafted by hand from the report's recommended approaches and its six decision forks (the report has no claims table). Every row starts as open until Luka decides.
+- Related: [2026-12-11-ux-premium-craft](../2026-12-11-ux-premium-craft/ledger.md).
+
+## Claims
+
+| ID | Recommendation | Status | Evidence / why |
+|---|---|---|---|
+| TX01 | Replace the "N steps" counter with 3-tier semantic phase folding: read-only discovery and thinking fold into one shimmering present-tense line that settles into a past-tense summary; edits, commands and subagent runs stay as one-line rows with counts and duration that expand to diff or output; failures and watchlist paths are pinned and auto-expanded. All through one trace-row primitive. | open | Report section 1, recommended approach; fig-01. Not checked against the code yet. |
+| TX02 | Show an upfront plan checklist header only when the agent plans more than about three steps or touches risky systems. | open | Report section 1, recommended approach. Not checked against the code yet. |
+| TX03 | "User choice wins": never auto-collapse a phase the user expanded (a per-node `userToggled` flag). | open | Report section 1, implementation rules. Not checked against the code yet. |
+| TX04 | Classify shell commands by command prefix or harness safety annotations into read-only discovery (`git status`, `rg`, `ls`) versus durable footprints (`npm test`, `git commit`, `rm`). | open | Report section 1 caveats and decision fork 3. Not checked against the code yet. |
+| TX05 | Streaming stage 1: publish the first chunk immediately, then flush deltas at most once per animation frame with low-priority updates in `startTransition`, and flush synchronously on completion or error. | open | Report section 2, recommended approach, stage 1; fig-02. Not checked against the code yet. |
+| TX06 | Streaming stage 2: split the live message into Markdown blocks, memoize finished blocks, repair unclosed syntax while streaming, and keep code highlighting stable (Streamdown). | open | Report section 2, recommended approach, stage 2. Not checked against the code yet. |
+| TX07 | Streaming stage 3: a per-word blur-in reveal of 200–300 ms, falling back to a 150 ms fade on touch and honouring reduced motion; the CSS shimmer only on single-line status labels. | open | Report section 2, recommended approach, stage 3. Not checked against the code yet. |
+| TX08 | Streaming stage 4: anchor a sent prompt near the top of the viewport and follow the reply with a scroll that yields as soon as the user scrolls. | open | Report section 2, recommended approach, stage 4. Not checked against the code yet. |
+| TX09 | Keep all motion durations and easings in one motion-tokens file with a rule against ad-hoc timings, and choose between the blur-in reading feel and a zero-fade developer-precision mode. | open | Report decision fork 4. Not checked against the code yet. |
+| TX10 | Model each question batch with explicit states (pending, minimized, answered, superseded, skipped, cancelled); sending a chat message supersedes the pending batch and folds it into a muted, expandable receipt. | open | Report section 3, supersede lifecycle; fig-03. Not checked against the code yet. |
+| TX11 | On supersede, inject a synthetic `tool_result` before the user's text (or call the wrapped CLI's cancel or permission hook) so the thread never hits the HTTP 400 for unanswered tool calls. | open | Report section 3, API safety contract and decision fork 2. Not checked against the code yet. |
+| TX12 | Render the question card inline under the trade-off analysis, one question at a time for batches of up to four, with 1–4 / Space / Enter / Tab-note keys, a built-in custom-text row and an "Accept recommended" action. | open | Report section 3, making question cards easy to decide. Not checked against the code yet. |
+| TX13 | Keep structured answer recommendations on the main agent; use a small fast model only for one narrow ambient job in v1 (extracting prose questions into quick-reply pills, ghost-text next prompts with an accept-rate kill switch, preference pre-selection, or voice-answer cleanup). | open | Report section 3, fast-model assist, and decision fork 5. Not checked against the code yet. |
+| TX14 | On iPhone, put message actions in normal flow below each bubble inside the safe padding (trailing for sent, leading for replies) with 44×44 pt hit targets. | open | Report section 4, recommended approach; fig-04. Not checked against the code yet. |
+| TX15 | Always show a quiet action footer under assistant replies; reveal actions on tap for sent messages, with the latest one showing them by default, without hijacking iOS long-press text selection. | open | Report section 4, recommended approach. Not checked against the code yet. |
+| TX16 | Move secondary and destructive message actions into a thumb-zone bottom sheet (Vaul on the web, a native sheet in the app). | open | Report section 4, recommended approach. Not checked against the code yet. |
+| TX17 | Make edit semantics explicit: a queued message is taken back to the composer; editing a sent message says whether it forks the conversation or rewinds a git checkpoint. | open | Report section 4, recommended approach, and decision fork 6. Not checked against the code yet. |
+
+## Facts that expire
+
+| Fact | As of | Recheck by |
+|---|---|---|
+| Claude Haiku 5.5 released 2026-10-07, about 75% cheaper on average than Haiku 4.5 per Anthropic | 2026-12-12 | 2027-03-12 |
+| Cursor 3.1 changelog: about 87% fewer dropped frames during large streaming edits | 2026-12-12 | 2027-03-12 |
+| The Claude Agent SDK question tool allows at most 4 questions per call | 2026-12-12 | 2027-03-12 |
+| shadcn/ui AI Elements unified Trace primitives (October 2026) | 2026-12-12 | 2027-03-12 |
