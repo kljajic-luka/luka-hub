@@ -26,3 +26,7 @@ export * from "./brain/compile.js";
 export * from "./brain/killedIdeas.js";
 export * from "./brain/capture.js";
 export * from "./brain/provisional.js";
+export * from "./brain/resolver.js";
+export * from "./brain/brainstormPrompt.js";
+export * from "./brain/lint.js";
+export * from "./brain/digest.js";
