@@ -346,9 +346,10 @@ async function runBrowser(chromeBin) {
       if (!s) problems.push("⌘⇧D did not open the Changes review");
       else {
         if (s.scope !== "Last turn") problems.push(`opened on "${s.scope}", not Last turn`);
-        if (s.files.join() !== "work:src/streaks.ts") problems.push(`Last turn shows ${s.files.join() || "nothing"}, wanted only src/streaks.ts`);
+        if (s.files.join() !== "net:src/streaks.ts") problems.push(`Last turn shows ${s.files.join() || "nothing"}, wanted only src/streaks.ts`);
         if (s.split !== (s.width >= 900 ? "true" : "false")) problems.push(`split ${s.split} at a ${s.width} px pane`);
-        await page.clickText("All");
+        if (await page.evaluate("!!document.querySelector('[data-hunk], [data-review-file] [aria-expanded=true]')")) problems.push("Changes must start folded");
+        await page.click('[data-craft="changes-review"] [role=tab]:nth-child(2)');
         await page.sleep(800);
         s = await state();
         if (s.files.length !== 2) problems.push(`All shows ${s.files.join()}`);
@@ -386,6 +387,8 @@ async function runBrowser(chromeBin) {
       await page.waitFor('textarea[aria-label="Message"]', 10_000);
       await page.sleep(500);
       await page.press("Meta+Shift+d");
+      await page.waitFor('[data-review-file] button[aria-expanded=false]', 10_000);
+      await page.click('[data-review-file] button[aria-expanded=false]');
       await page.waitFor('[data-craft="comment-plus"]', 10_000).catch(() => undefined);
       const comment = async (nth, text) => {
         await page.evaluate(`(() => { const b = [...document.querySelectorAll('[data-craft="changes-review"] [data-craft="comment-plus"]')][${nth}]; b.click(); return true; })()`);

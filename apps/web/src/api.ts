@@ -19,6 +19,7 @@ import type {
   DecisionStatus,
   DiscoveredRepo,
   GitDiffResult,
+  Uncommitted,
   GitStatusResult,
   PersonaEngine,
   PersonaInfo,
@@ -795,15 +796,29 @@ export async function fetchGitDiff(opts: {
   return apiJson<GitDiffResult>(`/api/git/diff?${params.toString()}`);
 }
 
-/** Stage, unstage or revert one hunk; the server finds it by index and header (ADR 0048 D4). */
+export function fetchUncommitted(workspaceId: string, threadId: string | null, signal: AbortSignal) {
+  const params = new URLSearchParams({ workspaceId });
+  if (threadId) params.set("threadId", threadId);
+  return apiJson<Uncommitted>(`/api/git/uncommitted?${params}`, { signal, cache: "no-store" });
+}
+
+export function fetchReviewBody(summary: Uncommitted, key: string, whole: boolean, signal: AbortSignal) {
+  const params = new URLSearchParams({ workspaceId: summary.workspaceId, id: summary.id, key });
+  if (summary.threadId) params.set("threadId", summary.threadId);
+  if (whole) params.set("whole", "1");
+  return apiJson<{ id: string; key: string; diff: string; content?: string }>(`/api/git/body?${params}`, { signal, cache: "no-store" });
+}
+
 export async function applyGitHunk(payload: {
+  id: string;
+  key: string;
   workspaceId?: string;
   threadId: string;
   filePath: string;
   hunkIndex: number;
   hunkHeader: string;
   action: "stage" | "unstage" | "revert";
-}): Promise<GitStatusResult & { patch: string }> {
+}): Promise<{ token?: string; expires?: number }> {
   return apiJson("/api/git/hunk", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -815,9 +830,8 @@ export async function applyGitHunk(payload: {
 export async function undoGitHunkRevert(payload: {
   workspaceId?: string;
   threadId: string;
-  filePath: string;
-  patch: string;
-}): Promise<GitStatusResult> {
+  token: string;
+}): Promise<{ ok: true }> {
   return apiJson("/api/git/hunk/undo", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -888,6 +902,7 @@ export async function renameWorktreeBranch(payload: {
 }
 
 export async function discardGitChanges(payload: {
+  id: string;
   workspaceId?: string;
   threadId?: string;
   paths?: string[];
@@ -901,6 +916,7 @@ export async function discardGitChanges(payload: {
 }
 
 export async function commitGitChanges(payload: {
+  id: string;
   workspaceId?: string;
   threadId?: string;
   message: string;
