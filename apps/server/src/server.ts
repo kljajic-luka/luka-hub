@@ -7280,7 +7280,9 @@ export function createAppServer(deps: AppServerDeps) {
     try {
       const { owner, action, value, id } = await c.req.json();
       if (typeof owner !== "string" || !/^[a-f0-9-]{36}$/.test(owner)) return c.json({ state: "unknown" }, 400);
-      return c.json(await deps.connection.act(owner, action, value, id));
+      const res = await deps.connection.act(owner, action, value, id);
+      autoRun?.changed(true);
+      return c.json(res);
     } catch {
       return c.json({ state: "unknown" }, 400);
     }

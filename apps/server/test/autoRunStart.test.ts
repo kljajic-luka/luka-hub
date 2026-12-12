@@ -96,7 +96,7 @@ function runnerFixture(shell: Shell, agentTurn: AgentTurn, extra: { findings?: F
 function serviceFixture(
   shell: Shell,
   agentTurn: AgentTurn,
-  extra: { findings?: number; qaSweep?: boolean; forceDryRun?: boolean; claudeLane?: Omit<ClaudeLane, "quota">; accounts?: AccountsService; resolveGitIdentity?: () => Promise<{ name: string; email: string }> } = {}
+  extra: { findings?: number; qaSweep?: boolean; forceDryRun?: boolean; claudeLane?: Omit<ClaudeLane, "quota">; accounts?: AccountsService; resolveGitIdentity?: () => Promise<{ name: string; email: string }>; now?: () => Date } = {}
 ) {
   const { repoDir, stateDir } = repo();
   const db = new HubDatabase(path.join(repoDir, "hub.db"));
@@ -115,6 +115,7 @@ function serviceFixture(
     ...(extra.forceDryRun ? { forceDryRun: true } : {}),
     ...(extra.claudeLane ? { claudeLane: extra.claudeLane } : {}),
     ...(extra.accounts ? { accounts: extra.accounts } : {}),
+    ...(extra.now ? { now: extra.now } : {}),
     ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
     resolveGitIdentity: extra.resolveGitIdentity ?? (async () => ({ name: "Luka", email: "luka@example.com" }))
   });
@@ -132,7 +133,7 @@ function serviceFixture(
 describe("start reasons (agents plan, slice a)", () => {
   it("gives every refusal its own code from its own guard, and keeps the sentences for the command line", async () => {
     const m = shellWith({ quota: { 1: usage(0, 0.9) } });
-    const runner = runnerFixture(m.shell, fakeTurn(untilKilled).turn, { signedIn: [1], findings: seedFindings(0) });
+    const runner = runnerFixture(m.shell, fakeTurn(untilKilled).turn, { signedIn: [1], findings: seedFindings(0), now: () => new Date("2026-12-09T10:00:00Z") });
     // Not signed in, and a window under its minimum.
     const first = await runner.startBatch([1, 3], 3);
     expect(first.runs).toEqual([]);
@@ -232,7 +233,7 @@ describe("start reasons (agents plan, slice a)", () => {
     });
     const reading = { at: new Date().toISOString(), group: "Claude", windows: [{ window: "5h" as const, usedFraction: 0.1, resetsAt: null }], headroom: 0.9, limiting: "5h" as const };
     const claude = claudeLane(fakeTurn(writes()).turn, { quota: () => reading });
-    const runner = runnerFixture(m.shell, fakeTurn(writes()).turn, { claude });
+    const runner = runnerFixture(m.shell, fakeTurn(writes()).turn, { claude, now: () => new Date("2026-12-09T10:00:00Z") });
     const batch = await runner.startBatch([...SEAT_ORDER], 3, { max: 1 });
     expect(batch.runs.map((r) => r.slot)).toEqual([CLAUDE_SLOT]);
     expect(batch.reasons).toEqual([]);
@@ -419,6 +420,94 @@ describe("the start state (agents plan, slice a)", () => {
     await until(() => service.state().runs[0]?.status === "held");
     expect(service.state().runs[0].reasons).toEqual(["Dry run: nothing pushed."]);
     expect(service.state().usedToday).toBe(0);
+  });
+
+  it("skips unconfirmed Claude without claiming or burning daily cap, and lets A3 take the run", async () => {
+    const claudeAgent = fakeTurn(writes());
+    const agyAgent = fakeTurn(untilKilled);
+    const lane = { configured: () => false, signedIn: async () => false, available: async () => true, turn: claudeAgent.turn };
+    const { service, call, db } = serviceFixture(shellWith().shell, agyAgent.turn, { claudeLane: lane });
+    service.pause(1, 24);
+    expect(service.state().nextSeat).toEqual({ slot: 3 });
+
+    const next = await call("POST", "/api/auto-runs/start", { max: 1 });
+    expect(next.status).toBe(202);
+    expect((next.body.runs as { slot: number }[]).map((r) => r.slot)).toEqual([3]);
+    expect(next.body.state?.start?.reasons).toEqual([
+      { slot: CLAUDE_SLOT, code: "not_signed_in", text: "Claude is not signed in. Check your personal Claude sign-in in Usage." },
+      { slot: 1, code: "paused_by_luka", text: expect.stringMatching(/^A1 is paused until /), until: expect.any(String) }
+    ]);
+    expect(claudeAgent.inputs).toHaveLength(0);
+    expect(db.findings.list({ statuses: ["claimed", "building"] })).toHaveLength(1);
+    expect(service.state().usedToday).toBe(1);
+
+    const chosen = db.findings.list({ statuses: ["queued"] })[0];
+    const specific = await call("POST", "/api/auto-runs/start", { findingId: chosen.id });
+    expect(specific.status).toBe(200);
+    expect(specific.body.runs).toEqual([]);
+    expect((specific.body.reasons as { slot: number; code: string }[]).map((r) => `${r.slot}:${r.code}`)).toEqual([
+      `${CLAUDE_SLOT}:not_signed_in`,
+      "1:paused_by_luka",
+      "3:working"
+    ]);
+    expect(db.findings.get(chosen.id)?.status).toBe("queued");
+    expect(service.state().usedToday).toBe(1);
+
+    service.stopAll();
+    await until(() => service.state().runs.every((r) => r.status !== "running"));
+  });
+
+  it("refuses optimistically configured Claude when live signedIn() fails, without claiming or burning cap", async () => {
+    let claudeReady = true;
+    const claudeAgent = fakeTurn(writes());
+    const agyAgent = fakeTurn(writes());
+    const lane = {
+      configured: () => claudeReady,
+      signedIn: async () => {
+        claudeReady = false;
+        return false;
+      },
+      available: async () => true,
+      turn: claudeAgent.turn
+    };
+    const { service, call, db } = serviceFixture(shellWith().shell, agyAgent.turn, { claudeLane: lane });
+    service.pause(1, 24);
+
+    const start = await call("POST", "/api/auto-runs/start", { max: 1 });
+    expect(start.status).toBe(202);
+    expect((start.body.runs as { slot: number }[]).map((r) => r.slot)).toEqual([3]);
+    expect(start.body.state?.start?.reasons).toContainEqual({
+      slot: CLAUDE_SLOT,
+      code: "not_signed_in",
+      text: "Claude is not signed in. Check your personal Claude sign-in in Usage."
+    });
+    expect(claudeAgent.inputs).toHaveLength(0);
+    expect(start.body.state?.accounts.find((a) => a.slot === CLAUDE_SLOT)?.signedIn).toBe(false);
+    expect(db.findings.list({ statuses: ["queued"] })).toHaveLength(2);
+    await until(() => service.state().runs.every((r) => r.status !== "running"));
+    expect(service.state().usedToday).toBe(1);
+  });
+
+  it("allows a Google slot whose 0% 5-hour window has passed its resetsAt, and reports the active window in quotaView", async () => {
+    const fixedNow = new Date("2026-12-10T10:00:00Z");
+    const m = shellWith({ quota: { 1: usage(0.75, 0), 3: usage(0.75, 0) } });
+    const { service, call } = serviceFixture(m.shell, fakeTurn(writes()).turn, {
+      now: () => fixedNow
+    });
+    service.pause(3, 24);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1], max: 1 });
+    expect(start.status).toBe(202);
+    expect((start.body.runs as { slot: number }[]).map((r) => r.slot)).toEqual([1]);
+    await until(() => service.state().runs.every((r) => r.status !== "running"));
+    const a1 = service.state().accounts.find((a) => a.slot === 1)!;
+    expect(a1.quota).toMatchObject({
+      headroomPercent: 75,
+      limiting: "week",
+      resetsAt: "2026-12-13T10:00:00.000Z",
+      belowMinimum: false,
+      neededPercent: 0
+    });
+    expect(service.state().nextSeat).toEqual({ slot: 1 });
   });
 });
 

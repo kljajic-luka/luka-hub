@@ -253,7 +253,7 @@ export class CompanyBuilder {
       } catch {
         reading = null;
       }
-      if (!reading || quotaRoom(reading).ok) return slot;
+      if (!reading || quotaRoom(reading, undefined, this.now()).ok) return slot;
     }
     return null;
   }

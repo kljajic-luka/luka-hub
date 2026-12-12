@@ -22,7 +22,7 @@ import type { AgentTurn } from "./agentTurn.js";
 import { SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { AUTO_RUN_SLOTS, CLAUDE_SLOT, SEAT_ORDER, laneEngine, laneLabel } from "./lanes.js";
 import { STAGE_BUDGETS } from "./budget.js";
-import { MIN_QUOTA_HEADROOM, claudeRoom, readingFromClaudeSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
+import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromClaudeSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
 import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
 import {
@@ -185,16 +185,47 @@ export interface AutoRunCohortView {
 
 function quotaView(r: QuotaReading | undefined, slot: number, now: Date): AutoRunAccountView["quota"] {
   if (!r) return null;
-  if (slot === CLAUDE_SLOT) {
-    const { blocking } = claudeRoom(r, now);
-    const window = blocking?.window ?? r.limiting;
-    const resetsAt = r.windows.find((w) => w.window === window)?.resetsAt ?? null;
-    const past = resetsAt !== null && Date.parse(resetsAt) <= now.getTime();
-    const left = blocking?.left ?? (past ? 1 : r.headroom);
-    return { at: r.at, headroomPercent: Math.round(left * 100), limiting: window, resetsAt: past ? null : resetsAt, belowMinimum: Boolean(blocking), neededPercent: Math.round((blocking?.min ?? MIN_QUOTA_HEADROOM) * 100) };
+  const { blocking } = slot === CLAUDE_SLOT ? claudeRoom(r, now) : quotaRoom(r, MIN_QUOTA_HEADROOM, now);
+  if (blocking) {
+    const resetsAt = r.windows.find((w) => w.window === blocking.window)?.resetsAt ?? null;
+    return {
+      at: r.at,
+      headroomPercent: Math.round(blocking.left * 100),
+      limiting: blocking.window,
+      resetsAt,
+      belowMinimum: true,
+      neededPercent: Math.round(blocking.min * 100)
+    };
   }
-  const resetsAt = r.windows.find((w) => w.window === r.limiting)?.resetsAt ?? null;
-  return { at: r.at, headroomPercent: Math.round(r.headroom * 100), limiting: r.limiting, resetsAt, belowMinimum: r.headroom <= MIN_QUOTA_HEADROOM, neededPercent: MIN_QUOTA_HEADROOM * 100 };
+  const active = r.windows.filter((w) => !w.resetsAt || !(Date.parse(w.resetsAt) <= now.getTime()));
+  let limiting = r.limiting;
+  let left = r.headroom;
+  let resetsAt = r.windows.find((w) => w.window === limiting)?.resetsAt ?? null;
+  if (active.length > 0) {
+    let minLeft = 1;
+    let minWindow: QuotaReading["limiting"] = null;
+    for (const w of active) {
+      const wLeft = 1 - w.usedFraction;
+      if (minWindow === null || wLeft < minLeft) {
+        minLeft = wLeft;
+        minWindow = w.window;
+      }
+    }
+    limiting = minWindow;
+    left = minLeft;
+    resetsAt = active.find((w) => w.window === limiting)?.resetsAt ?? null;
+  } else if (resetsAt !== null && Date.parse(resetsAt) <= now.getTime()) {
+    left = 1;
+    resetsAt = null;
+  }
+  return {
+    at: r.at,
+    headroomPercent: Math.round(left * 100),
+    limiting,
+    resetsAt,
+    belowMinimum: false,
+    neededPercent: MIN_QUOTA_HEADROOM * 100
+  };
 }
 
 export interface AutoRunAccountView {
@@ -854,7 +885,7 @@ export class AutoRunService {
       const seats = this.runner.accounts().map((a) => a.slot);
       // One run looks for a seat in the chain's order; "Start all" takes every signed-in seat.
       const slots = input.accounts?.length ? input.accounts : single ? SEAT_ORDER.filter((slot) => seats.includes(slot)) : this.runner.signedInSlots();
-      if (slots.length === 0) throw failAt("seats", "No lane is ready: sign in a Google account from the usage popover, or set up the personal Claude login.");
+      if (slots.length === 0) throw failAt("seats", "No lane is ready: sign in a Google account or confirm your personal Claude sign-in in Usage.");
       const { done, ...batch } = await this.runner.startBatch(slots, this.cap().cap, {
         dryRun: this.opts.forceDryRun || input.dryRun,
         noMerge: input.noMerge,

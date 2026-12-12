@@ -37,6 +37,7 @@ export class ClaudeConnection {
   private attempt?: Attempt;
   private failure?: string;
   private rejected = false;
+  private lastAllowed: boolean | null = null;
   private reading?: Promise<Reading>;
   private readonly pin: string;
   constructor(private opts: Options) {
@@ -63,25 +64,43 @@ export class ClaudeConnection {
     return this.reading;
   }
 
-  reject() { this.rejected = true; }
+  reject() {
+    this.rejected = true;
+    this.lastAllowed = false;
+  }
   stop() { if (this.attempt) this.end(this.attempt, "cancelled"); }
+
+  readySync(): boolean {
+    if (this.rejected || this.attempt) return false;
+    if (!fs.existsSync(this.pin)) return false;
+    return this.lastAllowed !== false;
+  }
 
   async status(owner = ""): Promise<{state: string; email?: string; failure?: string; expires?: number; id?: string; sent?: boolean; url?: string}> {
     const a = this.attempt;
     if (a) return { state: "waiting", ...(owner === a.owner ? { id: a.id, sent: !!a.sent, url: a.url } : {}) };
     const r = await this.check();
     if (this.attempt) return this.status(owner);
-    if (r.state !== "ready" || !r.email) return { state: r.state, failure: this.failure };
+    if (r.state !== "ready" || !r.email) {
+      this.lastAllowed = false;
+      return { state: r.state, failure: this.failure };
+    }
     if (this.rejected || (r.expires !== undefined && r.expires <= Date.now())) {
+      this.lastAllowed = false;
       return { state: "missing", failure: this.failure };
     }
     const scope = scopeFor("claude", r.email, "subscription");
     try {
-      if (fs.readFileSync(this.pin, "utf8") !== scope) return { state: "blocked" };
+      if (fs.readFileSync(this.pin, "utf8") !== scope) {
+        this.lastAllowed = false;
+        return { state: "blocked" };
+      }
     } catch (e) {
+      this.lastAllowed = false;
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { state: "unknown" };
       return { state: "confirm", email: r.email };
     }
+    this.lastAllowed = true;
     return { state: "ready", expires: r.expires, failure: this.failure };
   }
 
@@ -98,7 +117,10 @@ export class ClaudeConnection {
     this.failure = failure;
     this.attempt = undefined;
     this.reading = undefined;
-    if (!failure) this.rejected = false;
+    if (!failure) {
+      this.rejected = false;
+      this.lastAllowed = null;
+    }
     a.url = undefined;
     if (a.child.exitCode === null && a.child.signalCode === null) a.child.kill("SIGKILL");
   }

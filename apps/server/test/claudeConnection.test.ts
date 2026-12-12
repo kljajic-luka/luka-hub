@@ -103,3 +103,42 @@ it("handles a failed code, process shutdown and an out-of-band sign-in without r
   expect((await service.status()).state).toBe("confirm");
   expect(login).toHaveBeenCalledTimes(2);
 });
+
+it("tracks readySync across unpinned, confirmed, blocked, expired, rejected, and waiting states", async () => {
+  const { service, read } = fixture();
+  expect(service.readySync()).toBe(false);
+
+  read.mockResolvedValue({ state: "ready", email });
+  expect((await service.status()).state).toBe("confirm");
+  expect(service.readySync()).toBe(false);
+
+  await service.act("a", "confirm", email);
+  expect(service.readySync()).toBe(true);
+
+  read.mockResolvedValue({ state: "ready", email: "other@example.invalid" });
+  expect((await service.status()).state).toBe("blocked");
+  expect(service.readySync()).toBe(false);
+
+  read.mockResolvedValue({ state: "ready", email });
+  expect((await service.status()).state).toBe("ready");
+  expect(service.readySync()).toBe(true);
+
+  read.mockResolvedValue({ state: "ready", email, expires: 1 });
+  expect(await service.allowed()).toBe(false);
+  expect(service.readySync()).toBe(false);
+
+  read.mockResolvedValue({ state: "ready", email });
+  expect(await service.allowed()).toBe(true);
+  expect(service.readySync()).toBe(true);
+
+  service.reject();
+  expect(service.readySync()).toBe(false);
+
+  const started = await service.act("a", "start");
+  expect(started.state).toBe("waiting");
+  expect(service.readySync()).toBe(false);
+  await vi.waitFor(async () => expect((await service.status("a")).url).toBe(link));
+  await service.act("a", "code", "fake-code", started.id);
+  await vi.waitFor(async () => expect((await service.status()).state).toBe("ready"));
+  expect(service.readySync()).toBe(true);
+});

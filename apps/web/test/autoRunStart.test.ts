@@ -100,7 +100,12 @@ describe("reason to line and action", () => {
     });
     expect(reasonLine(reason(1, "cap"), state({ cap: 15, usedToday: 15 }), now).action).toBeUndefined();
     expect(reasonLine(reason(3, "not_signed_in"), state(), now)).toEqual({ key: "not_signed_in:3", text: "A3 is not signed in.", tone: "plain", action: { kind: "open_usage", label: "Open Usage" } });
-    expect(reasonLine(reason(CLAUDE_SLOT, "not_signed_in"), state(), now).action).toBeUndefined();
+    expect(reasonLine(reason(CLAUDE_SLOT, "not_signed_in"), state(), now)).toEqual({
+      key: `not_signed_in:${CLAUDE_SLOT}`,
+      text: "Check or confirm your personal Claude sign-in in Usage.",
+      tone: "plain",
+      action: { kind: "open_usage", label: "Open Usage" }
+    });
     expect(reasonLine(reason(1, "working"), state(), now)).toEqual({ key: "working:1", text: "A1 is already working.", tone: "plain" });
   });
 
