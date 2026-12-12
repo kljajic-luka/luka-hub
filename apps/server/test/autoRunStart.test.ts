@@ -136,15 +136,16 @@ describe("start reasons (agents plan, slice a)", () => {
     // Not signed in, and a window under its minimum.
     const first = await runner.startBatch([1, 3], 3);
     expect(first.runs).toEqual([]);
+    // In the seats' order, although sign-in is checked before quota.
     expect(first.reasons).toEqual([
-      { slot: 3, code: "not_signed_in", text: "A3 is not signed in." },
       {
         slot: 1,
         code: "low_quota",
         text: "A1: the Gemini Models weekly window has 13% left (a run needs 20%), it resets 2026-12-13T10:00:00.000Z, so it did not start.",
         until: "2026-12-13T10:00:00.000Z",
         quota: { leftPercent: 13, neededPercent: 20, window: "week" }
-      }
+      },
+      { slot: 3, code: "not_signed_in", text: "A3 is not signed in." }
     ]);
     expect(first.skipped).toEqual(first.reasons.map((r) => r.text));
   });

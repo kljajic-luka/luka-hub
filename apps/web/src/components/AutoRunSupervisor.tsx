@@ -657,6 +657,14 @@ export function AutoRunSheet({
 
   // Focus goes back where it was (usually the pill) when the sheet closes.
   const returnFocus = useRef<HTMLElement | null>(null);
+  // "Open Usage": the sheet hands focus to the usage pill as it closes. Focus sent back to
+  // the sheet's own opener would count as leaving the Usage popover and close it again.
+  const openUsage = onOpenUsage
+    ? () => {
+        returnFocus.current = document.querySelector<HTMLElement>("[data-usage-pill]");
+        onOpenUsage();
+      }
+    : undefined;
   useLayoutEffect(() => {
     if (open) returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }, [open]);
@@ -731,7 +739,7 @@ export function AutoRunSheet({
                   </div>
                 )}
 
-                <StartPanel state={state} start={start} actions={actions} now={now} onAddFinding={() => setAddingFinding(true)} onOpenUsage={onOpenUsage} />
+                <StartPanel state={state} start={start} actions={actions} now={now} onAddFinding={() => setAddingFinding(true)} onOpenUsage={openUsage} />
 
                 {working.length > 0 && (
                   <div className="mb-5 space-y-2.5">

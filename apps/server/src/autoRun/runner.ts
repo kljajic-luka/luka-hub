@@ -829,7 +829,10 @@ export class AutoRunner {
     // A start while other runs still work joins their batch, so Luka gets one summary.
     const joined = [...this.batches.entries()].find(([, b]) => b.pending > 0)?.[0];
     const batchId = joined ?? `b-${crypto.randomBytes(3).toString("hex")}`;
+    // Reasons read in the seats' order, whichever check found them.
+    const inOrder = () => reasons.sort((a, b) => slots.indexOf(a.slot) - slots.indexOf(b.slot));
     const none = (): BatchStart => {
+      inOrder();
       for (const r of reasons) this.log(r.text);
       return { batchId, runs: [], reasons, skipped: reasons.map((r) => r.text), done: Promise.resolve([]) };
     };
@@ -918,6 +921,7 @@ export class AutoRunner {
         return control.done.finally(() => this.settledInBatch(batchId));
       })
     );
+    inOrder();
     return { batchId, runs: created.map((c) => this.ledger.get(c.rec.id) ?? c.rec), reasons, skipped: reasons.map((r) => r.text), done };
   }
 
