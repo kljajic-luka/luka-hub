@@ -28,9 +28,17 @@ export function checkName(item: AgentActivityItem): string | undefined {
   return name === "check" ? "Checks" : "Tests";
 }
 
+/** Rehydrate just the check identities for warnings and the saved run summary. */
+export function withEarlierChecks(items: readonly AgentActivityItem[]): readonly AgentActivityItem[] {
+  const scopes = items[0]?.earlierFailedChecks;
+  if (!scopes?.length) return items;
+  const earlier = scopes.map((detail): AgentActivityItem => ({ kind: "tool", title: "Bash", detail, status: "error" }));
+  return [...earlier, ...items];
+}
+
 export function unresolvedFailures(items: readonly AgentActivityItem[]) {
   const failures = new Map<string | AgentActivityItem, AgentActivityItem>();
-  for (const item of items) {
+  for (const item of withEarlierChecks(items)) {
     if (item.kind !== "tool") continue;
     const key = checkName(item) ? item.detail!.trim() : item;
     if (item.status === "done") failures.delete(key);
@@ -41,24 +49,33 @@ export function unresolvedFailures(items: readonly AgentActivityItem[]) {
   return [...failures.values()];
 }
 
-/** Keep the bounded preview and pin unresolved failures even across reconnects. */
+/** The newest action always gets a slot. Drop the oldest item of equal priority. */
 export function trimActivity(items: AgentActivityItem[], limit: number) {
   if (items.length <= limit) return;
-  const pinned = new Set(unresolvedFailures(items));
-  // An older in-flight operation still owns its completion. Never discard the newest
-  // action because earlier failures filled the entire preview.
-  for (const item of items) if (item.status === "running") pinned.add(item);
-  let excess = items.length - limit;
-  for (let i = 0; i < items.length - 1 && excess; ) {
-    if (pinned.has(items[i]!)) i++;
-    else { items.splice(i, 1); excess--; }
+  if (limit <= 0) {
+    items.length = 0;
+    return;
   }
-  // Keep scoped checks even in a storm of distinct tool errors. Ordinary failed
-  // inspections roll off only when nothing else can give up its slot.
-  for (let i = 0; i < items.length - 1 && excess; ) {
-    const item = items[i]!;
-    if (checkName(item) || item.status === "running") i++;
-    else { items.splice(i, 1); excess--; }
+  const failures = new Set(unresolvedFailures(items));
+  function priority(item: AgentActivityItem) {
+    // A running check needs its id until the result arrives. A failure can
+    // survive in the compact scope list if its preview must give way.
+    if (item.status === "running") return checkName(item) ? 4 : 2;
+    if (!failures.has(item)) return 0;
+    return checkName(item) ? 3 : 1;
   }
-  if (items[0]) items[0] = { ...items[0], historyTruncated: true };
+  for (let rank = 0; rank <= 4 && items.length > limit; rank++) {
+    for (let i = 0; i < items.length - 1 && items.length > limit;) {
+      if (priority(items[i]!) === rank) items.splice(i, 1);
+      else i++;
+    }
+  }
+  // If even failed checks outnumber the slots, carry only unresolved scopes.
+  // Recompute on every roll so a successful retry cannot later resurrect a warning.
+  const earlierFailedChecks: string[] = [];
+  for (const item of items) failures.delete(item);
+  for (const item of failures) {
+    if (checkName(item)) earlierFailedChecks.push(item.detail!.trim());
+  }
+  items[0] = { ...items[0]!, historyTruncated: true, earlierFailedChecks: earlierFailedChecks.length ? earlierFailedChecks : undefined };
 }

@@ -194,6 +194,8 @@ export interface RunSummaryData {
 
 export interface AgentActivityItem {
   historyTruncated?: boolean;
+  /** First preview item only. Failed check scopes whose output rolled off. */
+  earlierFailedChecks?: string[];
   id?: string;
   kind: "thinking" | "tool";
   title: string;

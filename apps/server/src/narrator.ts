@@ -1,4 +1,4 @@
-import { checkName } from "@luka-ai-hub/core/activity";
+import { checkName, withEarlierChecks } from "@luka-ai-hub/core/activity";
 import type {
   AgentActivityItem,
   AgentAdapter,
@@ -356,7 +356,7 @@ export function createRunNarrator(opts: CreateRunNarratorOptions): RunNarratorCo
 /** Only an explicit success for the same command and scope clears its failure. */
 export function extractRunChecks(activity: AgentActivityItem[]): RunSummaryCheck[] {
   const scopes = new Map<string, RunSummaryCheck>();
-  for (const item of activity) {
+  for (const item of withEarlierChecks(activity)) {
     const label = checkName(item);
     if (!label || (item.status !== "done" && item.status !== "error")) continue;
     scopes.set(item.detail!.trim(), { label, status: item.status === "done" ? "passed" : "failed" });
