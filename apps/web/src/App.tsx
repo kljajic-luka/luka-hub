@@ -115,6 +115,7 @@ import { isIphoneApp, readLeftAt, reopenLimitMs, reopensOnHome, writeLeftAt } fr
 import { ProjectThreadsSheet } from "./components/ProjectThreadsSheet.tsx";
 import { NativeComposerDock } from "./components/composer/NativeComposerDock.tsx";
 import { QueueChips } from "./components/composer/QueueChips.tsx";
+import type { MountHistory } from "./hooks/useThreadHistory.ts";
 import { usePromptJump } from "./hooks/usePromptJump.ts";
 import { PromptRail } from "./components/PromptRail.tsx";
 import { CopyFieldButton } from "./components/CopyFieldButton.tsx";
@@ -631,6 +632,8 @@ export function App() {
   );
   const activeViewKey = !booting && viewMode === "thread" ? activeThreadId : null;
   const {
+    onHistoryMount,
+    hasSavedPosition,
     scrollRef: mainScrollRef,
     contentRef: threadContentRef,
     isPinned: isNearBottom,
@@ -878,7 +881,18 @@ export function App() {
     return () => media.removeEventListener("change", follow);
   }, []);
 
+  const mountHistory = useRef<MountHistory>(null);
+  useEffect(() => {
+    function selectHistory(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "a" || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest('input,textarea,[contenteditable],[role=dialog]')) return;
+      mountHistory.current?.();
+    }
+    window.addEventListener("keydown", selectHistory);
+    return () => window.removeEventListener("keydown", selectHistory);
+  }, []);
   const { prompts, activePrompt, jumpToPrompt } = usePromptJump({
+    mountHistory,
     scrollRef: mainScrollRef,
     threadKey: activeViewKey,
     messages,
@@ -4392,6 +4406,7 @@ export function App() {
   }, [goHome]);
 
   function jumpToQuestion(focus = false) {
+    mountHistory.current?.();
     const cards = mainScrollRef.current?.querySelectorAll<HTMLElement>('[data-question-card="true"]');
     const latest = cards?.[cards.length - 1];
     if (!latest) return;
@@ -5074,6 +5089,10 @@ export function App() {
                     </div>
                   ) : (
                     <MessageList
+                      key={activeViewKey}
+                      onHistoryMount={onHistoryMount}
+                      mountHistory={mountHistory}
+                      eagerHistory={hasSavedPosition || pendingJumpMessageRef.current?.threadId === activeViewKey || resumedQuestionRef.current?.threadId === activeViewKey}
                       messages={messages}
                       density={density}
                       onRunFooterSeen={handleRunFooterSeen}
@@ -5700,6 +5719,7 @@ export function App() {
               if (!targetThreadId) return;
               if (viewModeRef.current === "thread" && activeThreadIdRef.current === targetThreadId) {
                 window.setTimeout(() => {
+                  mountHistory.current?.(messageId);
                   const el = mainScrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
                   if (el) navigateToHistory(el, "center");
                 }, 220);

@@ -775,8 +775,11 @@ async function runBrowser(chromeBin) {
       const out = await page.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist")`);
       if (out.error) record("thread-open", false, out.error);
       else {
-        const problems = [...(out.ms > 500 ? [`took ${out.ms} ms (max 500)`] : []), ...(out.atBottom ? [] : ["did not open at the newest turn"])];
-        record("thread-open", problems.length === 0, `${out.turns}-turn thread: newest turn painted ${out.ms} ms after the click (${out.rendered} turns in the DOM)`, problems.length ? problems : undefined);
+        const navPage = await open("dark");
+        const nav = await navPage.evaluate(`(${threadOpenInPage.toString()})(500, "Release checklist", true)`);
+        await navPage.close();
+        const problems = [...out.problems, ...(nav.error ? [nav.error] : nav.problems), ...(out.ms > 500 ? [`took ${out.ms} ms (max 500)`] : []), ...(out.atBottom ? [] : ["did not open at the newest turn"])];
+        record("thread-open", problems.length === 0, `${out.turns}-turn thread: newest turn painted ${out.ms} ms after the click (${out.rendered} turns in the DOM), all mounted by ${out.full} ms, shift ${out.shift}px`, problems.length ? problems : undefined);
       }
       await page.close();
     }
