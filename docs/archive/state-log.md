@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-12 (moved by measure and clock)
+
+- **Changes slice 2 (2026-12-12, `feat/changes-s2`)** One Uncommitted revision, folded rows, separate staging and guarded actions. Temporary trees only. See `docs/research/2026-12-12-ux-changes-view/slice-2.md`.
+
 ## 2026-12-12 (moved by Codex starts ahead)
 
 - **Changes slice 1 (2026-12-12, `test/changes-s1-verify`)** Four Chrome contradictions. Frozen 149 ms, live 78 ms p95 for 25 files. ADR 0058. Stopped before production storage and UI.

@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b and b2 are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice c is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a, b, b2 and c are built (b2, Codex starts ahead, was added by Luka's answer on 2026-12-12); slice d is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -126,8 +126,9 @@ Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
 - **Cache-break detector:** a resumed turn whose first request reads under half its context from cache is logged with a cause: idle past the window, model change, compaction, or prefix change. For a prefix change it stores what differed from the previous turn's fingerprint (flags, settings JSON, system-prompt file hash, denied tools, CLI version).
 - **Warm or cold:** derived from the last request's start plus the engine's window. Shown as quiet text in the context ring's popover and as a small state on the thread. No animated ring.
 - **Background spend meter:** Usage shows the hub's own calls today, by engine and kind.
-- **Reset clock:** one table of quota windows (provider, account, pool, window, reset time, confidence) and one table of one-shot jobs (resume a request, restart an auto run; later kickoff and keep-warm). Timers are re-armed on startup and wake, a job is claimed before it runs, and a missed job is never replayed. It fixes the Codex parser that labels any window up to a day as "5h".
-- **Guard for hub-started turns:** one function checks pause state, sign-in and weekly headroom, and records the turn's kind. Every hub-started turn goes through it.
+- **Reset clock:** one table of quota windows (provider, account, pool, window, reset time, confidence) and one table of one-shot jobs (resume a request, restart an auto run; later kickoff and keep-warm). Timers are re-armed on startup and wake, a job is claimed before it runs, and a missed job is never replayed. (The Codex parser already took only the 5-hour and weekly windows, so its label needed no fix.)
+- **Guard for hub-started turns:** one function checks pause state, sign-in and whether the limit is used up, and every recorder names the turn's kind. Every turn the hub starts by itself goes through it.
+- **As built (slice c, 2026-12-12):** ADR 0059 dropped percentage reserves, so headroom means "not used up"; only Gemini keeps its last 5% from extras. Calls Luka starts (side questions, Tidy up, distill, capture, personas) are counted but never gated, and auto runs keep their own gates. Antigravity has no known window, so it shows "No known window" and its real cached share instead of warm or cold. A fifth cause, "unknown", says that the hub sees no change. The meter's tokens leave out cache reads. The clock and the kickoffs share one timer class; the kickoffs keep their own opt-in table. No job kind has a runner until slices d to f.
 
 ### 6. Guards (web composer and picker)
 
@@ -195,7 +196,7 @@ Each slice ticks its own line in its pull request.
 - [x] a. Start tells the truth
 - [x] b. Switch like one agent
 - [x] b2. Codex starts ahead
-- [ ] c. Measure and clock
+- [x] c. Measure and clock
 - [ ] d. Guards
 - [ ] e. Engine chain and failover
 - [ ] f. Keep-warm, if justified
@@ -438,4 +439,23 @@ Rules: no prompt to any engine only to measure. Old usage rows are not rewritten
 Done when: a cold first request is visible per engine; the meter shows the hub's own calls; a fake-clock job fires once across a restart.
 
 End with "Slice c is finished. Status: Finalized." and the kickoff for slice d.
+```
+
+### Slice d
+
+Written by the slice c session on 2026-12-12.
+
+```text
+Model and effort for this session: Fable 5.2, high. Set both before sending this.
+
+Run slice d of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Guards").
+
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
+
+Scope: sections 4 and 6 (the out-of-usage card with Continue on X and Wait for reset, the cold-thread choice, the model-change hint) and the slice d row under "Slices b to f". Before building: verify what Claude Code prints at the limit in -p mode and whether it waits, and rehearse a re-run after a failed turn that had already changed files.
+Carried over from the last slices: The reset clock is apps/server/src/quotaClock.ts. accounts.quotaClock.schedule("resume_request", { provider, account, pool, window }, payload) waits for a reported reset and runs one minute after it, or refuses with a code and a sentence (no_reset_known, reset_passed, already_waiting, no_runner). It has no runner yet: pass one as the third argument of accounts.startResetChecks. The account in the key is a hash made by the private clockAccount in apps/server/src/accounts.ts, so add a small method there that returns the key for a thread's engine. A job runs at most once; if the hub or the Mac is off for more than a minute past its time it ends as "missed", and a stop in the middle ends as "unknown". Neither is replayed, so the card needs a state for both. Warm or cold is thread.agentContextUsage[agent].cache (lastRequestAt, windowSec, first, cacheBreak); apps/web/src/utils/cacheState.ts turns it into warm, cold, open (Antigravity: no known window, so no cold hint) or unmeasured. The reread size is the context reading's usedTokens. An effort change keeps the cache on Claude and Codex, a model change does not. The gate for turns the hub starts itself is accounts.guardHubTurn(agent, kind); headroom means "not used up", because ADR 0059 dropped percentage reserves. Every new recorder passes a kind from apps/server/src/usage/kinds.ts. Section 4: the low-quota banner says no other pool has room while Codex has room; the card replaces that sentence. The limit pattern still lacks "session limit". Sample threads for warm, cold and not measured are in ops/qa/fixtures.mjs, opened by ops/qa/scripts/cache-and-spend.mjs. ops/qa/rehearsals/measure-and-clock.mjs boots a scratch hub on the real sign-ins, sends turns from the page and takes --engines, so test on one engine first; Antigravity needs --agy-home with a signed-in account folder. Real runs need the real HOME, USER and LOGNAME, CLAUDE_CONFIG_DIR=~/.claude-personal and HUB_BRAIN_REFRESH=off; run the full one once, at the end, after merging origin/main. Facts that expire: the Claude Code setting names (autoContinueAtUsageLimit and others) are due before this slice, the Antigravity terms row on 2026-12-14 and the ChatGPT plan row on 2026-12-25.
+Rules: hints never block Send and appear only above their thresholds (100k tokens cold, 50k tokens for a model change). A missed job is never replayed. A waiting request is sent only because I clicked Wait for reset. No silent account switch. Codex runs only on the personal ChatGPT sign-in; never read ~/.codex/auth.json or any token. Do not change auto-run code or touch the kill switch.
+Done when: a quota wall offers Continue and Wait for reset and both work; the cold and model-change hints appear only above their thresholds.
+
+End with "Slice d is finished. Status: Finalized." and the kickoff for slice e.
 ```
