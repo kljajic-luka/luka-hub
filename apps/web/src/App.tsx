@@ -98,6 +98,8 @@ import { withHeaderTransition } from "./motion/viewTransition.ts";
 import { useSpringSize } from "./motion/useSpringSize.ts";
 import { useInspectorLayout, useInspectorShell } from "./components/inspector/useInspectorShell.ts";
 import type { InspectorView } from "./utils/inspectorPrefs.ts";
+import { SayBackCard } from "./components/SayBackCard.tsx";
+import { emptyDraftOrigin, notePaste, turnProvenance, type DraftOrigin, type TurnProvenance } from "./utils/turnProvenance.ts";
 import { changesSummary, contextSummary, healthSummary, lastTurnChangedFiles } from "./utils/inspectorOverview.ts";
 import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } from "./utils/contextBreakdown.ts";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
@@ -296,6 +298,8 @@ const THEME_KEY = "luka_hub_theme";
 type QueuedPrompt = {
   id: string;
   text: string;
+  /** How the queued draft was made (ADR 0042). */
+  provenance?: TurnProvenance;
   agent: string;
   persona?: string;
   threadId: string;
@@ -1895,10 +1899,13 @@ export function App() {
 
   // ADR 0021: after a long voice note, the composer offers Tidy up for it.
   const [voiceNote, setVoiceNote] = useState<{ raw: string } | null>(null);
+  // ADR 0042: whether the draft was dictated or pasted, sent with the turn as its provenance.
+  const draftOriginRef = useRef<DraftOrigin>(emptyDraftOrigin());
   const [voiceBusy, setVoiceBusy] = useState(false);
 
   const handleVoiceTranscript = useCallback(
     (text: string) => {
+      draftOriginRef.current = { ...draftOriginRef.current, dictated: true };
       setVoiceNote(text.split(/\s+/).length >= VOICE_TIDY_MIN_WORDS ? { raw: text } : null);
       setPrompt((cur) => (cur.trim() ? `${cur.replace(/\s+$/, "")} ${text}` : text));
       requestAnimationFrame(() => {
@@ -1914,6 +1921,8 @@ export function App() {
   // Forget the voice note once its text has left the composer (sent, deleted or tidied).
   useEffect(() => {
     if (voiceNote && !prompt.includes(voiceNote.raw)) setVoiceNote(null);
+    // An emptied composer starts a new draft with no history of dictation or pasting.
+    if (!prompt.trim()) draftOriginRef.current = emptyDraftOrigin();
   }, [prompt, voiceNote]);
 
   // ADR 0038: Tidy up any prompt. The composer holds what Luka sees; `tidy` keeps the
@@ -2388,6 +2397,7 @@ export function App() {
   const runStreamingTurn = useCallback(
     async (opts: {
       promptText: string;
+      provenance?: TurnProvenance;
       agent: string;
       persona?: string;
       threadId: string;
@@ -2467,6 +2477,7 @@ export function App() {
               threadId: opts.threadId,
               workspaceId: opts.workspaceId,
               mode: opts.mode,
+              provenance: opts.provenance,
               questionReply: opts.questionReply,
               explicitTarget: opts.explicitTarget,
               handoffIntent: opts.handoffIntent,
@@ -2944,6 +2955,7 @@ export function App() {
     try {
       await runStreamingTurn({
         promptText: item.text,
+        provenance: item.provenance,
         agent: item.agent,
         persona: item.persona,
         handoffIntent: item.handoffIntent,
@@ -3027,6 +3039,8 @@ export function App() {
       return;
     }
 
+    const provenance = turnProvenance(draftOriginRef.current);
+    draftOriginRef.current = emptyDraftOrigin();
     const currentThread = activeThread;
     const handoffOptions: HandoffOptions = showHandoff
       ? { handoffIntent, handoffOverrideMarkdown: handoffDraft?.brief?.trim() || undefined }
@@ -3035,6 +3049,7 @@ export function App() {
       const queuedItem = {
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         text: trimmed,
+        provenance,
         agent: selectedAgent,
         persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: currentThread.id,
@@ -3101,6 +3116,7 @@ export function App() {
 
       await runStreamingTurn({
         promptText: trimmed,
+        provenance,
         agent: selectedAgent,
         persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: thread.id,
@@ -4257,6 +4273,19 @@ export function App() {
       .catch(() => undefined);
   }, [saveCurrentScrollState]);
 
+  // The Brainstorm chip (ADR 0042): a walk gets the End-of-Walk Say-Back; a wrong guess is one tap.
+  const toggleBrainstorm = async () => {
+    const thread = activeThread;
+    if (!thread || thread.autoRunId) return;
+    const kind = thread.threadKind === "brainstorm" ? "execution" : "brainstorm";
+    try {
+      const updated = await updateThread(thread.id, { kind });
+      setThreads((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not change the thread", "error");
+    }
+  };
+
   // ⌘N (ADR 0048 B5: "Start one with ⌘N"): in the open project, else the first repo.
   const newThreadHere = () => {
     const wsId =
@@ -4277,6 +4306,7 @@ export function App() {
       inspectorOpen: inspectorLayoutMode === "sheet" ? mobileInspectorOpen : inspector.open,
       sidebarCollapsed: narrow ? !mobileNavOpen : sidebarCollapsed,
       inThread: viewMode === "thread",
+      brainstorm: viewMode === "thread" && activeThread?.threadKind === "brainstorm",
       activeWorkspaceId,
       touch: touchOnly,
       mascotLab: mascotLabAllowed
@@ -4312,6 +4342,7 @@ export function App() {
         setDecisionModalTopic(null);
         setDecisionModalOpen(true);
       },
+      toggleBrainstorm: () => void toggleBrainstorm(),
       syncBrain: () => void handleSyncBrain("sync", false),
       openInspector: (view) => (view === "changes" ? openChanges(null) : openInspector(view)),
       toggleInspector: toggleInspectorCommand,
@@ -5126,6 +5157,14 @@ export function App() {
                       onCollectResearchAgain={handleCollectResearchAgain}
                     />
                   )}
+                  {activeThread?.threadKind === "brainstorm" && !awaitingHistory && messages.length > 0 && (
+                    <SayBackCard
+                      threadId={activeThread.id}
+                      lastMessageId={messages.at(-1)?.id ?? null}
+                      busy={busy}
+                      onNotBrainstorm={() => void toggleBrainstorm()}
+                    />
+                  )}
                 </div>
               </main>
               <PromptRail prompts={prompts} active={activePrompt} onJump={jumpToPrompt} />
@@ -5348,6 +5387,9 @@ export function App() {
                     placeholder={composerPlaceholderText}
                     value={prompt}
                     onChange={(e) => handlePromptChange(e.target.value)}
+                    onPaste={(e) => {
+                      draftOriginRef.current = notePaste(draftOriginRef.current, e.clipboardData.getData("text"));
+                    }}
                     onKeyDown={(e) => {
                       const action = composerKeyAction(
                         { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, isComposing: e.nativeEvent.isComposing },

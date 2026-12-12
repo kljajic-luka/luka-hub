@@ -58,6 +58,8 @@ export interface CommandState {
   sidebarCollapsed: boolean;
   /** A thread is open, so commands about it make sense. */
   inThread: boolean;
+  /** The open thread is a brainstorm (a walk, with the Say-Back; ADR 0042). */
+  brainstorm?: boolean;
   activeWorkspaceId: string | null;
   /** No hover, so a phone or tablet: the sidebar is a drawer opened by hand. */
   touch: boolean;
@@ -75,6 +77,8 @@ export interface CommandActions {
   capture: (kind: "idea" | "adr" | "state") => void;
   distillReview: () => void;
   newDecision: () => void;
+  /** The Brainstorm chip: on gives the thread an End-of-Walk Say-Back (ADR 0042). */
+  toggleBrainstorm?: () => void;
   syncBrain: () => void;
   openInspector: (view: "changes" | "files" | "context" | "health") => void;
   toggleInspector: (via?: CommandSource) => void;
@@ -126,6 +130,9 @@ export function buildCommands(s: CommandState, actions: () => CommandActions): A
       run: () => actions().distillReview()
     },
     { id: "new-decision", group: "Capture", label: "Record decision", menuTitle: "Record Decision…", menu: "file", section: 1, run: () => actions().newDecision() },
+    ...(s.inThread
+      ? [{ id: "brainstorm", group: "Capture", label: s.brainstorm ? "Not a brainstorm" : "Brainstorm: say back at the end", hint: "Say-Back on this Mac", menuTitle: "Brainstorm Thread", checked: Boolean(s.brainstorm), menu: "file", section: 1, run: () => actions().toggleBrainstorm?.() } satisfies AppCommand]
+      : []),
 
     { id: "sync-brain", group: "Git and brain", label: "Sync Global Brain", menu: "file", section: 2, run: () => actions().syncBrain() },
     // ⇧⌘D as in Claude Code desktop; ⌥⌘1–4 are the inspector's four views (report 5.4).
