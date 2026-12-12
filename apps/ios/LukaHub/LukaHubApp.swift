@@ -45,7 +45,7 @@ struct ContentView: View {
       // keyboard: the web view shrinks above it, so the composer rises with the keyboard
       // instead of the page scrolling to find the caret.
       // The sheets' web view waits here, behind the page, laid out and painting.
-      SheetSlot(model: model.sheets, active: !model.sheets.isPresented)
+      SheetSlot(model: model.sheets, inSheet: false)
         .ignoresSafeArea(.container)
         .accessibilityHidden(true)
       HubWebView(model: model)
@@ -77,9 +77,7 @@ struct ContentView: View {
     .sheet(isPresented: $model.showSettings) {
       SettingsView(model: model)
     }
-    .sheet(isPresented: $model.sheets.isPresented, onDismiss: model.sheets.didDismiss) {
-      SheetContent(model: model.sheets)
-    }
+    .modifier(NativeSheets(model: model.sheets))
     .onChange(of: scenePhase) { _, phase in
       if phase == .active {
         model.onSceneActive()

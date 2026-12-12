@@ -108,7 +108,9 @@ final class SheetModel: ObservableObject {
 /// web view keeps painting between sheets) and one inside the presented sheet.
 struct SheetSlot: UIViewRepresentable {
   @ObservedObject var model: SheetModel
-  let active: Bool
+  /// The slot inside the presented sheet; the other one holds the web view between sheets.
+  let inSheet: Bool
+  private var active: Bool { inSheet || !model.isPresented }
 
   func makeUIView(context: Context) -> UIView {
     let view = UIView()
@@ -129,7 +131,7 @@ struct SheetContent: View {
   @ObservedObject var model: SheetModel
 
   var body: some View {
-    SheetSlot(model: model, active: true)
+    SheetSlot(model: model, inSheet: true)
       .ignoresSafeArea(.container, edges: .bottom)
       .presentationDetents([.medium, .large], selection: $model.detent)
       .presentationDragIndicator(.visible)
@@ -146,5 +148,16 @@ struct SheetContent: View {
         }
       }
       #endif
+  }
+}
+
+/// Presents the sheet. Its own observer, so the root view redraws only for what it shows.
+struct NativeSheets: ViewModifier {
+  @ObservedObject var model: SheetModel
+
+  func body(content: Content) -> some View {
+    content.sheet(isPresented: $model.isPresented, onDismiss: model.didDismiss) {
+      SheetContent(model: model)
+    }
   }
 }
