@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-12 (moved by the question rule)
+
+- 2026-12-11: Told Luka "I'm blocked" on pushing/merging from an Antigravity turn instead of fixing the root cause (isolated `HOME` prevented `gh` from reading macOS Keychain) → Never stop at "I'm blocked" when Luka asks for an action: diagnose and fix the hub mechanism so future turns work seamlessly, and only ask Luka for the exact minimal step that genuinely requires his host permissions.
+
 ## 2026-12-12 (moved by quota kickoff)
 
 - 2026-12-11: The updater's failed-build cleanup ran `git reset --hard` in the live folder assuming nothing else had touched it, while other sessions pull and switch branches there → before resetting a shared folder, check HEAD, branch and local edits are still as you left them, and name the commit you want instead of "whatever was there".
