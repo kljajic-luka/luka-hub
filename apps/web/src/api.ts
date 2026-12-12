@@ -329,6 +329,8 @@ export async function updateThread(
     pinned?: boolean;
     archived?: boolean;
     workspaceId?: string;
+    /** `had_preference_correction` (ADR 0042 decision 14). */
+    preferenceCorrection?: boolean;
     /** The Brainstorm chip (ADR 0042). */
     kind?: "brainstorm" | "execution";
   }
