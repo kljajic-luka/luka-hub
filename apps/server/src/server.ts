@@ -2722,7 +2722,7 @@ export function createAppServer(deps: AppServerDeps) {
           : undefined;
       const userMessage = target.activeThread
         ? reply
-          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText)
+          ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId)
           : db.addChatMessage({ threadId: target.activeThread.id, content: promptText, provenance }, body.observedQuestionId, body.clientSendId)
         : null;
       // ADR 0042: a thread whose first turn is dictated is a walk (the Brainstorm command flips it).
@@ -4494,7 +4494,7 @@ export function createAppServer(deps: AppServerDeps) {
     }
     const userMessage = thread
       ? reply
-        ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt)
+        ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId)
         : db.addChatMessage({ threadId: thread.id, content: opts.prompt }, opts.observedQuestionId, opts.clientSendId)
       : null;
     if (thread) void threadNamer.schedule(thread.id);

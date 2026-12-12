@@ -2487,6 +2487,7 @@ export function App() {
       const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
         ? placePrompt(opts.threadId, userId) : undefined;
       const observed = opts.observedQuestionId;
+      const clientSendId = observed || opts.questionReply ? userId : undefined;
       updateThreadMessages(opts.threadId, (prev) => [
         ...(observed ? prev.map(m => m.id === observed
           ? { ...m, metadata: { ...m.metadata, questionSupersededBy: userId } } : m) : prev),
@@ -2513,7 +2514,7 @@ export function App() {
               provenance: opts.provenance,
               questionReply: opts.questionReply,
               observedQuestionId: observed ?? null,
-              clientSendId: observed ? userId : undefined,
+              clientSendId,
               explicitTarget: opts.explicitTarget,
               handoffIntent: opts.handoffIntent,
               handoffOverrideMarkdown: opts.handoffOverrideMarkdown
@@ -2537,24 +2538,21 @@ export function App() {
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           streamErr = err instanceof Error ? err.message : "Streaming failed";
-          if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
-          if (opts.threadId !== activeThreadIdRef.current) {
-            const label =
-              threadsRef.current.find((t) => t.id === opts.threadId)?.title ?? "Background thread";
-            showToast(`${label}: ${streamErr}`, "error");
-          }
         }
       }
 
       if (!accepted && !streamErr && !ac.signal.aborted) {
         streamErr = "The hub did not confirm the message. Check the thread before trying again.";
-        if (!opts.questionReply) setThreadError(opts.threadId, streamErr);
       }
+      let reconciled = false;
       if (!accepted) {
         // A lost first SSE packet can hide a committed send. Only our own nonce proves delivery.
-        if (observed) {
+        if (clientSendId) {
           const remote = await fetchThread(opts.threadId).catch(() => null);
-          if (remote?.messages.some(m => m.role === "user" && m.metadata?.clientSendId === userId)) {
+          if (remote?.messages.some(m => m.role === "user" && m.metadata?.clientSendId === clientSendId)) {
+            // Only delivery is known. Leave the run outcome to the refresh below.
+            reconciled = true;
+            streamErr = undefined;
             accepted = true;
             opts.onAccepted?.();
           }
@@ -2604,13 +2602,15 @@ export function App() {
         setThreadError(opts.threadId, null);
         if (viewingThisThread) showToast("Run stopped");
       } else if (streamErr) {
+        if (accepted || !opts.questionReply) setThreadError(opts.threadId, streamErr);
+        if (opts.threadId !== activeThreadIdRef.current) showToast(`${runThreadTitle}: ${streamErr}`, "error");
         setErrorThreadIds((prev) => {
           const next = new Set(prev);
           next.add(opts.threadId);
           return next;
         });
         notifyRunMoment("error", streamErr.slice(0, 140));
-      } else if (!ac.signal.aborted) {
+      } else if (!ac.signal.aborted && !reconciled) {
         if (hasPendingQuestions) {
           notifyRunMoment("needs_you", "Please answer the pending questions to continue.");
         } else {

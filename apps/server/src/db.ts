@@ -1732,11 +1732,13 @@ export class HubDatabase {
     messageId: string,
     threadId: string,
     answers: Record<string, string | string[]>,
-    content: string
+    content: string,
+    clientSendId?: string
   ): MessageRecord {
     return this.withWriteTx(() => {
       this.saveQuestionAnswers(messageId, threadId, answers);
-      return this.addMessage({ threadId, role: "user", content });
+      const metadata = typeof clientSendId === "string" && clientSendId.length <= 100 ? { clientSendId } : undefined;
+      return this.addMessage({ threadId, role: "user", content, metadata });
     });
   }
 

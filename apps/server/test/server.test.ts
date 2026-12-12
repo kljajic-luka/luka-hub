@@ -2171,12 +2171,13 @@ describe("HTTP/SSE Hono server", () => {
     expect(db.listMessages(thread.id)).toHaveLength(1);
     expect(db.listMessages(otherThread.id)).toHaveLength(0);
 
-    const [first, second] = await Promise.all([submit(), submit()]);
+    const [first, second] = await Promise.all([submit({ clientSendId: "first" }), submit({ clientSendId: "second" })]);
     expect([first.status, second.status].sort()).toEqual([200, 409]);
     const accepted = first.ok ? first : second;
     expect(await accepted.text()).toContain("event: run");
     expect((await submit()).status).toBe(409);
     expect(db.getMessage(question.id)?.metadata?.questionAnswers).toEqual(answers);
+    expect(db.listMessages(thread.id)[1]?.metadata?.clientSendId).toBe(first.ok ? "first" : "second");
     expect(db.listMessages(thread.id).filter((message) => message.role === "user").map((message) => message.content))
       .toEqual([prompt]);
   });
