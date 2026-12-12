@@ -13,6 +13,7 @@ Older entries and full text: `docs/archive/state-log.md`
 - None
 
 ## Next
+- Idea for a future agent: verify first-message windows and schedule eligible kickoffs one minute after every reset, including overnight (`docs/ideas/2026-12-12-subscription-window-kickoff.md`).
 - Luka: let the self-update bring Slices 1-5 live (the live checkout was at Slice 4); the correction flag and hit counts start then.
 - Next session: "Run the kickoff in `docs/ideas/2026-12-12-brain-core-gaps-kickoff.md`" (propose core.md edits for the replay gaps, Luka accepts, re-run the 40 cases).
 - Luka, Sundays: the digest and the new health line on Home (two Sundays under 4 minutes, 40%+ accepted).
