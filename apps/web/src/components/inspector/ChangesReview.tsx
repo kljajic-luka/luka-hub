@@ -43,6 +43,8 @@ function reviewFile(row: ReviewRow, place: string): ReviewFile {
   };
 }
 
+const when = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 /** How long a hunk revert can be undone (Luka's choice: no confirm, Undo instead). */
 const UNDO_MS = 8000;
 
@@ -473,6 +475,13 @@ export function ChangesReview({
                       </button>
                     </Popover.Close>
                   ))}
+                  {changes && (
+                    <p className="px-2.5 pb-1 pt-1.5 text-caption text-fg-3" data-craft="scope-facts">
+                      {changes.thread?.since ? `This thread since ${when(changes.thread.since)}` : "This thread has no saved start"}
+                      {summary && ` · ${summary.branch}`}
+                      {` · Read ${when(changes.capturedAt)}`}
+                    </p>
+                  )}
                 </Popover.Content>
               </Popover.Portal>
             </Popover.Root>
