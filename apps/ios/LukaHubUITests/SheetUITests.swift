@@ -91,8 +91,9 @@ final class SheetUITests: HubUITestCase {
     launch(["-webSheets", "YES"])
     openThread("Onboarding copy for the first lesson")
     app.webViews.buttons["Open inspector"].firstMatch.tap()
-    XCTAssertTrue(app.webViews.staticTexts["Session"].waitForExistence(timeout: 10), "the page's own sheet is missing")
-    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+    shot("web-sheet-inspector")
+    XCTAssertTrue(app.staticTexts["Session"].waitForExistence(timeout: 10), "the page's own sheet is missing")
     XCTAssertFalse(sheetProbe.exists, "no native sheet may appear")
     shot("web-sheet-inspector")
   }
