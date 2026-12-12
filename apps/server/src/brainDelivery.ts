@@ -3,11 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import {
   BRAIN_GENERATED_DIR,
+  buildGrokSafePack,
   ensureBrainCompiled,
   hasInstalledBrain,
   installCompiledBrain,
   type BrainInstallTarget,
-  type BrainIssue
+  type BrainIssue,
+  type GrokSafePack
 } from "@luka-ai-hub/core";
 
 /**
@@ -116,6 +118,20 @@ export class BrainDeliveryService {
       return (await fs.stat(file)).isFile();
     } catch {
       return false;
+    }
+  }
+
+  /**
+   * The "Copy Grok-Safe Pack" text: the compiled `grok-safe-core.md` with the Private Chat
+   * reminder. Undefined when nothing is compiled yet (never the unredacted core instead).
+   */
+  async grokSafePack(): Promise<GrokSafePack | undefined> {
+    await this.compile();
+    try {
+      const pack = buildGrokSafePack(await fs.readFile(this.generated("grok-safe-core.md"), "utf8"));
+      return pack.text ? pack : undefined;
+    } catch {
+      return undefined;
     }
   }
 

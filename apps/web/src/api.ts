@@ -727,6 +727,11 @@ export async function fetchGrokPending(opts: {
   return data.requests;
 }
 
+/** "Copy Grok-Safe Pack" (ADR 0042 decision 11): the redacted core for a Grok Private Chat. */
+export async function fetchGrokSafePack(): Promise<{ text: string; tokens: number; maxTokens: number }> {
+  return apiJson("/api/brain/grok-pack");
+}
+
 export async function packGrokPrompt(payload: {
   prompt: string;
   persona?: string;

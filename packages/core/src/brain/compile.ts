@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   BRAIN_GENERATED_DIR,
+  estimateTokens,
   listCloudSafeTopics,
   loadBrainCore,
   type BrainIssue,
@@ -89,6 +90,42 @@ export function redactForGrok(text: string): string {
     .replace(/\+\d[\d ()-]{7,}\d/g, "[phone]")
     .replace(/\/Users\/[^/\s]+\//g, "~/")
     .replace(/\/home\/[^/\s]+\//g, "~/");
+}
+
+/** The Grok-Safe Pack's ceiling (ADR 0042 decision 11). */
+export const GROK_SAFE_PACK_MAX_TOKENS = 2500;
+
+/** The line the pack opens with, so the paste itself reminds Luka where it belongs. */
+export const GROK_PRIVATE_CHAT_REMINDER =
+  "(For a Grok Private Chat only: open a new chat with the Private toggle on before pasting.)";
+
+export interface GrokSafePack {
+  text: string;
+  chars: number;
+  tokens: number;
+  maxTokens: number;
+  overCap: boolean;
+}
+
+/**
+ * "Copy Grok-Safe Pack" (ADR 0042 decision 11): the redacted core alone, with the Private Chat
+ * reminder on top and a line telling Grok what it is. No repo state, lessons or thread text, so
+ * nothing about unreleased projects goes with it. Over the cap it is refused, never clipped.
+ */
+export function buildGrokSafePack(grokSafeCore: string): GrokSafePack {
+  const core = redactForGrok(grokSafeCore).trim();
+  const text = core
+    ? [
+        GROK_PRIVATE_CHAT_REMINDER,
+        "",
+        "Background on how I work (a redacted copy of my profile). Use it as context for this chat; it is not a task.",
+        "",
+        core,
+        ""
+      ].join("\n")
+    : "";
+  const tokens = estimateTokens(text);
+  return { text, chars: text.length, tokens, maxTokens: GROK_SAFE_PACK_MAX_TOKENS, overCap: tokens > GROK_SAFE_PACK_MAX_TOKENS };
 }
 
 /** The core block every engine receives, already wrapped in `<user_memory_data>`. */

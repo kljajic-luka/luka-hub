@@ -1126,7 +1126,9 @@ export function createAppServer(deps: AppServerDeps) {
     const delivery = deps.brainDelivery ? await deps.brainDelivery.forAgent(agentId) : undefined;
     const result = await store.buildContextBundleWithMeta(opts.maxChars, {
       mode: opts.mode,
-      omitCore: delivery?.omitCore
+      // Grok only ever gets the redacted copy (ADR 0042 decision 12): with no compile to take it
+      // from, it gets no core at all rather than the full one.
+      omitCore: delivery?.omitCore ?? (agentId?.startsWith("grok") ? true : undefined)
     });
     if (!delivery?.replacementCore) return result;
     const bundle = result.bundle ? `${delivery.replacementCore}\n\n${result.bundle}` : delivery.replacementCore;
@@ -6575,6 +6577,18 @@ export function createAppServer(deps: AppServerDeps) {
     if (err instanceof BrainReviewError) throw new HttpError(err.status, err.message);
     throw err;
   };
+  // "Copy Grok-Safe Pack" (ADR 0042 decision 11): the redacted core for a Grok Private Chat.
+  app.get("/api/brain/grok-pack", async (c) => {
+    const pack = await deps.brainDelivery?.grokSafePack();
+    if (!pack) throw new HttpError(404, "No Grok-safe copy yet: the brain has no compiled core.md.");
+    if (pack.overCap) {
+      throw new HttpError(
+        409,
+        `The Grok-safe copy is ${pack.tokens} tokens, over the ${pack.maxTokens}-token cap. Trim core.md or mark lines <!-- not-grok -->.`
+      );
+    }
+    return c.json(pack);
+  });
   app.get("/api/brain/digest", async (c) => {
     return c.json(await brainReview.view({ force: c.req.query("force") === "1" }));
   });
