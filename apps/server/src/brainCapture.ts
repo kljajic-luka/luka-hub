@@ -2,8 +2,23 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   ARCHIVE_EXPIRED_DIR,
+  BRAIN_FTS_FILE,
+  BRAIN_GENERATED_DIR,
   BRAIN_PRIVATE_DIR,
   EXTRACTION_JSON_SCHEMA,
+  RESOLVER_JSON_SCHEMA,
+  buildResolverPrompt,
+  listBrainRecords,
+  loadBrainCore,
+  parseCoreRecords,
+  parseResolution,
+  quickResolve,
+  resolutionFiles,
+  resolverPeers,
+  resolverQuery,
+  searchBrainFts,
+  mayEscalateResolution,
+  type RecordResolution,
   buildExtractionPrompt,
   chunkWalk,
   gateWalk,
@@ -53,7 +68,15 @@ export interface BrainCaptureOptions {
   /** Called after a record is filed or taken out, so the next turn's compile sees it. */
   onBrainChanged?: () => void | Promise<void>;
   now?: () => Date;
+  /**
+   * Start the Say-Back by itself once a brainstorm has been quiet this long (minutes; Luka's
+   * call, 2026-12-12: 10). 0 or unset leaves it to the tap.
+   */
+  quietMinutes?: number;
 }
+
+/** A quiet walk older than this is never wrapped up by itself (an old thread reopened). */
+export const AUTO_SAY_BACK_LOOKBACK_HOURS = 24;
 
 /**
  * A thread becomes a brainstorm by itself when its first turn is dictated, in any mode; the
@@ -152,6 +175,50 @@ export class BrainCaptureService {
   }
 
   /**
+   * When this thread's Say-Back will start by itself, or undefined (not a brainstorm, the
+   * feature is off, a turn is running, or a Say-Back already covers the last turn).
+   */
+  autoAt(threadId: string): string | undefined {
+    const minutes = this.opts.quietMinutes ?? 0;
+    if (minutes <= 0 || !this.opts.model) return undefined;
+    const thread = this.opts.db.getThread(threadId);
+    if (!thread || thread.threadKind !== "brainstorm" || thread.archivedAt) return undefined;
+    const messages = this.opts.db.listMessages(threadId);
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    if (!lastUser || !messages.some((m) => m.role === "user" && m.provenance === "owner_voice")) return undefined;
+    const card = this.get(threadId);
+    if (card && card.startedAt >= lastUser.createdAt) return undefined;
+    return new Date(new Date(lastUser.createdAt).getTime() + minutes * 60_000).toISOString();
+  }
+
+  /**
+   * Starts the Say-Back on every brainstorm quiet for `quietMinutes` that no Say-Back covers
+   * yet. Runs from a timer, so it also catches walks that went quiet while the hub was down.
+   * Returns the thread ids started.
+   */
+  sweepQuiet(): string[] {
+    const minutes = this.opts.quietMinutes ?? 0;
+    if (minutes <= 0 || !this.opts.model) return [];
+    const now = this.now().getTime();
+    const quietBefore = new Date(now - minutes * 60_000).toISOString();
+    const since = new Date(now - AUTO_SAY_BACK_LOOKBACK_HOURS * 60 * 60_000).toISOString();
+    const started: string[] = [];
+    for (const { threadId, lastUserAt } of this.opts.db.listQuietBrainstorms(quietBefore, since)) {
+      const card = this.get(threadId);
+      // Any Say-Back since the last turn, even a failed one, settles it: no retry loop.
+      if (card && card.startedAt >= lastUserAt) continue;
+      if (this.running.has(threadId)) continue;
+      try {
+        this.start(threadId);
+        started.push(threadId);
+      } catch {
+        // The next tap shows why; the sweep stays quiet.
+      }
+    }
+    return started;
+  }
+
+  /**
    * Starts a Say-Back for a brainstorm thread and returns the running card at once. Asking
    * again while it runs returns the same run; asking again later re-reads the whole walk.
    */
@@ -229,9 +296,13 @@ export class BrainCaptureService {
       await this.expire();
       const taken = await this.takenIds();
       for (const item of items.filter((i) => toFile.has(i.key))) {
+        // Stage 5: a duplicate or a chore is shown on the card but not filed.
+        item.resolution = await this.resolveItem(item);
+        if (!resolutionFiles(item.resolution)) continue;
         item.filed = await this.fileItem(card.threadId, item, taken);
+        // Compile now, so the next record of this walk is compared with this one too.
+        await this.opts.onBrainChanged?.();
       }
-      await this.opts.onBrainChanged?.();
     }
 
     card.stats.seconds = Math.round((Date.now() - started) / 100) / 10;
@@ -253,9 +324,48 @@ export class BrainCaptureService {
   }
 
   // -------------------------------------------------------------------------
+  // Stage 5: the BELIEFMEM resolver
+
+  /**
+   * Classes one card item against `core.md` and the top 5 `brain_fts` hits, on the local model.
+   * A clear duplicate needs no model. When the model fails, the item has no class and files as
+   * before: the resolver never blocks a filing it cannot judge.
+   */
+  private async resolveItem(item: SayBackItem): Promise<RecordResolution | undefined> {
+    const brainDir = this.opts.brainDir;
+    if (!brainDir) return undefined;
+    try {
+      const [core, cloud, local] = await Promise.all([
+        loadBrainCore(brainDir),
+        listBrainRecords(brainDir, "cloud_safe"),
+        listBrainRecords(brainDir, "local_only")
+      ]);
+      const records = [...cloud.records, ...local.records];
+      const query = resolverQuery(item);
+      const hits = searchBrainFts(path.join(brainDir, BRAIN_GENERATED_DIR, BRAIN_FTS_FILE), query, 10);
+      // brain_fts never holds local-only records; they are compared by their words directly.
+      const localHits = local.records.map((r) => ({ path: r.relPath, title: r.title, snippet: r.statement, score: 0 }));
+      const peers = resolverPeers({ self: { id: "" }, core: parseCoreRecords(core.text), hits: [...hits, ...localHits], records });
+      const quick = quickResolve(item, peers);
+      if (quick) return quick;
+      if (!this.opts.model) return undefined;
+      const prompt = buildResolverPrompt(item, peers);
+      const raw = await this.opts.model.chat({ system: prompt.system, user: prompt.user, schema: RESOLVER_JSON_SCHEMA, maxTokens: 300 });
+      const resolution = parseResolution(raw, peers) ?? undefined;
+      // ADR 0042 decision 9 lets a cloud-safe clash with core.md go to `claude -p`; flagged only.
+      return resolution && mayEscalateResolution({ sensitivity: item.sensitivity }, resolution, peers)
+        ? { ...resolution, escalate: true }
+        : resolution;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Filing, reverting and expiry in ~/luka-brain
 
-  private withBrain<T>(fn: () => Promise<T>): Promise<T> {
+  /** Brain writes, one at a time (the Sunday digest uses the same queue). */
+  withBrain<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.brainQueue.then(fn, fn);
     this.brainQueue = next.catch(() => undefined);
     return next;
@@ -272,7 +382,8 @@ export class BrainCaptureService {
     return isGitRepoWithHead(this.opts.brainDir!);
   }
 
-  private async commit(relPaths: string[], message: string): Promise<string | undefined> {
+  /** Commits these paths only; `private/` never. Returns the commit, or undefined when off. */
+  async commit(relPaths: string[], message: string): Promise<string | undefined> {
     const brainDir = this.opts.brainDir!;
     // `private/` is ignored by the brain's git on purpose; nothing under it is ever committed.
     const tracked = relPaths.filter((p) => !p.startsWith(`${BRAIN_PRIVATE_DIR}/`));
@@ -294,6 +405,7 @@ export class BrainCaptureService {
     return this.withBrain(async () => {
       const brainDir = this.opts.brainDir!;
       const record = provisionalFromCandidate(itemCandidate(item), { threadId, now: this.now(), taken });
+      if (item.resolution) record.resolution = item.resolution;
       const abs = path.join(brainDir, record.relPath);
       await fs.mkdir(path.dirname(abs), { recursive: true });
       await fs.writeFile(abs, renderProvisionalRecord(record), { encoding: "utf8", flag: "wx" });
@@ -309,6 +421,8 @@ export class BrainCaptureService {
     const item = card?.items.find((i) => i.key === key);
     if (!card || !item) throw new SayBackError(404, "That Say-Back item no longer exists.");
     if (item.filed && !item.filed.revertedAt) return card;
+    // He chose it, so it is filed whatever the class; the class still reaches the digest.
+    item.resolution ??= await this.resolveItem(item);
     item.filed = await this.fileItem(threadId, item, await this.takenIds());
     await this.opts.onBrainChanged?.();
     return this.opts.db.walkCaptures.save(card);
