@@ -2,15 +2,12 @@ import { Check, HelpCircle, Send, Sparkles } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { InteractiveQuestion } from "../types.ts";
 import { useQuestionDraft } from "../utils/questionDrafts.ts";
-import { answerRecord, formatAnswerReply, OTHER_KEY } from "../utils/questionCard.ts";
+import { formatAnswerReply, OTHER_KEY } from "../utils/questionCard.ts";
 import { hapticFor } from "../utils/haptics.ts";
 
 interface InteractiveQuestionCardProps {
   messageId: string;
   questions: InteractiveQuestion[];
-  savedAnswers?: Record<string, string | string[]>;
-  /** When the answers were saved; the record line shows the time. */
-  answeredAt?: string;
   busy: boolean;
   onSubmitAnswers: (
     messageId: string,
@@ -45,8 +42,6 @@ function focusComposer(): boolean {
 export function InteractiveQuestionCard({
   messageId,
   questions,
-  savedAnswers,
-  answeredAt,
   busy,
   onSubmitAnswers,
   submitLabel,
@@ -56,11 +51,11 @@ export function InteractiveQuestionCard({
   const [draft, updateDraft] = useQuestionDraft(messageId);
   const selected = draft.selected;
   const customText = draft.customText;
+  const [folded, setFolded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
-  const answered = Boolean(savedAnswers && Object.keys(savedAnswers).length > 0);
 
   const recommendations = useMemo(
     () => questions.flatMap((q) => {
@@ -74,7 +69,7 @@ export function InteractiveQuestionCard({
   // A card that appears while nothing is being typed takes the keyboard, so 1 and ⏎ answer it.
   // Not on touch screens: focus there would only move the page.
   useEffect(() => {
-    if (!threadCard || answered) return;
+    if (!threadCard) return;
     if (!window.matchMedia?.("(pointer: fine)").matches) return;
     const active = document.activeElement as HTMLElement | null;
     const emptyComposer = active instanceof HTMLTextAreaElement && active.getAttribute("aria-label") === "Message" && !active.value;
@@ -82,26 +77,6 @@ export function InteractiveQuestionCard({
     if (!emptyComposer && !idle) return;
     cardRef.current?.querySelector<HTMLButtonElement>("button[data-option]")?.focus({ preventScroll: true });
   }, []); // only when the card first appears
-
-  if (answered && savedAnswers) {
-    const record = answerRecord(questions, savedAnswers);
-    const time = answeredAt ? new Date(answeredAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
-    return (
-      <div
-        data-craft="question-record"
-        className="mt-3 flex min-w-0 items-center gap-2 text-meta text-fg-3"
-        title={record.detail}
-        aria-label={`Answered. ${record.detail}`}
-        role="note"
-      >
-        <Check className="h-3.5 w-3.5 shrink-0 text-success-fg" aria-hidden />
-        <span className="min-w-0 truncate">
-          You chose: <span className="font-medium text-fg-2">{record.short}</span>
-        </span>
-        {time && <span className="shrink-0 tabular-nums">· {time}</span>}
-      </div>
-    );
-  }
 
   function pick(q: InteractiveQuestion, value: string) {
     // A value is changing: the selection tick (report 4.8).
@@ -221,6 +196,13 @@ export function InteractiveQuestionCard({
     }
   }
 
+  if (folded) return (
+    <button type="button" data-question-card="true" className="mt-3 flex min-h-11 items-center gap-2 text-ui text-fg-2"
+      aria-expanded={false} onClick={() => setFolded(false)}>
+      <HelpCircle className="size-4 text-attention" />{questions.length === 1 ? "Decision needed" : `${questions.length} decisions`} · Resume
+    </button>
+  );
+
   const hint = questions.length > 0
     ? `1–${Math.min(9, Math.max(...questions.map((q) => q.options.length + 1)))} pick · ⏎ send · Esc type instead`
     : "";
@@ -241,6 +223,7 @@ export function InteractiveQuestionCard({
           <HelpCircle className="h-4 w-4 text-attention" aria-hidden />
           <span>{questions.length === 1 ? "Decision needed" : `${questions.length} decisions`}</span>
         </div>
+        {threadCard && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFolded(true)}>Minimize</button>}
         {recommendations.length > 0 && (
           <button
             type="button"

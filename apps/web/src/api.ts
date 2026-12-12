@@ -1156,6 +1156,8 @@ export async function* streamChat(
     mode?: ThreadMode;
     /** Dictated, typed or pasted (ADR 0042); walk capture reads only Luka's own turns. */
     provenance?: "owner_voice" | "owner_text" | "third_party";
+    observedQuestionId?: string | null;
+    clientSendId?: string;
     questionReply?: { messageId: string; answers: Record<string, string | string[]> };
     /** `agent` is final: mentions quoted inside the prompt do not reroute it. */
     explicitTarget?: boolean;

@@ -230,6 +230,22 @@ export interface MessageRecord {
   createdAt: string;
 }
 
+export class QuestionConflict extends Error {
+  readonly status = 409;
+  constructor() {
+    super("The pending questions changed. Check the latest reply before sending.");
+  }
+}
+
+// Only the last conversational message can own an actionable batch. System notices are transparent.
+const pendingBatch = `json_array_length(m.metadata_json, '$.questions') > 0
+  AND json_extract(m.metadata_json, '$.questionAnswers') IS NULL
+  AND json_extract(m.metadata_json, '$.questionSupersededBy') IS NULL
+  AND NOT COALESCE(json_extract(m.metadata_json, '$.interrupted'), 0)
+  AND NOT COALESCE(json_extract(m.metadata_json, '$.cancelled'), 0)
+  AND NOT COALESCE(length(json_extract(m.metadata_json, '$.error')), 0)
+  AND m.role = 'assistant'`;
+
 export interface AddMessageInput {
   id?: string;
   threadId: string;
@@ -1680,6 +1696,38 @@ export class HubDatabase {
     });
   }
 
+  private assertPending(threadId: string, observed: string | null) {
+    const row = this.db.prepare(`SELECT m.id FROM messages m WHERE m.rowid = (
+      SELECT rowid FROM messages WHERE thread_id = ? AND role IN ('assistant','user')
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    ) AND ${pendingBatch}`).get(threadId);
+    if ((row?.id ?? null) !== observed) throw new QuestionConflict();
+  }
+
+  /** An unseen decision wins the race. A rejected write cannot consume it. */
+  addChatMessage(input: Omit<AddMessageInput, "role">, observed: string | null = null, clientSendId?: string): MessageRecord {
+    return this.withWriteTx(() => {
+      this.assertPending(input.threadId, observed);
+      const metadata = observed && typeof clientSendId === "string" && clientSendId.length <= 100
+        ? { ...input.metadata, clientSendId } : input.metadata;
+      const saved = this.addMessage({ ...input, metadata, role: "user" });
+      if (observed) this.updateMessageMetadata(observed, { questionSupersededBy: saved.id });
+      return saved;
+    });
+  }
+
+  saveQuestionAnswers(messageId: string, threadId: string, answers: Record<string, string | string[]>) {
+    return this.withWriteTx(() => {
+      this.assertPending(threadId, messageId);
+      const saved = this.updateMessageMetadata(messageId, {
+        questionAnswers: answers,
+        questionAnsweredAt: new Date().toISOString()
+      });
+      this.threadStatus.apply(threadId, { type: "answered" });
+      return saved;
+    });
+  }
+
   addQuestionReply(
     messageId: string,
     threadId: string,
@@ -1687,10 +1735,7 @@ export class HubDatabase {
     content: string
   ): MessageRecord {
     return this.withWriteTx(() => {
-      this.updateMessageMetadata(messageId, {
-        questionAnswers: answers,
-        questionAnsweredAt: new Date().toISOString()
-      });
+      this.saveQuestionAnswers(messageId, threadId, answers);
       return this.addMessage({ threadId, role: "user", content });
     });
   }
@@ -1703,7 +1748,18 @@ export class HubDatabase {
          ORDER BY created_at ASC, rowid ASC`
       )
       .all(threadId) as unknown as MessageRow[];
-    return rows.map((row) => this.withoutDeletedOutputs(mapMessage(row)));
+    const messages = rows.map((row) => this.withoutDeletedOutputs(mapMessage(row)));
+    // Legacy history has no successor link. Derive it on read without manufacturing answers.
+    let successor: string | undefined;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i]!;
+      if (message.role === "system") continue;
+      const meta = message.metadata;
+      if (successor && Array.isArray(meta?.questions) && meta.questions.length &&
+          !meta.questionAnswers && !meta.questionSupersededBy) meta.questionSupersededBy = successor;
+      successor = message.id;
+    }
+    return messages;
   }
 
   /** A reply keeps its own copy of its output cards; drop the ones deleted since. */
@@ -1721,11 +1777,10 @@ export class HubDatabase {
       `SELECT t.id FROM threads AS t
        JOIN messages AS m ON m.rowid = (
          SELECT rowid FROM messages
-         WHERE thread_id = t.id AND role = 'assistant'
+         WHERE thread_id = t.id AND role IN ('assistant','user')
          ORDER BY created_at DESC, rowid DESC LIMIT 1
        )
-       WHERE json_array_length(m.metadata_json, '$.questions') > 0
-         AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
+       WHERE ${pendingBatch}`
     ).all() as Array<{ id: string }>;
     return rows.map((row) => row.id);
   }
@@ -1740,11 +1795,10 @@ export class HubDatabase {
        FROM threads AS t
        JOIN messages AS m ON m.rowid = (
          SELECT rowid FROM messages
-         WHERE thread_id = t.id AND role = 'assistant'
+         WHERE thread_id = t.id AND role IN ('assistant','user')
          ORDER BY created_at DESC, rowid DESC LIMIT 1
        )
-       WHERE json_array_length(m.metadata_json, '$.questions') > 0
-         AND COALESCE(json_type(m.metadata_json, '$.questionAnswers'), 'null') = 'null'`
+       WHERE ${pendingBatch}`
     ).all() as Array<{ thread_id: string; question: unknown; created_at: string }>;
     return rows.map((row) => ({
       threadId: row.thread_id,
@@ -1764,11 +1818,11 @@ export class HubDatabase {
          FROM threads AS t
          JOIN messages AS m ON m.rowid = (
            SELECT rowid FROM messages
-           WHERE thread_id = t.id AND role = 'assistant'
+           WHERE thread_id = t.id AND role IN ('assistant','user')
            ORDER BY created_at DESC, rowid DESC
            LIMIT 1
          )
-         WHERE t.reviewed_at IS NOT NULL
+         WHERE m.role = 'assistant' AND t.reviewed_at IS NOT NULL
            AND m.created_at > t.reviewed_at
          ORDER BY m.created_at DESC, m.rowid DESC`
       )
