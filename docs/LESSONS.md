@@ -6,7 +6,6 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 <!-- Example (format is fixed: `- YYYY-MM-DD: <situation or mistake> → <rule>`):
 -->
 
-- 2026-12-11: CI had failed twice on a test that commits (it sets `GIT_AUTHOR_NAME`, which beats `-c user.name`) while the app's cached PR status still said pending → code that commits sets the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables itself, and a check that looks stuck is read with `gh pr view <n> --json statusCheckRollup`.
 - 2026-12-11: Picked the next ADR number from main only, and a PR branch already held it (0044) → before numbering an ADR, also check open and recent PRs for `docs/adr/NNNN`.
 - 2026-12-11: The updater's failed-build cleanup ran `git reset --hard` in the live folder assuming nothing else had touched it, while other sessions pull and switch branches there → before resetting a shared folder, check HEAD, branch and local edits are still as you left them, and name the commit you want instead of "whatever was there".
 - 2026-12-11: Told Luka "I'm blocked" on pushing/merging from an Antigravity turn instead of fixing the root cause (isolated `HOME` prevented `gh` from reading macOS Keychain) → Never stop at "I'm blocked" when Luka asks for an action: diagnose and fix the hub mechanism so future turns work seamlessly, and only ask Luka for the exact minimal step that genuinely requires his host permissions.
@@ -46,3 +45,4 @@ Most arrive from the session retro (ADR 0025) once Luka accepts them; add one yo
 - 2026-12-12: A no-brain baseline matched 90% of Luka's past card answers because each option's reason was written to sell the recommended pick → when replaying past decisions, drop the original reasons (or probe with and without them) before trusting the baseline.
 - 2026-12-12: A read-only quota check left Luka without automatic prompts → when a missing signal blocks the goal, show the measured trade-off in a decision card before settling for observation alone.
 - 2026-12-12: A sent-action simulator test passed alone but earlier tests left a draft, keyboard and more turns in the sample thread → run the suite together, scroll to the original message and sample transient feedback immediately.
+- 2026-12-12: I ended a planning turn with an unanswered card and started at question two → number the first interactive decision one, wait for Luka’s actual answer to each card and keep the discussion open until the agreed plan is ready.
