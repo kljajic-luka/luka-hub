@@ -66,14 +66,19 @@ function nestedScrollerCanScroll(target: EventTarget | null, main: HTMLElement, 
   return false;
 }
 
+export function restoredTop(saved: { top: number; offset?: number }, currentOffset?: number) {
+  return saved.offset === undefined || currentOffset === undefined ? saved.top : saved.top + currentOffset - saved.offset;
+}
+
 export function useThreadScrollLock(threadKey: string | null, hasMessages: boolean) {
   const scrollRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const lock = useRef<ScrollLock>("PINNED");
   const [isPinned, setIsPinned] = useState(true);
-  const savedPositions = useRef(new Map<string, number>());
+  const savedPositions = useRef(new Map<string, { top: number; id?: string; offset?: number }>());
   const restoredThread = useRef<string | null>(null);
   const anchor = useRef<Anchor | null>(null);
+  const onHistoryMount = useRef<() => void>(null);
   const downwardIntentUntil = useRef(0);
 
   const dispatch = useCallback((event: Parameters<typeof nextScrollLock>[1], distance?: number) => {
@@ -95,7 +100,11 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
 
   const saveScrollPosition = useCallback((key: string) => {
     const el = scrollRef.current;
-    if (el && lock.current !== "PINNED") savedPositions.current.set(key, el.scrollTop);
+    if (el && lock.current !== "PINNED") {
+      const row = contentRef.current && findScrollAnchor(el, contentRef.current)?.node.closest<HTMLElement>("[data-message-id]");
+      savedPositions.current.set(key, { top: el.scrollTop, id: row?.dataset.messageId,
+        offset: row ? offsetIn(row, el) + el.scrollTop : undefined });
+    }
     else savedPositions.current.delete(key);
   }, []);
 
@@ -109,7 +118,10 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     downwardIntentUntil.current = 0;
     target.scrollIntoView({ block, behavior: "instant" });
     const el = scrollRef.current;
-    if (el && bottomDistance(el) > BOTTOM_THRESHOLD) dispatch("upward-intent");
+    if (el && bottomDistance(el) > BOTTOM_THRESHOLD) {
+      dispatch("upward-intent");
+      anchor.current = contentRef.current && findScrollAnchor(el, contentRef.current);
+    }
     else jumpToLatest();
   }, [dispatch, jumpToLatest]);
 
@@ -126,7 +138,9 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     if (savedTop === undefined) jumpToLatest();
     else {
       downwardIntentUntil.current = 0;
-      el.scrollTop = savedTop;
+      const row = savedTop.id && el.querySelector(`[data-message-id="${CSS.escape(savedTop.id)}"]`);
+      el.scrollTop = restoredTop(savedTop, row ? offsetIn(row, el) + el.scrollTop : undefined);
+      anchor.current = contentRef.current && findScrollAnchor(el, contentRef.current);
       dispatch("upward-intent");
     }
   }, [dispatch, hasMessages, jumpToLatest, threadKey]);
@@ -160,7 +174,10 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     };
     const setIntent = (direction: ScrollIntent) => {
       downwardIntentUntil.current = direction === "down" ? performance.now() + 250 : 0;
-      if (direction === "up") dispatch("upward-intent");
+      if (direction === "up") {
+        if (lock.current === "PINNED") anchor.current = findScrollAnchor(el, content);
+        dispatch("upward-intent");
+      }
     };
 
     const onWheel = (event: WheelEvent) => {
@@ -217,10 +234,11 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     };
 
     // Runs after layout and before paint, so a correction is never seen.
-    const observer = new ResizeObserver(() => {
+    onHistoryMount.current = () => {
       if (lock.current === "PINNED") pinElement(el);
       else settleAnchor();
-    });
+    };
+    const observer = new ResizeObserver(onHistoryMount.current);
     observer.observe(el);
     observer.observe(content);
     el.addEventListener("wheel", onWheel, { passive: true });
@@ -235,6 +253,7 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
     return () => {
       cancelAnimationFrame(anchorFrame);
       anchor.current = null;
+      onHistoryMount.current = null;
       observer.disconnect();
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
@@ -257,6 +276,8 @@ export function useThreadScrollLock(threadKey: string | null, hasMessages: boole
   }, []);
 
   return {
+    onHistoryMount,
+    hasSavedPosition: !!threadKey && savedPositions.current.has(threadKey),
     scrollRef, contentRef, isPinned, jumpToLatest, saveScrollPosition, forgetScrollPosition,
     navigateToHistory, preserveAnchorDuringToggle
   };

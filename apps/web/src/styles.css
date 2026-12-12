@@ -2066,6 +2066,12 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   contain-intrinsic-size: auto 500px;
 }
 
+/* Keep the landing area laid out while prepends move it far outside the old
+   viewport, before scroll anchoring catches up. */
+[data-long-thread] > .thread-message-settled:nth-last-child(-n + 17) {
+  content-visibility: visible;
+}
+
 .thread-scroller {
   overflow-anchor: none;
 }

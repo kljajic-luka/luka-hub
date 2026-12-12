@@ -23,3 +23,13 @@ export function promptPreview(content: string, max = 90): string {
   const line = content.replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
+
+// Mounted prompts need not be contiguous. Step from the neighbour on the
+// opposite side of the resting line so a gap never skips an unmounted prompt.
+export function historyStep(tops: number[], indices: number[], direction: "previous" | "next", count: number) {
+  const local = adjacentPrompt(tops, direction);
+  const neighbour = direction === "previous" ? local + 1 : local < 0 ? indices.length - 1 : local - 1;
+  const from = indices[neighbour];
+  const index = from === undefined ? indices[local] : from + (direction === "previous" ? -1 : 1);
+  return index !== undefined && index >= 0 && index < count ? index : -1;
+}

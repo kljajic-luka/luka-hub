@@ -1,3 +1,4 @@
+import { useThreadHistory, type MountHistory } from "../hooks/useThreadHistory.ts";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowRightLeft,
@@ -56,6 +57,9 @@ import { buildLiveFileChips } from "./LiveFileChips.tsx";
 import { TurnCardChip } from "./TurnCardChip.tsx";
 
 interface MessageListProps {
+  onHistoryMount?: React.RefObject<(() => void) | null>;
+  mountHistory?: React.Ref<MountHistory>;
+  eagerHistory?: boolean;
   messages: ThreadMessage[];
   /** Summary / Normal / Verbose (ADR 0048 C1, ⌃O); prose is never folded in any of them. */
   density?: Density;
@@ -851,6 +855,7 @@ function useStable<A extends unknown[], R>(fn: ((...args: A) => R) | undefined):
 }
 
 export function MessageList({
+  onHistoryMount, mountHistory, eagerHistory = false,
   messages,
   density = DEFAULT_DENSITY,
   onRunFooterSeen,
@@ -894,6 +899,7 @@ export function MessageList({
   onCollectResearchAgain,
   onUseCommandOutput
 }: MessageListProps) {
+  const { list, start, requested } = useThreadHistory(messages, eagerHistory, mountHistory ?? null, onHistoryMount);
   const [grokReplyDrafts, setGrokReplyDrafts] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [capturingState, setCapturingState] = useState<{
@@ -1041,8 +1047,9 @@ export function MessageList({
   }
 
   return (
-    <div data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-[var(--turn-gap)] px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
+    <div ref={list} data-long-thread={messages.length > 40 || undefined} data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-[var(--turn-gap)] px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg, idx) => {
+        if (idx < start && !requested.has(idx)) return null;
         const researchRunId = msg.role === "system" ? msg.metadata?.researchRun : undefined;
         if (researchRunId) {
           const run = researchById.get(researchRunId);

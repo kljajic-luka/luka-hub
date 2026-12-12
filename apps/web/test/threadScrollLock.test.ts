@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { nextScrollLock } from "../src/hooks/useThreadScrollLock.ts";
+import { nextScrollLock, restoredTop } from "../src/hooks/useThreadScrollLock.ts";
 
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 
@@ -44,4 +44,9 @@ describe("thread scroll anchoring (ADR 0048 C3)", () => {
     const files = [new URL("../src/components/MessageList.tsx", import.meta.url), ...readdirSync(dir).map((f) => new URL(f, dir))];
     for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/(?<!`)<details[\s>](?!`)/);
   });
+});
+
+it("restores a detached message after earlier rows have mounted", () => {
+  expect(restoredTop({ top: 300, offset: 270 }, 1270)).toBe(1300);
+  expect(restoredTop({ top: 300, offset: 270 })).toBe(300);
 });
