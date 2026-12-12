@@ -3,6 +3,7 @@
 Updated: 2026-12-12T09:30:00.000Z
 
 ## Done
+- **Long threads (U12, 2026-12-12):** progressive mounting and ID-based jumps. The 500-turn craft check also measures full history and reader stability.
 - **Second brain Slice 1 + compile (kickoff slice 3, 2026-12-12, `feat/claude-guard-codex-adapter-3`, luka-brain #3):** `~/luka-brain/core.md` and 3 topics; sanitizer and `private/` block; killed ideas in bundles; compile to each engine (`npm run brain`), `brain_fts`; Claude and Codex installed; no Claude auto-memory; `STATE.md` split. Replay +3.7pp; Luka waived the gate, Slice 5 fixes the check.
 - **Codex adapter (kickoff slice 2, 2026-12-12):** `codex app-server`, pickers, usage bars, handoff ledger.
 - **iPhone craft F4/F5, run commands in thread (ADR 0054), Claude lane (ADR 0053), 2026-12-12.**
