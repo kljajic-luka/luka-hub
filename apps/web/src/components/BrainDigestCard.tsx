@@ -32,7 +32,9 @@ const ACTION_LABEL = { accept: "Accepted", edit: "Accepted with your words", dro
 export function digestKindLine(card: Pick<DigestCard, "kind" | "type" | "prior" | "editsCore">): string {
   const kind = KIND_LABEL[card.kind];
   if (card.kind === "new" || !card.prior) return `${kind} ${TYPE_LABEL[card.type].toLowerCase()}`;
-  return `${kind} ${card.prior.source === "core" ? "core.md" : "record"} ${card.prior.id}${card.editsCore ? " · Accept rewrites that line" : ""}`;
+  const line = /^core\.md:L(\d+)$/.exec(card.prior.id);
+  const target = line ? `core.md line ${line[1]}` : `${card.prior.source === "core" ? "core.md" : "record"} ${card.prior.id}`;
+  return `${kind} ${target}${card.editsCore ? " · Accept rewrites that line" : ""}`;
 }
 
 function daysLeft(expires: string): number {

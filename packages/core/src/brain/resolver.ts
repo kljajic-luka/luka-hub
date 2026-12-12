@@ -33,10 +33,18 @@ export interface CoreRecord {
   text: string;
   /** 0-based line index in `core.md`. */
   line: number;
+  /** True for `- [id | date]` lines; false for plain bullets, named `core.md:L<n>` by line. */
+  labeled: boolean;
 }
 
 const CORE_RECORD_LINE = /^\s*-\s*\[([a-z]{2,4}-\d{4}-\d{3})\s*\|\s*(\d{4}-\d{2}(?:-\d{2})?)\]\s*(.+)$/;
+const CORE_BULLET = /^\s*-\s+(.{12,})$/;
 
+/**
+ * Every bullet of `core.md`: labeled record lines with their id and date, and plain bullets
+ * (who Luka is, the no-gos, how to work with him) named by line, so the resolver sees all of
+ * what the core says. Only labeled lines are dated, linted for age and rewritten by Accept.
+ */
 export function parseCoreRecords(core: string): CoreRecord[] {
   const out: CoreRecord[] = [];
   let section = "";
@@ -47,7 +55,12 @@ export function parseCoreRecords(core: string): CoreRecord[] {
       return;
     }
     const m = CORE_RECORD_LINE.exec(raw);
-    if (m) out.push({ id: m[1], date: m[2], section, text: m[3].trim(), line });
+    if (m) {
+      out.push({ id: m[1], date: m[2], section, text: m[3].trim(), line, labeled: true });
+      return;
+    }
+    const b = CORE_BULLET.exec(raw);
+    if (b && section) out.push({ id: `core.md:L${line + 1}`, date: "", section, text: b[1].trim(), line, labeled: false });
   });
   return out;
 }

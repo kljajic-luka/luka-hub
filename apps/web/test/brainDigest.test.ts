@@ -9,6 +9,7 @@ describe("Sunday digest card", () => {
       "Revises core.md pr-2026-004 · Accept rewrites that line"
     );
     expect(digestKindLine({ kind: "conflict", type: "principle", prior: { id: "pv-1", text: "", source: "record" } })).toBe("Contradicts record pv-1");
+    expect(digestKindLine({ kind: "revision", type: "principle", prior: { id: "core.md:L10", text: "", source: "core" } })).toBe("Revises core.md line 10");
   });
 });
 

@@ -123,7 +123,7 @@ export function lintBrain(input: LintInput): LintReport {
       });
     }
   }
-  const coreRecords = parseCoreRecords(input.core);
+  const coreRecords = parseCoreRecords(input.core).filter((c) => c.labeled);
   const ids = new Map<string, number>();
   for (const id of [...coreRecords.map((c) => c.id), ...input.records.map((r) => r.id)]) ids.set(id, (ids.get(id) ?? 0) + 1);
   for (const [id, n] of ids) {

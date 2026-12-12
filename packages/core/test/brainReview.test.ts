@@ -75,13 +75,15 @@ const peer = (id: string, overrides: Partial<ResolverPeer> = {}): ResolverPeer =
 });
 
 describe("core records", () => {
-  it("reads every id line with its section and date, and skips lines without an id", () => {
+  it("reads every bullet: id lines with their date, plain bullets by line number", () => {
     const records = parseCoreRecords(CORE);
-    expect(records.map((r) => [r.id, r.date, r.section])).toEqual([
-      ["pr-2026-001", "2026-12", "4. Taste (principle. Yes / No)"],
-      ["pr-2026-004", "2026-12", "4. Taste (principle. Yes / No)"],
-      ["go-2026-002", "2026-09", "3. Goals"]
+    expect(records.map((r) => [r.id, r.date, r.section, r.labeled])).toEqual([
+      ["pr-2026-001", "2026-12", "4. Taste (principle. Yes / No)", true],
+      ["pr-2026-004", "2026-12", "4. Taste (principle. Yes / No)", true],
+      ["core.md:L8", "", "5. Hard no-gos", false],
+      ["go-2026-002", "2026-09", "3. Goals", true]
     ]);
+    expect(records[2]?.text).toBe("$0 extra spend: no new paid API keys.");
     expect(records[0]?.text).toBe("Boring local primitives beat frameworks. Yes: Markdown in git. No: vector DBs.");
   });
 
@@ -128,7 +130,7 @@ describe("Stage 5 resolver (BELIEFMEM)", () => {
       ...["a", "b", "c", "d", "e", "f"].map((n, i) => ({ path: `topics/${n}.md`, title: n, snippet: `about ${n}`, score: -6 + i }))
     ];
     const peers = resolverPeers({ self: { id: "self" }, core: parseCoreRecords(CORE), hits, records });
-    expect(peers.map((p) => p.id)).toEqual(["pr-2026-001", "pr-2026-004", "go-2026-002", "other", "topics/a.md", "topics/b.md", "topics/c.md", "topics/d.md"]);
+    expect(peers.map((p) => p.id)).toEqual(["pr-2026-001", "pr-2026-004", "core.md:L8", "go-2026-002", "other", "topics/a.md", "topics/b.md", "topics/c.md", "topics/d.md"]);
     const prompt = buildResolverPrompt(rec(), peers);
     expect(prompt.user).toContain("[pr-2026-001] (core, confirmed, 2026-12)");
     expect(prompt.user).toContain('His words: "one small slice per session, always"');
@@ -270,7 +272,8 @@ describe("Weekly Diff Digest", () => {
       rec({ id: "pv-local", sensitivity: "local_only", resolution: { class: "CON", target: "pr-2026-004", reason: "" } }),
       rec({ id: "pv-tension", resolution: { class: "TENSION", target: "pr-2026-004", reason: "" } }),
       rec({ id: "pv-rec", resolution: { class: "REV", target: "pv-old" } as never }),
-      rec({ id: "pv-new", yes: "one PR", no: "a rewrite" })
+      rec({ id: "pv-new", yes: "one PR", no: "a rewrite" }),
+      rec({ id: "pv-plain", resolution: { class: "CON", target: "core.md:L8", reason: "" } })
     ];
     const confirmed = [rec({ id: "pv-old", status: "confirmed", title: "Old view", statement: "Big rewrites are fine." })];
     const cards = new Map(buildDigest({ now, records, core: parseCoreRecords(CORE), confirmed }).cards.map((c) => [c.id, c]));
@@ -279,6 +282,9 @@ describe("Weekly Diff Digest", () => {
     expect(cards.get("pv-local")?.needsClick).toBe(true);
     expect(cards.get("pv-tension")?.editsCore).toBeUndefined();
     expect(cards.get("pv-rec")?.prior).toEqual({ id: "pv-old", text: "Old view: Big rewrites are fine.", source: "record" });
+    // A plain core bullet is compared with and shown, but Accept never rewrites it.
+    expect(cards.get("pv-plain")).toMatchObject({ needsClick: true, prior: { id: "core.md:L8", text: "$0 extra spend: no new paid API keys." } });
+    expect(cards.get("pv-plain")?.editsCore).toBeUndefined();
     expect(cards.get("pv-new")).toMatchObject({ kind: "new", needsClick: false, proposed: "I ship one small slice per session. Yes: one PR No: a rewrite" });
   });
 

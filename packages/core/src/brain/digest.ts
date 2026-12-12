@@ -114,7 +114,7 @@ export function buildDigest(opts: {
     const needsClick = Boolean(clash && (core || rec?.status === "confirmed"));
     // Only a cloud-safe REV or CON rewrites a core line; a local-only record never enters the core.
     const editsCore =
-      core && r.sensitivity === "cloud_safe" && (r.resolution?.class === "REV" || r.resolution?.class === "CON") ? core.id : undefined;
+      core?.labeled && r.sensitivity === "cloud_safe" && (r.resolution?.class === "REV" || r.resolution?.class === "CON") ? core.id : undefined;
     return {
       id: r.id,
       kind: kindOf(r),
