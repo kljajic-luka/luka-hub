@@ -131,7 +131,11 @@ class Probe:
             if line[:1] not in (b" ", b"?"):
                 staged.append(name)
             if not path.exists():
-                files[name] = None
+                # A staged addition deleted on disk is absent from HEAD too.
+                # Keep the index notice, but git add on the scratch index
+                # would fail because there is no matching path on either side.
+                if line[:2] != b"AD":
+                    files[name] = None
                 continue
             info = path.stat()
             total += info.st_size

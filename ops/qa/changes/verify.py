@@ -21,6 +21,45 @@ def verify(cwd, private, frozen):
     assert before == integrity(probe)
     git(cwd, "restore", "--staged", "measure/0")
 
+    # AD is present only in the real index. The temporary index starts at HEAD.
+    added = work / "added"
+    added.write_bytes(b"pending\n")
+    git(cwd, "add", "measure/added")
+    added.unlink()
+    before = integrity(probe)
+    canceled = probe.capture()[2]
+    assert canceled["totals"] == [0, 0, 0] and canceled["staged"] == ["measure/added"]
+    assert before == integrity(probe)
+    git(cwd, "restore", "--staged", "measure/added")
+
+    # Replace one line, stage it, then change that same line again.
+    rest = original.split(b"\n", 1)[1]
+    tracked.write_bytes(b"intermediate\n" + rest)
+    git(cwd, "add", "measure/0")
+    tracked.write_bytes(b"latest\n" + rest)
+    before = integrity(probe)
+    partial = probe.capture()
+    assert partial[2]["totals"] == [1, 1, 1] and partial[2]["staged"] == ["measure/0"]
+    row = partial[2]["rows"][0]
+    body = probe.body(partial, row)
+    assert before == integrity(probe)
+    git(cwd, "add", "measure/0")
+    before = integrity(probe)
+    staged = probe.capture()
+    assert staged[2]["rows"] == partial[2]["rows"]
+    assert staged[2]["index"] != partial[2]["index"] and staged[1] != partial[1]
+    assert probe.body(partial, row) == (body if frozen else "stale")
+    assert before == integrity(probe)
+    git(cwd, "restore", "--staged", "measure/0")
+
+    tracked.unlink()
+    before = integrity(probe)
+    deleted = probe.capture()
+    assert deleted[2]["totals"] == [1, 0, original.count(b"\n")]
+    assert deleted[2]["rows"][0][2] == "D"
+    assert len(probe.body(deleted, deleted[2]["rows"][0])) == 64
+    assert before == integrity(probe)
+
     new = work / "prior"
     new.write_bytes(b"line\n"*15)
     tracked.write_bytes(b"before\n")
