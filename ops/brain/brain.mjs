@@ -7,6 +7,8 @@
 //   npm run brain -- install [claude|codex|all]   put the core into the engines' own user files
 //   npm run brain -- uninstall [claude|codex|all] take it out again
 //   npm run brain -- search <words>        BM25 over generated/brain_fts.sqlite
+//   npm run brain -- replay <step> ...     Decision Replay (see ops/brain/replay.mjs)
+//   npm run brain -- health [--write <file>]   the Sunday 3-number health check (see ops/brain/health.mjs)
 //
 // BRAIN_DIR overrides ~/luka-brain; CLAUDE_CONFIG_DIR (default ~/.claude-personal) and
 // CODEX_HOME (default ~/.codex) say where the engines' user files live.
@@ -23,6 +25,8 @@ import {
   searchBrainFts,
   writeCompiledBrain
 } from "../../packages/core/dist/index.js";
+import { healthCommand } from "./health.mjs";
+import { replayCommand } from "./replay.mjs";
 
 const home = os.homedir();
 const brainDir = path.resolve(process.env.BRAIN_DIR || path.join(home, "luka-brain"));
@@ -43,6 +47,14 @@ function printIssues(issues) {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
+if (cmd === "replay") {
+  await replayCommand(rest);
+  process.exit(0);
+}
+if (cmd === "health") {
+  await healthCommand(rest, brainDir);
+  process.exit(0);
+}
 const compiled = await compileBrain(brainDir);
 
 if (cmd === "check" || !cmd) {
@@ -78,5 +90,5 @@ if (cmd === "search") {
   process.exit(0);
 }
 
-console.error(`Unknown command "${cmd}". Use check, compile, install, uninstall or search.`);
+console.error(`Unknown command "${cmd}". Use check, compile, install, uninstall, search, replay or health.`);
 process.exit(2);
