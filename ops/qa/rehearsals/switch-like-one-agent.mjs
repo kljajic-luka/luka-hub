@@ -207,7 +207,8 @@ const brief = async (handoff) => {
 const apiTurn = async (body) => {
   const t0 = performance.now();
   const res = await fetch(`${base}/api/chat/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId, workspaceId: "qa-rhythm", mode: "ask", ...body }) });
-  assert.equal(res.status, 200, await res.clone().text());
+  // Only read the body on a failure: reading it here would wait for the whole turn.
+  if (res.status !== 200) assert.fail(`${res.status}: ${await res.text()}`);
   const marks = { seam: null, start: null, firstModel: null, done: null };
   const decoder = new TextDecoder();
   let buffer = "";
