@@ -15,6 +15,18 @@ final class PageMenuUITests: HubUITestCase {
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", engine)).firstMatch
   }
 
+  /// A tap beside the menu closes it. iOS ignores one that lands while the menu still opens,
+  /// so the tap waits for the menu to settle and is tried again.
+  private func closeMenu(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    for _ in 0..<3 where row.exists {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+      let end = Date().addingTimeInterval(3)
+      while row.exists && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+    }
+    XCTAssertFalse(row.exists, "the menu did not close", file: file, line: line)
+  }
+
   /// The sample thread that waits on a question, with its first option picked.
   private func openCard() {
     launch()
@@ -47,14 +59,12 @@ final class PageMenuUITests: HubUITestCase {
     shot("page-menu-send-and-continue")
 
     // Closed with no choice: nothing is sent, and the button under the menu takes taps again.
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-    wait("the menu to close") { !row.exists }
+    closeMenu(row)
     RunLoop.current.run(until: Date().addingTimeInterval(0.8))
     XCTAssertFalse(receipt.exists, "closing the menu must not send the answer")
     chevron.tap()
     XCTAssertTrue(row.waitForExistence(timeout: 5), "the menu did not open a second time")
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-    wait("the menu to close again") { !row.exists }
+    closeMenu(row)
   }
 
   func test02_aChoiceSendsTheAnswerAndTheLineOpensTheBrief() {
@@ -78,5 +88,11 @@ final class PageMenuUITests: HubUITestCase {
     // The sheet's own web view: tap by position, as the other sheet tests do.
     app.buttons["Close"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     wait("the sheet to close") { !self.app.staticTexts["Brief sent to Antigravity"].exists }
+
+    // Leave no run behind: a thread that changes state reorders the drawer under the next
+    // test's tap.
+    if send.label == "Stop generation" && send.isEnabled { send.tap() }
+    wait("the turn to end", timeout: 30) { self.send.label == "Send message" || self.send.label == "Stop generation" && !self.send.isEnabled || self.send.label == "Stopping generation" }
+    RunLoop.current.run(until: Date().addingTimeInterval(1.5))
   }
 }
