@@ -1,3 +1,4 @@
+import { Reviews, type Selection } from "./uncommitted.js";
 import { CraftLabError, saveCraftTokens, validateCraftSave } from "./craftLab.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
@@ -173,8 +174,6 @@ import {
   discardGitChanges,
   ensureThreadWorktree,
   getBrainSyncStatus,
-  applyGitHunk,
-  reapplyGitPatch,
   getBranchDiff,
   getGitDiff,
   getGitStatus,
@@ -1047,16 +1046,11 @@ export function createAppServer(deps: AppServerDeps) {
     if (workspace.kind !== "repo") {
       throw new HttpError(400, "Git worktree operations are only valid for repo workspaces");
     }
-    let targetDir = workspace.path;
-    if (thread?.worktreePath) {
-      try {
-        const stat = await fs.stat(thread.worktreePath);
-        if (stat.isDirectory()) {
-          targetDir = thread.worktreePath;
-        }
-      } catch {
-        // Fallback to workspace root if worktree was removed
-      }
+    if (thread && thread.workspaceId !== workspace.id) throw new HttpError(409, "Thread belongs to a different workspace.");
+    const targetDir = thread?.worktreePath ?? workspace.path;
+    if (Boolean(thread?.worktreePath) !== Boolean(thread?.worktreeBranch) ||
+        !(await fs.lstat(targetDir).catch(() => null))?.isDirectory()) {
+      throw new HttpError(409, "Checkout unavailable. Reload Changes.");
     }
     return { workspace, thread, targetDir };
   };
@@ -7914,6 +7908,36 @@ export function createAppServer(deps: AppServerDeps) {
     await next();
   });
 
+  const reviews = new Reviews();
+  const selection = ({ workspace, thread, targetDir }: Awaited<ReturnType<typeof resolveRepoGitDir>>): Selection => ({
+    workspaceId: workspace.id, threadId: thread?.id ?? null, root: workspace.path,
+    cwd: targetDir, branch: thread?.worktreeBranch ?? null
+  });
+
+  app.get("/api/git/uncommitted", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const s = selection(await resolveRepoGitDir(c.req.query()));
+    const result = await reviews.summary(s);
+    if (!s.branch) return c.json(result);
+    const targetBranch = await getHeadBranch(s.root);
+    const aheadCommits = await countAheadCommits(s.root, targetBranch, result.head);
+    return c.json({ ...result, targetBranch, aheadCommits });
+  });
+
+  app.get("/api/git/body", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const s = selection(await resolveRepoGitDir(c.req.query()));
+    return c.json(await reviews.body(s, c.req.query("id") ?? "", c.req.query("key") ?? "", c.req.query("whole") === "1"));
+  });
+
+  function checkWrite(s: Selection) {
+    const current = s.threadId && db.getThread(s.threadId);
+    if (!current || current.workspaceId !== s.workspaceId || (current.worktreePath ?? s.root) !== s.cwd ||
+        (current.worktreeBranch ?? null) !== s.branch || current.autoRunId || runs.activeForThread(current.id)) {
+      throw new HttpError(409, "Checkout changed or a run is active. Reload Changes.");
+    }
+  }
+
   app.get("/api/git/status", async (c) => {
     const workspaceId = c.req.query("workspaceId") || undefined;
     const threadId = c.req.query("threadId") || undefined;
@@ -8152,6 +8176,7 @@ export function createAppServer(deps: AppServerDeps) {
 
   app.post("/api/git/discard", async (c) => {
     const body = await readJsonBody<{
+      id: string;
       workspaceId?: string;
       threadId?: string;
       paths?: string[];
@@ -8172,6 +8197,11 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(400, "Thread does not have an isolated edit worktree");
     }
     const status = await discardGitChanges(targetDir, {
+      guard: async () => {
+        const s = selection({ workspace, thread, targetDir });
+        await reviews.guard(s, body.id);
+        checkWrite(s);
+      },
       paths: body.paths,
       all: body.all,
       includeUntracked: body.includeUntracked
@@ -8181,61 +8211,25 @@ export function createAppServer(deps: AppServerDeps) {
 
   // Per-hunk stage, unstage and revert, and Undo for a revert (ADR 0048 D4).
   app.post("/api/git/hunk", async (c) => {
-    const body = await readJsonBody<{
-      workspaceId?: string;
-      threadId?: string;
-      filePath?: string;
-      hunkIndex?: number;
-      hunkHeader?: string;
-      action?: string;
-    }>(c);
-    if (!body.threadId) throw new HttpError(400, "threadId is required");
-    if (!body.filePath || typeof body.hunkIndex !== "number" || !body.hunkHeader) {
-      throw new HttpError(400, "filePath, hunkIndex and hunkHeader are required");
-    }
-    if (body.action !== "stage" && body.action !== "unstage" && body.action !== "revert") {
-      throw new HttpError(400, "action must be stage, unstage or revert");
-    }
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    if (body.action === "revert") {
-      if (runs.activeForThread(body.threadId)) {
-        throw new HttpError(409, "Wait for the active run on this thread to finish before reverting.");
-      }
-      // Like discard: a revert never edits the main checkout, only the thread's own worktree.
-      if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
-        throw new HttpError(400, "Revert works in the thread's own worktree. Switch the thread to Edit first.");
-      }
-    }
-    const res = await applyGitHunk(targetDir, {
-      filePath: body.filePath,
-      hunkIndex: body.hunkIndex,
-      hunkHeader: body.hunkHeader,
-      action: body.action
-    });
-    return c.json({ workspaceId: workspace.id, threadId: thread?.id ?? null, patch: res.patch, ...res.status });
+    const body = await readJsonBody<Parameters<Reviews["apply"]>[1] & { workspaceId?: string; threadId: string }>(c);
+    if (!body.threadId || !body.filePath || !body.hunkHeader || !Number.isInteger(body.hunkIndex) ||
+        !["stage", "unstage", "revert"].includes(body.action)) throw new HttpError(400, "Invalid hunk request.");
+    const s = selection(await resolveRepoGitDir(body));
+    checkWrite(s);
+    return c.json(await reviews.apply(s, body, () => checkWrite(s)));
   });
 
   app.post("/api/git/hunk/undo", async (c) => {
-    const body = await readJsonBody<{ workspaceId?: string; threadId?: string; filePath?: string; patch?: string }>(c);
-    if (!body.threadId || !body.filePath || !body.patch) {
-      throw new HttpError(400, "threadId, filePath and patch are required");
-    }
-    const { workspace, thread, targetDir } = await resolveRepoGitDir({
-      workspaceId: body.workspaceId,
-      threadId: body.threadId
-    });
-    if (!thread?.worktreePath || targetDir !== thread.worktreePath) {
-      throw new HttpError(400, "Thread does not have an isolated edit worktree");
-    }
-    const status = await reapplyGitPatch(targetDir, { filePath: body.filePath, patch: body.patch });
-    return c.json({ workspaceId: workspace.id, threadId: thread.id, ...status });
+    const body = await readJsonBody<{ workspaceId?: string; threadId: string; token: string }>(c);
+    const s = selection(await resolveRepoGitDir(body));
+    checkWrite(s);
+    await reviews.undo(s, body.token, () => checkWrite(s));
+    return c.json({ ok: true });
   });
 
   app.post("/api/git/commit", async (c) => {
     const body = await readJsonBody<{
+      id: string;
       workspaceId?: string;
       threadId?: string;
       message?: string;
@@ -8259,6 +8253,11 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(400, "Thread does not have an isolated edit worktree");
     }
     const result = await commitGitChanges(targetDir, {
+      guard: async () => {
+        const s = selection({ workspace, thread, targetDir });
+        await reviews.guard(s, body.id);
+        checkWrite(s);
+      },
       message: body.message,
       paths: body.paths,
       all: body.all,
