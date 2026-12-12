@@ -97,12 +97,12 @@ Stop here if: local Qwen3.5-9B produces >50% junk candidates or fails verbatim-q
 What changed from the plan (2026-12-12, Luka's answers in the session):
 - Runtime: `llama-server` with the Qwen3.5-9B Q4_K_M GGUF, not `mlx-lm`. Measured on the mini: 16 GB, about 8 GB free, `whisper-server` on demand; `llama-server` 1.1.1 and the 5.3 GB GGUF were already there, `mlx_lm` was not. It runs on a unix socket in `.hub/`, 8K context per chunk (32K cap), thinking off, stops after 2 idle minutes, and shares one `LocalComputeLock` with whisper.
 - Provisional records live in `~/luka-brain/topics/provisional/` (one file each), `local_only` ones in `private/provisional/` (git-ignored, never compiled). The compile adds the cloud-safe ones to `brain_fts` and the manifest only.
-- A thread becomes `brainstorm` by itself when its first turn is dictated in Ask mode; the Brainstorm command in the palette and Mac menu (and "Not a walk" on the card) flips it. The web composer sends each turn's provenance: dictated `owner_voice`, typed `owner_text`, a paste of 280+ characters `third_party`.
+- A thread becomes `brainstorm` by itself when its first turn is dictated, in any mode (Luka's call after the build showed `HUB_ALWAYS_EDIT` makes every thread Edit; he always runs with full permissions); the Brainstorm command in the palette and Mac menu (and "Not a walk" on the card) flips it. The web composer sends each turn's provenance: dictated `owner_voice`, typed `owner_text`, a paste of 280+ characters `third_party`.
 - `decision` records are never auto-filed (they stay one tap away on the card): on the first real walks all 3 junk candidates were one-off project calls, which ADR 0042 decision 4 keeps in repo ADRs.
 - Each filing, revert and expiry is its own local commit on the brain's current branch, path-limited so Luka's own unsaved edits stay out. The hub never pushes the brain.
 - `brain_fts` itself (planned here) came with Slice 1.
 
-Gate: 5 real walks (the dictated notes in the hub voice store, grouped by thread) through the final prompt: 9 candidates, every quote verified at 100%, 0 rejected. My read is 3 of 9 junk (all `decision`, none auto-filed now); Luka grades them (thread outputs, `say-back-real-walks.md`).
+Gate: 5 real walks (the dictated notes in the hub voice store, grouped by thread) through the final prompt: 9 candidates, every quote verified at 100%, 0 rejected. My read is 3 of 9 junk (all `decision`, none auto-filed now). Luka's grade (2026-12-12): under half junk, go on to Slice 3.
 
 Found for later slices:
 - The Say-Back starts on a tap ("Wrap up the walk"). Starting it by itself needs an end-of-walk signal (idle time after the last spoken turn, or the phone locking).
@@ -156,7 +156,7 @@ Stop here if: alignment clears >=75-80%, weekly review stays <=4 minutes, and li
 |---|---|---|---|---|
 | 0 | Done 2026-12-10 | `docs/second-brain-decisions` | Merged from `chore/rescue-leftover-work` | Report imported (`P01`-`P14`), primary terms verified, 6 rounds / 17 answers recorded in ADR 0042, design/seed doc, 5-slice plan, Slice 1 kickoff, `~/luka-brain` untouched |
 | 1 | Built 2026-12-12; gate waived by Luka | `feat/claude-guard-codex-adapter-3` (unified workspace kickoff slice 3) | luka-brain #3 + this PR | Core brain, `STATE.md` split, sanitizer, `private/` block, `<user_memory_data>`, killed ideas, Claude opt-outs; plus the compile step and `brain_fts` (ADR 0051 decision 5) and the `MEMORY.md` import. Replay: +3.7pp, not +15pp |
-| 2 | Built 2026-12-12; gate pending Luka's grade | `feat/second-brain-slice-2-capture` | this PR | Local Qwen3.5-9B on `llama-server`, Stages 0/1/3/4, `brainstorm` threads + turn provenance, 3-part Say-Back, up to 3 provisional records (21 days, one-commit revert), provisional records in `brain_fts`. 5 real walks: 9 candidates, quotes 100% verified |
+| 2 | Done 2026-12-12; gate cleared (Luka: under half junk) | `feat/second-brain-slice-2-capture` | #183 | Local Qwen3.5-9B on `llama-server`, Stages 0/1/3/4, `brainstorm` threads + turn provenance, 3-part Say-Back, up to 3 provisional records (21 days, one-commit revert), provisional records in `brain_fts`. 5 real walks: 9 candidates, quotes 100% verified |
 | 3 | Pending | - | - | Brainstorm mode prompt, Stage 5 BELIEFMEM resolver, Sunday lint + <=7-card Weekly Diff Digest |
 | 4 | Pending | - | - | Claude `--append-system-prompt-file` + compact hook + `MEMORY.md` migration, Antigravity `AGENTS.md`, Grok-Safe Pack, targeted CLI denies + `source_trust` |
 | 5 | Pending | - | - | 40-case blind paired McNemar replay, `had_preference_correction` + CUSUM, `brain_hits` + `docs/LESSONS.md` cap |

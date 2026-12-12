@@ -56,11 +56,10 @@ export interface BrainCaptureOptions {
 }
 
 /**
- * A thread becomes a brainstorm by itself when its first turn is dictated; the Brainstorm
- * command and "Not a walk" flip it either way. Luka chose "first turn dictated in Ask mode"
- * (2026-12-12), but the hub runs every thread in Edit (`HUB_ALWAYS_EDIT`, on by default) and all
- * his real walks were Edit threads in the hub repo, so the mode can't tell a walk apart; the
- * mode condition is dropped pending his confirmation. Auto-run threads never become one.
+ * A thread becomes a brainstorm by itself when its first turn is dictated, in any mode; the
+ * Brainstorm command and "Not a walk" flip it either way. Mode is no signal: Luka runs every
+ * thread with full permissions (`HUB_ALWAYS_EDIT`), and all his real walks were Edit threads
+ * (his call, 2026-12-12). Auto-run threads never become one.
  */
 export function shouldStartAsBrainstorm(
   thread: Pick<ThreadRecord, "threadKind" | "autoRunId">,

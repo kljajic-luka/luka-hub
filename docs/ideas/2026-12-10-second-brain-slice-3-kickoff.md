@@ -11,7 +11,7 @@ You are building Slice 3 of the personal second brain in the Luka AI Hub. One se
 
 ## Preflight (stop and tell Luka if a step fails)
 
-1. `git fetch origin && git log origin/main --oneline | head -5` shows the squash commit of second brain Slice 2 ("local capture, Say-Back and provisional records"). `npm run brain -- check` prints no error. Luka has graded the Slice 2 candidates (thread output `say-back-real-walks.md`); if more than half were junk, stop: the plan says tighten the prompt first.
+1. `git fetch origin && git log origin/main --oneline | head -5` shows the squash commit of second brain Slice 2 ("local capture, Say-Back and provisional records"). `npm run brain -- check` prints no error. Luka graded the Slice 2 candidates on 2026-12-12: under half junk, gate cleared.
 2. Check `git branch --show-current` (the hub names the branch); never commit on `main`.
 3. In a hub worktree, link `node_modules/@luka-ai-hub/{core,server,web}` to `../../packages/core`, `../../apps/server`, `../../apps/web`, run `npm run build`, then `npm run typecheck`.
 4. `ls ~/luka-brain/topics/provisional` (the records Slice 2 filed from real walks, if any) and `which llama-server`.
