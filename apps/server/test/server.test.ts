@@ -1745,42 +1745,47 @@ describe("HTTP/SSE Hono server", () => {
       expect(db.getThread(thread.id)?.agentSessions.antigravity).toBe("agy-conv-1");
     });
 
-    it("hands off across agents: compiles the deterministic ledger, switches activeAgent, injects the brief", async () => {
+    it("hands off across agents: moves the thread, keeps both sessions, and the next turn goes through the seam (ADR 0057)", async () => {
       const { switchCapacity, claudeRequests, agyRequests, db, thread, baseUrl } = await setup();
       // A stale Claude session from earlier in the thread must not swallow the handoff brief.
       db.updateThread(thread.id, {
         agentSessions: { ...db.getThread(thread.id)!.agentSessions, claude: "claude-stale" }
       });
       const agyCallsBefore = agyRequests.length;
+      const messagesBefore = db.listMessages(thread.id).length;
 
       const res = await switchCapacity({ targetAgent: "claude", model: "sonnet", effort: "high" });
       expect(res.status).toBe(200);
       const body = (await res.json()) as SwitchBody;
       expect(body.switchType).toBe("cross_agent");
       expect(body.fromAgent).toBe("antigravity");
-      expect(body.summary).toContain("Build the switcher");
       expect(body.thread.activeAgent).toBe("claude");
-      expect(body.thread.agentSessions.antigravity).toBeUndefined();
-      expect(body.thread.agentSessions.claude).toBeUndefined();
-      expect(body.thread.compactedSummary).toContain("Build the switcher");
-      expect(body.message?.role).toBe("system");
-      expect(body.message?.metadata.compacted).toBe(true);
+      // Nothing is compacted and no session is wiped: the engine left behind can be returned to.
+      expect(body.summary).toBeNull();
+      expect(body.message).toBeNull();
+      expect(body.thread.agentSessions.antigravity).toBe("agy-conv-1");
+      expect(body.thread.compactedSummary ?? null).toBeNull();
+      expect(db.listMessages(thread.id)).toHaveLength(messagesBefore);
+      expect(db.handoffs.cursor(thread.id, "antigravity")?.cliSessionId).toBe("agy-conv-1");
       expect(body.account?.agent).toBe("claude");
       expect(db.getThread(thread.id)?.modelSelections?.claude).toMatchObject({ model: "sonnet", effort: "high" });
       expect(claudeRequests).toHaveLength(0);
-      // Neither agent was called to compile the ledger.
       expect(agyRequests.length).toBe(agyCallsBefore);
 
-      await fetch(`${baseUrl}/api/chat`, {
+      const turn = await fetch(`${baseUrl}/api/chat`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt: "Continue" })
       });
+      expect(((await turn.json()) as { handoff?: { syncMode: string; decisionReason: string } }).handoff)
+        .toMatchObject({ syncMode: "fresh_ledger", decisionReason: "no_cursor_session" });
       const next = claudeRequests.at(-1)!;
       expect(next.prompt).toBe("Continue");
       expect(next.conversationId).toBeUndefined();
       expect(next.context).toContain("=== COMPACTED SESSION HANDOFF ===");
       expect(next.context).toContain("Build the switcher");
+      expect(next.context).toContain("Antigravity replied:\nagy turn");
+      expect(db.getThread(thread.id)?.agentSessions).toMatchObject({ antigravity: "agy-conv-1", claude: "claude-sess-new" });
     });
   });
 

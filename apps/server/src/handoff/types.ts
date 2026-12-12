@@ -49,13 +49,28 @@ export interface VerificationReceipt {
   turnSeq: number;
 }
 
+export interface LastExchange {
+  agent: string | null;
+  user: string;
+  assistant: string;
+  failed?: boolean;
+  /** The turn file that holds both in full. */
+  pointer?: string;
+}
+
 export interface LivingHandoffLedger {
   goal: string;
   git: GitHandoffTruth;
+  /** Every answered card, oldest first. */
   pinnedDecisions: string[];
+  /** How many of `pinnedDecisions` each card-carrying reply holds, oldest first. Ledgers stored before ADR 0057 have none. */
+  decisionGroups?: number[];
   verification: VerificationReceipt[];
   pointers: HandoffPointer[];
+  /** Short digests, newest first. */
   recentTurns: { user: string; assistant: string }[];
+  /** The newest finished exchange in full (ADR 0057 decision 1). Ledgers stored before it have none. */
+  lastExchange?: LastExchange;
   lastError?: { text: string; pointer?: HandoffPointer };
   synthesisStatus: "deterministic_only";
 }
@@ -82,6 +97,11 @@ export interface HandoffSeamPayload {
   pointerManifestPath: string;
   suggestedIntent: HandoffIntentMode;
   intent: HandoffIntentMode;
+}
+
+/** What `turns/handoff_NNNN.json` holds: the seam, and the full brief a refused resume falls back to. */
+export interface StoredHandoffSeam extends HandoffSeamPayload {
+  freshFallbackMarkdown?: string;
 }
 
 export interface SemanticDeltaExtractor {

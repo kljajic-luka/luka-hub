@@ -284,6 +284,7 @@ export class CodexAdapter implements AgentAdapter {
         serviceName: "luka_hub"
       };
       let context = req.context;
+      let resumedFresh = false;
       let thread: HubThread | undefined;
       if (req.conversationId && !ephemeral) {
         try {
@@ -296,6 +297,7 @@ export class CodexAdapter implements AgentAdapter {
         } catch (err) {
           if (!req.resumeFallbackContext) throw err;
           context = req.resumeFallbackContext;
+          resumedFresh = true;
         }
       }
       if (!thread) {
@@ -304,7 +306,7 @@ export class CodexAdapter implements AgentAdapter {
       }
       threadId = thread.id;
       turnState.threadModel = thread.model ?? model;
-      emit({ type: "start", agent, conversationId: threadId, model: thread.model ?? model, raw: { thread } });
+      emit({ type: "start", agent, conversationId: threadId, model: thread.model ?? model, raw: { thread }, ...(resumedFresh ? { resumedFresh } : {}) });
 
       const turn = (await server.request("turn/start", {
         threadId,
