@@ -2650,3 +2650,24 @@ describe("Claude guard (ADR 0051 decision 4)", () => {
     expect(asked).toEqual(["t1"]);
   });
 });
+
+it("protects the Claude handoff and refuses a signed-out turn before accepting its message", async () => {
+  const { ClaudeConnection } = await import("../src/claudeConnection.js");
+  const connection = new ClaudeConnection({ home: "/fixture", bin: "unused", dir: "/invalid", stateDir: "/fixture" });
+  const { baseUrl, db } = await startTestServer({ connection });
+  const endpoint = baseUrl + "/api/accounts/claude/connection";
+  const post = (origin: string) => fetch(endpoint, { method: "POST", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ owner: crypto.randomUUID(), action: "status" }) });
+  expect((await post("https://other.invalid")).status).toBe(403);
+  const response = await post(baseUrl);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual({ state: "unknown" });
+  const { workspaces } = await (await fetch(baseUrl + "/api/workspaces")).json();
+  const thread = db.createThread({ workspaceId: workspaces[0].id, title: "Personal", activeAgent: "claude" });
+  for (const route of ["/api/chat", "/api/chat/stream"]) {
+    const res = await fetch(baseUrl + route, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id, agent: "claude", prompt: "fixture" }) });
+    expect(res.status).toBe(409);
+    expect(db.listMessages(thread.id)).toHaveLength(0);
+  }
+});

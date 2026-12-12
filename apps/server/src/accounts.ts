@@ -205,6 +205,7 @@ export interface AccountsServiceOptions {
   realHome?: string;
   /** Opens the sign-in script in a Terminal window. */
   openSignIn?: (scriptPath: string) => Promise<void>;
+  claudeScope?: () => Promise<string | null>;
   claudeBin?: string;
   claudeEnv?: () => NodeJS.ProcessEnv;
   claudeUsage?: (bin: string, env: NodeJS.ProcessEnv) => Promise<ClaudeRateLimitSnapshot>;
@@ -771,6 +772,7 @@ export class AccountsService {
   private window: WindowCheck | null = null;
 
   private async claudeIdentity() {
+    if (this.opts.claudeScope) return this.opts.claudeScope();
     const env = this.opts.claudeEnv?.();
     if (!env || env.ANTHROPIC_API_KEY || !env.CLAUDE_CONFIG_DIR || claudeConfigIsolationError(env.CLAUDE_CONFIG_DIR)) return null;
     const response = await this.run(this.opts.claudeBin ?? "claude", ["auth", "status", "--json"], personalEnv(env));

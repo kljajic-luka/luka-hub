@@ -2009,3 +2009,15 @@ export async function brainDigestAction(id: string, action: "accept" | "edit" | 
 export async function undoBrainDigestAction(actionId: string): Promise<DigestView> {
   return apiJson("/api/brain/digest/undo", { method: "POST", body: JSON.stringify({ actionId }) });
 }
+
+export type ClaudeStatus = {
+  state: "unavailable" | "ready" | "confirm" | "missing" | "blocked" | "waiting" | "unknown";
+  id?: string; url?: string; sent?: boolean; expires?: number; email?: string; failure?: string;
+};
+
+export function claudeConnection(owner: string, action: string, id?: string, value?: string) {
+  return apiJson<ClaudeStatus>("/api/accounts/claude/connection", {
+    method: "POST", cache: "no-store", referrerPolicy: "same-origin", redirect: "error", signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ owner, action, id, value })
+  });
+}

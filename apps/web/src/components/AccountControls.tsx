@@ -1,3 +1,4 @@
+import { ClaudeRecovery } from "./ClaudeConnection.tsx";
 import * as Popover from "@radix-ui/react-popover";
 import { Brain, Check, ChevronDown, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -570,6 +571,7 @@ export function AccountUsageList({
               );
             })
           )}
+          {snap.agent === "claude" && <ClaudeRecovery place="usage" />}
           <ResetCheck snap={snap} apply={apply} />
           {snap.agent === "claude" && snap.quota.source !== "none" && (
             <p className="mt-1.5 text-caption leading-snug text-fg-3">{snap.quota.note}</p>
