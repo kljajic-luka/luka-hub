@@ -31,8 +31,13 @@ final class HomeUITests: HubUITestCase {
     idle(1)
     print("F5-PROOF project \(probe.label)")
     shot("home-project-sheet")
-    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Release checklist")).firstMatch
-    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    // The drawer has a row with the same title, off screen: take the one inside the sheet.
+    let sheetTop = probe.frame.minY
+    let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Release checklist"))
+    XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+    guard let row = rows.allElementsBoundByIndex.first(where: { $0.frame.minY > sheetTop && $0.frame.minX >= 0 && $0.frame.width > 0 }) else {
+      return XCTFail("no Release checklist row inside the project sheet")
+    }
     row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
     wait("the thread to open and the sheet to go") { self.field.exists && !probe.exists }
     XCTAssertTrue(app.webViews.buttons["Release checklist"].exists)
