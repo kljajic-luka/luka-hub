@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global console, fetch, process, setTimeout, performance, TextDecoder, Buffer */
+/* global console, fetch, process, setTimeout, performance, TextDecoder */
 /**
  * Rehearsal of "Codex starts ahead" (agents plan, slice b2; ADR 0057) on a scratch hub.
  *
