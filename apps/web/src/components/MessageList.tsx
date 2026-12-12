@@ -572,7 +572,7 @@ const MessageRow = memo(function MessageRow({
       {outputs.length > 0 && (
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {outputs.map((out) => (
-            <OutputCard key={out.id} output={out} onOpen={onOpenOutput} />
+            <OutputCard key={out.relPath} output={out} onOpen={onOpenOutput} />
           ))}
         </div>
       )}

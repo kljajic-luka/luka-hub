@@ -655,11 +655,29 @@ export function getOutputContentUrl(id: string): string {
   return `/api/outputs/${encodeURIComponent(id)}/content`;
 }
 
+function notifyMissing(id: string) {
+  window.dispatchEvent(new CustomEvent("hub-output-missing", { detail: id }));
+}
+
+// Image errors do not expose the HTTP status. Check before treating a decode
+// failure as deletion. HEAD also guards iframe and download-only previews.
+export async function outputAvailable(id: string): Promise<boolean> {
+  try {
+    const res = await fetch(getOutputContentUrl(id), { method: "HEAD", headers: buildHeaders(), cache: "no-store" });
+    if (res.status === 404) notifyMissing(id);
+    return res.status !== 404;
+  } catch {
+    return true; // A network failure is not evidence that the file disappeared.
+  }
+}
+
 export async function fetchOutputText(id: string): Promise<string> {
   const token = getSavedToken();
   const res = await fetch(getOutputContentUrl(id), {
+    cache: "no-store",
     headers: token ? { authorization: `Bearer ${token}` } : undefined
   });
+  if (res.status === 404) notifyMissing(id);
   if (!res.ok) {
     throw new ApiError(res.status, await readErrorText(res));
   }

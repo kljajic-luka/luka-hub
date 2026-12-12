@@ -195,6 +195,8 @@ export interface RetroReceipt {
 export type RunOutputKind = "image" | "mockup" | "report" | "file";
 
 export interface RunOutputRecord {
+  generating?: boolean;
+  missing?: boolean;
   id: string;
   runId: string;
   workspaceId: string;
@@ -1216,6 +1218,7 @@ export interface StreamEvent {
     | "tool"
     | "todos"
     | "context"
+    | "outputs"
     | "git_dirty"
     | "narration"
     | "pending"

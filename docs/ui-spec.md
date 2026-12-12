@@ -334,7 +334,9 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Answered:** the card collapses to one line, "You chose: Device time zone · Widget · 7:07 PM", with every question and answer in its tooltip and accessible name.
 - **Plan approval** (`KickoffPlanCard`): while waiting it has the same ring and strip and reads "First plan · Waiting for your approval". ⏎ starts building and Esc goes to the composer. It's the target of a Needs-you jump once its questions are answered.
 - The reply text is built in one place (`utils/questionCard.ts#formatAnswerReply`). The menu bar's one-click answer (`menuAnswerTurn`) is pinned to it by a test.
-- **Not built yet:** "generating" and "missing" states on the file card (outputs only arrive when a run ends), and number keys on the approval card.
+- **File cards** in the thread and Files list show “Generating” when a tool names a safe destination in this run’s output folder or a scan finds the file. Only the title shimmers, and it stays still under Reduce Motion. Image cards reserve the preview and reports reserve three lines. A run snapshot includes pending files. Completion, failure and Stop replace them by relative path with indexed files and drop unwritten ones.
+- **Unavailable files** show a muted, struck-through title and “File is missing” if the file has gone from disk. Loading a 404 updates both lists. Generating and missing cards have no preview, copy or feedback action. Deleting through the hub removes the card altogether.
+- **Not built yet:** number keys on the approval card.
 - **Proof:** `ops/qa/scripts/question-card.mjs` answers a two-question card with the keyboard alone and checks that the height holds, the record line, Esc and type-to-steer, and the 44 pt rows at 390.
 
 ### Composer: queue, steer, stop (ADR 0048 C6, report 5.5)
