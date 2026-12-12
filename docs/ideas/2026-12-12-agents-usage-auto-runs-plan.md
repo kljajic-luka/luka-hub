@@ -154,6 +154,21 @@ One slice per session and pull request. Each ends with the kickoff prompt for th
 | e. Engine chain and failover | Section 8 | A rehearsed quota wall moves a run to the next seat in the same worktree and the gate still holds; an all-out queue restarts after the reset | Failover weakens any part of the proof, review or fencing |
 | f. Keep-warm, if justified | Section 9 | The smoke tests are recorded; keep-warm is enabled or parked per engine with the numbers behind it | A smoke test fails or the 3% gate is not met (then park with a reopen trigger) |
 
+### Model and effort per slice
+
+Luka chose these on 2026-12-12 (six answers). A session cannot change its own model, so Luka sets both before he pastes a kickoff, and every kickoff names them on its first line.
+
+| Slice | Model | Effort | Why |
+|---|---|---|---|
+| a. Start tells the truth | Fable 5.2 | high | Mostly interface, plus careful edits in the large runner file. The spec is file-level, so high is enough. |
+| b. Switch like one agent | Fable 5.2 | xhigh | The core of the first problem: budgets, warm gates, evals and a native menu. |
+| c. Measure and clock | Opus 5.5 | high | Well-specified server work with clear tests. Saves the heavier model for the interface slices. |
+| d. Guards | Fable 5.2 | high | Hints that must stay calm, and a re-run that must not repeat a step. |
+| e. Engine chain and failover | Fable 5.2 | xhigh | The riskiest slice: it works beside proof, review and fencing. |
+| f. Keep-warm, if justified | Opus 5.5 | high | Measuring, a small capped feature and one decision card. |
+
+A session that finds itself on another model or effort says so in its first reply and goes on; it does not stop for it. If a slice proves harder than its row assumed, the session asks Luka before the next slice whether to raise that slice's row.
+
 ### Progress
 
 Each slice ticks its own line in its pull request.
@@ -311,6 +326,8 @@ The architecture sections above are the spec. Each session starts with the check
 Every kickoff has this shape. The session that finishes one slice fills it for the next.
 
 ```text
+Model and effort for this session: <the slice's row under "Model and effort per slice">. Set both before sending this.
+
 Run slice <letter> of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("<name>").
 
 Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
@@ -328,6 +345,8 @@ Slice f ends with "All six slices are finished. Status: Finalized." and no kicko
 ### Slice a
 
 ```text
+Model and effort for this session: Fable 5.2, high. Set both before sending this.
+
 Run slice a of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Start tells the truth").
 
 Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
