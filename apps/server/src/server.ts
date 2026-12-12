@@ -350,6 +350,7 @@ export interface AppServerDeps {
   /** Override 7-day retention for `.hub/voice/` recordings (mainly for tests). */
   voiceRetentionMs?: number;
   /** Subscription usage + model/thinking pickers (Claude Code, Antigravity). */
+  connection?: import("./claudeConnection.js").ClaudeConnection;
   accounts?: AccountsService;
   /** Mac mini watch loop + morning brief (ADR 0024). Absent: the brief is off on this hub. */
   watch?: WatchService;
@@ -2205,6 +2206,12 @@ export function createAppServer(deps: AppServerDeps) {
     return c.json(decision);
   });
 
+  async function checkClaude(agent: string) {
+    if (agent === "claude" && deps.connection && !await deps.connection.allowed()) {
+      throw new HttpError(409, "Check your personal Claude sign-in in Usage.");
+    }
+  }
+
   app.post("/api/chat", async (c) => {
     const body = await readJsonBody<{
       agent?: string;
@@ -2262,6 +2269,7 @@ export function createAppServer(deps: AppServerDeps) {
         skipMentions: Boolean(handoffIntent || handoffOverride !== undefined || body.explicitTarget)
       });
       if (personaTarget && personaTarget.engine !== "grok") {
+        await checkClaude(personaTarget.engine);
         const turn = await startPersonaChatTurn({
           workspace,
           store,
@@ -2307,6 +2315,7 @@ export function createAppServer(deps: AppServerDeps) {
           personaTarget || handoffIntent || handoffOverride !== undefined || body.explicitTarget
         )
       });
+      await checkClaude(route.agentId);
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
@@ -2749,6 +2758,7 @@ export function createAppServer(deps: AppServerDeps) {
         skipMentions
       });
       if (personaTarget && personaTarget.engine !== "grok") {
+        await checkClaude(personaTarget.engine);
         const turn = await startPersonaChatTurn({
           workspace,
           store,
@@ -2779,6 +2789,7 @@ export function createAppServer(deps: AppServerDeps) {
         agentHealth: buildAgentRouteHealth(workspace.id),
         skipGrokMentionOverride: Boolean(personaTarget) || skipMentions
       });
+      await checkClaude(route.agentId);
       const adapter = adapterMap.get(route.agentId);
       if (!adapter) {
         throw new HttpError(404, `Unknown agent: ${route.agentId}`);
@@ -7254,6 +7265,26 @@ export function createAppServer(deps: AppServerDeps) {
     if (!isAccountAgent(value)) throw new HttpError(404, `No subscription account for agent: ${value}`);
     return value;
   }
+
+  app.post("/api/accounts/claude/connection", async c => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    if (!deps.connection) return c.json({ state: "unavailable" });
+    const origin = c.req.header("origin");
+    const host = c.req.header("host");
+    const local = /^(localhost|127[.]0[.]0[.]1|\[::1\])(:\d+)?$/.test(host ?? "");
+    if (!host || !(origin === "https://" + host || (local && origin === "http://" + host)) ||
+        (!local && c.get("auth").authMethod === "open") || !c.req.header("content-type")?.startsWith("application/json")) {
+      return c.json({ state: "unknown" }, 403);
+    }
+    try {
+      const { owner, action, value, id } = await c.req.json();
+      if (typeof owner !== "string" || !/^[a-f0-9-]{36}$/.test(owner)) return c.json({ state: "unknown" }, 400);
+      return c.json(await deps.connection.act(owner, action, value, id));
+    } catch {
+      return c.json({ state: "unknown" }, 400);
+    }
+  });
 
   app.get("/api/accounts", async (c) => {
     return c.json({ accounts: await requireAccounts().snapshots() });

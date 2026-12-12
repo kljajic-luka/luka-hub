@@ -4,6 +4,10 @@ Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7)
 
 ## 2026-12-12 (moved by measure and clock)
 
+- **Codex starts ahead (2026-12-12, `feat/codex-starts-ahead`)** Agents plan slice b2, ADR 0057. The next turn's own child waits, checked. Request to engine start 79 to 121 ms, was 1.4 s.
+
+## 2026-12-12 (moved by Claude reconnect)
+
 - **Quota kickoff (2026-12-12, `fix/claude-clock`)** ADR 0059 restores opt-in starts on Claude, dedicated Codex Plus and active Gemini. Auto-runs use remaining quota until exhausted.
 
 ## 2026-12-12 (moved by Changes slice 3)
