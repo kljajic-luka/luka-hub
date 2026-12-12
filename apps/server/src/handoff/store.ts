@@ -5,7 +5,7 @@ import type { AgentSessionCursor, HandoffAgent, HandoffSeamPayload, LivingHandof
 export const HANDOFF_SCHEMA = `
   CREATE TABLE IF NOT EXISTS agent_session_cursors (
     thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    agent_key TEXT NOT NULL CHECK (agent_key IN ('claude', 'antigravity')),
+    agent_key TEXT NOT NULL CHECK (agent_key IN ('claude', 'antigravity', 'codex')),
     cli_session_id TEXT NOT NULL,
     last_seen_turn_seq INTEGER NOT NULL,
     last_seen_message_id TEXT,

@@ -829,31 +829,52 @@ export class HubDatabase {
 
   /**
    * Older databases only allow `brain` and `repo`; the Scratch project (ADR 0048 B4) needs
-   * `scratch`. SQLite can't change a CHECK constraint, so the table is rebuilt the way SQLite
-   * documents it: foreign keys off, copy every row into a table with the new rule (built from
-   * the stored schema, so added columns survive), swap the names, check the keys, keys back on.
+   * `scratch`.
    */
   private widenWorkspaceKinds(): void {
+    this.widenCheck(
+      "workspaces",
+      /CHECK\s*\(\s*kind\s+IN\s*\(\s*'brain'\s*,\s*'repo'\s*\)\s*\)/i,
+      "CHECK(kind IN ('brain', 'repo', 'scratch'))"
+    );
+  }
+
+  /** Older databases keep handoff cursors for Claude and Antigravity only; Codex (kickoff slice 2) needs its own. */
+  private widenHandoffAgents(): void {
+    this.widenCheck(
+      "agent_session_cursors",
+      /CHECK\s*\(\s*agent_key\s+IN\s*\(\s*'claude'\s*,\s*'antigravity'\s*\)\s*\)/i,
+      "CHECK (agent_key IN ('claude', 'antigravity', 'codex'))"
+    );
+  }
+
+  /**
+   * SQLite can't change a CHECK constraint, so the table is rebuilt the way SQLite documents
+   * it: foreign keys off, copy every row into a table with the new rule (built from the stored
+   * schema, so added columns survive), swap the names, check the keys, keys back on. Indexes on
+   * the table are dropped with it, so callers re-create them afterwards (`CREATE INDEX IF NOT EXISTS`).
+   */
+  private widenCheck(table: string, oldRule: RegExp, newRule: string): void {
     const row = this.db
-      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'`)
-      .get() as { sql?: string } | undefined;
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
+      .get(table) as { sql?: string } | undefined;
     const sql = row?.sql ?? "";
-    const oldRule = /CHECK\s*\(\s*kind\s+IN\s*\(\s*'brain'\s*,\s*'repo'\s*\)\s*\)/i;
     if (!oldRule.test(sql)) return;
+    const widened = `${table}_widened`;
     const createNew = sql
-      .replace(oldRule, "CHECK(kind IN ('brain', 'repo', 'scratch'))")
-      .replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?["`]?workspaces["`]?/i, "CREATE TABLE workspaces_widened");
+      .replace(oldRule, newRule)
+      .replace(new RegExp(`^CREATE TABLE\\s+(?:IF NOT EXISTS\\s+)?["\`]?${table}["\`]?`, "i"), `CREATE TABLE ${widened}`);
     this.db.exec("PRAGMA foreign_keys = OFF;");
     try {
       this.db.exec("BEGIN IMMEDIATE;");
       try {
-        this.db.exec("DROP TABLE IF EXISTS workspaces_widened;");
+        this.db.exec(`DROP TABLE IF EXISTS ${widened};`);
         this.db.exec(createNew);
-        this.db.exec("INSERT INTO workspaces_widened SELECT * FROM workspaces;");
-        this.db.exec("DROP TABLE workspaces;");
-        this.db.exec("ALTER TABLE workspaces_widened RENAME TO workspaces;");
+        this.db.exec(`INSERT INTO ${widened} SELECT * FROM ${table};`);
+        this.db.exec(`DROP TABLE ${table};`);
+        this.db.exec(`ALTER TABLE ${widened} RENAME TO ${table};`);
         const broken = this.db.prepare("PRAGMA foreign_key_check").all();
-        if (broken.length > 0) throw new Error(`workspaces rebuild broke ${broken.length} foreign key(s)`);
+        if (broken.length > 0) throw new Error(`${table} rebuild broke ${broken.length} foreign key(s)`);
         this.db.exec("COMMIT;");
       } catch (err) {
         this.db.exec("ROLLBACK;");
@@ -1064,6 +1085,7 @@ export class HubDatabase {
 
     // The finding queue & outcome ledger for auto-runs (ADR 0032, slices 2, 5 & 6).
     this.db.exec(HANDOFF_SCHEMA);
+    this.widenHandoffAgents();
     this.db.exec(THREAD_STATE_SCHEMA);
     this.db.exec(THREAD_STATUS_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);

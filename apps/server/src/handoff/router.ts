@@ -17,7 +17,7 @@ export function chooseHandoffSyncMode(input: {
   const fresh = (decisionReason: string) => ({ syncMode: "fresh_ledger" as const, decisionReason });
   const { cursor } = input;
   if (input.intentMode === "critique") return fresh("critique_requires_fresh");
-  if (input.toAgent !== "claude") return fresh("antigravity_requires_fresh");
+  if (input.toAgent !== "claude") return fresh(`${input.toAgent}_requires_fresh`);
   if (!cursor?.cliSessionId) return fresh("no_cursor_session");
   if (cursor.sessionCompacted) return fresh("session_compacted");
   if (input.gitBranchChangedOrReset) return fresh("git_branch_changed_or_reset");

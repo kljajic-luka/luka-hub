@@ -7442,7 +7442,7 @@ export function createAppServer(deps: AppServerDeps) {
     if (!thread) throw new HttpError(404, "Unknown thread");
     refuseAutoRunThread(thread.id, "previewing a handoff");
     const to = c.req.query("to");
-    if (!isHandoffAgent(to)) throw new HttpError(400, "to must be claude or antigravity");
+    if (!isHandoffAgent(to)) throw new HttpError(400, "to must be claude, antigravity or codex");
     const intent = readHandoffIntent(c.req.query("intent"));
     const { workspace } = resolveWorkspaceContext(thread.workspaceId);
     const prepared = await prepareHandoff({
@@ -7544,7 +7544,7 @@ export function createAppServer(deps: AppServerDeps) {
       const targetAgent = typeof body.targetAgent === "string" ? body.targetAgent.trim() : "";
       if (!targetAgent) throw new HttpError(400, "targetAgent is required");
       if (!isAccountAgent(targetAgent)) {
-        throw new HttpError(400, `Capacity switch supports claude and antigravity, not: ${targetAgent}`);
+        throw new HttpError(400, `Capacity switch supports claude, antigravity and codex, not: ${targetAgent}`);
       }
       if (!deps.adapters.some((a) => a.id === targetAgent)) {
         throw new HttpError(400, `Agent is not configured on this hub: ${targetAgent}`);
