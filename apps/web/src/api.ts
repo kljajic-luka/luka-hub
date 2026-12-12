@@ -368,7 +368,7 @@ export async function compactThreadSession(
 }
 
 export function fetchHandoffPreview(
-  id: string, to: "claude" | "antigravity", intent: HandoffIntentMode, signal?: AbortSignal
+  id: string, to: AccountAgentId, intent: HandoffIntentMode, signal?: AbortSignal
 ): Promise<HandoffSeamPayload> {
   const query = new URLSearchParams({ to, intent });
   return apiJson(`/api/threads/${encodeURIComponent(id)}/handoff-preview?${query}`, { signal });

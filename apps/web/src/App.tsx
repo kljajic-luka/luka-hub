@@ -4206,7 +4206,7 @@ export function App() {
     isPersonaSelection(selectedAgent)
       ? `@${turnPersonaFor(selectedAgent, selectedPersona)}`
       : (telemetry?.agents.find((a) => a.id === selectedAgent)?.displayName ??
-        (selectedAgent === "antigravity" ? "Antigravity" : "Claude"));
+        getAgentVisual(selectedAgent).shortName);
   const isEditMode = activeThread?.mode === "edit" && activeWorkspace.kind === "repo";
   // Inside the iPhone app the composer is a native bar (ADR 0048 F4); the page keeps the rules.
   const nativeComposer = hasNativeComposer();
