@@ -7,6 +7,10 @@ final class PageMenuUITests: HubUITestCase {
   private var chevron: XCUIElement {
     app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Send and continue on another engine")).firstMatch
   }
+  /// The answer's receipt in the thread: a button since the decision review (PR #206).
+  private var receipt: XCUIElement {
+    app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "You chose")).firstMatch
+  }
   private func menuRow(_ engine: String) -> XCUIElement {
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", engine)).firstMatch
   }
@@ -46,7 +50,7 @@ final class PageMenuUITests: HubUITestCase {
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
     wait("the menu to close") { !row.exists }
     RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-    XCTAssertFalse(pageText("You chose").exists, "closing the menu must not send the answer")
+    XCTAssertFalse(receipt.exists, "closing the menu must not send the answer")
     chevron.tap()
     XCTAssertTrue(row.waitForExistence(timeout: 5), "the menu did not open a second time")
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
@@ -59,8 +63,8 @@ final class PageMenuUITests: HubUITestCase {
     let row = menuRow("Antigravity")
     XCTAssertTrue(row.waitForExistence(timeout: 5), "no native menu opened")
     row.tap()
-    // The answer went out once, to the engine that was picked.
-    XCTAssertTrue(pageText("You chose").waitForExistence(timeout: 20), "the answer was not sent")
+    // The answer went out to the engine that was picked: its turn carries the line. (The
+    // answered message itself scrolls off above the new prompt, out of reach of the test.)
     let line = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", "View the brief that was sent")).firstMatch
     XCTAssertTrue(line.waitForExistence(timeout: 30), "no timeline line for the switch")
     XCTAssertTrue(line.label.hasPrefix("Claude to Antigravity"), "the line says \(line.label)")
