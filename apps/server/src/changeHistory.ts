@@ -138,6 +138,8 @@ export interface HistoryOptions {
   store: ChangeHistoryStore;
   reviews: Reviews;
   now?: () => number;
+  /** A thread's saved history changed outside a publication: a turn began or ended, or a fresh start. */
+  onChange?: (threadId: string) => void;
 }
 
 export class ChangeHistory {
@@ -146,12 +148,34 @@ export class ChangeHistory {
   private readonly now: () => number;
   private readonly published = new Map<string, { key: string; revision: number }>();
   private readonly active = new Map<string, Promise<void>>();
+  private readonly capturing = new Map<string, Promise<unknown>>();
+  private readonly versions = new Map<string, number>();
+  private readonly onChange?: (threadId: string) => void;
   private readonly trailing = new Map<string, { next: { s: Selection; opts: PublishOptions }; result: Promise<Publication> }>();
 
   constructor(opts: HistoryOptions) {
     this.store = opts.store;
     this.reviews = opts.reviews;
     this.now = opts.now ?? Date.now;
+    this.onChange = opts.onChange;
+  }
+
+  /** Moves whenever saved history changes outside a publication, so a kept publication knows it is old. */
+  version(threadId: string | null): number { return threadId ? this.versions.get(threadId) ?? 0 : 0; }
+
+  private changed(threadId: string) {
+    this.versions.set(threadId, this.version(threadId) + 1);
+    this.onChange?.(threadId);
+  }
+
+  /** One capture at a time per checkout, whoever asks (ADR 0058, slice 4). */
+  private async alone<T>(cwd: string, work: () => Promise<T>): Promise<T> {
+    const before = this.capturing.get(cwd);
+    const result = (before ?? Promise.resolve()).then(work);
+    const settled = result.catch(() => undefined);
+    this.capturing.set(cwd, settled);
+    void settled.then(() => { if (this.capturing.get(cwd) === settled) this.capturing.delete(cwd); });
+    return result;
   }
 
   /** The captures every saved thread still needs, for the review service to keep at startup. */
@@ -184,7 +208,7 @@ export class ChangeHistory {
         const { capture: _gone, ...last } = next.last;
         next.last = { ...last, reason: "The saved copy of the last turn is no longer readable." };
       }
-      if (JSON.stringify(next) !== JSON.stringify(state)) await this.save(threadId, next);
+      if (JSON.stringify(next) !== JSON.stringify(state)) await this.save(threadId, next, true);
     }
     await this.sweep();
   }
@@ -200,7 +224,7 @@ export class ChangeHistory {
         known: [],
         missing: state.missing ?? { code: "expired", reason },
         ...(state.last ? { last: { ...state.last, capture: undefined, reason: state.last.reason ?? reason } } : {})
-      });
+      }, true);
     }
     await this.reviews.collect();
   }
@@ -208,18 +232,20 @@ export class ChangeHistory {
   /** A deleted or moved thread gives up its captures at once. */
   async forget(threadId: string, state = this.store.get(threadId)): Promise<void> {
     this.store.remove(threadId);
+    this.versions.delete(threadId);
     for (const dir of dirs(state)) await this.reviews.unpin(dir);
   }
 
   state(threadId: string) { return this.store.get(threadId); }
 
   /** Save, then release what nothing refers to. False when the thread is gone: its captures go too. */
-  private async save(threadId: string, next: HistoryState): Promise<boolean> {
+  private async save(threadId: string, next: HistoryState, outside = false): Promise<boolean> {
     const before = dirs(this.store.get(threadId));
     const kept = dirs(next);
     const ok = this.store.put(threadId, next);
     for (const dir of before) if (!ok || !kept.has(dir)) await this.reviews.unpin(dir);
     if (!ok) for (const dir of kept) await this.reviews.unpin(dir);
+    if (outside) this.changed(threadId);
     return ok;
   }
 
@@ -259,7 +285,7 @@ export class ChangeHistory {
     } else if (!next.start && !next.missing) {
       next.missing = { code: "failed", reason: reason! };
     }
-    await this.save(threadId, next);
+    await this.save(threadId, next, true);
   }
 
   /** The frozen end of the run, whatever way it ended. Never throws. */
@@ -302,7 +328,7 @@ export class ChangeHistory {
       next.known = remember(next.known, captured.frozen.head);
     }
     const used = saved && dirs(next).has(saved.dir);
-    await this.save(threadId, next);
+    await this.save(threadId, next, true);
     if (saved && !used) await this.reviews.unpin(saved.dir);
     const branch = captured?.frozen.branch;
     if (reason) return { review: { ...review, reason }, branch };
@@ -318,7 +344,7 @@ export class ChangeHistory {
     if (!s) {
       const state = this.store.get(threadId) ?? { known: [] };
       await this.save(threadId, { ...state, start: undefined, latest: undefined, known: [], armed: true,
-        missing: state.missing ?? { code: "failed", reason: "The folder of this thread is gone." } });
+        missing: state.missing ?? { code: "failed", reason: "The folder of this thread is gone." } }, true);
       return;
     }
     const at = this.now();
@@ -329,7 +355,7 @@ export class ChangeHistory {
     }
     const { turn, last, interrupted } = this.store.get(threadId) ?? {};
     this.reviews.rebind(s, captured.frozen.checkout);
-    await this.save(threadId, { start: start(captured.dir, captured.frozen, at), known: [captured.frozen.head], turn, last, interrupted });
+    await this.save(threadId, { start: start(captured.dir, captured.frozen, at), known: [captured.frozen.head], turn, last, interrupted }, true);
   }
 
   /** One running publication and one shared trailing refresh per selection. */
@@ -357,8 +383,13 @@ export class ChangeHistory {
     return result;
   }
 
-  private async compose(s: Selection, opts: PublishOptions): Promise<Publication> {
+  private compose(s: Selection, opts: PublishOptions): Promise<Publication> {
+    return this.alone(s.cwd, () => this.composeAlone(s, opts));
+  }
+
+  private async composeAlone(s: Selection, opts: PublishOptions): Promise<Publication> {
     const threadId = s.threadId;
+    opts.onStart?.();
     let live: Awaited<ReturnType<Reviews["capture"]>> | undefined;
     let error: string | undefined = opts.unavailable;
     const before = threadId ? this.store.get(threadId) : null;
@@ -459,6 +490,8 @@ export interface PublishOptions {
   legacy: boolean;
   /** Why the checkout cannot be read. Saved history is still served. */
   unavailable?: string;
+  /** Called right before the files are read. */
+  onStart?: () => void;
 }
 export interface Publication {
   workspaceId: string;

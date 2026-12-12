@@ -35,7 +35,11 @@ export interface EditingStart {
 export class EditingTurns {
   private readonly legacy = new Map<string, boolean>();
 
-  constructor(private readonly deps: { db: HubDatabase; history: ChangeHistory; writers: WriterQueue }) {}
+  constructor(private readonly deps: {
+    db: HubDatabase; history: ChangeHistory; writers: WriterQueue;
+    /** The folder got or lost its writer, so who may act on it and what it holds may be new. */
+    onWriter?: (cwd: string) => void;
+  }) {}
 
   /** The live checkout of a thread that has its own worktree, as history captures it. */
   selection(workspace: Pick<WorkspaceRecord, "id" | "path" | "kind">, thread: ThreadRecord | null, cwd?: string): Selection | null {
@@ -71,6 +75,7 @@ export class EditingTurns {
       throw error;
     }
     const cwd = opts.cwd;
+    this.deps.onWriter?.(cwd);
     return {
       end: (status) => ending ??= (async () => {
         try {
@@ -86,6 +91,7 @@ export class EditingTurns {
           return {};
         } finally {
           release();
+          this.deps.onWriter?.(cwd);
         }
       })()
     };
