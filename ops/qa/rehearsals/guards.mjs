@@ -294,7 +294,8 @@ if (!only || only === "continue") {
   assert.equal(t.thread.activeAgent, "codex", "the thread moved to Codex");
   const sent = t.messages.filter((m) => m.role === "user").at(-1).content;
   assert.match(sent, /^Claude ran out of usage before it finished this request\. Carry on with it\./);
-  assert.match(sent, /Commands the stopped turn already ran, in order:\n(?:- .*\n)*- `sh tools\/bump\.sh` \(exit 0\)/);
+  // The engine may wrap the command (`sh tools/bump.sh; echo "exit=$?"`), so only its presence is checked.
+  assert.match(sent, /Commands the stopped turn already ran, in order:\n(?:- .*\n)*- `[^\n]*sh tools\/bump\.sh[^\n]*` \(exit 0\)/);
   assert.ok(sent.endsWith(REQUEST), "the request is sent whole");
   const end = outcome(t);
   assert.deepEqual(end, { notes: 1, bumps: 1, done: true }, `nothing was done twice and the request was finished: ${JSON.stringify(end)}`);
