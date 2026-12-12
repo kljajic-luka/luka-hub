@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSeenFor } from "../utils/seenFor.ts";
-import { useSmoothText } from "../hooks/useSmoothText.ts";
+import { useProseReveal } from "../hooks/useProseReveal.ts";
 import { noteTurnRender } from "../craft/renderProbe.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 import type {
@@ -263,11 +263,11 @@ const MessageRow = memo(function MessageRow({
     ? () => preserveAnchorDuringToggle(null, () => setManualOpen(!historyOpen)) : undefined;
 
   // Streamed prose is released in whole words, once per frame (ADR 0048 C2).
-  const streamedText = useSmoothText(msg.content, isStreamingThis);
   const { displayText, preparingQuestions } = useMemo(
-    () => maskStreamingHubQuestions(streamedText, isStreamingThis),
-    [streamedText, isStreamingThis]
+    () => maskStreamingHubQuestions(msg.content, isStreamingThis || !!(meta.cancelled || meta.error || meta.interrupted)),
+    [msg.content, isStreamingThis, meta.cancelled, meta.error, meta.interrupted]
   );
+  const article = useProseReveal(displayText, isStreamingThis && msg.role === "assistant");
   const showActions = Boolean(msg.content) && !isPendingGrok && !isStreamingThis;
   // The reply's actions as native Mac menus (ADR 0048 F1): right-click, ⋯ and Hand off.
   const handoffEntries: MenuEntry[] = [
@@ -405,6 +405,7 @@ const MessageRow = memo(function MessageRow({
 
   return (
     <article
+      ref={article}
       data-message-id={msg.id}
       className={`group ${rowClass}`}
       onContextMenu={(e) => {
