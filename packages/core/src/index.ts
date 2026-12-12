@@ -19,3 +19,8 @@ export * from "./orchestrator.js";
 export * from "./threadModel.js";
 export * from "./adapters/codexAppServer.js";
 export * from "./adapters/codexAdapter.js";
+export * from "./brain/sanitize.js";
+export * from "./brain/brainCore.js";
+export * from "./brain/brainFts.js";
+export * from "./brain/compile.js";
+export * from "./brain/killedIdeas.js";

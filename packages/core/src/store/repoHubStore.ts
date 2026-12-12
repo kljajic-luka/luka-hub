@@ -189,6 +189,74 @@ function parseLessonLinesFromMarkdown(markdown: string, relPath: string): Lesson
   return records.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 
+/** ADR 0042 decision 7: active `STATE.md` stays at or under ~600 tokens. */
+export const STATE_MAX_CHARS = 2400;
+export const STATE_DONE_KEPT = 3;
+export const STATE_ITEM_MAX_CHARS = 280;
+export const DEFAULT_STATE_ARCHIVE_PATH = "docs/archive/state-log.md";
+
+function shortItem(item: string, max = STATE_ITEM_MAX_CHARS): string {
+  const flat = item.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "")}…`;
+}
+
+export interface BoundedState {
+  /** The active `STATE.md` text, at most `STATE_MAX_CHARS`. */
+  content: string;
+  /** Full Done entries to add to the archive, newest first. */
+  archived: string[];
+}
+
+/**
+ * Renders the active state under the cap: In flight, Next and Open questions first, then the
+ * newest Done entries shortened to one line. Every Done entry, in full, goes to the archive,
+ * so nothing is lost when it leaves the active file.
+ */
+export function boundStateSummary(summary: SessionSummary, now = new Date(), archivePath = DEFAULT_STATE_ARCHIVE_PATH): BoundedState {
+  const render = (doneKept: number, itemMax: number) =>
+    [
+      "# State",
+      "",
+      `Updated: ${now.toISOString()}`,
+      "",
+      "## Done",
+      formatBullets(summary.done.slice(0, doneKept).map((d) => shortItem(d, itemMax))),
+      // A plain line, not a bullet, so reading the state back never counts it as a Done item.
+      ...(summary.done.length > 0 ? ["", `Older entries and full text: \`${archivePath}\``] : []),
+      "",
+      "## In flight",
+      formatBullets(summary.inFlight.map((d) => shortItem(d, itemMax))),
+      "",
+      "## Next",
+      formatBullets(summary.next.map((d) => shortItem(d, itemMax))),
+      "",
+      "## Open questions",
+      formatBullets(summary.openQuestions.map((d) => shortItem(d, itemMax))),
+      ""
+    ].join("\n");
+  let content = render(STATE_DONE_KEPT, STATE_ITEM_MAX_CHARS);
+  for (const [kept, max] of [[2, 220], [1, 180], [1, 140], [0, 120], [0, 90]] as const) {
+    if (content.length <= STATE_MAX_CHARS) break;
+    content = render(kept, max);
+  }
+  if (content.length > STATE_MAX_CHARS) content = truncateText(content, STATE_MAX_CHARS).text;
+  return { content, archived: summary.done.filter((d) => d.trim()) };
+}
+
+/** Puts new archive entries at the top of the log, skipping any already there. */
+export function mergeStateArchive(existing: string, entries: string[], now = new Date()): string {
+  const header = "# State log\n\nDone entries that left the active `STATE.md`, newest first (ADR 0042 decision 7).\n";
+  const firstSection = existing.indexOf("\n## ");
+  const body = firstSection >= 0 ? existing.slice(firstSection + 1) : "";
+  const fresh = entries.filter((e) => !existing.includes(e.trim()));
+  if (fresh.length === 0) return existing.trim() ? existing : `${header}`;
+  const block = [`## ${now.toISOString().slice(0, 10)}`, "", ...fresh.map((e) => `- ${e.trim()}`), ""].join("\n");
+  return `${header}\n${block}\n${body.trim() ? `${body.trim()}\n` : ""}`;
+}
+
 export function compactStateForBundle(markdown: string, maxChars = 2200): string {
   const trimmed = markdown.trim();
   if (!trimmed || trimmed.length <= maxChars) return trimmed;
@@ -219,6 +287,7 @@ export class RepoHubStore implements ContextStore {
   readonly decisionsDir: string;
   readonly lessonsDir: string;
   readonly statePath: string;
+  readonly stateArchivePath: string;
   readonly handoffPath: string | null;
   readonly decisionsFilePath?: string;
   readonly lessonsFilePath?: string;
@@ -233,6 +302,8 @@ export class RepoHubStore implements ContextStore {
     const decisionsDir = normalizeRelativeDir(layout?.decisionsDir ?? "docs/decisions");
     const lessonsDir = normalizeRelativeDir(layout?.lessonsDir ?? "docs/lessons");
     const statePath = normalizeRelativePath(layout?.statePath ?? "STATE.md") || "STATE.md";
+    const stateArchivePath =
+      normalizeRelativePath(layout?.stateArchivePath ?? DEFAULT_STATE_ARCHIVE_PATH) || DEFAULT_STATE_ARCHIVE_PATH;
     const handoffPath = layout?.handoffPath ? normalizeRelativePath(layout.handoffPath) || null : null;
     const decisionsFilePath = layout?.decisionsFilePath
       ? normalizeRelativePath(layout.decisionsFilePath) || undefined
@@ -246,6 +317,7 @@ export class RepoHubStore implements ContextStore {
     this.resolve(decisionsDir);
     this.resolve(lessonsDir);
     this.resolve(statePath);
+    this.resolve(stateArchivePath);
     if (handoffPath) this.resolve(handoffPath);
     if (decisionsFilePath) this.resolve(decisionsFilePath);
     if (lessonsFilePath) this.resolve(lessonsFilePath);
@@ -254,6 +326,7 @@ export class RepoHubStore implements ContextStore {
     this.decisionsDir = decisionsDir;
     this.lessonsDir = lessonsDir;
     this.statePath = statePath;
+    this.stateArchivePath = stateArchivePath;
     this.handoffPath = handoffPath;
     this.decisionsFilePath = decisionsFilePath;
     this.lessonsFilePath = lessonsFilePath;
@@ -285,25 +358,22 @@ export class RepoHubStore implements ContextStore {
     return readOptionalFile(this.resolve(this.decisionsFilePath));
   }
 
+  /**
+   * Writes the active state, bounded to `STATE_MAX_CHARS`, and moves every Done entry in full
+   * to the archive log so the active file never grows back (ADR 0042 decision 7).
+   */
   async writeState(summary: SessionSummary): Promise<string> {
-    const content = [
-      "# State",
-      "",
-      `Updated: ${new Date().toISOString()}`,
-      "",
-      "## Done",
-      formatBullets(summary.done),
-      "",
-      "## In flight",
-      formatBullets(summary.inFlight),
-      "",
-      "## Next",
-      formatBullets(summary.next),
-      "",
-      "## Open questions",
-      formatBullets(summary.openQuestions),
-      ""
-    ].join("\n");
+    const now = new Date();
+    const { content, archived } = boundStateSummary(summary, now, this.stateArchivePath);
+    if (archived.length > 0) {
+      const archiveAbs = this.resolve(this.stateArchivePath);
+      const existing = await readOptionalFile(archiveAbs);
+      const merged = mergeStateArchive(existing, archived, now);
+      if (merged !== existing) {
+        await fs.mkdir(path.dirname(archiveAbs), { recursive: true });
+        await atomicWriteFile(archiveAbs, merged);
+      }
+    }
     await atomicWriteFile(this.resolve(this.statePath), content);
     return content;
   }

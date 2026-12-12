@@ -264,6 +264,7 @@ import { HubNotificationService, type NotificationSettingsPatch } from "./notifi
 import type { PushSender } from "./watch/push.js";
 import type { WatchService } from "./watch/service.js";
 import type { RepoGuardCard, RepoGuardDecision, RepoGuardStore } from "./repoGuard.js";
+import type { BrainDeliveryService } from "./brainDelivery.js";
 
 interface PersonaTurnResult {
   text: string;
@@ -301,6 +302,8 @@ export interface AppServerDeps {
   db?: HubDatabase;
   dbPath?: string;
   brainDir?: string;
+  /** How each engine gets the brain core (ADR 0051 decision 5). Absent: the core rides in every bundle. */
+  brainDelivery?: BrainDeliveryService;
   projectsRoot?: string;
   extraAllowedRoots?: string[];
   workspaceRepos?: string[];
@@ -1046,6 +1049,26 @@ export function createAppServer(deps: AppServerDeps) {
     };
   };
 
+  /**
+   * The context bundle as one engine should get it: the brain core left out when the engine
+   * already has it (Claude's system prompt, an installed rules file), and Grok's redacted copy
+   * in its place for Grok (ADR 0042 decision 12).
+   */
+  const buildBundleForAgent = async (
+    store: LayeredContextStore,
+    agentId: string | undefined,
+    opts: { mode?: "full" | "global-only"; maxChars?: number } = {}
+  ) => {
+    const delivery = deps.brainDelivery ? await deps.brainDelivery.forAgent(agentId) : undefined;
+    const result = await store.buildContextBundleWithMeta(opts.maxChars, {
+      mode: opts.mode,
+      omitCore: delivery?.omitCore
+    });
+    if (!delivery?.replacementCore) return result;
+    const bundle = result.bundle ? `${delivery.replacementCore}\n\n${result.bundle}` : delivery.replacementCore;
+    return { ...result, bundle, usedChars: bundle.length };
+  };
+
   const buildTurnContext = async (opts: {
     store: LayeredContextStore;
     workspace: WorkspaceRecord;
@@ -1076,7 +1099,7 @@ export function createAppServer(deps: AppServerDeps) {
     const bundleResult =
       injectionMode === "none"
         ? undefined
-        : await opts.store.buildContextBundleWithMeta(undefined, {
+        : await buildBundleForAgent(opts.store, opts.agentId, {
             mode: injectionMode === "global-only" ? "global-only" : "full"
           });
     // Static context bundle ALWAYS comes first; volatile handoff/session briefs & runId follow
@@ -3300,7 +3323,11 @@ export function createAppServer(deps: AppServerDeps) {
       isRepo: (id) => repos.has(id)
     });
     // Hub-wide alarms (the Claude `--bare` alarm, a lost sign-in) count as needing Luka too.
-    const alerts = deps.adapters.flatMap((a) => (a.guardAlerts?.() ?? []).map((alert) => ({ agent: a.id, ...alert })));
+    const alerts = [
+      ...deps.adapters.flatMap((a) => (a.guardAlerts?.() ?? []).map((alert) => ({ agent: a.id, ...alert }))),
+      // A refused or over-cap brain file (ADR 0042 decision 12) needs Luka too.
+      ...(deps.brainDelivery?.issues() ?? []).map((issue) => ({ agent: "brain", since: "", ...issue }))
+    ];
     return c.json({ count: items.length + alerts.length, items, alerts });
   });
 
@@ -4035,7 +4062,7 @@ export function createAppServer(deps: AppServerDeps) {
     const personas = await store.listPersonas();
     const personaMeta = resolvePersonaMeta(body.persona || "grok-pm", personas)!;
     const bundleResult =
-      body.includeContext === false ? undefined : await store.buildContextBundleWithMeta();
+      body.includeContext === false ? undefined : await buildBundleForAgent(store, "grok");
     const packedContext =
       body.includeContext === false
         ? undefined
@@ -4532,7 +4559,7 @@ export function createAppServer(deps: AppServerDeps) {
     const baton = claimed.baton;
     const allMessages = db.listMessages(opts.thread.id);
     const grokThread = grokThreadFields(opts.thread.id, allMessages);
-    const bundleResult = await store.buildContextBundleWithMeta();
+    const bundleResult = await buildBundleForAgent(store, "grok");
     const packedContext = [bundleResult.bundle, buildInteractiveQuestionsHint()]
       .filter(Boolean)
       .join("\n\n");

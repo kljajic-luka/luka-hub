@@ -121,6 +121,12 @@ export interface AgentRequest {
    * saved session. Claude enforces the list; Antigravity runs in its read-only ask mode.
    */
   personaTools?: readonly ("read" | "web")[];
+  /**
+   * Claude only: a file appended to the system prompt (`--append-system-prompt-file`). The hub
+   * passes the compiled brain core here (ADR 0051 decision 5), so it sits in the system prompt
+   * and the context bundle leaves it out.
+   */
+  systemPromptFile?: string;
   /** Server-side tool evidence for non-streaming sends. */
   onToolEvent?: (event: AgentEvent) => void;
 }
@@ -367,6 +373,8 @@ export interface RepoStoreLayout {
   decisionsDir?: string;
   lessonsDir?: string;
   statePath?: string;
+  /** Where Done entries go once they leave the active state (ADR 0042 decision 7). */
+  stateArchivePath?: string;
   handoffPath?: string | null;
   decisionsFilePath?: string;
   lessonsFilePath?: string;
@@ -448,6 +456,8 @@ export interface PersonaEntry {
 export interface ContextBundleSource {
   layer: "global" | "project";
   kind:
+    | "core"
+    | "killed-ideas"
     | "rules"
     | "profile"
     | "state"
@@ -470,6 +480,8 @@ export interface ContextBundleResult {
   maxChars: number;
   truncated: boolean;
   sources: ContextBundleSource[];
+  /** Brain problems found while building (a refused or over-cap file). Shown to Luka. */
+  brainIssues?: Array<{ id: string; level: "warn" | "error"; title: string; line: string }>;
 }
 
 export interface WorkspaceContextSummary {

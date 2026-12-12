@@ -14,6 +14,7 @@ import { grokDropMode, loadConfig } from "./config.js";
 import os from "node:os";
 import path from "node:path";
 import { AccountsService } from "./accounts.js";
+import { BrainDeliveryService } from "./brainDelivery.js";
 import { createClaudeTurn } from "./autoRun/agentTurn.js";
 import { authStartupWarnings } from "./auth.js";
 import { createAppServer } from "./server.js";
@@ -57,6 +58,14 @@ async function main() {
     trustedRoots: config.trustedRepos
   });
 
+  // ADR 0051 decision 5: the brain compiled into each engine's own place, once per change.
+  const brainDelivery = new BrainDeliveryService({
+    brainDir: config.brainDir,
+    claudeConfigDir: config.claudeConfigDir,
+    codexHome: process.env.CODEX_HOME,
+    refreshInstalled: true
+  });
+
   const claudeAdapter = new ClaudeCodeAdapter({
     bin: config.claudeBin,
     personalAnthropicApiKey: config.personalAnthropicApiKey,
@@ -69,6 +78,7 @@ async function main() {
     getSelection: () => late.accounts?.getSelection("claude") ?? {},
     onRateLimit: (snapshot) => late.accounts?.recordClaudeRateLimit(snapshot),
     resolveRepoGuard: (req, cwd) => repoGuard.prepareThreadTurn(cwd, req.threadId),
+    resolveSystemPromptFile: async () => (await brainDelivery.forAgent("claude")).systemPromptFile,
     onGuardAlerts: (alerts) => {
       for (const alert of alerts) console.warn(`[claude guard] ${alert.title}: ${alert.line}`);
     }
@@ -253,6 +263,7 @@ async function main() {
     hubDir: config.hubDir,
     dbPath: config.dbPath,
     brainDir: config.brainDir,
+    brainDelivery,
     projectsRoot: config.projectsRoot,
     extraAllowedRoots: [config.hubDir],
     workspaceRepos: config.workspaceRepos,

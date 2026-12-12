@@ -23,6 +23,10 @@ import type {
 } from "../types.js";
 import type { ContextStore } from "./contextStore.js";
 import { compactStateForBundle, RepoHubStore, truncateText } from "./repoHubStore.js";
+import { listCloudSafeTopics, loadBrainCore, type BrainIssue } from "../brain/brainCore.js";
+import { renderCloudCore } from "../brain/compile.js";
+import { formatKilledIdeas, readRepoKilledIdeas } from "../brain/killedIdeas.js";
+import { sanitizeMemoryText } from "../brain/sanitize.js";
 
 export interface StarterPersonaTemplate {
   id: string;
@@ -482,12 +486,28 @@ export class LayeredContextStore implements ContextStore {
     return this.activeStore.getSummary();
   }
 
+  /**
+   * The brain's Tier 1 block (ADR 0042): sanitised `core.md` plus the topic index, wrapped in
+   * `<user_memory_data>`. Empty when there is no `core.md` or it was refused.
+   */
+  async readBrainCoreBlock(): Promise<{ text: string; issues: BrainIssue[] }> {
+    const [loaded, topics] = await Promise.all([loadBrainCore(this.brainDir), listCloudSafeTopics(this.brainDir)]);
+    return { text: renderCloudCore(loaded.text, topics.topics, this.brainDir), issues: [...loaded.issues, ...topics.issues] };
+  }
+
+  /**
+   * @param opts.omitCore leave the brain core out because the engine already gets it another
+   *   way (Claude's `--append-system-prompt-file`, or an installed user-level rules file), so it
+   *   is never sent twice.
+   */
   async buildContextBundleWithMeta(
     maxChars = this.defaultMaxChars,
-    opts?: { mode?: "full" | "global-only" }
+    opts?: { mode?: "full" | "global-only"; omitCore?: boolean }
   ): Promise<ContextBundleResult> {
     await this.ensureSeeded();
     const globalOnlyMode = this.isGlobalOnly || opts?.mode === "global-only";
+    const coreBlock = await this.readBrainCoreBlock();
+    const brainIssues: BrainIssue[] = [...coreBlock.issues];
 
     const [
       globalRules,
@@ -512,7 +532,17 @@ export class LayeredContextStore implements ContextStore {
     ]);
 
     // Static Global Brain Layer 1 first for KV-cache prefix stability across repos/turns.
+    // The brain core leads and is never truncated (ADR 0042 decision 5).
     const globalSections: BundleSectionSpec[] = [];
+    if (coreBlock.text && !opts?.omitCore) {
+      globalSections.push({
+        layer: "global",
+        kind: "core",
+        label: "Brain core (core.md)",
+        path: "core.md",
+        text: `=== LUKA'S BRAIN (core.md) ===\n${coreBlock.text}`
+      });
+    }
     if (globalProfile.trim()) {
       globalSections.push({
         layer: "global",
@@ -618,7 +648,11 @@ export class LayeredContextStore implements ContextStore {
         }
       }
 
-      return finalizeSections(globalSections, [], maxChars);
+      const killed = this.projectDir ? await this.killedIdeasSection() : undefined;
+      return withIssues(
+        finalizeSections(sanitizeSections(globalSections, brainIssues), killed ? [killed] : [], maxChars),
+        brainIssues
+      );
     }
 
     // Two-layer mode: Static Global Brain + Static Project Knowledge -> Volatile Project Tail.
@@ -702,6 +736,8 @@ export class LayeredContextStore implements ContextStore {
         text: `=== PROJECT LESSONS ===\n${lines}`
       });
     }
+    const killed = await this.killedIdeasSection();
+    if (killed) projectSections.push(killed);
     if (projIdeas.length > 0) {
       const recentProjIdeas = projIdeas
         .slice(0, 5)
@@ -749,7 +785,18 @@ export class LayeredContextStore implements ContextStore {
       }
     }
 
-    return finalizeSections(globalSections, projectSections, maxChars);
+    return withIssues(
+      finalizeSections(sanitizeSections(globalSections, brainIssues), projectSections, maxChars),
+      brainIssues
+    );
+  }
+
+  /** The repo's `rejected` ledger rows as one bounded section (ADR 0042 decision 7). */
+  private async killedIdeasSection(): Promise<BundleSectionSpec | undefined> {
+    if (!this.projectDir) return undefined;
+    const text = formatKilledIdeas(await readRepoKilledIdeas(this.projectDir));
+    if (!text) return undefined;
+    return { layer: "project", kind: "killed-ideas", label: "Project killed ideas", path: "docs/research", text };
   }
 
   async buildContextBundle(maxChars = this.defaultMaxChars): Promise<string> {
@@ -758,7 +805,66 @@ export class LayeredContextStore implements ContextStore {
   }
 }
 
+/**
+ * Runs every Global Brain section through the memory sanitizer (ADR 0042 decision 12). A
+ * section with BiDi or Tag characters is dropped whole and reported, never cleaned and sent.
+ */
+function sanitizeSections(sections: BundleSectionSpec[], issues: BrainIssue[]): BundleSectionSpec[] {
+  const out: BundleSectionSpec[] = [];
+  for (const section of sections) {
+    if (section.kind === "core") {
+      out.push(section); // already sanitised by loadBrainCore
+      continue;
+    }
+    const result = sanitizeMemoryText(section.text);
+    if (result.hardReject) {
+      issues.push({
+        id: `brain-reject:${section.path}`,
+        level: "error",
+        title: `${section.label} was left out`,
+        line: `It holds hidden characters (${result.findings.join(", ")}) that can carry instructions no one can see. Find them in ${section.path} and remove them.`
+      });
+      continue;
+    }
+    out.push({ ...section, text: result.text });
+  }
+  return out;
+}
+
+function withIssues(result: ContextBundleResult, issues: BrainIssue[]): ContextBundleResult {
+  return issues.length > 0 ? { ...result, brainIssues: issues } : result;
+}
+
+function sourceOf(s: BundleSectionSpec, truncated = false): ContextBundleSource {
+  return { layer: s.layer, kind: s.kind, label: s.label, path: s.path, chars: s.text.length, truncated };
+}
+
+/**
+ * Packs the bundle inside `maxChars`. The brain core, when present, is reserved first and kept
+ * whole; everything else shares what is left, with the dynamic tail trimmed first.
+ */
 function finalizeSections(
+  globalSections: BundleSectionSpec[],
+  projectSections: BundleSectionSpec[],
+  maxChars: number
+): ContextBundleResult {
+  const core = globalSections[0]?.kind === "core" ? globalSections[0] : undefined;
+  if (core && maxChars > core.text.length + 2) {
+    const rest = packSections(globalSections.slice(1), projectSections, maxChars - core.text.length - 2);
+    const bundle = rest.bundle ? `${core.text}\n\n${rest.bundle}` : core.text;
+    return {
+      bundle,
+      usedChars: bundle.length,
+      maxChars,
+      truncated: rest.truncated,
+      sources: [sourceOf(core), ...rest.sources]
+    };
+  }
+  const packed = packSections(globalSections, projectSections, maxChars);
+  return { ...packed, maxChars };
+}
+
+function packSections(
   globalSections: BundleSectionSpec[],
   projectSections: BundleSectionSpec[],
   maxChars: number
