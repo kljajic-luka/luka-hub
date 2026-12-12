@@ -20,6 +20,34 @@ const TYPE_LABEL: Record<SayBackItem["type"], string> = {
   open_question: "Open question"
 };
 
+/** The resolver's class in one line (Stage 5, BELIEFMEM); nothing for a plain new record. */
+export function resolutionLine(item: Pick<SayBackItem, "resolution" | "filed">): string | null {
+  const r = item.resolution;
+  if (!r || r.class === "EXP") return null;
+  const t = r.target ?? "a record";
+  switch (r.class) {
+    case "DUP":
+      return `Already in the brain (${t}), so not filed`;
+    case "DROP":
+      return `Not filed: ${r.reason || "not worth keeping"}`;
+    case "REV":
+      return `Revises ${t}; waits for your click on Sunday`;
+    case "CON":
+      return `Contradicts ${t}; waits for your click on Sunday`;
+    case "TENSION":
+      return `Pulls against ${t}; both can hold`;
+  }
+}
+
+/** "Wraps up by itself at 14:32" while a walk is quiet and not yet said back. */
+export function autoStartLine(autoAt: string | undefined, now = Date.now()): string | null {
+  if (!autoAt) return null;
+  const at = new Date(autoAt);
+  if (Number.isNaN(at.getTime())) return null;
+  if (at.getTime() <= now) return "Wrapping up by itself now";
+  return `Wraps up by itself at ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 /** Pure split of a card into its three parts (ADR 0042: what I heard, what I filed, still open). */
 export function sayBackParts(card: SayBackCardData): { filed: SayBackItem[]; heard: SayBackItem[]; open: SayBackItem[] } {
   const filed = card.items.filter((i) => i.filed);
@@ -50,13 +78,24 @@ export function SayBackCard({ threadId, lastMessageId, busy, onNotBrainstorm }: 
     }
   }, [threadId]);
 
+  // A new thread starts blank; the load below (keyed on the last turn too) fills it.
   useEffect(() => {
     setState(null);
     setError(null);
-    void load();
   }, [load]);
 
   const running = state?.card?.status === "running";
+  // A quiet walk starts its Say-Back on the server by itself: look again until it shows.
+  const waitingForAuto = Boolean(state?.autoAt) && !running;
+  useEffect(() => {
+    if (!waitingForAuto) return;
+    const id = window.setInterval(() => void load(), 30_000);
+    return () => window.clearInterval(id);
+  }, [waitingForAuto, load]);
+  // A new turn moves the quiet clock, so the card asks again.
+  useEffect(() => {
+    void load();
+  }, [lastMessageId, load]);
   useEffect(() => {
     if (!running) return;
     pollRef.current = window.setInterval(() => void load(), 1500);
@@ -106,7 +145,13 @@ export function SayBackCard({ threadId, lastMessageId, busy, onNotBrainstorm }: 
             <Footprints aria-hidden className="h-4 w-4 text-fg-3" />
             Say-Back
             <span className="font-normal text-meta text-fg-3">
-              {running ? "Reading your walk on this Mac…" : card?.status === "ready" ? summary(card) : "Runs on this Mac"}
+              {running
+                ? "Reading your walk on this Mac…"
+                : stale && autoStartLine(state.autoAt)
+                  ? autoStartLine(state.autoAt)
+                  : card?.status === "ready"
+                    ? summary(card)
+                    : "Runs on this Mac"}
             </span>
           </span>
           <span className="flex gap-1.5">
@@ -224,6 +269,11 @@ function Item({
           </p>
           <p className="mt-0.5 text-meta text-fg-2">{item.statement}</p>
           <blockquote className="mt-1 border-l-2 border-hairline pl-2 text-meta italic text-fg-3">“{item.quote}”</blockquote>
+          {resolutionLine(item) && (
+            <p className={`mt-1 text-meta ${item.resolution?.class === "CON" || item.resolution?.class === "REV" ? "text-attention" : "text-fg-3"}`}>
+              {resolutionLine(item)}
+            </p>
+          )}
         </div>
         {filing && (
           <button

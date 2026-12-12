@@ -4312,6 +4312,8 @@ export function App() {
 
   const deepLinkAtRef = useRef<number | null>(null);
   const [projectSheetId, setProjectSheetId] = useState<string | null>(null);
+  /** The palette's "Weekly brain digest" bumps this, so Home shows the digest on any day. */
+  const [digestRequest, setDigestRequest] = useState(0);
   const goHome = useCallback(() => {
     saveCurrentScrollState();
     saveLastThreadId(null);
@@ -4396,6 +4398,10 @@ export function App() {
       },
       toggleBrainstorm: () => void toggleBrainstorm(),
       syncBrain: () => void handleSyncBrain("sync", false),
+      openBrainDigest: () => {
+        goHome();
+        setDigestRequest((n) => n + 1);
+      },
       openInspector: (view) => (view === "changes" ? openChanges(null) : openInspector(view)),
       toggleInspector: toggleInspectorCommand,
       // Below 900 px the sidebar is the drawer.
@@ -5070,6 +5076,7 @@ export function App() {
               void handleSelectThread(t);
             }}
             onSearch={() => setCommandOpen(true)}
+            digestRequest={digestRequest}
             pendingReviewItems={pendingReviewItems}
             openedBriefDate={openedBriefDate}
             autoRunState={autoRunState}

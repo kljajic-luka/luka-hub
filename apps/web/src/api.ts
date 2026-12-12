@@ -64,6 +64,7 @@ import type {
   HubUpdateState,
   ProjectCompany,
   SayBackCard,
+  DigestView,
   SayBackState
 } from "./types.ts";
 
@@ -1926,4 +1927,26 @@ export async function sayBackAction(threadId: string, action: "file" | "revert",
     { method: "POST", body: JSON.stringify({ key }) }
   );
   return data.card;
+}
+
+// ---------------------------------------------------------------------------
+// The Sunday review (ADR 0042 decisions 8 and 10)
+
+export async function fetchBrainDigest(force = false): Promise<DigestView> {
+  return apiJson(`/api/brain/digest${force ? "?force=1" : ""}`);
+}
+
+export async function markBrainDigestSeen(shown: number): Promise<void> {
+  await apiJson("/api/brain/digest/seen", { method: "POST", body: JSON.stringify({ shown }) });
+}
+
+export async function brainDigestAction(id: string, action: "accept" | "edit" | "drop", statement?: string): Promise<DigestView> {
+  return apiJson(`/api/brain/digest/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    body: JSON.stringify(statement !== undefined ? { statement } : {})
+  });
+}
+
+export async function undoBrainDigestAction(actionId: string): Promise<DigestView> {
+  return apiJson("/api/brain/digest/undo", { method: "POST", body: JSON.stringify({ actionId }) });
 }
