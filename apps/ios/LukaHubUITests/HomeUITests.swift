@@ -31,9 +31,9 @@ final class HomeUITests: HubUITestCase {
     idle(1)
     print("F5-PROOF project \(probe.label)")
     shot("home-project-sheet")
-    // The drawer has a row with the same title, off screen: take the one inside the sheet.
+    // Home and the drawer have rows with the same title under the sheet: take the sheet's own.
     let sheetTop = probe.frame.minY
-    let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Release checklist"))
+    let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT (label CONTAINS %@)", "Release checklist", "Unsent draft"))
     XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
     guard let row = rows.allElementsBoundByIndex.first(where: { $0.frame.minY > sheetTop && $0.frame.minX >= 0 && $0.frame.width > 0 }) else {
       return XCTFail("no Release checklist row inside the project sheet")
