@@ -55,3 +55,4 @@ A free Apple ID signs apps for 7 days. When the app stops opening ("no longer av
   node ops/qa/iphone-sim.mjs --unit     # unit tests only
   ```
   It creates its own simulator ("LukaHub-QA") unless `--device` names one, and allows plain http to this Mac in the scratch build only.
+- Native sheets (ADR 0048 F5): the page opens a child window (`about:blank#luka-sheet`) that the app shows in a sheet; `{cmd: "sheet"}` and `window.__lukaSheet`. The page side is `apps/web/src/utils/nativeSheet.ts`. `defaults write com.kljajicluka.lukahub webSheets -bool YES` (or `webComposer`) keeps the page's own sheets (or composer).

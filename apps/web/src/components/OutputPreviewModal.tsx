@@ -1,3 +1,4 @@
+import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, Copy, Download, Monitor, Smartphone, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -18,6 +19,8 @@ interface OutputPreviewModalProps {
 }
 
 export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewModalProps) {
+  // The iPhone app shows this in its own full-height sheet (ADR 0048 F5).
+  const sheetRoot = useNativeSheet(Boolean(output), onClose, { id: "output", detent: "large" });
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -149,12 +152,17 @@ export function OutputPreviewModal({ output, onClose, onDelete }: OutputPreviewM
   }
 
   return (
-    <Dialog.Root open={Boolean(output)} onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />
+    <Dialog.Root open={Boolean(output)} onOpenChange={(open) => !open && onClose()} modal={!sheetRoot}>
+      <Dialog.Portal container={sheetRoot ?? undefined}>
+        {!sheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)]" />}
         <Dialog.Content
           aria-describedby={undefined}
-          className="anim-dialog fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface-overlay pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-8 sm:rounded-xl sm:pt-0 sm:pb-0"
+          onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
+          className={
+            sheetRoot
+              ? "native-sheet-content native-sheet-overlay"
+              : "anim-dialog fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface-overlay pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-elevated)] sm:inset-8 sm:rounded-xl sm:pt-0 sm:pb-0"
+          }
         >
           <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-hairline bg-surface-overlay px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
             <div className="min-w-0">

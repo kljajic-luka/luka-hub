@@ -26,6 +26,7 @@ import {
 } from "../utils/markdownFile.ts";
 import { Markdown, type OpenFileOpts } from "./Markdown.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
+import { useNativeSheet } from "../hooks/useNativeSheet.ts";
 
 export interface MarkdownFileTarget {
   relPath: string;
@@ -68,6 +69,8 @@ export function MarkdownFileSheet({
   onStartThread
 }: MarkdownFileSheetProps) {
   const [stack, setStack] = useState<MarkdownFileTarget[]>(() => (target ? [target] : []));
+  // The iPhone app shows this in its own full-height sheet (ADR 0048 F5).
+  const sheetRoot = useNativeSheet(true, onClose, { id: "file", detent: "large" });
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [mode, setMode] = useState<"read" | "raw">("read");
   const [copied, setCopied] = useState<string | null>(null);
@@ -331,14 +334,19 @@ export function MarkdownFileSheet({
     ) : null;
 
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)] md:bg-[color-mix(in_srgb,var(--scrim)_55%,transparent)]" />
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()} modal={!sheetRoot}>
+      <Dialog.Portal container={sheetRoot ?? undefined}>
+        {!sheetRoot && <Dialog.Overlay className="anim-overlay fixed inset-0 z-50 bg-[var(--scrim)] md:bg-[color-mix(in_srgb,var(--scrim)_55%,transparent)]" />}
         <Dialog.Content
           aria-describedby={undefined}
-          className="mdfile-sheet anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[92dvh] flex-col rounded-t-2xl bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[min(1040px,94vw)] md:rounded-none md:border-l md:border-hairline"
+          onInteractOutside={sheetRoot ? (e) => e.preventDefault() : undefined}
+          className={
+            sheetRoot
+              ? "mdfile-sheet native-sheet-content"
+              : "mdfile-sheet anim-sheet fixed inset-x-0 bottom-0 z-50 flex h-[92dvh] flex-col rounded-t-2xl bg-surface-raised shadow-[var(--shadow-elevated)] md:inset-y-0 md:left-auto md:right-0 md:h-auto md:w-[min(1040px,94vw)] md:rounded-none md:border-l md:border-hairline"
+          }
         >
-          <SheetGrabber className="md:hidden" />
+          {!sheetRoot && <SheetGrabber className="md:hidden" />}
 
           <header className="flex items-start gap-2.5 border-b border-hairline px-3.5 pb-2.5 pt-1 md:px-5 md:py-3">
             {stack.length > 1 && (

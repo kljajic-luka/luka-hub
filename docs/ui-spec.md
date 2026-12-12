@@ -356,6 +356,16 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
 - **Overlays:** when a web sheet, the drawer or a dialog covers the composer's place, the bar hides and the keyboard goes.
 - **Proof:** `node ops/qa/iphone-sim.mjs` runs XCUITest on a simulator against a throwaway hub: 20 keyboard show/hide cycles (10 by swiping the bar, 10 by dragging the thread) give a worst gap of 0.0 px between the page's reserved space and the bar, with exactly two heights (58 pt keyboard up, 92 pt down); Return sends and New line doesn't; Stop, Queue and the chip; a draft typed and the app killed straight after comes back. `--unit` runs the Return and draft rules without a simulator UI. Not provable in the simulator: real microphone audio and real haptics.
 
+### iPhone sheets: native, with the page's content (ADR 0048 F5, report 5.6 and slice 30)
+- **What is native:** the sheet itself (`apps/ios/LukaHub/Sheets/SheetModel.swift`): half and full height (`.medium`, `.large`), the drag indicator, the swipe to close and its motion. What is in it stays web.
+- **How the content gets there:** the page opens one child window at launch (`utils/nativeSheet.ts`); the app keeps that web view behind the page, laid out and painting, and moves it into the sheet when asked. Sheets render into it with a React portal (`hooks/useNativeSheet.ts`): one React app, one process, the page's own state. Never load a second copy of the app there.
+- **Which sheets:** the inspector (Session overview and its drill-ins) opens at half height; file previews (`OutputPreviewModal`, `MarkdownFileSheet`) open at full height, over the inspector, and closing one brings the inspector back.
+- **Half height is not modal:** the thread behind is not dimmed and takes touches (scroll it, open the drawer, switch thread). Full height dims it, as iOS does.
+- **Closing:** swipe down (the app tells the page, which closes everything in the sheet), or the content's own close button (the page tells the app). The top 26 pt of the sheet belong to the app, so the sheet can always be dragged by its top; the content starts below.
+- **A dialog in the page** (a confirm, the palette) is modal for the whole screen: the sheet steps aside while it is up and comes back after.
+- **Fallback:** browsers, the Mac app, an older iPhone app and screens ≥ 768 px keep the web sheets with `SheetGrabber`. Way back on the phone: `defaults write com.kljajicluka.lukahub webSheets -bool YES`.
+- **Proof:** `node ops/qa/iphone-sim.mjs --only SheetUITests`: the inspector's content is painted 130–150 ms after the request (limit 200 ms) at half height; the thread behind switches with the sheet up; swipe-down and the close button both close it and the page knows; dragging up reaches full height; a file preview takes the sheet at full height in about 30 ms.
+
 ### Scroll pinning (ADR 0048 C3, report 5.3 and P11)
 - **Following:** the thread follows a stream only while pinned to the bottom. Any upward intent stops it: a wheel or touch move of 1 px, ↑ / PageUp / Home, or dragging the scrollbar up (`useThreadScrollLock`). Scrolling back within 28 px of the bottom, End, or **Jump to latest** pins it again.
 - **Jump to latest:** a pill above the composer while not pinned ("Streaming…" during a run), committed within 100 ms of leaving the bottom.
@@ -445,7 +455,7 @@ A card that needs an answer looks the same everywhere: an amber `attention` 1 px
   - **Slim Top Bar (`52px` + safe-area-top)**: Sidebar icon · title button (Home or `workspace / thread`, opens the command palette) · New thread · Inspector icon. Changes badge only when there are changes.
   - **Full-Height Thread Stream**: Smooth touch scrolling, no permanent sidebars or cramped 4-tab bottom bar.
   - **Floating Bottom Composer (`safe-area-bottom`)**: A single card: auto-growing input on top; `+` (quick actions), agent chip, `Ask | Edit` and a round Send/Stop button underneath. In the iPhone app this is the native row (see "iPhone composer").
-  - **Native-Feeling Bottom Sheets**: Workspaces, Decision Popover, Brain, Diff/Worktree, and Quick Actions.
+  - **Native-Feeling Bottom Sheets**: Workspaces, Decision Popover, Brain, Diff/Worktree, and Quick Actions. In the iPhone app the inspector and file previews are native sheets (see "iPhone sheets").
 
 ### Launch Behavior
 - Open directly into the **last active thread** (saved locally + synced from `/api/threads`), with a **1-tap Home icon** to open the **Company Hub** board.

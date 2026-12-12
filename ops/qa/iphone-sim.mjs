@@ -116,7 +116,7 @@ async function main() {
 
   try {
     const args = ["test-without-building", "-parallel-testing-enabled", "NO"];
-    for (const t of only) args.push("-only-testing", t.includes("/") && !t.startsWith("LukaHub") ? `LukaHubUITests/${t}` : t);
+    for (const t of only) args.push("-only-testing", t.startsWith("LukaHub") ? t : `LukaHubUITests/${t}`);
     if (!o.unit && only.length === 0) args.push("-only-testing", "LukaHubUITests");
     const run = spawnSync("xcodebuild", ["-project", project, "-scheme", "LukaHub", "-destination", `id=${udid}`, "-derivedDataPath", o.derived, ...args], {
       encoding: "utf8",

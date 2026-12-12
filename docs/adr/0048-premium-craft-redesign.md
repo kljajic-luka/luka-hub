@@ -71,6 +71,14 @@ Luka finds the Mac and iPhone apps not premium yet: a weak app icon, a sidebar w
     - **The page's form is hidden, not extracted from `App.tsx`;** only the new logic lives in its own files.
     - **No native haptic prepare at touch-down for the bar's send;** the page's haptic map still fires on send, stop and queue.
 
+19. **iPhone sheets (F5) choices (Claude Code, 2026-12-12; defaults for Luka to confirm):**
+    - **One page, two web views,** as for the Mac sidebar (decision 17). The report planned a second copy of the app at a route. Instead the page opens a child window that the app shows in the sheet, and React renders into it as a portal: same process, same state, nothing to sync, and the content is painted in 130–150 ms (limit 200 ms).
+    - **Inspector at half height, file previews at full height.** Half height leaves the thread usable; a preview needs the room.
+    - **A swipe closes everything in the sheet,** not only the top layer: one gesture, one result.
+    - **Solid sheet surface** (`surface-sidebar`), not Liquid Glass behind the content: grey text keeps its contrast over any thread.
+    - **Other sheets stay web for now** (auto-run supervisor, review sheet, diff drawer, quick actions): each can move with one hook call when wanted.
+    - **A dialog in the page hides the sheet until it closes,** rather than showing behind it.
+
 ## Consequences
 
 - Every phase is reviewable on its own and the app keeps working between PRs; no big-bang branch.
