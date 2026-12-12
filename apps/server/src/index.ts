@@ -329,8 +329,9 @@ async function main() {
             agyMode: config.agyEditMode,
             // ADR 0053: Luka's personal Claude as a lane of its own, on the same login as his threads.
             claudeLane: {
-              configured: () => !claudeAdapter.configError(),
+              configured: () => !claudeAdapter.configError() && !config.personalAnthropicApiKey && Boolean(connection?.readySync()),
               available: () => claudeAdapter.available(),
+              signedIn: async () => !claudeAdapter.configError() && (await personalLogin.checkPersonalLogin()),
               turn: createClaudeTurn({
                 claude: {
                   ...personalLogin,

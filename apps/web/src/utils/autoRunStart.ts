@@ -116,9 +116,9 @@ export function reasonLine(r: AutoRunStartReason, state: AutoRunState, now: Date
     case "not_signed_in":
       return {
         key,
-        text: r.slot === CLAUDE_SLOT ? "Claude is not set up: the personal Claude login is missing on the hub." : `${seat} is not signed in.`,
+        text: r.slot === CLAUDE_SLOT ? "Check or confirm your personal Claude sign-in in Usage." : `${seat} is not signed in.`,
         tone: "plain",
-        ...(r.slot === CLAUDE_SLOT ? {} : { action: { kind: "open_usage" as const, label: "Open Usage" } })
+        action: { kind: "open_usage" as const, label: "Open Usage" }
       };
     case "working":
       return { key, text: `${seat} is already working.`, tone: "plain" };
