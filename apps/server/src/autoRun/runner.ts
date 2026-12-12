@@ -42,7 +42,7 @@ import {
 } from "./ledger.js";
 import { extractCiExecutions, mergeCiExecutions } from "./throughput.js";
 import { TASK_CHAR_BUDGET, buildFixerPack, estimateTokens, type PackActiveLesson } from "./pack.js";
-import { claudeRoom, quotaRoom, readingFromUsage, type QuotaReading } from "./quota.js";
+import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromUsage, type QuotaReading } from "./quota.js";
 import { STAGE_BUDGETS, breachOf, canRepair, describeBreach, triageBreach, turnCeilings, type BudgetBreach } from "./budget.js";
 import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
 import type { BreachFacts } from "./budget.js";
@@ -353,17 +353,70 @@ function claudePushback(errors: readonly string[]): "quota" | "transient" | null
   return signal.code === "quota_exceeded" ? "quota" : "transient";
 }
 
+export const START_REASON_CODES = ["not_signed_in", "paused_by_luka", "paused_for_quota", "working", "low_quota", "cap", "empty_queue"] as const;
+export type StartReasonCode = (typeof START_REASON_CODES)[number];
+
+/** Why a seat did not start: a code the app can act on, and the plain sentence the command line prints. */
+export interface StartReason {
+  slot: number;
+  code: StartReasonCode;
+  text: string;
+  /** When it ends: the pause, or the reset of the window that is low. */
+  until?: string;
+  /** For `low_quota`: what the limiting window has left and what a run needs. */
+  quota?: { leftPercent: number; neededPercent: number; window: "5h" | "week" | null };
+}
+
+/** The checks a start goes through, in order (the supervisor's start checklist). */
+export const START_STEPS = ["kill_switch", "identity", "seats", "quota", "main", "claim"] as const;
+export type StartStepId = (typeof START_STEPS)[number];
+
+export interface StartStepReport {
+  id: StartStepId;
+  status: "ok" | "failed";
+  detail: string;
+}
+
 export interface StartBatchOptions {
   dryRun?: boolean;
   noMerge?: boolean;
+  /** Luka tapped Run on this finding: one run, on that finding or none. */
+  findingId?: number;
+  /** Start at most this many runs, on the first seats in the given order that pass their gates. */
+  max?: number;
+  /** Each check as it ends, for the start checklist. */
+  onStep?: (step: StartStepReport) => void;
 }
 
 export interface BatchStart {
   batchId: string;
   runs: AutoRunRecord[];
-  /** Why requested accounts were not started (not signed in, paused, cap). */
+  /** Why requested seats were not started, one entry per seat. */
+  reasons: StartReason[];
+  /** The same reasons as plain sentences, for the command line. */
   skipped: string[];
   done: Promise<AutoRunRecord[]>;
+}
+
+/** The low-quota reason for a seat, from the reading that turned it away. */
+function lowQuotaReason(slot: number, reading: QuotaReading, room: { reason?: string; blocking?: { window: "5h" | "week"; left: number; min: number } }): StartReason {
+  const window = room.blocking?.window ?? reading.limiting;
+  const until = reading.windows.find((w) => w.window === window)?.resetsAt ?? undefined;
+  return {
+    slot,
+    code: "low_quota",
+    text: `${laneLabel(slot)}: ${room.reason}, so it did not start.`,
+    ...(until ? { until } : {}),
+    quota: {
+      leftPercent: Math.round((room.blocking?.left ?? reading.headroom) * 100),
+      neededPercent: Math.round((room.blocking?.min ?? MIN_QUOTA_HEADROOM) * 100),
+      window
+    }
+  };
+}
+
+function joinLabels(slots: readonly number[]): string {
+  return slots.map(laneLabel).join(", ");
 }
 
 /** Stop or Steer for one live run. */
@@ -481,8 +534,14 @@ export class AutoRunner {
   private repoLock: Promise<unknown> = Promise.resolve();
   /** One proof at a time across all runs (ADR 0032): three runs can arrive together. */
   private proofLock: Promise<unknown> = Promise.resolve();
-  /** One QA sweep at a time (two batches can start together). */
+  /** One QA sweep at a time (two triggers can arrive together). */
   private sweepLock: Promise<unknown> = Promise.resolve();
+  /**
+   * One clone or install of dependencies at a time. The QA sweep no longer runs before a
+   * batch, so it can meet a run that is getting ready; both read the main checkout's
+   * `node_modules` or npm's cache.
+   */
+  private depsLock: Promise<unknown> = Promise.resolve();
   private sweeping: QaSweep | null = null;
   /** When each live run last renewed its finding's lease. */
   private readonly renewedAt = new Map<string, number>();
@@ -712,14 +771,21 @@ export class AutoRunner {
    * Per account, so a slot with room still starts while another waits. When agy cannot be
    * read the slot starts anyway (the pushback pause is the backstop), and the log says so.
    */
-  private async quotaGate(slot: number): Promise<{ reading: QuotaReading | null; skip?: string }> {
+  private async quotaGate(slot: number): Promise<{ reading: QuotaReading | null; skip?: StartReason }> {
     const reading = await this.readQuota(slot);
     if (!reading) {
       this.log(`${laneLabel(slot)}: could not read its quota; starting without the headroom check.`);
       return { reading };
     }
     const room = slot === CLAUDE_SLOT ? claudeRoom(reading, this.now()) : quotaRoom(reading);
-    return room.ok ? { reading } : { reading, skip: `${room.reason}, so it did not start.` };
+    return room.ok ? { reading } : { reading, skip: lowQuotaReason(slot, reading, room) };
+  }
+
+  /** Fetches `origin/main` and returns its commit ("" when git gave none). */
+  async refreshMain(): Promise<{ sha: string; fetched: boolean }> {
+    const fetch = await this.git(["fetch", "--quiet", "origin", "main"], this.opts.repoDir, { timeoutMs: 120_000 });
+    const sha = (await this.git(["rev-parse", "origin/main"])).stdout.trim();
+    return { sha, fetched: fetch.code === 0 };
   }
 
   async prContext(): Promise<string> {
@@ -737,36 +803,68 @@ export class AutoRunner {
 
   /**
    * Starts one run per eligible slot and returns at once with their ledger rows; `done`
-   * settles when every run has finished. Throws when a preflight check fails.
+   * settles when every run has finished. Throws when a preflight check fails. Every seat
+   * that does not start gets a coded reason, and each check reports to `onStep` as it ends.
+   * It never waits for the QA sweep: that runs on its own trigger (`sweepMain`).
    */
   async startBatch(slots: number[], cap: number, o: StartBatchOptions = {}): Promise<BatchStart> {
     const dryRun = o.dryRun ?? this.opts.dryRun ?? false;
     const noMerge = o.noMerge ?? this.opts.noMerge ?? false;
+    const step = (id: StartStepId, status: "ok" | "failed", detail: string) => o.onStep?.({ id, status, detail });
     const problems = await this.preflight(dryRun);
-    if (problems.length) throw new RunnerError(409, problems.join("\n"));
+    if (problems.length) {
+      const killed = this.killSwitchOn;
+      step("kill_switch", killed ? "failed" : "ok", killed ? "The kill switch is on." : "Off.");
+      const identity = problems.filter((p) => !p.startsWith("Kill switch"));
+      if (identity.length) step("identity", "failed", identity.join(" "));
+      throw new RunnerError(409, problems.join("\n"));
+    }
+    step("kill_switch", "ok", "Off.");
+    step("identity", "ok", dryRun ? "Dry run: nothing is pushed, so GitHub is not checked." : "Signed in to GitHub as kljajic-luka; origin is luka-hub.");
     // PRs Luka merged or closed on GitHub since the last batch stop counting as open work.
     if (!dryRun) for (const rec of await this.settleReadyRuns()) this.opts.hooks?.onFinish?.(rec);
     const accounts = this.accounts();
-    const skipped: string[] = [];
-    const eligible: number[] = [];
-    const readings = new Map<number, QuotaReading>();
+    const reasons: StartReason[] = [];
+    const max = o.findingId !== undefined ? 1 : Math.max(1, o.max ?? slots.length);
+    // A start while other runs still work joins their batch, so Luka gets one summary.
+    const joined = [...this.batches.entries()].find(([, b]) => b.pending > 0)?.[0];
+    const batchId = joined ?? `b-${crypto.randomBytes(3).toString("hex")}`;
+    const none = (): BatchStart => {
+      for (const r of reasons) this.log(r.text);
+      return { batchId, runs: [], reasons, skipped: reasons.map((r) => r.text), done: Promise.resolve([]) };
+    };
+
+    const free: number[] = [];
     for (const slot of slots) {
       if (!accounts.find((a) => a.slot === slot)?.signedIn) {
-        skipped.push(`${laneLabel(slot)} is not signed in.`);
+        reasons.push({ slot, code: "not_signed_in", text: `${laneLabel(slot)} is not signed in.` });
         continue;
       }
       const paused = this.ledger.pausedUntil(slot);
       if (paused) {
-        skipped.push(`${laneLabel(slot)} is paused until ${paused.toISOString()}.`);
+        const code = this.ledger.pauseReason(slot) === "luka" ? "paused_by_luka" : "paused_for_quota";
+        reasons.push({ slot, code, text: `${laneLabel(slot)} is paused until ${paused.toISOString()}.`, until: paused.toISOString() });
         continue;
       }
       if (this.ledger.runs().some((r) => r.slot === slot && r.status === "running")) {
-        skipped.push(`${laneLabel(slot)} is already working.`);
+        reasons.push({ slot, code: "working", text: `${laneLabel(slot)} is already working.` });
         continue;
       }
+      free.push(slot);
+    }
+    if (free.length === 0) {
+      step("seats", "failed", "No seat is free.");
+      return none();
+    }
+    step("seats", "ok", `Free: ${joinLabels(free)}.`);
+
+    const eligible: number[] = [];
+    const readings = new Map<number, QuotaReading>();
+    for (const slot of free) {
+      if (eligible.length >= max) break;
       const gate = await this.quotaGate(slot);
       if (gate.skip) {
-        skipped.push(`${laneLabel(slot)}: ${gate.skip}`);
+        reasons.push(gate.skip);
         continue;
       }
       if (gate.reading) readings.set(slot, gate.reading);
@@ -774,32 +872,35 @@ export class AutoRunner {
     }
     const room = dryRun ? eligible.length : this.ledger.remainingToday(cap);
     const picked = eligible.slice(0, room);
-    for (const slot of eligible.slice(room)) skipped.push(`${laneLabel(slot)}: today's cap of ${cap} is used up.`);
-    // A start while other runs still work joins their batch, so Luka gets one summary.
-    const joined = [...this.batches.entries()].find(([, b]) => b.pending > 0)?.[0];
-    const batchId = joined ?? `b-${crypto.randomBytes(3).toString("hex")}`;
+    for (const slot of eligible.slice(room)) reasons.push({ slot, code: "cap", text: `${laneLabel(slot)}: today's cap of ${cap} is used up.` });
     if (picked.length === 0) {
-      for (const why of skipped) this.log(why);
-      return { batchId, runs: [], skipped, done: Promise.resolve([]) };
+      step("quota", "failed", eligible.length ? `Today's cap of ${cap} is used up.` : "No free seat has enough quota left.");
+      return none();
     }
+    step("quota", "ok", `${joinLabels(picked)} ${picked.length === 1 ? "has" : "have"} room.`);
 
-    // The QA kit looks at the latest main first, so what it finds can be claimed now.
-    await this.git(["fetch", "--quiet", "origin", "main"], this.opts.repoDir, { timeoutMs: 120_000 });
-    if (this.opts.qaSweep !== false) await this.sweepMain();
+    // The runs start from the latest main.
+    const main = await this.refreshMain();
+    step("main", "ok", main.fetched ? `origin/main is at ${main.sha.slice(0, 7) || "an unknown commit"}.` : "Could not fetch origin/main; using the main fetched last.");
     // One finding per slot, claimed atomically (ADR 0032, slice 2). No finding, no run.
     const created: { rec: AutoRunRecord; control: RunControl }[] = [];
     for (const slot of picked) {
-      const run = this.createRun(slot, batchId, { dryRun, noMerge, quota: readings.get(slot) });
+      const run = this.createRun(slot, batchId, { dryRun, noMerge, quota: readings.get(slot), ...(o.findingId !== undefined ? { findingId: o.findingId } : {}) });
       if (run) {
         created.push(run);
         if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "started", runId: run.rec.id, at: this.now() });
       } else {
-        skipped.push(`${laneLabel(slot)}: no finding is queued, so it did not start.`);
+        const text = o.findingId !== undefined ? "That finding was already taken." : `${laneLabel(slot)}: no finding is queued, so it did not start.`;
+        reasons.push({ slot, code: "empty_queue", text });
         if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "empty_queue", reason: "no finding is queued", at: this.now() });
       }
     }
-    for (const why of skipped) this.log(why);
-    if (created.length === 0) return { batchId, runs: [], skipped, done: Promise.resolve([]) };
+    if (created.length === 0) {
+      step("claim", "failed", o.findingId !== undefined ? "That finding was already taken." : "The queue is empty.");
+      return none();
+    }
+    step("claim", "ok", created.map((c) => `${laneLabel(c.rec.slot)} took ${c.rec.finding ? findingLabel(c.rec.finding.id) : "a finding"}`).join(", ") + ".");
+    for (const r of reasons) this.log(r.text);
     const batch = this.batches.get(batchId) ?? { pending: 0, ids: [] };
     this.batches.set(batchId, batch);
     // Shared setup, once per batch, while each run starts preparing.
@@ -817,7 +918,7 @@ export class AutoRunner {
         return control.done.finally(() => this.settledInBatch(batchId));
       })
     );
-    return { batchId, runs: created.map((c) => this.ledger.get(c.rec.id) ?? c.rec), skipped, done };
+    return { batchId, runs: created.map((c) => this.ledger.get(c.rec.id) ?? c.rec), reasons, skipped: reasons.map((r) => r.text), done };
   }
 
   /** The last run of a batch finished: one summary for all of them. */
@@ -831,15 +932,22 @@ export class AutoRunner {
     this.opts.hooks?.onBatchDone?.(batchId, runs);
   }
 
-  /** Starts one run per slot, in parallel, within today's cap, and waits for all of them. */
+  /**
+   * Starts one run per slot, in parallel, within today's cap, and waits for all of them. The
+   * command line's path: nobody waits on a click here, so the QA kit looks at main first.
+   */
   async runAll(slots: number[], cap: number, o: StartBatchOptions = {}): Promise<AutoRunRecord[]> {
+    if (this.opts.qaSweep !== false && !this.killSwitchOn) {
+      await this.refreshMain();
+      await this.sweepMain();
+    }
     return (await this.startBatch(slots, cap, o)).done;
   }
 
   /** One run for one slot, start to finish (tests, and the CLI's single-account path). */
   async runOne(slot: number, context: string, o: StartBatchOptions = {}): Promise<AutoRunRecord> {
     const gate = await this.quotaGate(slot);
-    if (gate.skip) throw new RunnerError(409, `${laneLabel(slot)}: ${gate.skip}`);
+    if (gate.skip) throw new RunnerError(409, gate.skip.text);
     const run = this.createRun(slot, `b-${crypto.randomBytes(3).toString("hex")}`, {
       dryRun: o.dryRun ?? this.opts.dryRun ?? false,
       noMerge: o.noMerge ?? this.opts.noMerge ?? false,
@@ -852,10 +960,10 @@ export class AutoRunner {
   }
 
   /** Claims a finding for the slot and records the run; null when nothing is queued. */
-  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading }): { rec: AutoRunRecord; control: RunControl } | null {
+  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading; findingId?: number }): { rec: AutoRunRecord; control: RunControl } | null {
     const startedAt = this.now();
     const id = `${laneKey(slot)}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
-    const claimed = this.opts.findings.claim(id, slot, startedAt);
+    const claimed = this.opts.findings.claim(id, slot, startedAt, undefined, o.findingId);
     if (!claimed) return null;
     this.renewedAt.set(id, startedAt.getTime());
     const rec0 = this.ledger.start({
@@ -1219,8 +1327,8 @@ export class AutoRunner {
   /**
    * Runs the QA kit on a clean checkout of origin/main (its own worktree, dependencies
    * cloned, a fresh build, sample data, no agent) and queues its structured issues as
-   * findings. Skipped when the last sweep already saw this main. A failed sweep never
-   * blocks the batch: the runs claim from what is queued.
+   * findings. Skipped when the last sweep already saw this main. No start waits for it: the
+   * hub runs it on its own trigger, and the command line before its batch.
    */
   async sweepMain(): Promise<QaSweep> {
     const run = this.sweepLock.then(() => this.sweepOnce());
@@ -1707,18 +1815,24 @@ export class AutoRunner {
     const source = path.join(this.opts.repoDir, "node_modules");
     const lock = readText(path.join(this.opts.repoDir, "package-lock.json"));
     const sameLock = lock !== null && lock === readText(path.join(worktree, "package-lock.json"));
-    let how: "cloned" | "installed" = "installed";
-    if (sameLock && process.platform === "darwin" && fs.existsSync(path.join(source, ".package-lock.json"))) {
-      const cp = await this.sh("cp", ["-c", "-R", source, target], { cwd: worktree, timeoutMs: 180_000, ...withSignal });
-      if (cp.aborted || signal?.aborted) return { ok: false, aborted: true };
-      if (cp.code === 0) how = "cloned";
-      else fs.rmSync(target, { recursive: true, force: true });
-    }
-    if (how !== "cloned") {
+    // Clone or install, one worktree at a time (`depsLock`); the build below runs in parallel.
+    const fetched = this.depsLock.then(async (): Promise<{ how: "cloned" | "installed" } | { ok: false; reason?: string; aborted?: boolean }> => {
+      if (signal?.aborted) return { ok: false, aborted: true };
+      if (sameLock && process.platform === "darwin" && fs.existsSync(path.join(source, ".package-lock.json"))) {
+        const cp = await this.sh("cp", ["-c", "-R", source, target], { cwd: worktree, timeoutMs: 180_000, ...withSignal });
+        if (cp.aborted || signal?.aborted) return { ok: false, aborted: true };
+        if (cp.code === 0) return { how: "cloned" };
+        fs.rmSync(target, { recursive: true, force: true });
+      }
       const ci = await this.sh("npm", ["ci", "--no-audit", "--no-fund", "--prefer-offline"], { cwd: worktree, logFile, timeoutMs: 15 * 60_000, ...withSignal });
       if (ci.aborted || signal?.aborted) return { ok: false, aborted: true };
       if (ci.code !== 0) return { ok: false, reason: "npm ci failed (see checks.log)." };
-    }
+      return { how: "installed" };
+    });
+    this.depsLock = fetched.catch(() => undefined);
+    const got = await fetched;
+    if (!("how" in got)) return got;
+    const how = got.how;
     // The server imports @luka-ai-hub/core from its build: build it once so tests run at once.
     const core = await this.sh("npm", ["run", "build", "-w", "@luka-ai-hub/core"], { cwd: worktree, logFile, timeoutMs: 5 * 60_000, ...withSignal });
     if (core.aborted || signal?.aborted) return { ok: false, aborted: true };

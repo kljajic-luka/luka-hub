@@ -19,7 +19,7 @@ import { upsertRunActivity, type RunManager } from "../runs.js";
 import { hubLink, type PushMessage, type PushOpen, type PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
 import { SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
-import { AUTO_RUN_SLOTS, CLAUDE_SLOT, laneEngine, laneLabel } from "./lanes.js";
+import { AUTO_RUN_SLOTS, CLAUDE_SLOT, SEAT_ORDER, laneEngine, laneLabel } from "./lanes.js";
 import { STAGE_BUDGETS } from "./budget.js";
 import { MIN_QUOTA_HEADROOM, claudeRoom, readingFromClaudeSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
@@ -37,7 +37,20 @@ import {
 import { syncAutoRunOutcomeToRetro } from "../retro.js";
 import { clipWords } from "./prompt.js";
 import type { ReviewerReply, ReviewerUsage } from "./review.js";
-import { AutoRunner, RunnerError, phaseWords, type BatchStart, type ClaudeLane, type QaSweep, type Shell, type TurnSink } from "./runner.js";
+import {
+  AutoRunner,
+  RunnerError,
+  START_STEPS,
+  phaseWords,
+  type BatchStart,
+  type ClaudeLane,
+  type QaSweep,
+  type Shell,
+  type StartReason,
+  type StartStepId,
+  type StartStepReport,
+  type TurnSink
+} from "./runner.js";
 
 /** Below this share of Claude's 5-hour window the review does not run (and nothing merges). */
 const REVIEW_MIN_CLAUDE_LEFT = 0.3;
@@ -86,8 +99,13 @@ export interface AutoRunServiceOptions {
   log?: (message: string) => void;
   /** Throttle for state snapshots (ms). */
   changeThrottleMs?: number;
-  /** Run the QA kit on main before each batch (ADR 0032, slice 2; default true). */
+  /** Let the QA kit look at main when it moved (ADR 0032, slice 2; default true). */
   qaSweep?: boolean;
+  /**
+   * AUTO_RUN_FORCE_DRY_RUN: every start from this hub is a dry run, whatever the request says.
+   * For a scratch hub that rehearses the supervisor; nothing is pushed and the cap is not used.
+   */
+  forceDryRun?: boolean;
 }
 
 export interface AutoRunNow {
@@ -192,6 +210,66 @@ export interface AutoRunAccountView {
   quota: { at: string; headroomPercent: number; limiting: "5h" | "week" | null; resetsAt: string | null; belowMinimum: boolean; neededPercent: number } | null;
 }
 
+/** One line of the start checklist. */
+export interface AutoRunStartStep {
+  id: StartStepId;
+  status: "pending" | "ok" | "failed";
+  detail?: string;
+}
+
+/**
+ * What the last Start click did: the checks as they tick, then the runs it started or the
+ * reason each seat did not. Kept in memory only; the next Start replaces it.
+ */
+export interface AutoRunStartView {
+  at: string;
+  status: "checking" | "done";
+  /** Set when Luka tapped Run on one finding. */
+  findingId?: number;
+  steps: AutoRunStartStep[];
+  reasons: StartReason[];
+  runIds: string[];
+}
+
+/** Where the next single run would go, or why no seat can take it. */
+export type AutoRunNextSeat = { slot: number } | { slot: null; reason: string };
+
+type SeatFacts = Pick<AutoRunAccountView, "slot" | "label" | "signedIn" | "pausedUntil" | "liveRunId" | "quota">;
+
+function seatBlock(a: SeatFacts): string | null {
+  if (!a.signedIn) return "is not signed in";
+  if (a.pausedUntil) return "is paused";
+  if (a.liveRunId) return "is working";
+  if (a.quota?.belowMinimum) return "is low on quota";
+  return null;
+}
+
+/**
+ * The seat a single run goes to: the first in `order` that is signed in, not paused, not
+ * working and not under its minimum on the last reading. The start reads the quota again,
+ * so this is what the sheet promises, not the gate.
+ */
+export function nextSeat(accounts: readonly SeatFacts[], order: readonly number[] = SEAT_ORDER): AutoRunNextSeat {
+  const seats = order.map((slot) => accounts.find((a) => a.slot === slot)).filter((a): a is SeatFacts => Boolean(a));
+  const free = seats.find((a) => seatBlock(a) === null);
+  if (free) return { slot: free.slot };
+  if (seats.length === 0) return { slot: null, reason: "No seat is set up on this hub." };
+  return { slot: null, reason: `No seat is free: ${seats.map((a) => `${a.label} ${seatBlock(a)}`).join(", ")}.` };
+}
+
+/**
+ * Whether the QA kit should look at main now. Never while a run is live or the kill switch
+ * is on, and only when main moved since the last sweep; a failed sweep of the same main is
+ * tried again only when Luka's own Start found the queue empty.
+ */
+export function sweepDue(i: { last: QaSweep | null; sha: string; live: boolean; killSwitch: boolean; retryFailed?: boolean }): boolean {
+  if (i.killSwitch || i.live || !i.sha) return false;
+  if (!i.last) return true;
+  if (i.last.status === "running") return false;
+  if (i.last.sha !== i.sha) return true;
+  return i.last.status === "failed" && i.retryFailed === true;
+}
+
 export interface AutoRunState {
   enabled: true;
   at: string;
@@ -208,6 +286,12 @@ export interface AutoRunState {
   findings: AutoRunFindingsView;
   /** The QA kit's last sweep of main, or the one running now. */
   sweep: QaSweep | null;
+  /** The last Start click: its checklist, then its runs or its reasons. Null before the first one. */
+  start: AutoRunStartView | null;
+  /** Where "Run next" would go. */
+  nextSeat: AutoRunNextSeat;
+  /** Every start on this hub is a dry run (AUTO_RUN_FORCE_DRY_RUN). */
+  dryRunOnly?: true;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
   outcomes?: AutoRunCohortView;
 }
@@ -342,6 +426,10 @@ export class AutoRunService {
   private readonly pushedNeedsYou = new Set<string>();
   private started = false;
   private ledgerUnsubscribe?: () => void;
+  /** The last Start click (memory only). */
+  private startView: AutoRunStartView | null = null;
+  /** A sweep trigger is fetching main: a second trigger does not start another. */
+  private sweepStarting = false;
 
   constructor(private readonly opts: AutoRunServiceOptions) {
     this.now = opts.now ?? (() => new Date());
@@ -523,6 +611,9 @@ export class AutoRunService {
       runs: shown.map((r) => this.view(r, today, yesterday, now)),
       findings: this.findingsView(),
       sweep: this.runner.lastSweep(),
+      start: this.startView ? { ...this.startView, steps: this.startView.steps.map((s) => ({ ...s })), reasons: [...this.startView.reasons], runIds: [...this.startView.runIds] } : null,
+      nextSeat: nextSeat(accounts),
+      ...(this.opts.forceDryRun ? { dryRunOnly: true as const } : {}),
       outcomes: this.outcomesView(now)
     };
   }
@@ -590,7 +681,7 @@ export class AutoRunService {
       needsLuka: c["needs-luka"],
       claimed: c.claimed + c.building,
       resolved: c.resolved,
-      next: store.list({ statuses: ["queued"], limit: 5 }).map(findingView),
+      next: store.list({ statuses: ["queued"], limit: 8 }).map(findingView),
       needsYou: store.list({ statuses: ["needs-luka"], limit: 10 }).map(findingView)
     };
   }
@@ -721,17 +812,91 @@ export class AutoRunService {
 
   // ---- Actions ----
 
-  async startRuns(input: { accounts?: number[]; dryRun?: boolean; noMerge?: boolean }): Promise<Omit<BatchStart, "done">> {
-    const identity = await this.opts.resolveGitIdentity().catch((err: unknown) => {
-      throw new RunnerError(409, `No personal git identity for the runs: ${err instanceof Error ? err.message : String(err)}`);
-    });
-    this.runner.setGitIdentity(identity);
-    const slots = input.accounts?.length ? input.accounts : this.runner.signedInSlots();
-    if (slots.length === 0) throw new RunnerError(409, "No lane is ready: sign in a Google account from the usage popover, or set up the personal Claude login.");
-    const { done, ...batch } = await this.runner.startBatch(slots, this.cap().cap, { dryRun: input.dryRun, noMerge: input.noMerge });
-    void done.catch((err: unknown) => this.opts.log?.(`[auto-run] batch failed: ${String(err)}`));
-    this.changed(true);
-    return batch;
+  /**
+   * One Start click. The start state is written before the first wait, so the sheet shows
+   * the first check at once; each later check reaches it over the state stream. It ends in
+   * runs or in a reason per seat, and a check that fails outright is a failed step as well
+   * as the 409 the command line reads. It never waits for the QA sweep.
+   */
+  async startRuns(input: { accounts?: number[]; dryRun?: boolean; noMerge?: boolean; findingId?: number; max?: number }): Promise<Omit<BatchStart, "done">> {
+    const start: AutoRunStartView = {
+      at: this.now().toISOString(),
+      status: "checking",
+      ...(input.findingId !== undefined ? { findingId: input.findingId } : {}),
+      steps: START_STEPS.map((id) => ({ id, status: "pending" as const })),
+      reasons: [],
+      runIds: []
+    };
+    this.startView = start;
+    const current = () => this.startView === start;
+    const step = (report: StartStepReport) => {
+      const s = start.steps.find((x) => x.id === report.id);
+      if (!s || !current()) return;
+      s.status = report.status;
+      s.detail = report.detail;
+      this.changed(true);
+    };
+    const failAt = (id: StartStepId, detail: string): RunnerError => {
+      step({ id, status: "failed", detail });
+      return new RunnerError(409, detail);
+    };
+    const killed = this.runner.killSwitchOn;
+    step({ id: "kill_switch", status: killed ? "failed" : "ok", detail: killed ? "The kill switch is on." : "Off." });
+    try {
+      if (killed) throw new RunnerError(409, `Kill switch is on (${this.runner.stopFile}). Turn it off to allow runs.`);
+      const identity = await this.opts.resolveGitIdentity().catch((err: unknown) => {
+        throw failAt("identity", `No personal git identity for the runs: ${err instanceof Error ? err.message : String(err)}`);
+      });
+      this.runner.setGitIdentity(identity);
+      const single = input.findingId !== undefined || input.max === 1;
+      const seats = this.runner.accounts().map((a) => a.slot);
+      // One run looks for a seat in the chain's order; "Start all" takes every signed-in seat.
+      const slots = input.accounts?.length ? input.accounts : single ? SEAT_ORDER.filter((slot) => seats.includes(slot)) : this.runner.signedInSlots();
+      if (slots.length === 0) throw failAt("seats", "No lane is ready: sign in a Google account from the usage popover, or set up the personal Claude login.");
+      const { done, ...batch } = await this.runner.startBatch(slots, this.cap().cap, {
+        dryRun: this.opts.forceDryRun || input.dryRun,
+        noMerge: input.noMerge,
+        ...(input.findingId !== undefined ? { findingId: input.findingId } : {}),
+        ...(input.max !== undefined ? { max: input.max } : {}),
+        onStep: step
+      });
+      void done.catch((err: unknown) => this.opts.log?.(`[auto-run] batch failed: ${String(err)}`));
+      if (current()) {
+        start.reasons = batch.reasons;
+        start.runIds = batch.runs.map((r) => r.id);
+      }
+      // Luka asked for a run and the queue had nothing: let the QA kit look at main now.
+      if (batch.runs.length === 0 && input.findingId === undefined && batch.reasons.some((r) => r.code === "empty_queue")) {
+        void this.sweepIfDue({ retryFailed: true });
+      }
+      return batch;
+    } finally {
+      if (current()) start.status = "done";
+      this.changed(true);
+    }
+  }
+
+  /**
+   * Starts the QA sweep of main in the background when it is due (`sweepDue`): after a
+   * batch settles, and when Start found the queue empty. Resolves once it is known whether
+   * a sweep started; the sweep itself is never awaited.
+   */
+  async sweepIfDue(o: { retryFailed?: boolean } = {}): Promise<boolean> {
+    if (this.opts.qaSweep === false || this.sweepStarting) return false;
+    const facts = () => ({ last: this.runner.lastSweep(), live: this.runner.liveIds().length > 0, killSwitch: this.runner.killSwitchOn, ...o });
+    if (facts().live || facts().killSwitch) return false;
+    this.sweepStarting = true;
+    try {
+      const { sha } = await this.runner.refreshMain();
+      if (!sweepDue({ ...facts(), sha })) return false;
+      void this.runner.sweepMain().catch((err: unknown) => this.opts.log?.(`[auto-run] QA sweep failed: ${String(err)}`));
+      return true;
+    } catch (err) {
+      this.opts.log?.(`[auto-run] could not check main for a sweep: ${String(err)}`);
+      return false;
+    } finally {
+      this.sweepStarting = false;
+    }
   }
 
   stopRun(id: string): { phase?: string; waits: boolean } {
@@ -1201,6 +1366,8 @@ export class AutoRunService {
 
   /** One calm summary per batch (ADR 0027 decision 4), unless every run already pushed. */
   private async batchDone(_batchId: string, runs: AutoRunRecord[]): Promise<void> {
+    // What merged may have changed main: the QA kit looks again, now that nothing is running.
+    void this.sweepIfDue();
     const real = runs.filter((r) => !r.dryRun);
     if (real.length === 0 || real.every((r) => this.pushedNeedsYou.has(r.id))) return;
     const count = (s: AutoRunRecord["status"]) => real.filter((r) => r.status === s).length;

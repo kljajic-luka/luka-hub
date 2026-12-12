@@ -311,6 +311,7 @@ async function main() {
             pushOpen: config.pushOpen,
             defaultCap: config.autoRunDailyCap,
             ciPollMs: config.autoRunCiPollSeconds * 1000,
+            ...(config.autoRunForceDryRun ? { forceDryRun: true } : {}),
             log: (message: string) => console.warn(`[luka-ai-hub] ${message}`)
           }
         }
