@@ -2,7 +2,7 @@
 
 - Date: 2026-12-12
 - Author: Claude Code, with Luka (9 interactive answers)
-- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slice a is built; slice b is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
+- Status: **Approved by Luka on 2026-12-12 (9 answers, then the plan itself; ADR 0057). Slices a and b are built; slice b2 (Codex starts ahead, added by Luka's answer on 2026-12-12) is next.** The slice protocol and the slice a build spec were added the same day, so each slice can run on its own.
 - Report: [docs/research/2026-12-12-agents-usage-auto-runs](../research/2026-12-12-agents-usage-auto-runs/ledger.md) (rows AU01 to AU22)
 - Builds on: ADR 0036 (handoff), ADR 0012 (capacity switcher), ADR 0008 (usage bars), ADR 0031 to 0035 and 0053 (auto runs)
 - Shares parts with: [the window kickoff idea](2026-12-12-subscription-window-kickoff.md) (PR #192)
@@ -63,7 +63,7 @@ The report was written with nothing attached. Much of what it recommends exists;
 - **AU16 (Tauri or Electron rewrite): rejected.** The native Mac and iPhone apps exist (ADR 0019, 0022, 0048).
 - **AU10 (no output compressors such as RTK): adopted** as the report advises. Nothing to build.
 - **AU17 and AU18 (zero-latency engineering, keyboard-first design):** left to the thread-experience report and the craft work. This plan only adds the surfaces named below.
-- **AU04 (pre-warmed processes):** measure switch-to-first-token in slice b first. A shared `codex app-server` (the installed 0.175.0 ships `daemon` and `proxy`) is built only if spawning costs more than 300 ms of the switch. `agy acp` stays parked (H09).
+- **AU04 (pre-warmed processes):** measure switch-to-first-token in slice b first. A shared `codex app-server` (the installed 0.175.0 ships `daemon` and `proxy`) is built only if spawning costs more than 300 ms of the switch. `agy acp` stays parked (H09). *Measured in slice b:* starting Codex costs 1.5 s of a 4.8 s switch, on every Codex turn. Luka chose to build it next as slice b2 (section 3b).
 - **AU14 and AU15:** already built; no change. A question during an auto run still ends as `needs-luka`.
 - **Tool-output masking, deferred MCP loading and side questions on the main cache:** not adopted. The engines own their context, the hub attaches no MCP servers, and side questions already run on a small fresh Haiku call.
 - **The window kickoff (PR #192) stays its own slice.** Slice c builds the reset clock and the guard it needs, so nothing is built twice. *Overtaken on 2026-12-12:* ADR 0055 built the kickoff with a reset scheduler, and ADR 0056 put a hard $0 cap on prompts the hub sends on its own. Slice c reuses that scheduler. Keep-warm pings (slice f) fall under ADR 0056 and stay off unless Luka reopens it. Slices d and e check their reset-time sends against it (see ADR 0057).
@@ -80,7 +80,8 @@ Nothing new is introduced as a framework. Each part extends a module that exists
 - A last reply over its cap keeps its first 1,000 and last 2,500 tokens with a pointer to the full turn file.
 - Answered cards from the last three card-carrying replies are always verbatim. Older ones fill the remaining room newest first; the rest collapse into one pointer line with a count. (One real thread carries 40 answered cards.)
 - Critique mode keeps its rule: no prose from the outgoing engine.
-- Codex gets the thread's handoff folder as a readable root. The slice first checks whether absolute pointer paths already open under its read-only sandbox.
+- Codex needs no readable root: its read-only sandbox already opens the absolute pointer paths (checked in slice b), so nothing was added.
+- As built: the brief is put together block by block in `composeBrief`. It is filled by priority and written in reading order. What does not fit is left out, older cards collapse into one line with a count, and the last line then says where the full evidence is.
 - The numbers are starting values, tuned with `npm run eval:handoff`.
 
 ### 2. Session bindings (`handoff/router.ts`, `handoff/service.ts`, `server.ts`)
@@ -89,17 +90,30 @@ Nothing new is introduced as a framework. Each part extends a module that exists
 - `chooseHandoffSyncMode` gets a warm window per engine: Claude 3,300 s (270 s on credits), Codex 1,500 s, Antigravity none. The 40k-token cap is removed.
 - The other gates stay: same branch, previous HEAD still an ancestor, session not compacted, at most 6 intervening turns. The delta cap rises from 2,000 to 3,000 tokens so it can carry the other engine's last reply.
 - The cross-agent capacity switch uses the same seam path instead of compacting both sessions.
+- As built: an engine that starts fresh still drops its own stale session id, so only a warm return reuses one. A delta carries no goal: only what the other engine did, its last reply (up to 2,000 tokens) and the cards the returning engine has not seen. An engine whose session does not reopen reports `resumedFresh`; the hub then sends the full brief and marks the turn `fellBack`. A thread whose branch the hub renamed keeps its cursors.
 
 ### 3. Send menu and timeline line (`InteractiveQuestionCard.tsx`, `MessageList.tsx`, iPhone sheet)
 
 - Send becomes a split control. The menu lists the engines with their remaining usage. The choice sends the answers, sets the thread's engine and runs the turn in one request.
 - The stored `handoff.seam.prepared` metadata is drawn as one quiet line (for example "Claude to Codex · View brief"). View brief opens the exact payload that was sent.
 - Craft bar: the menu opens with no network wait, uses a native menu on iPhone and Mac, and adds no motion beyond the existing tokens.
+- As built: `GET /api/threads/:id/handoffs/:turnSeq` returns the stored payload, and the message keeps `metadata.handoff`. The chevron sits only beside a button that sends, never beside Next or Review. A resumed turn's line reads "Codex to Claude · resumed". The iPhone app gained a page-menu bridge (`PageMenu.swift`): a control in the page opens a real menu that drops from it. Measured: the menu opens in 7 to 10 ms with no request.
+
+### 3b. Codex starts ahead (`packages/core/src/adapters/codexAdapter.ts`), slice b2
+
+Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
+
+- Today every Codex turn starts its own `codex app-server` child: spawn and initialize (28 to 434 ms), the `account/read` sign-in check (1.0 to 1.3 s) and `thread/start` (62 to 164 ms). From the request to the engine's start is about 1.5 s.
+- The hub starts the next turn's child ahead of time: when a thread on Codex opens, when the Send menu lists Codex, and after a Codex turn ends. The child runs initialize and the sign-in check and waits. The turn takes it over.
+- The guard does not change (ADR 0051, 0052): every turn has its own child, its own guarded environment and its own sign-in check. A child serves one turn of one thread and is never shared.
+- Limits: one waiting child per thread, two in total. A waiting child is killed after 5 minutes, when the inputs to its environment change, when the account changes and when the hub stops. It sends no prompt, so ADR 0056 holds.
+- Without a waiting child a turn starts as it does today.
 
 ### 4. Out-of-usage card (`usageParser.ts`, `server.ts`, web)
 
 - Shown inline at the failed turn, not only above the composer. It states the engine, the reset time (marked "unconfirmed" when the reading is stale) and the best target by remaining capacity.
 - **Continue on X:** switches through the seam and re-runs the interrupted request. The brief lists what the failed turn already changed, from Git.
+- Seen in slice b: the low-quota banner says "No other pool or account has room right now" while Codex has room, because it only looks at the same engine's pools. This card replaces that sentence.
 - **Wait for reset:** stores the request as a job on the reset clock and sends it one minute after the window reopens, with a push.
 - The limit pattern gains "session limit". Slice d verifies what Claude Code 2.1.340 prints at the limit in `-p` mode and whether it waits (see Facts that expire).
 
@@ -149,6 +163,7 @@ One slice per session and pull request. Each ends with the kickoff prompt for th
 |---|---|---|---|
 | a. Start tells the truth | Section 7 and its build spec | Every Start click shows its first check within 300 ms and ends in a run or a reason; an empty queue, a paused seat and a low quota each show their own line and action; Run on a chosen finding starts that finding | The checklist needs changes inside the proof or merge code |
 | b. Switch like one agent | Sections 1, 2, 3 | A Claude plan plus answered cards reaches Codex in full; a return within the window resumes with a delta; the timeline line opens the exact brief | `eval:handoff` shows the larger brief makes continuation worse |
+| b2. Codex starts ahead | Section 3b | With a waiting child, a rehearsed Codex turn reaches its engine start within 300 ms of the request; without one it starts as today; the sign-in check still runs for every turn | A turn's guarded environment cannot be known before the turn, so the guard itself would have to change |
 | c. Measure and clock | Section 5 | A cold first request is visible per engine; the meter shows the hub's own calls; a fake-clock job fires once across a restart | First-request usage cannot be read reliably for an engine (then that engine shows "not measured") |
 | d. Guards | Sections 4, 6 | A quota wall offers Continue and Wait for reset and both work; the cold and model-change hints appear only above their thresholds | Re-running an interrupted request repeats a step with side effects in rehearsal |
 | e. Engine chain and failover | Section 8 | A rehearsed quota wall moves a run to the next seat in the same worktree and the gate still holds; an all-out queue restarts after the reset | Failover weakens any part of the proof, review or fencing |
@@ -162,6 +177,7 @@ Luka chose these on 2026-12-12 (six answers). A session cannot change its own mo
 |---|---|---|---|
 | a. Start tells the truth | Fable 5.2 | high | Mostly interface, plus careful edits in the large runner file. The spec is file-level, so high is enough. |
 | b. Switch like one agent | Fable 5.2 | xhigh | The core of the first problem: budgets, warm gates, evals and a native menu. |
+| b2. Codex starts ahead | Opus 5.5 | high | Small server work in one adapter, with a clear number to hit. Added on 2026-12-12 (Luka's answer). |
 | c. Measure and clock | Opus 5.5 | high | Well-specified server work with clear tests. Saves the heavier model for the interface slices. |
 | d. Guards | Fable 5.2 | high | Hints that must stay calm, and a re-run that must not repeat a step. |
 | e. Engine chain and failover | Fable 5.2 | xhigh | The riskiest slice: it works beside proof, review and fencing. |
@@ -174,7 +190,8 @@ A session that finds itself on another model or effort says so in its first repl
 Each slice ticks its own line in its pull request.
 
 - [x] a. Start tells the truth
-- [ ] b. Switch like one agent
+- [x] b. Switch like one agent
+- [ ] b2. Codex starts ahead
 - [ ] c. Measure and clock
 - [ ] d. Guards
 - [ ] e. Engine chain and failover
@@ -218,7 +235,7 @@ Ask early, with every open question in one round where possible, and keep buildi
 3. In the same pull request: the ledger rows, `STATE.md`, the Progress line above and any spec line the code proved wrong.
 4. Leftovers cleared: worktree, local branch, scratch hub, stray processes.
 5. The last reply says what was and was not verified, then ends with exactly one of these:
-   - Slices a to e: "Slice x is finished. Status: Finalized." and the kickoff for the next slice in one fenced block, from the template under Kickoffs, with every fact the next slice needs.
+   - Slices a to e and b2: "Slice x is finished. Status: Finalized." and the kickoff for the next slice in one fenced block, from the template under Kickoffs, with every fact the next slice needs.
    - Slice f: "All six slices are finished. Status: Finalized." with no kickoff. It also sets this plan's status to complete.
    - A stop gate or an open question: "Status: Not finalized", what is merged, what waits, and the question as a card.
 
@@ -283,6 +300,7 @@ The architecture sections above are the spec. Each session starts with the check
 | Slice | First, before building | Ask Luka if | Interface to get right |
 |---|---|---|---|
 | b | Run `npm run eval:handoff` for a baseline. Time a real switch to the first token and note what spawning costs. Check that Codex can open the pointer paths under its read-only sandbox. | The evals get worse with the larger brief. Codex needs more than the thread's handoff folder as a readable root. The ChatGPT plan has ended (check by 2026-12-25), so the Codex rehearsal cannot run. | The Send menu opens with no wait and is a native menu on Mac and iPhone. One timeline line. View brief shows the exact text that was sent. |
+| b2 | Read `codexAdapter.ts` and ADR 0051 and 0052. Time each start step again on the installed CLI. List what a turn's environment depends on and whether all of it is known before the turn. | The sign-in check would be skipped or reused across turns. A child would have to outlive its turn or serve two. | No new control. A Codex turn only starts sooner; nothing shows a waiting child. |
 | c | Print one real turn's raw usage per engine and confirm which fields give the first request. Read the window kickoff idea again so the clock fits it. | Old usage rows would have to be rewritten. (An engine with no first-request numbers needs no question: it shows "not measured".) | Warm or cold is quiet text, never an animation. The meter is one table: engine, kind, today. |
 | d | Verify what Claude Code prints at the limit in `-p` mode and whether it waits. Rehearse a re-run after a failed turn that had already changed files. | The re-run repeats a step with side effects. "Wait for reset" needs a push path that does not exist yet. | The card sits at the failed turn with two actions. Hints appear only above their thresholds and never block Send. |
 | e | Read the proof, review and fencing code first and list what failover may not touch. Rehearse on a scratch hub with `--no-merge`. | Failover needs any change to proof, review or fencing. (No free reviewer needs no question: the pull request waits as `ready`.) | The seat list shows order and state. A failover is one line on the run, with the reason. The Codex switch is off and says what it does. |
@@ -309,7 +327,7 @@ The architecture sections above are the spec. Each session starts with the check
 
 | Fact | As of | Recheck by |
 |---|---|---|
-| The ChatGPT trial ends; the Codex seat and the Send-to-Codex path depend on a plan | 2026-12-12 | 2026-12-25 |
+| The ChatGPT trial ends; the Codex seat and the Send-to-Codex path depend on a plan. Slice b checked on 2026-12-12: signed in with ChatGPT, plan type `team`, personal workspace | 2026-12-12 | 2026-12-25 |
 | Google's Antigravity terms and the reported suspensions of 3 to 10 December for ACP use (no statement from Google) | 2026-12-12 | 2026-12-14 |
 | Antigravity's implicit cache gets a 5-minute minimum lifetime and a write fee | 2026-12-12 | 2027-01-12 |
 | The report's Claude Code setting names (`promptCacheTtl`, `idleCompaction`, `autoContinueAtUsageLimit`) and status-line cache fields are unverified here; `--fork-session`, `--no-session-persistence`, `agy acp` and `codex app-server daemon` exist in the installed versions (2.1.340, 1.5.30, 0.175.0) | 2026-12-12 | before slice d and slice f |
@@ -379,4 +397,23 @@ Rules: no model call in the brief. The warm gates stay (same branch, previous HE
 Done when: a Claude plan plus answered cards reaches Codex in full; a return within the window resumes with a delta; the timeline line opens the exact brief.
 
 End with "Slice b is finished. Status: Finalized." and the kickoff for slice c.
+```
+
+### Slice b2
+
+Written by the slice b session on 2026-12-12, after Luka chose to build AU04 next.
+
+```text
+Model and effort for this session: Opus 5.5, high. Set both before sending this.
+
+Run slice b2 of docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md ("Codex starts ahead").
+
+Follow "How every slice runs" in that plan from start to finish. Work on your own. Ask me only what that section says to ask, as a card with the recommended option first.
+
+Scope: section 3b, the slice b2 row under Phases and its row under "Slices b to f". Before building: read packages/core/src/adapters/codexAdapter.ts and ADR 0051 and 0052, time each start step again on the installed CLI, and list what a turn's environment depends on and whether all of it is known before the turn.
+Carried over from the last slice: Slice b measured a real switch on Codex CLI 0.175.0: 4.8 s from the click to the first token; the brief 0.07 s, starting Codex 1.5 s (spawn and initialize 28 to 434 ms, account/read 1.0 to 1.3 s, thread/start 62 to 164 ms), the model 3.2 s. Ledger row AU04 is parked on this slice; update it. ops/qa/rehearsals/switch-like-one-agent.mjs boots a scratch hub on the real sign-ins and times request, brief, engine start and first model event from the page; reuse it. It needs the real HOME plus USER and LOGNAME (the Claude CLI finds its login by them), CLAUDE_CONFIG_DIR=~/.claude-personal and HUB_BRAIN_REFRESH=off, so the scratch hub never rewrites the brain copies in the home folder. One full run moved the Codex 5-hour window by several points, so run it once at the end, after merging origin/main. Main moves fast: fetch and merge before the last checks, not after. Facts that expire: the Antigravity terms row is due 2026-12-14 and the ChatGPT plan row 2026-12-25. For the slice c kickoff, pass on: ADR 0055 and 0056 (reset scheduler, no prompts the hub sends on its own), message metadata.handoff, GET /api/threads/:id/handoffs/:turnSeq, the switchAgent flag on /api/chat/stream, the warm windows in apps/server/src/handoff/router.ts (WARM_WINDOW_SEC) and the low-quota banner note in section 4.
+Rules: every turn keeps its own Codex child, its own guarded environment and its own sign-in check. A child serves one turn of one thread. A waiting child sends no prompt. Codex runs only on the personal ChatGPT sign-in; never read ~/.codex/auth.json or any token, never pass an API key. Do not change auto-run code or touch the kill switch.
+Done when: with a waiting child, a rehearsed Codex turn reaches its engine start within 300 ms of the request; without one it starts as today; the sign-in check still runs for every turn.
+
+End with "Slice b2 is finished. Status: Finalized." and the kickoff for slice c.
 ```

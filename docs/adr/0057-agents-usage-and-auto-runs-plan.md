@@ -63,6 +63,16 @@ Luka can override any of these.
 - **"Queue as Auto Run"** in the thread message menu, filled from the selection or the message's first 280 characters.
 - **`AUTO_RUN_FORCE_DRY_RUN=on`** makes every Start on that hub a dry run. It exists for rehearsals on a scratch hub.
 
+## What slice b built
+
+- **Decision brief.** 6,000 estimated tokens, no model call: the goal, answered cards verbatim, the last reply in full up to 4,000 tokens, Git truth and pointers. Codex needs no extra readable root. On 28 real threads the last reply is carried in full in all 28 (2 before).
+- **Warm return per engine.** A switch keeps both sessions. Inside the window (Claude 3,300 s, 270 s on credits; Codex 1,500 s; Antigravity never) and the unchanged gates, a return resumes with a delta of up to 3,000 tokens. The 40,000-token cap is gone. A session that does not reopen gets the full brief (`resumedFresh`, shown as `fellBack`).
+- **Send and continue on.** The card's Send is a split control; one request (`switchAgent`) saves the answers, moves the thread and runs the turn. The menu is a real menu in the Mac and iPhone apps; the iPhone app gained a page-menu bridge for it.
+- **One timeline line.** A turn that changed engine shows "Claude to Codex · View brief". View brief opens the stored payload, character for character (`GET /api/threads/:id/handoffs/:turnSeq`).
+- **`HUB_BRAIN_REFRESH=off`** stops a hub from rewriting the brain copies installed in the home folder. It exists for rehearsals on a scratch hub that uses the real sign-ins.
+- **Measured.** A real Claude to Codex switch takes 4.8 s to the first token: the brief 0.07 s, starting Codex 1.5 s, the model 3.2 s. A return to Claude answers in 1.7 s.
+- **Luka's answer on the pre-started process (AU04), 2026-12-12:** build it next as its own small slice, b2, before slice c. The next turn's Codex child is started ahead; every turn keeps its own child, guarded environment and sign-in check.
+
 ## Consequences
 
 - The auto-run loop is not rewritten. The report's separate jobs and attempts tables, a Tauri shell, native question tools and an MCP history tool are not built.
