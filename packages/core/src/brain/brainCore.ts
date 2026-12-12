@@ -114,12 +114,6 @@ export async function loadBrainCore(brainDir: string): Promise<LoadedCore> {
   return { text: vetted.text.trim(), cap, issues: [] };
 }
 
-/** True for any path inside the brain that must never reach a cloud engine. */
-export function isPrivateBrainPath(relPath: string): boolean {
-  const norm = relPath.split(path.sep).join("/").replace(/^\.\//, "");
-  return norm === BRAIN_PRIVATE_DIR || norm.startsWith(`${BRAIN_PRIVATE_DIR}/`) || norm.includes(`/${BRAIN_PRIVATE_DIR}/`);
-}
-
 export interface BrainTopic {
   /** File name without `.md`, e.g. `product-taste`. */
   slug: string;

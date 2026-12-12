@@ -21,6 +21,7 @@ import {
   installCompiledBrain,
   loadBrainCore,
   mergeStateArchive,
+  parseStateMarkdown,
   parseRejectedRows,
   redactForGrok,
   removeManagedBlock,
@@ -321,6 +322,7 @@ describe("STATE.md stays small", () => {
     expect(bounded.content).toContain("## In flight\n- slice 3");
     expect(bounded.content).toContain("docs/archive/state-log.md");
     expect(bounded.archived).toHaveLength(8);
+    expect(parseStateMarkdown(bounded.content).done.every((d) => d.startsWith("Entry"))).toBe(true);
 
     const repo = await tmp("repo-");
     const store = new RepoHubStore(repo);
@@ -389,5 +391,13 @@ describe("Claude gets the brain in its system prompt, and no private memory", ()
     const flagAt = calls[0]!.args.indexOf("--append-system-prompt-file");
     expect(calls[0]!.args[flagAt + 1]).toBe("/brain/generated/claude/system-append.md");
     expect(calls[1]!.args).not.toContain("--append-system-prompt-file");
+  });
+});
+
+describe("this repo's own STATE.md", () => {
+  it("stays under the active-state cap (AGENTS.md rule 1, ADR 0042 decision 7)", async () => {
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..", "..");
+    const state = await fs.readFile(path.join(repoRoot, "STATE.md"), "utf8");
+    expect(state.length).toBeLessThanOrEqual(STATE_MAX_CHARS);
   });
 });

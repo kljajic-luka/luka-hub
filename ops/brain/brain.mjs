@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global console */
 // The second brain's command line (ADR 0042, ADR 0051 decision 5).
 //
 //   npm run brain -- check                 cap, hidden characters, what each engine would get

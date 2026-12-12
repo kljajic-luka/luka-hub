@@ -224,7 +224,8 @@ export function boundStateSummary(summary: SessionSummary, now = new Date(), arc
       "",
       "## Done",
       formatBullets(summary.done.slice(0, doneKept).map((d) => shortItem(d, itemMax))),
-      ...(summary.done.length > 0 ? [`- Older entries and full text: \`${archivePath}\``] : []),
+      // A plain line, not a bullet, so reading the state back never counts it as a Done item.
+      ...(summary.done.length > 0 ? ["", `Older entries and full text: \`${archivePath}\``] : []),
       "",
       "## In flight",
       formatBullets(summary.inFlight.map((d) => shortItem(d, itemMax))),
