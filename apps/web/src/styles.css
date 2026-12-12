@@ -945,6 +945,48 @@
   }
 }
 
+/* Changes review (ADR 0058, slice 4). "Updates available" floats under the header, so the line
+   being read does not move. A tapped line is marked by its edge, in both themes and contrasts. */
+.review-pill {
+  pointer-events: auto;
+  box-shadow: var(--shadow-elevated);
+}
+[data-line] {
+  scroll-margin-block: 7rem 5rem;
+}
+[data-line][data-picked] {
+  box-shadow: inset 3px 0 0 var(--color-accent-fg);
+  background-color: var(--color-accent-tint);
+}
+:root[data-increase-contrast] [data-craft="changes-review"] :is([data-kind="add"], [data-kind="del"]),
+:root[data-increase-contrast] [data-craft="review-screen"] :is([data-kind="add"], [data-kind="del"]) {
+  box-shadow: inset 3px 0 0 var(--color-success);
+}
+:root[data-increase-contrast] [data-kind="del"][data-kind] {
+  box-shadow: inset 3px 0 0 var(--color-danger);
+}
+/* Touch: every control in the review is really 44 pt, not only its invisible hit area, because
+   its rows sit close together and two enlarged areas would overlap. */
+@media (pointer: coarse) {
+  :is([data-craft="changes-review"], [data-craft="review-screen"]) :is(.btn, .btn-icon, .segmented > button, .hunk-action, .review-comment-text, summary) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  :is([data-craft="changes-review"], [data-craft="review-screen"]) :is(.segmented > button) {
+    justify-content: center;
+  }
+  [data-craft="changes-review"] summary {
+    align-content: center;
+  }
+  :is([data-craft="changes-review"], [data-craft="review-screen"]) label:has(> input[type="checkbox"]) {
+    min-width: 44px;
+  }
+  :is([data-craft="changes-review"], [data-craft="review-screen"]) input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+}
+
 /* The settled row clips paint. Keep targets inside it and use the inter-turn gap. */
 [data-craft="message-list"] > [data-user-prompt]:not(:last-child) {
   margin-block-end: 6px;
