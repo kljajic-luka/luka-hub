@@ -1,6 +1,6 @@
 # Tidy up v3: the model cleans your words, code builds the frame
 
-**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). Slice 1 (server) and slice 2 (composer, web and iOS) were built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13) and [Slice 2 result](#slice-2-result-2026-12-13). Slices 3 to 5 are open; the slice 3 kickoff is at the end.**
+**Approved by Luka on 12 December 2026. Recorded as [ADR 0061](../adr/0061-tidy-up-clean-words-code-frame.md). Slice 1 (server), slice 2 (composer, web and iOS) and slice 3 (grounding) were built on 13 December 2026: see [Slice 1 result](#slice-1-result-2026-12-13), [Slice 2 result](#slice-2-result-2026-12-13) and [Slice 3 result](#slice-3-result-2026-12-13). Slices 4 and 5 are open; the slice 4 kickoff is at the end.**
 
 - Date: 2026-12-12
 - Author: Claude Code (Fable 5.2) with Luka, nine interactive decisions
@@ -153,7 +153,7 @@ One slice per session and pull request. Each ends with typecheck, lint, test and
 | --- | --- | --- | --- |
 | 1. Server (built 2026-12-13) | Adapter option for a replacement system prompt. Streaming endpoint. Clean prompt and trailer parser. Guard with negations. `tidy_runs`. Unit tests. The old endpoint stays. | A script streams a tidy through the hub and prints first-word and total times for the 10-prompt set. | Median first words through the server is over 1.5 s, or the guard fires falsely on more than 2 of the 10 prompts. |
 | 2. Composer (built 2026-12-13) | Stream in place on web and iOS. Frame row with the kind chip and guard chips. Restore. Toggle and Undo on the new state. Show changes. Voice notes use the same button; `/api/voice/tidy` removed. | Craft checks pass at 1440 and 390 px, and a real iPhone run shows no flicker. | The native field flickers and the land-whole fallback also feels wrong. |
-| 3. Grounding | `tidy_index`. Exact and shortlist references. Reference and "Which one?" chips. References block. Frame rendered per agent. Whisper word list. | "The reading edge ADR" resolves to the right file on the Hub and Rhythm workspaces. | More than 1 in 5 picked references is wrong on the set's reference cases. |
+| 3. Grounding (built 2026-12-13) | `tidy_index`. Exact and shortlist references. Reference and "Which one?" chips. References block. Frame rendered per agent. Whisper word list. | "The reading edge ADR" resolves to the right file on the Hub and Rhythm workspaces. | More than 1 in 5 picked references is wrong on the set's reference cases. |
 | 4. Questions and Restructure | Question chips with defaults, Decided and Open lines. Restructure action and third toggle state. | Both work from the phone with one thumb. | You dismiss question chips unanswered on most tidies in the first week (from the log). |
 | 5. Eval and gate | The set, code checks, pairwise judge, weekly numbers. Clash chips, checked against the set. Ledger rows updated. | The gate runs in one command and blocks a deliberately bad prompt. | Clash chips are wrong more than 1 in 5 times; they stay off. |
 
@@ -278,6 +278,50 @@ Left out: a preview card with Accept and Discard (Grammarly, Notion, Word Copilo
 - Safari on the Mac. The measurements are from Chrome.
 - A hardware keyboard on iOS during a tidy.
 - VoiceOver, beyond the one announcement and the labels the tests read.
+
+## Slice 3 result (2026-12-13)
+
+Built on `feat/tidy-grounding`. A file or record he points at now becomes a chip, and code writes it under his words.
+
+**Measured.**
+
+| What | Result | How |
+| --- | --- | --- |
+| Reference cases | 27 of 27 as expected; 0 of 21 picked references wrong (stop gate: 1 in 5). One case asked "Which one?" with the right record among the options | `ops/qa/rehearsals/tidy-refs.mjs`: real calls, made-up prompts, clones of the hub and Rhythm |
+| "The reading edge ADR" | Resolves on both, to a made-up record planted in each repository's own shape. On the repositories as they are, which have no such record, 0 references in 6 runs | Same; `--unplanted` |
+| First cleaned words, shortlist in the call | median 0.79 s, 0.74 to 0.94 s over the 27 cases; one of the 6 unplanted runs took 1.67 s (budget: median 1.5 s) | Same, Sonnet at low effort |
+| Index | First build 38 ms for 1,374 files (hub) and 25 ms for 1,247 (Rhythm); a refresh 7 to 8 ms; the pre-pass 2 ms or less | A read-only probe on the two repositories |
+
+**Whisper's word list: none.** `ops/tidy-whisper-words.mjs` speaks made-up sentences with `say` and reads them with the hub's own transcriber, over both repositories, twice. False hits / names heard / word errors:
+
+| Terms | Run 1 | Run 2 |
+| --- | --- | --- |
+| 0 | 0 / 138 of 154 / 62 | 0 / 132 of 146 / 58 |
+| 20 | 2 / 134 of 154 / 59 | 0 / 130 of 146 / 55 |
+| 100 | 0 / 141 of 154 / 65 | 0 / 130 of 146 / 62 |
+
+No size had the fewest false hits and also did better in both runs, and 100 terms run past whisper's 224-token prompt. So the hub sends no list and voice is unchanged. **This does not build the last sentence of decision 7.** Synthetic voices are not Luka's: rerun on a set he records before reopening it.
+
+**How it works.**
+
+- **The index** (`apps/server/src/tidy/tidyIndex.ts`) is one FTS5 table per workspace under `.hub/tidy-index/`, built from tracked files only. `private/`, `.env` files and paths with invisible characters are left out. A decision log like Rhythm's `ios/DECISIONS.md` gets one row per record, so "ADR 21" resolves to `ios/DECISIONS.md#ADR-021`.
+- **Superseded** means the whole record was replaced: its own status line says so, or a newer record in the same folder or log says "Supersedes ADR N" with nothing narrower after it. The hub's ADR 0056 is marked only that way, by 0059. A partial replacement leaves a record current.
+- **Code's own hits** are record numbers, file names and paths, and names with a capital inside (`TidyRow`). They are chips before the model has said a word. Two current files for one name ask "Which one?".
+- **The shortlist** puts the files that match the words around "ADR", "ledger" or "plan" first, then the rest of the message. The model's picks are dropped unless they are on the shortlist, exist, and answer words he really said.
+- **The client sends paths, never frame text.** The server keeps only paths its index knows, that exist and are current, renders the block for the thread's agent (tagged for Claude Code, one line for Antigravity and Codex) and saves it on the message.
+
+**Differences from the spec above.**
+
+- A superseded chip also offers "Add ADR 0059", the record that replaced it.
+- A file he names is referenced even when the clean call fails open or he sends while it streams.
+- "No frame" sends only his words, so the reference chips hide with it.
+- An untapped "Which one?" adds nothing yet. The "Open" lines are slice 4.
+
+**Not verified.**
+
+- A real iPhone, and an iPad. Simulator only.
+- Whisper with Luka's own voice.
+- A reference to a file of a third repository, or of a repository without ADRs in this layout.
 
 ## Ledger and ADR changes
 
@@ -409,7 +453,7 @@ plan's status, ledger rows TU07, TU08 and TU11, and STATE.md; open a PR with the
 .github template and add the slice 3 kickoff at the end of this plan.
 ```
 
-## Slice 3 kickoff
+## Slice 3 kickoff (done)
 
 Paste this into a new Claude Code session in the hub, with the model set to Sonnet 5.5 and effort high.
 
@@ -515,4 +559,105 @@ Your last message ends with, in this order:
    every session passes the rule on. The last slice prints no kickoff.
 
 Do not start slice 4.
+```
+
+## Slice 4 kickoff
+
+Paste this into a new Claude Code session in the hub, with the model set to Sonnet 5.5 and effort high.
+
+```text
+Build slice 4 of Tidy up v3 (ADR 0061) in luka-ai-hub: question chips and Restructure. Run
+it on Sonnet 5.5 at high effort. Work on your own until the PR is MERGED.
+
+SETUP
+Run `git fetch origin` and start `feat/tidy-questions` from origin/main. Never edit, pull,
+switch branch or build in the main checkout: it runs the live hub. In a worktree make
+`@luka-ai-hub/*` resolve inside the worktree before you trust typecheck or tests. Unset
+GROK_BOT_WEBHOOK_AUTH_HEADER and the GIT_CONFIG_* variables before tests.
+
+READ FIRST
+AGENTS.md, docs/LESSONS.md, docs/adr/0061-tidy-up-clean-words-code-frame.md and
+docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md ("Pipeline" and "UI behavior" are the
+spec; "Slice 2 result" and "Slice 3 result" say how the composer and the chips work). Then
+packages/core/src/tidyFrame.ts, apps/server/src/tidy/ (stream.ts, cleanPrompt.ts, where the
+trailer's `questions` are already parsed, guard.ts, grounding.ts),
+apps/web/src/utils/promptTidy.ts and apps/web/src/components/composer/TidyRow.tsx.
+
+SCOPE
+- Question chips from the trailer (at most 3, each with 2 or 3 options and one default):
+  the question and its default, a tap picks another option, "Use defaults" takes them all.
+  Nothing blocks Send.
+- The frame gains Decided (tapped answers) and Open (untapped questions, and an untapped
+  "Which one?" from slice 3), built in code and rendered per agent. The client still sends
+  choices, never frame text.
+- Restructure: offered at about 150 words or more, one Sonnet call at medium effort that
+  groups his points under short headings, merges repeats and adds nothing, streamed the
+  same way, checked by the same guard. The Original/Tidied switch gains a third state.
+
+Not in this slice: clash chips, the eval, any change to grounding, any change to the clean
+rules beyond what the questions need.
+
+THE COMPOSER RULES FROM SLICES 2 AND 3 (keep them)
+- Nothing moves. The row's height is reserved from the press. A new chip must fit the
+  reserved row or fold into "+N"; it must not make the row or the box taller.
+- At most 3 chips that want a tap are in view (`tidyChipLayout`); the order is kind, guard,
+  question, reference, Restructure.
+- On iOS the row is drawn by the page above the native bar. A button in it that only
+  changes text needs `data-keeps-typing`, or the tap takes the keyboard away.
+- Chips are buttons with 44 pt targets, plain words, an icon plus colour, never colour
+  alone. One announcement at the end.
+- The proof is in ops/qa/scripts/prompt-tidy.mjs (every state at 1440 and 390 px; its mock
+  takes `window.__tidyMock.refs`, give it questions the same way), the craft check
+  `tidy-stream`, the simulator test `ComposerUITests/test08_tidyUpStreamsInTheField` (its
+  tidy answer comes from ops/qa/agy-replay.mjs) and the real-call rehearsals
+  ops/qa/rehearsals/tidy-composer.mjs and tidy-refs.mjs. Extend them; do not weaken them.
+  Esc with no menu open puts his original back, so a script closes a menu only when one is
+  open. Build the iPhone app and run the whole simulator suite after any change in apps/ios
+  or in the bridge (`node ops/qa/iphone-sim.mjs`).
+
+ASK LUKA ONLY IF
+A choice changes what he sees and the plan does not settle it, or a stop gate fires. Ask
+with a question card, recommended option first, and flag any clash with an ADR. Decide
+everything else yourself and note it in the PR.
+
+STOP GATE
+Stop and ask instead of continuing if median first words through the server goes over 1.5 s,
+if the guard or the reference cases get worse (more than 1 in 5 wrong), or if a craft check
+fails for a reason in your own change. After release, the plan's own gate is: he dismisses
+question chips unanswered on most tidies in the first week (from the log).
+
+SCRATCH HUB
+Rehearse against a scratch hub started from your worktree on its own port and HUB_DIR,
+never the live one. Confirm the personal Claude account there with `confirmPersonalClaude`
+in ops/qa/rehearsals/personal-claude.mjs. The prompts in `.hub/tidy-eval/` are private:
+never commit or quote them.
+
+DONE WHEN
+Question chips and Restructure both work from the phone with one thumb, Decided and Open
+reach the agent, and first words stay within the budget.
+
+SHIP
+Merge origin/main, run `node ops/qa/checks.mjs`, and update this plan's status, ledger row
+TU09 and STATE.md (three Done entries, under 2,400 characters). Open the PR with the
+.github template and the craft gallery table, run
+`gh pr merge --squash --auto --delete-branch`, check `mergeable`, and wait with a
+background watch until the state is MERGED. Never force-push, never push main, no paid
+API key, never read a token file. If the usage limit gets close, commit, push and write a
+short handoff instead of being cut off.
+
+DONE
+The PR is MERGED and your leftovers are cleared (scratch hub, scratch files, branch).
+Your last message ends with, in this order:
+1. The PR link, what was measured (first words through the server, the Restructure time
+   and what the guard found on it, the reference cases if you touched the clean prompt),
+   the real check results and what is not verified.
+2. "Slice 4 is finished. Status: Finalized." or the open moves split into now, next
+   session and Luka.
+3. For slice 5, on separate lines "Model:" and "Thinking:" (from the plan's model table:
+   Opus 5.5, high, unless you learned otherwise, then say why), followed by the slice 5
+   kickoff prompt in one fenced block, ready to paste. Write that same kickoff at the end
+   of the plan in your PR. It must contain this DONE section, adapted to its own slice, so
+   every session passes the rule on. The last slice prints no kickoff.
+
+Do not start slice 5.
 ```
