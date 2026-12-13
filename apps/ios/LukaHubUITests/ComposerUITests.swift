@@ -153,7 +153,7 @@ final class ComposerUITests: HubUITestCase {
     launch()
     openThread("Metronome click sound")
     field.tap()
-    let raw = "um so the the click should be louder on the phone, uh like 20 percent, and you know keep the woodblock sound. never touch the tempo slider"
+    let raw = "um so the the click should be louder, uh like a lot. never touch the tempo slider or uh the saved songs"
     field.typeText(raw)
     XCTAssertEqual(fieldText, raw)
     settle()
@@ -169,17 +169,29 @@ final class ComposerUITests: HubUITestCase {
     field.typeText("!")
     XCTAssertEqual(fieldText, raw + "!", "the caret must be where it was, with the keyboard still up")
     field.typeText(XCUIKeyboardKey.delete.rawValue)
+    settle()
+    XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "after Cancel the bar is as tall as before")
 
     startTidy()
-    wait("the first words") { self.fieldText.hasPrefix("So the") }
-    XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "the bar changed height while the words stream")
-    shot("tidy-streaming")
+    // The tidied text gets a paragraph break, so it needs more lines than his own. First the
+    // break stands before his dimmed words, which run past the bottom edge: the bar holds.
     let undo = app.webViews.buttons["Undo"]
+    wait("the new paragraph") { self.fieldText.contains("Never touch the tempo slider or uh the") }
+    XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "his dimmed words must not push the bar")
+    XCTAssertTrue(fieldText.contains("slider or uh the"), "the bar was measured with his own words still after the new paragraph")
+    shot("tidy-streaming")
+    // Then the cleaned words reach the new lines and the bar grows for them, before the end.
+    wait("the second paragraph", timeout: 20) { self.fieldText.contains("slider or the saved") }
+    let grown = field.frame.height
+    XCTAssertFalse(undo.exists, "the words were still streaming when the bar was measured")
+    XCTAssertGreaterThan(grown, height + 10, "the bar must grow for the cleaned words while they stream")
+    shot("tidy-grown")
     XCTAssertTrue(undo.waitForExistence(timeout: 15), "the frame row never came")
     let tidied = fieldText
-    XCTAssertTrue(tidied.hasPrefix("So the click should be louder"), tidied)
+    XCTAssertEqual(tidied, "So the click should be louder, like a lot.\n\nNever touch the tempo slider or the saved songs")
     XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must still be up")
     settle()
+    XCTAssertEqual(field.frame.height, grown, accuracy: 0.5, "the bar moved when the text landed")
     shot("tidy-done")
     field.typeText(" ok")
     XCTAssertEqual(fieldText, tidied + " ok", "the field must take typing at the end of the tidied text")
@@ -193,8 +205,11 @@ final class ComposerUITests: HubUITestCase {
     let picked = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Debug · solid")).firstMatch
     XCTAssertTrue(picked.waitForExistence(timeout: 5), "the chip must show the kind he picked")
     shot("tidy-kind-picked")
+    XCTAssertEqual(field.frame.height, grown, accuracy: 0.5, "the bar holds its height while the row is open")
     undo.tap()
     wait("Undo to bring back the original") { self.fieldText == raw }
+    settle()
+    XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "with the row closed the bar is as tall as his own text again")
     shot("tidy-undone")
     clearField()
   }

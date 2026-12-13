@@ -10,7 +10,7 @@ import WebKit
 /// |---------------|------------------------------|------------------------------------------------|
 /// | composer      | `state` (`ComposerLogic.State`) | what the bar shows; `visible` shows or hides it |
 /// | composerText  | `key`, `text`, `focus`       | the page changed the text (sent, tidied, a transcript, another thread) |
-/// | composerTidy  | `key`, `phase`, `text`, `settled` | Tidy up streams: `start` dims and locks the field, `text` shows the words so far, `end` gives the field back |
+/// | composerTidy  | `key`, `phase`, `text`, `settled` | Tidy up streams: `start` dims and locks the field, `text` shows the words so far, `end` gives the field back, `release` (the row closed) lets the bar size to its text again |
 /// | composerFocus | —                            | puts the caret in the field                    |
 /// | composerHold  | —                            | the tap landing now leaves the keyboard up     |
 ///
@@ -63,6 +63,8 @@ final class ComposerModel: ObservableObject {
     case "composer":
       guard let raw = body["state"] as? [String: Any] else { return }
       let next = ComposerLogic.State(raw)
+      // Another thread's draft: a height held for the last one's Tidy up row is void.
+      if next.key != state.key { (textView as? ComposerUITextView)?.releaseTidy() }
       if next != state { state = next }
       if !next.visible { blur() }
       // A page that just loaded has lost the height it was given.
@@ -104,6 +106,9 @@ final class ComposerModel: ObservableObject {
     case "end":
       guard key == tidyKey else { return }
       endTidy(shown)
+    case "release":
+      if key == tidyKey { endTidy(nil) }
+      field?.releaseTidy()
     default:
       break
     }
@@ -124,6 +129,7 @@ final class ComposerModel: ObservableObject {
   /// A new document: the page will report each draft again, and has no `--composer-h` yet.
   func pageDidStartLoading() {
     endTidy(nil)
+    (textView as? ComposerUITextView)?.releaseTidy()
     syncedKeys.removeAll()
     sentHeight = -1
     if state.visible { state = ComposerLogic.State() }
