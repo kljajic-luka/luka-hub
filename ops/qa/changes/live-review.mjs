@@ -142,6 +142,7 @@ export async function liveReview(browser, root, { observe, helpers, truth, seeds
     await until(`Boolean(qa.row("${key(30)}").querySelector("[data-hunk]"))`);
     await page.evaluate(`(() => { const s = qa.scroller(); s.scrollTop += qa.top("${key(30)}") - 320; qa.row("${key(30)}").querySelector("button").focus({ preventScroll: true });
       const lines = qa.row("${key(30)}").querySelectorAll("[data-line]"); const r = document.createRange(); r.setStart(lines[1], 0); r.setEnd(lines[4], 1); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); qa.said.length = 0; return true; })()`);
+    assert.ok(await page.evaluate("window.getSelection().toString().length") > 20, "no text was selected");
     const held = `JSON.stringify([document.querySelector("[data-review-badge]").title, qa.list().dataset.revision, qa.list().querySelector("[data-uncommitted-count]").textContent, qa.list().querySelectorAll("[data-review-file]").length, qa.row("${key(30)}").querySelectorAll("[data-line]").length, qa.row("${key(30)}").innerText.length, Math.round(qa.top("${key(30)}")), Math.round(qa.scroller().scrollTop), document.activeElement.getAttribute("aria-label"), window.getSelection().toString().length])`;
     const before = await page.evaluate(held);
     for (let n = 0; n < 4; n++) {

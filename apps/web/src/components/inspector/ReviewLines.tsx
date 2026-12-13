@@ -176,8 +176,9 @@ function Blocks({ blocks, split, touch, render }: { blocks: Block[]; split: bool
     next.sort((a, b) => a - b);
     if (next.length === shownRef.current.length && next.every((n, k) => n === shownRef.current[k])) return;
     // A guess above the screen may have been wrong. What is on screen stays where it is.
+    // Places are kept in the content, not on the screen: the reader may scroll before this is drawn.
     const at = slots[Math.min(past(box.top, "bottom"), slots.length - 1)];
-    hold.current = at ? { el: at, top: at.getBoundingClientRect().top } : null;
+    hold.current = at ? { el: at, top: at.getBoundingClientRect().top + scroller.scrollTop } : null;
     setShown(next);
   }, [measured]);
 
@@ -187,8 +188,9 @@ function Blocks({ blocks, split, touch, render }: { blocks: Block[]; split: bool
     hold.current = null;
     const scroller = at && scrollerOf(ref.current);
     if (!at || !scroller) return;
-    const moved = at.el.getBoundingClientRect().top - at.top;
-    if (Math.abs(moved) >= 1 && at.top < scroller.getBoundingClientRect().top) scroller.scrollTop += moved;
+    const top = at.el.getBoundingClientRect().top;
+    const moved = top + scroller.scrollTop - at.top;
+    if (Math.abs(moved) >= 1 && top - moved < scroller.getBoundingClientRect().top) scroller.scrollTop += moved;
   }, [shown]);
   useEffect(() => {
     const el = ref.current;
@@ -299,7 +301,7 @@ function Unified({ line: l, ...p }: LineProps & { line: DiffLine }) {
       <span aria-hidden className={`w-4 shrink-0 select-none text-center ${l.kind === "add" ? "text-diff-add-fg" : l.kind === "del" ? "text-diff-del-fg" : "text-fg-3"}`}>
         {l.kind === "note" ? "" : sign(l.kind)}
       </span>
-      <span className="min-w-0 flex-1 whitespace-pre-wrap pr-3 text-fg-2 [overflow-wrap:anywhere]"><Code line={l} /></span>
+      <span data-selectable className="min-w-0 flex-1 whitespace-pre-wrap pr-3 text-fg-2 [overflow-wrap:anywhere]"><Code line={l} /></span>
       {id && <LineTools id={id} line={l} {...p} />}
     </div>
   );
@@ -316,7 +318,7 @@ function Split({ row, ...p }: LineProps & { row: SplitRow }) {
           <div key={side} data-kind={l?.kind ?? "empty"} data-line={id} aria-hidden={(side === 0 && l?.kind === "ctx") || undefined}
             className={`group/line relative flex min-w-0 flex-wrap ${side === 1 ? "border-l border-hairline" : ""} ${rowClass(l && l.kind !== "ctx" ? l.kind : null)}`}>
             <span aria-hidden className="w-9 shrink-0 select-none pr-1 text-right text-fg-3 tabular-nums">{l ? (side === 0 ? l.oldNo : l.newNo) ?? "" : ""}</span>
-            <span className="min-w-0 flex-1 whitespace-pre-wrap px-2 text-fg-2 [overflow-wrap:anywhere]">{l && <Code line={l} />}</span>
+            <span data-selectable className="min-w-0 flex-1 whitespace-pre-wrap px-2 text-fg-2 [overflow-wrap:anywhere]">{l && <Code line={l} />}</span>
             {id && l && <LineTools id={id} line={l} {...p} />}
           </div>
         );

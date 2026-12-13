@@ -1,4 +1,4 @@
-/* global console, window, document, performance, requestAnimationFrame, MessageChannel, getComputedStyle */
+/* global console, window, document, requestAnimationFrame, MessageChannel, getComputedStyle */
 // ADR 0058 slice 4. Scrolling a large file whose lines are drawn only near the screen, in the real
 // app: no blank lines, no jumps, every line reachable, and selected text, an open comment and a
 // saved comment survive the trip away and back. The page is sampled after every animation frame.
@@ -85,12 +85,15 @@ function probe(name) {
       for (let n = 1; n < 60; n++) { await painted(); if (!blank()) return n; }
       return -1;
     },
-    select(from, to) {
-      const all = lines();
+    /** Selects seven or more lines, from one plain line to another, starting near the middle. */
+    select() {
+      const plain = lines().filter((l) => /const value/.test(l.textContent));
+      const from = Math.floor(plain.length / 2);
+      const all = plain.slice(from, from + 8);
       const code = (l) => [...l.children].find((c) => /pre-wrap/.test(getComputedStyle(c).whiteSpace));
       const range = document.createRange();
-      range.setStart(code(all[from]).lastChild, 0);
-      range.setEnd(code(all[to]).lastChild, code(all[to]).lastChild.length);
+      range.setStart(code(all[0]).lastChild, 0);
+      range.setEnd(code(all.at(-1)).lastChild, code(all.at(-1)).lastChild.length);
       const sel = document.getSelection();
       sel.removeAllRanges();
       sel.addRange(range);
@@ -111,8 +114,8 @@ try {
   git("commit", "-qm", "A large file");
   fs.writeFileSync(path.join(A.cwd, "big-mod.ts"), file(OLD_LINES, "changed", 40));
   fs.writeFileSync(path.join(A.cwd, "big-new.ts"), file(NEW_LINES, "new"));
-  chrome = await launchChrome(findChrome(), path.join(scratch, "chrome"));
-  browser = await connect(chrome.wsUrl);
+  const { wsUrl } = await launchChrome(findChrome(), path.join(scratch, "chrome"), { onSpawn: (c) => (chrome = c) });
+  browser = await connect(wsUrl);
 
   const views = [{ width: 1440 }, { width: 2200 }, { width: 390, height: 844, slow: 4 }];
   for (const { width, height = 900, slow = 1, name } of views.flatMap((v) => ["big-new.ts", "big-mod.ts"].map((name) => ({ ...v, name })))) {
@@ -154,8 +157,9 @@ try {
 
     // Selected text, then an agent's unrelated edit while it is selected.
     await page.evaluate("big.jump(0.2)");
-    const picked = await page.evaluate("big.select(91, 97)");
-    assert.ok(picked.length > 100, `${at}: nothing was selected`);
+    const picked = await page.evaluate("big.select()");
+    assert.doesNotMatch(picked, /Added line|\+$/m, `${at}: the copied text has more than the code`);
+    assert.ok(picked.length > 100, `${at}: only this was selected: ${JSON.stringify(picked)}`);
     await page.evaluate("big.jump(0.9)");
     assert.equal(await page.evaluate("document.getSelection().toString()"), picked, `${at}: the selection was lost far away`);
     fs.writeFileSync(path.join(A.cwd, "other.ts"), `${at}\n`);
