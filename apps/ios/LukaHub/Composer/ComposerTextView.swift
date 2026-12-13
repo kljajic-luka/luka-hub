@@ -41,7 +41,8 @@ struct ComposerTextView: UIViewRepresentable {
   func updateUIView(_ view: ComposerUITextView, context: Context) {
     if view.placeholderLabel.text != placeholder { view.placeholderLabel.text = placeholder }
     // Only a change from the page replaces what is in the field; typing never round-trips.
-    if context.coordinator.appliedRevision != model.textRevision {
+    // While Tidy up streams the field shows the stream; its end puts `model.text` in.
+    if !view.isTidying, context.coordinator.appliedRevision != model.textRevision {
       context.coordinator.appliedRevision = model.textRevision
       if view.text != model.text {
         view.text = model.text
@@ -55,7 +56,8 @@ struct ComposerTextView: UIViewRepresentable {
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerUITextView, context: Context) -> CGSize? {
     guard let width = proposal.width, width > 0, width.isFinite else { return nil }
     let fitting = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-    let height = min(Self.maxHeight, max(Self.minHeight, ceil(fitting)))
+    // While Tidy up streams, the bar keeps the height it had at the press.
+    let height = min(Self.maxHeight, max(Self.minHeight, uiView.tidyHeight, ceil(fitting)))
     let scrolls = fitting > Self.maxHeight
     if uiView.isScrollEnabled != scrolls { uiView.isScrollEnabled = scrolls }
     return CGSize(width: width, height: height)
@@ -71,6 +73,12 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+      if model.isTidying {
+        // Read only while the words stream, but still the first responder: the keyboard stays.
+        // Return sends his own text: Send never waits for Tidy up.
+        if text == "\n" { model.submit() }
+        return false
+      }
       guard text == "\n", let view = textView as? ComposerUITextView else { return true }
       let action = ComposerLogic.onReturn(
         text: textView.text ?? "",
@@ -91,6 +99,7 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     func textViewDidChange(_ textView: UITextView) {
+      guard !model.isTidying else { return }
       (textView as? ComposerUITextView)?.refreshPlaceholder()
       textView.invalidateIntrinsicContentSize()
       // Marked text is an input method's unfinished word: the page gets the text once it is committed.
@@ -99,6 +108,10 @@ struct ComposerTextView: UIViewRepresentable {
 
     func textViewDidBeginEditing(_ textView: UITextView) {
       model.setFocused(true)
+    }
+
+    func textViewShouldEndEditing(_ textView: UITextView) -> Bool {
+      model.mayEndEditing
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
@@ -134,6 +147,88 @@ final class ComposerUITextView: UITextView {
     let inset = textContainerInset
     let height = placeholderLabel.font.lineHeight
     placeholderLabel.frame = CGRect(x: inset.left, y: inset.top, width: max(0, bounds.width - inset.left - inset.right), height: height)
+  }
+
+  // MARK: Tidy up (ADR 0061)
+
+  /// True while the field shows the stream instead of the draft.
+  private(set) var isTidying = false
+  /// The height to hold while it streams; 0 otherwise.
+  private(set) var tidyHeight: CGFloat = 0
+  private var tidySelection = NSRange(location: 0, length: 0)
+  private var tidyTint: UIColor?
+  private static let pendingInk = UIColor(HubPalette.inkTertiary)
+
+  /// His text dims and the caret hides. The field stays the first responder.
+  func beginTidy() {
+    guard !isTidying else { return }
+    if markedTextRange != nil { unmarkText() }
+    isTidying = true
+    tidyHeight = bounds.height
+    tidySelection = selectedRange
+    tidyTint = tintColor
+    tintColor = .clear
+    paintTidy(settled: 0)
+  }
+
+  /// The words so far, then the rest of his own text dimmed. Only the part that changed is
+  /// replaced in the text storage: setting `text` would lay the whole field out again, move the
+  /// caret and flash on every batch.
+  func showTidy(_ next: String, settled: Int) {
+    guard isTidying else { return }
+    let edit = ComposerLogic.smallestEdit(from: textStorage.string, to: next)
+    UIView.performWithoutAnimation {
+      textStorage.beginEditing()
+      if edit.range.length > 0 || !edit.text.isEmpty {
+        textStorage.replaceCharacters(in: edit.range, with: edit.text)
+      }
+      paintTidy(settled: settled)
+      textStorage.endEditing()
+      followTidy(settled: settled)
+    }
+  }
+
+  /// The draft is back in the field: the tidied text with the caret at its end, or his own
+  /// text with the caret where it was.
+  func endTidy(_ draft: String, landed: Bool) {
+    guard isTidying else { return }
+    isTidying = false
+    tidyHeight = 0
+    UIView.performWithoutAnimation {
+      let offset = contentOffset
+      if text != draft { text = draft }
+      textColor = .label
+      let length = (draft as NSString).length
+      let back = NSRange(location: min(tidySelection.location, length), length: 0)
+      selectedRange = landed ? NSRange(location: length, length: 0)
+        : NSMaxRange(tidySelection) <= length ? tidySelection : back
+      tintColor = tidyTint
+      if isScrollEnabled, !landed { contentOffset = offset }
+      refreshPlaceholder()
+      invalidateIntrinsicContentSize()
+    }
+  }
+
+  private func paintTidy(settled: Int) {
+    let length = textStorage.length
+    let split = max(0, min(settled, length))
+    var base: [NSAttributedString.Key: Any] = [:]
+    if let font { base[.font] = font }
+    if split > 0 {
+      textStorage.addAttributes(base.merging([.foregroundColor: UIColor.label]) { $1 }, range: NSRange(location: 0, length: split))
+    }
+    if split < length {
+      textStorage.addAttributes(base.merging([.foregroundColor: Self.pendingInk]) { $1 }, range: NSRange(location: split, length: length - split))
+    }
+  }
+
+  /// Long text scrolls inside the field: keep the place where the words arrive in view.
+  private func followTidy(settled: Int) {
+    guard isScrollEnabled, settled > 0,
+          let front = position(from: beginningOfDocument, offset: min(settled, textStorage.length)) else { return }
+    let y = caretRect(for: front).minY - bounds.height * 0.6
+    let limit = max(0, contentSize.height - bounds.height)
+    setContentOffset(CGPoint(x: 0, y: max(0, min(y, limit))), animated: false)
   }
 
   func refreshPlaceholder() {

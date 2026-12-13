@@ -147,6 +147,65 @@ final class ComposerUITests: HubUITestCase {
     wait("the page's composer to send and empty") { !((webField.value as? String) ?? "").contains("Still the web") }
   }
 
+  /// Tidy up streams in the native field (ADR 0061): the keyboard stays, the bar keeps its
+  /// height, Cancel gives back the exact text and caret, and the tidied text lands editable.
+  func test08_tidyUpStreamsInTheField() {
+    launch()
+    openThread("Metronome click sound")
+    field.tap()
+    let raw = "um so the the click should be louder on the phone, uh like 20 percent, and you know keep the woodblock sound. never touch the tempo slider"
+    field.typeText(raw)
+    XCTAssertEqual(fieldText, raw)
+    settle()
+    let height = field.frame.height
+
+    startTidy()
+    let cancel = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Cancel")).firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 5), "no status line above the bar")
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must stay up")
+    shot("tidy-pressed")
+    cancel.tap()
+    wait("the exact text to come back") { self.fieldText == raw }
+    field.typeText("!")
+    XCTAssertEqual(fieldText, raw + "!", "the caret must be where it was, with the keyboard still up")
+    field.typeText(XCUIKeyboardKey.delete.rawValue)
+
+    startTidy()
+    wait("the first words") { self.fieldText.hasPrefix("So the") }
+    XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "the bar changed height while the words stream")
+    shot("tidy-streaming")
+    let undo = app.webViews.buttons["Undo"]
+    XCTAssertTrue(undo.waitForExistence(timeout: 15), "the frame row never came")
+    let tidied = fieldText
+    XCTAssertTrue(tidied.hasPrefix("So the click should be louder"), tidied)
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must still be up")
+    settle()
+    shot("tidy-done")
+    field.typeText(" ok")
+    XCTAssertEqual(fieldText, tidied + " ok", "the field must take typing at the end of the tidied text")
+    // The menu on the kind chip: the keyboard may go, the whole menu must be reachable.
+    app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Plan · solid")).firstMatch.tap()
+    let debug = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Debug")).firstMatch
+    XCTAssertTrue(debug.waitForExistence(timeout: 5), "no kind menu")
+    settle()
+    shot("tidy-kind-menu")
+    debug.tap()
+    let picked = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Debug · solid")).firstMatch
+    XCTAssertTrue(picked.waitForExistence(timeout: 5), "the chip must show the kind he picked")
+    shot("tidy-kind-picked")
+    undo.tap()
+    wait("Undo to bring back the original") { self.fieldText == raw }
+    shot("tidy-undone")
+    clearField()
+  }
+
+  private func startTidy() {
+    plus.tap()
+    let tidy = app.buttons["Tidy up this prompt"]
+    XCTAssertTrue(tidy.waitForExistence(timeout: 5))
+    tidy.tap()
+  }
+
   /// The probe needs a moment after the keyboard animation ends.
   private func settle() {
     RunLoop.current.run(until: Date().addingTimeInterval(0.9))

@@ -122,6 +122,21 @@ enum ComposerLogic {
     return canSubmit(text: text, state: state) ? .send : .idle
   }
 
+  /// The one replacement that turns `old` into `new`: what lies between their common start and
+  /// common end. UTF-16 offsets, as text storage counts, and never half of a surrogate pair.
+  static func smallestEdit(from old: String, to new: String) -> (range: NSRange, text: String) {
+    let a = Array(old.utf16), b = Array(new.utf16)
+    let shorter = min(a.count, b.count)
+    var start = 0
+    while start < shorter, a[start] == b[start] { start += 1 }
+    if start > 0, UTF16.isLeadSurrogate(a[start - 1]) { start -= 1 }
+    var end = 0
+    while end < shorter - start, a[a.count - 1 - end] == b[b.count - 1 - end] { end += 1 }
+    if end > 0, UTF16.isTrailSurrogate(a[a.count - end]) { end -= 1 }
+    let text = String(decoding: b[start..<(b.count - end)], as: UTF16.self)
+    return (NSRange(location: start, length: a.count - end - start), text)
+  }
+
   /// "0:07", "12:40": the recording time beside the mic.
   static func elapsed(_ seconds: Int) -> String {
     let s = max(0, seconds)
