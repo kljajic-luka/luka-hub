@@ -23,7 +23,7 @@
  *      run was cancelled.
  *   4. A short, vague note: how many questions the real call asked, and that answering one puts
  *      it under Decided in what gets sent.
- *   5. A long note: Restructure for real (Sonnet at medium effort), `--runs` times per width:
+ *   5. A long note: Restructure for real (Sonnet at low effort), `--runs` times per width:
  *      the time to the first grouped word and to the landing, and what the guard found.
  *
  * The checks are about outcomes (a text landed, the row is there, the log has the row), not
