@@ -218,6 +218,26 @@ interface MessageRowProps {
   onCollectResearchAgain?: (runId: string) => Promise<void>;
 }
 
+/** What Tidy up's frame added after his words (ADR 0061): the bubble shows his words alone. */
+function SentFrame({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-sent-frame className="mt-1 flex max-w-full flex-col items-end">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        title="The lines the agent got after your words"
+        className="hit-44 mr-1 inline-flex items-center gap-0.5 rounded-sm px-1 text-caption text-fg-3 press hover:text-fg"
+      >
+        <ChevronRight aria-hidden className={`h-3 w-3 ${open ? "rotate-90" : ""}`} />
+        Frame
+      </button>
+      {open && <p className="tidy-frame-note mt-1 rounded-lg bg-surface-raised px-3 py-2">{text}</p>}
+    </div>
+  );
+}
+
 const MessageRow = memo(function MessageRow({
   runCommands,
   msg,
@@ -344,6 +364,7 @@ const MessageRow = memo(function MessageRow({
           <div className="max-w-full rounded-2xl rounded-br-sm bg-surface-raised px-4 py-2.5 text-title leading-relaxed text-fg">
             <div className="whitespace-pre-wrap break-words">{msg.content}</div>
           </div>
+          {meta.tidyFrame?.text && <SentFrame text={meta.tidyFrame.text} />}
           {meta.sentAfterReset && (
             <div data-sent-after-reset className="mt-1 text-caption text-fg-3">
               Sent by the hub after the usage limit reset

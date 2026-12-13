@@ -7,12 +7,17 @@
  *
  *   page → app   `lukaApp` `{cmd: "composer", state}`       what the bar shows
  *                `lukaApp` `{cmd: "composerText", key, text, focus}`  the page changed the text
+ *                `lukaApp` `{cmd: "composerTidy", key, phase, text, settled}`  Tidy up streams (version 2)
+ *                `lukaApp` `{cmd: "composerHold"}`           this tap must not take the keyboard away
  *   app → page   `window.__lukaComposer(message)`            text typed, send, stop, mic, a menu pick
  *
  * The app says it has the bar by setting `window.__lukaNativeComposer` before the page loads,
  * so an older app keeps the web composer, and the bar stays hidden until the page's first
  * `composer` message, so an older hub keeps it too. The app also sets `--composer-h` on
  * `<html>`: the space the page leaves at the bottom of the thread for the bar.
+ *
+ * `window.__lukaNativeComposer` is the bar's version. 2: it can show Tidy up's words as they
+ * stream (ADR 0061). An older app gets the tidied text whole, through `composerText`.
  */
 
 import type { AccountSnapshot, EffortLevel, ThreadMode } from "../types.ts";
@@ -101,9 +106,68 @@ export function postNativeComposerText(key: string, text: string, focus = false,
   post({ cmd: "composerText", key, text, focus }, win);
 }
 
+/** How often the streaming words reach the native field: about 12 times a second. */
+export const NATIVE_TIDY_INTERVAL_MS = 80;
+
+/** The bar can show Tidy up's words while they stream. Otherwise the text lands whole. */
+export function nativeComposerStreamsTidy(win?: Window): boolean {
+  return nativeComposerBridge(win) !== null && Number(composerWindow(win)?.__lukaNativeComposer) >= 2;
+}
+
+export type NativeTidyMessage =
+  /** The field dims and stops taking input. Its own text stays the draft. */
+  | { phase: "start"; key: string }
+  /** What the field shows: `settled` UTF-16 units in full colour, the rest dimmed. */
+  | { phase: "text"; key: string; text: string; settled: number }
+  /** The field takes input again and holds `text`; null leaves the draft as it was. */
+  | { phase: "end"; key: string; text: string | null };
+
+export function postNativeComposerTidy(message: NativeTidyMessage, win?: Window): void {
+  post({ cmd: "composerTidy", ...message }, win);
+}
+
+/**
+ * Hands a stream to the native field in batches: at most one message per interval, the first
+ * words at once. Returns a stop.
+ */
+export function pumpTidyToNative(
+  stream: { get(): { settled: string; pending: string; cleaned: string }; subscribe(listener: () => void): () => void },
+  send: (text: string, settled: number) => void,
+  intervalMs = NATIVE_TIDY_INTERVAL_MS
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let last = "";
+  const flush = () => {
+    timer = null;
+    const snap = stream.get();
+    if (!snap.cleaned || snap.cleaned === last) return;
+    last = snap.cleaned;
+    send(snap.settled + snap.pending, snap.settled.length);
+    timer = setTimeout(flush, intervalMs);
+  };
+  const off = stream.subscribe(() => {
+    if (!timer) flush();
+  });
+  // Back in a thread whose tidy is under way: the words so far, at once.
+  flush();
+  return () => {
+    off();
+    if (timer) clearTimeout(timer);
+  };
+}
+
 /** Puts the caret in the native field (after "Edit" on a queued chip, for example). */
 export function focusNativeComposer(win?: Window): void {
   post({ cmd: "composerFocus" }, win);
+}
+
+/**
+ * Keeps the keyboard up for the tap that is landing now. A tap in the page normally takes the
+ * focus from the native field; the buttons that only change its text (Cancel, Undo, Restore)
+ * call this at touch-down, so he can go on typing.
+ */
+export function holdNativeKeyboard(win?: Window): void {
+  post({ cmd: "composerHold" }, win);
 }
 
 /** Registers the page's handler for what the bar sends. Returns the cleanup. */

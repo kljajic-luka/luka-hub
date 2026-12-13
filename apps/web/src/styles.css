@@ -1626,6 +1626,200 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   min-height: 0;
   overflow: hidden;
 }
+/*
+ * Tidy up in the composer (ADR 0061 decision 5).
+ *
+ * The stream lies exactly over the message field (same box, same type), so nothing moves when
+ * it appears or goes. His words dim within the press duration; cleaned words arrive dimmed and
+ * reach full colour over the hover duration. Colour only: no size or position animates, so
+ * Reduce Motion needs no rule here beyond the global one (and the text then lands whole).
+ */
+.tidy-stream {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  color: var(--color-fg);
+}
+.tidy-stream::-webkit-scrollbar {
+  display: none;
+}
+.tidy-pending {
+  color: var(--color-fg-3);
+  animation: tidy-dim var(--dur-press) var(--ease-out);
+}
+.tidy-fresh {
+  animation: tidy-word var(--dur-hover) var(--ease-out);
+}
+@keyframes tidy-dim {
+  from {
+    color: var(--color-fg);
+  }
+}
+@keyframes tidy-word {
+  from {
+    color: var(--color-fg-3);
+  }
+}
+/* The field under the stream: there, focused, and not seen. */
+.tidy-under {
+  color: transparent !important;
+  caret-color: transparent;
+}
+.tidy-under::selection {
+  background: transparent;
+}
+
+/* The frame row: chips on the left, the version switch and Undo on the right. */
+.tidy-row {
+  display: flex;
+  align-items: center;
+  gap: 4px 6px;
+  /* The finished row's height from the press on, so the chips settle without moving the box. */
+  min-height: 38px;
+  padding: 2px 10px 4px;
+}
+[data-tidy-placement="dock"] .tidy-row {
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+}
+.tidy-chips {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  /* One line: what does not fit folds into "+N" (useFittingChips). */
+  overflow-x: clip;
+  padding-block: 2px;
+}
+.tidy-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+/* Phones: chips on the first line, the switch and Undo on the second. Never a third. */
+@media (max-width: 639px) {
+  .tidy-row {
+    min-height: 86px;
+  }
+  [data-tidy-placement="dock"] .tidy-row {
+    min-height: 90px;
+  }
+  .tidy-row[data-phase="done"] {
+    flex-wrap: wrap;
+  }
+  .tidy-row[data-phase="done"] > .tidy-chips {
+    flex-basis: 100%;
+  }
+}
+.tidy-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: min(18rem, 72vw);
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-hover);
+  color: var(--color-fg-2);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease,
+    scale var(--dur-release) var(--spring-release);
+  animation: tidy-settle var(--dur-select) var(--spring-select) both;
+  animation-delay: calc(var(--list-i, 0) * var(--stagger-list));
+}
+.tidy-chip:active {
+  scale: 0.97;
+  transition-duration: var(--dur-press);
+}
+@media (hover: hover) {
+  .tidy-chip:hover {
+    color: var(--color-fg);
+  }
+}
+.tidy-chip[data-shrinks] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* A chip that wants a look: amber, with an icon and plain words (never colour alone). */
+.tidy-chip[data-tone="attention"] {
+  background: var(--color-attention-tint);
+  color: var(--color-attention);
+}
+.tidy-chip[data-state="open"] {
+  color: var(--color-fg);
+}
+/* The row's contents settle: a short fade and 4 px, the chips 40 ms apart. */
+.tidy-settle {
+  animation: tidy-settle var(--dur-select) var(--spring-select) both;
+}
+@keyframes tidy-settle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+:root[data-reduce-motion] :is(.tidy-settle, .tidy-chip) {
+  animation-name: fade-in !important;
+  animation-duration: var(--dur-fade-rm) !important;
+  animation-delay: 0s !important;
+}
+@media (pointer: coarse) {
+  .tidy-chip {
+    height: 34px;
+  }
+}
+
+/* Show changes: read only. Removed words are struck through, added ones underlined. */
+.tidy-changes {
+  max-height: min(50dvh, 26rem);
+  overflow-y: auto;
+  padding: 2px 14px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font-size: var(--text-ui);
+  line-height: 1.6;
+  color: var(--color-fg);
+  user-select: text;
+}
+.tidy-changes:focus-visible {
+  outline: none;
+}
+.tidy-changes del {
+  color: var(--color-fg-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.tidy-changes ins {
+  color: var(--color-fg);
+  text-decoration: underline;
+  text-decoration-color: var(--color-accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+/* The frame behind a sent message: what followed his words. */
+.tidy-frame-note {
+  white-space: pre-wrap;
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  color: var(--color-fg-2);
+}
+
 /* Reduce Motion: no height change, a fade (the row appears or goes at once in the layout). */
 :root[data-reduce-motion] .anim-list-in {
   animation-name: fade-in !important;

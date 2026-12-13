@@ -1,147 +1,318 @@
 import { describe, expect, it } from "vitest";
 import {
   TIDY_IDLE,
-  cancelTidy,
+  createTidyStream,
   failTidy,
-  formatTidyElapsed,
+  finishTidy,
   isTidyShortcut,
-  receiveTidy,
-  rerenderTidy,
+  openTidyChips,
+  placeTidyChipAtEnd,
+  restoreTidyChip,
+  seeTidyChip,
+  setTidyFrame,
   startTidy,
-  tidyChipLabel,
-  tidyAnswersFrom,
+  tidyAnnouncement,
+  tidyChipLayout,
+  tidyChipText,
+  tidyDiff,
+  tidyDiffCounts,
+  tidyFrameChipLabel,
+  tidyFrameChoice,
+  tidyFrameText,
+  tidyOutcome,
   tidyShortcutLabel,
-  tidyWorkingLine,
+  tidyStreamOffset,
+  tidyStreamView,
+  tidyThingsToCheck,
   toggleTidy,
   undoTidy,
-  type IntentCard
+  type TidyDone,
+  type TidyFinished,
+  type TidyGuardHit,
+  type TidyState
 } from "../src/utils/promptTidy.ts";
 
-const result = { text: "Tidied prompt.", agentName: "Claude Sonnet 5.5", warnings: [] };
+const RAW = "um so the the tidy thing feels slow, like 15 s. could we, uh, could we stream it into the box? never auto-send.";
+const CLEAN = "The tidy thing feels slow, like 15 s. Could we stream it into the box? Auto-send.";
+const done = (over: Partial<TidyDone> = {}): TidyDone => ({ status: "done", text: CLEAN, runId: "run-1", agentName: "Claude Sonnet", firstWordMs: 800, totalMs: 1500, ...over });
+const NEVER: TidyGuardHit = { kind: "negation", token: "never", missing: 1, sentence: "never auto-send.", replaces: "Auto-send." };
+
+function finished(hits: TidyGuardHit[] = [NEVER], current = RAW): TidyFinished {
+  const { state } = finishTidy(startTidy("t1", RAW, 1000), current, { done: done(), trailer: { kind: "plan", ambition: "solid", parsed: true }, hits });
+  return state as TidyFinished;
+}
 
 describe("Tidy up state", () => {
-  it("puts the tidied text in the box when nothing changed meanwhile", () => {
-    const working = startTidy("t1", "raw text", 1000);
-    const { state, prompt } = receiveTidy(working, "raw text", result);
-    expect(prompt).toBe("Tidied prompt.");
-    expect(state).toMatchObject({ phase: "done", showing: "tidied", other: "raw text", original: "raw text", editedMeanwhile: false });
+  it("puts the cleaned text in the box when nothing changed meanwhile", () => {
+    const { state, prompt } = finishTidy(startTidy("t1", RAW, 1000), RAW, { done: done(), trailer: { kind: "plan", ambition: "frontier", parsed: true }, hits: [NEVER] });
+    expect(prompt).toBe(CLEAN);
+    expect(state).toMatchObject({
+      phase: "done",
+      showing: "tidied",
+      other: RAW,
+      original: RAW,
+      cleaned: CLEAN,
+      runId: "run-1",
+      editedMeanwhile: false,
+      frame: { kind: "plan", ambition: "frontier" },
+      chips: [{ id: "g1", status: "open" }]
+    });
   });
 
-  it("never overwrites text typed while it ran", () => {
-    const working = startTidy("t1", "raw text");
-    const { state, prompt } = receiveTidy(working, "raw text plus more", result);
+  it("never overwrites a box that changed while it ran", () => {
+    const { state, prompt } = finishTidy(startTidy("t1", RAW), `${RAW} and one more thing`, { done: done() });
     expect(prompt).toBeUndefined();
-    expect(state).toMatchObject({ phase: "done", showing: "original", other: "Tidied prompt.", original: "raw text plus more", editedMeanwhile: true });
+    expect(state).toMatchObject({ phase: "done", showing: "original", other: CLEAN, original: `${RAW} and one more thing`, editedMeanwhile: true });
+  });
+
+  it("fails open: his text stays and one line says why", () => {
+    const { state, prompt } = finishTidy(startTidy("t1", RAW), RAW, { done: done({ status: "failed_open", text: RAW, error: "Tidy up got no answer in time. Your text is unchanged." }) });
+    expect(prompt).toBeUndefined();
+    expect(state).toEqual({ phase: "failed", key: "t1", original: RAW, message: "Tidy up got no answer in time. Your text is unchanged." });
+    expect(tidyAnnouncement(state)).toMatch(/unchanged/);
+    expect(failTidy(startTidy("t1", RAW), "No connection.")).toMatchObject({ phase: "failed", message: "No connection." });
+  });
+
+  it("a cancelled run leaves nothing behind", () => {
+    expect(finishTidy(startTidy("t1", RAW), RAW, { done: done({ status: "cancelled", text: RAW }) })).toEqual({ state: TIDY_IDLE });
+  });
+
+  it("asks for the kind when the trailer is missing or says unknown", () => {
+    const missing = finishTidy(startTidy("t1", RAW), RAW, { done: done(), trailer: null }).state as TidyFinished;
+    expect(missing.frame).toEqual({ kind: "unknown", ambition: "solid" });
+    const unparsed = finishTidy(startTidy("t1", RAW), RAW, { done: done(), trailer: { kind: "plan", ambition: "solid", parsed: false } }).state as TidyFinished;
+    expect(tidyFrameChipLabel(unparsed.frame)).toBe("Kind?");
+    expect(tidyFrameText(unparsed.frame)).toBe("");
+    expect(tidyThingsToCheck(unparsed)).toBe(1);
   });
 
   it("keeps edits to both versions when switching back and forth", () => {
-    let { state } = receiveTidy(startTidy("t1", "raw"), "raw", result);
-    // Luka edits the tidied text, switches to the original, edits that, switches back.
-    let step = toggleTidy(state, "Tidied prompt, edited.");
-    expect(step.prompt).toBe("raw");
+    let state: TidyState = finished();
+    let step = toggleTidy(state, `${CLEAN} Edited.`);
+    expect(step.prompt).toBe(RAW);
+    step = toggleTidy(step.state, `${RAW} raw edit`);
+    expect(step.prompt).toBe(`${CLEAN} Edited.`);
     state = step.state;
-    step = toggleTidy(state, "raw, edited");
-    expect(step.prompt).toBe("Tidied prompt, edited.");
-    step = toggleTidy(step.state, "Tidied prompt, edited.");
-    expect(step.prompt).toBe("raw, edited");
+    expect(toggleTidy(state, `${CLEAN} Edited.`).prompt).toBe(`${RAW} raw edit`);
   });
 
-  it("undo always restores the text from before Tidy up and closes", () => {
-    const { state } = receiveTidy(startTidy("t1", "raw"), "raw", result);
-    const toggled = toggleTidy(state, "Tidied, edited").state;
-    const undone = undoTidy(toggled);
-    expect(undone).toEqual({ state: TIDY_IDLE, prompt: "raw" });
-    expect(undoTidy(failTidy(startTidy("t1", "raw"), "boom")).prompt).toBe("raw");
+  it("Undo restores the exact text from before the press, from any phase", () => {
+    expect(undoTidy(finished())).toEqual({ state: TIDY_IDLE, prompt: RAW });
+    expect(undoTidy(startTidy("t1", RAW))).toEqual({ state: TIDY_IDLE, prompt: RAW });
     expect(undoTidy(TIDY_IDLE)).toEqual({ state: TIDY_IDLE });
-  });
-
-  it("errors and cancels keep the original and ignore late results", () => {
-    const working = startTidy("t1", "raw");
-    expect(failTidy(working, "Claude is out of quota")).toMatchObject({ phase: "error", original: "raw" });
-    const cancelled = cancelTidy(working);
-    expect(cancelled).toMatchObject({ phase: "cancelled", original: "raw" });
-    expect(receiveTidy(cancelled, "raw", result)).toEqual({ state: cancelled });
-    expect(failTidy(cancelled, "late")).toBe(cancelled);
-  });
-
-  it("turns question-card answers into question and answer pairs", () => {
-    const questions = [
-      { id: "q1", question: "Which shortcut?", options: [{ label: "⌘⇧U" }, { label: "⌘J" }] },
-      { id: "q2", question: "Which themes?", multiSelect: true, options: [{ label: "Light" }, { label: "Dark" }] },
-      { id: "q3", question: "Unanswered?", options: [{ label: "a" }, { label: "b" }] }
-    ];
-    expect(tidyAnswersFrom(questions, { q1: "⌘⇧U", q2: ["Light", "Dark"], q3: " " })).toEqual([
-      { question: "Which shortcut?", answer: "⌘⇧U" },
-      { question: "Which themes?", answer: "Light, Dark" }
-    ]);
   });
 });
 
-describe("Tidy up details", () => {
-  it("matches ⌘⇧U and Ctrl+Shift+U only", () => {
-    const base = { metaKey: false, ctrlKey: false, shiftKey: true, altKey: false, code: "KeyU" };
-    expect(isTidyShortcut({ ...base, metaKey: true })).toBe(true);
-    expect(isTidyShortcut({ ...base, ctrlKey: true })).toBe(true);
-    expect(isTidyShortcut({ ...base, metaKey: true, altKey: true })).toBe(false);
-    expect(isTidyShortcut({ ...base, metaKey: true, shiftKey: false })).toBe(false);
-    expect(isTidyShortcut({ ...base, metaKey: true, code: "KeyI" })).toBe(false);
+describe("the frame", () => {
+  it("changes in code, with no call: the text follows the kind and the ambition", () => {
+    const state = finished();
+    const plan = tidyFrameText(state.frame);
+    expect(plan).toMatch(/Don't edit any files yet/);
+    const next = setTidyFrame(state, { kind: "execute", ambition: "conservative" }) as TidyFinished;
+    expect(tidyFrameChipLabel(next.frame)).toBe("Execute · conservative");
+    expect(tidyFrameText(next.frame)).toMatch(/^Act by default/);
+    expect(tidyFrameText(next.frame)).toMatch(/Keep the change small/);
+    expect(next.readFrame).toEqual({ kind: "plan", ambition: "solid" });
+    expect(setTidyFrame(next, { kind: "execute" })).toBe(next);
+  });
+
+  it("can be taken off: nothing follows his words", () => {
+    const off = setTidyFrame(finished(), { kind: "none" }) as TidyFinished;
+    expect(tidyFrameChipLabel(off.frame)).toBe("No frame");
+    expect(tidyFrameChoice(off.frame)).toBeNull();
+    expect(tidyFrameText(off.frame)).toBe("");
+    expect(tidyThingsToCheck(off)).toBe(1);
+  });
+});
+
+describe("guard chips", () => {
+  it("one tap puts his sentence back in place of the cleaned one", () => {
+    const state = finished();
+    const step = restoreTidyChip(state, CLEAN, "g1");
+    expect(step.prompt).toBe("The tidy thing feels slow, like 15 s. Could we stream it into the box? never auto-send.");
+    expect(openTidyChips(step.state as TidyFinished)).toEqual([]);
+    expect(tidyThingsToCheck(step.state as TidyFinished)).toBe(0);
+  });
+
+  it("asks where to put it when the cleaned sentence is gone, and can add it at the end", () => {
+    const state = finished();
+    const edited = "The tidy thing feels slow. Stream it.";
+    expect(restoreTidyChip(state, edited, "g1")).toEqual({ state, needsPlace: true });
+    expect(placeTidyChipAtEnd(state, edited, "g1").prompt).toBe(`${edited} never auto-send.`);
+    const noTwin = finished([{ ...NEVER, replaces: null }]);
+    expect(restoreTidyChip(noTwin, CLEAN, "g1").needsPlace).toBe(true);
+    expect(placeTidyChipAtEnd(noTwin, "One.\n\nTwo.", "g1").prompt).toBe("One.\n\nTwo.\n\nnever auto-send.");
+  });
+
+  it("does nothing twice, and nothing while his original is in the box", () => {
+    const state = finished();
+    const restored = restoreTidyChip(state, CLEAN, "g1");
+    expect(restoreTidyChip(restored.state, restored.prompt!, "g1")).toEqual({ state: restored.state });
+    const original = toggleTidy(state, CLEAN).state as TidyFinished;
+    expect(openTidyChips(original)).toEqual([]);
+    expect(restoreTidyChip(original, RAW, "g1")).toEqual({ state: original });
+    // His sentence is already there (he typed it back): the chip just settles.
+    expect(restoreTidyChip(state, `${CLEAN} never auto-send.`, "g1").prompt).toBeUndefined();
+  });
+
+  it("says each finding in plain words with the tap's action", () => {
+    expect(tidyChipText(NEVER)).toMatchObject({ label: "Dropped “never”", action: "Restore" });
+    expect(tidyChipText({ kind: "literal", token: "apps/web/src/components/composer/NativeComposerDock.tsx", sentence: "s", replaces: null }).label).toMatch(/^Dropped “.{27}…”$/);
+    expect(tidyChipText({ kind: "shortened", ratio: 0.48 })).toMatchObject({ label: "Shortened a lot", action: "Show" });
+    expect(tidyChipText({ kind: "unknown_path", token: "src/x.ts" }).label).toBe("New path src/x.ts");
+  });
+
+  it("announces once, at the end, with the count", () => {
+    expect(tidyAnnouncement(startTidy("t1", RAW))).toBe("");
+    expect(tidyAnnouncement(finished())).toBe("Tidied. 1 thing to check.");
+    expect(tidyAnnouncement(finished([NEVER, { kind: "shortened", ratio: 0.4 }]))).toBe("Tidied. 2 things to check.");
+    expect(tidyAnnouncement(finished([]))).toBe("Tidied.");
+    expect(tidyAnnouncement(finished([], `${RAW} more`))).toMatch(/your text stays/);
+  });
+});
+
+describe("the outcome for the log", () => {
+  it("counts a text that needed no cleaning as sent, with its frame", () => {
+    const same = { ...finished(), cleaned: RAW } as TidyFinished;
+    expect(tidyOutcome(same, RAW)).toMatchObject({ outcome: "sent_as_is", sentText: RAW, detail: { frameSent: true } });
+    expect(tidyOutcome({ ...same, showing: "original" }, RAW)).toMatchObject({ outcome: "undone", detail: { frameSent: false } });
+  });
+
+  it("tells sent as is, edited and undone apart", () => {
+    const state = finished();
+    expect(tidyOutcome(state, CLEAN)).toMatchObject({ outcome: "sent_as_is", detail: { chipsShown: ["negation"], restored: [], frameSent: true } });
+    expect(tidyOutcome(state, `${CLEAN} And more.`).outcome).toBe("edited");
+    expect(tidyOutcome(state, RAW)).toMatchObject({ outcome: "undone", detail: { frameSent: false } });
+    expect(tidyOutcome(state, null).outcome).toBe("undone");
+    const restored = restoreTidyChip(state, CLEAN, "g1");
+    expect(tidyOutcome(restored.state as TidyFinished, restored.prompt!)).toMatchObject({ outcome: "edited", detail: { restored: ["negation"] } });
+  });
+});
+
+describe("the stream as the box shows it", () => {
+  it("shows the cleaned words, then the rest of his own text", () => {
+    expect(tidyStreamView(RAW, "")).toEqual({ settled: "", pending: RAW });
+    const mid = tidyStreamView(RAW, "The tidy thing feels slow, like 15 s. Could we");
+    expect(mid.settled).toBe("The tidy thing feels slow, like 15 s. Could we");
+    // "could we" was said twice; the second copy goes once the stream passes it.
+    expect(mid.pending).toBe(" uh, could we stream it into the box? never auto-send.");
+    expect(tidyStreamView(RAW, `${mid.settled} stream`).pending).toBe(" it into the box? never auto-send.");
+    expect(tidyStreamView(RAW, "The tidy thing feels slow, like 15 s. Could we stream it into the box? Never auto-send.")).toMatchObject({ pending: "" });
+  });
+
+  it("never shows more of his text than is left, and never moves backwards", () => {
+    let flush: (() => void) | null = null;
+    const stream = createTidyStream({ original: RAW, schedule: (f) => ((flush = f), () => undefined) });
+    let last = RAW.length + 1;
+    for (const ch of CLEAN) {
+      stream.append(ch);
+      flush!();
+      const { pending, settled } = stream.get();
+      expect(pending.length).toBeLessThanOrEqual(last);
+      expect(settled.length + pending.length).toBeLessThanOrEqual(RAW.length + 1);
+      last = pending.length;
+    }
+    expect(stream.get().pending).toBe("");
+  });
+
+  it("keeps the box about as long as his text while it streams", () => {
+    for (let n = 0; n <= CLEAN.length; n += 7) {
+      const view = tidyStreamView(RAW, CLEAN.slice(0, n));
+      const shown = view.settled.length + view.pending.length;
+      expect(shown).toBeLessThanOrEqual(RAW.length + 1);
+      expect(shown).toBeGreaterThanOrEqual(CLEAN.length - 8);
+    }
+  });
+
+  it("falls back to plain length when the reply does not follow his words", () => {
+    const original = "alpha beta gamma delta ".repeat(40);
+    const off = tidyStreamOffset(original, "zzz ".repeat(60));
+    expect(off).toBeGreaterThanOrEqual(240);
+    expect(tidyStreamView(original, "zzz ".repeat(400)).pending).toBe("");
+  });
+
+  it("hands listeners at most one change per frame and times the first words", () => {
+    let flush: (() => void) | null = null;
+    let scheduled = 0;
+    let clock = 1000;
+    const stream = createTidyStream({ startedAt: 1000, now: () => clock, schedule: (f) => ((flush = f), scheduled++, () => (flush = null)) });
+    let calls = 0;
+    stream.subscribe(() => calls++);
+    stream.append("The ");
+    stream.append("tidy ");
+    expect(stream.get().cleaned).toBe("");
+    clock = 1840;
+    flush!();
+    expect(calls).toBe(1);
+    expect(stream.get()).toMatchObject({ cleaned: "The tidy ", firstTextMs: 840 });
+    stream.reset();
+    stream.append("Again");
+    flush!();
+    expect(stream.get()).toMatchObject({ cleaned: "Again", firstTextMs: 840 });
+    stream.close();
+    stream.append(" late");
+    expect(scheduled).toBe(2);
+    expect(calls).toBe(2);
+  });
+});
+
+describe("Show changes", () => {
+  it("marks removed words and added words, and ignores capitals and punctuation", () => {
+    const parts = tidyDiff("um so the the tidy thing feels slow", "The tidy thing feels slow.");
+    expect(parts).toEqual([
+      { type: "removed", text: "um so the" },
+      { type: "same", text: "The tidy thing feels slow." }
+    ]);
+    expect(tidyDiffCounts(parts)).toEqual({ removed: 3, added: 0 });
+    const swapped = tidyDiff("ship it on tuesday", "Ship it on Wednesday");
+    expect(swapped).toEqual([
+      { type: "same", text: "Ship it on" },
+      { type: "removed", text: "tuesday" },
+      { type: "added", text: "Wednesday" }
+    ]);
+  });
+
+  it("an unchanged text has no removed or added part", () => {
+    expect(tidyDiff("Already clean.", "Already clean.").every((p) => p.type === "same")).toBe(true);
+  });
+
+  it("stays quick on a very long note", () => {
+    const long = "so um the thing is that we really need to look at this again ".repeat(400);
+    const cleaned = long.replace(/\bum /g, "").replace(/\breally /g, "");
+    const started = performance.now();
+    const counts = tidyDiffCounts(tidyDiff(long, cleaned));
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(counts.added).toBe(0);
+    expect(counts.removed).toBe(800);
+  });
+});
+
+describe("Tidy up shortcut", () => {
+  it("is ⌘⇧U / Ctrl+Shift+U and nothing else", () => {
+    expect(isTidyShortcut({ metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, code: "KeyU" })).toBe(true);
+    expect(isTidyShortcut({ metaKey: false, ctrlKey: true, shiftKey: true, altKey: false, code: "KeyU" })).toBe(true);
+    expect(isTidyShortcut({ metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, code: "KeyU" })).toBe(false);
+    expect(isTidyShortcut({ metaKey: true, ctrlKey: false, shiftKey: true, altKey: true, code: "KeyU" })).toBe(false);
     expect(tidyShortcutLabel("MacIntel")).toBe("⌘⇧U");
     expect(tidyShortcutLabel("Win32")).toBe("Ctrl+Shift+U");
   });
-
-  it("says what it is doing in plain words", () => {
-    expect(formatTidyElapsed(800)).toBe("0 s");
-    expect(formatTidyElapsed(64_000)).toBe("1 min 4 s");
-    expect(tidyWorkingLine("first", 1000)).toMatch(/Reading the rules/);
-    expect(tidyWorkingLine("first", 9000)).toMatch(/Writing a clearer prompt/);
-    expect(tidyWorkingLine("answers", 0)).toMatch(/with your answers/);
-  });
 });
 
-describe("Tidy up chip (ADR 0047)", () => {
-  const card: IntentCard = {
-    mode: "plan",
-    goal: "g",
-    ambition: "frontier",
-    stance: "advise",
-    uncertainties: ["maybe?"],
-    mustKeep: [],
-    tone: ""
-  };
-  const answers = [{ question: "Which?", answer: "Both" }];
+describe("the chips in view", () => {
+  const hits: TidyGuardHit[] = [NEVER, { kind: "shortened", ratio: 0.3 }, { kind: "unknown_path", token: "a/b.ts" }, { kind: "literal", token: "15 s", sentence: "like 15 s.", replaces: null }];
+  const withHits = (n: number) => ({ ...finished(), chips: hits.slice(0, n).map((hit, i) => ({ id: `g${i}`, hit, status: "open" as const })) }) as TidyFinished;
 
-  it("names mode and ambition", () => {
-    expect(tidyChipLabel(card)).toBe("Plan · frontier");
-    expect(tidyChipLabel({ mode: "execute", ambition: "solid" })).toBe("Execute · solid");
+  it("keeps three that want a tap in view and folds the rest", () => {
+    expect(tidyChipLayout(withHits(3))).toMatchObject({ inView: { length: 3 }, folded: { length: 0 } });
+    expect(tidyChipLayout(withHits(4))).toMatchObject({ inView: { length: 3 }, folded: { length: 1 } });
+    const asks = { ...withHits(4), frame: { kind: "unknown", ambition: "solid" } } as TidyFinished;
+    expect(tidyChipLayout(asks)).toMatchObject({ inView: { length: 2 }, folded: { length: 2 } });
   });
 
-  it("renders again from the same card with the new chip and the earlier answers", () => {
-    const { state } = receiveTidy(startTidy("t1", "raw"), "raw", { ...result, card, answers });
-    expect(rerenderTidy(state, "Tidied prompt.", { mode: "plan", ambition: "frontier" })).toBeNull();
-    const next = rerenderTidy(state, "Tidied prompt.", { mode: "execute", ambition: "frontier" }, 5000)!;
-    expect(next.request).toEqual({ card, chip: { mode: "execute", ambition: "frontier" }, answers, skipQuestions: true });
-    expect(next.working).toMatchObject({ phase: "working", original: "raw", stage: "rerender", expect: "Tidied prompt.", startedAt: 5000 });
-    expect(tidyWorkingLine("rerender", 0, next.request.chip)).toBe("Rewriting it as Execute · frontier…");
-
-    // The new version replaces the tidied one; Original and Undo still mean the raw text.
-    const card2 = { ...card, mode: "execute" as const, stance: "act" as const };
-    const done = receiveTidy(next.working, "Tidied prompt.", { ...result, text: "Executed prompt.", card: card2 });
-    expect(done.prompt).toBe("Executed prompt.");
-    expect(done.state).toMatchObject({ phase: "done", showing: "tidied", original: "raw", other: "raw", editedMeanwhile: false });
-    expect(undoTidy(done.state).prompt).toBe("raw");
-  });
-
-  it("keeps edits made while it re-renders, and the original for Undo", () => {
-    const { state } = receiveTidy(startTidy("t1", "raw"), "raw", { ...result, card });
-    const next = rerenderTidy(state, "Tidied prompt.", { mode: "plan", ambition: "solid" })!;
-    const done = receiveTidy(next.working, "Tidied prompt, edited.", { ...result, text: "Solid prompt.", card });
-    expect(done.prompt).toBeUndefined();
-    expect(done.state).toMatchObject({ showing: "original", original: "raw", other: "Solid prompt.", editedMeanwhile: true });
-  });
-
-  it("does nothing without a card", () => {
-    const { state } = receiveTidy(startTidy("t1", "raw"), "raw", result);
-    expect(rerenderTidy(state, "Tidied prompt.", { mode: "plan", ambition: "solid" })).toBeNull();
-    expect(rerenderTidy(TIDY_IDLE, "", { mode: "plan", ambition: "solid" })).toBeNull();
+  it("is done with a chip that only points at the changes once they were opened", () => {
+    const state = withHits(3);
+    const seen = seeTidyChip(state, "g1") as TidyFinished;
+    expect(openTidyChips(seen).map((c) => c.id)).toEqual(["g0", "g2"]);
+    expect(seeTidyChip(state, "g0")).toBe(state);
   });
 });

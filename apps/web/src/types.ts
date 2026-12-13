@@ -829,6 +829,8 @@ export interface MessageMetadata {
     /** The engine refused its saved session, so it got the full brief instead of the delta. */
     fellBack?: boolean;
   };
+  /** On Luka's message: the frame Tidy up added after his words, as the agent got it (ADR 0061). */
+  tidyFrame?: { kind: string; ambition: string; text: string };
   routeReason?: string;
   model?: string;
   effort?: string;
