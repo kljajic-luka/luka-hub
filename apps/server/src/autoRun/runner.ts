@@ -34,6 +34,7 @@ import {
   emptyTiming,
   emptyUsage,
   localDay,
+  NO_CHANGE_REASON,
   withTurn,
   type AutoRunBreach,
   type AutoRunPhase,
@@ -1196,7 +1197,7 @@ export class AutoRunner {
         if (!parsed.result) return (result = this.finish(id, { status: "held", reasons: [`Bad result file: ${parsed.error}`] }));
         const res = parsed.result;
         if (res.slug === "no-change") {
-          return (result = this.finish(id, { status: "held", title: res.title, notice: res.notice, reasons: ["The agent found nothing to change."] }));
+          return (result = this.finish(id, { status: "held", title: res.title, notice: res.notice, reasons: [NO_CHANGE_REASON] }));
         }
         this.patch(id, { title: res.title, notice: res.notice });
 

@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-13T08:51:00.000Z
+Updated: 2026-12-13T09:36:35Z
 
 ## Done
+- **Auto-run receipts (2026-12-13)** Completed no-change runs show the agent’s reason, including existing runs.
 - **Claude usage (2026-12-13, `fix/claude-usage`)** Usage refreshes both windows from personal /usage. Auto-start verifies credits separately.
 - **Changes slice 4 (2026-12-13, `feat/changes-s4-ship`)** ADR 0058, last slice. One shared watch, no polling, pinned reading with Updates available, full-screen files on the phone.
-- **Engine chain and failover (2026-12-13, `feat/auto-run-failover`)** Agents plan slice e, ADR 0057. Seats in one stored chain; Codex seat behind a switch, off. A run moves one seat at a quota wall; an all-out queue restarts after the reset.
 
 Older entries and full text: `docs/archive/state-log.md`
 

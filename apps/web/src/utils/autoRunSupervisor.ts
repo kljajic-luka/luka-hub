@@ -96,6 +96,7 @@ export function statusWords(run: AutoRunView): { label: string; tone: "ok" | "wa
   if (run.revert?.status === "merged") return { label: "Reverted", tone: "idle" };
   if (run.revert?.status === "running") return { label: "Reverting", tone: "live" };
   if (run.dryRun && run.status === "held") return { label: "Dry run", tone: "idle" };
+  if (run.noChange) return { label: "No change", tone: "idle" };
   return STATUS_WORDS[run.status];
 }
 
@@ -180,7 +181,12 @@ export function receiptLines(run: AutoRunView): string[] {
       lines.push(`PR${pr ? ` #${pr}` : ""} is open and waiting for you.`);
       break;
     case "held":
-      lines.push(run.dryRun ? "Dry run: checked, nothing pushed." : "Held: nothing pushed.");
+      if (run.noChange) {
+        lines.push(run.dryRun ? "Dry run. No change. Nothing was pushed." : "No change. Nothing was pushed.");
+        if (run.notice) lines.push(run.notice);
+      } else {
+        lines.push(run.dryRun ? "Dry run: checked, nothing pushed." : "Held: nothing pushed.");
+      }
       break;
     case "failed":
       lines.push("Failed: nothing pushed.");
@@ -191,7 +197,7 @@ export function receiptLines(run: AutoRunView): string[] {
     default:
       break;
   }
-  if (run.status !== "merged") for (const why of run.reasons ?? []) lines.push(why);
+  if (run.status !== "merged" && !(run.noChange && run.notice)) for (const why of run.reasons ?? []) lines.push(why);
   if (run.claim?.promise) lines.push(run.claim.promise);
   if (run.diff && run.diff.lines > 0) lines.push(`Changed ${plural(run.diff.lines, "line", "lines")} in ${plural(run.diff.files, "file", "files")}.`);
   const spend = spendLine(run);
@@ -244,6 +250,7 @@ export function receiptLines(run: AutoRunView): string[] {
 /** One-line reason for a timeline row. */
 export function reasonLine(run: AutoRunView): string | null {
   if (run.status === "merged") return run.notice ?? null;
+  if (run.noChange && run.notice) return run.notice;
   return run.reasons?.[0] ?? null;
 }
 

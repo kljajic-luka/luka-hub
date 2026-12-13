@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { isNoChange, type AutoRunStatus } from "./ledger.js";
 import { clipWords } from "./prompt.js";
 
 /**
@@ -403,12 +404,13 @@ export function shotsFindings(manifest: ShotsManifest, route = "/"): FindingInpu
 /** The run fields the queue reads (a subset of the ledger record). */
 export interface FindingRunView {
   id: string;
-  status: string;
+  status: AutoRunStatus;
   /** A run stopped at a budget ceiling before it reproduced the finding goes back to the queue. */
   breach?: { triage?: string };
   prUrl?: string;
   dryRun?: boolean;
   reasons?: string[];
+  notice?: string;
   proof?: { status: string };
   revert?: { status: string };
 }
@@ -433,6 +435,7 @@ export function findingOutcomeFor(run: FindingRunView): FindingOutcome | null {
   if (run.breach?.triage === "released") return { kind: "release", why: `${run.id} went over its budget before it reproduced the finding${why ? `: ${why}` : ""}` };
   if (run.status === "held" && run.proof?.status === "already-satisfied") return { kind: "resolved", why: `Main already passes the proof of ${run.id}.` };
   if (run.prUrl) return { kind: "needs-luka", why: `${run.status === "ready" ? "PR open" : "PR closed without merging"}: ${why || run.prUrl}` };
+  if (isNoChange(run)) return { kind: "needs-luka", why: `No change: ${run.notice || why}` };
   if (run.status === "held") return { kind: "needs-luka", why: `${run.id} was held: ${why || "no reason given"}` };
   return { kind: "release", why: `${run.id} ${run.status}${why ? `: ${why}` : ""}` };
 }

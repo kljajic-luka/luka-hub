@@ -26,7 +26,7 @@ import { readRestartPayload, restartView, restartWindow, type RestartPayload, ty
 import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, laneEngine, laneLabel, seatOrderProblem } from "./lanes.js";
 import { STAGE_BUDGETS } from "./budget.js";
 import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
-import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
+import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isNoChange, isValidCap, localDay, NO_CHANGE_REASON, type AutoRunRecord } from "./ledger.js";
 import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
 import {
   VERDICT_LABELS,
@@ -132,6 +132,7 @@ export interface AutoRunShot {
 }
 
 export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | "log" | "worktree"> {
+  noChange?: true;
   day: "today" | "yesterday" | "earlier";
   /** This hub drives it, so Stop and Steer work. */
   live: boolean;
@@ -763,6 +764,7 @@ export class AutoRunService {
     const outcome = this.outcomeView(this.opts.db.outcomes.get(r.id), now);
     return {
       ...rest,
+      ...(isNoChange(r) ? { noChange: true } : {}),
       day: day === today ? "today" : day === yesterday ? "yesterday" : "earlier",
       live,
       external: running && !live,
@@ -1439,6 +1441,7 @@ export class AutoRunService {
   private addReceipt(rec: AutoRunRecord): void {
     if (!rec.threadId || !FINAL_STATUSES.includes(rec.status)) return;
     const lines: string[] = [];
+    const noChange = isNoChange(rec);
     const pr = rec.prUrl ? ` [PR #${prNumber(rec.prUrl)}](${rec.prUrl})` : "";
     switch (rec.status) {
       case "merged":
@@ -1449,7 +1452,12 @@ export class AutoRunService {
         lines.push(`**Waiting for you.**${pr} The PR is open but was not merged.`);
         break;
       case "held":
-        lines.push(rec.dryRun ? "**Held (dry run).** Nothing was pushed." : "**Held.** Nothing was pushed.");
+        if (noChange) {
+          lines.push(rec.dryRun ? "**Dry run.** No change. Nothing was pushed." : "**No change.** Nothing was pushed.");
+          if (rec.notice) lines.push("", rec.notice);
+        } else {
+          lines.push(rec.dryRun ? "**Held (dry run).** Nothing was pushed." : "**Held.** Nothing was pushed.");
+        }
         break;
       case "failed":
         lines.push("**Failed.**");
@@ -1460,7 +1468,7 @@ export class AutoRunService {
       default:
         break;
     }
-    for (const why of rec.reasons ?? []) lines.push(`- ${why}`);
+    if (!noChange || !rec.notice) for (const why of rec.reasons ?? []) lines.push(`- ${why}`);
     if (rec.repairs?.length) lines.push(`- Repaired ${rec.repairs.length === 1 ? "once" : `${rec.repairs.length} times`}: ${rec.repairs.map((x) => x.summary).join("; ")}.`);
     const shots = this.shotsOf(rec.id).shots?.length ?? 0;
     if (shots) lines.push("", `${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the receipt in the supervisor.`);
@@ -1544,22 +1552,27 @@ export class AutoRunService {
     const real = runs.filter((r) => !r.dryRun);
     if (real.length === 0 || real.every((r) => this.pushedNeedsYou.has(r.id))) return;
     const count = (s: AutoRunRecord["status"]) => real.filter((r) => r.status === s).length;
+    const noChange = real.filter(isNoChange);
     const parts = (
       [
         ["merged", count("merged")],
         ["waiting for you", count("ready")],
-        ["held", count("held")],
+        ["no change", noChange.length],
+        ["held", count("held") - noChange.length],
         ["stopped", count("stopped")],
         ["failed", count("failed")]
       ] as const
     )
       .filter(([, n]) => n > 0)
       .map(([label, n]) => `${n} ${label}`);
-    const merged = real.filter((r) => r.status === "merged" && r.title).map((r) => `${laneLabel(r.slot)}: ${r.title}`);
+    const details = [
+      ...real.filter((r) => r.status === "merged" && r.title).map((r) => `${laneLabel(r.slot)}: ${r.title}`),
+      ...noChange.map((r) => `${laneLabel(r.slot)}: ${r.notice || NO_CHANGE_REASON}`)
+    ];
     const url = this.openUrl();
     await this.send({
       title: `Auto-runs done: ${parts.join(", ")}`,
-      body: (merged.length ? merged.join("\n") : "Nothing merged this time.").slice(0, 800),
+      body: (details.length ? details.join("\n") : "Nothing merged this time.").slice(0, 800),
       ...(url ? { clickUrl: url, actions: [{ action: "view", label: "Open", url, clear: true }] } : {}),
       priority: 3,
       tags: ["robot"]
