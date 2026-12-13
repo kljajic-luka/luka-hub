@@ -1280,7 +1280,7 @@ export class AutoRunner {
       const until = this.ledger.pause(slot, 0.25);
       return { record: this.finish(id, { status: "failed", reasons: [`Transient rate limit (429). ${laneLabel(slot)} paused until ${until.toISOString()}.`] }) };
     }
-    const until = this.ledger.pause(slot, this.resetHours(slot));
+    const until = this.ledger.pause(slot, await this.resetHours(slot));
     const reason = `${limitSentence(slot)}.`;
     const paused = `${reason} ${laneLabel(slot)} paused until ${until.toISOString()}.`;
     const rec = this.ledger.get(id) as AutoRunRecord;
@@ -1396,12 +1396,18 @@ export class AutoRunner {
     return { slot: null, why: noSeatSentence(unfit) };
   }
 
-  /** Hours until the seat's used-up window resets: read from its plan, 5 without a reading, 24 for a Google account. */
-  private resetHours(slot: number): number {
-    if (laneEngine(slot).agent === "antigravity") return 24;
+  /**
+   * Hours until the seat's used-up window resets, from its own reading (a fresh `agy usage`
+   * for a Google account, which spends nothing). Without a used-up window that names its
+   * reset: 24 hours for a Google account, 5 for a plan. The pause ends at the reset, so the
+   * restart one minute after it (`restartWindow`) finds the seat free.
+   */
+  private async resetHours(slot: number): Promise<number> {
+    const google = laneEngine(slot).agent === "antigravity";
+    const reading = google ? await this.readQuota(slot, AbortSignal.timeout(20_000)).catch(() => null) : (this.lane(slot)?.quota() ?? null);
     const now = this.now().getTime();
-    const full = (this.lane(slot)?.quota()?.windows ?? []).filter((w) => w.usedFraction >= 0.99 && w.resetsAt && Date.parse(w.resetsAt) > now);
-    return full.length ? Math.max(...full.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : 5;
+    const full = (reading?.windows ?? []).filter((w) => w.usedFraction >= 0.99 && w.resetsAt && Date.parse(w.resetsAt) > now);
+    return full.length ? Math.max(...full.map((w) => (Date.parse(w.resetsAt!) - now) / 3_600_000)) : google ? 24 : 5;
   }
 
   /** What the account's windows read when the run ended, next to the reading from its start. */

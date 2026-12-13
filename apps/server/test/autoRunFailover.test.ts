@@ -398,6 +398,30 @@ describe("a run at a quota wall", () => {
     expect(f.runner.ledger.pauseReason(1)).toBe("quota");
   });
 
+  it("pauses a Google seat until the reset its own reading names, and for a day when it names none", async () => {
+    const usage = (left: number) =>
+      JSON.stringify({
+        command: { data: { groups: [{ name: "Gemini Models", description: "Models within this group: Gemini 4 Hydrogen, Gemini 4 Neon", buckets: [{ window: "5h", remaining_fraction: left, reset_time: "2026-12-13T12:30:00Z" }] }] } }
+      });
+    const out = () => fakeTurn(() => ({ errors: ["RESOURCE_EXHAUSTED: quota exceeded"] }));
+    // The first reading (the seat's gate) has room; the one at the wall shows the window used up.
+    let reads = 0;
+    const told = fixture({
+      claudeTurn: walled(),
+      agyTurn: out(),
+      signedIn: [1],
+      shell: { numstat, on: (cmd, args) => (cmd === "agy" && args[0] === "usage" ? { code: 0, stdout: usage(reads++ === 0 ? 0.8 : 0) } : undefined) }
+    });
+    const [rec] = await (await told.runner.startBatch([CLAUDE_SLOT], 3)).done;
+    expect(rec.failover).toMatchObject({ to: 1 });
+    expect(rec.reasons?.[0]).toBe("Google pushed back (quota or rate limit). A1 paused until 2026-12-13T12:30:00.000Z.");
+    expect(told.runner.ledger.pausedUntil(1)?.toISOString()).toBe("2026-12-13T12:30:00.000Z");
+
+    const silent = fixture({ claudeTurn: walled(), agyTurn: out(), signedIn: [1] });
+    await (await silent.runner.startBatch([CLAUDE_SLOT], 3)).done;
+    expect(silent.runner.ledger.pausedUntil(1)?.toISOString()).toBe("2026-12-14T10:00:00.000Z");
+  });
+
   it("a short rate limit is not a wall: the run fails as before and nothing moves", async () => {
     const claude = fakeTurn(() => ({ errors: ["API Error: 429 rate limit, try again"], limit: "transient" as const }));
     const f = fixture({ claudeTurn: claude });
