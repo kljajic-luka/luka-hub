@@ -1912,7 +1912,10 @@ export class AutoRunner {
     this.writeBoard(id);
     let lastLive = 0;
     // The commands this turn ran: what the next seat is told not to repeat after a failover.
+    // Claude names a command when it starts and its exit code when it ends, under one tool id;
+    // Codex says both at the end. A command still running when the turn stopped is listed too.
     const tools: AgentEvent[] = [];
+    const started = new Map<string, AgentEvent>();
     const engine = laneEngine(rec.slot);
     try {
       await sink?.begin?.(signal);
@@ -1945,7 +1948,13 @@ export class AutoRunner {
       },
       onEvent: (ev) => {
         sink?.event(ev);
-        if (ev.type === "tool" && ev.toolCommand && (ev.toolStatus === "done" || ev.toolStatus === "error") && tools.length < 400) tools.push(ev);
+        if (ev.type === "tool" && ev.toolStatus === "running" && ev.toolCommand && ev.toolId) started.set(ev.toolId, ev);
+        if (ev.type === "tool" && (ev.toolStatus === "done" || ev.toolStatus === "error")) {
+          const first = ev.toolId ? started.get(ev.toolId) : undefined;
+          if (ev.toolId) started.delete(ev.toolId);
+          const toolCommand = ev.toolCommand ?? first?.toolCommand;
+          if (toolCommand && tools.length < 400) tools.push({ ...ev, toolCommand });
+        }
         if (ev.conversationId && ev.conversationId !== this.ledger.get(id)?.conversationId) this.patch(id, { conversationId: ev.conversationId });
         if (ev.type === "tool" && (ev.toolStatus === "done" || ev.toolStatus === "error")) {
           refreshClaim();
@@ -1962,6 +1971,7 @@ export class AutoRunner {
     if (filesTimer) clearTimeout(filesTimer);
     refreshClaim();
     refreshFiles();
+    tools.push(...[...started.values()].slice(0, Math.max(0, 400 - tools.length)));
     if (res.conversationId) this.patch(id, { conversationId: res.conversationId });
     const after = this.ledger.get(id) ?? rec;
     const open = after.repairs?.length ? after.repairs[after.repairs.length - 1] : undefined;

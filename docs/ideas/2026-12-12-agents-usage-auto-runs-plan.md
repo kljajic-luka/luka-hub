@@ -162,6 +162,17 @@ Added on 2026-12-12 from slice b's numbers and Luka's answer (ledger AU04).
 - The budget envelope and the frozen red test carry across the failover. The reviewer is a model that wrote none of the change; if none is available the pull request waits as `ready`, as today.
 - With no seat free the run waits on the reset clock and restarts one minute after the earliest reset, inside the daily cap and only while the kill switch is off.
 - The company builder is unchanged.
+- **As built (slice e, 2026-12-13):**
+  - *Seats.* `seatOrder` in `lanes.ts` reads the stored order (`settings.seatOrder` in the ledger file) and falls back to Claude, A1, A3, Codex. The seat list numbers the seats in that order. The order is set with `PUT /api/auto-runs/seats`; the sheet has no control to reorder yet (one line in `docs/ideas/2026-12-13-auto-run-seat-order-control.md`).
+  - *The Codex seat* is seat 8, `settings.codexSeat`, off by default. The switch sits under the seat list and says what turning it on does. It can be turned on only where Codex is installed and enabled on the hub. A Codex turn runs through the hub's own adapter, so the ChatGPT sign-in is checked on every turn and an API-key sign-in is refused; the agent gets no pull-request workflow.
+  - *The wall.* A limit is read from the engine's own verdict (`turnPushback` in `runner.ts`): Claude's and Codex's error event, and for Antigravity its log, only while the turn left no result file. A short rate limit (429) is not a wall: the run fails and the seat rests 15 minutes, as before.
+  - *The move* (`atWall`). The seat is paused until its reset. The next seat is the first in order that passes the same gate as a start. The run keeps its id, worktree, claim, fencing token and budget; only its seat changes. The brief (`buildFailoverPrompt` in `failover.ts`) lists the commits, the diff summary, the files the stopped turn changed and the commands it ran, the last check or proof output, and then the run's own prompt. It is saved as `failover.md` in the run folder.
+  - *Spec line narrowed: the work-in-progress commit.* The proof needs the first commit on the branch to be the red test alone. So the runner commits work in progress only on top of the agent's own first commit (`wipPlan`). Before that commit exists the work stays in the worktree, uncommitted, and the brief tells the next engine to commit the red test first. Nothing is pushed in either case.
+  - *The reviewer.* Both engines count as authors (`reviewPlan`). The reviewer stays a Claude model: Opus when Claude Sonnet wrote a part, else Sonnet. No reviewer code changed.
+  - *Not done at a wall:* a turn that already wrote its result file and has no seat to move to is judged by the normal gate, as before.
+  - *The restart.* Only a run that stopped at a wall with no seat to move to leaves a job (`restart_auto_run`). It waits for the seat whose used-up windows reset first (`restartWindow`), and only for a reset the provider reported. One minute after it the hub does one ordinary Start of one run, so the kill switch, the sign-in, the seat gates and the daily cap apply; the finding the stopped run gave back is the likely pick. A Start click that finds every seat out still only shows its reasons. A missed or unknown restart is never tried again; the stopped run's row says so. There is no cancel control: the kill switch stops a waiting restart from starting anything.
+  - *A Google seat's pause* now ends at the reset its own `agy usage` reading names (24 hours when it names none), so a restart one minute after that reset finds the seat free. Its readings also go to the reset clock.
+  - *Tokens.* A run that ends on Codex counts its tokens apart from Google's and Claude's in the cohort view (`codexTokens`). A run that moved is counted for the seat it ended on.
 
 ### 9. Keep-warm, only where justified (slice f)
 
@@ -208,7 +219,7 @@ Each slice ticks its own line in its pull request.
 - [x] b2. Codex starts ahead
 - [x] c. Measure and clock
 - [x] d. Guards
-- [ ] e. Engine chain and failover
+- [x] e. Engine chain and failover
 - [ ] f. Keep-warm, if justified
 
 ## How every slice runs

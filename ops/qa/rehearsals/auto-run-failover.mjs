@@ -263,7 +263,7 @@ const addFinding = async (note) => {
 const claimOf = (id) => {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    return db.prepare("SELECT status, claim_run_id AS runId, claim_slot AS slot, fence FROM findings WHERE id = ?").get(id);
+    return db.prepare("SELECT status, claim_run_id AS runId, last_run_id AS lastRunId, fence FROM findings WHERE id = ?").get(id);
   } finally {
     db.close();
   }
@@ -397,6 +397,8 @@ if (!only || only === "failover") {
   const brief = fs.readFileSync(path.join(stateDir, "auto-run", "runs", started.id, "failover.md"), "utf8");
   assert.match(brief, /^You are taking over an autonomous run from Claude/);
   assert.ok(brief.includes("frozen red test"), "the brief names the frozen red test");
+  assert.match(brief, /Commands the stopped turn already ran, in order:\n- `/, "the brief lists what the stopped turn ran");
+  assert.ok(brief.includes("## The run's brief"), "the brief ends with the run's own prompt");
   ok("a forced limit moved the run from Claude to Codex in the same worktree", `${moved.failover.reason} commits at the move: ${commitsAtMove.map((c) => c.slice(0, 7) + c.slice(40)).join(" | ")}`);
   report.failover = { id: started.id, finding: finding.id, failover: moved.failover, commitsAtMove, brief };
 
@@ -423,7 +425,7 @@ if (!only || only === "failover") {
   const pushed = sh("git", ["log", "--reverse", "--format=%H %s", `main..${done.branch}`], ORIGIN).split("\n");
   assert.equal(pushed[0].split(" ")[0], redCommit, "the pushed branch still starts with the red test");
   assert.equal(done.proof.receipt.head, sh("git", ["rev-parse", done.branch], ORIGIN), "the proof receipt is for the pushed head");
-  assert.match(done.branch, /^auto\//);
+  assert.ok(done.branch.includes("claude"), `the branch keeps the seat the run started on: ${done.branch}`);
   const checksLog = fs.readFileSync(path.join(stateDir, "auto-run", "runs", started.id, "checks.log"), "utf8");
   for (const script of ["typecheck", "lint", "test", "build"]) assert.ok(checksLog.includes(`npm run ${script}`) || checksLog.includes(`> ${script}`) || new RegExp(`\\b${script}\\b`).test(checksLog), `the ${script} check ran`);
   const created = ghCalls().filter((c) => c.args[0] === "pr" && c.args[1] === "create");
@@ -431,8 +433,9 @@ if (!only || only === "failover") {
   assert.equal(done.prUrl, FAKE_PR);
   assert.match(created[0].body ?? "", /It started on Claude and moved to Codex at a usage limit, so both engines wrote parts of it\./);
   assert.equal(ghCalls().some((c) => c.args[0] === "pr" && c.args[1] === "merge"), false, "nothing was merged");
+  // A run that ends with an open pull request hands its finding to Luka, as before this slice.
   const held = claimOf(finding.id);
-  assert.deepEqual({ runId: held.runId, fence: held.fence }, { runId: started.id, fence: started.finding.fence }, `the finding is held by this run under the fence it claimed with: ${JSON.stringify(held)}`);
+  assert.deepEqual({ status: held.status, lastRunId: held.lastRunId, fence: held.fence }, { status: "needs-luka", lastRunId: started.id, fence: started.finding.fence }, `the finding waits for Luka under the fence the run claimed with: ${JSON.stringify(held)}`);
   assert.equal(ledger().runs.filter((r) => r.failover).length, 1);
   ok("after the move the run still passed the guardrails, the four checks and the frozen proof, and only then was pushed", `status ${done.status}; proof ${done.proof.status} on ${done.proof.receipt.head.slice(0, 7)} with red commit ${redCommit.slice(0, 7)}; branch ${done.branch}; commits ${pushed.map((c) => c.slice(0, 7) + c.slice(40)).join(" | ")}; tokens ${JSON.stringify(done.usage?.tokens ?? done.usage ?? null)}`);
   await shootAll("04-run-ready-after-move", `document.querySelector("[data-failover]")`);

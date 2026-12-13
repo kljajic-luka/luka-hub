@@ -322,6 +322,26 @@ describe("a run at a quota wall", () => {
     expect(f.db.findings.get(rec.finding!.id)).toMatchObject({ status: "resolved" });
   });
 
+  it("tells the next seat which commands the stopped turn ran, as Claude and Codex each report them", async () => {
+    // Claude: the command when the tool starts, the exit code when it ends, under one tool id.
+    const claude = fakeTurn((input) => {
+      input.onEvent?.({ type: "tool", agent: "claude", text: "Bash", toolId: "t1", toolCommand: "npx vitest run apps/web/test/runCount.test.ts", toolStatus: "running" });
+      input.onEvent?.({ type: "tool", agent: "claude", text: "tool_result", toolId: "t1", toolStatus: "error", toolExitCode: 1 });
+      input.onEvent?.({ type: "tool", agent: "claude", text: "Edit", toolId: "t2", toolPath: "apps/web/src/utils/runCount.ts", toolStatus: "running" });
+      input.onEvent?.({ type: "tool", agent: "claude", text: "tool_result", toolId: "t2", toolStatus: "done", toolExitCode: 0 });
+      // Codex: both at the end.
+      input.onEvent?.({ type: "tool", agent: "codex", text: "exec", toolId: "t3", toolCommand: "git commit -m red", toolStatus: "done", toolExitCode: 0 });
+      // Still running when the limit came.
+      input.onEvent?.({ type: "tool", agent: "claude", text: "Bash", toolId: "t4", toolCommand: "npm run lint", toolStatus: "running" });
+      return { errors: [LIMIT] };
+    });
+    const f = fixture({ claudeTurn: claude });
+    await (await f.runner.startBatch([CLAUDE_SLOT], 3)).done;
+    const brief = f.agy.inputs[0].prompt;
+    expect(brief).toContain("- `npx vitest run apps/web/test/runCount.test.ts` (exit 1)\n- `git commit -m red` (exit 0)\n- `npm run lint`");
+    expect(brief).not.toContain("tool_result");
+  });
+
   it("leaves the work uncommitted while the branch has no commit yet", async () => {
     const claude = walled();
     const f = fixture({ claudeTurn: claude, commits: 0 });
