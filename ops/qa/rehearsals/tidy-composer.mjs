@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* global console, fetch, process, setTimeout */
 /**
- * Rehearsal of the Tidy up composer (ADR 0061, slices 2 to 4) on a scratch hub.
+ * Rehearsal of the Tidy up composer (ADR 0061, slices 2 to 5) on a scratch hub.
  *
  *   node ops/qa/rehearsals/tidy-composer.mjs [--runs 3] [--out DIR] [--keep]
  *
@@ -23,7 +23,9 @@
  *      run was cancelled.
  *   4. A short, vague note: how many questions the real call asked, and that answering one puts
  *      it under Decided in what gets sent.
- *   5. A long note: Restructure for real (Sonnet at low effort), `--runs` times per width:
+ *   5. A note that asks for what the sample project's ADR 0002 rules out: the real call's clash
+ *      chip, and that neither the chip nor the record's words get into what is sent.
+ *   6. A long note: Restructure for real (Sonnet at low effort), `--runs` times per width:
  *      the time to the first grouped word and to the landing, and what the guard found.
  *
  * The checks are about outcomes (a text landed, the row is there, the log has the row), not
@@ -57,6 +59,8 @@ const SAMPLE =
   "um so the the practice streak on the home screen, it should uh count a day when I played at least 10 minutes, not just when I opened the app, you know. and like the number should sit in src/home/StreakBadge.tsx next to the flame. also never reset the streak when the phone is offline, I mean just keep the last value. I think maybe we want a small test for the the midnight edge too, not sure. um and check it against the streak day decision, and uh update README.md after.";
 /** Short and open on purpose: where it shows and which sound are not said. */
 const VAGUE = "um add a counter for how many days in a row I practiced and uh a little sound when it goes up, you know";
+/** Asks for what the sample project's ADR 0002 decided against (slice 5). */
+const CLASHING = "um add a button that uh copies the practice log to the cloud every night";
 /** A made-up note that jumps between four things and says one of them twice. */
 const NOTE =
   "um so first the practice streak, it should count a day when I played at least 10 minutes, not just opened the app. then the metronome, the click is way too quiet on the phone, like make it 20 percent louder but keep the woodblock sound. oh and for the streak, never reset it when the phone is offline, just keep the last value. the home screen also needs the next lesson at the top, above the streak card, because I keep scrolling for it. also for the metronome don't touch the tempo slider, people like it. and uh before the release I want the README.md updated and a small test for the midnight edge of the streak. on the home screen remove the old tips banner, nobody reads it. and again, the click has to be louder on the phone, that is the main complaint. for the release, ship it to TestFlight on Friday only if the tests pass, and if they don't, tell me first and ship nothing. last thing, the home screen should open in under 1 second, it takes like 3 now.";
@@ -176,7 +180,7 @@ log("personal Claude account on the scratch hub:", await confirmPersonalClaude(b
 const tidyRows = () => {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    return db.prepare("SELECT id, mode, status, agent, model, kind, first_word_ms, total_ms, outcome, length(raw_text) AS raw, length(cleaned_text) AS cleaned, guard_json, questions_json, cleaned_text FROM tidy_runs ORDER BY created_at").all();
+    return db.prepare("SELECT id, mode, status, agent, model, kind, first_word_ms, total_ms, outcome, length(raw_text) AS raw, length(cleaned_text) AS cleaned, guard_json, questions_json, clashes_json, cleaned_text FROM tidy_runs ORDER BY created_at").all();
   } finally {
     db.close();
   }
@@ -342,6 +346,26 @@ for (const width of [1440, 390]) {
     await until("the menu to close", () => q(`!document.querySelector("[data-tidy-frame-menu]")`), 5_000);
     assert.ok(sent.includes("<decided>") && sent.includes(asked[0].options[1]), `the answer is not in what gets sent: ${sent}`);
   }
+  await undo();
+
+  assert.equal(await setDraft(CLASHING), CLASHING);
+  await tidied();
+  const clashes = JSON.parse(tidyRows().at(-1).clashes_json);
+  log("ok  ", `${width} px: the clashing note got ${clashes.length} clash chip(s): ${clashes.map((c) => c.ref.label).join(", ")}`);
+  assert.deepEqual(clashes.map((c) => c.ref.label), ["ADR 0002"], "the real call names the decision");
+  assert.equal(await noCut(), 0, "a chip is cut off");
+  if (!(await click("[data-tidy-chips] [data-tidy-clash]"))) await click("[data-tidy-more]");
+  await until("the request and the decision", () => q(`document.body.innerText.includes("Only you see this")`), 5_000);
+  await sleep(250);
+  await page.screenshot(path.join(OUT, `clash-${width}.png`));
+  await page.press("Escape");
+  await sleep(250);
+  await click("[data-tidy-kind]");
+  await until("the kind menu", () => q(`Boolean(document.querySelector("[data-tidy-frame-text]"))`), 5_000);
+  const unclear = await q(`document.querySelector("[data-tidy-frame-text]").innerText`);
+  await page.press("Escape");
+  await until("the menu to close", () => q(`!document.querySelector("[data-tidy-frame-menu]")`), 5_000);
+  assert.ok(!/0002|never copied/i.test(`${unclear} ${await value()}`), `the clash got into what is sent: ${unclear}`);
   await undo();
 
   for (let n = 1; n <= runs; n += 1) {
