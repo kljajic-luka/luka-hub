@@ -410,7 +410,7 @@ if (options.accept && status === "passed") {
     about: "The version of Tidy up that passed the gate (npm run eval:tidy -- --accept). apps/server/test/tidyGate.test.ts fails when the prompts, the model or the effort in the code are another version. Texts are the made-up cases only.",
     version,
     at: new Date().toISOString().slice(0, 10),
-    against: baseline === RAW ? "raw" : (accepted?.version ?? path.basename(options.baseline ?? "")),
+    against: baseline === RAW ? "raw" : tidyVersion(baseline),
     cases: { own: own.length, madeUp: madeUp.length },
     pairs: verdict.pairs,
     firstWordMs: verdict.firstWordMs,

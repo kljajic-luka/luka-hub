@@ -2,7 +2,7 @@
   "about": "The version of Tidy up that passed the gate (npm run eval:tidy -- --accept). apps/server/test/tidyGate.test.ts fails when the prompts, the model or the effort in the code are another version. Texts are the made-up cases only.",
   "version": "e95e413da92d",
   "at": "2026-12-13",
-  "against": "d290f2721e51",
+  "against": "1cf42683729c",
   "cases": {
     "own": 33,
     "madeUp": 23
