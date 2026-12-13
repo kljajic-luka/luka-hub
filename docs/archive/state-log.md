@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by the protected handoff fix)
+
+- **Tidy up v3 slice 5 (2026-12-13, `feat/tidy-eval`)** ADR 0061, finished. `npm run eval:tidy -- --accept` gates every prompt, model or effort change (CI checks it); clash chips wrong 1 of 20; Restructure at low effort.
+
 ## 2026-12-13 (moved by the protected Git readers fix)
 
 - **Tidy up v3 slice 4 (2026-12-13, `feat/tidy-questions`)** ADR 0061. Question chips and Restructure, web and iOS; Decided and Open reach the agent. First words 0.87 s; Restructure lands in 2.1 s.

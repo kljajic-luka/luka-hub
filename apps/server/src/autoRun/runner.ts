@@ -51,6 +51,7 @@ import { NO_TOKENS, compactCount, type TokenCounts } from "./usage.js";
 import type { BreachFacts } from "./budget.js";
 import { parseProofSpec, proofSection, verifyProof, type ProofEnv, type ProofReceipt, type ProofVerdict } from "./proof.js";
 import { formatFindings, runReview, type Reviewer, type ReviewOutcome } from "./review.js";
+import { isProtectedPath } from "../protectedPaths.js";
 import {
   buildRepairPrompt,
   buildSteerFallbackContext,
@@ -1782,12 +1783,29 @@ export class AutoRunner {
     return lane.turn;
   }
 
+  /**
+   * The reviewer is sent the whole change, so a protected name anywhere in it means no review
+   * (ADR 0058). Names only: no file is opened to answer this.
+   */
+  private async protectedInReview(worktree: string, base: string, head: string): Promise<string | null> {
+    const names = await Promise.all([
+      this.git(["diff", "--name-only", "-z", "--no-renames", `${base}...${head}`], worktree),
+      this.git(["log", "--format=", "--name-only", "-z", "--no-renames", `${base}..${head}`], worktree)
+    ]);
+    if (names.some((res) => res.code !== 0)) return "the runner could not read the changed file names";
+    const hit = names.flatMap((res) => res.stdout.split("\0")).find(isProtectedPath);
+    return hit ? `the change includes a protected file (${hit}), which is never sent to a reviewer` : null;
+  }
+
   /** The fail-closed review of one head (`review.ts`), recorded on the ledger. */
   private async review(id: string, worktree: string, head: string, result: AutoRunResult): Promise<ReviewOutcome> {
     const receipt: ProofReceipt | undefined = this.ledger.get(id)?.proof?.receipt;
+    const withheld = receipt?.head === head ? await this.protectedInReview(worktree, receipt.base, head) : null;
     let outcome: ReviewOutcome;
     if (!receipt || receipt.head !== head) {
       outcome = { status: "not-run", reason: "there is no proof receipt for this head" };
+    } else if (withheld) {
+      outcome = { status: "not-run", reason: withheld };
     } else {
       const diff = await this.git(["diff", "--no-color", "--no-ext-diff", `${receipt.base}...${head}`], worktree);
       const redTests: { path: string; content: string }[] = [];

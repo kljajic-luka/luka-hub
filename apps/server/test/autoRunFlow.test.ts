@@ -330,6 +330,24 @@ describe("merge gate: proof and review (ADR 0032)", () => {
     expect(review.prompts).toHaveLength(1);
   });
 
+  it("a change with a protected file is never sent to a reviewer: the PR waits for Luka", async () => {
+    const m = fakeShell({
+      numstat,
+      on: (cmd, args) => (cmd === "git" && args[0] === "diff" && args.includes("--name-only")
+        ? { code: 0, stdout: "apps/web/src/App.tsx\0secrets/token.txt\0" }
+        : undefined)
+    });
+    const review = fakeReviewer();
+    const rec = await fixture(m.shell, fakeTurn(writes()).turn, { reviewer: review.reviewer }).runOne(1, "");
+    expect(rec).toMatchObject({
+      status: "ready",
+      reasons: ["Review did not run: the change includes a protected file (secrets/token.txt), which is never sent to a reviewer."]
+    });
+    expect(review.prompts).toHaveLength(0);
+    expect(m.calls.some((c) => c.args.includes("--no-ext-diff") || c.args[0] === "show")).toBe(false);
+    expect(merges(m)).toHaveLength(0);
+  });
+
   it("a proof that already passes on the base is not eligible: the PR waits for Luka", async () => {
     const m = fakeShell({ numstat, vitest: () => defaultVitest("head") });
     const runner = fixture(m.shell, fakeTurn(writes()).turn);
