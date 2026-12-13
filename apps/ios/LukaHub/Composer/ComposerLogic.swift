@@ -4,8 +4,8 @@ import Foundation
 ///
 /// Luka's choices (2026-12-11): the keyboard's Return sends; a new line comes from the ＋ menu
 /// or Shift-Return on a hardware keyboard; nothing is ever sent while an input method is still
-/// composing, from dictation, or from an empty field. While a run works, the send button is
-/// Stop on an empty field and Queue once there is text (the web composer's rule, ADR 0048 C6).
+/// composing, from dictation, or from an empty field without files. While a run works, the send button is
+/// Stop on an empty field and Queue once there is text or a file (the web composer's rule, ADR 0048 C6).
 enum ComposerLogic {
   /// What the page told the bar to show. Unknown fields keep their defaults.
   struct State: Equatable {
@@ -17,6 +17,8 @@ enum ComposerLogic {
     var stopping = false
     var sending = false
     var canSend = false
+    /// Files wait in the strip above: they can go without words.
+    var hasAttachments = false
     var voice = "off"
     var voiceElapsed = 0
     var menu: [MenuItem] = []
@@ -32,6 +34,7 @@ enum ComposerLogic {
       stopping = body["stopping"] as? Bool ?? false
       sending = body["sending"] as? Bool ?? false
       canSend = body["canSend"] as? Bool ?? false
+      hasAttachments = body["hasAttachments"] as? Bool ?? false
       voice = body["voice"] as? String ?? "off"
       voiceElapsed = (body["voiceElapsed"] as? NSNumber)?.intValue ?? 0
       menu = (body["menu"] as? [[String: Any]] ?? []).compactMap(MenuItem.init)
@@ -90,7 +93,7 @@ enum ComposerLogic {
   static func onReturn(text: String, composing: Bool, dictating: Bool, shift: Bool, state: State) -> ReturnAction {
     if composing { return .system }
     if dictating || shift { return .newline }
-    if !hasText(text) { return .nothing }
+    if !hasDraft(text, state) { return .nothing }
     return canSubmit(text: text, state: state) ? .submit : .nothing
   }
 
@@ -98,8 +101,13 @@ enum ComposerLogic {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
+  /// Words or files: something to send.
+  static func hasDraft(_ text: String, _ state: State) -> Bool {
+    hasText(text) || state.hasAttachments
+  }
+
   static func canSubmit(text: String, state: State) -> Bool {
-    hasText(text) && state.canSend && !state.sending
+    hasDraft(text, state) && state.canSend && !state.sending
   }
 
   enum Primary: Equatable {
@@ -116,7 +124,7 @@ enum ComposerLogic {
   static func primary(text: String, state: State) -> Primary {
     if state.sending { return .sending }
     if state.running {
-      if hasText(text) { return .queue }
+      if hasDraft(text, state) { return .queue }
       return state.stopping ? .stopping : .stop
     }
     return canSubmit(text: text, state: state) ? .send : .idle
