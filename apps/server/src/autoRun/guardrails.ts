@@ -241,7 +241,7 @@ export function checkMergeReady(pr: PullRequestSnapshot, auth: MergeAuthorizatio
   return { ok: reasons.length === 0 && reviewReasons.length === 0, reasons: [...reasons, ...reviewReasons], reviewPending: reasons.length === 0 && reviewReasons.length > 0 };
 }
 
-/** What the agent writes to its result file when it is done. */
+/** What the agent writes to its result file when it changed something. */
 export interface AutoRunResult {
   type: BranchType;
   slug: string;
@@ -250,25 +250,104 @@ export interface AutoRunResult {
   body: string;
   /** Short phone-sized receipt: what Luka will notice. */
   notice: string;
+  /** What is better now, in one short line as a user would say it ("The input box shrinks back when you clear it"). */
+  line?: string;
+}
+
+/** The results that change nothing (ADR 0065): each is its own ending, never one "No change". */
+export const NO_CHANGE_OUTCOMES = ["already-fixed", "cant-reproduce", "protected", "decision", "too-large"] as const;
+export type NoChangeOutcome = (typeof NO_CHANGE_OUTCOMES)[number];
+
+export interface AutoRunNoChange {
+  outcome: NoChangeOutcome;
+  /** What the agent found: the diagnosis, what it checked, or the decision in detail. */
+  body: string;
+  /** One or two sentences Luka reads on his phone. */
+  notice: string;
+  /** `already-fixed`: the commit on main that fixed it. The runner proves it. */
+  fixedBy?: string;
+  /** `protected`: the protected paths the fix has to change. */
+  paths?: string[];
+  /** `decision`: the one question Luka has to answer. */
+  question?: string;
 }
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** How long a result line may be before it is shortened. */
+export const RESULT_LINE_MAX = 70;
 
-export function parseRunResult(raw: unknown): { result?: AutoRunResult; error?: string } {
+function parseNoChange(r: Record<string, unknown>, outcome: string): { noChange?: AutoRunNoChange; error?: string } {
+  const str = (k: string) => (typeof r[k] === "string" ? (r[k] as string).trim() : "");
+  if (!(NO_CHANGE_OUTCOMES as readonly string[]).includes(outcome)) {
+    return { error: `outcome must be "change" or one of ${NO_CHANGE_OUTCOMES.join(", ")}.` };
+  }
+  const body = str("body");
+  const notice = str("notice");
+  if (!body) return { error: "body is required: say what you found." };
+  if (!notice) return { error: "notice is required." };
+  const out: AutoRunNoChange = { outcome: outcome as NoChangeOutcome, body: body.slice(0, 20_000), notice: notice.slice(0, 600) };
+  if (outcome === "already-fixed") {
+    const fixedBy = str("fixedBy");
+    if (!/^[0-9a-f]{7,40}$/i.test(fixedBy)) return { error: "fixedBy must be the commit on main that fixed it (7 to 40 hex characters)." };
+    out.fixedBy = fixedBy.toLowerCase();
+  }
+  if (outcome === "protected") {
+    const paths = Array.isArray(r.paths) ? r.paths.filter((p): p is string => typeof p === "string" && p.trim().length > 0).map((p) => p.trim().replace(/^\.?\//, "")) : [];
+    if (paths.length === 0 || paths.length > 12) return { error: "paths must list the protected files the fix has to change (1 to 12)." };
+    const open = paths.filter((p) => !protectedReason(p));
+    if (open.length === paths.length) return { error: `None of these paths is protected, so a run may change them: ${open.slice(0, 3).join(", ")}. Fix it, or use another outcome.` };
+    out.paths = paths.map((p) => p.slice(0, 200));
+  }
+  if (outcome === "decision") {
+    const question = str("question");
+    if (!question) return { error: "question is required: the one decision Luka has to make." };
+    out.question = question.slice(0, 400);
+  }
+  return { noChange: out };
+}
+
+/**
+ * Reads the result file. A change gives `result`; anything that changed nothing gives
+ * `noChange` with its own outcome. The old `slug: "no-change"` shape still reads: a body that
+ * starts with "Needs Luka:" was a decision, anything else a "could not reproduce".
+ */
+export function parseRunResult(raw: unknown): { result?: AutoRunResult; noChange?: AutoRunNoChange; error?: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "The result file is not a JSON object." };
   const r = raw as Record<string, unknown>;
   const str = (k: string) => (typeof r[k] === "string" ? (r[k] as string).trim() : "");
+  const outcome = str("outcome").toLowerCase();
+  if (outcome && outcome !== "change") return parseNoChange(r, outcome);
   const type = str("type");
   const slug = str("slug").toLowerCase();
   const title = str("title");
   const body = str("body");
   const notice = str("notice");
+  if (!outcome && slug === "no-change") {
+    const said = body || notice;
+    if (!said) return { error: "body is required: say what you found." };
+    const needsLuka = /^needs luka\b:?\s*/i;
+    if (needsLuka.test(said)) {
+      const question = said.replace(needsLuka, "").trim() || "It needs a decision from you.";
+      return { noChange: { outcome: "decision", body: said.slice(0, 20_000), notice: (notice || said).slice(0, 600), question: question.slice(0, 400) } };
+    }
+    return { noChange: { outcome: "cant-reproduce", body: said.slice(0, 20_000), notice: (notice || said).slice(0, 600) } };
+  }
   if (!(BRANCH_TYPES as readonly string[]).includes(type)) return { error: `type must be one of ${BRANCH_TYPES.join(", ")}.` };
   if (!SLUG.test(slug) || slug.length > 40) return { error: "slug must be kebab-case, at most 40 characters." };
   if (!title || title.length > 100) return { error: "title is required (at most 100 characters)." };
   if (!body) return { error: "body is required." };
   if (!notice) return { error: "notice is required." };
-  return { result: { type: type as BranchType, slug, title, body: body.slice(0, 20_000), notice: notice.slice(0, 600) } };
+  const line = str("line").replace(/\s+/g, " ");
+  return {
+    result: {
+      type: type as BranchType,
+      slug,
+      title,
+      body: body.slice(0, 20_000),
+      notice: notice.slice(0, 600),
+      ...(line ? { line: line.length > RESULT_LINE_MAX ? `${line.slice(0, RESULT_LINE_MAX - 1).replace(/\s+\S*$/, "")}…` : line } : {})
+    }
+  };
 }
 
 /** `<type>/auto-<slug>-a<n>-<yyyymmdd-hhmm>` (ADR 0011 types, ADR 0026 naming). */

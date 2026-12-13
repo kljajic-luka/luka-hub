@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isAccountAgent, resolveClaudeModelId, type AccountAgentId, type AccountSnapshot } from "./accounts.js";
-import { FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
+import { FINDINGS_ADDED_COLUMNS, FINDINGS_SCHEMA, FindingStore } from "./autoRun/findings.js";
 import { COMPANY_FINDINGS_SCHEMA, CompanyFindingStore } from "./company/findings.js";
 import { LESSON_GOVERNANCE_SCHEMA, LessonGovernanceStore } from "./autoRun/lessonGovernance.js";
 import { OUTCOMES_SCHEMA, OutcomeStore } from "./autoRun/outcomes.js";
@@ -1331,6 +1331,7 @@ export class HubDatabase {
     this.db.exec(ATTACHMENT_QUEUE_SCHEMA);
     this.db.exec(CHAT_SEND_IDEMPOTENCY_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
+    for (const [column, definition] of FINDINGS_ADDED_COLUMNS) this.ensureColumn("findings", column, definition);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
     this.db.exec(OUTCOMES_SCHEMA);

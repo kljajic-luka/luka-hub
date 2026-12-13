@@ -11,7 +11,7 @@ import type { Shell } from "../src/autoRun/runner.js";
 import { HubDatabase } from "../src/db.js";
 import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
-import { approveJson, fakeShell, goodProof, goodResult, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
+import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -122,10 +122,11 @@ describe("auto-run service and routes", () => {
     expect(pushes[0].clickUrl).toBe("https://hub.example.ts.net/?autoRuns=1");
   });
 
-  it("explains a completed no-change run in state, its thread, the queue and the batch summary", async () => {
-    const notice = "PR #161 fixed this: each thread keeps its own model.";
+  it("a run that changed nothing says which ending it is, in state, its thread, the queue and one push (ADR 0065)", async () => {
+    const question = "Should each thread keep its own model, or follow the last one you picked?";
+    const body = "Both readings fit your note. PR #161 made each thread keep its own.";
     const m = fakeShell({ numstat: "" });
-    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ ...goodResult, slug: "no-change", title: "No change", notice }, null)).turn);
+    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ outcome: "decision", question, body, notice: "It needs your call." }, null)).turn);
     const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
     expect(start.status).toBe(202);
     await until(() => pushes.length === 1);
@@ -133,12 +134,36 @@ describe("auto-run service and routes", () => {
     const response = await call("GET", "/api/auto-runs");
     expect(response.status).toBe(200);
     const run = service.state().runs[0];
-    expect(run).toMatchObject({ status: "held", noChange: true, notice, live: false });
-    expect(response.body).toMatchObject({ runs: [{ id: run.id, noChange: true, notice }] });
-    expect(db.listMessages(run.threadId!).at(-1)?.content).toContain(`**No change.** Nothing was pushed.\n\n${notice}`);
-    expect(db.findings.get(run.finding!.id)).toMatchObject({ status: "needs-luka", outcome: `No change: ${notice}` });
-    expect(pushes[0]).toMatchObject({ title: "Auto-runs done: 1 no change", body: expect.stringContaining(notice) });
+    // Nothing was pushed, and it still needs Luka: the old "held" told him nothing and sent no push.
+    expect(run).toMatchObject({
+      status: "held",
+      live: false,
+      needsYou: true,
+      end: { kind: "decision", sentence: question, detail: body, group: "needs-you", action: "answer" },
+      agent: { engine: "antigravity", family: "Gemini", model: "Gemini 4 Hydrogen", effort: "high" }
+    });
+    expect(run).not.toHaveProperty("noChange");
+    expect(response.body).toMatchObject({ runs: [{ id: run.id, end: { kind: "decision", sentence: question }, agent: { model: "Gemini 4 Hydrogen" } }] });
+    expect(db.listMessages(run.threadId!).at(-1)?.content).toContain(`**${question}**\n\n${body}`);
+    expect(db.listMessages(run.threadId!).at(-1)?.content).not.toMatch(/No change|Held/);
+    expect(db.findings.get(run.finding!.id)).toMatchObject({ status: "needs-luka", end: "decision", outcome: question });
+    expect(service.state().findings.needsYou[0]).toMatchObject({ id: run.finding!.id, end: "decision", shortTitle: expect.any(String) });
+    expect(pushes[0]).toMatchObject({ title: "Auto-run A1 needs you", body: expect.stringContaining(question) });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(pushes).toHaveLength(1);
     expect(m.pushed()).toBe(false);
+  });
+
+  it("a claim without proof is not news: the job goes back for a second opinion and the summary says so", async () => {
+    const m = fakeShell({ numstat: "" });
+    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ outcome: "cant-reproduce", body: "Opened it ten times; it never happened.", notice: "Could not make it happen." }, null)).turn);
+    await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    await until(() => pushes.length === 1);
+    const run = service.state().runs[0];
+    expect(run).toMatchObject({ status: "held", needsYou: false, end: { kind: "second-opinion", group: "again" } });
+    expect(run.end?.action).toBeUndefined();
+    expect(db.findings.get(run.finding!.id)).toMatchObject({ status: "queued", end: "second-opinion" });
+    expect(pushes[0]).toMatchObject({ title: "Auto-runs done: 1 to try again", body: "Nothing merged this time." });
   });
 
   it("records each agent turn's own tokens on the run and in usage_events (ADR 0032, slice 3)", async () => {
@@ -422,13 +447,13 @@ describe("auto-run service and routes", () => {
         return undefined;
       }
     });
-    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ ...goodResult, slug: "no-change", title: "No change", notice: "Already fixed." }, null)).turn);
+    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ outcome: "cant-reproduce", body: "Opened it ten times; it never happened.", notice: "Already fixed." }, null)).turn);
     const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
     expect(start.status).toBe(202);
     await until(() => pushes.length === 1);
 
     const run = service.state().runs[0];
-    expect(run).toMatchObject({ status: "held", noChange: true, hasWorktree: false, canDiscard: false });
+    expect(run).toMatchObject({ status: "held", end: { kind: "second-opinion" }, hasWorktree: false, canDiscard: false });
     expect(service.runner.ledger.get(run.id)?.worktree).toBeUndefined();
     expect(db.getThread(run.threadId!)?.worktreePath).toBeNull();
 

@@ -26,8 +26,9 @@ import { readRestartPayload, restartView, restartWindow, type RestartPayload, ty
 import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, laneEngine, laneLabel, seatOrderProblem } from "./lanes.js";
 import { STAGE_BUDGETS } from "./budget.js";
 import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromAgyGroups, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
-import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isNoChange, isValidCap, localDay, NO_CHANGE_REASON, type AutoRunRecord } from "./ledger.js";
-import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
+import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isValidCap, localDay, type AutoRunRecord } from "./ledger.js";
+import { END_RULES, endOf, endView, runAgent, type AutoRunEndKind, type AutoRunEndView, type RunAgentView } from "./endings.js";
+import { findingLabel, jobTitle, type Finding, type FindingStatus } from "./findings.js";
 import {
   VERDICT_LABELS,
   ageDaysSince,
@@ -131,8 +132,17 @@ export interface AutoRunShot {
   theme?: "light" | "dark";
 }
 
-export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | "log" | "worktree"> {
-  noChange?: true;
+export interface AutoRunView extends Omit<AutoRunRecord, "owner" | "agentPid" | "log" | "worktree" | "end"> {
+  /**
+   * How it ended (ADR 0065): one value, one sentence, where it belongs and the one thing Luka
+   * can do. The server decides it; a view draws it and never reads `status` and `reasons` for it.
+   * Null while the run is going.
+   */
+  end: AutoRunEndView | null;
+  /** The agent and model this run really ran on. */
+  agent: RunAgentView;
+  /** The job in at most 40 characters, for a list. */
+  jobTitle?: string;
   day: "today" | "yesterday" | "earlier";
   /** This hub drives it, so Stop and Steer work. */
   live: boolean;
@@ -356,6 +366,10 @@ export interface AutoRunFindingView {
   outcome: string | null;
   claimSlot: number | null;
   updatedAt: string;
+  /** At most 40 characters, for a list. */
+  shortTitle: string;
+  /** How its last run ended; null while it is queued for the first time or running. */
+  end: AutoRunEndKind | null;
 }
 
 export interface AutoRunFindingsView {
@@ -384,7 +398,9 @@ export function findingView(f: Finding): AutoRunFindingView {
     frequency: f.frequency,
     outcome: f.outcome,
     claimSlot: f.claimSlot,
-    updatedAt: f.updatedAt
+    updatedAt: f.updatedAt,
+    shortTitle: jobTitle(f),
+    end: f.end
   };
 }
 
@@ -760,10 +776,13 @@ export class AutoRunService {
   }
 
   private view(r: AutoRunRecord, today: string, yesterday: string, now: Date): AutoRunView {
-    const { owner: _owner, agentPid: _pid, log: _log, worktree, ...rest } = r;
+    const { owner: _owner, agentPid: _pid, log: _log, end: _end, worktree, ...rest } = r;
     void _owner;
     void _pid;
     void _log;
+    void _end;
+    const end = endOf(r);
+    const job = r.finding ? this.opts.db.findings.get(r.finding.id) : null;
     const day = localDay(new Date(r.startedAt));
     const live = this.runner.isLive(r.id);
     const turn = this.turns.get(r.id);
@@ -772,7 +791,9 @@ export class AutoRunService {
     const outcome = this.outcomeView(this.opts.db.outcomes.get(r.id), now);
     return {
       ...rest,
-      ...(isNoChange(r) ? { noChange: true } : {}),
+      end: end ? endView(end) : null,
+      agent: runAgent(r),
+      ...(job ? { jobTitle: jobTitle(job) } : {}),
       day: day === today ? "today" : day === yesterday ? "yesterday" : "earlier",
       live,
       external: running && !live,
@@ -790,7 +811,8 @@ export class AutoRunService {
         (!running && ["held", "stopped", "failed"].includes(r.status) && hasWorktree && Boolean(r.conversationId) && AUTO_RUN_SLOTS.includes(r.slot)),
       canDiscard: !running && hasWorktree && r.status !== "merged",
       canRevert: r.status === "merged" && Boolean(r.mergeCommit) && (!r.revert || r.revert.status === "failed"),
-      needsYou: !r.seenAt && !r.dryRun && (r.status === "ready" || r.status === "failed")
+      // The ending says whether Luka has to act; a failed run still counts until the hub retries by itself.
+      needsYou: !r.seenAt && !r.dryRun && ((end ? END_RULES[end.kind].group === "needs-you" : false) || r.status === "failed")
     };
   }
 
@@ -1449,34 +1471,18 @@ export class AutoRunService {
   private addReceipt(rec: AutoRunRecord): void {
     if (!rec.threadId || !FINAL_STATUSES.includes(rec.status)) return;
     const lines: string[] = [];
-    const noChange = isNoChange(rec);
+    const end = endOf(rec);
     const pr = rec.prUrl ? ` [PR #${prNumber(rec.prUrl)}](${rec.prUrl})` : "";
-    switch (rec.status) {
-      case "merged":
-        lines.push(`**Merged** into main as \`${(rec.mergeCommit ?? "").slice(0, 7)}\`.${pr}`);
-        if (rec.notice) lines.push("", rec.notice);
-        break;
-      case "ready":
-        lines.push(`**Waiting for you.**${pr} The PR is open but was not merged.`);
-        break;
-      case "held":
-        if (noChange) {
-          lines.push(rec.dryRun ? "**Dry run.** No change. Nothing was pushed." : "**No change.** Nothing was pushed.");
-          if (rec.notice) lines.push("", rec.notice);
-        } else {
-          lines.push(rec.dryRun ? "**Held (dry run).** Nothing was pushed." : "**Held.** Nothing was pushed.");
-        }
-        break;
-      case "failed":
-        lines.push("**Failed.**");
-        break;
-      case "stopped":
-        lines.push("**Stopped.**");
-        break;
-      default:
-        break;
+    if (rec.status === "merged") {
+      lines.push(`**Merged** into main as \`${(rec.mergeCommit ?? "").slice(0, 7)}\`.${pr}`);
+      if (rec.notice) lines.push("", rec.notice);
+    } else if (end) {
+      // The same sentence the card shows, then what the agent found, then the runner's own notes.
+      lines.push(`**${end.sentence}**${pr}`);
+      if (end.detail) lines.push("", end.detail);
+      else if (rec.notice && END_RULES[end.kind].group === "needs-you") lines.push("", rec.notice);
     }
-    if (!noChange || !rec.notice) for (const why of rec.reasons ?? []) lines.push(`- ${why}`);
+    for (const why of rec.reasons ?? []) if (why !== end?.sentence && why !== end?.detail) lines.push(`- ${why}`);
     if (rec.repairs?.length) lines.push(`- Repaired ${rec.repairs.length === 1 ? "once" : `${rec.repairs.length} times`}: ${rec.repairs.map((x) => x.summary).join("; ")}.`);
     const shots = this.shotsOf(rec.id).shots?.length ?? 0;
     if (shots) lines.push("", `${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the receipt in the supervisor.`);
@@ -1522,14 +1528,19 @@ export class AutoRunService {
     } catch (err) {
       this.opts.log?.(`[auto-run] could not schedule the restart: ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (!rec.dryRun && (rec.status === "ready" || rec.status === "failed")) {
+    // An ending Luka has to act on always tells him, also when nothing was pushed (ADR 0065).
+    // A failed run still does too, until the hub starts the next try by itself.
+    const end = endOf(rec);
+    if (!rec.dryRun && ((end && END_RULES[end.kind].group === "needs-you") || rec.status === "failed")) {
       const paused = rec.status === "failed" && this.runner.ledger.pauseReason(rec.slot) === "quota";
       const latest = this.runner.ledger.get(rec.id) ?? rec;
+      const job = rec.finding ? this.opts.db.findings.get(rec.finding.id) : null;
+      const what = job ? jobTitle(job) : (rec.title ?? rec.finding?.title ?? rec.id);
       void this.pushNeedsYou(
         rec,
         paused
           ? `${(rec.reasons ?? []).join(" ")}${latest.stranded ? ` ${this.restartOf(latest).text}` : ""}`
-          : `${laneLabel(rec.slot)} needs you: ${rec.title ?? rec.finding?.title ?? rec.id}. ${rec.reasons?.[0] ?? ""}`
+          : `${what}: ${end?.sentence ?? rec.reasons?.[0] ?? ""}`
       );
     }
     if (!rec.dryRun) this.syncOutcomeRetro(rec.finding?.id, rec.id);
@@ -1568,24 +1579,29 @@ export class AutoRunService {
     void this.sweepIfDue();
     const real = runs.filter((r) => !r.dryRun);
     if (real.length === 0 || real.every((r) => this.pushedNeedsYou.has(r.id))) return;
-    const count = (s: AutoRunRecord["status"]) => real.filter((r) => r.status === s).length;
-    const noChange = real.filter(isNoChange);
+    // Counted by how each run ended, in the card's words: never "held" or "no change".
+    const ended = real.map((r) => ({ r, end: endOf(r) }));
+    const kind = (...kinds: AutoRunEndKind[]) => ended.filter((x) => x.end && kinds.includes(x.end.kind)).length;
+    const group = (g: "needs-you" | "again") => ended.filter((x) => x.end && END_RULES[x.end.kind].group === g).length;
     const parts = (
       [
-        ["merged", count("merged")],
-        ["waiting for you", count("ready")],
-        ["no change", noChange.length],
-        ["held", count("held") - noChange.length],
-        ["stopped", count("stopped")],
-        ["failed", count("failed")]
+        ["merged", kind("merged")],
+        ["already fixed", kind("already-fixed")],
+        [group("needs-you") === 1 ? "needs you" : "need you", group("needs-you")],
+        ["to try again", group("again")],
+        ["stopped", kind("stopped", "closed")],
+        ["undone", kind("undone")]
       ] as const
     )
       .filter(([, n]) => n > 0)
       .map(([label, n]) => `${n} ${label}`);
-    const details = [
-      ...real.filter((r) => r.status === "merged" && r.title).map((r) => `${laneLabel(r.slot)}: ${r.title}`),
-      ...noChange.map((r) => `${laneLabel(r.slot)}: ${r.notice || NO_CHANGE_REASON}`)
-    ];
+    const details = ended
+      .filter((x) => x.end && ["fixed", "needs-you"].includes(END_RULES[x.end.kind].group))
+      .map((x) => {
+        const job = x.r.finding ? this.opts.db.findings.get(x.r.finding.id) : null;
+        const what = job ? jobTitle(job) : (x.r.title ?? x.r.id);
+        return x.end!.kind === "merged" ? (x.r.title ?? what) : `${what}: ${x.end!.sentence}`;
+      });
     const url = this.openUrl();
     await this.send({
       title: `Auto-runs done: ${parts.join(", ")}`,
