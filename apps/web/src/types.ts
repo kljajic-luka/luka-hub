@@ -350,9 +350,62 @@ export interface ThreadRecord {
 export type AutoRunStatus = "running" | "merged" | "ready" | "held" | "failed" | "stopped";
 export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "reviewing" | "merging";
 
+/** How a run ended (ADR 0065). The server decides it and writes the sentence; the app only draws it. */
+export type AutoRunEndKind =
+  | "merged"
+  | "already-fixed"
+  | "second-opinion"
+  | "cant-reproduce"
+  | "protected"
+  | "decision"
+  | "too-large"
+  | "pr-open"
+  | "retry"
+  | "interrupted"
+  | "waiting-usage"
+  | "stopped"
+  | "closed"
+  | "undone"
+  | "tries-used"
+  | "dry-run"
+  | "superseded";
+
+export interface AutoRunEndView {
+  kind: AutoRunEndKind;
+  /** One plain sentence for Luka. */
+  sentence: string;
+  /** The longer text: the diagnosis, the question, what was checked. */
+  detail?: string;
+  /** "#248", for "Already fixed in #248". */
+  fixedBy?: string;
+  /** When the job can start again (out of usage). */
+  until?: string;
+  /** Where it belongs: a fixed line, Needs you, nothing (the hub goes on by itself), or a quiet line. */
+  group: "fixed" | "needs-you" | "again" | "quiet";
+  /** The one thing Luka can do about it. */
+  action?: "still-happens" | "add-detail" | "fix" | "answer" | "look" | "try-again";
+}
+
+/** The agent and model a run really ran on. */
+export interface AutoRunAgentView {
+  engine: "claude" | "antigravity" | "codex";
+  /** "Claude", "Gemini", "Codex". */
+  family: string;
+  /** "Sonnet 5.5", "Gemini 4 Hydrogen". */
+  model: string;
+  effort?: string;
+}
+
 export interface AutoRunView {
   id: string;
   slot: number;
+  /** Null while the run is going. */
+  end: AutoRunEndView | null;
+  agent: AutoRunAgentView;
+  /** The job in at most 40 characters. */
+  jobTitle?: string;
+  /** What is better now, in one line the agent wrote. */
+  line?: string;
   /** Runs from before the finding queue (ADR 0032, slice 2) had a fixed lane. */
   lane?: string;
   /** The finding the run claimed from the queue. */
@@ -360,7 +413,6 @@ export interface AutoRunView {
   startedAt: string;
   finishedAt?: string;
   status: AutoRunStatus;
-  noChange?: true;
   phase?: AutoRunPhase;
   dryRun?: boolean;
   noMerge?: boolean;
@@ -641,6 +693,10 @@ export interface AutoRunFindingView {
   outcome: string | null;
   claimSlot: number | null;
   updatedAt: string;
+  /** At most 40 characters, for a list. */
+  shortTitle: string;
+  /** How its last run ended. */
+  end: AutoRunEndKind | null;
 }
 
 export interface AutoRunFindingsView {

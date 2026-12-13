@@ -454,7 +454,7 @@ function TimelineRow({
         <span className={`dot mt-[7px] ${STATUS_DOT[words.tone]}`} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5 text-meta text-fg-3">
-            <span className="font-semibold text-fg-2">{laneLabel(run.slot)}</span>
+            <span className="font-semibold text-fg-2">{run.agent.model}</span>
             <span>·</span>
             <span className={words.tone === "warn" ? "font-medium text-attention" : words.tone === "err" ? "font-medium text-danger-fg" : ""}>{words.label}</span>
             <span>·</span>
@@ -633,7 +633,6 @@ export function AutoRunSheet({
   state,
   onState,
   onOpenThread,
-  modelLabel,
   onOpenUsage
 }: {
   open: boolean;
@@ -641,7 +640,6 @@ export function AutoRunSheet({
   state: AutoRunState | null;
   onState: (state: AutoRunState) => void;
   onOpenThread: (threadId: string) => void;
-  modelLabel?: string | null;
   /** Opens the usage popover, where a Google account is signed in. */
   onOpenUsage?: () => void;
 }) {
@@ -730,7 +728,6 @@ export function AutoRunSheet({
               <Dialog.Title className="text-title font-semibold tracking-[-0.01em] text-fg">Auto-runs</Dialog.Title>
               {state && (
                 <p className="mt-0.5 text-meta text-fg-3">
-                  {modelLabel ? `${modelLabel} · ` : ""}
                   {state.usedToday} of {state.cap} today
                   {state.dryRunOnly ? " · dry runs only" : ""}
                 </p>

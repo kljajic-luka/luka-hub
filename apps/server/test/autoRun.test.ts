@@ -183,7 +183,8 @@ describe("prompt", () => {
     expect(out).toContain("Route: `/?autoRuns=1`");
     expect(out).toContain("On screen: Auto-runs");
     expect(out).toContain("- F3: Collapse the cards on the phone");
-    expect(out).toContain("Needs Luka:");
+    expect(out).toContain("write the `decision` result (section 5) with the one question he has to answer");
+    expect(out).toContain('{ "outcome": "already-fixed", "fixedBy":');
     expect(out).toContain('expect(value, "');
     // Observations can't close the evidence block early.
     expect(out).toContain("with ''' fences");

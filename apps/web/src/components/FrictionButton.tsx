@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Flag, LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { reportFriction } from "../api.ts";
-import { frictionReply } from "../utils/autoRunSupervisor.ts";
+import { FRICTION_NOTE_MAX, frictionReply } from "../utils/autoRunSupervisor.ts";
 import { FieldWithCopy } from "./CopyFieldButton.tsx";
 
 type Phase = { kind: "idle" } | { kind: "sending" } | { kind: "done"; text: string } | { kind: "error"; text: string };
@@ -52,7 +52,7 @@ export function FrictionDialog({
   }, [open, initialNote]);
 
   const width = typeof window === "undefined" ? undefined : window.innerWidth;
-  const ready = note.trim().length >= 3 && note.trim().length <= 600 && phase.kind !== "sending";
+  const ready = note.trim().length >= 3 && note.trim().length <= FRICTION_NOTE_MAX && phase.kind !== "sending";
 
   const send = () => {
     if (!ready) return;
@@ -105,7 +105,7 @@ export function FrictionDialog({
                 <textarea
                   autoFocus
                   value={note}
-                  maxLength={600}
+                  maxLength={FRICTION_NOTE_MAX}
                   rows={origin ? 5 : 3}
                   onChange={(e) => setNote(e.target.value)}
                   onKeyDown={(e) => {
