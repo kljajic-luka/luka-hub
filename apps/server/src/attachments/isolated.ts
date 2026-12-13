@@ -62,9 +62,9 @@ export async function runIsolated<T>(opts: {
   signal?: AbortSignal;
 }): Promise<{ answer: T } | { stopped: IsolatedStop }> {
   const { limits, signal } = opts;
-  if (signal?.aborted) return { stopped: { why: "cancelled" } };
   const input = await fs.promises.open(opts.file, "r");
   try {
+    if (signal?.aborted) return { stopped: { why: "cancelled" } };
     return await new Promise((resolve) => {
       const [command, args] = opts.command;
       // No environment: the hub's own holds keys the child has no use for.
