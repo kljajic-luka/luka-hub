@@ -447,6 +447,59 @@ export function normalizeAttachmentSelection(raw: unknown, strict = true): Attac
   return Object.keys(out).length > 0 ? out : null;
 }
 
+export type AttachmentImageSize = (typeof ATTACHMENT_DRAFT_RESIZE_PRESETS)[number];
+
+export function isAttachmentImageSize(value: unknown): value is AttachmentImageSize {
+  return (ATTACHMENT_DRAFT_RESIZE_PRESETS as readonly unknown[]).includes(value);
+}
+
+/** Pixels above this are refused before anything is decoded. */
+export const ATTACHMENT_IMAGE_MAX_PIXELS = 100_000_000;
+
+/**
+ * How large a model's copy of a picture may be. A picture with much height and little width
+ * keeps at least `shortSide`, whatever its area: shrunk further, the text of a long screenshot
+ * could no longer be read.
+ */
+const IMAGE_COPY_LIMITS: Record<AttachmentImageSize, { pixels: number; shortSide: number }> = {
+  original: { pixels: 24_000_000, shortSide: 0 },
+  balanced: { pixels: 2_400_000, shortSide: 750 },
+  compact: { pixels: 1_150_000, shortSide: 560 }
+};
+
+/** The picture size he chose. Nothing chosen is `balanced`. */
+export function selectedImageSize(selection: AttachmentDraftSelection | null | undefined): AttachmentImageSize {
+  return selection?.resizePreset ?? "balanced";
+}
+
+/** A selection with this picture size next to its other choices. */
+export function withImageSize(
+  selection: AttachmentDraftSelection | null | undefined,
+  size: AttachmentImageSize
+): AttachmentDraftSelection | null {
+  const rest = { ...selection };
+  delete rest.resizePreset;
+  return normalizeAttachmentSelection(size === "balanced" ? rest : { ...rest, resizePreset: size }, false);
+}
+
+/** The size of a model's copy of an upright picture. It is never larger than the picture. */
+export function imageCopySize(
+  picture: { width: number; height: number },
+  size: AttachmentImageSize
+): { width: number; height: number } {
+  const { pixels, shortSide } = IMAGE_COPY_LIMITS[size];
+  const scaleTo = (limit: number) => Math.sqrt(limit / (picture.width * picture.height));
+  const scale = Math.min(
+    1,
+    Math.max(scaleTo(pixels), shortSide / Math.min(picture.width, picture.height)),
+    scaleTo(IMAGE_COPY_LIMITS.original.pixels)
+  );
+  return {
+    width: Math.max(1, Math.round(picture.width * scale)),
+    height: Math.max(1, Math.round(picture.height * scale))
+  };
+}
+
 export interface AttachmentDraftItem {
   clientItemId: string;
   attachmentId: string | null;
@@ -798,6 +851,21 @@ export interface AttachmentDocumentPages {
   emptyPages?: string;
 }
 
+/** What the hub found in a picture. The picture itself is not sent (ADR 0064 decision 11). */
+export interface AttachmentImageFacts {
+  /** The upright size of what he attached. Not set while it is being read. */
+  width?: number;
+  height?: number;
+  /** It moves, and only its first frame was used. */
+  animated?: boolean;
+  /** The hub is still reading its text. */
+  reading?: boolean;
+  /** Lines of the text that were hard to read, like "2, 4-6". */
+  unsureLines?: string;
+  /** Strings in it that looked like secrets and were replaced. */
+  masked?: number;
+}
+
 /** One piece of a document's text in a prepared block, or a gap the agent is told about. */
 export type PreparedDocumentPart =
   | { type: "text"; page: number | null; text: string; cut?: boolean }
@@ -882,6 +950,8 @@ export interface PreparedAttachmentBlock {
   /** Set for PDF and DOCX. Their text is in `parts`, page by page, and not in `text`. */
   document?: AttachmentDocumentPages;
   parts?: PreparedDocumentPart[];
+  /** Set for pictures that could be opened. `text` is then what the hub read in the picture. */
+  image?: AttachmentImageFacts;
 }
 
 export interface PreparedAttachmentEnvelope {
@@ -937,6 +1007,14 @@ export function formatPreparedAttachmentBody(block: PreparedAttachmentBlock): st
   const body: string[] = [];
   if (block.deliveryMode === "inline_text" && block.parts) {
     body.push(...block.parts.map(formatDocumentPart));
+  } else if (block.deliveryMode === "inline_text" && block.image) {
+    body.push(
+      "[Only the text in this picture was sent, not the picture itself: nothing else in it is known. The hub read the text automatically, so letters can be wrong.]",
+      formatLineNumberedExtract(escapeUntrustedAttachmentTagContent(block.text ?? ""))
+    );
+    if (block.truncated) body.push("[The text limit was reached here. The rest was left out.]");
+    const { unsureLines } = block.image;
+    if (unsureLines) body.push(`[Line${/[,-]/.test(unsureLines) ? "s" : ""} ${unsureLines} ${/[,-]/.test(unsureLines) ? "were" : "was"} hard to read and may be wrong.]`);
   } else if (block.deliveryMode === "inline_text") {
     body.push(formatLineNumberedExtract(escapeUntrustedAttachmentTagContent(block.text ?? "")));
     if (block.truncated) {
@@ -1084,7 +1162,7 @@ export function metadataOnlyReasonForBlock(
   if (block.note) return block.note;
   switch (block.kind) {
     case "image":
-      return "Image pixels are not sent yet in this build. Only its name, type and size are sent.";
+      return "Pictures are not sent to agents yet. Only its name, type and size are sent.";
     case "pdf":
     case "ooxml":
       return "Its text could not be read. Only its name, type and size are sent.";
