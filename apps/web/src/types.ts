@@ -679,6 +679,19 @@ export interface AutoRunAccountView {
 export type FindingStatus = "queued" | "claimed" | "building" | "resolved" | "declined" | "reverted" | "needs-luka";
 
 /** One finding in the auto-run queue (ADR 0032, slice 2). */
+export interface AutoRunJobPick {
+  agent: "claude" | "antigravity" | "codex";
+  model?: string;
+  effort?: "low" | "medium" | "high";
+}
+
+export interface AutoRunWaitingView {
+  kind: "paused" | "cap" | "usage" | "sign-in" | "picked-wait" | "github";
+  sentence: string;
+  until?: string;
+  agent?: string;
+}
+
 export interface AutoRunFindingView {
   id: number;
   label: string;
@@ -697,6 +710,8 @@ export interface AutoRunFindingView {
   shortTitle: string;
   /** How its last run ended. */
   end: AutoRunEndKind | null;
+  pick?: AutoRunJobPick | null;
+  autoStart?: boolean;
 }
 
 export interface AutoRunFindingsView {
@@ -707,6 +722,7 @@ export interface AutoRunFindingsView {
   resolved: number;
   next: AutoRunFindingView[];
   needsYou: AutoRunFindingView[];
+  qaFound?: AutoRunFindingView[];
 }
 
 /** The QA kit's last sweep of main. */
@@ -782,6 +798,8 @@ export interface AutoRunState {
   codexSeat?: { available: boolean; on: boolean };
   /** Every start on this hub is a dry run (a scratch hub that rehearses the supervisor). */
   dryRunOnly?: boolean;
+  paused?: boolean;
+  waiting?: AutoRunWaitingView | null;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */
   outcomes?: AutoRunCohortView;
 }

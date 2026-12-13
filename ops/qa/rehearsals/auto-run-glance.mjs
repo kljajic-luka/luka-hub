@@ -2,7 +2,8 @@
 /* global console, fetch, process, setTimeout */
 /**
  * Rehearsal of the Auto-runs glance rebuild (ADR 0065) on a scratch hub. It grows with the
- * slices of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`; this is slice 1, honest endings.
+ * slices of `docs/ideas/2026-12-13-auto-runs-glance-plan.md`; slices 1 & 2, honest endings
+ * and self-starting queue.
  *
  *   node ops/qa/rehearsals/auto-run-glance.mjs [--out DIR] [--keep]
  *
@@ -294,7 +295,10 @@ const buttonText = (text) => `[...document.querySelectorAll("button")].find((b) 
 /** The run's row in the sheet, as Luka reads it. */
 const row = (runId) => page.evaluate(`(() => { const li = document.querySelector('li[data-run="${runId}"]'); return li ? li.innerText.replace(/\\s+/g, " ").trim() : null; })()`);
 
-// 1. A long note through the flag, with real key presses. ----------------------------------
+// 1. A long note through the flag, with real key presses, held by Pause until lifted. --------
+const pauseOn = await api("PUT", "/api/auto-runs/pause", { paused: true });
+assert.equal(pauseOn.status, 200, pauseOn.text);
+assert.equal(pauseOn.json.state?.waiting?.kind, "paused");
 const LONG =
   "The input box stays tall after I clear it. " +
   Array.from({ length: 46 }, (_, i) => `Detail ${i + 1}: it happens on the phone and on the Mac, also after a reload.`).join(" ") +
@@ -309,10 +313,25 @@ assert.ok(longJob.shortTitle.length > 0 && longJob.shortTitle.length <= 40, `the
 assert.ok(evidence(longJob.id).includes("The last sentence is the one that matters: it must shrink back to one line."), "the whole note was kept, to its last sentence");
 ok("a 3,500-character note is taken whole through the flag", `${LONG.length} characters; list title "${longJob.shortTitle}"`);
 
-// 2. A decision: nothing pushed, and it needs Luka with the one question. -------------------
+// Duplicate joining on an open job returns { joined: true, message: "Already working on it" }.
+const dupA = await addJob("Sidebar drawer header clips username badges slightly");
+const dupRes = await api("POST", "/api/findings/friction", { note: "Sidebar drawer header clips username badges", route: "/thread" });
+assert.equal(dupRes.status, 200, dupRes.text);
+assert.equal(dupRes.json.joined, true);
+assert.equal(dupRes.json.message, "Already working on it");
+assert.equal(dupRes.json.finding.id, dupA.id);
+await api("POST", `/api/findings/${dupA.id}/decline`);
+ok("duplicate queue notes join the open job with 'Already working on it'");
+
+// 2. Lifting Pause self-starts the queued job: decision (nothing pushed, needs Luka). -----
 const QUESTION = "Should the input shrink at once, or after a short pause?";
 plan({ result: { outcome: "decision", question: QUESTION, body: "Both fit your note. At once feels faster; a pause avoids a jump while you still type.", notice: "It needs your call." } });
-const decided = await runJob(longJob.id, "decision");
+const pauseOff = await api("PUT", "/api/auto-runs/pause", { paused: false });
+assert.equal(pauseOff.status, 200, pauseOff.text);
+const decided = await until("decision: self-started run to end", async () => {
+  const r = (await state()).runs.find((x) => x.finding?.id === longJob.id && x.status !== "running");
+  return r ?? null;
+}, 120_000, 500);
 assert.deepEqual({ status: decided.status, kind: decided.end.kind, sentence: decided.end.sentence, group: decided.end.group, action: decided.end.action }, { status: "held", kind: "decision", sentence: QUESTION, group: "needs-you", action: "answer" });
 assert.deepEqual(decided.agent, { engine: "antigravity", family: "Gemini", model: "Gemini 4 Hydrogen", effort: "high" });
 assert.equal(decided.needsYou, true, "a run that pushed nothing still needs Luka");
@@ -326,29 +345,38 @@ assert.ok(decidedRow?.includes("Gemini 4 Hydrogen") && decidedRow.includes("Need
 assert.ok(!/No change|Held/.test(decidedRow), `no "No change" or "Held": ${decidedRow}`);
 const header = await page.evaluate(`document.querySelector('[role="dialog"] h2')?.parentElement?.querySelector("p")?.textContent ?? ""`);
 assert.match(header, /^\d+ of \d+ today/, `the header no longer names a model: "${header}"`);
-ok("a decision ends as Needs you with the one question, and the sheet shows the run's own model", `row: ${decidedRow}`);
+ok("lifting Pause self-starts the decision job and renders the run's model", `row: ${decidedRow}`);
 
-// 3. Could not reproduce, twice: a second opinion first, then it needs more detail. ----------
-const vague = await addJob("Sometimes the sidebar flickers when I come back to the hub");
+// 3. Self-starting retry: could not reproduce twice runs both tries automatically. --------
 plan({ result: { outcome: "cant-reproduce", body: "Opened and left the hub twenty times at 1440 and 390 px; the sidebar never flickered.", notice: "Could not make it happen." } });
-const first = await runJob(vague.id, "could not reproduce (1)");
+const vague = await addJob("Sometimes the sidebar flickers when I come back to the hub");
+await until("cant-reproduce: two self-started tries to settle", async () => (job(vague.id)?.status === "needs-luka" ? true : null), 120_000, 500);
+const vagueRuns = (await state()).runs
+  .filter((r) => r.finding?.id === vague.id && r.status !== "running")
+  .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+assert.equal(vagueRuns.length, 2, `expected 2 self-started tries, got ${vagueRuns.length}`);
+const [first, second] = vagueRuns;
 assert.deepEqual({ kind: first.end.kind, sentence: first.end.sentence, group: first.end.group }, { kind: "second-opinion", sentence: "Gemini could not make it happen. Another agent tries.", group: "again" });
 assert.equal(first.needsYou, false);
-assert.deepEqual({ status: job(vague.id).status, end: job(vague.id).end, attempts: job(vague.id).attempts }, { status: "queued", end: "second-opinion", attempts: 1 });
-const second = await runJob(vague.id, "could not reproduce (2)");
 assert.ok(fs.readFileSync(path.join(stateDir, "auto-run", "runs", second.id, "prompt.md"), "utf8").includes("Earlier tries on this finding"), "the second agent was told what the first one claimed");
 assert.deepEqual({ kind: second.end.kind, sentence: second.end.sentence, action: second.end.action }, { kind: "cant-reproduce", sentence: "Gemini couldn't make it happen in two tries.", action: "add-detail" });
 assert.deepEqual({ status: job(vague.id).status, end: job(vague.id).end, attempts: job(vague.id).attempts }, { status: "needs-luka", end: "cant-reproduce", attempts: 2 });
-ok("a claim without proof gets a second try that knows about the first, then waits for more detail", `${first.end.sentence} | ${second.end.sentence}`);
+ok("a claim without proof self-starts a second try that knows about the first, then waits for more detail", `${first.end.sentence} | ${second.end.sentence}`);
 
-// 4. The fix is in a protected place. ------------------------------------------------------
-const guarded = await addJob("A run that I stop still shows as running for a minute");
+// 4. Self-starting guarded job: the fix is in a protected place. -------------------------
 plan({ result: { outcome: "protected", paths: ["apps/server/src/autoRun/runner.ts"], body: "The run is marked stopped only after the agent's process is gone. The fix is in the runner's stop().", notice: "The fix is in the runner." } });
-const blocked = await runJob(guarded.id, "protected");
+const guarded = await addJob("A run that I stop still shows as running for a minute");
+const blocked = await until("protected: self-started run to settle", async () => {
+  const r = (await state()).runs.find((x) => x.finding?.id === guarded.id && x.status !== "running");
+  return r ?? null;
+}, 120_000, 500);
 assert.deepEqual({ kind: blocked.end.kind, sentence: blocked.end.sentence, action: blocked.end.action }, { kind: "protected", sentence: "The fix is in the auto-runner itself, which a run may not change.", action: "fix" });
 assert.ok(blocked.end.detail.startsWith("The run is marked stopped only after"), "the diagnosis is kept for the thread");
 assert.equal(job(guarded.id).status, "needs-luka");
-ok("a fix in a protected place ends with the diagnosis, not with a workaround", blocked.end.sentence);
+ok("adding a job self-starts it; a fix in a protected place ends with the diagnosis", blocked.end.sentence);
+
+// Pause auto-dispatch while inspecting intermediate per-run states in steps 5-8.
+await api("PUT", "/api/auto-runs/pause", { paused: true });
 
 // 5. "Already fixed", with a real test on a real fix, and nobody to check the test. ----------
 const stale = await addJob("Thread titles run one character too long in the sidebar");

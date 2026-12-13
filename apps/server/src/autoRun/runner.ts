@@ -2,12 +2,12 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { buildAntigravityChildEnv, classifyUsageSignal, type AgentEvent, type FileChangeSummary, type GitIdentity } from "@luka-ai-hub/core";
+import { buildAntigravityChildEnv, classifyUsageSignal, type AgentEvent, type EffortLevel, type FileChangeSummary, type GitIdentity } from "@luka-ai-hub/core";
 import { AGY_ACCOUNT_SLOTS } from "../agyAccounts.js";
 import { interruptedWork } from "../usage/quotaWall.js";
 import { createAgyTurn, readLogTail, type AgentTurn, type AgentTurnResult } from "./agentTurn.js";
 import { WIP_COMMIT_SUBJECT, buildFailoverPrompt, clipLines, noSeatSentence, seatUnfit, wipPlan } from "./failover.js";
-import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, laneEngine, laneKey, laneLabel, reviewPlan, seatOrder } from "./lanes.js";
+import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, laneEngine, laneKey, laneLabel, reviewPlan, seatOrder, slotsForPick } from "./lanes.js";
 import { killStrays, parseLsofCwds } from "./strays.js";
 import {
   AUTO_RUN_EFFORT,
@@ -76,7 +76,7 @@ import {
   type PromptFinding,
   type RepairRequest
 } from "./prompt.js";
-import { findingLabel, findingOutcomeFor, shotsFindings, type Finding, type FindingStore, type ShotsManifest } from "./findings.js";
+import { findingLabel, findingOutcomeFor, shotsFindings, type Finding, type FindingStore, type JobPick, type ShotsManifest } from "./findings.js";
 import type { OutcomeStore } from "./outcomes.js";
 
 /**
@@ -275,6 +275,18 @@ export interface AutoRunnerOptions {
   qaSweep?: boolean;
   /** The QA sweep's time limit (default 10 minutes). */
   qaSweepTimeoutMs?: number;
+  /** Backoff pauses in ms for transient GitHub/network errors during push/PR/merge (Row 16). */
+  githubRetryDelaysMs?: number[];
+}
+
+export type SlotAvailability =
+  | { ok: true; reading: QuotaReading | null }
+  | { ok: false; code: StartReasonCode; text: string; until?: string };
+
+export const WORKTREE_RETENTION_DAYS = 7;
+
+export function isTransientGitHubError(stderr: string): boolean {
+  return /(?:^|\b)(?:50[0234]|52\d)\b|rate limit|abuse|secondary rate|timeout|timed out|could not resolve host|connection (?:reset|refused|closed|timed out)|econnreset|etimedout|enotfound|eai_again|tls handshake|ssl|network is unreachable|bad gateway|service unavailable|http 5\d\d/i.test(stderr);
 }
 
 /** The last QA sweep of main, in `.hub/auto-run/sweep.json`. */
@@ -483,6 +495,8 @@ export interface StartBatchOptions {
   noMerge?: boolean;
   /** Luka tapped Run on this finding: one run, on that finding or none. */
   findingId?: number;
+  /** Optional explicit agent/model/effort pick for this job (ADR 0065). */
+  pick?: JobPick;
   /** Start at most this many runs, on the first seats in the given order that pass their gates. */
   max?: number;
   /** Each check as it ends, for the start checklist. */
@@ -672,10 +686,10 @@ export class AutoRunner {
     return path.join(this.opts.stateDir, "agy-accounts", String(slot));
   }
 
-  /** The engine of a seat that is not a Google account. Codex has one only while its switch is on. */
-  private lane(slot: number): EngineLane | undefined {
+  /** The engine of a seat that is not a Google account. Codex runs only when its switch is on or explicitly picked for a job. */
+  private lane(slot: number, allowPickedCodex = false): EngineLane | undefined {
     if (slot === CLAUDE_SLOT) return this.opts.claude;
-    if (slot === CODEX_SLOT) return this.codexSeat().on ? this.opts.codex : undefined;
+    if (slot === CODEX_SLOT) return allowPickedCodex || this.codexSeat().on ? this.opts.codex : undefined;
     return undefined;
   }
 
@@ -854,21 +868,22 @@ export class AutoRunner {
     return problems;
   }
 
-  /** Fails loudly when Hydrogen High is not on this account, instead of using another model. */
-  async modelAvailable(slot: number, signal?: AbortSignal): Promise<boolean> {
-    if (laneEngine(slot).agent !== "antigravity") return (await this.lane(slot)?.available().catch(() => false)) ?? false;
+  /** Fails loudly when the chosen model+effort is not on this account, instead of using another model. */
+  async modelAvailable(slot: number, signal?: AbortSignal, model = AUTO_RUN_MODEL, effort: string = AUTO_RUN_EFFORT, allowPickedCodex = false): Promise<boolean> {
+    if (laneEngine(slot).agent !== "antigravity") return (await this.lane(slot, allowPickedCodex)?.available().catch(() => false)) ?? false;
     const env = buildAntigravityChildEnv(process.env, { home: this.accountHome(slot) });
     const res = await this.sh(this.opts.agyBin, ["models"], { cwd: this.opts.repoDir, env, timeoutMs: 90_000, ...(signal ? { signal } : {}) });
-    return res.code === 0 && new RegExp(`\\b${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT}\\b`).test(res.stdout);
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return res.code === 0 && new RegExp(`\\b${esc(model)}-${esc(effort)}\\b`).test(res.stdout);
   }
 
   /**
    * The account's quota for the auto-run model, from `agy usage --json` run with that slot's
    * own HOME (read-only: it spends no quota). Null when agy gave nothing usable.
    */
-  async readQuota(slot: number, signal?: AbortSignal): Promise<QuotaReading | null> {
+  async readQuota(slot: number, signal?: AbortSignal, allowPickedCodex = false): Promise<QuotaReading | null> {
     if (laneEngine(slot).agent !== "antigravity") {
-      const reading = this.lane(slot)?.quota() ?? null;
+      const reading = this.lane(slot, allowPickedCodex)?.quota() ?? null;
       if (reading) this.quotaSeen.set(slot, reading);
       return reading;
     }
@@ -897,14 +912,99 @@ export class AutoRunner {
    * Per account, so a slot with room still starts while another waits. When agy cannot be
    * read the slot starts anyway (the pushback pause is the backstop), and the log says so.
    */
-  private async quotaGate(slot: number): Promise<{ reading: QuotaReading | null; skip?: StartReason }> {
-    const reading = await this.readQuota(slot);
+  private async quotaGate(slot: number, allowPickedCodex = false): Promise<{ reading: QuotaReading | null; skip?: StartReason }> {
+    const reading = await this.readQuota(slot, undefined, allowPickedCodex);
     if (!reading) {
       this.log(`${laneLabel(slot)}: could not read its quota; starting without the headroom check.`);
       return { reading };
     }
     const room = laneEngine(slot).agent === "antigravity" ? quotaRoom(reading, MIN_QUOTA_HEADROOM, this.now()) : claudeRoom(reading, this.now());
     return room.ok ? { reading } : { reading, skip: lowQuotaReason(slot, reading, room) };
+  }
+
+  /** Checks whether one slot can start a job right now (used by the self-starting dispatcher). */
+  async probeSlot(slot: number, opts?: { picked?: boolean }): Promise<SlotAvailability> {
+    const picked = opts?.picked === true;
+    const account = this.accounts().find((a) => a.slot === slot);
+    const lane = this.lane(slot, picked);
+    if (lane?.signedIn) {
+      if (!(await lane.signedIn().catch(() => false))) {
+        return {
+          ok: false,
+          code: "not_signed_in",
+          text: slot === CODEX_SLOT ? "Codex is not signed in with your ChatGPT plan. Check it in Usage." : "Claude is not signed in. Check your personal Claude sign-in in Usage."
+        };
+      }
+    } else if (!account?.signedIn && !(picked && lane?.configured())) {
+      return { ok: false, code: "not_signed_in", text: `${laneLabel(slot)} is not signed in.` };
+    }
+    const paused = this.ledger.pausedUntil(slot);
+    if (paused) {
+      const code = this.ledger.pauseReason(slot) === "luka" ? "paused_by_luka" : "paused_for_quota";
+      return { ok: false, code, text: `${laneLabel(slot)} is paused until ${paused.toISOString()}.`, until: paused.toISOString() };
+    }
+    if (this.ledger.runs().some((r) => r.slot === slot && r.status === "running")) {
+      return { ok: false, code: "working", text: `${laneLabel(slot)} is already working.` };
+    }
+    const gate = await this.quotaGate(slot, picked);
+    if (gate.skip) {
+      return { ok: false, code: gate.skip.code, text: gate.skip.text, ...(gate.skip.until ? { until: gate.skip.until } : {}) };
+    }
+    return { ok: true, reading: gate.reading };
+  }
+
+  /** Engine families that already tried `findingId` with a retryable/second-opinion ending since `triesFrom`. */
+  earlierFamilies(findingId: number): Set<string> {
+    const f = this.opts.findings.get(findingId);
+    const from = f ? Date.parse(f.triesFrom) || 0 : 0;
+    const families = new Set<string>();
+    for (const r of this.ledger.runs()) {
+      if (r.finding?.id !== findingId || r.status === "running") continue;
+      if (Date.parse(r.startedAt) < from) continue;
+      const end = endOf(r);
+      if (end && END_RULES[end.kind].finding === "release") {
+        families.add(familyOf(r.failover?.from ?? r.slot));
+      }
+    }
+    return families;
+  }
+
+  /** Claims and starts one specific finding on `slot` for the self-starting dispatcher. Returns null if already taken. */
+  async startJob(
+    slot: number,
+    findingId: number,
+    o: { pick?: JobPick; dryRun?: boolean; noMerge?: boolean; quota?: QuotaReading; skipRefreshMain?: boolean } = {}
+  ): Promise<{ rec: AutoRunRecord; done: Promise<AutoRunRecord> } | null> {
+    const dryRun = o.dryRun ?? this.opts.dryRun ?? false;
+    const noMerge = o.noMerge ?? this.opts.noMerge ?? false;
+    const problems = await this.preflight(dryRun);
+    if (problems.length) throw new RunnerError(409, problems.join("\n"));
+    if (!o.skipRefreshMain) await this.refreshMain();
+    const joined = [...this.batches.entries()].find(([, b]) => b.pending > 0)?.[0];
+    const batchId = joined ?? `b-${crypto.randomBytes(3).toString("hex")}`;
+    const run = this.createRun(slot, batchId, {
+      dryRun,
+      noMerge,
+      quota: o.quota,
+      findingId,
+      ...(o.pick ? { pick: o.pick } : {}),
+      autoOnly: true
+    });
+    if (!run) return null;
+    if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "started", runId: run.rec.id, at: this.now() });
+    const batch = this.batches.get(batchId) ?? { pending: 0, ids: [] };
+    this.batches.set(batchId, batch);
+    batch.pending += 1;
+    batch.ids.push(run.rec.id);
+    const context = (async () => {
+      if (!dryRun) {
+        await this.gh(["label", "create", AUTO_RUN_LABEL, "--color", "6E56CF", "--description", "Autonomous improvement run (ADR 0026)", "--force"]);
+      }
+      return dryRun ? "" : await this.prContext();
+    })();
+    const done = this.drive(run.rec, run.control, { context }).finally(() => this.settledInBatch(batchId));
+    run.control.done = done;
+    return { rec: this.ledger.get(run.rec.id) ?? run.rec, done };
   }
 
   /** Fetches `origin/main` and returns its commit ("" when git gave none). */
@@ -1021,7 +1121,13 @@ export class AutoRunner {
     // One finding per slot, claimed atomically (ADR 0032, slice 2). No finding, no run.
     const created: { rec: AutoRunRecord; control: RunControl }[] = [];
     for (const slot of picked) {
-      const run = this.createRun(slot, batchId, { dryRun, noMerge, quota: readings.get(slot), ...(o.findingId !== undefined ? { findingId: o.findingId } : {}) });
+      const run = this.createRun(slot, batchId, {
+        dryRun,
+        noMerge,
+        quota: readings.get(slot),
+        ...(o.findingId !== undefined ? { findingId: o.findingId } : {}),
+        ...(o.pick ? { pick: o.pick } : {})
+      });
       if (run) {
         created.push(run);
         if (!dryRun) this.opts.outcomes?.recordSlotRequest({ batchId, slot, outcome: "started", runId: run.rec.id, at: this.now() });
@@ -1097,18 +1203,26 @@ export class AutoRunner {
   }
 
   /** Claims a finding for the slot and records the run; null when nothing is queued. */
-  private createRun(slot: number, batchId: string, o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading; findingId?: number }): { rec: AutoRunRecord; control: RunControl } | null {
+  private createRun(
+    slot: number,
+    batchId: string,
+    o: { dryRun: boolean; noMerge: boolean; quota?: QuotaReading; findingId?: number; pick?: JobPick; autoOnly?: boolean }
+  ): { rec: AutoRunRecord; control: RunControl } | null {
     const startedAt = this.now();
     const id = `${laneKey(slot)}-${localDay(startedAt).replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex")}`;
-    const claimed = this.opts.findings.claim(id, slot, startedAt, undefined, o.findingId);
+    const claimed = this.opts.findings.claim(id, slot, startedAt, undefined, o.findingId, o.autoOnly ? { autoOnly: true } : undefined);
     if (!claimed) return null;
     this.renewedAt.set(id, startedAt.getTime());
+    const engine = laneEngine(slot);
+    const pick = o.pick ?? claimed.pick ?? undefined;
+    const matchPick = pick && pick.agent === engine.agent ? pick : undefined;
     const rec0 = this.ledger.start({
       id,
       slot,
       finding: { id: claimed.id, fence: claimed.claim.fence, title: claimed.title, ...(claimed.route ? { route: claimed.route } : {}) },
-      model: laneEngine(slot).model,
-      effort: laneEngine(slot).effort,
+      model: matchPick?.model ?? engine.model,
+      effort: matchPick?.effort ?? engine.effort,
+      ...(pick ? { picked: pick } : {}),
       phase: "preparing",
       batchId,
       owner: { pid: process.pid, kind: this.opts.owner ?? "cli" },
@@ -1189,10 +1303,10 @@ export class AutoRunner {
       let turn: TurnSpec;
       if ("context" in start) {
         this.setPhase(id, "preparing");
-        const modelOk = await this.modelAvailable(slot, control.step(false));
+        const modelOk = await this.modelAvailable(slot, control.step(false), rec.model, rec.effort, rec.picked?.agent === "codex");
         if (control.stopRequested) return (result = stopped("before the agent started"));
         if (!modelOk) {
-          return (result = broke("no-agent", this.unavailableReason(slot)));
+          return (result = broke("no-agent", this.unavailableReason(slot, rec.model, rec.effort)));
         }
         const context = await start.context;
         const wt = await this.git(["worktree", "add", "--quiet", "--no-track", "-b", `auto/${id}`, p.worktree, "origin/main"]);
@@ -1370,11 +1484,11 @@ export class AutoRunner {
 
   // ---- Failover at a quota wall (ADR 0057, slice e) ----
 
-  private unavailableReason(slot: number): string {
+  private unavailableReason(slot: number, model = AUTO_RUN_MODEL, effort: string = AUTO_RUN_EFFORT): string {
     const engine = laneEngine(slot).agent;
     if (engine === "claude") return "Claude Code is not available on this Mac.";
     if (engine === "codex") return "Codex is not available on this Mac.";
-    return `${AUTO_RUN_MODEL}-${AUTO_RUN_EFFORT} is not in agy models for ${laneLabel(slot)}.`;
+    return `${model}-${effort} is not in agy models for ${laneLabel(slot)}.`;
   }
 
   /**
@@ -1410,8 +1524,14 @@ export class AutoRunner {
     if (rec.failover) {
       return stay(`This run already moved once, from ${laneLabel(rec.failover.from)} to ${laneLabel(rec.failover.to)}, so it stopped here.`);
     }
+    if (rec.picked) {
+      const sameEngine = slotsForPick(rec.picked).filter((s) => s !== slot);
+      if (sameEngine.length === 0) {
+        return stay(`${laneLabel(slot)} was picked for this job, so another engine did not take over.`);
+      }
+    }
     this.setPhase(id, "preparing");
-    const seat = await this.nextSeatFor(id, slot, control.step(false));
+    const seat = await this.nextSeatFor(id, slot, control.step(false), rec.picked ? slotsForPick(rec.picked) : undefined);
     control.abort = null;
     if (control.stopRequested) return { record: this.finish(id, { status: "stopped", reasons: [`${control.stopReason} while the run looked for another seat.`] }, { cause: "stopped" }) };
     if (seat.slot === null) return stay(seat.why);
@@ -1465,8 +1585,8 @@ export class AutoRunner {
     // Same run id, same claim and fencing token, same usage: only the seat and its conversation change.
     this.patch(id, {
       slot: to,
-      model: engine.model,
-      effort: engine.effort,
+      model: rec.picked?.model ?? engine.model,
+      effort: rec.picked?.effort ?? engine.effort,
       conversationId: undefined,
       failover: { at: this.now().toISOString(), from: slot, to, reason, wip, ...(commit ? { commit } : {}) },
       quota: seat.reading ? { before: seat.reading } : undefined
@@ -1480,8 +1600,8 @@ export class AutoRunner {
    * not working, its engine there and its quota gate passed. The gate is the same one a start
    * goes through; nothing is relaxed for a run that is already under way.
    */
-  private async nextSeatFor(id: string, from: number, signal: AbortSignal): Promise<{ slot: number; reading: QuotaReading | null } | { slot: null; why: string }> {
-    const accounts = this.accounts();
+  private async nextSeatFor(id: string, from: number, signal: AbortSignal, allowedSlots?: readonly number[]): Promise<{ slot: number; reading: QuotaReading | null } | { slot: null; why: string }> {
+    const accounts = this.accounts().filter((a) => !allowedSlots || allowedSlots.includes(a.slot));
     const unfit: { slot: number; why: string }[] = [];
     for (const account of accounts) {
       const slot = account.slot;
@@ -1534,8 +1654,10 @@ export class AutoRunner {
   private async recordQuotaAfter(id: string, slot: number): Promise<void> {
     const cur = this.ledger.get(id);
     if (!cur?.quota?.before) return;
+    const rec = this.ledger.get(id);
+    const allowPickedCodex = rec?.picked?.agent === "codex";
     try {
-      const after = await this.readQuota(slot, AbortSignal.timeout(20_000));
+      const after = await this.readQuota(slot, AbortSignal.timeout(20_000), allowPickedCodex);
       if (after) this.patch(id, { quota: { ...cur.quota, after } });
     } catch {
       // A missing "after" reading never changes a run's outcome.
@@ -1901,12 +2023,13 @@ export class AutoRunner {
   private reviewPair(id: string): { author: string; reviewModel: string } {
     const rec = this.ledger.get(id);
     const slot = rec?.slot ?? AGY_ACCOUNT_SLOTS[0];
-    return reviewPlan(rec?.failover ? [rec.failover.from, slot] : [slot]);
+    const authors = rec?.failover ? [{ slot: rec.failover.from }, { slot, model: rec.model }] : [{ slot, model: rec?.model }];
+    return reviewPlan(authors);
   }
 
-  private turnFor(slot: number): AgentTurn {
+  private turnFor(slot: number, allowPickedCodex = false): AgentTurn {
     if (laneEngine(slot).agent === "antigravity") return this.agentTurn;
-    const lane = this.lane(slot);
+    const lane = this.lane(slot, allowPickedCodex);
     if (!lane) throw new Error(`The ${laneLabel(slot)} seat is off on this hub.`);
     return lane.turn;
   }
@@ -2210,7 +2333,7 @@ export class AutoRunner {
       this.log(`${laneLabel(rec.slot)} ${id}: turn start not captured: ${err instanceof Error ? err.message : String(err)}`);
     }
     try {
-    const res = await this.turnFor(rec.slot)({
+    const res = await this.turnFor(rec.slot, rec.picked?.agent === "codex")({
       ...(engine.agent === "antigravity" ? { home: this.accountHome(rec.slot) } : {}),
       cwd: p.worktree,
       prompt: turn.prompt,
@@ -2220,8 +2343,8 @@ export class AutoRunner {
       addDirs: [p.runDir],
       logFile: p.logFile,
       gitIdentity: this.opts.gitIdentity,
-      model: engine.model,
-      effort: engine.effort,
+      model: rec.model ?? engine.model,
+      effort: (rec.effort as EffortLevel | undefined) ?? engine.effort,
       ...(this.opts.agyMode ? { mode: this.opts.agyMode } : {}),
       timeoutMs,
       ceilings: { inputTokens: ceilings.inputTokens, outputTokens: ceilings.outputTokens, toolCalls: ceilings.toolCalls },
@@ -2503,6 +2626,19 @@ export class AutoRunner {
     return { ok: true, reasons: [] };
   }
 
+  /** Retries transient GitHub/network failures with growing pauses while keeping commits and worktree intact (Row 16). */
+  private async retryGitHub<T extends { code: number; stderr: string }>(control: RunControl, fn: () => Promise<T>): Promise<T> {
+    const delays = this.opts.githubRetryDelaysMs ?? [10_000, 30_000, 90_000];
+    let res = await fn();
+    for (const waitMs of delays) {
+      if (res.code === 0 || control.stopRequested || !isTransientGitHubError(res.stderr)) return res;
+      await Promise.race([this.sleep(waitMs), control.stopSignal]);
+      if (control.stopRequested) return res;
+      res = await fn();
+    }
+    return res;
+  }
+
   private async publish(p: {
     id: string;
     slot: number;
@@ -2562,7 +2698,9 @@ export class AutoRunner {
         this.patch(id, { branch });
       }
       // A branch that was pushed before (a retry or a repair) is replaced, never merged into.
-      const push = await this.git(["push", "--quiet", ...(hasPr || attempt > 1 ? ["--force-with-lease"] : []), "-u", "origin", branch], worktree);
+      const push = await this.retryGitHub(control, () =>
+        this.git(["push", "--quiet", ...(hasPr || attempt > 1 ? ["--force-with-lease"] : []), "-u", "origin", branch], worktree)
+      );
       if (push.code !== 0) {
         const why = `git push failed: ${push.stderr.trim()}`;
         return hasPr ? leftForLuka(why, "github") : finish({ status: "held", reasons: [why] }, { cause: "broke", how: "github", text: why });
@@ -2588,11 +2726,13 @@ export class AutoRunner {
         const footer = [
           "",
           "---",
-          `Autonomous improvement run (ADR 0026): ${laneLabel(p.slot)}${f ? `, ${findingLabel(f.id)}` : ""}, ${laneEngine(p.slot).model} (${laneEngine(p.slot).effort}).${known?.failover ? ` It started on ${laneLabel(known.failover.from)} and moved to ${laneLabel(known.failover.to)} at a usage limit, so both engines wrote parts of it.` : ""} The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
+          `Autonomous improvement run (ADR 0026): ${laneLabel(p.slot)}${f ? `, ${findingLabel(f.id)}` : ""}, ${known?.model ?? laneEngine(p.slot).model} (${known?.effort ?? laneEngine(p.slot).effort}).${known?.failover ? ` It started on ${laneLabel(known.failover.from)} and moved to ${laneLabel(known.failover.to)} at a usage limit, so both engines wrote parts of it.` : ""} The runner checked the size policy and protected paths, ran typecheck, lint, test and build on the rebased branch, and ran the frozen proof on main and on the change before pushing (ADR 0032). It merges only with a valid proof receipt and a complete review approval for the PR's head.${shots ? ` ${shots} screenshot${shots === 1 ? "" : "s"} of the change are in the hub's auto-run supervisor, with the receipt.` : ""}`
         ].join("\n");
         const bodyFile = path.join(p.paths.runDir, "pr-body.md");
         fs.writeFileSync(bodyFile, `${result.body}${findingSection}\n\n${proofSection(this.ledger.get(id)?.proof ?? { status: "none", reason: "The runner has no proof verdict." })}${footer}\n`, { mode: 0o600 });
-        const create = await this.gh(["pr", "create", "--base", "main", "--head", branch, "--title", result.title, "--body-file", bodyFile, "--label", AUTO_RUN_LABEL]);
+        const create = await this.retryGitHub(control, () =>
+          this.gh(["pr", "create", "--base", "main", "--head", branch, "--title", result.title, "--body-file", bodyFile, "--label", AUTO_RUN_LABEL])
+        );
         if (create.code !== 0) {
           const why = `gh pr create failed: ${create.stderr.trim()}`;
           return finish({ status: "held", reasons: [why] }, { cause: "broke", how: "github", text: why });
@@ -2641,8 +2781,20 @@ export class AutoRunner {
           this.setPhase(id, "publishing");
           continue;
         }
+        const ciState = requiredCheckState(pr);
+        const ciRed = ciState !== "passed";
+        const cur = this.ledger.get(id);
+        const ciUsed = (cur?.repairs ?? []).filter((r) => r.kind === "ci").length;
+        if (ciState === "failed" && ciUsed < 2 && Boolean(cur?.conversationId) && !control.stopRequested) {
+          const checksOut = await this.gh(["pr", "checks", prUrl]);
+          const failingChecks = (pr.statusCheckRollup ?? [])
+            .filter((c) => ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED"].includes(c.conclusion ?? ""))
+            .map((c) => `${c.name ?? "check"}: ${c.conclusion}`)
+            .join("\n");
+          const details = clipLines(checksOut.stdout.trim() || checksOut.stderr.trim() || failingChecks, 40, 2000);
+          return { repair: { kind: "ci", reasons: ["The checks on GitHub failed."], ...(details ? { details } : {}) }, hasPr: true };
+        }
         await this.comment(prUrl, `Auto-run left this PR for Luka:\n\n${gate.reasons.map((r) => `- ${r}`).join("\n")}`);
-        const ciRed = requiredCheckState(pr) !== "passed";
         return finish({ status: "ready", reasons: gate.reasons }, { cause: "pr-open", why: ciRed ? "ci" : "gate", text: gate.reasons.join(" ") });
       }
       if (control.stopRequested) return stoppedBeforeMerge();
@@ -2651,7 +2803,9 @@ export class AutoRunner {
 
       // From here Stop waits: the merge call is never interrupted.
       this.setPhase(id, "merging");
-      const merge = await this.gh(["pr", "merge", prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid]);
+      const merge = await this.retryGitHub(control, () =>
+        this.gh(["pr", "merge", prUrl, "--squash", "--delete-branch", "--match-head-commit", pr.headRefOid])
+      );
       if (merge.code !== 0) {
         if (isBehindMain(merge.stderr) && attempt < MAX_PUBLISH_ATTEMPTS && !control.stopRequested) {
           this.log(`${laneLabel(p.slot)} ${id}: main moved before the merge; rebasing and trying again (${attempt + 1} of ${MAX_PUBLISH_ATTEMPTS}).`);
@@ -2978,8 +3132,26 @@ export class AutoRunner {
     recovered.push(...(await this.settleReadyRuns()));
     await this.sweepProofTrees();
     await this.sweepEmptyNoChangeWorktrees();
+    await this.sweepExpiredWorktrees();
     await this.sweepWorktrees();
     return recovered;
+  }
+
+  /** Removes unfinished worktrees older than 7 days while keeping their local branch and commits (ADR 0065 decision 8). */
+  async sweepExpiredWorktrees(maxAgeMs = WORKTREE_RETENTION_DAYS * 86_400_000): Promise<string[]> {
+    const cutoff = this.now().getTime() - maxAgeMs;
+    const removed: string[] = [];
+    for (const rec of this.ledger.runs()) {
+      if (rec.status === "running" || this.controls.has(rec.id) || !rec.worktree) continue;
+      const endedAt = Date.parse(rec.finishedAt ?? rec.startedAt);
+      if (!Number.isFinite(endedAt) || endedAt > cutoff) continue;
+      await this.git(["worktree", "remove", "--force", rec.worktree]);
+      fs.rmSync(rec.worktree, { recursive: true, force: true });
+      this.patch(rec.id, { worktree: undefined });
+      removed.push(rec.id);
+    }
+    if (removed.length) await this.git(["worktree", "prune"]);
+    return removed;
   }
 
   /** Removes proof checkouts (ADR 0032) a crash left behind; live runs keep theirs. */
@@ -3094,7 +3266,7 @@ export function unrepaired(request: RepairRequest, hasPr: boolean): EndCause {
     if (paths.length) return { cause: "protected", paths, detail: text };
     if (request.reasons.some((r) => /\(limit \d+\)/.test(r))) return { cause: "too-large", detail: text };
   }
-  if (hasPr) return { cause: "pr-open", why: request.kind === "review" ? "review-blocked" : "repairs", text };
+  if (hasPr) return { cause: "pr-open", why: request.kind === "review" ? "review-blocked" : request.kind === "ci" ? "ci" : "repairs", text };
   const how: BrokeHow = request.kind === "conflict" ? "conflict" : request.kind === "proof" ? "proof" : request.kind === "result" ? "result" : "checks";
   return { cause: "broke", how, text };
 }

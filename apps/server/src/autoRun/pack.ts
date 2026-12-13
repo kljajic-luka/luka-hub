@@ -33,16 +33,16 @@ export const estimateTokens = (chars: number): number => Math.ceil(chars / CHARS
 const SOURCE_ROOTS = ["apps/web/src", "apps/server/src", "packages/core/src"] as const;
 const TEST_ROOTS = ["apps/web/test", "apps/server/test", "packages/core/test"] as const;
 const QA_ROOT = "apps/web/test/qa";
-const MAX_FILE_BYTES = 400_000;
+const MAX_FILE_BYTES = 1_000_000;
 const MAX_FILES = 5;
 const MAX_SYMBOLS = 3;
 const RANGE = 110;
 
 /** Maps known hub UI journeys to the main components that render them. */
 const ROUTE_COMPONENTS: readonly { match: (route: string, keys: readonly string[]) => boolean; paths: readonly string[] }[] = [
-  { match: (r, keys) => keys.includes("autoRuns") || r.includes("autoRuns="), paths: ["apps/web/src/components/AutoRunSupervisor.tsx", "apps/web/src/utils/autoRunSupervisor.ts"] },
+  { match: (r, keys) => keys.includes("autoRuns") || r.includes("autoRuns="), paths: ["apps/web/src/components/AutoRunSupervisor.tsx", "apps/web/src/utils/autoRunSupervisor.ts", "apps/server/src/autoRun/runner.ts"] },
   { match: (r, keys) => keys.includes("brief") || r.startsWith("/brief"), paths: ["apps/web/src/components/MorningBriefCard.tsx"] },
-  { match: (r) => r === "/thread" || r.startsWith("/thread/"), paths: ["apps/web/src/components/MessageList.tsx", "apps/web/src/App.tsx"] },
+  { match: (r) => r === "/thread" || r.startsWith("/thread/"), paths: ["apps/web/src/components/MessageList.tsx", "apps/web/src/App.tsx", "apps/server/src/server.ts"] },
   { match: (r) => r === "/", paths: ["apps/web/src/components/CompanyHub.tsx", "apps/web/src/App.tsx"] }
 ];
 
@@ -88,8 +88,30 @@ const STOP = new Set(
 
 /** High-frequency complaint filler words excluded from pack scoring (kept separate from `wordsOf`). */
 const PACK_NOISE = new Set(
-  "issue issues problem problems work works working great broken another still again instead always never please diagnose fix fixed change changes using trying clicking picking switching shows showing keeps keeping stays staying after longer blocked".split(" ")
+  "issue issues problem problems work works working great broken another still again instead always never please diagnose fix fixed change changes using trying clicking switching shows showing keeps keeping stays staying after longer blocked".split(" ")
 );
+
+const PACK_SYNONYMS: Record<string, readonly string[]> = {
+  usage: ["quota"],
+  quota: ["usage"]
+};
+
+function stemWord(w: string): string[] {
+  const forms = [w];
+  if (w.length > 5 && w.endsWith("ied")) forms.push(`${w.slice(0, -3)}y`);
+  if (w.length > 5 && w.endsWith("ing")) {
+    const stem = w.slice(0, -3);
+    forms.push(stem, `${stem}e`);
+  } else if (w.length > 4 && w.endsWith("ed")) {
+    const stem = w.slice(0, -2);
+    forms.push(stem, `${stem}e`);
+  } else if (w.length > 5 && w.endsWith("es")) {
+    forms.push(w.slice(0, -2));
+  } else if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss")) {
+    forms.push(w.slice(0, -1));
+  }
+  return forms;
+}
 
 function expandSearchWords(rawWords: readonly string[]): string[] {
   const out: string[] = [];
@@ -97,8 +119,10 @@ function expandSearchWords(rawWords: readonly string[]): string[] {
   for (const w of rawWords) {
     if (PACK_NOISE.has(w)) continue;
     kept.push(w);
-    out.push(w);
-    if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss")) out.push(w.slice(0, -1));
+    for (const form of stemWord(w)) {
+      out.push(form);
+      for (const syn of PACK_SYNONYMS[form] ?? []) out.push(syn);
+    }
   }
   for (let i = 0; i + 1 < kept.length; i += 1) {
     const joined = `${kept[i]}${kept[i + 1]}`;
@@ -297,7 +321,7 @@ function score(index: Index, f: PromptFinding): { files: Scored[]; protectedFile
       why.push("registers the route");
     }
     if (routeFiles.has(file.path)) {
-      s += f.proofKind === "browser" ? 10 : 4;
+      s += f.proofKind === "browser" ? 10 : 8;
       why.push(`renders ${rawRoute}`);
     }
     for (const key of parts.keys) {
@@ -332,7 +356,7 @@ function score(index: Index, f: PromptFinding): { files: Scored[]; protectedFile
       if (w.length >= 5) {
         const df = bodyDf.get(w) ?? totalFiles;
         if (df / totalFiles <= 0.25 && lowerText.includes(w)) {
-          s += 1;
+          s += df / totalFiles <= 0.08 ? 2 : 1;
           if (df / totalFiles <= 0.12) rareBodyHits += 1;
         }
       }
@@ -346,7 +370,7 @@ function score(index: Index, f: PromptFinding): { files: Scored[]; protectedFile
   const byScore = (a: Scored, b: Scored) => b.score - a.score || a.file.path.localeCompare(b.file.path);
   out.sort(byScore);
   protectedOut.sort(byScore);
-  return { files: out.slice(0, MAX_FILES), protectedFiles: protectedOut.slice(0, 2), routes: apiRoutes };
+  return { files: out.slice(0, MAX_FILES), protectedFiles: protectedOut.slice(0, 3), routes: apiRoutes };
 }
 
 function rangeOf(file: SourceFile, line: number): string {

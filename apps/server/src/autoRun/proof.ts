@@ -757,6 +757,7 @@ export async function verifyProof(
     await env.sweep?.([baseDir, headDir]);
     await removeTree(env, baseDir);
     await removeTree(env, headDir);
+    fs.rmSync(env.treesDir, { recursive: true, force: true });
   }
 }
 

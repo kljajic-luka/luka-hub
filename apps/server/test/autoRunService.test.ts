@@ -13,9 +13,9 @@ import { RunManager } from "../src/runs.js";
 import type { PushMessage } from "../src/watch/push.js";
 import { approveJson, fakeShell, goodProof, fakeTurn, manifestPaths, pr, seedFindings, until, untilKilled, writes } from "./helpers/autoRunFakes.js";
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
-  for (const fn of cleanups.splice(0)) fn();
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const fn of cleanups.splice(0)) await fn();
 });
 
 function setup(shell: Shell, agentTurn: AgentTurn) {
@@ -51,7 +51,8 @@ function setup(shell: Shell, agentTurn: AgentTurn) {
   const app = new Hono();
   registerAutoRunRoutes(app, service, { heartbeatMs: 1000 });
   registerFindingRoutes(app, db, service);
-  cleanups.push(() => {
+  cleanups.push(async () => {
+    await service.shutdown(500);
     db.close();
     fs.rmSync(repoDir, { recursive: true, force: true });
   });
