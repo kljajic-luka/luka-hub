@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The native composer in the simulator (ADR 0048 F4, report slice 29).
@@ -505,16 +506,82 @@ extension ComposerUITests {
     shot("native-heavy-sent")
   }
 
+  /// A PDF from the Mac: pick pages 2 and 4 by thumb, type others, and send (PR 11 / ADR 0064).
+  func test12_pickPagesOfAPDFAndSend() throws {
+    let policy = hub("GET", "/api/me")["policy"] as? [String: Any]
+    try XCTSkipIf(policy?["attachments"] as? Bool != true, "Set HUB_ATTACHMENTS_TEST_ONLY=on to run the file checks.")
+    let title = "Practice streaks on the home screen"
+    let thread = try XCTUnwrap(threads[title])
+    draft(thread, file: "plan-phone.pdf", words: "Compare these", bytes: pdf(["Alpha", "Bravo", "Charlie", "Delta", "Echo"]), mimeType: "application/pdf")
+    launch()
+    openThread(title, clear: false)
+    wait("the draft's words to load") { self.fieldText == "Compare these" }
+
+    let tile = pageElement("plan-phone.pdf")
+    XCTAssertTrue(tile.waitForExistence(timeout: 10), "the PDF tile is missing")
+    tile.tap()
+    XCTAssertTrue(pageText("Alpha page words").waitForExistence(timeout: 15), "the PDF was not read")
+    shot("pdf-all-pages")
+
+    let two = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Page 2'")).firstMatch
+    let four = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == 'Page 4'")).firstMatch
+    XCTAssertTrue(two.waitForExistence(timeout: 5) && four.exists, "no page buttons")
+    XCTAssertGreaterThanOrEqual(min(two.frame.width, two.frame.height), 44, "a page button is smaller than a thumb")
+    two.tap()
+    four.tap()
+    XCTAssertTrue(pageText("[Page 3 left out: the user did not pick it]").waitForExistence(timeout: 10), "page 3 is not marked as left out")
+    XCTAssertTrue(pageText("Bravo page words").exists && pageText("Delta page words").exists)
+    XCTAssertFalse(pageText("Charlie page words").exists, "a page that was not picked is still there")
+    shot("pdf-pages-2-4")
+
+    // The field stays in view over the keyboard.
+    let pages = app.webViews.textFields["Pages"].firstMatch
+    XCTAssertTrue(pages.waitForExistence(timeout: 5), "no page field")
+    pages.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    XCTAssertLessThanOrEqual(pages.frame.maxY, app.keyboards.firstMatch.frame.minY, "the keyboard covers the page field")
+    shot("pdf-typing-pages")
+    // The old choice is selected, so typing replaces it.
+    pages.typeText("2, 4-5\n")
+    XCTAssertTrue(pageText("Echo page words").waitForExistence(timeout: 10), "a typed page was not added")
+    wait("the keyboard to close") { !self.app.keyboards.firstMatch.exists }
+
+    app.webViews.buttons["Close attachment preview"].firstMatch.tap()
+    wait("Send to be ready") { self.send.exists && self.send.isHittable }
+    XCTAssertTrue(pageElement("Pages 2, 4, 5 sent").waitForExistence(timeout: 5), "the tile does not name the pages")
+    send.tap()
+    XCTAssertTrue(pageText("I got 1 file: plan-phone.pdf").waitForExistence(timeout: 30), "the PDF did not reach the agent")
+    XCTAssertTrue(pageElement("Pages 2, 4, 5 sent").waitForExistence(timeout: 10), "the receipt does not name the pages")
+    shot("pdf-sent")
+  }
+
+  /// A real PDF from iOS itself, with one page per word.
+  private func pdf(_ words: [String]) -> Data {
+    let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
+    return UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+      for word in words {
+        context.beginPage()
+        for line in 0..<8 {
+          ("\(word) page words, line \(line + 1)" as NSString)
+            .draw(at: CGPoint(x: 56, y: 56 + line * 24), withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
+        }
+      }
+    }
+  }
+
   private func pageElement(_ text: String) -> XCUIElement {
     app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
   }
 
-  /// Puts one text file and these words into the thread's draft, as another device would.
-  private func draft(_ thread: String, file: String, words: String, text: String = "hello") {
+  /// Puts one file and these words into the thread's draft, as another device would.
+  private func draft(
+    _ thread: String, file: String, words: String, text: String = "hello", bytes given: Data? = nil, mimeType: String = "text/plain"
+  ) {
     let scope: [String: Any] = ["workspaceId": "qa-rhythm", "threadId": thread]
     let query = "workspaceId=qa-rhythm&threadId=\(thread)"
-    let bytes = Data(text.utf8)
-    let start = scope.merging(["filename": file, "mimeType": "text/plain", "expectedBytes": bytes.count]) { $1 }
+    let bytes = given ?? Data(text.utf8)
+    let start = scope.merging(["filename": file, "mimeType": mimeType, "expectedBytes": bytes.count]) { $1 }
     let upload = hub("POST", "/api/attachments/uploads", start)["upload"] as? [String: Any]
     let id = upload?["id"] as? String ?? ""
     _ = hub("PUT", "/api/attachments/uploads/\(id)/chunks?\(query)", raw: bytes)
@@ -522,7 +589,7 @@ extension ComposerUITests {
     let revision = (hub("GET", "/api/attachments/drafts?\(query)")["draft"] as? [String: Any])?["revision"] as? Int ?? 0
     let item: [String: Any] = [
       "clientItemId": "itm_\(UUID().uuidString.lowercased())", "attachmentId": done?["id"] as? String ?? "", "filename": file,
-      "sizeBytes": bytes.count, "state": "ready"
+      "mimeType": mimeType, "sizeBytes": bytes.count, "state": "ready"
     ]
     let saved = hub("PUT", "/api/attachments/drafts", scope.merging(["baseRevision": revision, "text": words, "items": [item], "deviceId": "dev_mac"]) { $1 })
     XCTAssertNotNil(saved["draft"], "the Mac's draft was not saved: \(saved)")
