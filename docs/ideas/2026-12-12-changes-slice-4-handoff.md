@@ -1,5 +1,7 @@
 # Changes slice 4: handoff
 
+> **Superseded.** Slice 4 was finished and merged on 2026-12-13 as [PR 225](https://github.com/kljajic-luka/luka-hub/pull/225). Read [slice 4](../research/2026-12-12-ux-changes-view/slice-4.md) and [ADR 0058](../adr/0058-changes-review.md) instead. The text below is the state at the pause, kept for the record.
+
 12 December 2026. Stopped early because the 5-hour usage limit was close. The code is written and committed on `feat/changes-s4`. There is no PR yet. The full checks have not run on the final code, and the docs are not written.
 
 Scope and gate: [kickoff](2026-12-12-changes-slice-4-kickoff.md). Decisions: [ADR 0058](../adr/0058-changes-review.md).

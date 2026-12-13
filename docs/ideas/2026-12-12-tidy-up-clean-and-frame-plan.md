@@ -83,7 +83,7 @@ you edit, tap chips, Send      -> log row
 
 **Frame.** Code composes it from the existing `STANCE_LINES` and `AMBITION_LINES`, plus References, Decided (tapped answers) and Open (untapped questions and unresolved references). It is rendered for the thread's agent at send time, per ADR 0047 decision 3: tagged sections for Claude Code, a terser inline form for Antigravity and Codex. Changing the kind chip, the ambition or the agent re-renders the frame with no model call.
 
-**Restructure.** Offered at about 150 words or more. One Sonnet call at medium effort groups your points under short headings, merges repeats and adds nothing. The same guard runs. The toggle gains a third state.
+**Restructure.** Offered at about 150 words or more. One Sonnet call at low effort (medium until slice 5, see [Slice 5 result](#slice-5-result-2026-12-13)) groups your points under short headings, merges repeats and adds nothing. The same guard runs. The toggle gains a third state.
 
 **Voice.** A voice note lands in the box as raw text from the local whisper server. The same Tidy up handles it on your press. `/api/voice/tidy` and its prompt are removed. Whisper's `--prompt` gets a ranked word list from the index, tested at 0, 20 and 100 terms because long lists cause false hits.
 
@@ -94,7 +94,7 @@ you edit, tap chips, Send      -> log row
 | Step | Model | When | Expected time |
 | --- | --- | --- | --- |
 | Clean | Sonnet, low effort | Every tidy | First words about 1 s, done about 3 s per 900 characters (measured) |
-| Restructure | Sonnet, medium effort | On tap, long input | 5 to 8 s, streamed (estimate) |
+| Restructure | Sonnet, low effort | On tap, long input | First words about 1 s (measured in slice 5) |
 | Frame, guard, chips | Code | Always | Instant |
 
 - **Money:** $0 extra. No API key. Every call runs on the personal Claude login through the unmodified CLI.

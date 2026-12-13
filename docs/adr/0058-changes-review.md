@@ -1,6 +1,6 @@
 # 0058. One comparison for the Changes badge and review
 
-Accepted product decisions, 2026-12-12. Luka approved the [plan](../ideas/2026-12-12-changes-view-plan.md). Codex measured slice 1 and built slice 2. Claude built slice 3, thread and turn history, with its storage (see below).
+Accepted product decisions, 2026-12-12. Luka approved the [plan](../ideas/2026-12-12-changes-view-plan.md). Codex measured slice 1 and built slice 2. Claude built slice 3, thread and turn history with its storage, and slice 4, live review and phone ([PR 225](https://github.com/kljajic-luka/luka-hub/pull/225), 2026-12-13). All four slices are built (see below).
 
 ## Why
 

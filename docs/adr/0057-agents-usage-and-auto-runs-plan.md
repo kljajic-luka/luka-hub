@@ -17,7 +17,7 @@ Luka named three problems.
 
 A Gemini Deep Research report proposed 22 changes. It was written with nothing attached. The check against the code found that much of it exists and that the real gaps are narrower: the switch brief is too small to carry a plan, every recorded switch was cold, Start hides its reasons and waits on a QA sweep, and a quota wall fails a run. Luka's own Claude logs show idle cache expiry at about 1% of input-side spend, and model changes at about twice that.
 
-**Acceptance test.** Today a switch to Codex loses the plan, a cold send gives no warning, and a Start click that cannot run looks dead. After the six slices, a switch carries the plan and the answered cards, the thread says when it is cold and what a cheaper path is, and every Start click ends in a run or a reason with its fix.
+**Acceptance test.** Today a switch to Codex loses the plan, a cold send gives no warning, and a Start click that cannot run looks dead. After the seven slices (a to f, with b2), a switch carries the plan and the answered cards, the thread says when it is cold and what a cheaper path is, and every Start click ends in a run or a reason with its fix.
 
 ## Decision
 
