@@ -14,8 +14,9 @@
  *
  * What it does, in a browser at 1440 and 390 px:
  *   1. Presses Tidy up for real, `--runs` times per width, and watches every frame: the time to
- *      the pressed state, to the first cleaned word on screen and to the landing, the gaps
- *      between frames while the words stream, and whether the box moves or changes height.
+ *      the pressed state, to the first cleaned word on screen and to the landing, and the gaps
+ *      between frames while the words stream. The box may only grow, a line at a time, when
+ *      the cleaned words need more lines than his own, and nothing may move when they land.
  *   2. Undo brings back the exact text, and the run log says `undone`.
  *   3. Esc while the words stream brings back the exact text and caret, and the log says the
  *      run was cancelled.
@@ -170,7 +171,7 @@ const tidyRows = () => {
 const WATCH = `(() => {
   const field = document.querySelector(${JSON.stringify(COMPOSER)});
   const button = document.querySelector("[data-tidy-button]");
-  const w = window.__tidyWatch = { on: true, start: 0, pressed: 0, dimmed: 0, words: 0, landed: 0, gaps: [], heights: new Set(), tops: new Set() };
+  const w = window.__tidyWatch = { on: true, start: 0, pressed: 0, dimmed: 0, words: 0, landed: 0, gaps: [], heights: [], bottoms: new Set(), before: null, after: new Set() };
   button.addEventListener("pointerdown", () => { w.start = performance.now(); }, { once: true, capture: true });
   let last = 0;
   const tick = (now) => {
@@ -185,11 +186,16 @@ const WATCH = `(() => {
         if (last) w.gaps.push(now - last);
         if (!stream) w.landed = t;
       }
-      // The row under the box grows over --dur-list at the press; after that nothing may move.
+      // The row under the box grows over --dur-list at the press; after that the bottom edge
+      // stays, the height never shrinks, and the landing changes nothing.
       if (t > 400 && (!w.landed || t < w.landed + 500)) {
         const r = field.getBoundingClientRect();
-        w.heights.add(Math.round(r.height * 10) / 10);
-        w.tops.add(Math.round(r.top * 10) / 10);
+        const h = Math.round(r.height * 10) / 10;
+        if (w.heights.at(-1) !== h) w.heights.push(h);
+        w.bottoms.add(Math.round(r.bottom * 10) / 10);
+        const place = Math.round(r.top * 10) / 10 + " " + h + " " + (stream ? Math.round(stream.scrollTop) : Math.round(field.scrollTop));
+        if (stream) w.before = place;
+        else w.after.add(place);
       }
       last = now;
     }
@@ -198,7 +204,7 @@ const WATCH = `(() => {
   requestAnimationFrame(tick);
   return true;
 })()`;
-const READ = `(() => { const w = window.__tidyWatch; w.on = false; const g = [...w.gaps].sort((a, b) => a - b); return { pressed: w.pressed, dimmed: w.dimmed, words: w.words, landed: w.landed, frames: g.length, p50: g[g.length >> 1] ?? null, p95: g[Math.floor(g.length * 0.95)] ?? null, worst: g.at(-1) ?? null, over50: g.filter((x) => x > 50).length, heights: [...w.heights], tops: [...w.tops] }; })()`;
+const READ = `(() => { const w = window.__tidyWatch; w.on = false; const g = [...w.gaps].sort((a, b) => a - b); return { pressed: w.pressed, dimmed: w.dimmed, words: w.words, landed: w.landed, frames: g.length, p50: g[g.length >> 1] ?? null, p95: g[Math.floor(g.length * 0.95)] ?? null, worst: g.at(-1) ?? null, over50: g.filter((x) => x > 50).length, heights: w.heights, bottoms: [...w.bottoms], before: w.before, after: [...w.after] }; })()`;
 
 const chromeBin = findChrome();
 assert.ok(chromeBin, "Chrome is on this Mac");
@@ -249,15 +255,16 @@ for (const width of [1440, 390]) {
     assert.ok(await q(`Boolean(document.querySelector("[data-tidy-kind]"))`), "the kind chip is in the row");
     assert.ok(w.pressed > 0 && w.pressed <= 100, `pressed state after ${w.pressed} ms`);
     assert.ok(w.dimmed > 0 && w.dimmed <= 100, `the box dimmed after ${w.dimmed} ms`);
-    assert.equal(w.heights.length, 1, `the box changed height: ${w.heights.join(", ")}`);
-    assert.equal(w.tops.length, 1, `the box moved: ${w.tops.join(", ")}`);
+    assert.deepEqual(w.heights, [...w.heights].sort((a, b) => a - b), `the box shrank while the words streamed: ${w.heights.join(", ")}`);
+    assert.equal(w.bottoms.length, 1, `the bottom edge of the box moved: ${w.bottoms.join(", ")}`);
+    assert.deepEqual(w.after, [w.before], `the box or its text moved when the words landed: ${w.before} then ${w.after.join(", ")}`);
     const chips = await q(`[...document.querySelectorAll("[data-tidy-guard]")].map((c) => c.dataset.tidyGuard)`);
     if (n === 1) await page.screenshot(path.join(OUT, `tidied-${width}.png`));
     await page.evaluate(`(() => { [...document.querySelectorAll('${ROW} button')].find((b) => b.textContent.trim() === "Undo").click(); return true; })()`);
     await until("Undo to close the row", () => q(`!document.querySelector('${ROW}')`), 5_000);
     assert.equal(await value(), SAMPLE, "Undo brings back the exact text");
     await until("the log to say undone", () => tidyRows().at(-1).outcome === "undone", 5_000);
-    const one = { width, run: n, pressedMs: Math.round(w.pressed), firstWordsMs: Math.round(w.words), landedMs: Math.round(w.landed), serverFirstWordMs: row.first_word_ms, serverTotalMs: row.total_ms, frames: w.frames, p50: w.p50 && Math.round(w.p50 * 10) / 10, p95: w.p95 && Math.round(w.p95 * 10) / 10, worst: w.worst && Math.round(w.worst * 10) / 10, over50: w.over50, model: row.model, kind: row.kind, guardChips: chips };
+    const one = { width, run: n, pressedMs: Math.round(w.pressed), firstWordsMs: Math.round(w.words), landedMs: Math.round(w.landed), serverFirstWordMs: row.first_word_ms, serverTotalMs: row.total_ms, frames: w.frames, p50: w.p50 && Math.round(w.p50 * 10) / 10, p95: w.p95 && Math.round(w.p95 * 10) / 10, worst: w.worst && Math.round(w.worst * 10) / 10, over50: w.over50, boxHeights: w.heights, model: row.model, kind: row.kind, guardChips: chips };
     measured.push(one);
     log("ok  ", JSON.stringify(one));
   }
@@ -290,12 +297,12 @@ const summary = {
   firstWordsMs: { median: median(done.map((m) => m.firstWordsMs)), min: Math.min(...done.map((m) => m.firstWordsMs)), max: Math.max(...done.map((m) => m.firstWordsMs)) },
   landedMs: { median: median(done.map((m) => m.landedMs)), max: Math.max(...done.map((m) => m.landedMs)) },
   frames: { total: done.reduce((n, m) => n + m.frames, 0), p95Worst: Math.max(...done.map((m) => m.p95 ?? 0)), slowest: Math.max(...done.map((m) => m.worst ?? 0)), over50: done.reduce((n, m) => n + m.over50, 0) },
-  boxMoved: false,
+  movedAtLanding: false,
   runs: done
 };
 fs.writeFileSync(path.join(OUT, "tidy-composer.json"), `${JSON.stringify(summary, null, 1)}\n`);
 log(`pressed: median ${summary.pressedMs.median} ms (max ${summary.pressedMs.max}); first words: median ${summary.firstWordsMs.median} ms (${summary.firstWordsMs.min} to ${summary.firstWordsMs.max}); landed: median ${summary.landedMs.median} ms`);
-log(`frames while streaming: ${summary.frames.total}, slowest ${summary.frames.slowest} ms, ${summary.frames.over50} over 50 ms; the box never moved`);
+log(`frames while streaming: ${summary.frames.total}, slowest ${summary.frames.slowest} ms, ${summary.frames.over50} over 50 ms; nothing moved at the landing`);
 log(`wrote ${path.join(OUT, "tidy-composer.json")}`);
 await browser.shutdown?.();
 browser.close?.();

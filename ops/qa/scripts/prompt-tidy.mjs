@@ -21,6 +21,13 @@ const TIDIED =
   "The metronome click should be louder on the phone, like 20 percent or so, and keep the woodblock sound. Also don't touch the tempo slider, and change the saved songs, the files in src/audio/songs.ts, those stay. Make sure it still works with headphones.";
 const NEVER = { kind: "negation", token: "never", missing: 1, sentence: "also don't touch the tempo slider, and never change the saved songs, I mean the files in src/audio/songs.ts, those stay.", replaces: "Also don't touch the tempo slider, and change the saved songs, the files in src/audio/songs.ts, those stay." };
 
+/** A short note the model splits into paragraphs: the tidied text needs more lines than his. */
+const SHORT = "um so first make the click louder on the phone and uh second keep the woodblock sound, you know, and third leave the tempo slider alone";
+const SHORT_TIDIED = "First, make the click louder on the phone.\n\nSecond, keep the woodblock sound.\n\nThird, leave the tempo slider alone.";
+/** A long note: the box is at its limit and scrolls inside. */
+const LONG = [ORIGINAL, ORIGINAL.replace("20 percent", "30 percent"), ORIGINAL.replace("20 percent", "40 percent")].join(" ");
+const LONG_TIDIED = [TIDIED, TIDIED.replace("20 percent", "30 percent"), TIDIED.replace("20 percent", "40 percent")].join("\n\n");
+
 const MOCK = `(() => {
   if (window.__tidyMock) return true;
   window.__tidyMock = { hang: false, outcomes: [], chats: [], firstWordAt: 0 };
@@ -35,7 +42,10 @@ const MOCK = `(() => {
     if (!at.endsWith("/api/prompt/tidy/stream")) return orig(url, init);
     const enc = new TextEncoder();
     const signal = init.signal;
-    const words = ${JSON.stringify(TIDIED)}.match(/\\S+\\s*/g);
+    // \`text\` swaps the answer for one control; the guard then has nothing to say.
+    const custom = window.__tidyMock.text;
+    const tidied = custom ?? ${JSON.stringify(TIDIED)};
+    const words = tidied.match(/\\S+\\s*/g);
     const body = new ReadableStream({
       start(ctl) {
         let over = false;
@@ -56,8 +66,8 @@ const MOCK = `(() => {
           // Every word is in, the end is held back: the last frame before the text lands.
           if (window.__tidyMock.holdEnd) return void setTimeout(next, 30);
           send("trailer", { kind: "plan", ambition: "solid", refs: [], questions: [], parsed: true });
-          send("guard", { hits: [${JSON.stringify(NEVER)}, { kind: "unknown_path", token: "src/audio/songs.ts" }] });
-          send("done", { status: "done", text: ${JSON.stringify(TIDIED)}, runId: "qa-run", agent: "claude", agentName: "Claude Sonnet", modelLabel: "Sonnet · low", firstWordMs: 300, totalMs: 1500 });
+          send("guard", { hits: custom ? [] : [${JSON.stringify(NEVER)}, { kind: "unknown_path", token: "src/audio/songs.ts" }] });
+          send("done", { status: "done", text: tidied, runId: "qa-run", agent: "claude", agentName: "Claude Sonnet", modelLabel: "Sonnet · low", firstWordMs: 300, totalMs: 1500 });
           over = true;
           ctl.close();
         };
@@ -216,6 +226,7 @@ export default async function ({ page, base, assert, control, width, theme }) {
 
   await control("Esc while the words stream brings back the exact text and caret", async () => {
     await q(`document.querySelector(${JSON.stringify(COMPOSER)}).setSelectionRange(12, 12)`);
+    const scrolledTo = await q(`document.querySelector(${JSON.stringify(COMPOSER)}).scrollTop`);
     await q("window.__tidyMock.stopAt = 12");
     await press();
     if (calm) {
@@ -233,6 +244,7 @@ export default async function ({ page, base, assert, control, width, theme }) {
     await until(`!document.querySelector("${ROW.replaceAll('"', '\\"')}")`, "the row to close");
     assert.equal(await value(), ORIGINAL);
     assert.deepEqual(await caret(), [12, 12, true]);
+    assert.equal(await q(`document.querySelector(${JSON.stringify(COMPOSER)}).scrollTop`), scrolledTo, "Esc must bring back the place the box was scrolled to");
     await q("window.__tidyMock.stopAt = 0");
   });
 
@@ -258,7 +270,8 @@ export default async function ({ page, base, assert, control, width, theme }) {
     await page.sleep(300);
     assert.equal((await rect()).height, before.height, "the box changed height at the press");
     const dimmed = await shot();
-    await q(`(() => { document.querySelector("[data-tidy-stream]").style.visibility = "hidden"; document.querySelector(${JSON.stringify(COMPOSER)}).classList.remove("tidy-under"); return true; })()`);
+    // The box under the layer is not seen; the browser may have scrolled it to its caret.
+    await q(`(() => { const layer = document.querySelector("[data-tidy-stream]"); const box = document.querySelector(${JSON.stringify(COMPOSER)}); box.scrollTop = layer.scrollTop; layer.style.visibility = "hidden"; box.classList.remove("tidy-under"); return true; })()`);
     const own = await shot();
     await q(`(() => { document.querySelector("[data-tidy-stream]").style.visibility = ""; document.querySelector(${JSON.stringify(COMPOSER)}).classList.add("tidy-under"); return true; })()`);
     await same(own, dimmed, "at the press", { exact: false });
@@ -282,6 +295,57 @@ export default async function ({ page, base, assert, control, width, theme }) {
     await page.clickText("Undo");
     assert.equal(await value(), ORIGINAL);
   });
+
+  // The two cases the main sample does not reach: a tidied text that needs more lines than
+  // his own, and a text so long that the box scrolls inside.
+  const rectOf = (sel) => q(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);
+  const landing = async (raw, tidied, what) => {
+    await setComposer(raw);
+    await q(`(() => { window.__tidyMock.text = ${JSON.stringify(tidied)}; window.__tidyMock.holdEnd = true; const field = document.querySelector(${JSON.stringify(COMPOSER)}); const seen = window.__tidySeen = { heights: [], scrolls: [], bottoms: new Set(), on: true }; const tick = () => { if (!seen.on) return; const r = field.getBoundingClientRect(); const h = Math.round(r.height * 10) / 10; if (seen.heights.at(-1) !== h) seen.heights.push(h); seen.bottoms.add(Math.round(r.bottom * 10) / 10); const s = document.querySelector("[data-tidy-stream]"); if (s && s.querySelector(".tidy-fresh")) { const top = Math.round(s.scrollTop); if (seen.scrolls.at(-1) !== top) seen.scrolls.push(top); } requestAnimationFrame(tick); }; requestAnimationFrame(tick); return true; })()`);
+    await page.sleep(450);
+    await press();
+    await until(`document.querySelector("[data-tidy-stream]")?.textContent.trim() === ${JSON.stringify(tidied)}`, `every word of the ${what} text`, 15_000);
+    await page.sleep(300);
+    const at = await rectOf(COMPOSER);
+    const inner = await q(`document.querySelector("[data-tidy-stream]").scrollTop`);
+    const last = (await page.capture(at)).toString("base64");
+    await q("window.__tidyMock.holdEnd = false");
+    await untilDone();
+    await q(`document.querySelector(${JSON.stringify(COMPOSER)}).blur()`);
+    await page.sleep(300);
+    const seen = await q(`(() => { const s = window.__tidySeen; s.on = false; return { heights: s.heights, scrolls: s.scrolls, bottoms: [...s.bottoms] }; })()`);
+    assert.deepEqual(await rectOf(COMPOSER), at, `${what}: the box moved when the text landed`);
+    assert.equal(await q(`document.querySelector(${JSON.stringify(COMPOSER)}).scrollTop`), inner, `${what}: the text jumped inside the box when it landed`);
+    const res = await q(`${COMPARE}(${JSON.stringify(last)}, ${JSON.stringify((await page.capture(at)).toString("base64"))})`);
+    if (process.env.TIDY_QA_REPORT) fs.appendFileSync(process.env.TIDY_QA_REPORT, `${JSON.stringify({ width, theme, compare: `${what} text at the landing`, ...res, ...seen })}\n`);
+    assert.deepEqual([res.sameSize, res.down.by, res.across.by], [true, 0, 0], `${what}: the text shifted at the landing (${JSON.stringify(res)})`);
+    assert.ok(res.changed < res.pixels * 0.01, `${what}: ${res.changed} of ${res.pixels} pixels differ at the landing`);
+    assert.deepEqual(seen.heights, [...seen.heights].sort((a, b) => a - b), `${what}: the box shrank on the way (${seen.heights.join(", ")})`);
+    assert.deepEqual(seen.scrolls, [...seen.scrolls].sort((a, b) => a - b), `${what}: the words scrolled back on the way (${seen.scrolls.join(", ")})`);
+    assert.equal(await value(), tidied);
+    return { at, seen };
+  };
+  if (!calm) {
+    await control("a tidied text with more lines grows the box as the words reach them, never at the landing", async () => {
+      const { at, seen } = await landing(SHORT, SHORT_TIDIED, "taller");
+      assert.ok(seen.heights.length > 1, `the box did not grow (${seen.heights.join(", ")})`);
+      assert.equal(seen.scrolls.at(-1), 0, "the words scrolled inside a box that had room to grow");
+      // Exactly the height the tidied text takes on its own, and all of it in view.
+      const own = await q(`(() => { const t = document.querySelector(${JSON.stringify(COMPOSER)}); const held = t.style.minHeight; t.style.minHeight = ""; const h = t.getBoundingClientRect().height; t.style.minHeight = held; return { h, fits: t.scrollHeight <= t.clientHeight + 1 }; })()`);
+      assert.ok(Math.abs(own.h - at.height) < 0.5 && own.fits, `the box is ${at.height} px, the text takes ${own.h} px`);
+      await page.clickText("Undo");
+      assert.equal(await value(), SHORT);
+    });
+    await control("a long text scrolls inside the box with the words and stays there when they land", async () => {
+      const { seen } = await landing(LONG, LONG_TIDIED, "long");
+      assert.equal(seen.heights.length, 1, `the box changed height (${seen.heights.join(", ")})`);
+      assert.ok(seen.scrolls.at(-1) > 0, "the box did not follow the words");
+      await page.clickText("Undo");
+      assert.equal(await value(), LONG);
+    });
+    await q("window.__tidyMock.text = undefined");
+    await setComposer(ORIGINAL);
+  }
 
   if (end === "streaming") {
     await q("window.__tidyMock.stopAt = 26");
