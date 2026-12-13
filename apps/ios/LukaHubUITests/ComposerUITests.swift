@@ -212,6 +212,32 @@ final class ComposerUITests: HubUITestCase {
     XCTAssertEqual(field.frame.height, height, accuracy: 0.5, "with the row closed the bar is as tall as his own text again")
     shot("tidy-undone")
     clearField()
+
+    // A file he names is a chip before the model has said a word (slice 3). It takes no room
+    // of its own, and the x on it is a tap that leaves the keyboard up.
+    let asked = "um check README.md again please"
+    field.tap()
+    field.typeText(asked)
+    settle()
+    let short = field.frame.height
+    startTidy()
+    let named = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Remove reference README.md")).firstMatch
+    XCTAssertTrue(named.waitForExistence(timeout: 5), "no chip for the file he named")
+    XCTAssertEqual(field.frame.height, short, accuracy: 0.5, "the chip must not push the bar")
+    shot("tidy-ref-streaming")
+    XCTAssertTrue(undo.waitForExistence(timeout: 20), "the frame row never came")
+    XCTAssertTrue(named.exists, "the reference must still be there once the words have landed")
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must still be up")
+    settle()
+    let landed = field.frame.height
+    shot("tidy-ref-done")
+    named.tap()
+    wait("the reference to go") { !named.exists }
+    XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard must stay up when a chip is removed")
+    XCTAssertEqual(field.frame.height, landed, accuracy: 0.5, "the bar moved when the chip went")
+    undo.tap()
+    wait("Undo to bring back the question") { self.fieldText == asked }
+    clearField()
   }
 
   private func startTidy() {
