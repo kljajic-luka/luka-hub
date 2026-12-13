@@ -3,7 +3,7 @@
  * turn that is all data, and the trailer the model writes after the cleaned text. The model
  * only cleans Luka's words; everything it reports in the trailer is checked here in code.
  */
-import { TIDY_AMBITIONS, TIDY_MODES, type TidyAmbition, type TidyMode } from "../promptTidy.js";
+import { TIDY_AMBITIONS, TIDY_MODES, type TidyAmbition, type TidyKind } from "@luka-ai-hub/core";
 import { hideSecrets } from "./mask.js";
 
 /** The line between the cleaned text and the trailer. The client never shows it. */
@@ -14,7 +14,7 @@ export const TIDY_THREAD_BUDGET = 1_500;
 export const TIDY_SHORTLIST_MAX = 8;
 export const TIDY_QUESTIONS_MAX = 3;
 
-export type TidyKind = TidyMode | "unknown";
+export type { TidyKind };
 
 /**
  * Fixed text, so the CLI's own prompt cache hits on every tidy. Anything that changes per

@@ -43,7 +43,6 @@ import {
   type ContextStore,
   type ContextWindowUsage,
   type DecisionStatus,
-  type EffortLevel,
   type ExecutionMode,
   type FileChangeSummary,
   type GrokBotAdapter,
@@ -63,7 +62,11 @@ import {
   isTurnProvenance,
   brainstormStandingPrompt,
   brainstormTurnLine,
-  sourceTrustNote
+  sourceTrustNote,
+  coerceTidyFrameChoice,
+  composeTidyFrame,
+  withTidyFrame,
+  type TidyFrameChoice
 } from "@luka-ai-hub/core";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -208,20 +211,7 @@ import {
   type BtwModelCatalog,
   type BtwPreset
 } from "./btw.js";
-import { MAX_TIDY_CHARS, buildVoiceTidyPrompt, cleanTidyOutput } from "./voiceTidy.js";
-import {
-  MAX_PROMPT_TIDY_CHARS,
-  TidyFailure,
-  applyTidyChip,
-  assembleTidyContext,
-  coerceIntentCard,
-  extractIntentCard,
-  listRepoFiles,
-  runPromptTidy,
-  type IntentCard,
-  type TidyAnswer,
-  type TidyRunner
-} from "./promptTidy.js";
+import { MAX_PROMPT_TIDY_CHARS, listRepoFiles } from "./promptTidy.js";
 import { adapterTidyRunner, runTidyClean, type TidyCleanRunner, type TidyStreamEvent } from "./tidy/stream.js";
 import { maskSecrets } from "./tidy/mask.js";
 import { TIDY_OUTCOMES, type TidyRunOutcome } from "./tidy/runsStore.js";
@@ -466,7 +456,6 @@ const MIME_TYPES: Record<string, string> = {
 
 /** A `/btw` model question is dropped after this long. */
 const BTW_MODEL_TIMEOUT_MS = 120_000;
-const VOICE_TIDY_TIMEOUT_MS = 180_000;
 
 function isValidBtwPreset(value: unknown): value is BtwPreset {
   return value === "doing" || value === "stuck" || value === "summary";
@@ -540,6 +529,12 @@ function resolvePersonaMeta(
     name: normalized,
     role: "Grok Persona"
   };
+}
+
+/** Tidy up's frame on his saved message: the thread shows his words, with the frame behind them. */
+function tidyFrameMetadata(choice: TidyFrameChoice | null | undefined): { metadata?: Record<string, unknown> } {
+  const text = choice ? composeTidyFrame(choice) : "";
+  return choice && text ? { metadata: { tidyFrame: { ...choice, text } } } : {};
 }
 
 function resolveGrokAgentInput(
@@ -2726,6 +2721,11 @@ export function createAppServer(deps: AppServerDeps) {
       provenance?: string;
       clientSendId?: string;
       observedQuestionId?: string | null;
+      /**
+       * Tidy up's frame (ADR 0061): only the kind and the ambition. The text is built here
+       * from the fixed lines, follows his words to the agent and is kept on the message.
+       */
+      tidyFrame?: unknown;
     }>(c);
     if (!body.prompt?.trim()) {
       throw new HttpError(400, "prompt is required");
@@ -2788,7 +2788,8 @@ export function createAppServer(deps: AppServerDeps) {
           clientSendId: body.clientSendId,
           observedQuestionId: body.observedQuestionId,
           prompt: body.prompt,
-          reply
+          reply,
+          tidyFrame: reply ? null : coerceTidyFrameChoice(body.tidyFrame)
         });
         return pipeRunToSSE(c, turn.run.id, 0);
       }
@@ -2846,6 +2847,9 @@ export function createAppServer(deps: AppServerDeps) {
       }
 
       const promptText = body.prompt;
+      // The frame goes to the agent after his words; the thread keeps his words alone.
+      const tidyFrameChoice = reply ? null : coerceTidyFrameChoice(body.tidyFrame);
+      const agentPrompt = withTidyFrame(promptText, tidyFrameChoice);
       const streamRunId = randomUUID();
       const handoff = await prepareChatHandoff({
         thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
@@ -2868,7 +2872,16 @@ export function createAppServer(deps: AppServerDeps) {
       const userMessage = target.activeThread
         ? reply
           ? db.addQuestionReply(reply.messageId, target.activeThread.id, reply.answers, promptText, body.clientSendId)
-          : db.addChatMessage({ threadId: target.activeThread.id, content: promptText, provenance }, body.observedQuestionId, body.clientSendId)
+          : db.addChatMessage(
+              {
+                threadId: target.activeThread.id,
+                content: promptText,
+                provenance,
+                ...tidyFrameMetadata(tidyFrameChoice)
+              },
+              body.observedQuestionId,
+              body.clientSendId
+            )
         : null;
       // ADR 0042: a thread whose first turn is dictated is a walk (the Brainstorm command flips it).
       if (target.activeThread && userMessage && shouldStartAsBrainstorm(target.activeThread, priorMessages, provenance)) {
@@ -3075,7 +3088,7 @@ export function createAppServer(deps: AppServerDeps) {
         try {
           for await (const ev of adapter.stream({
             ...savedSelection,
-            prompt: promptText,
+            prompt: agentPrompt,
             context,
             ...grokThread,
             ...(grokBatonContext ? { baton: grokBatonContext } : {}),
@@ -3310,7 +3323,7 @@ export function createAppServer(deps: AppServerDeps) {
             packedPrompt:
               packedPrompt ??
               formatGrokPackedPrompt({
-                prompt: promptText,
+                prompt: agentPrompt,
                 context,
                 persona: personaMeta,
                 workspaceName: workspace.name,
@@ -3882,259 +3895,13 @@ export function createAppServer(deps: AppServerDeps) {
     });
   });
 
-  // ADR 0021: tidy a long voice transcript into a clean prompt with a fast model.
-  app.post("/api/voice/tidy", async (c) => {
-    const body = await readJsonBody<{ text?: string; agent?: string; workspaceId?: string; threadId?: string }>(c);
-    const text = typeof body.text === "string" ? body.text.trim() : "";
-    if (!text) throw new HttpError(400, "text is required");
-    if (text.length > MAX_TIDY_CHARS) throw new HttpError(413, "Transcript too long to tidy");
-    const thread = body.threadId ? db.getThread(body.threadId) : null;
-    const { workspace } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
-
-    let adapter: AgentAdapter | undefined;
-    for (const id of [...new Set([body.agent, "claude", "antigravity"].filter((v): v is string => Boolean(v)))]) {
-      const candidate = adapterMap.get(id);
-      if (candidate && !candidate.stub && (await candidate.available())) {
-        adapter = candidate;
-        break;
-      }
-    }
-    if (!adapter) throw new HttpError(503, "No agent is available to tidy right now");
-
-    const catalog: BtwModelCatalog | undefined =
-      deps.accounts && isAccountAgent(adapter.id)
-        ? await deps.accounts.modelCatalog(adapter.id).catch(() => undefined)
-        : undefined;
-    const fast = resolveFastBtwModel(adapter.id, catalog);
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new Error("timed out")), VOICE_TIDY_TIMEOUT_MS);
-    const onClientGone = () => abort.abort(new Error("cancelled"));
-    c.req.raw.signal?.addEventListener("abort", onClientGone, { once: true });
-    const startedAt = Date.now();
-    let response: AgentResponse;
-    try {
-      response = await adapter.send({
-        prompt: buildVoiceTidyPrompt(text, workspace.name),
-        cwd: workspace.path,
-        executionMode: "ask",
-        workspaceName: workspace.name,
-        sideQuestion: true,
-        signal: abort.signal,
-        ...(fast.model ? { model: fast.model } : {}),
-        ...(fast.effort ? { effort: fast.effort } : {})
-      });
-    } catch (err) {
-      response = { agent: adapter.id, text: "", error: err instanceof Error ? err.message : String(err) };
-    } finally {
-      clearTimeout(timer);
-      c.req.raw.signal?.removeEventListener("abort", onClientGone);
-    }
-    db.recordAgentUsage({
-      agent: adapter.id,
-      workspaceId: workspace.id,
-      threadId: thread?.id ?? null,
-      model: fast.model ?? null,
-      kind: "voice_tidy",
-      response,
-      durationMs: Date.now() - startedAt
-    });
-    const tidied = cleanTidyOutput(response.text ?? "");
-    if (!tidied) {
-      throw new HttpError(502, friendlyBtwError(adapter.id, response.error ?? "The model returned nothing"));
-    }
-    return c.json({
-      text: tidied,
-      agent: adapter.id,
-      ...(fast.label ? { modelLabel: fast.label } : {}),
-      durationMs: Date.now() - startedAt
-    });
-  });
-
-  /**
-   * Tidy up any prompt (ADR 0038): Claude Sonnet on the personal login, Antigravity's
-   * saved model when Claude can't. Returns questions or the rewritten prompt; it never
-   * sends anything to an agent.
-   */
-  app.post("/api/prompt/tidy", async (c) => {
-    const body = await readJsonBody<{
-      text?: string;
-      workspaceId?: string;
-      threadId?: string;
-      answers?: unknown;
-      skipQuestions?: boolean;
-      /** ADR 0047: the card from an earlier pass; sent back, pass 1 is skipped. */
-      card?: unknown;
-      /** The chip Luka changed: a new mode or ambition for the same card. */
-      chip?: { mode?: unknown; ambition?: unknown };
-    }>(c);
-    const text = typeof body.text === "string" ? body.text.trim() : "";
-    if (!text) throw new HttpError(400, "text is required");
-    if (text.length > MAX_PROMPT_TIDY_CHARS) throw new HttpError(413, "This prompt is too long to tidy.");
-    let givenCard: IntentCard | undefined;
-    if (body.card !== undefined && body.card !== null) {
-      const parsed = coerceIntentCard(body.card);
-      if (!parsed) throw new HttpError(400, "card is not a valid intent card");
-      givenCard = body.chip && typeof body.chip === "object" ? applyTidyChip(parsed, body.chip) : parsed;
-    }
-    const answers: TidyAnswer[] | undefined = Array.isArray(body.answers)
-      ? body.answers
-          .filter((a): a is TidyAnswer => Boolean(a) && typeof a.question === "string" && typeof a.answer === "string")
-          .slice(0, 3)
-          .map((a) => ({ question: a.question.slice(0, 300), answer: a.answer.slice(0, 600) }))
-      : undefined;
-    const thread = body.threadId ? db.getThread(body.threadId) : null;
-    const { workspace, store } = resolveWorkspaceContext(body.workspaceId ?? thread?.workspaceId);
-
-    const runners: TidyRunner[] = [];
-    // Pass 1 (ADR 0047): Haiku at low effort writes the card; Antigravity's fast model if not.
-    const cardRunners: (TidyRunner & { model?: string })[] = [];
-    for (const id of ["claude", "antigravity"]) {
-      const adapter = adapterMap.get(id);
-      if (!adapter || adapter.stub || !(await adapter.available().catch(() => false))) continue;
-      const catalog: BtwModelCatalog | undefined =
-        deps.accounts && isAccountAgent(adapter.id)
-          ? await deps.accounts.modelCatalog(adapter.id).catch(() => undefined)
-          : undefined;
-      const fast = resolveFastBtwModel(id, catalog);
-      cardRunners.push({
-        id,
-        name: id === "claude" ? `Claude ${fast.label ?? "Haiku"}` : fast.label ? `Antigravity (${fast.label})` : "Antigravity",
-        ...(fast.label ? { modelLabel: fast.label } : {}),
-        ...(fast.model ? { model: fast.model } : {}),
-        run: async (prompt, signal) => {
-          const res = await adapter.send({
-            prompt,
-            cwd: workspace.path,
-            executionMode: "ask",
-            workspaceName: workspace.name,
-            sideQuestion: true,
-            signal,
-            ...(fast.model ? { model: fast.model } : {}),
-            ...(fast.effort ? { effort: fast.effort } : {})
-          });
-          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}), response: res };
-        }
-      });
-      let model: string | undefined;
-      let effort: EffortLevel | undefined;
-      let modelLabel: string | undefined;
-      if (id === "claude") {
-        model = "sonnet";
-        effort = "medium";
-        modelLabel = catalog?.models.find((m) => m.id === "sonnet")?.label ?? "Sonnet";
-      } else {
-        // Antigravity keeps Luka's saved model; only the label is looked up.
-        const saved = catalog?.models.find((m) => m.id === catalog.selection?.model);
-        modelLabel = saved?.label;
-      }
-      const name = id === "claude" ? `Claude ${modelLabel}` : modelLabel ? `Antigravity (${modelLabel})` : "Antigravity";
-      runners.push({
-        id,
-        name,
-        ...(modelLabel ? { modelLabel } : {}),
-        run: async (prompt, signal) => {
-          const res = await adapter.send({
-            prompt,
-            cwd: workspace.path,
-            executionMode: "ask",
-            workspaceName: workspace.name,
-            sideQuestion: true,
-            signal,
-            ...(model ? { model } : {}),
-            ...(effort ? { effort } : {})
-          });
-          return { text: res.text ?? "", ...(res.error ? { error: res.error } : {}), response: res };
-        }
-      });
-    }
-    if (runners.length === 0) throw new HttpError(503, "No agent is available to tidy right now.");
-
-    const [rules, state, repoFiles] = await Promise.all([
-      store.readRules().catch(() => ""),
-      store.readState().catch(() => ""),
-      workspace.kind === "repo" ? listRepoFiles(workspace.path) : Promise.resolve([] as string[])
-    ]);
-    const recent = thread
-      ? db
-          .listMessages(thread.id)
-          .filter((m) => m.role === "user" || m.role === "assistant")
-          .slice(-6)
-          .map((m) => ({ role: m.role, content: m.content }))
-      : [];
-    const context = assembleTidyContext({ text, workspaceName: workspace.name, rules, state, repoFiles, thread: recent });
-
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new Error("timed out")), VOICE_TIDY_TIMEOUT_MS);
-    const onClientGone = () => abort.abort(new Error("cancelled"));
-    c.req.raw.signal?.addEventListener("abort", onClientGone, { once: true });
-    const startedAt = Date.now();
-    try {
-      const card =
-        givenCard ??
-        (
-          await extractIntentCard({
-            text,
-            ...(answers ? { answers } : {}),
-            runners: cardRunners,
-            signal: abort.signal,
-            onAttempt: (runner, result, durationMs) => {
-              db.recordAgentUsage({
-                agent: runner.id,
-                workspaceId: workspace.id,
-                threadId: thread?.id ?? null,
-                model: (runner as { model?: string }).model ?? null,
-                kind: "prompt_tidy_card",
-                response: result.response ?? result,
-                durationMs
-              });
-            }
-          })
-        ).card;
-      const outcome = await runPromptTidy({
-        text,
-        card,
-        context,
-        repoFiles,
-        ...(workspace.kind === "repo" ? { repoRoot: workspace.path } : {}),
-        ...(answers ? { answers } : {}),
-        skippedQuestions: body.skipQuestions === true,
-        runners,
-        signal: abort.signal,
-        onAttempt: (runner, result, durationMs) => {
-          db.recordAgentUsage({
-            agent: runner.id,
-            workspaceId: workspace.id,
-            threadId: thread?.id ?? null,
-            model: runner.id === "claude" ? "sonnet" : null,
-            kind: "prompt_tidy",
-            response: result.response ?? result,
-            durationMs
-          });
-        }
-      });
-      return c.json({ ...outcome, durationMs: Date.now() - startedAt });
-    } catch (err) {
-      if (abort.signal.aborted) {
-        const reason = abort.signal.reason instanceof Error ? abort.signal.reason.message : "";
-        throw new HttpError(reason === "timed out" ? 504 : 499, reason === "timed out"
-          ? "Tidy up took longer than 3 minutes and was stopped. Your text is unchanged."
-          : "Cancelled.");
-      }
-      const agent = err instanceof TidyFailure ? err.agent ?? "claude" : "claude";
-      const raw = err instanceof Error ? err.message : String(err);
-      throw new HttpError(502, friendlyBtwError(agent, raw).replace(", so the question was dropped", ""));
-    } finally {
-      clearTimeout(timer);
-      c.req.raw.signal?.removeEventListener("abort", onClientGone);
-    }
-  });
-
   /**
    * Tidy up v3 (ADR 0061), server side: one streamed call that only cleans Luka's words.
    * Events: `runner` (an attempt starts; earlier text is void), `delta` (cleaned words),
    * `trailer` (kind, ambition, refs, questions), `guard` (hits with the sentence to restore)
    * and `done` (the final text, timings and the log row's id). It fails open: when no runner
-   * answers, `done` carries his own text. The older `/api/prompt/tidy` is untouched.
+   * answers, `done` carries his own text. Voice notes use it too: a transcript lands raw in the
+   * box and is cleaned on the same press (decision 7).
    */
   app.post("/api/prompt/tidy/stream", async (c) => {
     const body = await readJsonBody<{ text?: string; workspaceId?: string; threadId?: string }>(c);
@@ -4775,6 +4542,8 @@ export function createAppServer(deps: AppServerDeps) {
     clientSendId?: string;
     observedQuestionId?: string | null;
     reply?: ReturnType<typeof validateQuestionReply>;
+    /** Tidy up's frame (ADR 0061): follows his words to the persona, never saved as his words. */
+    tidyFrame?: TidyFrameChoice | null;
   }) {
     const { workspace, store, thread, card, reply } = opts;
     const target = await resolveExecutionTarget({
@@ -4793,7 +4562,11 @@ export function createAppServer(deps: AppServerDeps) {
     const userMessage = thread
       ? reply
         ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId)
-        : db.addChatMessage({ threadId: thread.id, content: opts.prompt }, opts.observedQuestionId, opts.clientSendId)
+        : db.addChatMessage(
+            { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame) },
+            opts.observedQuestionId,
+            opts.clientSendId
+          )
       : null;
     if (thread) void threadNamer.schedule(thread.id);
     if (thread && reply) {
@@ -4817,6 +4590,7 @@ export function createAppServer(deps: AppServerDeps) {
       : null;
     return startPersonaRun({
       ...opts,
+      prompt: withTidyFrame(opts.prompt, opts.tidyFrame),
       cwd: target.cwd,
       priorMessages,
       baton,
@@ -7798,7 +7572,10 @@ export function createAppServer(deps: AppServerDeps) {
       throw new HttpError(404, "No stopped turn here");
     }
     const usage = failed.metadata.usage as { cooldownUntil?: string; code?: unknown } | undefined;
-    const request = messages.slice(0, index).findLast((message) => message.role === "user")?.content.trim() ?? "";
+    const asked = messages.slice(0, index).findLast((message) => message.role === "user");
+    const words = asked?.content.trim() ?? "";
+    // Sent again as it was sent: his words, then the frame Tidy up added.
+    const request = words ? withTidyFrame(words, coerceTidyFrameChoice(asked?.metadata?.tidyFrame)) : "";
     const found = deps.accounts?.wallRows(agent) ?? null;
     const now = Date.now();
     const reading = wallReading({
