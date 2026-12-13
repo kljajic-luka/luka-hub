@@ -2,6 +2,10 @@
 
 Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 decision 14, ledger B13). Newest moves on top; each block keeps the lessons word for word.
 
+## 2026-12-13 (moved by the keep-warm smoke tests)
+
+- 2026-12-11: A policy module drafted in the scratchpad with tests that were never run had three wrong expectations when first run → run a draft's tests before describing it as ready, and never list an unrun test as prepared work.
+
 ## 2026-12-13 (moved by Tidy up slice 2)
 
 - 2026-12-11: B2's ledger row went `partial` without a "Missing: …" sentence; the targeted test run (`research.test.ts`) passed but CI's `researchLibrary.test.ts` failed → after any ledger edit run the whole `npm test` (or `node ops/qa/checks.mjs`), not a guessed test file.
