@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { connect, findChrome, launchChrome } from "../cdp.mjs";
 import { bootHub, ensureBuild } from "../hub.mjs";
+import { liveReview } from "./live-review.mjs";
 
 const badge = 'button[title^="Review "][title*=" changed file"]';
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "changes-repro-"));
@@ -84,6 +85,8 @@ function observe(ids) {
       const row = snap.files[i];
       if (!row || el.dataset.reviewFile !== sides[scope] + row.path || el.dataset.bodyKey !== row.bodyKey) return fail("wrong row");
       const counts = [...el.querySelectorAll("button[aria-expanded] .tabular-nums span")].map(e => Number(e.textContent.slice(1)));
+      // A file without line counts (renamed, binary, protected) says so in their place.
+      if (row.label) counts.splice(0, 2, ...(el.textContent.includes(row.label) ? [row.additions, row.deletions] : []));
       if (counts[0] !== row.additions || counts[1] !== row.deletions) fail("row counts");
       sums[0] += counts[0]; sums[1] += counts[1];
       const added = [...el.querySelectorAll("[data-kind=add]")];
@@ -114,7 +117,12 @@ function observe(ids) {
     if (url.pathname === "/api/git/body") {
       stats.bodies++;
       const key = url.searchParams.get("key");
-      if (!document.querySelector(`[data-body-key="${key}"] [aria-expanded=true]`)) stats.folded++;
+      // An open row's next lines are loaded just before its new counts are shown, so match its file.
+      const open = new Set([...document.querySelectorAll("[data-review-file] [aria-expanded=true], [data-craft=review-screen]")]
+        .map(e => (e.dataset.file ?? e.closest("[data-review-file]").dataset.reviewFile).replace(/^\w+:/, "")));
+      const rows = [...pubs.values()].flatMap(p => [p.uncommitted, p.thread?.view, p.thread?.preview, p.last?.view, p.branch?.view]
+        .flatMap(v => [...v?.files ?? [], ...v?.staged ?? [], ...v?.work ?? []]));
+      if (!rows.some(r => r.bodyKey === key && open.has(r.path))) stats.folded++;
       if (window.delayBody) {
         window.delayBody = false;
         const response = await original(args[0], { ...args[1], signal: undefined });
@@ -132,7 +140,16 @@ function observe(ids) {
       args[1] = { ...args[1], signal: undefined };
     }
     const start = now();
+    stats.asked = (stats.asked ?? 0) + 1;
     const response = await original(...args);
+    // The same publication again: the page keeps the one it has.
+    if (response.status === 304) {
+      const event = { checkout, start, received: now(), same: true, held };
+      stats.events.push(event);
+      if (held) await new Promise(r => window.release = r);
+      event.delivered = now();
+      return response;
+    }
     const data = await response.clone().json();
     if (!response.ok || data.threadId !== thread || (thread && data.uncommitted && !data.uncommitted.worktreePath?.endsWith("/" + thread))) {
       fail("response"); return response;
@@ -583,6 +600,7 @@ try {
   const only = process.argv[2];
   for (const name of ["commit", "switch", "cancel", "newline", "mixed"]) if (!only || only === name) await run(browser, name, path.join(scratch, name));
   if (!only || only === "history") await history(browser, path.join(scratch, "history"));
+  if (!only || only === "live") await liveReview(browser, path.join(scratch, "live"), { observe, helpers, truth });
 } finally {
   await browser?.shutdown();
   browser?.close();

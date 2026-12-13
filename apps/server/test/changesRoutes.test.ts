@@ -280,4 +280,42 @@ describe("one writer per folder", () => {
     while (!out.text.includes("ran") && Date.now() < until) out = await hub.call(`/api/commands/${command.id}/output?after=0&wait=1000`);
     expect(out.text).toContain("ran");
   });
+
+  it("tells an open page about an edit, answers the same state cheaply and keeps its captures", async () => {
+    const hub = await boot(undefined, { changesWatch: { quietMs: 20, gapMs: 50, lingerMs: 100 } });
+    const id = await thread(hub);
+    hub.claude.work = async (req) => { await fs.writeFile(path.join(req.cwd!, "a.ts"), "export const a = 2;\n"); };
+    await hub.call("/api/chat", { threadId: id, prompt: "First" });
+    const cwd = hub.db.getThread(id)!.worktreePath!;
+    const stop = new AbortController();
+    const res = await fetch(`${hub.url}/api/git/changes/stream?threadId=${id}`, { signal: stop.signal });
+    const reader = res.body!.getReader();
+    let text = "";
+    const heard = async (event: string, from = 0) => {
+      while (!text.slice(from).includes(`event: ${event}`)) text += new TextDecoder().decode((await reader.read()).value);
+    };
+    await heard("hello");
+    const url = `${hub.url}/api/git/changes?threadId=${id}`;
+    const first = await fetch(url);
+    const before = await first.json();
+    expect(first.headers.get("x-changes-mark")).toMatch(/:\d+$/);
+    const same = await fetch(url, { headers: { "if-none-match": first.headers.get("etag")! } });
+    expect([same.status, await same.text()]).toEqual([304, ""]);
+
+    const at = text.length;
+    await fs.writeFile(path.join(cwd, "b.ts"), "export const b = 2;\n");
+    await heard("git_dirty", at);
+    const after = await changes(hub, id);
+    expect(paths(after.uncommitted)).toEqual(truth(cwd, "HEAD"));
+    expect(after.revision).toBeGreaterThan(before.revision);
+
+    // The page still shows the older publication, so its captures are still readable.
+    const held = [before.uncommitted.id, "never-existed"];
+    expect(await hub.call("/api/git/changes/hold", { client: "page", ids: held })).toEqual({ missing: ["never-existed"] });
+    const row = before.uncommitted.files[0];
+    expect((await hub.call(`/api/git/body?threadId=${id}&id=${before.uncommitted.id}&key=${row.bodyKey}`)).diff).toContain("+export const a = 2;");
+    await expect(hub.call("/api/git/changes/hold", { ids: [] })).rejects.toMatchObject({ status: 400 });
+    stop.abort();
+    await reader.cancel().catch(() => undefined);
+  });
 });

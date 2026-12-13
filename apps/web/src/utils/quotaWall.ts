@@ -75,6 +75,15 @@ export function wallTarget(opts: {
   return ranked[0] ?? null;
 }
 
+/**
+ * `wallTarget` with today's accounts and engines filled in. It is made out here, not in `App`,
+ * because a callback memoized there keeps that whole render alive, and two that renew in turn
+ * keep every render before them.
+ */
+export function wallTargetFor(accounts: AccountSnapshot[] | null, agents: readonly { id: string; available: boolean }[] | undefined) {
+  return (from: string) => wallTarget({ from, accounts, isAvailable: (id) => agents?.find((a) => a.id === id)?.available ?? false });
+}
+
 export type WallAction =
   | { id: "continue"; label: string; primary: boolean; agent: AccountAgentId; prompt: string }
   | { id: "retry"; label: string; primary: boolean; agent: AccountAgentId; prompt: string }

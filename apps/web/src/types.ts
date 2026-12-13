@@ -1844,6 +1844,8 @@ export interface ChangesPublication {
   revision: number;
   capturedAt: number;
   error: string | null;
+  /** The error is a lost race with a writer: what is on screen stays, and the next try follows. */
+  raced?: boolean;
   uncommitted: Uncommitted | null;
   thread: ThreadScope | null;
   last: TurnScope | null;

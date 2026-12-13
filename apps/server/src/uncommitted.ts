@@ -179,7 +179,16 @@ interface Lease {
   expires: number;
   readers: number;
   capturedAt: number;
+  /** Pages that show this capture. Each keeps it readable until its own time runs out. */
+  holders?: Map<string, { until: number; parked: boolean }>;
 }
+
+/** A replaced capture stays this long for a request already on its way. */
+const SUPERSEDED = 10_000;
+/** The longest a page may ask for while it is in the background. */
+export const PARKED_MS = 15 * 60_000;
+/** When a capture may go: its own lease, or the last page that still shows it. */
+const until = (l: Lease) => Math.max(l.expires, ...[...l.holders?.values() ?? []].map(h => h.until));
 
 /** Capture folders this process is using. Two services in one process never sweep each other. */
 const mine = new Set<string>();
@@ -239,7 +248,10 @@ export class Reviews {
   /** Settles once startup recovery has finished. */
   settled() { return this.ready; }
   has(dir: string) { return this.pinned.has(dir); }
-  storage() { return { pinned: this.pinned.size, pinnedBytes: this.pinnedBytes, leasedBytes: this.reserved, budget: this.historyBudget }; }
+  storage() {
+    return { pinned: this.pinned.size, pinnedBytes: this.pinnedBytes, leasedBytes: this.reserved, budget: this.historyBudget,
+      leases: this.leases.size, held: [...this.leases.values()].filter(l => l.holders?.size).length };
+  }
 
   /** Keep a capture past its lease. False when the history budget has no room for it. */
   async pin(dir: string, frozen: Frozen): Promise<boolean> {
@@ -299,8 +311,46 @@ export class Reviews {
     return { id, frozen, capturedAt: 0 };
   }
 
-  private sweepLater() {
-    setTimeout(() => void this.collect(), this.ttl + 1).unref();
+  private sweepLater(ms = this.ttl) {
+    setTimeout(() => void this.collect(), ms + 1).unref();
+  }
+
+  /**
+   * Keep exactly these captures readable for one page (ADR 0058, slice 4), and let go of the ones
+   * it held before. A page in the background asks once for longer. Returns the ids already gone.
+   */
+  hold(client: string, ids: string[], parked = false): string[] {
+    const ms = parked ? PARKED_MS : this.ttl;
+    const wanted = new Set(ids);
+    for (const [id, lease] of this.leases) {
+      if (wanted.has(id) && until(lease) > Date.now()) {
+        (lease.holders ??= new Map()).set(client, { until: Date.now() + ms, parked });
+        wanted.delete(id);
+      } else lease.holders?.delete(client);
+    }
+    this.sweepLater(ids.length ? ms : 0);
+    return [...wanted];
+  }
+
+  /** Serve the same captures again: false when one of them is already gone. */
+  renew(ids: string[]): boolean {
+    const leases = ids.map(id => this.leases.get(id));
+    if (leases.some(l => !l || until(l) <= Date.now())) return false;
+    for (const lease of leases) lease!.expires = Math.max(lease!.expires, Date.now() + this.ttl);
+    this.sweepLater();
+    return true;
+  }
+
+  /** Under pressure a page in the background gives way to one somebody is looking at. */
+  private async unpark(): Promise<boolean> {
+    const now = Date.now();
+    const parked = [...this.leases.values()]
+      .filter(l => !l.readers && l.expires <= now && l.holders?.size && [...l.holders.values()].every(h => h.parked || h.until <= now))
+      .sort((a, b) => until(a) - until(b))[0];
+    if (!parked) return false;
+    parked.holders = undefined;
+    await this.collect();
+    return true;
   }
 
   /** Forget this process's hold on every folder, as a restart would. */
@@ -342,7 +392,8 @@ export class Reviews {
   async collect(now = Date.now()) {
     for (const [id, undo] of this.undos) if (undo.expires <= now) this.undos.delete(id);
     for (const [id, lease] of this.leases) {
-      if (lease.readers || lease.expires > now) continue;
+      for (const [client, h] of lease.holders ?? []) if (h.until <= now) lease.holders!.delete(client);
+      if (lease.readers || until(lease) > now) continue;
       this.leases.delete(id);
       if (this.pinned.has(lease.dir) || [...this.leases.values()].some(l => l.dir === lease.dir)) continue;
       await this.drop(lease.dir);
@@ -374,6 +425,7 @@ export class Reviews {
     // A running capture gives its reservation back within moments, so a quick thread switch waits
     // for it. Without one running, the pool is full of open reviews and only time frees it.
     while (this.jobs >= 3 || this.reserved + reserve > this.budget || this.leases.size + this.jobs >= 64) {
+      if (!this.jobs && await this.unpark()) continue;
       if (!this.jobs || this.waiting.length >= 32) throw limited();
       await new Promise<void>((resolve) => this.waiting.push(resolve));
     }
@@ -390,7 +442,7 @@ export class Reviews {
       if (!retain) return { dir, frozen, id: "", revision: 0, capturedAt: Date.now() };
       for (const [id, existing] of [...this.leases].reverse()) {
         if (existing.owner !== owner(s)) continue;
-        if (sameView(existing.frozen, frozen) && existing.expires > Date.now()) {
+        if (sameView(existing.frozen, frozen) && until(existing) > Date.now()) {
           existing.expires = Date.now() + this.ttl;
           this.sweepLater();
           return { ...existing, id };
@@ -401,6 +453,11 @@ export class Reviews {
       const lease = { dir, frozen, owner: owner(s), thread: threadKey(s), revision: ++revision, capturedAt: Date.now(),
         readers: 0, expires: Date.now() + this.ttl };
       kept = frozen.bytes;
+      // Live updates replace captures quickly. Only pages that still show an old one keep it.
+      for (const old of this.leases.values()) {
+        if (old.owner === lease.owner) old.expires = Math.min(old.expires, Date.now() + SUPERSEDED);
+      }
+      this.sweepLater(Math.min(SUPERSEDED, this.ttl));
       this.leases.set(id, lease);
       this.sweepLater();
       return { ...lease, id };
@@ -452,7 +509,7 @@ export class Reviews {
     const row = f && [...f.files, ...f.staged, ...f.work, ...Object.values(f.scopes).flatMap(c => c.files ?? [])].find(r => r.bodyKey === key);
     const past = row && historical(row.side) ? row.side : null;
     // Frozen history belongs to its thread. Live rows also belong to the exact checkout.
-    if (!lease || !f || lease.expires <= Date.now() || (past ? lease.thread !== threadKey(s) : lease.owner !== owner(s))) {
+    if (!lease || !f || until(lease) <= Date.now() || (past ? lease.thread !== threadKey(s) : lease.owner !== owner(s))) {
       throw new GitError(410, "Review expired. Reload Changes.");
     }
     if (!row) throw changed();
@@ -481,7 +538,7 @@ export class Reviews {
     } finally {
       this.jobs--;
       lease.readers--;
-      if (lease.expires <= Date.now()) await this.collect();
+      if (until(lease) <= Date.now()) await this.collect();
     }
   }
 
@@ -492,7 +549,7 @@ export class Reviews {
 
   async guard(s: Selection, id: string) {
     const lease = this.leases.get(id);
-    if (!lease || lease.owner !== owner(s) || lease.expires <= Date.now() ||
+    if (!lease || lease.owner !== owner(s) || until(lease) <= Date.now() ||
         (await this.capture(s, false)).frozen.stamp !== lease.frozen.stamp) throw changed();
   }
 
