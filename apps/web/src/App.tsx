@@ -243,10 +243,13 @@ import { laneLabel, seenIds, steerCopy } from "./utils/autoRunSupervisor.ts";
 import { getResumableThreads } from "./utils/resumableThreads.ts";
 import {
   TIDY_IDLE,
+  addTidyRefs,
   createTidyStream,
+  dropTidyRef,
   failTidy,
   finishTidy,
   isTidyShortcut,
+  pickTidyRef,
   placeTidyChipAtEnd,
   restoreTidyChip,
   seeTidyChip,
@@ -325,8 +328,9 @@ type QueuedPrompt = {
   agent: string;
   persona?: string;
   threadId: string;
-  /** Tidy up's frame for this message (ADR 0061). */
+  /** Tidy up's frame for this message (ADR 0061), and how it read when he pressed Send. */
   tidyFrame?: TidyFrameChoice;
+  tidyFrameShown?: string;
   paused?: boolean;
   unconfirmed?: boolean;
 } & HandoffOptions;
@@ -2032,7 +2036,8 @@ export function App() {
       tidyCaretRef.current = el ? { start: el.selectionStart, end: el.selectionEnd } : null;
       setTidyStream(stream);
       setTidy(state);
-      const isCurrent = () => tidyRef.current === state && !abort.signal.aborted;
+      // The state gains the files he named while it streams, so the run is told apart by its press.
+      const isCurrent = () => !abort.signal.aborted && tidyRef.current.phase === "streaming" && tidyRef.current.startedAt === state.startedAt;
       let trailer: TidyTrailer | null = null;
       let hits: TidyGuardHit[] = [];
       let done: TidyDone | null = null;
@@ -2044,6 +2049,7 @@ export function App() {
           if (!isCurrent()) return;
           if (ev.event === "runner") stream.reset();
           else if (ev.event === "delta") stream.append(ev.data.text);
+          else if (ev.event === "refs") setTidy(addTidyRefs(tidyRef.current, ev.data));
           else if (ev.event === "trailer") trailer = ev.data;
           else if (ev.event === "guard") hits = ev.data.hits;
           else if (ev.event === "done") {
@@ -2053,7 +2059,7 @@ export function App() {
         }
         if (!isCurrent()) return;
         if (!done) {
-          setTidy(failTidy(state, "The connection dropped before Tidy up finished. Your text is unchanged."));
+          setTidy(failTidy(tidyRef.current, "The connection dropped before Tidy up finished. Your text is unchanged."));
           return;
         }
         // The end can arrive in the same moment as the last words. They are painted first and
@@ -2064,7 +2070,7 @@ export function App() {
           await Promise.race([painted, new Promise((resolve) => setTimeout(resolve, 120))]);
           if (!isCurrent()) return;
         }
-        const next = finishTidy(state, draftsByThreadRef.current[key] ?? "", { done, trailer, hits });
+        const next = finishTidy(tidyRef.current, draftsByThreadRef.current[key] ?? "", { done, trailer, hits });
         // One commit: the last streamed frame goes and the final text is in the field.
         if (next.prompt !== undefined) tidyLandScrollRef.current = document.querySelector("[data-tidy-stream]")?.scrollTop ?? null;
         setTidy(next.state);
@@ -2075,7 +2081,7 @@ export function App() {
         if (next.state.phase === "done") hapticFor("tidy");
       } catch (err) {
         if (!isCurrent()) return;
-        setTidy(failTidy(state, `${err instanceof Error ? err.message : "Something went wrong."} Your text is unchanged.`));
+        setTidy(failTidy(tidyRef.current, `${err instanceof Error ? err.message : "Something went wrong."} Your text is unchanged.`));
       } finally {
         stream.close();
         if (tidyAbortRef.current === abort) tidyAbortRef.current = null;
@@ -2138,6 +2144,11 @@ export function App() {
   }, [setTidy, setPromptForKey, placeTidyCaret]);
 
   const handleTidyFrame = useCallback((frame: Partial<TidyFrame>) => setTidy(setTidyFrame(tidyRef.current, frame)), [setTidy]);
+  const handleDropTidyRef = useCallback((id: string) => setTidy(dropTidyRef(tidyRef.current, id)), [setTidy]);
+  const handlePickTidyRef = useCallback(
+    (from: { choice: string } | { superseded: string }, path: string) => setTidy(pickTidyRef(tidyRef.current, from, path)),
+    [setTidy]
+  );
 
   const applyTidyChip = useCallback(
     (change: (state: TidyFinished, text: string) => { state: TidyState; prompt?: string; needsPlace?: true }): "done" | "place" => {
@@ -2493,6 +2504,8 @@ export function App() {
       switchAgent?: boolean;
       /** Tidy up's frame: the choice goes to the server, which adds the lines (ADR 0061). */
       tidyFrame?: TidyFrameChoice;
+      /** The same lines, to show under his words until the server's copy arrives. */
+      tidyFrameShown?: string;
     } & HandoffOptions): Promise<{ text: string; error?: string }> => {
       if (runsByThreadRef.current[opts.threadId]) {
         const msg = "This thread already has an active run in progress.";
@@ -2515,7 +2528,7 @@ export function App() {
         role: "user",
         agent: "luka",
         content: opts.promptText,
-        metadata: opts.tidyFrame ? { tidyFrame: { ...opts.tidyFrame, text: tidyFrameText(opts.tidyFrame) } } : null,
+        metadata: opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : null,
         createdAt: new Date().toISOString()
       };
       const assistantId = `local-a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -3044,6 +3057,7 @@ export function App() {
       mode: ThreadMode;
       explicitTarget?: boolean;
       tidyFrame?: TidyFrameChoice;
+      tidyFrameShown?: string;
     }) => {
       await runStreamingTurn(opts);
     },
@@ -3075,6 +3089,7 @@ export function App() {
         handoffIntent: item.handoffIntent,
         handoffOverrideMarkdown: item.handoffOverrideMarkdown,
         tidyFrame: item.tidyFrame,
+        tidyFrameShown: item.tidyFrameShown,
         threadId,
         workspaceId: thread.workspaceId,
         mode: thread.mode,
@@ -3145,7 +3160,19 @@ export function App() {
     // Send never waits for Tidy up: mid-stream it sends his own text and drops the call.
     const tidyNow = tidyRef.current.phase !== "idle" && tidyRef.current.key === draftKey ? tidyRef.current : null;
     const tidied = tidyNow?.phase === "done" ? tidyNow : null;
-    const tidyFrame = (tidied?.showing === "tidied" && tidyFrameChoice(tidied.frame)) || undefined;
+    // What goes with his words is what the row shows: the frame on a tidied text, or, before the
+    // words landed (or after a failure), the files he named outright.
+    const named = tidyNow?.phase === "streaming" || tidyNow?.phase === "failed" ? tidyNow.refs : undefined;
+    const sentFrame: TidyFrame | null = tidied
+      ? tidied.showing === "tidied"
+        ? tidied.frame
+        : null
+      : named?.refs.length
+        ? { kind: "unknown", ambition: "solid" }
+        : null;
+    const sentRefs = tidied?.refs ?? named;
+    const tidyFrame = (sentFrame && tidyFrameChoice(sentFrame, sentRefs)) || undefined;
+    const tidyFrameShown = tidyFrame && sentFrame ? tidyFrameText(sentFrame, sentRefs, selectedAgent) : undefined;
     const reportTidied = () => {
       if (tidied?.runId) void reportTidyOutcome(tidied.runId, tidyOutcome(tidied, trimmed));
     };
@@ -3175,7 +3202,7 @@ export function App() {
         agent: selectedAgent,
         persona: turnPersonaFor(selectedAgent, selectedPersona),
         threadId: currentThread.id,
-        ...(tidyFrame ? { tidyFrame } : {}),
+        ...(tidyFrame ? { tidyFrame, tidyFrameShown } : {}),
         ...handoffOptions
       };
       reportTidied();
@@ -3249,6 +3276,7 @@ export function App() {
         workspaceId: thread.workspaceId,
         mode: thread.mode,
         tidyFrame,
+        tidyFrameShown,
         ...handoffOptions,
         onAccepted: () => {
           accepted = true;
@@ -4190,6 +4218,7 @@ export function App() {
         ...(personaRetry ? { persona: personaRetry.persona, explicitTarget: true } : {}),
         // The same request: his words, with the frame Tidy up added to them.
         tidyFrame: coerceTidyFrameChoice(prevUser?.metadata?.tidyFrame) ?? undefined,
+        tidyFrameShown: (prevUser?.metadata?.tidyFrame as { text?: string } | undefined)?.text,
         threadId: targetThread.id,
         workspaceId: targetThread.workspaceId,
         mode: targetThread.mode
@@ -4504,6 +4533,9 @@ export function App() {
     current: prompt,
     // A steer to an autonomous run goes as plain words, so there is no frame to offer.
     withFrame: !activeThread?.autoRunId,
+    agent: selectedAgent,
+    onDropRef: handleDropTidyRef,
+    onPickRef: handlePickTidyRef,
     onCancel: handleCancelTidy,
     onRetry: handleRetryTidy,
     onDismiss: handleDismissTidy,

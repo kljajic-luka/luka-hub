@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { AlertTriangle, Check, ChevronDown, Loader2, X } from "lucide-react";
+import { AlertTriangle, Archive, Check, ChevronDown, CircleHelp, FileText, Loader2, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   TIDY_AMBITIONS,
@@ -7,14 +7,21 @@ import {
   TIDY_SPINNER_AFTER_MS,
   tidyChipLayout,
   tidyChipText,
+  tidyChipWantsTap,
   tidyDiff,
   tidyDiffCounts,
   tidyFrameChipLabel,
   tidyFrameText,
+  NO_TIDY_REFS,
   type TidyChip,
   type TidyFinished,
   type TidyFrame,
+  type TidyRefChip,
+  type TidyRefChoice,
+  type TidyRefs,
+  type TidyRowChip,
   type TidyState,
+  type TidySupersededChip,
   type TidyStream,
   type TidyStreaming
 } from "../../utils/promptTidy.ts";
@@ -25,8 +32,9 @@ import { tidyKindLabel } from "@luka-ai-hub/core/tidyFrame";
  * The frame row of Tidy up v3 (ADR 0061 decision 5): one row under the box. While the words
  * stream it is one status line with Cancel. Afterwards it holds what code added and what the
  * guard found, as chips Luka can change with one tap: the kind chip (with the exact text that
- * will follow his words), the guard chips (Restore puts his sentence back), then the
- * Original and Tidied switch, Show changes and Undo. Nothing here blocks Send.
+ * will follow his words), the guard chips (Restore puts his sentence back), the files he
+ * pointed at ("Which one?", a replaced record, a reference with an x), then the Original and
+ * Tidied switch, Show changes and Undo. Nothing here blocks Send.
  */
 export interface TidyRowProps {
   state: Exclude<TidyState, { phase: "idle" }>;
@@ -38,6 +46,12 @@ export interface TidyRowProps {
   placement?: "card" | "dock";
   /** False where no frame is sent (steering an autonomous run): no kind chip then. */
   withFrame: boolean;
+  /** The agent the send goes to: the frame is shaped for it. */
+  agent?: string;
+  /** The x on a reference, a replaced record or a "Which one?". */
+  onDropRef: (id: string) => void;
+  /** His pick for "Which one?", or the newer record for a replaced one. */
+  onPickRef: (from: { choice: string } | { superseded: string }, path: string) => void;
   onCancel: () => void;
   onRetry: () => void;
   onDismiss: () => void;
@@ -69,11 +83,12 @@ export function TidyRow(props: TidyRowProps) {
       <div className="list-item-body">
         <div data-craft="tidy-row" data-phase={state.phase} className="tidy-row">
           {state.phase === "streaming" ? (
-            <Cleaning state={state} stream={props.stream} onCancel={props.onCancel} />
+            <Cleaning state={state} stream={props.stream} onCancel={props.onCancel} onDropRef={props.withFrame ? props.onDropRef : null} />
           ) : state.phase === "failed" ? (
             <div key="failed" className="tidy-settle flex min-w-0 flex-1 items-center gap-2">
               <AlertTriangle aria-hidden className="h-3.5 w-3.5 shrink-0 text-attention" />
               <span className="min-w-0 flex-1 text-meta text-fg-2">{state.message}</span>
+              {props.withFrame && <NamedRefs refs={state.refs} onDropRef={props.onDropRef} />}
               <button type="button" {...KEEPS_TYPING} className={quiet} onClick={props.onRetry}>
                 Retry
               </button>
@@ -90,7 +105,7 @@ export function TidyRow(props: TidyRowProps) {
   );
 }
 
-function Cleaning({ state, stream, onCancel }: { state: TidyStreaming; stream: TidyStream | null; onCancel: () => void }) {
+function Cleaning({ state, stream, onCancel, onDropRef }: { state: TidyStreaming; stream: TidyStream | null; onCancel: () => void; onDropRef: ((id: string) => void) | null }) {
   const hasWords = useSyncExternalStore(
     (listener) => stream?.subscribe(listener) ?? (() => undefined),
     () => Boolean(stream?.get().cleaned),
@@ -108,6 +123,7 @@ function Cleaning({ state, stream, onCancel }: { state: TidyStreaming; stream: T
         {slow && !hasWords && <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-fg-3" />}
         Cleaning
       </span>
+      {onDropRef && <NamedRefs refs={state.refs} onDropRef={onDropRef} />}
       <button type="button" {...KEEPS_TYPING} className={quiet} onClick={onCancel} aria-keyshortcuts="Escape" title="Cancel: your text comes back exactly (Esc)">
         Cancel
         <span aria-hidden className="kbd hidden sm:inline-flex">
@@ -130,19 +146,26 @@ function Finished(props: TidyRowProps & { state: TidyFinished }) {
     setChangesOpen(true);
     if (chipId) props.onSeen(chipId);
   };
+  const actions: ChipActions = {
+    onRestore: props.onRestore,
+    onPlaceAtEnd: props.onPlaceAtEnd,
+    onShowChanges: showChanges,
+    onDropRef: props.onDropRef,
+    onPickRef: props.onPickRef
+  };
 
   return (
     <>
       <div ref={lineRef} key="chips" className="tidy-chips tidy-settle" data-tidy-chips>
         {tidied ? (
           <>
-            {props.withFrame && <KindChip frame={state.frame} onFrame={props.onFrame} />}
-            {shown.map((chip, i) => (
-              <GuardChip key={chip.id} chip={chip} index={i + 1} shrinks={shown.length === 1} onRestore={props.onRestore} onPlaceAtEnd={props.onPlaceAtEnd} onShowChanges={showChanges} />
-            ))}
-            {rest.length > 0 && (
-              <FoldedChips chips={rest} index={shown.length + 1} onRestore={props.onRestore} onPlaceAtEnd={props.onPlaceAtEnd} onShowChanges={showChanges} />
-            )}
+            {props.withFrame && <KindChip frame={state.frame} refs={state.refs} agent={props.agent} onFrame={props.onFrame} />}
+            {shown
+              .filter((c) => props.withFrame || c.type === "guard")
+              .map((c, i) => (
+                <RowChip key={c.id} item={c} index={i + 1} shrinks={shown.length === 1} {...actions} />
+              ))}
+            {rest.length > 0 && <FoldedChips chips={rest} index={shown.length + 1} {...actions} />}
           </>
         ) : (
           <span className="truncate px-1 text-meta text-fg-3">
@@ -188,7 +211,7 @@ const MORE_WIDTH = 36;
  * says nothing. The first one always shows, with a shorter label if it must: it is the one
  * that matters most. Runs before paint, and again when the composer changes width.
  */
-function useFittingChips(chips: readonly TidyChip[], foldsAlready: boolean, redo: string) {
+function useFittingChips(chips: readonly { id: string }[], foldsAlready: boolean, redo: string) {
   const lineRef = useRef<HTMLDivElement | null>(null);
   const widths = useRef(new Map<string, number>());
   const ids = chips.map((c) => c.id).join(" ");
@@ -232,9 +255,9 @@ const KIND_HELP: Record<(typeof TIDY_MODES)[number], string> = {
   review: "Findings, no edits"
 };
 
-function KindChip({ frame, onFrame }: { frame: TidyFrame; onFrame: (frame: Partial<TidyFrame>) => void }) {
+function KindChip({ frame, refs, agent, onFrame }: { frame: TidyFrame; refs: TidyRefs; agent?: string; onFrame: (frame: Partial<TidyFrame>) => void }) {
   const asks = frame.kind === "unknown";
-  const text = tidyFrameText(frame);
+  const text = tidyFrameText(frame, refs, agent);
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -311,12 +334,160 @@ function KindChip({ frame, onFrame }: { frame: TidyFrame; onFrame: (frame: Parti
   );
 }
 
-/* ---------- Guard chips ---------- */
+/* ---------- Guard and reference chips ---------- */
 
 interface ChipActions {
   onRestore: (chipId: string) => "done" | "place";
   onPlaceAtEnd: (chipId: string) => void;
   onShowChanges: (chipId?: string) => void;
+  onDropRef: (id: string) => void;
+  onPickRef: (from: { choice: string } | { superseded: string }, path: string) => void;
+}
+
+/** What names a reference chip when it is read out or hovered. */
+const refName = (ref: TidyRefChip) => (ref.title && ref.title !== ref.label ? `${ref.label}: ${ref.title}` : ref.label);
+
+function RowChip({ item: entry, index, shrinks, ...actions }: { item: TidyRowChip; index: number; shrinks: boolean } & ChipActions) {
+  if (entry.type === "guard") return <GuardChip chip={entry.chip} index={index} shrinks={shrinks} {...actions} />;
+  if (entry.type === "choice") return <ChoiceChip id={entry.id} choice={entry.choice} index={index} shrinks={shrinks} {...actions} />;
+  if (entry.type === "superseded") return <SupersededChip id={entry.id} replaced={entry.ref} index={index} shrinks={shrinks} {...actions} />;
+  return <RefChip id={entry.id} reference={entry.ref} index={index} shrinks={shrinks} onDropRef={actions.onDropRef} />;
+}
+
+/** A reference that will be sent: its name, and a tap takes it off. */
+function RefChip({ id, reference, index, shrinks, onDropRef }: { id: string; reference: TidyRefChip; index: number; shrinks: boolean; onDropRef: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      {...KEEPS_TYPING}
+      data-tidy-ref={reference.path}
+      data-chip-id={id}
+      data-shrinks={shrinks || undefined}
+      className="tidy-chip hit-44"
+      style={item(index)}
+      title={`${reference.path}. Sent with your words. Tap to leave it out.`}
+      aria-label={`Remove reference ${refName(reference)}`}
+      onClick={() => onDropRef(reference.path)}
+    >
+      <FileText aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+      <span className="truncate">{reference.label}</span>
+      <X aria-hidden className="h-3 w-3 shrink-0 opacity-60" />
+    </button>
+  );
+}
+
+/** Code's own hits while the words stream and after a failure: at most two fit next to the status. */
+function NamedRefs({ refs, onDropRef }: { refs: TidyRefs | undefined; onDropRef: (id: string) => void }) {
+  const named = (refs ?? NO_TIDY_REFS).refs;
+  if (!named.length) return null;
+  return (
+    <span className="tidy-named" data-tidy-named>
+      {named.slice(0, 2).map((ref, i) => (
+        <RefChip key={ref.path} id={`r:${ref.path}`} reference={ref} index={i} shrinks onDropRef={onDropRef} />
+      ))}
+    </span>
+  );
+}
+
+function ChoiceOptions({ choice, onPick, onNone }: { choice: TidyRefChoice; onPick: (path: string) => void; onNone: () => void }) {
+  return (
+    <>
+      <p className="menu-label">Which one did you mean by “{choice.said.length > 40 ? `${choice.said.slice(0, 39)}…` : choice.said}”?</p>
+      {choice.options.map((option) => (
+        <button key={option.path} type="button" {...KEEPS_TYPING} data-tidy-option={option.path} className="menu-item !min-h-11" onClick={() => onPick(option.path)}>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-ui text-fg">{refName(option)}</span>
+            <span className="block truncate text-caption text-fg-3">{option.path}</span>
+          </span>
+        </button>
+      ))}
+      <button type="button" {...KEEPS_TYPING} className="menu-item !min-h-11" onClick={onNone}>
+        <span className="min-w-0 flex-1 text-ui text-fg">Neither</span>
+      </button>
+    </>
+  );
+}
+
+function ChoiceChip({ id, choice, index, shrinks, onPickRef, onDropRef }: { id: string; choice: TidyRefChoice; index: number; shrinks: boolean } & ChipActions) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button type="button" data-tidy-choice data-chip-id={id} data-shrinks={shrinks || undefined} data-tone="attention" className="tidy-chip hit-44" style={item(index)} title={`Two or more files answer “${choice.said}”. Tap to pick one.`}>
+          <CircleHelp aria-hidden className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Which one?</span>
+          <ChevronDown aria-hidden className="h-3 w-3 shrink-0 opacity-60" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className={`${menu} w-[min(26rem,calc(100vw-24px))]`} data-tidy-choice-menu>
+          <ChoiceOptions
+            choice={choice}
+            onPick={(path) => {
+              setOpen(false);
+              onPickRef({ choice: choice.id }, path);
+            }}
+            onNone={() => {
+              setOpen(false);
+              onDropRef(choice.id);
+            }}
+          />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function SupersededDetail({ replaced, onPick, onDismiss }: { replaced: TidySupersededChip; onPick: (path: string) => void; onDismiss: () => void }) {
+  const newer = replaced.by;
+  return (
+    <div className="p-3">
+      <p className="text-meta font-semibold text-fg">{refName(replaced)}</p>
+      <p className="mt-1 text-meta text-fg-3">
+        {newer ? `Replaced by ${refName(newer)}, so it is not sent.` : "Marked as replaced, so it is not sent."}
+      </p>
+      <p className="mt-1 truncate text-caption text-fg-3">{replaced.path}</p>
+      <div className="mt-2 flex items-center justify-end gap-1.5">
+        <button type="button" {...KEEPS_TYPING} className="btn btn-ghost btn-sm hit-44" onClick={onDismiss}>
+          Dismiss
+        </button>
+        {newer && (
+          <button type="button" {...KEEPS_TYPING} className="btn btn-sm hit-44" onClick={() => onPick(newer.path)}>
+            Add {newer.label}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SupersededChip({ id, replaced, index, shrinks, onPickRef, onDropRef }: { id: string; replaced: TidySupersededChip; index: number; shrinks: boolean } & ChipActions) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button type="button" data-tidy-superseded={replaced.path} data-chip-id={id} data-shrinks={shrinks || undefined} data-tone="attention" className="tidy-chip hit-44" style={item(index)} title={`${refName(replaced)} was replaced, so it is not sent. Tap for what replaced it.`}>
+          <Archive aria-hidden className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{replaced.label} superseded</span>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className={`${menu} w-[min(22rem,calc(100vw-24px))] p-0`} data-tidy-superseded-menu>
+          <SupersededDetail
+            replaced={replaced}
+            onPick={(path) => {
+              setOpen(false);
+              onPickRef({ superseded: replaced.path }, path);
+            }}
+            onDismiss={() => {
+              setOpen(false);
+              onDropRef(replaced.path);
+            }}
+          />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }
 
 function restores(chip: TidyChip): chip is TidyChip & { hit: { kind: "literal" | "negation"; sentence: string } } {
@@ -374,26 +545,43 @@ function GuardChip({ chip, index, shrinks, onRestore, onPlaceAtEnd, onShowChange
   );
 }
 
-function FoldedChips({ chips, index, ...actions }: { chips: TidyChip[]; index: number } & ChipActions) {
+function FoldedChips({ chips, index, ...actions }: { chips: TidyRowChip[]; index: number } & ChipActions) {
   const [open, setOpen] = useState(false);
+  const waiting = chips.filter(tidyChipWantsTap).length;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
           type="button"
           data-tidy-more
-          data-tone="attention"
+          data-tone={waiting ? "attention" : undefined}
           className="tidy-chip hit-44"
           style={item(index)}
-          aria-label={`${chips.length} more ${chips.length === 1 ? "thing" : "things"} to check`}
+          aria-label={waiting ? `${chips.length} more ${chips.length === 1 ? "thing" : "things"} to check` : `${chips.length} more ${chips.length === 1 ? "reference" : "references"}`}
         >
           +{chips.length}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className={`${menu} w-[min(22rem,calc(100vw-24px))]`}>
-          <p className="menu-label">Also to check</p>
-          {chips.map((chip) => {
+          <p className="menu-label">{waiting ? "Also to check" : "Also sent"}</p>
+          {chips.map((entry) => {
+            if (entry.type === "choice") {
+              return <ChoiceOptions key={entry.id} choice={entry.choice} onPick={(path) => actions.onPickRef({ choice: entry.choice.id }, path)} onNone={() => actions.onDropRef(entry.choice.id)} />;
+            }
+            if (entry.type === "superseded") {
+              return <SupersededDetail key={entry.id} replaced={entry.ref} onPick={(path) => actions.onPickRef({ superseded: entry.ref.path }, path)} onDismiss={() => actions.onDropRef(entry.ref.path)} />;
+            }
+            if (entry.type === "ref") {
+              return (
+                <button key={entry.id} type="button" {...KEEPS_TYPING} data-tidy-ref={entry.ref.path} className="menu-item" title={entry.ref.path} aria-label={`Remove reference ${refName(entry.ref)}`} onClick={() => actions.onDropRef(entry.ref.path)}>
+                  <FileText aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+                  <span className="min-w-0 flex-1 truncate text-ui text-fg">{refName(entry.ref)}</span>
+                  <X aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+                </button>
+              );
+            }
+            const { chip } = entry;
             const text = tidyChipText(chip.hit);
             return (
               <button
