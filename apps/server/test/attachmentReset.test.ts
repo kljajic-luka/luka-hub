@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makePdf } from "../../../ops/qa/documentFixtures.mjs";
 import { AccountsService } from "../src/accounts.js";
 import { receiptsOf, startServer, until } from "./helpers/attachmentHub.js";
 
@@ -48,16 +49,18 @@ describe("a request that waits for a usage reset keeps its files (PR 9)", () => 
   }
 
   /** Two files without a word, stopped by the limit. */
-  async function stopped(prompt = "") {
+  async function stopped(prompt = "", selection?: { pageRange: string }) {
     const s = await hub();
-    const files = [await s.upload("z.ts", "const z = 1;"), await s.upload("a.txt", "alpha")];
+    const files = selection
+      ? [await s.upload("plan.pdf", makePdf(["bravo page", "delta page", "echo page"]), { mimeType: "application/pdf" })]
+      : [await s.upload("z.ts", "const z = 1;"), await s.upload("a.txt", "alpha")];
     s.claude.fails = LIMIT;
     s.claude.onFail = () =>
       s.accounts.recordClaudeRateLimit({
         observedAt: new Date().toISOString(),
         windows: [{ window: "5h", usedFraction: 1, resetsAt: new Date(T0 + HOUR).toISOString(), status: "rejected" }]
       });
-    await s.stream({ prompt, attachments: files.map((f) => ({ attachmentId: f.id })) });
+    await s.stream({ prompt, attachments: files.map((f) => ({ attachmentId: f.id, ...(selection ? { selection } : {}) })) });
     await until(() => s.refs(files[0]!.id).join() === "message");
     const failed = s.db.listMessages(s.t1.id).at(-1)!;
     expect(failed.metadata?.error).toBe(LIMIT);
@@ -91,6 +94,20 @@ describe("a request that waits for a usage reset keeps its files (PR 9)", () => 
     s.accounts.quotaClock!.reconcileWake();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(s.claude.requests).toHaveLength(2);
+    await s.stop();
+  });
+
+  it("sends only the picked pages again (PR 11)", async () => {
+    const { s, files, wall } = await stopped("read it", { pageRange: "2" });
+    await s.call("POST", `${wall}/wait`);
+    atReset(s);
+    await until(() => s.claude.requests.length === 2);
+    const again = s.claude.requests[1]!.prompt;
+    expect(again).toContain("delta page");
+    expect(again).not.toMatch(/bravo page|echo page/);
+    await until(() => s.db.listMessages(s.t1.id).at(-1)!.content === "claude read it");
+    expect(receiptsOf(s.userMessages().at(-1)!)[0]).toMatchObject({ selection: { pageRange: "2" }, document: { sentPages: "2" } });
+    await until(() => s.refs(files[0]!.id).join() === "message,message");
     await s.stop();
   });
 
