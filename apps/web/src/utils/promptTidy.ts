@@ -12,6 +12,7 @@ import {
   tidyChoiceQuestion,
   tidyFrameLabel,
   type TidyAmbition,
+  type TidyClashChip,
   type TidyFrameChoice,
   type TidyKind,
   type TidyRefChip,
@@ -24,6 +25,7 @@ export {
   TIDY_AMBITIONS,
   TIDY_MODES,
   type TidyAmbition,
+  type TidyClashChip,
   type TidyKind,
   type TidyMode,
   type TidyRefChip,
@@ -81,6 +83,7 @@ export type TidyStreamEvent =
   | { event: "delta"; data: { text: string } }
   | { event: "refs"; data: TidyRefs }
   | { event: "trailer"; data: TidyTrailer }
+  | { event: "clash"; data: { clashes: TidyClashChip[] } }
   | { event: "guard"; data: { hits: TidyGuardHit[] } }
   | { event: "done"; data: TidyDone };
 
@@ -97,6 +100,11 @@ export interface TidyChip {
   hit: TidyGuardHit;
   /** "restored": his sentence is back in the text. "seen": he opened the changes it points at. */
   status: "open" | "restored" | "seen";
+}
+
+/** Something he asks for that an accepted decision rules out. "added": he sends the record along. */
+export interface TidyClash extends TidyClashChip {
+  status: "open" | "dismissed" | "added";
 }
 
 export const NO_TIDY_REFS: TidyRefs = { refs: [], choices: [], superseded: [] };
@@ -134,6 +142,8 @@ export type TidyState =
       chips: TidyChip[];
       /** The optional questions, with what he picked. */
       questions: TidyQuestion[];
+      /** Clashes with accepted decisions: his to settle, never part of what is sent. */
+      clashes: TidyClash[];
       /** The grouped version, once Restructure has run: what it wrote and what the guard found. */
       grouped?: { cleaned: string; runId?: string; chips: TidyChip[] };
       /** Restructure did not finish: the row offers it again. */
@@ -185,7 +195,7 @@ export function addTidyRefs(state: TidyState, refs: TidyRefs): TidyState {
 export function finishTidy(
   state: TidyState,
   current: string,
-  end: { done: TidyDone; trailer?: TidyTrailer | null; hits?: readonly TidyGuardHit[] }
+  end: { done: TidyDone; trailer?: TidyTrailer | null; hits?: readonly TidyGuardHit[]; clashes?: readonly TidyClashChip[] }
 ): { state: TidyState; prompt?: string } {
   if (state.phase !== "streaming") return { state };
   const { done } = end;
@@ -213,6 +223,7 @@ export function finishTidy(
     chips: (end.hits ?? []).map((hit, i) => ({ id: `g${i + 1}`, hit, status: "open" as const })),
     // Without a run id the server could not write an answer, so nothing is asked.
     questions: done.runId ? (trailer.questions ?? []).map((q) => ({ ...q, answer: null })) : [],
+    clashes: (end.clashes ?? []).map((c) => ({ ...c, status: "open" as const })),
     refs,
     dropped: [...dropped],
     picked: [] as string[]
@@ -357,6 +368,7 @@ export const TIDY_CHIPS_IN_VIEW = 3;
 /** One chip of the row after the kind chip. */
 export type TidyRowChip =
   | { id: string; type: "guard"; chip: TidyChip }
+  | { id: string; type: "clash"; clash: TidyClash }
   | { id: string; type: "question"; question: TidyQuestion }
   | { id: "restructure"; type: "restructure"; failed: boolean }
   | { id: string; type: "choice"; choice: TidyRefChoice }
@@ -379,17 +391,20 @@ export function openTidyChips(state: TidyFinished): TidyChip[] {
 }
 
 /**
- * The row's chips in order: what the guard found, the questions, "Which one?", replaced,
+ * The row's chips in order: what the guard found, clashes with a decision, the questions, "Which one?", replaced,
  * references, then the Restructure offer.
  */
 export function tidyRowChips(state: TidyFinished): TidyRowChip[] {
   if (state.showing === "original") return [];
   const guard = openTidyChips(state).map((chip): TidyRowChip => ({ id: chip.id, type: "guard", chip }));
   const offer: TidyRowChip[] = tidyOffersRestructure(state) ? [{ id: "restructure", type: "restructure", failed: Boolean(state.restructureFailed) }] : [];
-  // With "No frame" nothing but his words is sent, so no question or reference is offered.
-  if (state.frame.kind === "none") return [...guard, ...offer];
+  const clashes = state.clashes.filter((c) => c.status === "open").map((clash): TidyRowChip => ({ id: clash.id, type: "clash", clash }));
+  // With "No frame" nothing but his words is sent, so no question or reference is offered. A
+  // clash is about his words, so it stays.
+  if (state.frame.kind === "none") return [...guard, ...clashes, ...offer];
   return [
     ...guard,
+    ...clashes,
     ...state.questions.map((question): TidyRowChip => ({ id: question.id, type: "question", question })),
     ...state.refs.choices.map((choice): TidyRowChip => ({ id: choice.id, type: "choice", choice })),
     ...state.refs.superseded.map((ref): TidyRowChip => ({ id: `s:${ref.path}`, type: "superseded", ref })),
@@ -466,6 +481,22 @@ export function pickTidyRef(state: TidyState, from: { choice: string } | { super
       choices: "choice" in from ? refs.choices.filter((c) => c.id !== from.choice) : refs.choices,
       superseded: "superseded" in from ? refs.superseded.filter((r) => r.path !== from.superseded) : refs.superseded
     }
+  };
+}
+
+/**
+ * His tap on a clash: dismissed, or the record goes along as a reference so the agent reads it.
+ * His words stay as they are either way.
+ */
+export function settleTidyClash(state: TidyState, id: string, as: "dismissed" | "added"): TidyState {
+  if (state.phase !== "done") return state;
+  const clash = state.clashes.find((c) => c.id === id && c.status === "open");
+  if (!clash) return state;
+  const { refs } = state.refs;
+  return {
+    ...state,
+    clashes: state.clashes.map((c) => (c.id === id ? { ...c, status: as } : c)),
+    ...(as === "added" && !refs.some((r) => r.path === clash.ref.path) ? { refs: { ...state.refs, refs: [...refs, clash.ref] } } : {})
   };
 }
 
@@ -593,6 +624,12 @@ export function tidyOutcome(state: TidyFinished, sentText: string | null): TidyO
         answered: state.questions.filter((q) => q.answer !== null).length,
         dropped: state.dropped.filter((id) => /^q\d+$/.test(id)).length,
         open: state.questions.filter((q) => q.answer === null).length
+      },
+      // A clash dismissed most of the time is a clash chip that is wrong too often.
+      clashes: {
+        shown: state.clashes.length,
+        dismissed: state.clashes.filter((c) => c.status === "dismissed").length,
+        added: state.clashes.filter((c) => c.status === "added").length
       },
       ...(state.grouped ? { restructured: { runId: state.grouped.runId ?? null, sent: state.showing === "grouped" } } : {})
     }

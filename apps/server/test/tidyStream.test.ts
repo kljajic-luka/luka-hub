@@ -209,10 +209,14 @@ describe("the trailer parser", () => {
   });
 
   it("falls back to text only when the trailer is missing or wrong", () => {
-    const fallback = { kind: "unknown", ambition: "solid", refs: [], questions: [], parsed: false };
+    const fallback = { kind: "unknown", ambition: "solid", refs: [], questions: [], clashes: [], parsed: false };
     for (const raw of [null, "", "kind: plan", "{not json", "[]", '{"kind":"yolo","ambition":"solid"}', '{"kind":"plan","ambition":"huge"}', '{"kind":"plan"}']) {
       expect(parseTidyTrailer(raw)).toEqual(fallback);
     }
+    // A remark after the line, and a corrected second line: the last whole one counts.
+    const first = '{"kind":"plan","ambition":"solid","refs":[],"questions":[]}';
+    expect(parseTidyTrailer(`${first}\n\nWait, that is a fix.`)).toMatchObject({ kind: "plan", parsed: true });
+    expect(parseTidyTrailer(`${first}\n\nWait, that is a fix.\n\n${first.replace("plan", "debug")}`)).toMatchObject({ kind: "debug", parsed: true });
     expect(parseTidyTrailer('```json\n{"kind":"unknown","ambition":"solid"}\n```')).toMatchObject({ kind: "unknown", parsed: true });
   });
 });
@@ -260,6 +264,8 @@ describe("the guard", () => {
   it("does not fire on a rewording that keeps the negation, or on a spoken correction", () => {
     expect(guardTidy({ original: "do not ship it, we can’t test it yet", cleaned: "Don't ship it, we cannot test it yet." })).toEqual([]);
     expect(guardTidy({ original: "sort by date, no wait, by last activity. no, no, by project. ne, ne, po projektu", cleaned: "Sort by project. Po projektu." }).filter((h) => h.kind === "negation")).toEqual([]);
+    // A stutter is one negation said twice.
+    expect(guardTidy({ original: "and don't, don't log the key", cleaned: "And don't log the key." })).toEqual([]);
     expect(findNegations("there is no test and no, I mean it").get("no")).toEqual(["no"]);
     expect(findNegations("notable nonstop knot").size).toBe(0);
   });
@@ -290,6 +296,11 @@ describe("the guard", () => {
     expect(guardTidy({ original, cleaned: merged, merged: true })).toEqual([]);
     // Without the allowance, one "never" fewer is a finding.
     expect(kinds(guardTidy({ original, cleaned: merged }))).toEqual(["negation:never"]);
+    // A long sentence split in two: the piece that carries the "without" counts, not a short one.
+    const long = "the export button goes next to the share button and it works without a connection to the server because people are on a train";
+    const split = "Export:\nThe export button goes next to the share button.\nShare button:\nThe share button.\n\nOffline:\nIt works without a connection to the server because people are on a train.";
+    expect(guardTidy({ original: long, cleaned: split, merged: true })).toEqual([]);
+    expect(kinds(guardTidy({ original: long, cleaned: split.replace("without", "with"), merged: true }))).toEqual(["negation:without"]);
     const lost = "Streak:\nThe streak never resets on a missed day.\nThe flame stays.\n\nPopups:\nAdd a popup.";
     const [hit] = guardTidy({ original, cleaned: lost, merged: true });
     expect(hit).toMatchObject({ kind: "negation", token: "Don't", missing: 1, sentence: "Don't add a popup.", replaces: "Add a popup." });
@@ -583,7 +594,7 @@ describe("tidy_runs", () => {
 });
 
 describe("tidy_runs from before the grouped version", () => {
-  it("gains the two new columns when the hub opens it", async () => {
+  it("gains the newer columns when the hub opens it", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "luka-tidy-db-"));
     const file = path.join(dir, "hub.db");
     try {
@@ -591,12 +602,12 @@ describe("tidy_runs from before the grouped version", () => {
       first.close();
       const { DatabaseSync } = await import("node:sqlite");
       const raw = new DatabaseSync(file);
-      raw.exec("ALTER TABLE tidy_runs DROP COLUMN mode; ALTER TABLE tidy_runs DROP COLUMN choices_json;");
+      raw.exec("ALTER TABLE tidy_runs DROP COLUMN mode; ALTER TABLE tidy_runs DROP COLUMN choices_json; ALTER TABLE tidy_runs DROP COLUMN clashes_json;");
       raw.close();
       const db = new HubDatabase(file);
       try {
         const { result } = await clean([scripted("claude", "Claude Sonnet", { chunks: [`Fix it.\n${TRAILER}`] })]);
-        expect(db.tidyRuns.get(db.tidyRuns.record(result))).toMatchObject({ mode: "clean", choices: [] });
+        expect(db.tidyRuns.get(db.tidyRuns.record(result))).toMatchObject({ mode: "clean", choices: [], clashes: [] });
       } finally {
         db.close();
       }
@@ -772,7 +783,7 @@ describe("POST /api/prompt/tidy/stream", () => {
 });
 
 describe("Restructure and questions through the hub", () => {
-  it("runs Restructure on Sonnet at medium effort with no thread and no references", async () => {
+  it("runs Restructure on Sonnet at low effort with no thread and no references", async () => {
     const claude = new StreamingAdapter("claude", "Claude Code", [{ chunks: ["Voice:\nDon't touch voice."] }]);
     const { db, post, tidy } = await hub([claude]);
     const thread = db.createThread({ workspaceId: "global", title: "Tidy", activeAgent: "claude" });
@@ -780,9 +791,9 @@ describe("Restructure and questions through the hub", () => {
     expect((await post("/api/prompt/tidy/stream", { text: "x", mode: "rewrite" })).status).toBe(400);
     const { events, done } = await tidy({ text: "Don't touch voice.", mode: "restructure", source: "um don't touch voice", threadId: thread.id });
     expect(events.map((e) => e.event)).toEqual(["runner", "delta", "guard", "done"]);
-    expect(events[0].data).toMatchObject({ modelLabel: "Sonnet · medium" });
+    expect(events[0].data).toMatchObject({ modelLabel: "Sonnet · low" });
     expect(done).toMatchObject({ status: "done", text: "Voice:\nDon't touch voice." });
-    expect(claude.requests[0]).toMatchObject({ model: "sonnet", effort: "medium", systemPrompt: TIDY_RESTRUCTURE_SYSTEM_PROMPT });
+    expect(claude.requests[0]).toMatchObject({ model: "sonnet", effort: "low", systemPrompt: TIDY_RESTRUCTURE_SYSTEM_PROMPT });
     expect(claude.requests[0].prompt).not.toContain("earlier ask");
   });
 

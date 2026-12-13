@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { AlertTriangle, Archive, Check, ChevronDown, CircleHelp, FileText, ListTree, Loader2, X } from "lucide-react";
+import { AlertTriangle, Archive, Check, ChevronDown, CircleHelp, FileText, ListTree, Loader2, Scale, X } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   TIDY_AMBITIONS,
@@ -16,6 +16,7 @@ import {
   type TidyChip,
   type TidyFinished,
   type TidyAsked,
+  type TidyClash,
   type TidyFrame,
   type TidyQuestion,
   type TidyRefChip,
@@ -35,8 +36,8 @@ import { tidyKindLabel } from "@luka-ai-hub/core/tidyFrame";
  * The frame row of Tidy up v3 (ADR 0061 decision 5): one row under the box. While the words
  * stream it is one status line with Cancel. Afterwards it holds what code added and what the
  * guard found, as chips Luka can change with one tap: the kind chip (with the exact text that
- * will follow his words), the guard chips (Restore puts his sentence back), up to three
- * optional questions, the files he pointed at ("Which one?", a replaced record, a reference
+ * will follow his words), the guard chips (Restore puts his sentence back), a request that
+ * clashes with an accepted decision (shown, never sent), up to three optional questions, the files he pointed at ("Which one?", a replaced record, a reference
  * with an x) and, on long input, Restructure; then the Original and Tidied switch (and
  * Grouped), Show changes and Undo. Nothing here blocks Send.
  */
@@ -66,6 +67,8 @@ export interface TidyRowProps {
   /** Every question he has not answered takes its default. */
   onDefaults: () => void;
   onDropQuestion: (id: string) => void;
+  /** A clash with a decision: closed, or the record goes along as a reference. */
+  onClash: (id: string, as: "dismissed" | "added") => void;
   onUndo: () => void;
   onFrame: (frame: Partial<TidyFrame>) => void;
   /** Puts the chip's sentence back. "place": it has no place to go back to; ask where. */
@@ -169,11 +172,13 @@ function Finished(props: TidyRowProps & { state: TidyFinished }) {
     onAnswer: props.onAnswer,
     onDefaults: props.onDefaults,
     onDropQuestion: props.onDropQuestion,
+    onClash: props.onClash,
+    canAdd: props.withFrame && state.frame.kind !== "none",
     onRestructure: props.onRestructure,
     openQuestions: state.questions.filter((q) => q.answer === null).length
   };
   // Where no frame is sent (a steer), only what concerns the text itself is offered.
-  const offered = (c: TidyRowChip) => props.withFrame || c.type === "guard" || c.type === "restructure";
+  const offered = (c: TidyRowChip) => props.withFrame || c.type === "guard" || c.type === "clash" || c.type === "restructure";
 
   return (
     <>
@@ -373,6 +378,9 @@ interface ChipActions {
   onAnswer: (id: string, answer: number | null) => void;
   onDefaults: () => void;
   onDropQuestion: (id: string) => void;
+  onClash: (id: string, as: "dismissed" | "added") => void;
+  /** A reference can go along: there is a frame to carry it. */
+  canAdd: boolean;
   onRestructure: () => void;
   /** Questions he has not answered: "Use defaults" is offered when there are two or more. */
   openQuestions: number;
@@ -383,6 +391,7 @@ const refName = (ref: TidyRefChip) => (ref.title && ref.title !== ref.label ? `$
 
 function RowChip({ item: entry, index, shrinks, ...actions }: { item: TidyRowChip; index: number; shrinks: boolean } & ChipActions) {
   if (entry.type === "guard") return <GuardChip chip={entry.chip} index={index} shrinks={shrinks} {...actions} />;
+  if (entry.type === "clash") return <ClashChip clash={entry.clash} index={index} shrinks={shrinks} {...actions} />;
   if (entry.type === "question") return <QuestionChip question={entry.question} index={index} shrinks={shrinks} {...actions} />;
   if (entry.type === "restructure") return <RestructureChip failed={entry.failed} index={index} shrinks={shrinks} onRestructure={actions.onRestructure} />;
   if (entry.type === "choice") return <ChoiceChip id={entry.id} choice={entry.choice} index={index} shrinks={shrinks} {...actions} />;
@@ -643,6 +652,56 @@ function SupersededChip({ id, replaced, index, shrinks, onPickRef, onDropRef }: 
   );
 }
 
+/** What he asks for and what the record says, side by side. Which one holds is his call. */
+function ClashDetail({ clash, canAdd, onSettle }: { clash: TidyClash; canAdd: boolean; onSettle: (as: "dismissed" | "added") => void }) {
+  return (
+    <div className="p-3" data-tidy-clash-detail={clash.id}>
+      <p className="text-meta font-semibold text-fg">This may go against {refName(clash.ref)}</p>
+      <p className="mt-2 text-caption text-fg-3">You ask</p>
+      <p className="select-text text-meta text-fg">{clash.said}</p>
+      <p className="mt-1.5 text-caption text-fg-3">Decided</p>
+      <p className="select-text text-meta text-fg">{clash.decision}</p>
+      <p className="mt-2 text-meta text-fg-3">Only you see this. Your words are sent as they are.</p>
+      <div className="mt-2 flex items-center justify-end gap-1.5">
+        <button type="button" {...KEEPS_TYPING} data-tidy-clash-dismiss className="btn btn-ghost btn-sm hit-44" onClick={() => onSettle("dismissed")}>
+          Dismiss
+        </button>
+        {canAdd && (
+          <button type="button" {...KEEPS_TYPING} data-tidy-clash-add className="btn btn-sm hit-44" title={`Sends ${clash.ref.path} along, so the agent reads it too`} onClick={() => onSettle("added")}>
+            Add {clash.ref.label}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ClashChip({ clash, index, shrinks, canAdd, onClash }: { clash: TidyClash; index: number; shrinks: boolean } & ChipActions) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button type="button" data-tidy-clash={clash.ref.path} data-chip-id={clash.id} data-shrinks={shrinks || undefined} data-tone="attention" className="tidy-chip hit-44" style={item(index)} title={`What you ask may go against ${refName(clash.ref)}. Tap to compare them.`}>
+          <Scale aria-hidden className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">Unclear: {clash.ref.label}</span>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={12} className={`${menu} w-[min(24rem,calc(100vw-24px))] p-0`} data-tidy-clash-menu>
+          <ClashDetail
+            clash={clash}
+            canAdd={canAdd}
+            onSettle={(as) => {
+              setOpen(false);
+              onClash(clash.id, as);
+            }}
+          />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 function restores(chip: TidyChip): chip is TidyChip & { hit: { kind: "literal" | "negation"; sentence: string } } {
   return chip.hit.kind === "literal" || chip.hit.kind === "negation";
 }
@@ -757,6 +816,9 @@ function FoldedChips({ chips, index, ...actions }: { chips: TidyRowChip[]; index
                   <span className="min-w-0 flex-1 text-ui text-fg">{entry.failed ? "Retry restructure" : "Restructure"}</span>
                 </button>
               );
+            }
+            if (entry.type === "clash") {
+              return <ClashDetail key={entry.id} clash={entry.clash} canAdd={actions.canAdd} onSettle={(as) => actions.onClash(entry.clash.id, as)} />;
             }
             if (entry.type === "choice") {
               return <ChoiceOptions key={entry.id} choice={entry.choice} onPick={(path) => actions.onPickRef({ choice: entry.choice.id }, path)} onNone={() => actions.onDropRef(entry.choice.id)} />;

@@ -1466,6 +1466,11 @@ export async function* streamTidy(
   }
 }
 
+/** The last seven days of Tidy up in one line, or null when it was not used. */
+export async function fetchTidyWeek(): Promise<string | null> {
+  return (await apiJson<{ line: string | null }>("/api/prompt/tidy/week")).line;
+}
+
 /** What Luka did with a tidy (sent as is, edited, undone), for the run log. Best effort. */
 export async function reportTidyOutcome(runId: string, report: TidyOutcomeReport): Promise<void> {
   try {

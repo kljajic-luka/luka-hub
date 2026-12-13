@@ -30,13 +30,19 @@ export interface TidyDoc {
   markdown: boolean;
 }
 
+/** One thing an accepted record decided. */
+export interface TidyDecision {
+  doc: TidyDoc;
+  text: string;
+}
+
 export interface TidyHit {
   doc: TidyDoc;
   score: number;
 }
 
 /** Bump when the parsing or the tables change: the index is then rebuilt from the files. */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const MAX_FILES = 20_000;
 const MAX_MARKDOWN_BYTES = 512 * 1024;
 const MARKDOWN = /\.mdx?$/i;
@@ -52,6 +58,10 @@ const SCHEMA = `
     superseded INTEGER NOT NULL, superseded_by INTEGER, supersedes TEXT NOT NULL, paragraph TEXT NOT NULL
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_tidy_docs_file ON tidy_docs(file);
+  CREATE TABLE IF NOT EXISTS tidy_decision_rows (id INTEGER PRIMARY KEY, path TEXT NOT NULL, file TEXT NOT NULL, n TEXT NOT NULL, text TEXT NOT NULL) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_tidy_decision_rows_file ON tidy_decision_rows(file);
+  CREATE TABLE IF NOT EXISTS tidy_decision_changes (file TEXT NOT NULL, path TEXT NOT NULL, adr INTEGER NOT NULL, n TEXT NOT NULL) STRICT;
+  CREATE VIRTUAL TABLE IF NOT EXISTS tidy_decisions USING fts5(title, text, tokenize = 'porter unicode61 remove_diacritics 2');
   CREATE VIRTUAL TABLE IF NOT EXISTS tidy_index USING fts5(path UNINDEXED, name, title, paragraph, tokenize = 'porter unicode61 remove_diacritics 2');
 `;
 
@@ -94,6 +104,8 @@ export class TidyIndex {
   private fileList: string[] = [];
   private refreshing: Promise<void> | null = null;
   private loaded = false;
+  /** "path:n" of single decisions a newer record changed. */
+  private changedDecisions = new Set<string>();
 
   constructor(
     readonly root: string,
@@ -113,7 +125,7 @@ export class TidyIndex {
     const db = new DatabaseSync(this.dbPath);
     const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
     if (version !== SCHEMA_VERSION) {
-      db.exec("DROP TABLE IF EXISTS tidy_files; DROP TABLE IF EXISTS tidy_docs; DROP TABLE IF EXISTS tidy_index;");
+      db.exec("DROP TABLE IF EXISTS tidy_files; DROP TABLE IF EXISTS tidy_docs; DROP TABLE IF EXISTS tidy_index; DROP TABLE IF EXISTS tidy_decision_rows; DROP TABLE IF EXISTS tidy_decision_changes; DROP TABLE IF EXISTS tidy_decisions;");
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     }
     db.exec(SCHEMA);
@@ -177,9 +189,18 @@ export class TidyIndex {
       "INSERT OR REPLACE INTO tidy_docs (path, file, title, adr, status, superseded, superseded_by, supersedes, paragraph) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
     const putFts = db.prepare("INSERT INTO tidy_index (path, name, title, paragraph) VALUES (?, ?, ?, ?)");
+    const dropDecisionFts = db.prepare("DELETE FROM tidy_decisions WHERE rowid IN (SELECT id FROM tidy_decision_rows WHERE file = ?)");
+    const dropDecisions = db.prepare("DELETE FROM tidy_decision_rows WHERE file = ?");
+    const dropChanges = db.prepare("DELETE FROM tidy_decision_changes WHERE file = ?");
+    const putDecision = db.prepare("INSERT INTO tidy_decision_rows (path, file, n, text) VALUES (?, ?, ?, ?)");
+    const putDecisionFts = db.prepare("INSERT INTO tidy_decisions (rowid, title, text) VALUES (?, ?, ?)");
+    const putChange = db.prepare("INSERT INTO tidy_decision_changes (file, path, adr, n) VALUES (?, ?, ?, ?)");
     const drop = (file: string) => {
       // A new file has no rows, and looking for them would scan the whole search table.
       if (!known.has(file)) return;
+      dropDecisionFts.run(file);
+      dropDecisions.run(file);
+      dropChanges.run(file);
       dropFts.run(file);
       dropDocs.run(file);
     };
@@ -195,12 +216,14 @@ export class TidyIndex {
         if (!c.records && MARKDOWN.test(c.file)) continue;
         drop(c.file);
         const records: ParsedRecord[] = c.records ?? [
-          { title: baseName(c.file), adr: null, status: "", superseded: false, supersededBy: null, supersedes: [], paragraph: "" }
+          { title: baseName(c.file), adr: null, status: "", superseded: false, supersededBy: null, supersedes: [], paragraph: "", decisions: [], changes: [] }
         ];
         for (const r of records) {
           const key = r.anchor ? `${c.file}#${r.anchor}` : c.file;
           putDoc.run(key, c.file, r.title, r.adr, r.status, r.superseded ? 1 : 0, r.supersededBy, JSON.stringify(r.supersedes), r.paragraph);
           putFts.run(key, r.anchor ? r.anchor : nameWords(c.file), r.title, r.paragraph);
+          for (const d of r.decisions) putDecisionFts.run(putDecision.run(key, c.file, d.n, d.text).lastInsertRowid, r.title, d.text);
+          for (const change of r.changes) for (const n of change.decisions) putChange.run(c.file, key, change.adr, n);
         }
       }
       db.exec("COMMIT");
@@ -243,6 +266,12 @@ export class TidyIndex {
         replacedBy,
         markdown: MARKDOWN.test(r.file)
       });
+    }
+    this.changedDecisions = new Set();
+    const changes = db.prepare("SELECT path, file, adr, n FROM tidy_decision_changes").all() as { path: string; file: string; adr: number; n: string }[];
+    for (const c of changes) {
+      const changed = numbered.get(`${collection(c as unknown as DocRow)}:${c.adr}`);
+      if (changed && changed.path !== c.path) this.changedDecisions.add(`${changed.path}:${c.n}`);
     }
     this.fileList = files;
     this.byBase = new Map();
@@ -291,9 +320,7 @@ export class TidyIndex {
 
   /** BM25 over name, title and first paragraph; the title weighs most. Assets never match. */
   search(terms: readonly string[], opts: { limit: number; where?: (doc: TidyDoc) => boolean }): TidyHit[] {
-    const match = [...new Set(terms.map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")).filter((t) => t.length > 1))]
-      .map((t) => `"${t}"`)
-      .join(" OR ");
+    const match = matchAny(terms);
     if (!match || !this.loaded || !fs.existsSync(this.dbPath)) return [];
     const db = new DatabaseSync(this.dbPath, { readOnly: true });
     try {
@@ -312,6 +339,36 @@ export class TidyIndex {
       db.close();
     }
   }
+
+  /** Decisions in force that share words with each list of terms, best first per list. */
+  searchDecisions(lists: readonly (readonly string[])[], limit: number): TidyDecision[][] {
+    if (!this.loaded || !fs.existsSync(this.dbPath)) return lists.map(() => []);
+    const db = new DatabaseSync(this.dbPath, { readOnly: true });
+    try {
+      const find = db.prepare(
+        "SELECT r.path, r.n, r.text FROM tidy_decisions JOIN tidy_decision_rows r ON r.id = tidy_decisions.rowid WHERE tidy_decisions MATCH ? ORDER BY bm25(tidy_decisions, 2.0, 1.0) LIMIT 40"
+      );
+      return lists.map((terms) => {
+        const match = matchAny(terms);
+        if (!match) return [];
+        const out: TidyDecision[] = [];
+        for (const r of find.all(match) as { path: string; n: string; text: string }[]) {
+          const doc = this.docs.get(r.path);
+          if (!doc || doc.superseded || this.changedDecisions.has(`${r.path}:${r.n}`)) continue;
+          out.push({ doc, text: r.text });
+          if (out.length >= limit) break;
+        }
+        return out;
+      });
+    } finally {
+      db.close();
+    }
+  }
+}
+
+/** Any of the words, quoted, so nothing he typed reads as search syntax. */
+function matchAny(terms: readonly string[]): string {
+  return [...new Set(terms.map((t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")).filter((t) => t.length > 1))].map((t) => `"${t}"`).join(" OR ");
 }
 
 /** One index per workspace, kept in the hub's own folder. */

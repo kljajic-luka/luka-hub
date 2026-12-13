@@ -167,11 +167,18 @@ function shortlistFor(index: TidyIndex, text: string, terms: readonly string[], 
 }
 
 /** Most of what the model says he said has to be in his message. */
-function heSaid(said: string, message: ReadonlySet<string>): boolean {
+export function heSaid(said: string, text: string | ReadonlySet<string>): boolean {
+  const message = typeof text === "string" ? new Set(words(text)) : text;
   const all = words(said);
   const telling = content(all);
   const check = telling.length ? telling : all;
   return check.length > 0 && check.filter((w) => message.has(w)).length * 2 >= check.length;
+}
+
+/** Every word of `said` is part of `request`: no word of its own, such as "decision" or "ADR". */
+export function saidWithin(said: string, request: string): boolean {
+  const inside = new Set(words(request));
+  return words(said).every((w) => inside.has(w));
 }
 
 export function groundTidy(index: TidyIndex, text: string): TidyGrounding {

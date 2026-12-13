@@ -284,6 +284,39 @@ final class ComposerUITests: HubUITestCase {
     wait("Undo to bring back the original") { self.fieldText == asked }
     clearField()
 
+    // What he asks for goes against a decision (slice 5): one chip, his words stay, and a tap
+    // sends the record along.
+    let clashing = "um copy the practice log to the cloud"
+    field.tap()
+    field.typeText(clashing)
+    settle()
+    startTidy()
+    XCTAssertTrue(undo.waitForExistence(timeout: 30), "the frame row never came")
+    let unclear = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Unclear: ADR 0002")).firstMatch
+    XCTAssertTrue(unclear.waitForExistence(timeout: 5), "no chip for the clash")
+    XCTAssertGreaterThanOrEqual(unclear.frame.height, 28)
+    settle()
+    let words = fieldText
+    let bar = field.frame.height
+    shot("tidy-clash")
+    unclear.tap()
+    let add = app.webViews.buttons["Add ADR 0002"]
+    XCTAssertTrue(add.waitForExistence(timeout: 5), "the request and the decision did not open")
+    settle()
+    XCTAssertTrue(add.isHittable)
+    XCTAssertTrue(app.webViews.buttons["Dismiss"].isHittable)
+    shot("tidy-clash-menu")
+    add.tap()
+    let sentAlong = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Remove reference ADR 0002")).firstMatch
+    XCTAssertTrue(sentAlong.waitForExistence(timeout: 5), "the record must go along as a reference")
+    XCTAssertFalse(unclear.exists, "a settled clash must leave the row")
+    XCTAssertEqual(fieldText, words, "a clash never changes his words")
+    settle()
+    XCTAssertEqual(field.frame.height, bar, accuracy: 0.5, "the bar moved when the clash was settled")
+    undo.tap()
+    wait("Undo to bring back the request") { self.fieldText == clashing }
+    clearField()
+
     // A long note with nothing to ask about: Restructure is on the line, and a tap keeps the
     // keyboard. The words stream again and land as a third version.
     let long = "um the click should be louder on the phone because nobody hears it over the piano when the window is open and the street is loud and the lesson is running late, and the woodblock sound stays since it is the one the students know and like and ask for by name, and the tempo slider stays where it is today. "
