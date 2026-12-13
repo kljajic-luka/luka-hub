@@ -2923,4 +2923,37 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   border-radius: var(--radius-xl);
 }
 
+.att-drop-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 40;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: 2px dashed var(--color-accent-fg);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--color-accent-tint) 68%, transparent);
+  animation: fade-in var(--dur-hover) ease both;
+}
+
+.att-drop-pill {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(24rem, calc(100vw - 32px));
+  padding: 12px 18px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-overlay);
+  box-shadow: var(--shadow-elevated);
+}
+
+:root[data-reduce-motion] .att-drop-overlay {
+  animation-duration: var(--dur-fade-rm);
+}
+
+
 

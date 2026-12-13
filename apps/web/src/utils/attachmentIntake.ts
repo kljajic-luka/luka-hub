@@ -10,6 +10,7 @@ import {
 
 export type AttachmentIntakeSource =
   | "paste"
+  | "drop"
   | "photos"
   | "camera"
   | "files"
@@ -508,7 +509,7 @@ export function isPermissionDeniedError(err: unknown): boolean {
 }
 
 export function unavailableSourceMessage(
-  source: "photos" | "camera" | "files",
+  source: "photos" | "camera" | "files" | "paste" | "drop",
   reason: "cancelled" | "denied" | "missing_bytes" | "unavailable",
   detail?: string | null
 ): string | null {
@@ -524,6 +525,9 @@ export function unavailableSourceMessage(
     return "File access was denied. Try choosing the file again.";
   }
   if (reason === "missing_bytes") {
+    if (source === "drop") {
+      return "Your browser did not expose dropped file bytes. Try choosing from Files or Photos.";
+    }
     return "Your browser did not expose file bytes from the clipboard. Choose the file from Files or Photos.";
   }
   if (source === "camera") {
