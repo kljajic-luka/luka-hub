@@ -7,6 +7,7 @@
   "types": "./dist/index.d.ts",
   "exports": {
     "./activity": { "types": "./dist/activity.d.ts", "default": "./dist/activity.js" },
+    "./attachments": { "types": "./dist/attachments.d.ts", "default": "./dist/attachments.js" },
     "./tidyFrame": { "types": "./dist/tidyFrame.d.ts", "default": "./dist/tidyFrame.js" },
     ".": {
       "types": "./dist/index.d.ts",
