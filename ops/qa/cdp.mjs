@@ -297,6 +297,8 @@ export async function connect(wsUrl) {
         await call("Emulation.setEmulatedMedia", {
           features: [
             { name: "prefers-color-scheme", value: theme },
+            // Native flag tests need a neutral browser preference even on a Mac that reduces transparency.
+            { name: "prefers-reduced-transparency", value: "no-preference" },
             { name: "prefers-reduced-motion", value: reducedMotion ? "reduce" : "no-preference" }
           ]
         });
