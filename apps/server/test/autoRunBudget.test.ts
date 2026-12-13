@@ -126,10 +126,15 @@ describe("what an over-budget run becomes", () => {
     expect(rec.proof?.status).toBe("head-failed");
   });
 
-  it("(c) a fix that passes gets one short turn to write the result, then the whole gate: proof, CI and review still decide", async () => {
+  it.each(["missing", "invalid"] as const)("(c) a fix with a %s result gets one wrap-up and still goes through the whole gate", async (file) => {
     const m = fakeShell({ numstat });
     const review = fakeReviewer();
-    const agent = fakeTurn((input, n) => (n === 1 ? { ...writes(null)(input), ...tools, ...spend(800_000, 100_000) } : { ...writes()(input), ...spend(20_000, 2_000) }));
+    const agent = fakeTurn((input, n) => {
+      if (n !== 1) return { ...writes()(input), ...spend(20_000, 2_000) };
+      writes(null)(input);
+      if (file === "invalid") fs.writeFileSync(path.join(input.addDirs[0], "result.json"), "{");
+      return { ...tools, ...spend(800_000, 100_000) };
+    });
     const { runner, findings } = fixture(m.shell, agent.turn, seedFindings(2), review.reviewer);
     const rec = await runner.runOne(1, "");
     expect(agent.inputs).toHaveLength(2);

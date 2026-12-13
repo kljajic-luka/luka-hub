@@ -395,7 +395,7 @@ export interface AutoRunView {
   canRevert: boolean;
   needsYou: boolean;
   /** Runner repair turns (ADR 0028): conflicts, red checks or guardrails sent back. */
-  repairs?: { at: string; kind: "conflict" | "checks" | "guardrails" | "proof" | "review"; summary: string; endedAt?: string }[];
+  repairs?: { at: string; kind: "conflict" | "checks" | "guardrails" | "proof" | "review" | "result"; summary: string; endedAt?: string }[];
   /** The repair running now, in one line. */
   repairing?: string;
   /** Changed lines and files against main, for the budget meter (production split since ADR 0032). */

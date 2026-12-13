@@ -121,6 +121,44 @@ describe("merge train", () => {
 });
 
 describe("repair turns", () => {
+  it("recovers an Antigravity run whose result JSON contains unescaped quotes", async () => {
+    const m = fakeShell({ numstat });
+    const body = 'The Usage panel said "Loading usage".\n\nChecked the refresh.';
+    const agent = fakeTurn((input, n) => {
+      if (n === 1) {
+        writes(null)(input);
+        fs.writeFileSync(path.join(input.addDirs[0], "result.json"), JSON.stringify({ ...goodResult, body }).replaceAll('\\"', '"'));
+        return {};
+      }
+      return writes({ ...goodResult, body })(input);
+    });
+    const rec = await fixture(m.shell, agent.turn, { dryRun: true }).runOne(1, "");
+
+    expect(rec.reasons).toEqual(["Dry run: nothing pushed."]);
+    expect(agent.inputs).toHaveLength(2);
+    expect(agent.inputs[1].conversationId).toBe("conv-1");
+    expect(agent.inputs[1].cwd).toBe(agent.inputs[0].cwd);
+    expect(agent.inputs[1].prompt).toContain("JSON.stringify");
+    expect(rec.proof?.status).toBe("proved");
+    expect(checkRuns(m)).toEqual(["typecheck", "lint", "test", "build"]);
+    expect(m.pushed()).toBe(false);
+  });
+
+  it("holds an Antigravity run when its result is still invalid after one repair", async () => {
+    const m = fakeShell({ numstat });
+    const agent = fakeTurn((input) => {
+      fs.writeFileSync(path.join(input.addDirs[0], "result.json"), "{");
+      return {};
+    });
+    const rec = await fixture(m.shell, agent.turn).runOne(1, "");
+
+    expect(agent.inputs).toHaveLength(2);
+    expect(rec.status).toBe("held");
+    expect(rec.reasons).toEqual(["The result file contains invalid JSON.", "The result file was still invalid after one repair."]);
+    expect(checkRuns(m)).toEqual([]);
+    expect(m.pushed()).toBe(false);
+  });
+
   it("sends a conflict back to the same conversation, then merges", async () => {
     let rebased = false;
     const m = fakeShell({

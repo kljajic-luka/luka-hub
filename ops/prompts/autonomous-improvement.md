@@ -114,6 +114,8 @@ When you are done, write this JSON to the result file (outside the repo, don't c
 
 If you could not reproduce the finding, could not make it pass, or it needs Luka (see "When it needs Luka"), write `{"type": "chore", "slug": "no-change", "title": "No change", "body": "<why>", "notice": "<why>"}` and commit nothing. The finding then waits for Luka with your reason.
 
+Use a JSON serializer such as Node's `JSON.stringify` to write the file, so quotes and newlines in Markdown are escaped. Read it back with `JSON.parse` before finishing.
+
 ---
 
 ## This run

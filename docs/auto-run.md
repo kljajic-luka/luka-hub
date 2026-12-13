@@ -42,6 +42,7 @@ Runs no longer choose their own topic. Each run claims one real, de-duplicated f
 
 ## Stop and Steer
 
+- **Invalid result files.** If a completed agent turn writes a malformed or incomplete `result.json`, the runner can ask the same conversation to rewrite the file once. This uses the existing repair limits. The proof and checks still run before anything can publish.
 - **Stop:** Sends `SIGTERM` to `agy`'s whole process group and `SIGKILL` after 5 s (`agentTurn.ts`), then waits for the group to exit. The worktree and commits stay so Luka can steer or discard. During publishing (`git push`, `gh pr create`, `gh pr merge`), Stop is never called mid-command: it waits for the active step and checks between steps, so nothing is ever half-merged (an already-opened PR becomes `ready`). Stopping during the CI wait ends the wait right away.
 - **Steer:** Interrupts a live run in `preparing`, `building`, or `checking` (or resumes a `held`, `stopped`, or `failed` run that still has its worktree and conversation) and runs `agy --conversation <id>` on the same account in the same worktree with Luka's message. If resume fails, it falls back once to a fresh conversation with a handoff brief. Steered runs go through the same diff guardrails, local checks and merge gate, and stay on their claimed finding (the proof is frozen for it).
 
