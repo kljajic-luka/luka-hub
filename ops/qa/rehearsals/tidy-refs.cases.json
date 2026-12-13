@@ -1,0 +1,43 @@
+{
+  "plant": {
+    "hub": {
+      "file": "docs/adr/0090-the-reading-edge.md",
+      "expect": "docs/adr/0090-the-reading-edge.md",
+      "text": "# 0090. The reading edge\n\n- Date: 2026-12-01\n- Status: Accepted\n\n## Context\n\nA new prompt is placed near the top of the thread and the answer grows below it, so his eyes do not move.\n"
+    },
+    "rhythm": {
+      "file": "ios/DECISIONS.md",
+      "expect": "ios/DECISIONS.md#ADR-090",
+      "text": "\n### ADR-090 — The reading edge of the night log\n- **Status:** Accepted (Active)\n- **Decision:** The newest entry of the night log sits where the eye lands at 3 a.m.\n"
+    }
+  },
+  "cases": [
+    { "id": "h-reading", "repo": "hub", "text": "um so the reading edge ADR, can you check the new thread view still follows it", "expect": ["docs/adr/0090-the-reading-edge.md"] },
+    { "id": "h-buddy", "repo": "hub", "text": "fix the thing in the composer edge buddy ADR, the mascot should not walk over the text", "expect": ["docs/adr/0023-composer-edge-buddy-and-premium-feel.md"] },
+    { "id": "h-merge-train", "repo": "hub", "text": "what did the decision about the merge train and the one tap update say again", "expect": ["docs/adr/0028-merge-train-repair-turns-and-one-tap-update.md"] },
+    { "id": "h-voice", "repo": "hub", "text": "like the voice recording vault ADR says, keep the recordings for a week and uh no longer", "expect": ["docs/adr/0037-voice-recording-vault-and-recent-list.md"] },
+    { "id": "h-tailscale", "repo": "hub", "text": "read the decision about phone access over Tailscale before you touch the server", "expect": ["docs/adr/0020-phone-access-over-tailscale.md"] },
+    { "id": "h-spend-cap", "repo": "hub", "text": "the zero spend quota checks decision, what was the cap in it", "expect": [], "superseded": ["docs/adr/0056-zero-spend-quota-checks.md"] },
+    { "id": "h-typed", "repo": "hub", "text": "do what ADR 61 says about the trailer, don't invent a new one", "expect": ["docs/adr/0061-tidy-up-clean-words-code-frame.md"] },
+    { "id": "h-ledger", "repo": "hub", "text": "update the row in the tidy up prompts research ledger when you're done", "expect": ["docs/research/2026-12-12-ux-tidy-up-prompts/ledger.md"] },
+    { "id": "h-plan", "repo": "hub", "text": "look at the tidy up clean and frame plan, the question chips are next", "expect": ["docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md"] },
+    { "id": "h-lessons", "repo": "hub", "text": "add a line to the lessons file about worktree symlinks", "expect": ["docs/LESSONS.md"] },
+    { "id": "h-brain", "repo": "hub", "text": "the second brain decisions ADR says we never rewrite the core on our own, right", "expect": ["docs/adr/0042-personal-second-brain-decisions.md"] },
+    { "id": "h-component", "repo": "hub", "text": "TidyRow is too tall on the phone, make it one line", "expect": ["apps/web/src/components/composer/TidyRow.tsx"] },
+    { "id": "h-none-speed", "repo": "hub", "text": "can we stream the answer so it feels faster, I hate waiting for it", "expect": [] },
+    { "id": "h-none-send", "repo": "hub", "text": "write a test so the send button never sends twice when I double tap", "expect": [] },
+    { "id": "h-none-color", "repo": "hub", "text": "the colour of the done state is a bit loud, tone it down", "expect": [] },
+    { "id": "r-reading", "repo": "rhythm", "text": "does the reading edge ADR apply to the night log too, I think it should", "expect": ["ios/DECISIONS.md#ADR-090"] },
+    { "id": "r-design", "repo": "rhythm", "text": "the calm premium design direction decision, are we still using the rounded type", "expect": ["ios/DECISIONS.md#ADR-024"] },
+    { "id": "r-backup", "repo": "rhythm", "text": "what does the backup exclusion decision say about file protection", "expect": ["ios/DECISIONS.md#ADR-004"] },
+    { "id": "r-typed", "repo": "rhythm", "text": "keep the sleep timer behaviour from ADR 21 when you refactor it", "expect": ["ios/DECISIONS.md#ADR-021"] },
+    { "id": "r-xcodegen", "repo": "rhythm", "text": "per the XcodeGen decision we don't commit the generated project, keep it that way", "expect": ["ios/DECISIONS.md#ADR-019"] },
+    { "id": "r-money", "repo": "rhythm", "text": "the monetization decision, keep the release one hooks in place", "expect": ["ios/DECISIONS.md#ADR-016"] },
+    { "id": "r-founder", "repo": "rhythm", "text": "add what we decided about pricing to the founder decisions doc", "expect": ["docs/FOUNDER_DECISIONS.md"] },
+    { "id": "r-board", "repo": "rhythm", "text": "mark it done on the task board once the widget works", "expect": ["docs/TASK_BOARD.md"] },
+    { "id": "r-companion", "repo": "rhythm", "text": "the log aware companion decision wants a stateless worker, don't add a database", "expect": ["ios/DECISIONS.md#ADR-028"] },
+    { "id": "r-capture", "repo": "rhythm", "text": "the one tap capture ADR, a feed should stay two taps at most", "expect": ["ios/DECISIONS.md#ADR-007"] },
+    { "id": "r-none-button", "repo": "rhythm", "text": "make the button bigger, a tired parent at night keeps missing it", "expect": [] },
+    { "id": "r-none-chart", "repo": "rhythm", "text": "I think the chart looks cramped on small phones, give it more room", "expect": [] }
+  ]
+}
