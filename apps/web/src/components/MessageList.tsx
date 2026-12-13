@@ -37,6 +37,7 @@ import type {
 import { hasKickoffBuildStarted } from "../utils/dayOne.ts";
 import { loadCommandRuns } from "../utils/commandRuns.ts";
 import { QuestionReceipt } from "./QuestionReceipt.tsx";
+import { answerReplyIds } from "../utils/questionCard.ts";
 import { copyToClipboard, formatModelBadge, getAgentVisual } from "../utils/format.ts";
 import type { MessageAttachmentReceipt } from "@luka-ai-hub/core/attachments";
 import type { RunErrorAction } from "../utils/runErrors.ts";
@@ -1090,6 +1091,9 @@ export function MessageList({
     [messages]
   );
 
+  // A card's answers show in its record, so the turn that carried them draws no bubble.
+  const answerReplies = useMemo(() => answerReplyIds(messages), [messages]);
+
   const researchById = useMemo(
     () => new Map((researchRuns ?? []).map((r) => [r.id, r])),
     [researchRuns]
@@ -1183,6 +1187,7 @@ export function MessageList({
     <div ref={list} data-long-thread={messages.length > 40 || undefined} data-craft="message-list" className="mx-auto w-full max-w-3xl space-y-[var(--turn-gap)] px-4 pb-10 pt-4 sm:px-6 sm:pb-12 sm:pt-8">
       {messages.map((msg, idx) => {
         if (idx < start && !requested.has(idx)) return null;
+        if (answerReplies.has(msg.id)) return null;
         const researchRunId = msg.role === "system" ? msg.metadata?.researchRun : undefined;
         if (researchRunId) {
           const run = researchById.get(researchRunId);

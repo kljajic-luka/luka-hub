@@ -90,6 +90,12 @@ describe("HubDatabase (node:sqlite)", () => {
     expect(db.listThreadsAwaitingReply()).toEqual([second.id]);
     expect(db.listMessages(first.id)[0]?.metadata?.questionSupersededBy).toBe(db.listMessages(first.id)[1]?.id);
     expect(() => db.addQuestionReply(firstQuestion.id, first.id, { q: "Pilot" }, "Pilot")).toThrow(/questions changed/);
+    // The turn that carries an answer names its card, so the thread can show a record instead of a bubble.
+    const third = db.createThread({ workspaceId: "mobile", title: "Third" });
+    const thirdQuestion = ask(third.id);
+    expect(db.addQuestionReply(thirdQuestion.id, third.id, { q: "Pilot" }, "Pilot", "send-1").metadata)
+      .toEqual({ questionReplyTo: thirdQuestion.id, clientSendId: "send-1" });
+    db.addMessage({ threadId: third.id, role: "assistant", content: "Pilot it is." });
 
     db.updateMessageMetadata(firstQuestion.id, { questionAnswers: { q: "Pilot" } });
     expect(db.listThreadsAwaitingReply()).toEqual([second.id]);

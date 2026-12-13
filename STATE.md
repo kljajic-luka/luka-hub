@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-13T19:19:43.000Z
+Updated: 2026-12-13T19:41:36.000Z
 
 ## Done
+- **Answers record (2026-12-13, `feat/answers-record`)** An answered card becomes question-over-answer pairs; the answer turn draws no bubble.
 - **Quota recovery (2026-12-13, `fix/claude-window-recovery`)** ADR 0063. Claude retries failed usage reads and can confirm from the turn. Usage keeps a short local check history.
 - **Thread inspector and live counts (2026-12-13, `fix/thread-inspector-live`)** Close from every panel. A verified initial fast-forward of main keeps local changes live (ADR 0058).
-- **Antigravity auto-run result repair (2026-12-13, `fix/antigravity-auto-runs-fix`)** Invalid JSON now gets one bounded repair in the same worktree, then the ordinary proof and checks.
 
 Older entries and full text: `docs/archive/state-log.md`
 

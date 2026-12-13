@@ -417,6 +417,7 @@ import { useNativeSidebar } from "./hooks/useNativeSidebar.ts";
 import { useTitlebarRow } from "./hooks/useTitlebarRow.ts";
 import { nextDensity } from "./utils/turnAnatomy.ts";
 import { CHAIN_PRESETS } from "./utils/format.ts";
+import { answersPromptKey } from "./utils/questionCard.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
@@ -3008,6 +3009,7 @@ export function App() {
         agent: "luka",
         content: opts.promptText,
         metadata: {
+          ...(opts.questionReply ? { questionReplyTo: opts.questionReply.messageId } : {}),
           ...(opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : {}),
           ...(opts.files ? { attachments: opts.files.receipts, ...(opts.files.provisional ? { attachmentsPending: true } : {}) } : {})
         },
@@ -3041,7 +3043,7 @@ export function App() {
         startedAt: new Date().toISOString()
       });
       const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
-        ? placePrompt(opts.threadId, userId) : undefined;
+        ? placePrompt(opts.threadId, opts.questionReply ? answersPromptKey(opts.questionReply.messageId) : userId) : undefined;
       const observed = opts.observedQuestionId;
       const clientSendId = opts.followUp?.id ?? opts.files?.clientSendId ?? (observed || opts.questionReply || opts.files ? userId : undefined);
       updateThreadMessages(opts.threadId, (prev) => [
