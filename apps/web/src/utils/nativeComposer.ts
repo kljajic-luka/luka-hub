@@ -56,6 +56,18 @@ export interface NativeComposerState {
   menu: NativeMenuItem[];
 }
 
+export type NativePickerSource = "photos" | "camera" | "files";
+export type NativeAttachmentSource = NativePickerSource | "paste" | "drop";
+
+export interface NativeAttachedFilePayload {
+  filename: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  dataBase64?: string;
+  attachmentId?: string;
+  uploadId?: string;
+}
+
 export type NativeComposerMessage =
   | { type: "text"; key: string; text: string }
   | { type: "submit"; key: string; text: string; steer?: boolean }
@@ -63,7 +75,21 @@ export type NativeComposerMessage =
   | { type: "mic" }
   | { type: "micPrepare" }
   | { type: "menu"; id: string }
-  | { type: "focus"; focused: boolean };
+  | { type: "focus"; focused: boolean }
+  | {
+      type: "attachFiles";
+      key: string;
+      source: NativeAttachmentSource;
+      files: NativeAttachedFilePayload[];
+      accompanyingText?: string | null;
+    }
+  | {
+      type: "attachUnavailable";
+      key: string;
+      source: NativeAttachmentSource;
+      reason: "cancelled" | "denied" | "missing_bytes" | "unavailable";
+      detail?: string;
+    };
 
 interface MessageHandler {
   postMessage: (message: unknown) => unknown;
@@ -112,6 +138,22 @@ export const NATIVE_TIDY_INTERVAL_MS = 80;
 /** The bar can show Tidy up's words while they stream. Otherwise the text lands whole. */
 export function nativeComposerStreamsTidy(win?: Window): boolean {
   return nativeComposerBridge(win) !== null && Number(composerWindow(win)?.__lukaNativeComposer) >= 2;
+}
+
+/** The bar handles native Photos, Camera, and Files pickers (version 3). */
+export function nativeComposerSupportsAttachments(win?: Window): boolean {
+  return nativeComposerBridge(win) !== null && Number(composerWindow(win)?.__lukaNativeComposer) >= 3;
+}
+
+/** Requests the native bar to present Photos, Camera, or Files; returns false if v3 bridge is absent. */
+export function postNativeAttachmentPicker(
+  source: NativePickerSource,
+  key: string,
+  win?: Window
+): boolean {
+  if (!nativeComposerSupportsAttachments(win)) return false;
+  post({ cmd: "composerAttach", source, key }, win);
+  return true;
 }
 
 export type NativeTidyMessage =
@@ -232,6 +274,8 @@ export interface ComposerMenuInput {
   hasRecordings: boolean;
   /** Context used, 0–1, or null when unknown. */
   contextFraction: number | null;
+  /** Test-only flag enabling attachment picker items in the native ＋ menu. */
+  attachmentsEnabled?: boolean;
 }
 
 /**
@@ -244,6 +288,14 @@ export function buildComposerMenu(i: ComposerMenuInput): NativeMenuItem[] {
   if (i.running) {
     if (i.hasText) items.push({ id: "steer", title: "Stop and send now", symbol: "arrow.up.circle" });
     items.push({ id: "stop", title: "Stop the run", symbol: "stop.circle", destructive: true, disabled: !i.canStop });
+  }
+
+  if (i.attachmentsEnabled) {
+    items.push(
+      { id: "attach:photos", title: "Photos", symbol: "photo.on.rectangle", section: items.length > 0 },
+      { id: "attach:camera", title: "Camera", symbol: "camera" },
+      { id: "attach:files", title: "Files", symbol: "folder" }
+    );
   }
 
   const account = i.account;
@@ -303,6 +355,7 @@ export function buildComposerMenu(i: ComposerMenuInput): NativeMenuItem[] {
       title: "Mode",
       subtitle: i.mode === "edit" ? "Edit" : "Ask",
       symbol: "pencil.and.outline",
+      section: Boolean(i.attachmentsEnabled) && items.length > 0 && !(account && account.models.length > 0) && i.agents.length <= 1,
       children: [
         { id: "mode:ask", title: "Ask", subtitle: "Reads and answers", checked: i.mode !== "edit" },
         {

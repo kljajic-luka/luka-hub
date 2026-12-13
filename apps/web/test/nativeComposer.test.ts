@@ -5,7 +5,9 @@ import {
   createTextOrigin,
   hasNativeComposer,
   nativeComposerStreamsTidy,
+  nativeComposerSupportsAttachments,
   onNativeComposerMessage,
+  postNativeAttachmentPicker,
   postNativeComposerState,
   postNativeComposerText,
   postNativeComposerTidy,
@@ -197,5 +199,36 @@ describe("Tidy up in the native field (ADR 0061)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("attachment picker bridge (v3)", () => {
+  it("adds Photos, Camera, and Files to the native + menu only when attachmentsEnabled is true", () => {
+    expect(buildComposerMenu(base).map((i) => i.id)).not.toContain("attach:photos");
+    const ids = buildComposerMenu({ ...base, attachmentsEnabled: true }).map((i) => i.id);
+    expect(ids.slice(0, 4)).toEqual(["attach:photos", "attach:camera", "attach:files", "model"]);
+
+    const modeOnly = buildComposerMenu({
+      ...base,
+      account: null,
+      agents: [{ id: "claude", name: "Claude", available: true }],
+      attachmentsEnabled: true
+    });
+    expect(modeOnly.map((i) => i.id).slice(0, 4)).toEqual(["attach:photos", "attach:camera", "attach:files", "mode"]);
+    expect(modeOnly.find((i) => i.id === "mode")?.section).toBe(true);
+  });
+
+  it("gates native picker requests to v3 bridge", () => {
+    const v2 = fakeWindow({ flag: true, bridge: true });
+    (v2.win as unknown as { __lukaNativeComposer: number }).__lukaNativeComposer = 2;
+    expect(nativeComposerSupportsAttachments(v2.win)).toBe(false);
+    expect(postNativeAttachmentPicker("photos", "t1", v2.win)).toBe(false);
+    expect(v2.posted).toEqual([]);
+
+    const v3 = fakeWindow({ flag: true, bridge: true });
+    (v3.win as unknown as { __lukaNativeComposer: number }).__lukaNativeComposer = 3;
+    expect(nativeComposerSupportsAttachments(v3.win)).toBe(true);
+    expect(postNativeAttachmentPicker("camera", "t1", v3.win)).toBe(true);
+    expect(v3.posted).toEqual([{ cmd: "composerAttach", source: "camera", key: "t1" }]);
   });
 });

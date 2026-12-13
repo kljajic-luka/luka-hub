@@ -10,6 +10,8 @@ import {
   postNativeComposerTidy,
   pumpTidyToNative,
   type ComposerMenuInput,
+  type NativeAttachedFilePayload,
+  type NativeAttachmentSource,
   type NativeComposerMessage,
   type NativeComposerState,
   type NativeVoicePhase
@@ -46,6 +48,18 @@ export interface NativeComposerDockProps {
   /** A ＋ menu pick the dock doesn't handle itself (model, mode, agent, tidy, …). */
   onMenu: (id: string) => void;
   onTyping?: () => void;
+  onNativeAttachFiles?: (payload: {
+    key: string;
+    source: NativeAttachmentSource;
+    files: NativeAttachedFilePayload[];
+    accompanyingText?: string | null;
+  }) => void;
+  onNativeAttachUnavailable?: (payload: {
+    key: string;
+    source: NativeAttachmentSource;
+    reason: "cancelled" | "denied" | "missing_bytes" | "unavailable";
+    detail?: string;
+  }) => void;
   voice: {
     onTranscript: (text: string) => void;
     onError: (message: string) => void;
@@ -221,6 +235,14 @@ export function NativeComposerDock(props: NativeComposerDockProps) {
           else if (message.id === "stop") h.onStop();
           else if (message.id === "steer") handlers.current.onSubmit({ steer: true });
           else h.onMenu(message.id);
+          return;
+        case "attachFiles":
+          if (message.key !== h.draftKey) return;
+          h.onNativeAttachFiles?.(message);
+          return;
+        case "attachUnavailable":
+          if (message.key !== h.draftKey) return;
+          h.onNativeAttachUnavailable?.(message);
           return;
       }
     });

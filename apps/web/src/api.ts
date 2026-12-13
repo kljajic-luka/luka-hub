@@ -1,9 +1,13 @@
 import type { TidyFrameChoice } from "@luka-ai-hub/core/tidyFrame";
 import type {
+  AttachmentBlobSummary,
   AttachmentDraftConflictRecord,
   AttachmentDraftConflictResolutionAction,
   AttachmentDraftItem,
-  AttachmentDraftRecord
+  AttachmentDraftRecord,
+  AttachmentSafetyReport,
+  AttachmentStorageSummary,
+  AttachmentUploadRecord
 } from "@luka-ai-hub/core/attachments";
 import type { TidyOutcomeReport, TidyStreamEvent } from "./utils/promptTidy.ts";
 import type { QuotaWallView } from "./utils/quotaWall.ts";
@@ -2416,4 +2420,153 @@ export async function clearAttachmentDraft(input: {
     rethrowDraftError(err);
   }
 }
+
+export interface AttachmentUploadScopeInput {
+  workspaceId: string;
+  threadId?: string | null;
+}
+
+export interface InitAttachmentUploadPayload {
+  upload: AttachmentUploadRecord;
+  quota: AttachmentStorageSummary;
+  idempotent: boolean;
+}
+
+export interface FetchAttachmentUploadPayload {
+  upload: AttachmentUploadRecord;
+}
+
+export interface CompleteAttachmentUploadPayload {
+  attachment: AttachmentBlobSummary;
+  safetyReport: AttachmentSafetyReport | null;
+  upload: AttachmentUploadRecord;
+  quota: AttachmentStorageSummary;
+  idempotent: boolean;
+}
+
+export interface AbortAttachmentUploadPayload {
+  upload: AttachmentUploadRecord;
+}
+
+function buildUploadScopeQuery(scope: AttachmentUploadScopeInput): string {
+  const params = new URLSearchParams();
+  params.set("workspaceId", scope.workspaceId);
+  if (scope.threadId) {
+    params.set("threadId", scope.threadId);
+  }
+  return params.toString();
+}
+
+export async function initAttachmentUpload(
+  input: {
+    workspaceId: string;
+    threadId?: string | null;
+    filename: string;
+    mimeType?: string;
+    expectedBytes: number;
+    expectedSha256?: string | null;
+    clientUploadKey?: string | null;
+    chunkSize?: number;
+  },
+  signal?: AbortSignal
+): Promise<InitAttachmentUploadPayload> {
+  return apiJson<InitAttachmentUploadPayload>("/api/attachments/uploads", {
+    method: "POST",
+    signal,
+    body: JSON.stringify({
+      workspaceId: input.workspaceId,
+      threadId: input.threadId ?? undefined,
+      filename: input.filename,
+      ...(input.mimeType ? { mimeType: input.mimeType } : {}),
+      expectedBytes: input.expectedBytes,
+      ...(input.expectedSha256 ? { expectedSha256: input.expectedSha256 } : {}),
+      ...(input.clientUploadKey ? { clientUploadKey: input.clientUploadKey } : {}),
+      ...(input.chunkSize !== undefined ? { chunkSize: input.chunkSize } : {})
+    })
+  });
+}
+
+export async function fetchAttachmentUploadStatus(
+  uploadId: string,
+  scope: AttachmentUploadScopeInput,
+  signal?: AbortSignal
+): Promise<FetchAttachmentUploadPayload> {
+  return apiJson<FetchAttachmentUploadPayload>(
+    `/api/attachments/uploads/${encodeURIComponent(uploadId)}?${buildUploadScopeQuery(scope)}`,
+    { signal }
+  );
+}
+
+export async function uploadAttachmentChunk(input: {
+  uploadId: string;
+  scope: AttachmentUploadScopeInput;
+  offset: number;
+  chunk: ArrayBuffer;
+  signal?: AbortSignal;
+}): Promise<FetchAttachmentUploadPayload> {
+  const headers: Record<string, string> = {
+    "content-type": "application/octet-stream",
+    "x-upload-offset": String(input.offset)
+  };
+  const token = getSavedToken();
+  if (token) {
+    headers.authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(
+    `/api/attachments/uploads/${encodeURIComponent(input.uploadId)}/chunks?${buildUploadScopeQuery(input.scope)}`,
+    {
+      method: "PUT",
+      headers,
+      body: input.chunk,
+      signal: input.signal
+    }
+  );
+  const text = await res.text();
+  let data: (FetchAttachmentUploadPayload & { error?: string }) | null = null;
+  if (text) {
+    try {
+      data = JSON.parse(text) as FetchAttachmentUploadPayload & { error?: string };
+    } catch {
+      if (!res.ok) {
+        throw new ApiError(res.status, text || `Chunk upload failed (${res.status})`);
+      }
+      throw new ApiError(res.status, "Invalid JSON response from chunk upload");
+    }
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error || `Chunk upload failed (${res.status})`, data ?? undefined);
+  }
+  return (data ?? {}) as FetchAttachmentUploadPayload;
+}
+
+export async function completeAttachmentUpload(input: {
+  uploadId: string;
+  scope: AttachmentUploadScopeInput;
+  expectedSha256?: string | null;
+  signal?: AbortSignal;
+}): Promise<CompleteAttachmentUploadPayload> {
+  return apiJson<CompleteAttachmentUploadPayload>(
+    `/api/attachments/uploads/${encodeURIComponent(input.uploadId)}/complete`,
+    {
+      method: "POST",
+      signal: input.signal,
+      body: JSON.stringify({
+        workspaceId: input.scope.workspaceId,
+        threadId: input.scope.threadId ?? undefined,
+        ...(input.expectedSha256 ? { expectedSha256: input.expectedSha256 } : {})
+      })
+    }
+  );
+}
+
+export async function abortAttachmentUpload(
+  uploadId: string,
+  scope: AttachmentUploadScopeInput
+): Promise<AbortAttachmentUploadPayload> {
+  return apiJson<AbortAttachmentUploadPayload>(
+    `/api/attachments/uploads/${encodeURIComponent(uploadId)}?${buildUploadScopeQuery(scope)}`,
+    { method: "DELETE" }
+  );
+}
+
 
