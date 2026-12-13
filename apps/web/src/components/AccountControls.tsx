@@ -416,6 +416,10 @@ function windowsOf(snap: AccountSnapshot, groupName?: string | null) {
 }
 
 function sourceText(snap: AccountSnapshot): string {
+  if (snap.agent === "claude" && snap.quota.observedAt &&
+      (snap.quota.error || snap.quota.source !== "live" || Date.now() - Date.parse(snap.quota.observedAt) >= 60_000)) {
+    return `saved · ${formatAge(snap.quota.observedAt) ?? "earlier"}`;
+  }
   if (snap.quota.source === "live") return `live · ${formatAge(snap.quota.observedAt) ?? "now"}`;
   if (snap.quota.source === "last_run") return `last run · ${formatAge(snap.quota.observedAt) ?? "earlier"}`;
   return "no reading yet";
@@ -507,6 +511,7 @@ function ResetCheck({ snap, apply }: { snap: AccountSnapshot; apply: AccountsSta
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const check = snap.resetCheck;
+  useEffect(() => { setError(""); }, [snap.quota.observedAt]);
   const reason = snap.agent === "claude" ? "Needs a personal Claude reading with weekly usage and overage off."
     : snap.agent === "antigravity" ? "Needs an active Google account and Gemini quota."
     : "Needs personal ChatGPT Plus with a five-hour window.";
@@ -613,7 +618,9 @@ export function AccountUsageList({
           {snap.agent === "claude" && <ClaudeRecovery place="usage" />}
           <ResetCheck snap={snap} apply={apply} />
           {snap.agent === "claude" && snap.quota.source !== "none" && (
-            <p className="mt-1.5 text-caption leading-snug text-fg-3">{snap.quota.note}</p>
+            <p role="status" className={`mt-1.5 text-caption leading-snug ${snap.quota.error ? "text-attention" : "text-fg-3"}`}>
+              {snap.quota.error ?? snap.quota.note}
+            </p>
           )}
         </section>
       ))}
@@ -852,6 +859,27 @@ export function UsageHeaderPill({
   useEffect(() => {
     if (openSignal > 0) setOpen(true);
   }, [openSignal]);
+  // Only newer servers promise a prompt-free Claude refresh. Keep closed menus passive.
+  const usage = useRef(state);
+  usage.current = state;
+  useEffect(() => {
+    if (!open) return;
+    const check = () => {
+      const { accounts, refreshing, refresh } = usage.current;
+      const quota = accounts?.find(a => a.agent === "claude")?.quota;
+      if (!quota?.readOnlyRefresh || refreshing || document.visibilityState !== "visible") return;
+      if (!quota.error && quota.observedAt && Date.now() - Date.parse(quota.observedAt) < 60_000 &&
+          !quota.groups.some(g => g.windows.some(w => w.resetsAt && Date.parse(w.resetsAt) <= Date.now()))) return;
+      void refresh("claude");
+    };
+    check();
+    const timer = window.setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [open]);
   if (!snap || !state.accounts) return null;
 
   const { group, five, week } = windowsOf(snap);

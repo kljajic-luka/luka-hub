@@ -27,6 +27,7 @@ def screen():
     try:
         end = time.monotonic() + 14
         stage = "ready"
+        width = 115
         data = b""
         while time.monotonic() < end:
             if not select.select([fd], [], [], 0.2)[0]:
@@ -42,16 +43,18 @@ def screen():
             elif stage == "menu" and "Show session cost" in text:
                 os.write(fd, b"\r")
                 stage, data = "loading", b""
-            elif stage == "loading" and "Current session" in text:
+            elif ((stage == "loading" and "Current session" in text) or
+                  (stage == "fresh" and "Refreshing usage" in text)):
                 # Force a complete repaint after the cached frame. Never parse incremental diffs.
-                time.sleep(2)
+                time.sleep(2 if stage == "loading" else 0.75)
                 while select.select([fd], [], [], 0)[0]:
                     if not os.read(fd, 65536):
                         raise ValueError()
-                resize(fd, 115)
+                resize(fd, width)
+                width = 115 if width == 116 else 116
                 stage, data = "fresh", b""
             elif stage == "fresh" and "Current session" in text and "Esc to close" in text.split("Current session")[-1]:
-                if "Refreshing usage" in text or "Failed to" in text:
+                if "Failed to" in text:
                     break
                 return text
         raise ValueError()
@@ -87,16 +90,19 @@ def parse(text):
     clock = r"(\d{1,2}(?::\d{2})?[ap]m) \(([^)]+)\)"
     five = re.search(r"Current session [█▏▎▍▌▋▊▉┃ ]*(\d+)% used (.*?)Current week", text)
     week = re.search(r"Current week \(all models\) [█▏▎▍▌▋▊▉┃ ]*(\d+)% used Resets (\w+ \d+) at " + clock, text)
-    if not five or not week or "Usage credits are off" not in text:
+    if not five or not week or int(five[1]) > 100 or int(week[1]) > 100:
         raise ValueError()
     deadline = re.match("Resets " + clock, five[2])
     if not deadline and (five[2].strip() or five[1] != "0"):
         raise ValueError()
-    return dict(observedAt=datetime.now(timezone.utc).isoformat(), usingOverage=False, windows=[
+    result = dict(observedAt=datetime.now(timezone.utc).isoformat(), windows=[
         dict(window="5h", usedFraction=int(five[1])/100,
              resetsAt=next_time(*deadline.groups()) if deadline else None),
         dict(window="week", usedFraction=int(week[1])/100,
              resetsAt=next_time(week[3], week[4], week[2]))])
+    if "Usage credits are off" in text:
+        result["usingOverage"] = False
+    return result
 
 
 if __name__ == "__main__":

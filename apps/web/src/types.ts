@@ -1420,6 +1420,7 @@ export interface AccountModelOption {
 }
 
 export interface AccountQuota {
+  readOnlyRefresh?: boolean;
   source: "live" | "last_run" | "none";
   observedAt: string | null;
   groups: Array<{ name: string; windows: QuotaWindow[] }>;
@@ -1433,15 +1434,7 @@ export interface AccountSnapshot {
   resetCheck?: { recovering?: boolean; intervalMinutes?: number; automatic: boolean; enabled: boolean; lastReset: string | null; checkAt: string | null; result: string | null; available: boolean };
   agent: AccountAgentId;
   displayName: string;
-  quota: {
-    source: "live" | "last_run" | "none";
-    observedAt: string | null;
-    groups: Array<{ name: string; windows: QuotaWindow[] }>;
-    activeGroup: string | null;
-    note?: string;
-    error?: string;
-    refreshCost?: string;
-  };
+  quota: AccountQuota;
   models: AccountModelOption[];
   selection: { model: string; effort: EffortLevel | null; revision?: number };
   cliDefault: { model: string; label: string; effort: EffortLevel | null } | null;
