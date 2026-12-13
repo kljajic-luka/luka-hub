@@ -1747,6 +1747,20 @@ html[data-input="keyboard"] :is(.btn, .btn-icon, .press, .buddy-button, .buddy-p
   overflow-x: clip;
   padding-block: 2px;
 }
+/* Files he named outright, beside "Cleaning" or a failure line: they share what room is left. */
+.tidy-named {
+  display: flex;
+  min-width: 0;
+  max-width: 55%;
+  align-items: center;
+  gap: 4px;
+  overflow-x: clip;
+  padding-block: 2px;
+}
+.tidy-named > .tidy-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 .tidy-actions {
   display: flex;
   flex: none;

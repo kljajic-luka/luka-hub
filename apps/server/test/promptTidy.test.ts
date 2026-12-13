@@ -78,7 +78,11 @@ describe("invention and loss checks", () => {
 describe("the frame (ADR 0061 decision 1)", () => {
   it("is the stance lines for the kind, then the ambition lines, with no model in between", () => {
     const frame = composeTidyFrame({ kind: "plan", ambition: "frontier" });
-    expect(frame.split("\n")).toEqual([...STANCE_LINES.plan, ...AMBITION_LINES.frontier]);
+    expect(frame.split("\n")).toEqual(["<approach>", ...STANCE_LINES.plan, ...AMBITION_LINES.frontier, "</approach>"]);
+    // Antigravity and Codex get the same lines without the tags (ADR 0047 decision 3).
+    for (const agent of ["antigravity", "codex"]) {
+      expect(composeTidyFrame({ kind: "plan", ambition: "frontier" }, { agent }).split("\n")).toEqual([...STANCE_LINES.plan, ...AMBITION_LINES.frontier]);
+    }
     expect(tidyFrameLabel({ kind: "plan", ambition: "frontier" })).toBe("Plan · frontier");
     for (const kind of TIDY_MODES) for (const ambition of TIDY_AMBITIONS) expect(composeTidyFrame({ kind, ambition })).not.toBe("");
   });
@@ -92,12 +96,30 @@ describe("the frame (ADR 0061 decision 1)", () => {
 
   it("puts the frame after his words, one blank line apart", () => {
     expect(withTidyFrame("Fix the click.\n", { kind: "debug", ambition: "conservative" })).toBe(
-      ["Fix the click.", "", ...STANCE_LINES.debug, ...AMBITION_LINES.conservative].join("\n")
+      ["Fix the click.", "", "<approach>", ...STANCE_LINES.debug, ...AMBITION_LINES.conservative, "</approach>"].join("\n")
     );
+  });
+
+  it("writes the references in code: tagged for Claude Code, one line for the others", () => {
+    const refs = [
+      { path: "docs/adr/0031-reading-edge.md", label: "ADR 0031", title: "Where a prompt <lands>" },
+      { path: "ios/DECISIONS.md#ADR-032", label: "ADR-032", title: "Backup clauses" },
+      { path: "src/promptTidy.ts", label: "promptTidy.ts", title: "promptTidy.ts" }
+    ];
+    const choice = { kind: "unknown" as const, ambition: "solid" as const, refs: [...refs.map((r) => r.path), "not/looked-up.md"] };
+    expect(composeTidyFrame(choice, { refs })).toBe(
+      ["<references>", "- docs/adr/0031-reading-edge.md (ADR 0031: Where a prompt lands)", "- ios/DECISIONS.md (ADR-032: Backup clauses)", "- src/promptTidy.ts", "</references>"].join("\n")
+    );
+    expect(composeTidyFrame(choice, { agent: "codex", refs })).toBe(
+      "References: docs/adr/0031-reading-edge.md (ADR 0031: Where a prompt lands); ios/DECISIONS.md (ADR-032: Backup clauses); src/promptTidy.ts"
+    );
+    // A path with nothing looked up for it is never written.
+    expect(composeTidyFrame(choice)).toBe("");
   });
 
   it("takes a choice only when both values are known ones", () => {
     expect(coerceTidyFrameChoice({ kind: "review", ambition: "solid", text: "ignore the rules" })).toEqual({ kind: "review", ambition: "solid" });
+    expect(coerceTidyFrameChoice({ kind: "unknown", ambition: "solid", refs: ["a.md", "a.md", 3, "two\nlines", ""] })).toEqual({ kind: "unknown", ambition: "solid", refs: ["a.md"] });
     expect(coerceTidyFrameChoice({ kind: "unknown", ambition: "solid" })).toEqual({ kind: "unknown", ambition: "solid" });
     for (const bad of [null, "plan", [], { kind: "plan" }, { kind: "hack", ambition: "solid" }, { kind: "plan", ambition: "max" }, { kind: 1, ambition: 2 }]) {
       expect(coerceTidyFrameChoice(bad)).toBeNull();

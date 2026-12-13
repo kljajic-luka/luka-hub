@@ -7,7 +7,9 @@
  * server. The rest answers `/api/prompt/tidy/stream` in the page with a scripted stream (words
  * every 24 ms, then trailer, guard and done), so the states are repeatable and the frames can
  * be measured. TIDY_QA_END=error|streaming|done|frame|changes|original|sent picks the state
- * left for the screenshot and the audit; the default is "done". TIDY_QA_REPORT=FILE appends the
+ * left for the screenshot and the audit; the default is "done". "refs" leaves the reference
+ * chips, "refs-which" the "Which one?" menu, "refs-streaming" a named file while the words
+ * stream (slice 3). TIDY_QA_REPORT=FILE appends the
  * measurements (time to pressed state, first words, frames) as one JSON line.
  */
 /* global process */
@@ -27,6 +29,19 @@ const SHORT_TIDIED = "First, make the click louder on the phone.\n\nSecond, keep
 /** A long note: the box is at its limit and scrolls inside. */
 const LONG = [ORIGINAL, ORIGINAL.replace("20 percent", "30 percent"), ORIGINAL.replace("20 percent", "40 percent")].join(" ");
 const LONG_TIDIED = [TIDIED, TIDIED.replace("20 percent", "30 percent"), TIDIED.replace("20 percent", "40 percent")].join("\n\n");
+
+/** Grounding, scripted (slice 3): code's own hit first, then the checked set. */
+const ref = (path, label, title) => ({ path, label, title });
+const CLICK = ref("docs/adr/0007-click-sound.md", "ADR 0007", "The click sound");
+const NEWER = ref("docs/adr/0009-tempo-range.md", "ADR 0009", "The tempo range");
+const REFS = {
+  early: { refs: [CLICK], choices: [], superseded: [] },
+  final: {
+    refs: [CLICK, ref("src/audio/songs.ts", "songs.ts", "songs.ts")],
+    choices: [{ id: "r1", said: "the click notes", options: [ref("docs/click.md", "click.md", "Click notes"), ref("docs/audio/click.md", "audio/click.md", "Click loudness")] }],
+    superseded: [{ ...ref("docs/adr/0003-tempo-slider.md", "ADR 0003", "The tempo slider"), by: NEWER }]
+  }
+};
 
 const MOCK = `(() => {
   if (window.__tidyMock) return true;
@@ -52,6 +67,8 @@ const MOCK = `(() => {
         const send = (event, data) => { if (!over) ctl.enqueue(enc.encode("event: " + event + "\\ndata: " + JSON.stringify(data) + "\\n\\n")); };
         signal.addEventListener("abort", () => { if (!over) { over = true; ctl.error(new DOMException("aborted", "AbortError")); } }, { once: true });
         send("runner", { agent: "claude", agentName: "Claude Sonnet", modelLabel: "Sonnet · low", attempt: 1 });
+        const refs = window.__tidyMock.refs;
+        if (refs) send("refs", refs.early);
         if (window.__tidyMock.hang) return;
         let i = 0;
         const next = () => {
@@ -67,6 +84,7 @@ const MOCK = `(() => {
           if (window.__tidyMock.holdEnd) return void setTimeout(next, 30);
           send("trailer", { kind: "plan", ambition: "solid", refs: [], questions: [], parsed: true });
           send("guard", { hits: custom ? [] : [${JSON.stringify(NEVER)}, { kind: "unknown_path", token: "src/audio/songs.ts" }] });
+          if (refs) send("refs", refs.final);
           send("done", { status: "done", text: tidied, runId: "qa-run", agent: "claude", agentName: "Claude Sonnet", modelLabel: "Sonnet · low", firstWordMs: 300, totalMs: 1500 });
           over = true;
           ctl.close();
@@ -156,7 +174,7 @@ const WATCH = `(() => {
 const READ = `(() => { const w = window.__tidyWatch; w.on = false; const f = [...w.frames].sort((a, b) => a - b); return { pressed: w.pressed, dimmed: w.dimmed, words: w.words, frames: f.length, p50: f[f.length >> 1], p95: f[Math.floor(f.length * 0.95)], worst: f.at(-1), heights: [...w.heights], tops: [...w.fieldTops] }; })()`;
 
 /** The scripted stream and the frame watcher, for the craft gate's `tidy-stream` check. */
-export const TIDY_QA = { composer: COMPOSER, row: ROW, original: ORIGINAL, tidied: TIDIED, mock: MOCK, watch: WATCH, read: READ };
+export const TIDY_QA = { composer: COMPOSER, row: ROW, original: ORIGINAL, tidied: TIDIED, refs: REFS, mock: MOCK, watch: WATCH, read: READ };
 
 export default async function ({ page, base, assert, control, width, theme }) {
   const end = process.env.TIDY_QA_END ?? "done";
@@ -440,6 +458,103 @@ export default async function ({ page, base, assert, control, width, theme }) {
     assert.deepEqual(outcomes.at(-1).detail.restored, ["negation"]);
   });
 
+  // Grounding (slice 3). The custom text is the same tidied note, so the guard says nothing
+  // and only the references wait for a tap.
+  const rowHeight = () => q(`document.querySelector('${ROW}').offsetHeight`);
+  const has = (selector) => q(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+  // Only with a menu open: Esc on the bare row puts his original back.
+  const closeMenus = async () => {
+    await page.sleep(150);
+    if (await has("[data-radix-popper-content-wrapper]")) await page.press("Escape");
+  };
+  /** A chip is on the line or in "+N", as the width allows. */
+  const reach = async (selector) => {
+    if (await has(`[data-tidy-chips] ${selector}`)) return `[data-tidy-chips] ${selector}`;
+    if (!(await has(selector))) await page.click("[data-tidy-more]");
+    await until(`document.querySelector(${JSON.stringify(selector)})`, `${selector} in "+N"`);
+    return selector;
+  };
+  const sentText = async () => {
+    await page.click("[data-tidy-kind]");
+    await until(`document.querySelector("[data-tidy-frame-menu]")`, "the kind menu");
+    const text = await q(`document.querySelector("[data-tidy-frame-text]").innerText`);
+    await page.press("Escape");
+    await until(`!document.querySelector("[data-tidy-frame-menu]")`, "the kind menu to close");
+    return text;
+  };
+  await setComposer(ORIGINAL);
+  await q(`(() => { window.__tidyMock.refs = ${JSON.stringify(REFS)}; window.__tidyMock.text = ${JSON.stringify(TIDIED)}; return true; })()`);
+
+  await control("a file he named is a chip while the words stream, in the row's own line", async () => {
+    await q("window.__tidyMock.stopAt = 12");
+    await press();
+    await until(`document.querySelector("[data-tidy-named] [data-tidy-ref]")`, "the named file");
+    assert.match(await rowText(), /ADR 0007/);
+    const streaming = await rowHeight();
+    await page.press("Escape");
+    await until(`!document.querySelector("${ROW.replaceAll('"', '\\"')}")`, "the row to close");
+    await q("window.__tidyMock.stopAt = 0");
+    await press();
+    await untilDone();
+    await page.sleep(500);
+    assert.equal(await rowHeight(), streaming, "the row changed height between streaming and done");
+    await page.clickText("Undo");
+  });
+  if (end === "refs-streaming") {
+    await q("window.__tidyMock.stopAt = 26");
+    await press();
+    if (!calm) await until(`document.querySelector("[data-tidy-stream]")?.textContent.includes("woodblock sound. ")`, "half the words");
+    await page.sleep(300);
+    return;
+  }
+
+  await control("reference chips arrive with the text and nothing moves", async () => {
+    await q(WATCH);
+    await page.sleep(50);
+    await realPress();
+    await untilDone();
+    await page.sleep(600);
+    const w = await q(READ);
+    assert.equal(w.heights.length, 1, `the box changed height: ${w.heights.join(", ")}`);
+    assert.equal(w.tops.length, 1, `the box moved: ${w.tops.join(", ")}`);
+    const line = await q(`(() => { const line = document.querySelector("[data-tidy-chips]"); const edge = line.getBoundingClientRect().right; const buttons = [...line.querySelectorAll("button")]; return { cut: buttons.filter((b) => b.getBoundingClientRect().right > edge + 1).length, waiting: line.querySelectorAll('.tidy-chip[data-tone="attention"]:not([data-tidy-kind]):not([data-tidy-more])').length, small: buttons.filter((b) => matchMedia("(pointer: coarse)").matches && parseFloat(getComputedStyle(b, "::after").height) < 44).length, icons: buttons.filter((b) => !b.querySelector("svg") && !b.hasAttribute("data-tidy-more")).length }; })()`);
+    assert.deepEqual([line.cut, line.small, line.icons], [0, 0, 0], `a chip is cut off, has a small hit area or no icon (${JSON.stringify(line)})`);
+    assert.ok(line.waiting <= 3, `${line.waiting} chips want a tap`);
+    assert.ok(await q(`[...document.querySelectorAll('[aria-live="polite"]')].some((n) => n.textContent.trim() === "Tidied. 2 things to check.")`));
+  });
+  if (end === "refs") return;
+
+  await control('"Which one?" offers both files and his pick is sent', async () => {
+    await page.click(await reach("[data-tidy-choice], [data-tidy-option]"));
+    await until(`document.querySelector('[data-tidy-option="docs/audio/click.md"]')`, "the two candidates");
+    if (end === "refs-which") return;
+    await page.click('[data-tidy-option="docs/audio/click.md"]');
+    await closeMenus();
+    assert.match(await sentText(), /docs\/audio\/click\.md \(Click loudness\)/);
+  });
+  if (end === "refs-which") return;
+
+  await control("a replaced record says what replaced it, and adds the newer one", async () => {
+    assert.ok(!(await sentText()).includes("0003-tempo-slider"), "a replaced record must not be sent");
+    await page.click((await has("[data-tidy-superseded]")) ? "[data-tidy-superseded]" : "[data-tidy-more]");
+    await until(`/Replaced by ADR 0009/.test(document.body.innerText)`, "what replaced it");
+    await page.clickText("Add ADR 0009");
+    await closeMenus();
+    assert.match(await sentText(), /0009-tempo-range/);
+  });
+
+  await control("the x leaves a reference out", async () => {
+    await page.click(await reach(`[data-tidy-ref="${CLICK.path}"]`));
+    await closeMenus();
+    const text = await sentText();
+    assert.ok(!text.includes("0007-click-sound"), text);
+    assert.match(text, /<references>/);
+    assert.match(text, /0009-tempo-range/);
+    await page.clickText("Undo");
+    assert.equal(await value(), ORIGINAL);
+  });
+  await q("(() => { window.__tidyMock.refs = undefined; window.__tidyMock.text = undefined; return true; })()");
+
   await press();
   await untilDone();
   await page.sleep(500);
@@ -454,5 +569,22 @@ export default async function ({ page, base, assert, control, width, theme }) {
     await page.click("[data-sent-frame] button");
     assert.match(await q(`document.querySelector("[data-sent-frame]").innerText`), /Don't edit any files yet/);
     assert.equal((await q("window.__tidyMock.outcomes")).at(-1).outcome, "sent_as_is");
+  });
+
+  await control("Send carries the references, and the hub keeps only files it knows", async () => {
+    await page.sleep(1500);
+    await setComposer(ORIGINAL);
+    await q(`(() => { window.__tidyMock.refs = ${JSON.stringify(REFS)}; return true; })()`);
+    await press();
+    await untilDone();
+    await page.sleep(400);
+    await page.click('button[aria-label="Send message"]');
+    await until(`document.querySelectorAll("[data-sent-frame]").length >= 2`, "the second sent message");
+    const chat = (await q("window.__tidyMock.chats")).at(-1);
+    assert.deepEqual(chat.tidyFrame.refs, ["docs/adr/0007-click-sound.md", "src/audio/songs.ts"]);
+    // These files are not in the QA project, so the hub itself writes none of them in.
+    await q(`[...document.querySelectorAll("[data-sent-frame] button")].at(-1).click()`);
+    const block = `[...document.querySelectorAll("[data-sent-frame]")].at(-1).innerText`;
+    await until(`/Don't edit any files yet/.test(${block}) && !/0007-click-sound/.test(${block})`, "the hub's own frame");
   });
 }

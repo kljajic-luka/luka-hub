@@ -46,7 +46,8 @@ export const TIDY_CLEAN_SYSTEM_PROMPT = [
   "",
   '- kind: the kind of help he wants. "execute" (build or change something), "debug" (something is broken), "plan" (decide how before doing it), "brainstorm" (think together, explore ideas), "research" (find out what is true or current) or "review" (judge existing work). Use "unknown" when you cannot tell.',
   '- ambition: "frontier" when he asks for state of the art, bold or innovative work; "conservative" when he asks for a small, minimal or safe change; otherwise "solid".',
-  '- refs: only when a <shortlist> is given. For each thing he mentions that clearly means one shortlist line: {"said":"his words","path":"the path on that line"}. Never a path that is not in the shortlist. With no shortlist or no clear match: [].',
+  // Slice 3: what counts as pointing at a file. A wrong reference is worse than a missing one.
+  '- refs: only when a <shortlist> is given. For each file or document he points at (an ADR, a plan, a report, a file by its name or by what it is about) that a shortlist line clearly is: {"said":"his own words for it","path":"the path on that line"}. A topic he is only talking about is not a reference. When two lines fit his words equally well, give one entry for each with the same "said". A line marked superseded can still be the one he means. Never a path that is not in the shortlist, and never write a shortlist path or title into the cleaned message. With no shortlist or no clear match: [].',
   '- questions: at most 3, and usually none ([]). Ask only about a choice that would change what the agent does and that he did not raise himself. Never ask about a doubt he voiced: that goes to the agent in his own words. Each one is {"question":"Which one?","options":["First","Second"],"default":0}, with 2 or 3 short options and "default" as the index of the option you would assume. Write it in the language of the message.',
   "",
   // Measured on 2026-12-13: without this line Sonnet at low effort thinks first on most calls,
@@ -94,7 +95,7 @@ export function tidyThreadExcerpt(thread: readonly TidyThreadMessage[], budget =
 }
 
 /**
- * The user turn: the shortlist (slice 3 fills it), the recent thread, and his message last.
+ * The user turn: the shortlist from the index, the recent thread, and his message last.
  * `maskedText` is his message after secret masking, with the sentinel and data tags protected.
  */
 export function buildTidyCleanUserTurn(opts: {

@@ -4,7 +4,7 @@
  * placeholder), then parses the trailer and runs the guard. It fails open: when no runner
  * answers, Luka's text comes back untouched. Nothing here sends anything to an agent.
  */
-import { collectStreamEvents, type AgentAdapter, type AgentEvent, type EffortLevel } from "@luka-ai-hub/core";
+import { collectStreamEvents, type AgentAdapter, type AgentEvent, type EffortLevel, type TidyRefs } from "@luka-ai-hub/core";
 import type { TidyAmbition, TidyRunnerReply } from "../promptTidy.js";
 import {
   buildTidyCleanUserTurn,
@@ -20,6 +20,7 @@ import {
   type TidyThreadMessage,
   type TidyTrailer
 } from "./cleanPrompt.js";
+import { hasTidyRefs, type TidyGrounding } from "./grounding.js";
 import { guardTidy, type TidyGuardHit } from "./guard.js";
 import { maskSecrets, partialPlaceholderTail, unmaskSecrets, type MaskedText } from "./mask.js";
 
@@ -108,6 +109,8 @@ export type TidyStreamEvent =
   /** A runner starts. Any text streamed by an earlier runner is void: the client clears it. */
   | { event: "runner"; data: { agent: string; agentName: string; modelLabel?: string; attempt: number } }
   | { event: "delta"; data: { text: string } }
+  /** The files he pointed at. Code's own hits come before the first word; the full set after it. */
+  | { event: "refs"; data: TidyRefs }
   | { event: "trailer"; data: { kind: TidyKind; ambition: TidyAmbition; refs: TidyRef[]; questions: TidyChipQuestion[]; parsed: boolean } }
   | { event: "guard"; data: { hits: TidyGuardHit[] } }
   | { event: "done"; data: TidyDone };
@@ -233,6 +236,8 @@ export async function runTidyClean(opts: {
   text: string;
   thread?: readonly TidyThreadMessage[];
   shortlist?: readonly TidyShortlistEntry[];
+  /** The workspace's index for this message: its exact hits, shortlist and checks. */
+  grounding?: TidyGrounding;
   /** In order: the first that answers wins. */
   runners: readonly TidyCleanRunner[];
   signal: AbortSignal;
@@ -243,19 +248,24 @@ export async function runTidyClean(opts: {
   firstWordTimeoutMs?: number;
   callTimeoutMs?: number;
   now?: () => number;
+  /** When the press arrived, so the pre-pass counts towards the first word. */
+  startedAt?: number;
   /** Every attempt, for the usage log. */
   onAttempt?: (runner: TidyCleanRunner, reply: TidyRunnerReply, attempt: TidyAttempt) => void;
   /** Called before `done` is emitted, so the log row's id can ride on it. */
   onResult?: (result: TidyCleanResult) => string | undefined;
 }): Promise<TidyCleanResult> {
   const now = opts.now ?? Date.now;
-  const startedAt = now();
+  const startedAt = opts.startedAt ?? now();
   const firstWordTimeoutMs = opts.firstWordTimeoutMs ?? TIDY_FIRST_WORD_TIMEOUT_MS;
   const callTimeoutMs = opts.callTimeoutMs ?? TIDY_CALL_TIMEOUT_MS;
   const original = opts.text.trim();
   const mask = maskSecrets(original, tidyProtectedLiterals());
-  const user = buildTidyCleanUserTurn({ maskedText: mask.masked, thread: opts.thread, shortlist: opts.shortlist });
-  const shortlistPaths = (opts.shortlist ?? []).map((e) => e.path);
+  const shortlist = opts.grounding?.shortlist ?? opts.shortlist;
+  const user = buildTidyCleanUserTurn({ maskedText: mask.masked, thread: opts.thread, shortlist });
+  const shortlistPaths = (shortlist ?? []).map((e) => e.path);
+  // A number or a file name he typed needs no model: it is a chip at once.
+  if (opts.grounding && hasTidyRefs(opts.grounding.exact)) opts.emit({ event: "refs", data: opts.grounding.exact });
   const attempts: TidyAttempt[] = [];
   let movedOnForFirstWord = false;
 
@@ -388,6 +398,7 @@ export async function runTidyClean(opts: {
     const hits = hitsMasked.map((h) => unmaskHit(h, mask));
     opts.emit({ event: "trailer", data: { kind: trailer.kind, ambition: trailer.ambition, refs: trailer.refs, questions: trailer.questions, parsed: trailer.parsed } });
     opts.emit({ event: "guard", data: { hits } });
+    if (opts.grounding) opts.emit({ event: "refs", data: opts.grounding.resolve(trailer.refs) });
     return finish({
       status: "done",
       cleanedMasked: ended.cleanedMasked,

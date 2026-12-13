@@ -8,7 +8,8 @@
  * The clean call is real: Claude Sonnet at low effort through the unmodified CLI on the
  * personal login in ~/.claude-personal. Each press spends a little of the 5-hour window
  * (about 3,000 input tokens, mostly cached, and about 100 out). The text it tidies is the made-up
- * sample below, never one of Luka's prompts. It reads no token and no auth file. The scratch hub
+ * sample below, never one of Luka's prompts. The sample names one file outright and one record
+ * vaguely, so a run also proves that the real call confirms the shortlist (slice 3). It reads no token and no auth file. The scratch hub
  * has its own port and its own data folder in a temp folder that is deleted at the end
  * (`--keep` leaves it). The live hub is never touched.
  *
@@ -25,7 +26,7 @@
  * about the model's exact words.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -49,7 +50,7 @@ const COMPOSER = 'textarea[aria-label="Message"]';
 const ROW = '[data-craft="tidy-row"]';
 /** A made-up dictated note: fillers, a repeat, a number, a path and a "never". */
 const SAMPLE =
-  "um so the the practice streak on the home screen, it should uh count a day when I played at least 10 minutes, not just when I opened the app, you know. and like the number should sit in src/home/StreakBadge.tsx next to the flame. also never reset the streak when the phone is offline, I mean just keep the last value. I think maybe we want a small test for the the midnight edge too, not sure.";
+  "um so the the practice streak on the home screen, it should uh count a day when I played at least 10 minutes, not just when I opened the app, you know. and like the number should sit in src/home/StreakBadge.tsx next to the flame. also never reset the streak when the phone is offline, I mean just keep the last value. I think maybe we want a small test for the the midnight edge too, not sure. um and check it against the streak day decision, and uh update README.md after.";
 const LONG = `${SAMPLE} ${SAMPLE.replace("10 minutes", "15 minutes")} ${SAMPLE.replace("10 minutes", "20 minutes")}`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -80,6 +81,11 @@ fs.mkdirSync(stateDir, { recursive: true });
 fs.mkdirSync(path.join(SCR, "brain"), { recursive: true });
 assert.ok(!HUB.startsWith(ROOT), "the scratch hub is outside this checkout");
 const repo = seedProjectRepo(path.join(SCR, "projects", "rhythm"));
+/** The record the sample points at without naming its file. */
+const RECORD = "docs/adr/0007-when-a-streak-day-counts.md";
+fs.mkdirSync(path.join(repo, path.dirname(RECORD)), { recursive: true });
+fs.writeFileSync(path.join(repo, RECORD), "# 0007. When a streak day counts\n\n- Status: Accepted\n\n## Context\n\nA day counts toward the practice streak after ten minutes of playing.\n");
+execFileSync("git", ["add", RECORD], { cwd: repo });
 const dbPath = path.join(stateDir, "hub.sqlite");
 await seedDatabase(ROOT, dbPath, repo);
 
@@ -260,6 +266,14 @@ for (const width of [1440, 390]) {
     assert.deepEqual(w.after, [w.before], `the box or its text moved when the words landed: ${w.before} then ${w.after.join(", ")}`);
     const chips = await q(`[...document.querySelectorAll("[data-tidy-guard]")].map((c) => c.dataset.tidyGuard)`);
     if (n === 1) await page.screenshot(path.join(OUT, `tidied-${width}.png`));
+    // The references, read from "What gets sent": the named file and the record it was told of.
+    await page.click("[data-tidy-kind]");
+    await until("the kind menu", () => q(`Boolean(document.querySelector("[data-tidy-frame-text]"))`), 5_000);
+    const sent = await q(`document.querySelector("[data-tidy-frame-text]").innerText`);
+    await page.press("Escape");
+    await until("the menu to close", () => q(`!document.querySelector("[data-tidy-frame-menu]")`), 5_000);
+    assert.match(sent, /- README\.md/, `the file he named is not referenced: ${sent}`);
+    assert.ok(sent.includes(RECORD), `the record he pointed at is not referenced: ${sent}`);
     await page.evaluate(`(() => { [...document.querySelectorAll('${ROW} button')].find((b) => b.textContent.trim() === "Undo").click(); return true; })()`);
     await until("Undo to close the row", () => q(`!document.querySelector('${ROW}')`), 5_000);
     assert.equal(await value(), SAMPLE, "Undo brings back the exact text");

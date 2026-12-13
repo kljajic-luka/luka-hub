@@ -813,6 +813,8 @@ async function runBrowser(chromeBin) {
         await waitInPage(page, `!document.querySelector('[role="dialog"]')`, 3000);
         await page.sleep(400);
         await page.evaluate(TIDY_QA.mock);
+        // With references, so the row carries every kind of chip while it is measured.
+        await page.evaluate(`(() => { window.__tidyMock.refs = ${JSON.stringify(TIDY_QA.refs)}; return true; })()`);
         await setDraft(page, TIDY_QA.original);
         await page.evaluate(TIDY_QA.watch);
         await page.sleep(50);

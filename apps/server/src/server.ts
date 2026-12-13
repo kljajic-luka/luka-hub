@@ -73,7 +73,9 @@ import {
   probeLocalConverters,
   runOfflineCapabilitySuite,
   type AttachmentEngineId,
-  type TidyFrameChoice
+  type TidyFrameChoice,
+  type TidyFrameContext,
+  type TidyRefChip
 } from "@luka-ai-hub/core";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -218,8 +220,10 @@ import {
   type BtwModelCatalog,
   type BtwPreset
 } from "./btw.js";
-import { MAX_PROMPT_TIDY_CHARS, listRepoFiles } from "./promptTidy.js";
+import { MAX_PROMPT_TIDY_CHARS } from "./promptTidy.js";
 import { adapterTidyRunner, runTidyClean, type TidyCleanRunner, type TidyStreamEvent } from "./tidy/stream.js";
+import { groundTidy, resolveTidyRefPaths } from "./tidy/grounding.js";
+import { TidyIndexes, type TidyIndex } from "./tidy/tidyIndex.js";
 import { maskSecrets } from "./tidy/mask.js";
 import { TIDY_OUTCOMES, type TidyRunOutcome } from "./tidy/runsStore.js";
 import { createThreadNamer, fallbackThreadTitle } from "./threadNaming.js";
@@ -547,9 +551,13 @@ function resolvePersonaMeta(
 }
 
 /** Tidy up's frame on his saved message: the thread shows his words, with the frame behind them. */
-function tidyFrameMetadata(choice: TidyFrameChoice | null | undefined): { metadata?: Record<string, unknown> } {
-  const text = choice ? composeTidyFrame(choice) : "";
-  return choice && text ? { metadata: { tidyFrame: { ...choice, text } } } : {};
+function tidyFrameMetadata(choice: TidyFrameChoice | null | undefined, context: TidyFrameContext = {}): { metadata?: Record<string, unknown> } {
+  const text = choice ? composeTidyFrame(choice, context) : "";
+  if (!choice || !text) return {};
+  // Only the references that were written are kept, so a retry names the same ones.
+  const refs = choice.refs?.filter((p) => context.refs?.some((r) => r.path === p));
+  const { refs: _asked, ...rest } = choice;
+  return { metadata: { tidyFrame: { ...rest, ...(refs?.length ? { refs } : {}), text } } };
 }
 
 function resolveGrokAgentInput(
@@ -761,6 +769,27 @@ export function createAppServer(deps: AppServerDeps) {
         : process.cwd())
   );
   const db = deps.db ?? new HubDatabase(deps.dbPath ?? ":memory:");
+  // Tidy up's derived index of each workspace's files (ADR 0061 decision 3).
+  const tidyIndexes = new TidyIndexes(path.join(hubDir, ".hub", "tidy-index"));
+  /** The workspace's index, brought up to date. Null where there is no repository to read. */
+  async function tidyIndexFor(workspace: { id: string; kind: string; path: string }): Promise<TidyIndex | null> {
+    if (workspace.kind !== "repo") return null;
+    const index = tidyIndexes.for(workspace.id, workspace.path);
+    try {
+      await index.refresh();
+    } catch (err) {
+      // Grounding is an extra: without it Tidy up still cleans and sends.
+      console.warn(`[tidy] index not refreshed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+    return index;
+  }
+  /** What a send's frame names: the chosen references, looked up again at this moment. */
+  async function tidyFrameRefs(workspace: { id: string; kind: string; path: string }, choice: TidyFrameChoice | null): Promise<TidyRefChip[]> {
+    if (!choice?.refs?.length) return [];
+    const index = await tidyIndexFor(workspace);
+    return index ? resolveTidyRefPaths(index, choice.refs) : [];
+  }
   const voiceStore = new VoiceRecordingStore(path.join(hubDir, ".hub", "voice"), {
     retentionMs: deps.voiceRetentionMs
   });
@@ -2874,7 +2903,8 @@ export function createAppServer(deps: AppServerDeps) {
       const promptText = body.prompt;
       // The frame goes to the agent after his words; the thread keeps his words alone.
       const tidyFrameChoice = reply ? null : coerceTidyFrameChoice(body.tidyFrame);
-      const agentPrompt = withTidyFrame(promptText, tidyFrameChoice);
+      const tidyContext: TidyFrameContext = { agent: adapter.id, refs: await tidyFrameRefs(workspace, tidyFrameChoice) };
+      const agentPrompt = withTidyFrame(promptText, tidyFrameChoice, tidyContext);
       const streamRunId = randomUUID();
       const handoff = await prepareChatHandoff({
         thread: target.activeThread, adapter, cwd: target.cwd, messages: priorMessages,
@@ -2902,7 +2932,7 @@ export function createAppServer(deps: AppServerDeps) {
                 threadId: target.activeThread.id,
                 content: promptText,
                 provenance,
-                ...tidyFrameMetadata(tidyFrameChoice)
+                ...tidyFrameMetadata(tidyFrameChoice, tidyContext)
               },
               body.observedQuestionId,
               body.clientSendId
@@ -3977,7 +4007,10 @@ export function createAppServer(deps: AppServerDeps) {
           .slice(-4)
           .map((m) => ({ role: m.role, content: m.content }))
       : [];
-    const repoFiles = workspace.kind === "repo" ? listRepoFiles(workspace.path) : Promise.resolve([] as string[]);
+    // The pre-pass: exact hits and the shortlist, from the index (a few ms once built).
+    const startedAt = Date.now();
+    const index = await tidyIndexFor(workspace);
+    const grounding = index ? groundTidy(index, text) : undefined;
 
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
@@ -3995,7 +4028,9 @@ export function createAppServer(deps: AppServerDeps) {
           runners,
           signal: abort.signal,
           emit,
-          repoFiles,
+          startedAt,
+          ...(grounding ? { grounding } : {}),
+          repoFiles: index?.files() ?? [],
           ...(workspace.kind === "repo" ? { repoRoot: workspace.path } : {}),
           ...(deps.tidy?.firstWordTimeoutMs !== undefined ? { firstWordTimeoutMs: deps.tidy.firstWordTimeoutMs } : {}),
           ...(deps.tidy?.callTimeoutMs !== undefined ? { callTimeoutMs: deps.tidy.callTimeoutMs } : {}),
@@ -4583,12 +4618,13 @@ export function createAppServer(deps: AppServerDeps) {
       const answered = priorMessages.find((message) => message.id === reply.messageId);
       if (answered) answered.metadata = { ...answered.metadata, questionAnswers: reply.answers };
     }
+    const tidyContext: TidyFrameContext = { agent: opts.engine, refs: await tidyFrameRefs(workspace, opts.tidyFrame ?? null) };
     dropResetWaits(thread?.id);
     const userMessage = thread
       ? reply
         ? db.addQuestionReply(reply.messageId, thread.id, reply.answers, opts.prompt, opts.clientSendId)
         : db.addChatMessage(
-            { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame) },
+            { threadId: thread.id, content: opts.prompt, ...tidyFrameMetadata(opts.tidyFrame, tidyContext) },
             opts.observedQuestionId,
             opts.clientSendId
           )
@@ -4615,7 +4651,7 @@ export function createAppServer(deps: AppServerDeps) {
       : null;
     return startPersonaRun({
       ...opts,
-      prompt: withTidyFrame(opts.prompt, opts.tidyFrame),
+      prompt: withTidyFrame(opts.prompt, opts.tidyFrame, tidyContext),
       cwd: target.cwd,
       priorMessages,
       baton,
@@ -7612,8 +7648,9 @@ export function createAppServer(deps: AppServerDeps) {
     const usage = failed.metadata.usage as { cooldownUntil?: string; code?: unknown } | undefined;
     const asked = messages.slice(0, index).findLast((message) => message.role === "user");
     const words = asked?.content.trim() ?? "";
-    // Sent again as it was sent: his words, then the frame Tidy up added.
-    const request = words ? withTidyFrame(words, coerceTidyFrameChoice(asked?.metadata?.tidyFrame)) : "";
+    // Sent again as it was sent: his words, then the frame the server wrote under them then.
+    const frame = asked?.metadata?.tidyFrame as { text?: unknown } | undefined;
+    const request = !words ? "" : typeof frame?.text === "string" && frame.text ? `${words}\n\n${frame.text}` : words;
     const found = deps.accounts?.wallRows(agent) ?? null;
     const now = Date.now();
     const reading = wallReading({
