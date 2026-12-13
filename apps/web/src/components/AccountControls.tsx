@@ -462,6 +462,46 @@ function RefreshButton({
   );
 }
 
+function CheckCountdown({ check }: { check: NonNullable<AccountSnapshot["resetCheck"]> }) {
+  const [now, setNow] = useState(Date.now);
+  const ring = useRef<SVGSVGElement>(null);
+  const confirmed = check.result?.startsWith("Confirmed") || check.result === "Window confirmed";
+  const previous = useRef(confirmed ? check.lastReset : null);
+  useEffect(() => {
+    if (!check.checkAt) return;
+    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, [check.checkAt]);
+  useEffect(() => {
+    if (!confirmed || previous.current === check.lastReset) return;
+    previous.current = check.lastReset;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const pulse = ring.current?.animate?.([{ transform: "scale(1)" }, { transform: "scale(1.12)" },
+      { transform: "scale(1)" }], { duration: 240, easing: "ease-out" });
+    return () => pulse?.cancel();
+  }, [confirmed, check.lastReset]);
+  const seconds = check.checkAt ? Math.max(0, Math.ceil((Date.parse(check.checkAt) - now) / 1000)) : 0;
+  const remaining = Math.min(1, seconds / ((check.intervalMinutes ?? 300) * 60));
+  const label = seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`
+    : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return (
+    <div className="my-1 flex items-center gap-2 tabular-nums">
+      <svg ref={ring} aria-hidden="true" viewBox="0 0 28 28" className="h-7 w-7 shrink-0 text-fg-2" fill="none" stroke="currentColor" strokeWidth="2">
+        <circle cx="14" cy="14" r="11" opacity=".15" />
+        <circle cx="14" cy="14" r="11" pathLength="1" strokeDasharray="1" strokeDashoffset={1 - remaining}
+          transform="rotate(-90 14 14)" strokeLinecap="round" className="motion-safe:transition-[stroke-dashoffset] motion-safe:duration-200" />
+        {confirmed && <path d="m10 14 3 3 5-6" strokeLinecap="round" strokeLinejoin="round" />}
+      </svg>
+      <div>
+        <p className="text-fg-2">{check.checkAt ? seconds
+          ? `${check.recovering ? "Retry" : "Next check"} in ${label} · ${formatResetAt(check.checkAt)}`
+          : "Awaiting check result" : "Waiting for a new reset"}</p>
+        {check.result && <p role="status">{check.result}{check.lastReset && ` · Reset ${formatResetAt(check.lastReset)}`}</p>}
+      </div>
+    </div>
+  );
+}
+
 function ResetCheck({ snap, apply }: { snap: AccountSnapshot; apply: AccountsState["apply"] }) {
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -491,7 +531,7 @@ function ResetCheck({ snap, apply }: { snap: AccountSnapshot; apply: AccountsSta
         {check?.automatic && <span className="ml-auto">{model}</span>}
       </label>
       {!check?.available && !check?.enabled && <p>{reason}</p>}
-      {confirming && (
+      {(confirming || (check?.enabled && !check.automatic && check.available)) && (
         <div className="space-y-1">
           <p>Send “Reply only OK” with {model} Low now if idle and one minute after eligible resets, including overnight. Uses weekly allowance. A zero cost cannot be guaranteed. Other devices may start the window first.</p>
           {snap.agent === "antigravity" && <p>Gemini only. Google may save a CLI conversation. First-message activation is unverified.</p>}
@@ -499,15 +539,12 @@ function ResetCheck({ snap, apply }: { snap: AccountSnapshot; apply: AccountsSta
           <p>Confirm this is your personal account and paid usage and automatic credit purchases are off.</p>
           <div className="flex gap-2">
             <button type="button" className="btn btn-sm" disabled={saving} onClick={() => void save(true)}>Confirm and enable</button>
-            <button type="button" className="btn btn-sm" disabled={saving} onClick={() => setConfirming(false)}>Cancel</button>
+            {!check?.enabled && <button type="button" className="btn btn-sm" disabled={saving} onClick={() => setConfirming(false)}>Cancel</button>}
           </div>
         </div>
       )}
       {check?.enabled && !check.automatic && <button type="button" className="btn btn-sm" onClick={() => void save(false)}>Stop read-only checks</button>}
-      {check?.enabled && <p className="tabular-nums">{check.checkAt
-        ? `Next reset ${formatResetAt(new Date(Date.parse(check.checkAt) - 60000).toISOString())} · ${check.automatic ? "Kickoff check" : "Check"} ${formatResetAt(check.checkAt)}`
-        : "Waiting for a new reset"}</p>}
-      {check?.result && <p>Last reset {check.lastReset && formatResetAt(check.lastReset)} · {check.result}</p>}
+      {check?.enabled && <CheckCountdown check={check} />}
       {error && <p role="alert">{error}</p>}
     </div>
   );

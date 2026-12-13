@@ -1413,7 +1413,7 @@ export interface AccountQuota {
 }
 
 export interface AccountSnapshot {
-  resetCheck?: { automatic: boolean; enabled: boolean; lastReset: string | null; checkAt: string | null; result: string | null; available: boolean };
+  resetCheck?: { recovering?: boolean; intervalMinutes?: number; automatic: boolean; enabled: boolean; lastReset: string | null; checkAt: string | null; result: string | null; available: boolean };
   agent: AccountAgentId;
   displayName: string;
   quota: {

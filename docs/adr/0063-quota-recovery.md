@@ -1,0 +1,11 @@
+# 0063. Recover idle quota windows after a missed check
+
+Accepted by Luka on 2026-12-13. Extends ADR 0059.
+
+Keep automatic accounts enabled. Show the personal billing confirmation inline for eligible read-only accounts. One click enables them. Never infer consent from a read-only setting.
+
+Check the earlier five-hour or weekly boundary one minute after reset. Combine coincident checks. Only an idle, verified account may receive “Reply only OK”. A fixed future session deadline takes priority.
+
+Persist a two-minute lease before reading. Retry transient preflight failures after 1, 3, 10 and 30 minutes, then hourly while unresolved. A provider deadline takes priority over later retries. Record possible dispatch before calling the transport. After that point, recover the deadline through reads alone, even across restarts. This favors avoiding duplicates if the server crashes immediately before sending. Legacy claims without a session deadline also recover through reads only.
+
+Usage shows the next check or retry, last result and countdown. Pulse once on confirmation and respect reduced motion. The server still needs to run or wake to execute checks.
