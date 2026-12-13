@@ -213,6 +213,20 @@ export interface ClaudeTurnOptions extends TurnOptions {
  * runner publishes), every MCP server and claude.ai connector (mail, calendar, files), and
  * Luka's auto-memory, which a run would otherwise read and write.
  */
+/** Restores the started tool's name onto its finished `tool_result` event for live diff tracking. */
+function restoreToolNames(): (ev: AgentEvent) => AgentEvent {
+  const names = new Map<string, string>();
+  return (ev) => {
+    if (ev.type !== "tool" || !ev.toolId) return ev;
+    if (ev.toolStatus === "running") {
+      if (ev.text) names.set(ev.toolId, ev.text);
+      return ev;
+    }
+    const name = names.get(ev.toolId);
+    return name ? { ...ev, text: name } : ev;
+  };
+}
+
 export function createClaudeTurn(opts: ClaudeTurnOptions): AgentTurn {
   return createTurn(opts, {
     adapter: (_input, spawnFn) =>
@@ -226,18 +240,7 @@ export function createClaudeTurn(opts: ClaudeTurnOptions): AgentTurn {
       }),
     onLine: (line, meter) => meter.observeClaudeLine(line),
     // Claude reports a finished call as "tool_result"; the runner watches for edits by name.
-    mapEvent: () => {
-      const names = new Map<string, string>();
-      return (ev) => {
-        if (ev.type !== "tool" || !ev.toolId) return ev;
-        if (ev.toolStatus === "running") {
-          if (ev.text) names.set(ev.toolId, ev.text);
-          return ev;
-        }
-        const name = names.get(ev.toolId);
-        return name ? { ...ev, text: name } : ev;
-      };
-    }
+    mapEvent: restoreToolNames
   });
 }
 
@@ -261,6 +264,7 @@ export function createCodexTurn(opts: CodexTurnOptions): AgentTurn {
         spawnFn,
         checkBinary: async () => true
       }),
+    mapEvent: restoreToolNames,
     onEvent: (ev, meter) => {
       if (ev.request) meter.observeRequest(ev.request);
     }
@@ -290,6 +294,11 @@ function createTurn(opts: TurnOptions, engine: TurnEngine): AgentTurn {
           const lines = (rest + decoder.write(d)).split("\n");
           rest = lines.pop() ?? "";
           for (const line of lines) engine.onLine!(line, meter);
+        });
+        c.stdout?.on("end", () => {
+          const tail = rest + decoder.end();
+          rest = "";
+          if (tail) engine.onLine!(tail, meter);
         });
       }
       c.stderr?.on("data", (d: Buffer) => log.write(d));

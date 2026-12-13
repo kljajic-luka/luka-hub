@@ -366,4 +366,116 @@ describe("auto-run service and routes", () => {
       costs: { activeOwnerMinutes: 1.5 }
     });
   });
+
+  it("gives the pre-merge Claude reviewer read-only repo tools instead of sideQuestion", async () => {
+    const m = fakeShell({ numstat });
+    const captured: Record<string, unknown>[] = [];
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-rev-tools-"));
+    fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
+    fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
+    const stateDir = path.join(repoDir, ".hub");
+    for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } }));
+    const db = new HubDatabase(path.join(repoDir, "hub.db"));
+    seedFindings(1, db.findings);
+    const service = new AutoRunService({
+      repoDir,
+      stateDir,
+      agyBin: "agy",
+      db,
+      runs: new RunManager(),
+      shell: m.shell,
+      agentTurn: fakeTurn(writes()).turn,
+      ciPollMs: 5,
+      changeThrottleMs: 0,
+      qaSweep: false,
+      ensureWorkspace: () => db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: repoDir, kind: "repo" }),
+      resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" }),
+      claudeReviewAdapter: () =>
+        ({
+          stub: false,
+          available: async () => true,
+          send: async (req: Record<string, unknown>) => {
+            captured.push(req);
+            return { agent: "claude", text: approveJson(manifestPaths(String(req.prompt))) };
+          }
+        }) as never
+    });
+    cleanups.push(() => {
+      db.close();
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    });
+    const run = await service.runner.runOne(1, "");
+    expect(run.status).toBe("merged");
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({ executionMode: "ask", personaTools: ["read"] });
+    expect(captured[0].sideQuestion).toBeUndefined();
+  });
+
+  it("cleans up an empty no-change worktree and clears thread worktreePath on finish and recover", async () => {
+    const m = fakeShell({
+      numstat: "",
+      on: (cmd, args) => {
+        if (cmd === "git" && args[0] === "rev-list" && args.includes("--count")) return { code: 0, stdout: "0\n" };
+        if (cmd === "git" && args[0] === "status" && args.includes("--porcelain")) return { code: 0, stdout: "" };
+        if (cmd === "gh" && args[0] === "pr" && args[1] === "view" && args[2]?.endsWith("/pull/40")) return { code: 0, stdout: "MERGED\tfeedc0de\n" };
+        return undefined;
+      }
+    });
+    const { service, db, call, pushes } = setup(m.shell, fakeTurn(writes({ ...goodResult, slug: "no-change", title: "No change", notice: "Already fixed." }, null)).turn);
+    const start = await call("POST", "/api/auto-runs/start", { accounts: [1] });
+    expect(start.status).toBe(202);
+    await until(() => pushes.length === 1);
+
+    const run = service.state().runs[0];
+    expect(run).toMatchObject({ status: "held", noChange: true, hasWorktree: false, canDiscard: false });
+    expect(service.runner.ledger.get(run.id)?.worktree).toBeUndefined();
+    expect(db.getThread(run.threadId!)?.worktreePath).toBeNull();
+
+    // Also test start() clearing worktreePath when settleReadyRuns() settles an open PR on restart.
+    const wt = path.join(service.runner.autoRunDir, "worktrees", "a1-20261213-ready0");
+    fs.mkdirSync(wt, { recursive: true });
+    const ws = db.upsertWorkspace({ id: "hub", name: "Luka Hub", path: service.runner.autoRunDir, kind: "repo" });
+    const readyThread = db.createThread({ workspaceId: ws.id, title: "Ready run", activeAgent: "antigravity", mode: "edit", worktreePath: wt, worktreeBranch: "auto/a1-20261213-ready0", autoRunId: "a1-20261213-ready0" });
+    service.runner.ledger.start({ id: "a1-20261213-ready0", slot: 1 });
+    service.runner.ledger.update("a1-20261213-ready0", { status: "ready", prUrl: "https://github.com/kljajic-luka/luka-hub/pull/40", branch: "fix/ready0", worktree: wt, threadId: readyThread.id });
+    await service.start();
+    expect(db.getThread(readyThread.id)?.worktreePath).toBeNull();
+  });
+
+  it("shows cached Antigravity quota in state().accounts before the first Start", () => {
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-run-agy-cache-"));
+    fs.mkdirSync(path.join(repoDir, "ops", "prompts"), { recursive: true });
+    fs.copyFileSync(path.resolve(__dirname, "../../../ops/prompts/autonomous-improvement.md"), path.join(repoDir, "ops", "prompts", "autonomous-improvement.md"));
+    const stateDir = path.join(repoDir, ".hub");
+    for (const n of [1, 3]) fs.mkdirSync(path.join(stateDir, "agy-accounts", String(n)), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, "agy-accounts.json"), JSON.stringify({ emails: { "1": "a1@example.com", "3": "a3@example.com" } }));
+    const db = new HubDatabase(path.join(repoDir, "hub.db"));
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const service = new AutoRunService({
+      repoDir,
+      stateDir,
+      agyBin: "agy",
+      db,
+      runs: new RunManager(),
+      shell: fakeShell({ numstat }).shell,
+      qaSweep: false,
+      accounts: {
+        claudeQuotaSnapshot: () => null,
+        codexQuotaSnapshot: () => null,
+        agyQuotaSnapshot: (slot: number) =>
+          slot === 1
+            ? { at: "2026-12-13T20:00:00Z", groups: [{ name: "Gemini Models", models: ["Gemini 4 Hydrogen"], windows: [{ window: "5h", usedFraction: 0.25, resetsAt: future }] }] }
+            : null
+      } as never,
+      ensureWorkspace: () => null,
+      resolveGitIdentity: async () => ({ name: "Luka", email: "luka@example.com" })
+    });
+    cleanups.push(() => {
+      db.close();
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    });
+    const a1 = service.state().accounts.find((a) => a.slot === 1);
+    expect(a1?.quota).toMatchObject({ headroomPercent: 75, limiting: "5h", belowMinimum: false });
+  });
 });

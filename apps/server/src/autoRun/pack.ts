@@ -86,6 +86,28 @@ const STOP = new Set(
   "the and for with when what that this from have has had not but are was were you your can could would should does did into onto out over under about than then there their they them its got get way gets had been being only just also any all some more most very too one two off its isn dont doesnt cant wont luka hub note screen route width view theme dark light desktop phone friction console error click tap button thing things".split(" ")
 );
 
+/** High-frequency complaint filler words excluded from pack scoring (kept separate from `wordsOf`). */
+const PACK_NOISE = new Set(
+  "issue issues problem problems work works working great broken another still again instead always never please diagnose fix fixed change changes using trying clicking picking switching shows showing keeps keeping stays staying after longer blocked".split(" ")
+);
+
+function expandSearchWords(rawWords: readonly string[]): string[] {
+  const out: string[] = [];
+  const kept: string[] = [];
+  for (const w of rawWords) {
+    if (PACK_NOISE.has(w)) continue;
+    kept.push(w);
+    out.push(w);
+    if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss")) out.push(w.slice(0, -1));
+  }
+  for (let i = 0; i + 1 < kept.length; i += 1) {
+    const joined = `${kept[i]}${kept[i + 1]}`;
+    out.push(joined);
+    if (joined.length > 5 && joined.endsWith("s")) out.push(joined.slice(0, -1));
+  }
+  return [...new Set(out)];
+}
+
 /** Lower-case words of an identifier or sentence: camelCase and punctuation split, short and common words dropped. */
 export function wordsOf(text: string): string[] {
   const out: string[] = [];
@@ -234,23 +256,44 @@ interface Scored {
   symbols: { name: string; line: number }[];
 }
 
-function score(index: Index, f: PromptFinding): { files: Scored[]; routes: ApiRoute[] } {
+function score(index: Index, f: PromptFinding): { files: Scored[]; protectedFiles: Scored[]; routes: ApiRoute[] } {
   const parts = routeParts(f.route);
-  const words = [...new Set(wordsOf(findingText(f)))];
+  const words = expandSearchWords(wordsOf(findingText(f)));
   const apiRoutes = parts.path.startsWith("/api/") ? index.routes.filter((r) => routeMatches(r.path, parts.path)) : [];
   const routeFiles = new Set<string>();
   const rawRoute = f.route ?? "/";
   for (const hint of ROUTE_COMPONENTS) {
     if (hint.match(rawRoute, parts.keys)) for (const p of hint.paths) routeFiles.add(p);
   }
+  // Document frequency: words appearing in >25% of files have no signal for body matching.
+  const totalFiles = Math.max(1, index.files.length);
+  const bodyDf = new Map<string, number>();
+  const lowerTexts = new Map<string, string>();
+  for (const file of index.files) lowerTexts.set(file.path, file.text.toLowerCase());
+  for (const w of words) {
+    if (w.length < 5) continue;
+    let df = 0;
+    for (const file of index.files) {
+      if ((lowerTexts.get(file.path) ?? "").includes(w)) df += 1;
+    }
+    bodyDf.set(w, df);
+  }
+
   const out: Scored[] = [];
+  const protectedOut: Scored[] = [];
   for (const file of index.files) {
-    if (protectedReason(file.path)) continue;
+    const isProtected = Boolean(protectedReason(file.path));
     let s = 0;
+    let strongMatch = false;
+    let rareBodyHits = 0;
     const why: string[] = [];
     const symbols = new Map<string, number>();
+    const pathJoined = file.path.replace(/^(?:apps|packages)\/[^/]+\/src\//, "").replace(/[^a-z0-9]/gi, "").toLowerCase();
+    const lowerText = lowerTexts.get(file.path) ?? "";
+
     if (apiRoutes.some((r) => r.file === file.path)) {
-      s += 12;
+      s += 18;
+      strongMatch = true;
       why.push("registers the route");
     }
     if (routeFiles.has(file.path)) {
@@ -260,26 +303,50 @@ function score(index: Index, f: PromptFinding): { files: Scored[]; routes: ApiRo
     for (const key of parts.keys) {
       if (new RegExp(`["'\`]${key}["'\`]`).test(file.text)) {
         s += 4;
+        strongMatch = true;
         why.push(`reads ?${key}`);
       }
     }
     for (const seg of parts.segments) {
-      if (seg !== "api" && file.pathTokens.has(seg.toLowerCase())) s += 3;
+      if (seg !== "api" && file.pathTokens.has(seg.toLowerCase())) {
+        s += 3;
+        strongMatch = true;
+      }
     }
     for (const w of words) {
-      if (file.pathTokens.has(w)) s += 3;
+      if (file.pathTokens.has(w) || (w.length >= 6 && pathJoined.includes(w))) {
+        s += 4;
+        strongMatch = true;
+      }
+      let exportHit = false;
       for (const ex of file.exports) {
         if (wordsOf(ex.name).includes(w)) {
-          s += 2;
+          if (!exportHit) {
+            s += 3;
+            exportHit = true;
+          }
+          strongMatch = true;
           symbols.set(ex.name, ex.line);
         }
       }
-      if (w.length >= 5 && file.text.toLowerCase().includes(w)) s += 1;
+      if (w.length >= 5) {
+        const df = bodyDf.get(w) ?? totalFiles;
+        if (df / totalFiles <= 0.25 && lowerText.includes(w)) {
+          s += 1;
+          if (df / totalFiles <= 0.12) rareBodyHits += 1;
+        }
+      }
     }
-    if (s >= 3) out.push({ file, score: s, why, symbols: [...symbols].map(([name, line]) => ({ name, line })) });
+    if (s >= 3 && (strongMatch || routeFiles.has(file.path) || rareBodyHits >= 2)) {
+      const item: Scored = { file, score: s, why, symbols: [...symbols].map(([name, line]) => ({ name, line })) };
+      if (isProtected) protectedOut.push(item);
+      else out.push(item);
+    }
   }
-  out.sort((a, b) => b.score - a.score || a.file.path.localeCompare(b.file.path));
-  return { files: out.slice(0, MAX_FILES), routes: apiRoutes };
+  const byScore = (a: Scored, b: Scored) => b.score - a.score || a.file.path.localeCompare(b.file.path);
+  out.sort(byScore);
+  protectedOut.sort(byScore);
+  return { files: out.slice(0, MAX_FILES), protectedFiles: protectedOut.slice(0, 2), routes: apiRoutes };
 }
 
 function rangeOf(file: SourceFile, line: number): string {
@@ -287,15 +354,28 @@ function rangeOf(file: SourceFile, line: number): string {
   return `${line}-${Math.min(next - 1, line + RANGE - 1, file.lines)}`;
 }
 
-function pickTest(index: Index, scored: Scored[]): TestFile | null {
-  for (const s of scored) {
+const GENERIC_IMPORTS = new Set(["api", "types", "db", "server", "app"]);
+
+function pickTest(index: Index, scored: Scored[], words: readonly string[]): TestFile | null {
+  const wordSet = new Set(words);
+  let best: { test: TestFile; score: number } | null = null;
+  for (let i = 0; i < scored.length; i += 1) {
+    const s = scored[i];
+    const rankBonus = Math.max(0, MAX_FILES - i);
     const base = path.basename(s.file.path).replace(/\.(?:ts|tsx)$/, "");
-    const direct = index.tests.find((t) => t.imports.has(base));
-    if (direct) return direct;
-    const named = index.tests.find((t) => wordsOf(base).some((w) => t.tokens.has(w)));
-    if (named) return named;
+    const baseWords = wordsOf(base);
+    const generic = GENERIC_IMPORTS.has(base.toLowerCase());
+    for (const t of index.tests) {
+      let score = 0;
+      if (t.imports.has(base)) score += generic ? 2 : 10 + rankBonus;
+      for (const w of baseWords) if (t.tokens.has(w)) score += 3;
+      for (const w of wordSet) if (t.tokens.has(w)) score += 4;
+      if (score > 0 && (!best || score > best.score || (score === best.score && t.path < best.test.path))) {
+        best = { test: t, score };
+      }
+    }
   }
-  return null;
+  return best?.test ?? null;
 }
 
 function pickAdrs(index: Index, f: PromptFinding, scored: Scored[]): Adr[] {
@@ -362,8 +442,8 @@ export function buildFixerPack(o: {
   } catch {
     index = { files: [], tests: [], qaScripts: [], adrs: [], routes: [] };
   }
-  const { files, routes } = score(index, o.finding);
-  const test = pickTest(index, files);
+  const { files, protectedFiles, routes } = score(index, o.finding);
+  const test = pickTest(index, files, expandSearchWords(wordsOf(findingText(o.finding))));
   const qaScript = o.finding.proofKind === "browser" ? pickQaScript(index, o.finding) : null;
   const adrs = pickAdrs(index, o.finding, files);
   const findingJourney = routeParts(o.finding.route).path;
@@ -387,6 +467,12 @@ export function buildFixerPack(o: {
         lines.push(`- \`${s.file.path}\` (${s.file.lines} lines)${where ? `: ${where}` : ""}${s.why.length ? `; ${s.why.join(", ")}` : ""}`);
       }
       lines.push("");
+    }
+    if (protectedFiles.length > 0 && protectedFiles[0].score >= 6) {
+      lines.push(
+        `Protected areas matching this finding (read-only; auto-runs cannot edit these): ${protectedFiles.map((s) => `\`${s.file.path}\``).join(", ")}.`,
+        ""
+      );
     }
     if (o.finding.proofKind === "browser") {
       lines.push(

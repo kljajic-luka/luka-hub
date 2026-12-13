@@ -253,6 +253,7 @@ export function buildRepairPrompt(r: RepairRequest, vars: { resultFile: string; 
     return [
       head,
       why,
+      ...(r.details?.trim() ? [r.details.trim()] : []),
       `Rewrite only \`${vars.resultFile}\` with the expected fields (type, slug, title, body, notice). Keep the original outcome and verification details accurate. Leave the worktree, commits and proof files alone. The runner will run the checks.`,
       RESULT_JSON_INSTRUCTIONS
     ].join("\n\n");

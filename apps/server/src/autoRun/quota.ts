@@ -1,4 +1,4 @@
-import { parseAgyUsage, quotaGroupForModel, type ClaudeRateLimitSnapshot } from "@luka-ai-hub/core";
+import { parseAgyUsage, quotaGroupForModel, type AgyQuotaGroup, type ClaudeRateLimitSnapshot } from "@luka-ai-hub/core";
 
 /**
  * Quota readings and delta calculation for both Google (`agy usage --json`) and Claude
@@ -48,12 +48,17 @@ function buildQuotaReading(group: string, windows: QuotaWindowReading[], at: str
   };
 }
 
+/** The reading from pre-parsed `AgyUsage` groups (used for cached UI display before Start). */
+export function readingFromAgyGroups(groups: readonly AgyQuotaGroup[], modelLabel: string, at: string): QuotaReading | null {
+  const mutable = [...groups];
+  const group = quotaGroupForModel(mutable, modelLabel) ?? mutable.find((g) => /gemini/i.test(g.name));
+  if (!group) return null;
+  return buildQuotaReading(group.name, group.windows, at);
+}
+
 /** The reading for the auto-run model's quota group, or null when `agy usage` gave none. */
 export function readingFromUsage(json: unknown, modelLabel: string, now: Date): QuotaReading | null {
-  const groups = parseAgyUsage(json);
-  const group = quotaGroupForModel(groups, modelLabel) ?? groups.find((g) => /gemini/i.test(g.name));
-  if (!group) return null;
-  return buildQuotaReading(group.name, group.windows, now.toISOString());
+  return readingFromAgyGroups(parseAgyUsage(json), modelLabel, now.toISOString());
 }
 
 /** Converts a Claude rate-limit snapshot to the shared `QuotaReading` shape. */

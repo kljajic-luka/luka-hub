@@ -19,13 +19,13 @@ import { createRunNarrator, type RunNarratorController } from "../narrator.js";
 import { upsertRunActivity, type RunManager } from "../runs.js";
 import { hubLink, type PushMessage, type PushOpen, type PushSender } from "../watch/push.js";
 import type { AgentTurn } from "./agentTurn.js";
-import { SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
+import { AUTO_RUN_MODEL_LABEL, SIZE_LIMITS, type SizeLimits } from "./guardrails.js";
 import { isAgyAccountSlot } from "../agyAccounts.js";
 import type { QuotaJob } from "../quotaClock.js";
 import { readRestartPayload, restartView, restartWindow, type RestartPayload, type RestartView, type SeatWindows } from "./failover.js";
 import { AUTO_RUN_SLOTS, CLAUDE_SLOT, CODEX_SLOT, SEAT_ORDER, laneEngine, laneLabel, seatOrderProblem } from "./lanes.js";
 import { STAGE_BUDGETS } from "./budget.js";
-import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
+import { MIN_QUOTA_HEADROOM, claudeRoom, quotaRoom, readingFromAgyGroups, readingFromClaudeSnapshot, readingFromCodexSnapshot, type QuotaDeltaStatus, type QuotaReading } from "./quota.js";
 import { DEFAULT_DAILY_CAP, FINAL_STATUSES, isNoChange, isValidCap, localDay, NO_CHANGE_REASON, type AutoRunRecord } from "./ledger.js";
 import { findingLabel, type Finding, type FindingStatus } from "./findings.js";
 import {
@@ -441,7 +441,7 @@ export async function branchChanges(worktree: string): Promise<FileChangeSummary
   }
 }
 
-const MUTATING_TOOL = /write|replace|edit|create|delete|remove|move|rename|patch/i;
+const MUTATING_TOOL = /write|replace|edit|create|delete|remove|move|rename|patch|run_command|commit|^bash$/i;
 
 /** A screenshot file name the shots route will serve: plain, PNG, no path parts. */
 export const SHOT_FILE = /^[a-z0-9][a-z0-9._-]{0,90}\.png$/i;
@@ -556,7 +556,7 @@ export class AutoRunService {
         cwd: req.worktree,
         executionMode: "ask",
         workspaceName: "Luka Hub",
-        sideQuestion: true,
+        personaTools: ["read"],
         model,
         effort: "medium",
         signal
@@ -596,8 +596,12 @@ export class AutoRunService {
     this.started = true;
     const recovered = await this.runner.recoverOrphans();
     for (const rec of recovered) {
+      if (!rec.worktree) this.clearThreadWorktree(rec);
       if (rec.threadId && this.opts.db.getThread(rec.threadId)) this.addReceipt(rec);
       if (!rec.dryRun) this.syncOutcomeRetro(rec.finding?.id, rec.id);
+    }
+    for (const rec of this.runner.ledger.runs()) {
+      if (rec.status !== "running" && !rec.worktree && rec.threadId) this.clearThreadWorktree(rec);
     }
     if (recovered.length) this.opts.log?.(`[auto-run] recovered ${recovered.length} orphaned run(s) after a restart.`);
     this.changed(true);
@@ -671,10 +675,14 @@ export class AutoRunService {
     };
   }
 
-  /** Claude's and Codex's readings are always at hand, so their seats are judged before the first Start too. */
+  /** Claude's, Codex's and cached Google readings are available so seats show quota before the first Start too. */
   private planReading(slot: number): QuotaReading | null {
     if (slot === CLAUDE_SLOT) return readingFromClaudeSnapshot(this.opts.accounts?.claudeQuotaSnapshot());
     if (slot === CODEX_SLOT) return readingFromCodexSnapshot(this.opts.accounts?.codexQuotaSnapshot());
+    if (isAgyAccountSlot(slot)) {
+      const snap = this.opts.accounts?.agyQuotaSnapshot?.(slot);
+      return snap ? readingFromAgyGroups(snap.groups, AUTO_RUN_MODEL_LABEL, snap.at) : null;
+    }
     return null;
   }
 
@@ -1484,16 +1492,25 @@ export class AutoRunService {
     });
   }
 
+  private clearThreadWorktree(rec: AutoRunRecord): void {
+    if (!rec.threadId) return;
+    const thread = this.opts.db.getThread(rec.threadId);
+    if (!thread) return;
+    if (thread.worktreePath !== null || (rec.branch && thread.worktreeBranch !== rec.branch)) {
+      this.opts.db.updateThread(rec.threadId, {
+        worktreePath: null,
+        ...(rec.branch ? { worktreeBranch: rec.branch } : {})
+      });
+    }
+  }
+
   private finished(rec: AutoRunRecord): void {
     this.turns.delete(rec.id);
     this.stepAt.delete(rec.id);
     try {
       if (rec.threadId && this.opts.db.getThread(rec.threadId)) {
-        if (rec.status === "merged") {
-          this.opts.db.updateThread(rec.threadId, {
-            worktreePath: null,
-            ...(rec.branch ? { worktreeBranch: rec.branch } : {})
-          });
+        if (!rec.worktree || rec.status === "merged") {
+          this.clearThreadWorktree(rec);
         }
         this.addReceipt(rec);
       }

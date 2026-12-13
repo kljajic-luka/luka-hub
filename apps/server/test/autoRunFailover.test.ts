@@ -516,7 +516,8 @@ function serviceFixture(o: { claudeTurn: ReturnType<typeof fakeTurn>; codexLane?
   const db = new HubDatabase(path.join(repoDir, "hub.db"));
   seedFindings(3, db.findings);
   const pushes: PushMessage[] = [];
-  let time = Date.now();
+  let time = new Date(2026, 11, 13, 12, 0, 0).getTime();
+  vi.useFakeTimers({ toFake: ["Date"], now: time });
   const resetAt = time + 3_600_000;
   // Claude's windows as the hub would hold them: fine at first, used up once the turn hit its limit.
   let used = 0.1;
@@ -568,6 +569,7 @@ function serviceFixture(o: { claudeTurn: ReturnType<typeof fakeTurn>; codexLane?
   const app = new Hono();
   registerAutoRunRoutes(app, service, { heartbeatMs: 1000 });
   cleanups.push(() => {
+    vi.useRealTimers();
     holder.clock?.stop();
     db.close();
     fs.rmSync(repoDir, { recursive: true, force: true });
@@ -576,7 +578,19 @@ function serviceFixture(o: { claudeTurn: ReturnType<typeof fakeTurn>; codexLane?
     const res = await app.request(url, { method, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> & { state?: AutoRunState } };
   };
-  return { service, db, pushes, call, clock: () => holder.clock!, advance: (ms: number) => (time += ms), reset: () => (used = 0.1), resetAt };
+  return {
+    service,
+    db,
+    pushes,
+    call,
+    clock: () => holder.clock!,
+    advance: (ms: number) => {
+      time += ms;
+      vi.setSystemTime(time);
+    },
+    reset: () => (used = 0.1),
+    resetAt
+  };
 }
 
 describe("the seat settings", () => {

@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AgentEvent } from "@luka-ai-hub/core";
-import { createAgyTurn, type AgentTurnInput } from "../src/autoRun/agentTurn.js";
+import type { AgentEvent, ChildProcessLike, SpawnLike } from "@luka-ai-hub/core";
+import { createAgyTurn, createClaudeTurn, createCodexTurn, type AgentTurnInput } from "../src/autoRun/agentTurn.js";
 
 /**
  * createAgyTurn against a real child process: a tiny script stands in for agy and speaks
@@ -146,4 +148,113 @@ describe("createAgyTurn", () => {
     expect(res.aborted).toBe(true);
     expect(execFileSync("ps", ["-ax", "-o", "command="], { encoding: "utf8" })).not.toContain(t.bin);
   }, 20_000);
+});
+
+describe("createCodexTurn and createClaudeTurn", () => {
+  it("createCodexTurn restores the started tool name onto the completed tool_result event", async () => {
+    const t = setup();
+    const spawnFn: SpawnLike = () => {
+      const emitter = new EventEmitter();
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      let buf = "";
+      const send = (msg: unknown) => stdout.write(JSON.stringify(msg) + "\n");
+      stdin.on("data", (d: Buffer) => {
+        buf += d.toString();
+        let idx: number;
+        while ((idx = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          const m = JSON.parse(line) as { id?: number; method?: string };
+          if (m.id === undefined || !m.method) continue;
+          setImmediate(() => {
+            if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { userAgent: "codex/0.175.0" } });
+            else if (m.method === "account/read") send({ jsonrpc: "2.0", id: m.id, result: { account: { type: "chatgpt" } } });
+            else if (m.method === "thread/start") send({ jsonrpc: "2.0", id: m.id, result: { thread: { id: "codex-t1", model: "gpt-5.3-codex" } } });
+            else if (m.method === "turn/start") {
+              send({ jsonrpc: "2.0", id: m.id, result: { turn: { id: "turn-1" } } });
+              send({ jsonrpc: "2.0", method: "turn/started", params: { threadId: "codex-t1", turn: { id: "turn-1" } } });
+              send({
+                jsonrpc: "2.0",
+                method: "item/started",
+                params: { threadId: "codex-t1", turnId: "turn-1", item: { id: "fc-1", type: "fileChange", status: "inProgress", changes: [{ path: "apps/web/src/App.tsx", kind: { type: "update" } }] } }
+              });
+              send({
+                jsonrpc: "2.0",
+                method: "item/completed",
+                params: { threadId: "codex-t1", turnId: "turn-1", item: { id: "fc-1", type: "fileChange", status: "completed", changes: [{ path: "apps/web/src/App.tsx", kind: { type: "update" } }] } }
+              });
+              send({
+                jsonrpc: "2.0",
+                method: "item/completed",
+                params: { threadId: "codex-t1", turnId: "turn-1", item: { id: "msg-1", type: "agentMessage", phase: "final_answer", text: "Done." } }
+              });
+              send({ jsonrpc: "2.0", method: "turn/completed", params: { threadId: "codex-t1", turn: { id: "turn-1", status: "completed" } } });
+            }
+          });
+        }
+      });
+      return Object.assign(emitter, {
+        pid: undefined,
+        stdin,
+        stdout,
+        stderr,
+        kill: () => {
+          stdout.end();
+          stderr.end();
+          setImmediate(() => emitter.emit("close", 0, null));
+          return true;
+        }
+      }) as unknown as ChildProcessLike;
+    };
+
+    const events: AgentEvent[] = [];
+    const res = await createCodexTurn({ codex: { bin: "codex" }, spawnFn })(
+      input(t, { model: "gpt-5.3-codex", onEvent: (ev) => events.push(ev) })
+    );
+    expect(res.errors).toEqual([]);
+    const doneTool = events.find((e) => e.type === "tool" && e.toolStatus === "done");
+    expect(doneTool?.text).toBe("Edit");
+  });
+
+  it("createClaudeTurn flushes a final stdout usage line without a trailing newline", async () => {
+    const t = setup();
+    const spawnFn: SpawnLike = (_cmd, args) => {
+      const emitter = new EventEmitter();
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      if (args.includes("--help")) {
+        setImmediate(() => {
+          stdout.write("--exclude-dynamic-system-prompt-sections\n");
+          stdout.end();
+          emitter.emit("close", 0, null);
+        });
+      } else {
+        setImmediate(() => {
+          stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "claude-1" }) + "\n");
+          stdout.write(JSON.stringify({ type: "assistant", session_id: "claude-1", message: { id: "m1", content: [{ type: "text", text: "Fixed." }] } }) + "\n");
+          // Deliberately omit trailing newline on final result line:
+          stdout.write(JSON.stringify({ type: "result", subtype: "success", session_id: "claude-1", result: "Fixed.", usage: { input_tokens: 420, output_tokens: 85, cache_read_input_tokens: 1000 } }));
+          stdout.end();
+          stderr.end();
+          emitter.emit("close", 0, null);
+        });
+      }
+      return Object.assign(emitter, {
+        pid: undefined,
+        stdin,
+        stdout,
+        stderr,
+        kill: () => true
+      }) as unknown as ChildProcessLike;
+    };
+    const res = await createClaudeTurn({ claude: { bin: "claude", claudeConfigDir: t.home }, spawnFn })(
+      input(t, { model: "sonnet" })
+    );
+    expect(res.errors).toEqual([]);
+    expect(res.usage).toEqual({ input: 420, output: 85, thinking: 0, cacheRead: 1000 });
+  });
 });
