@@ -26,6 +26,200 @@ export function isAttachmentEngineId(value: unknown): value is AttachmentEngineI
   return typeof value === "string" && (ATTACHMENT_ENGINE_IDS as readonly string[]).includes(value);
 }
 
+export const ATTACHMENT_DEFAULT_CHUNK_BYTES = 1024 * 1024;
+export const ATTACHMENT_MAX_CHUNK_BYTES = 4 * 1024 * 1024;
+export const ATTACHMENT_ID_RE = /^att_[a-z0-9_-]{8,64}$/;
+export const UPLOAD_ID_RE = /^upl_[a-z0-9_-]{8,64}$/;
+
+const VIDEO_EXTENSIONS = new Set([
+  ".mp4",
+  ".mov",
+  ".m4v",
+  ".avi",
+  ".mkv",
+  ".webm",
+  ".mpeg",
+  ".mpg",
+  ".3gp",
+  ".flv",
+  ".wmv"
+]);
+
+export function isValidAttachmentId(id: string): boolean {
+  return typeof id === "string" && ATTACHMENT_ID_RE.test(id);
+}
+
+export function isValidUploadId(id: string): boolean {
+  return typeof id === "string" && UPLOAD_ID_RE.test(id);
+}
+
+export function isVideoMimeOrFilename(mimeType: string | undefined, filename: string): boolean {
+  const baseMime = (mimeType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (baseMime.startsWith("video/")) return true;
+  const dot = filename.lastIndexOf(".");
+  if (dot >= 0) {
+    const ext = filename.slice(dot).toLowerCase();
+    if (VIDEO_EXTENSIONS.has(ext)) return true;
+  }
+  return false;
+}
+
+export function sanitizeAttachmentFilename(name: string): string {
+  const leaf = name.split(/[\\/]/).pop() ?? "";
+  let cleaned = "";
+  for (let i = 0; i < leaf.length; i += 1) {
+    const code = leaf.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      cleaned += leaf[i]!;
+    }
+  }
+  cleaned = cleaned.replace(/^\.+/, "").replace(/\s+/g, " ").trim();
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    return "attachment";
+  }
+  if (cleaned.length <= 180) return cleaned;
+  const dot = cleaned.lastIndexOf(".");
+  if (dot > 0 && cleaned.length - dot <= 16) {
+    const ext = cleaned.slice(dot);
+    return `${cleaned.slice(0, 180 - ext.length)}${ext}`;
+  }
+  return cleaned.slice(0, 180);
+}
+
+const MIME_TYPE_SEGMENT_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
+
+function hasHeaderControlOrNonAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code >= 0x7f) return true;
+  }
+  return false;
+}
+
+export function normalizeAttachmentMimeType(mimeType: string | null | undefined): string {
+  if (typeof mimeType !== "string") return "application/octet-stream";
+  const trimmed = mimeType.trim();
+  if (!trimmed) return "application/octet-stream";
+  if (hasHeaderControlOrNonAscii(trimmed)) {
+    throw new Error("MIME type contains invalid control or non-ASCII characters");
+  }
+  const base = trimmed.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!MIME_TYPE_SEGMENT_RE.test(base)) {
+    throw new Error(`Invalid MIME type: ${base || trimmed}`);
+  }
+  return base;
+}
+
+export function safeAttachmentResponseMimeType(mimeType: string | null | undefined): string {
+  if (typeof mimeType !== "string") return "application/octet-stream";
+  const trimmed = mimeType.trim();
+  if (!trimmed || hasHeaderControlOrNonAscii(trimmed)) {
+    return "application/octet-stream";
+  }
+  const base = trimmed.split(";")[0]?.trim().toLowerCase() ?? "";
+  return MIME_TYPE_SEGMENT_RE.test(base) ? base : "application/octet-stream";
+}
+
+export function formatAttachmentContentDisposition(filename: string): string {
+  const clean = sanitizeAttachmentFilename(filename);
+  let ascii = "";
+  for (let i = 0; i < clean.length; i += 1) {
+    const code = clean.charCodeAt(i);
+    const ch = clean[i]!;
+    if (code >= 0x20 && code <= 0x7e && ch !== '"' && ch !== "\\") {
+      ascii += ch;
+    } else {
+      ascii += "_";
+    }
+  }
+  const asciiFallback = ascii.replace(/\s+/g, " ").trim() || "attachment";
+  const encodedUtf8 = encodeURIComponent(clean).replace(
+    /[!'()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
+}
+
+export type AttachmentBlobStatus = "quarantined" | "ready" | "blocked" | "redacted" | "deleted";
+export type AttachmentSafetyStatus = "pending" | "clean" | "warning" | "blocked" | "redacted";
+export type AttachmentRefKind =
+  | "draft"
+  | "conflict"
+  | "message"
+  | "queue"
+  | "scheduled_retry"
+  | "active_turn";
+export type AttachmentUploadState = "uploading" | "finalizing" | "completed" | "aborted" | "expired";
+
+export interface AttachmentBlobSummary {
+  id: string;
+  workspaceId: string;
+  threadId: string | null;
+  filename: string;
+  declaredMime: string;
+  detectedMime: string | null;
+  sizeBytes: number;
+  derivedBytes: number;
+  sha256: string;
+  status: AttachmentBlobStatus;
+  safetyStatus: AttachmentSafetyStatus;
+  parentAttachmentId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finalizedAt: string | null;
+}
+
+export interface AttachmentUploadRecord {
+  id: string;
+  attachmentId: string;
+  workspaceId: string;
+  threadId: string | null;
+  clientUploadKey: string | null;
+  filename: string;
+  declaredMime: string;
+  expectedBytes: number;
+  reservedBytes: number;
+  receivedBytes: number;
+  expectedSha256: string | null;
+  chunkSize: number;
+  state: AttachmentUploadState;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+}
+
+export interface AttachmentRefRecord {
+  id: string;
+  attachmentId: string;
+  refKind: AttachmentRefKind;
+  refId: string;
+  workspaceId: string;
+  threadId: string | null;
+  createdAt: string;
+}
+
+export interface AttachmentStorageWorkspaceBreakdown {
+  workspaceId: string;
+  originalBytes: number;
+  derivedBytes: number;
+  partialUploadBytes: number;
+  totalBytes: number;
+  blobCount: number;
+  uploadCount: number;
+}
+
+export interface AttachmentStorageSummary {
+  usedBytes: number;
+  originalBytes: number;
+  derivedBytes: number;
+  partialUploadBytes: number;
+  warnBytes: number;
+  hardCapBytes: number;
+  warning: boolean;
+  paused: boolean;
+  byWorkspace: AttachmentStorageWorkspaceBreakdown[];
+}
+
 export type AttachmentTransportMethod =
   | "claude_stdin_stream_json_image"
   | "claude_scoped_read"
