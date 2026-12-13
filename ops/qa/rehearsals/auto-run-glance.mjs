@@ -13,7 +13,7 @@
  * never touched. Git and Vitest are real: the proof for "already fixed" runs a real test on
  * the commit before a real fix and on the scratch hub's main.
  *
- * What it plays: a 3,500-character note added through the flag with real key presses, then
+ * What it plays: a note of about 3,500 characters added through the flag with real key presses, then
  * one run per ending a run can write without pushing (a decision, a protected place, could
  * not reproduce twice, "already fixed" with nobody to check the test, no result file), the
  * hub killed in the middle of a run, and Stop. After each one it reads the ending, the job
@@ -53,7 +53,9 @@ fs.rmSync(SHOTS, { recursive: true, force: true });
 fs.mkdirSync(SHOTS, { recursive: true });
 const built = ensureBuild(SHOTS);
 if (built) log(built);
-const ORIGIN = path.join(SCR, "origin.git");
+// A local bare repo whose path ends the way the runner's preflight expects the origin to end.
+const ORIGIN = path.join(SCR, "github.com", "kljajic-luka", "luka-hub.git");
+fs.mkdirSync(path.dirname(ORIGIN), { recursive: true });
 const HUB = path.join(SCR, "hub");
 sh("git", ["init", "-q", "--bare", "-b", "main", ORIGIN]);
 sh("git", ["push", "-q", ORIGIN, "HEAD:refs/heads/main"], ROOT);
@@ -291,7 +293,7 @@ const row = (runId) => page.evaluate(`(() => { const li = document.querySelector
 // 1. A long note through the flag, with real key presses. ----------------------------------
 const LONG =
   "The input box stays tall after I clear it. " +
-  Array.from({ length: 60 }, (_, i) => `Detail ${i + 1}: it happens on the phone and on the Mac, also after a reload.`).join(" ") +
+  Array.from({ length: 46 }, (_, i) => `Detail ${i + 1}: it happens on the phone and on the Mac, also after a reload.`).join(" ") +
   " The last sentence is the one that matters: it must shrink back to one line.";
 assert.ok(LONG.length > 3000 && LONG.length <= 4000, `the note is long (${LONG.length} characters)`);
 await fresh(VIEWS[0], `${base}/`);
