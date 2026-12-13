@@ -44,6 +44,13 @@ import {
   AttachmentStorage,
   type AttachmentStorageOptions
 } from "./attachments/storage.js";
+import {
+  ATTACHMENT_DRAFTS_SCHEMA,
+  AttachmentDraftStore,
+  deleteThreadDraftRecords,
+  deleteWorkspaceDraftRecords,
+  type AttachmentDraftStoreOptions
+} from "./attachments/draftStore.js";
 import type { CacheBreak, PreviousTurnCache, ThreadCacheState } from "./usage/cacheBreak.js";
 import { usageKind, type BackgroundSpendRow, type UsageKind } from "./usage/kinds.js";
 import { describeUnseenUpdate, type UnseenUpdateKind } from "./unseenUpdates.js";
@@ -810,6 +817,19 @@ export class HubDatabase {
     });
   }
 
+  /** Versioned attachment draft & conflict store backed by this database (PR 4 / ADR 0064). */
+  openAttachmentDraftStore(
+    storage: AttachmentStorage,
+    opts?: Omit<AttachmentDraftStoreOptions, "db" | "withWriteTx" | "storage">
+  ): AttachmentDraftStore {
+    return new AttachmentDraftStore({
+      db: this.db,
+      withWriteTx: (fn) => this.withWriteTx(fn),
+      storage,
+      ...opts
+    });
+  }
+
   private txDepth = 0;
   private handoffStore?: HandoffStore;
   private changeHistoryStore?: ChangeHistoryStore;
@@ -1269,6 +1289,7 @@ export class HubDatabase {
     this.ensureColumn("tidy_runs", "choices_json", "TEXT NOT NULL DEFAULT '[]'");
     this.db.exec(ATTACHMENT_CAPABILITIES_SCHEMA);
     this.db.exec(ATTACHMENT_STORAGE_SCHEMA);
+    this.db.exec(ATTACHMENT_DRAFTS_SCHEMA);
     this.db.exec(FINDINGS_SCHEMA);
     this.db.exec(COMPANY_FINDINGS_SCHEMA);
     this.ensureColumn("company_findings", "proposed_at", "TEXT");
@@ -1471,8 +1492,11 @@ export class HubDatabase {
   }
 
   deleteWorkspace(id: string): boolean {
-    const res = this.db.prepare(`DELETE FROM workspaces WHERE id = ?`).run(id);
-    return Number(res.changes) > 0;
+    return this.withWriteTx(() => {
+      deleteWorkspaceDraftRecords(this.db, (fn) => this.withWriteTx(fn), id);
+      const res = this.db.prepare(`DELETE FROM workspaces WHERE id = ?`).run(id);
+      return Number(res.changes) > 0;
+    });
   }
 
   createThread(input: CreateThreadInput): ThreadRecord {
@@ -1736,13 +1760,22 @@ export class HubDatabase {
       this.db
         .prepare(`UPDATE attachment_refs SET workspace_id = ? WHERE thread_id = ?`)
         .run(workspaceId, id);
+      this.db
+        .prepare(`UPDATE attachment_drafts SET workspace_id = ? WHERE thread_id = ?`)
+        .run(workspaceId, id);
+      this.db
+        .prepare(`UPDATE attachment_draft_conflicts SET workspace_id = ? WHERE thread_id = ?`)
+        .run(workspaceId, id);
       return this.getThread(id);
     });
   }
 
   deleteThread(id: string): boolean {
-    const res = this.db.prepare(`DELETE FROM threads WHERE id = ?`).run(id);
-    return Number(res.changes) > 0;
+    return this.withWriteTx(() => {
+      deleteThreadDraftRecords(this.db, (fn) => this.withWriteTx(fn), id);
+      const res = this.db.prepare(`DELETE FROM threads WHERE id = ?`).run(id);
+      return Number(res.changes) > 0;
+    });
   }
 
   addMessage(input: AddMessageInput): MessageRecord {

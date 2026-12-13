@@ -30,6 +30,10 @@ export const ATTACHMENT_DEFAULT_CHUNK_BYTES = 1024 * 1024;
 export const ATTACHMENT_MAX_CHUNK_BYTES = 4 * 1024 * 1024;
 export const ATTACHMENT_ID_RE = /^att_[a-z0-9_-]{8,64}$/;
 export const UPLOAD_ID_RE = /^upl_[a-z0-9_-]{8,64}$/;
+export const PRE_THREAD_KEY_RE = /^ptk_[a-z0-9_-]{8,64}$/;
+export const DRAFT_ID_RE = /^drf_[a-z0-9_-]{8,64}$/;
+export const DRAFT_CONFLICT_ID_RE = /^dcf_[a-z0-9_-]{8,64}$/;
+export const ATTACHMENT_MAX_DRAFT_TEXT_CHARS = 512_000;
 
 const VIDEO_EXTENSIONS = new Set([
   ".mp4",
@@ -51,6 +55,18 @@ export function isValidAttachmentId(id: string): boolean {
 
 export function isValidUploadId(id: string): boolean {
   return typeof id === "string" && UPLOAD_ID_RE.test(id);
+}
+
+export function isValidPreThreadKey(value: unknown): value is string {
+  return typeof value === "string" && PRE_THREAD_KEY_RE.test(value);
+}
+
+export function isValidDraftId(value: unknown): value is string {
+  return typeof value === "string" && DRAFT_ID_RE.test(value);
+}
+
+export function isValidDraftConflictId(value: unknown): value is string {
+  return typeof value === "string" && DRAFT_CONFLICT_ID_RE.test(value);
 }
 
 export function isVideoMimeOrFilename(mimeType: string | undefined, filename: string): boolean {
@@ -273,6 +289,84 @@ export interface AttachmentSafetyReport {
   redactedAttachmentId: string | null;
   reviewerDecision: "approved_warning" | null;
   reviewedAt: string | null;
+}
+
+export const ATTACHMENT_DESTINATION_MODES = ["agent_only", "workspace_copy"] as const;
+export type AttachmentDestinationMode = (typeof ATTACHMENT_DESTINATION_MODES)[number];
+
+export const ATTACHMENT_DRAFT_ITEM_STATES = [
+  "pending_local",
+  "uploading",
+  "paused",
+  "needs_reselect",
+  "ready",
+  "quarantined",
+  "blocked",
+  "redacted",
+  "error"
+] as const;
+export type AttachmentDraftItemState = (typeof ATTACHMENT_DRAFT_ITEM_STATES)[number];
+
+export const ATTACHMENT_DRAFT_RESIZE_PRESETS = ["original", "balanced", "compact"] as const;
+export const ATTACHMENT_DRAFT_SELECTION_MODES = ["auto", "vision", "ocr", "extract"] as const;
+
+export interface AttachmentDraftSelection {
+  pages?: number[];
+  pageRange?: string | null;
+  resizePreset?: (typeof ATTACHMENT_DRAFT_RESIZE_PRESETS)[number] | null;
+  mode?: (typeof ATTACHMENT_DRAFT_SELECTION_MODES)[number] | null;
+}
+
+export interface AttachmentDraftItem {
+  clientItemId: string;
+  attachmentId: string | null;
+  uploadId: string | null;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  acknowledgedBytes: number;
+  state: AttachmentDraftItemState;
+  destination: AttachmentDestinationMode;
+  workspaceRelPath: string | null;
+  selection: AttachmentDraftSelection | null;
+  statusNote?: string | null;
+  safetyStatus?: AttachmentSafetyStatus | null;
+  sha256?: string | null;
+}
+
+export type AttachmentDraftConflictSource = "concurrent_edit" | "legacy_import" | "post_send";
+export type AttachmentDraftConflictStatus = "open" | "resolved";
+export type AttachmentDraftConflictResolutionAction = "keep_current" | "use_conflict" | "merge";
+
+export interface AttachmentDraftRecord {
+  id: string;
+  workspaceId: string;
+  threadId: string | null;
+  preThreadKey: string | null;
+  revision: number;
+  text: string;
+  items: AttachmentDraftItem[];
+  updatedByDevice: string | null;
+  clearedAtRevision: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AttachmentDraftConflictRecord {
+  id: string;
+  draftId: string;
+  workspaceId: string;
+  threadId: string | null;
+  preThreadKey: string | null;
+  baseRevision: number;
+  serverRevision: number;
+  source: AttachmentDraftConflictSource;
+  deviceId: string | null;
+  text: string;
+  items: AttachmentDraftItem[];
+  status: AttachmentDraftConflictStatus;
+  createdAt: string;
+  resolvedAt: string | null;
 }
 
 export type AttachmentTransportMethod =
