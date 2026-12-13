@@ -30,6 +30,8 @@ import {
   type BranchPrInfo
 } from "../api.ts";
 import { useReviewBody } from "../hooks/useChanges.ts";
+import { isPartial, isUnread } from "../utils/reviewRows.ts";
+import { LineTotals } from "./LineTotals.tsx";
 import type { Uncommitted } from "../types.ts";
 import {
   getDiffFooterPlan,
@@ -376,8 +378,7 @@ export function DiffDrawer({
                     <span className="text-fg-3">
                       {files.length} {files.length === 1 ? "file" : "files"}
                     </span>
-                    <span className="text-diff-add-fg">+{totalAdd}</span>
-                    <span className="text-diff-del-fg">−{totalDel}</span>
+                    <LineTotals additions={totalAdd ?? 0} deletions={totalDel ?? 0} partial={isPartial(files)} />
                   </span>
                 )}
               </div>
@@ -681,6 +682,7 @@ export function DiffDrawer({
                     +{f.additions} −{f.deletions}
                   </span>
                 )}
+                {isUnread(f) && <span className="font-sans text-caption">{f.label}</span>}
               </button>
             ))}
           </div>
@@ -743,6 +745,11 @@ export function DiffDrawer({
             <div className="safe-pb space-y-2.5 px-3.5 pt-3 sm:px-5 sm:pt-3.5">
               {footerPlan.showCommit && (
                 <>
+                  {isPartial(files) && (
+                    <p className="text-meta text-fg-2 [overflow-wrap:anywhere]" data-craft="commit-unread">
+                      Commit includes files nobody can review here: {files.filter(isUnread).map((f) => f.path).join(", ")}
+                    </p>
+                  )}
                   {!commitMsg.trim() && suggestedCommit && (
                     <div className="flex items-center">
                       <button

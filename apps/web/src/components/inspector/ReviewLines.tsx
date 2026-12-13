@@ -54,7 +54,8 @@ export interface FileBodyProps {
 
 /** Why a file never has lines to show. */
 export const closedReason = (row: ReviewRow): string | null =>
-  row.label === "Protected" ? "Content of protected and ignored files is never shown."
+  row.label === "Protected" ? `${row.uncertain ? "This file may have changed. The hub does not read protected files, so it cannot tell. " : ""}Content of protected and ignored files is never shown.`
+    : row.label === "Too large" ? `${row.uncertain ? "This file may have changed. " : ""}This file is too large to review here, so its lines were not counted.`
     : row.size > 1024 ** 2 ? "File exceeds the 1 MiB detail limit." : null;
 
 /** One file's lines: loaded while mounted, and only the part near the screen is in the page. */

@@ -44,6 +44,8 @@ import type { WallTarget } from "../utils/quotaWall.ts";
 import { maskStreamingHubQuestions } from "../utils/streamReducer.ts";
 import { finishedAtMs, finishKind } from "../utils/finishedStamp.ts";
 import { summarizePlanTodos } from "../utils/planChecklist.ts";
+import { isPartial, isUnread } from "../utils/reviewRows.ts";
+import { LineTotals } from "./LineTotals.tsx";
 import { summarizeActivity, DEFAULT_DENSITY, stepPhrase, type Density } from "../utils/turnAnatomy.ts";
 import { keepsWebKitMenu, macMenus, showNativeMenu, showNativeMenuFrom, type MenuEntry } from "../commands/nativeMenus.ts";
 import { queueNoteFrom } from "../utils/autoRunStart.ts";
@@ -712,10 +714,9 @@ const MessageRow = memo(function MessageRow({
               <span>
                 {changedFiles.length} {changedFiles.length === 1 ? "file" : "files"} changed
               </span>
-              {(msgAdd > 0 || msgDel > 0) && (
+              {(msgAdd > 0 || msgDel > 0 || isPartial(changedFiles)) && (
                 <span className="font-mono text-caption">
-                  <span className="text-diff-add-fg">+{msgAdd}</span>{" "}
-                  <span className="text-diff-del-fg">−{msgDel}</span>
+                  <LineTotals additions={msgAdd} deletions={msgDel} partial={isPartial(changedFiles)} />
                 </span>
               )}
             </span>
@@ -731,8 +732,9 @@ const MessageRow = memo(function MessageRow({
                 onClick={() => onOpenFileDiff(f.path)}
                 className="flex min-h-[44px] w-full items-center gap-3 px-3.5 py-2 text-left font-mono text-meta transition-colors hover:bg-surface-hover sm:min-h-0"
               >
-                <span className="w-3 shrink-0 text-fg-3">{f.status}</span>
+                <span className="w-3 shrink-0 text-fg-3">{f.uncertain ? "?" : f.status}</span>
                 <span className="min-w-0 flex-1 truncate text-fg-2">{f.path}</span>
+                {isUnread(f) && <span className="shrink-0 text-caption text-fg-3">{f.label}</span>}
                 {(f.additions > 0 || f.deletions > 0) && (
                   <span className="shrink-0 text-caption">
                     <span className="text-diff-add-fg">+{f.additions}</span>{" "}

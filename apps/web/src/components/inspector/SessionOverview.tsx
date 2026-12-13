@@ -1,6 +1,7 @@
 import { ChevronRight, FileCode2, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import type { ReactNode } from "react";
 import { getOutputContentUrl, outputAvailable } from "../../api.ts";
+import { LineTotals } from "../LineTotals.tsx";
 import type { RunOutputRecord } from "../../types.ts";
 import type { InspectorDetailView } from "../../utils/inspectorPrefs.ts";
 import type { ChangesSummary, ContextSummary, HealthSummary } from "../../utils/inspectorOverview.ts";
@@ -45,8 +46,7 @@ export function SessionOverview({
             <Loading />
           ) : changes.counts ? (
             <span className="font-mono tabular-nums">
-              <span className="text-diff-add-fg">+{changes.additions}</span>{" "}
-              <span className="text-diff-del-fg">−{changes.deletions}</span>
+              <LineTotals additions={changes.additions} deletions={changes.deletions} partial={changes.partial} />
             </span>
           ) : null
         }

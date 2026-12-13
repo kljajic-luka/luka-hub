@@ -43,6 +43,11 @@ describe("Session overview headlines (ADR 0048 D2)", () => {
     const p = publication({ uncommitted: uncommitted([]), thread: { state: "ready", view: view("t", []) }, last: null, aheadCommits: 3 });
     expect(changesSummary(selectScope("thread", p), p)).toMatchObject({ counts: null, line: "This thread · No changes · 3 commits to merge" });
     expect(changesSummary(selectScope("thread", null), null)).toBeNull();
+    const blocked = { ...row(".env.example", 0, 0), label: "Protected" };
+    const mixed = publication({ uncommitted: uncommitted([blocked, row("d")]) });
+    expect(changesSummary(selectScope("uncommitted", mixed), mixed)).toMatchObject({ files: 2, partial: true, counts: "+1 −0, partial" });
+    const only = publication({ uncommitted: uncommitted([blocked]) });
+    expect(changesSummary(selectScope("uncommitted", only), only)).toMatchObject({ files: 1, counts: "not counted", line: "Uncommitted · 1 file · 1 in last turn" });
     expect(changesSummary(null, null)!.line).toBe("No changes");
   });
 

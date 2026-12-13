@@ -1,7 +1,7 @@
 import { InspectorPanel } from "./components/InspectorPanel.tsx";
 import { ChangesReview } from "./components/inspector/ChangesReview.tsx";
 import { useChanges } from "./hooks/useChanges.ts";
-import { totalsLabel } from "./utils/reviewRows.ts";
+import { isPartial, totalsLabel, totalsText } from "./utils/reviewRows.ts";
 import { activeScope, liveScope, scopeWithFile, selectScope, turnSaved, type ChangesScope } from "./utils/changesReview.ts";
 import { createPortal } from "react-dom";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -117,6 +117,7 @@ import { SayBackCard } from "./components/SayBackCard.tsx";
 import { emptyDraftOrigin, notePaste, turnProvenance, type DraftOrigin, type TurnProvenance } from "./utils/turnProvenance.ts";
 import { changesSummary, contextSummary, healthSummary } from "./utils/inspectorOverview.ts";
 import { contextBreakdown, feedbackPrompt, filesReadTokens, loadedMemoryFiles } from "./utils/contextBreakdown.ts";
+import { LineTotals } from "./components/LineTotals.tsx";
 import { LivingBuddy } from "./components/LivingBuddy.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import { useThreadScrollLock } from "./hooks/useThreadScrollLock.ts";
@@ -6431,19 +6432,19 @@ export function App() {
                   data-state={selectedChanges.status}
                   aria-label={`Review changes. ${mainFolder ? "Main folder" : selectedChanges.label}: ${changesView ? totalsLabel(changesView) : selectedChanges.note ?? "Unavailable"}${stagedCount > 0 ? `, ${stagedCount} staged` : ""}${changesHeadline ? `. ${changesHeadline}` : ""}`}
                   title={changesView
-                    ? `Review ${selectedChanges.label}: ${changedCount} changed file${changedCount === 1 ? "" : "s"} (+${changesView.totalAdditions} −${changesView.totalDeletions})`
+                    ? `Review ${selectedChanges.label}: ${changedCount} changed file${changedCount === 1 ? "" : "s"} (${totalsText(changesView.files, changesView.totalAdditions, changesView.totalDeletions)})`
                     : `${selectedChanges.label}: ${selectedChanges.note ?? "Unavailable"}`}
                   className="hit-44 inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-surface-raised px-2 text-meta font-medium text-fg-2 transition-colors hover:bg-surface-hover hover:text-fg sm:gap-1.5 sm:px-2.5 sm:text-meta"
                 >
-                  <GitBranch className="h-3.5 w-3.5 shrink-0" />
+                  {/* "partial" needs the room of the icon and the word "files" where the title bar is narrow. */}
+                  <GitBranch className={`h-3.5 w-3.5 shrink-0 ${changesView && isPartial(changesView.files) ? "titlebar-low hidden sm:block" : ""}`} />
                   <span className="hidden lg:inline">{mainFolder ? "Main folder" : selectedChanges.label}</span>
                   {changesHeadline && <span>{changesHeadline}</span>}
                   {changesView && <>
                     <span>{changedCount}</span>
                     {stagedCount > 0 && <span>· {stagedCount} staged</span>}
-                    <span className="hidden sm:inline">{changedCount === 1 ? "file" : "files"}</span>
-                    <span className="font-mono text-caption text-diff-add-fg">+{changesView.totalAdditions}</span>
-                    <span className="font-mono text-caption text-diff-del-fg">−{changesView.totalDeletions}</span>
+                    <span className={`hidden sm:inline ${isPartial(changesView.files) ? "titlebar-low" : ""}`}>{changedCount === 1 ? "file" : "files"}</span>
+                    <LineTotals className="font-mono text-caption" additions={changesView.totalAdditions} deletions={changesView.totalDeletions} partial={isPartial(changesView.files)} />
                   </>}
                 </button>
               )}

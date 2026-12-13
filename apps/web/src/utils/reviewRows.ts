@@ -95,13 +95,27 @@ const STATUS_WORDS: Record<string, string> = { A: "Added", M: "Modified", D: "De
 export const statusWord = (status?: string | null) => (status ? STATUS_WORDS[status[0]!] ?? "Changed" : "Changed");
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** A file the hub did not read, because it is protected or too large. Its counts are unknown, not zero. */
+export const isUnread = (row: { label?: string | null }) => row.label === "Protected" || row.label === "Too large";
+/** A total over these files leaves some out, and has to say so. */
+export const isPartial = (files: readonly { label?: string | null }[]) => files.some(isUnread);
+/** Nothing counted and something skipped: then "+0 −0" would be made up. */
+export const countsKnown = (additions: number, deletions: number, partial: boolean) => !partial || additions > 0 || deletions > 0;
+export function totalsText(files: readonly { label?: string | null }[], additions: number, deletions: number): string {
+  const partial = isPartial(files);
+  return countsKnown(additions, deletions, partial) ? `+${additions} −${deletions}${partial ? ", partial" : ""}` : "not counted";
+}
+
 /** A whole row in words: status, path, counts. */
-export function rowLabel(f: { path: string; oldPath?: string | null; row: { status?: string | null; label?: string | null }; additions: number; deletions: number }): string {
-  const word = statusWord(f.row.status);
+export function rowLabel(f: { path: string; oldPath?: string | null; row: { status?: string | null; label?: string | null; uncertain?: boolean }; additions: number; deletions: number }): string {
+  const word = f.row.uncertain ? "May have changed" : statusWord(f.row.status);
   const what = f.row.label === word ? "no text changes" : f.row.label ?? `${plural(f.additions, "addition")}, ${plural(f.deletions, "deletion")}`;
   return `${word} ${f.oldPath ? `${f.oldPath} to ` : ""}${f.path}, ${what}`;
 }
 
-export function totalsLabel(v: { files: readonly unknown[]; totalAdditions: number; totalDeletions: number }): string {
-  return `${plural(v.files.length, "file")}, ${plural(v.totalAdditions, "addition")}, ${plural(v.totalDeletions, "deletion")}`;
+export function totalsLabel(v: { files: readonly { label?: string | null }[]; totalAdditions: number; totalDeletions: number }): string {
+  const unread = v.files.filter(isUnread).length;
+  return [plural(v.files.length, "file"),
+    ...(countsKnown(v.totalAdditions, v.totalDeletions, unread > 0) ? [plural(v.totalAdditions, "addition"), plural(v.totalDeletions, "deletion")] : []),
+    ...(unread ? [`partial, ${plural(unread, "file")} not counted`] : [])].join(", ");
 }

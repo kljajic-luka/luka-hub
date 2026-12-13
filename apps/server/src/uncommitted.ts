@@ -35,6 +35,8 @@ export interface Row extends FileChangeSummary {
   oldPath: string | null;
   size: number;
   label: string | null;
+  /** The file was not read and metadata does not settle it: it may have changed. */
+  uncertain?: boolean;
   left: string;
   right: string;
 }
@@ -72,7 +74,7 @@ export interface CaptureJob {
   branch?: string;
 }
 export interface Frozen extends Identity {
-  hint: { manifest: string; status: string[] };
+  hint: { manifest: string; status: string[]; blocked: string[] };
   policy: string;
   index: string;
   stamp: string;
@@ -93,6 +95,9 @@ export interface Frozen extends Identity {
 const changed = () => new GitError(409, "Checkout changed. Reload Changes before trying again.");
 const limited = () => new GitError(503, "Private review capacity reached. Retry shortly.");
 export const HISTORY_FULL = "Private history is full. Archive or delete old threads to make room.";
+const TOO_LARGE = "Too large";
+/** A row whose file was never read: its counts are unknown, not zero. */
+export const unread = (row: Pick<Row, "label">) => row.label === TOO_LARGE || row.label === "Protected";
 const historical = (side: Row["side"]): side is HistorySide => side === "thread" || side === "turn" || side === "branch";
 const owner = (s: Selection) => JSON.stringify([s.workspaceId, s.threadId, s.cwd]);
 export const generation = randomUUID();
@@ -513,6 +518,7 @@ export class Reviews {
       throw new GitError(410, "Review expired. Reload Changes.");
     }
     if (!row) throw changed();
+    if (row.label === TOO_LARGE) throw new GitError(413, "This file is too large to review here.");
     if (row.label === "Protected") throw new GitError(403, "Content of protected and ignored files is never shown.");
     if (row.size > MiB) throw new GitError(413, "File exceeds the 1 MiB detail limit.");
     if (this.jobs >= 6) throw limited();

@@ -66,7 +66,7 @@ Captures live in `.hub/changes`, private to the user and outside Git. The limit 
 ## Trade-offs and limits
 
 - **Trust is narrow.** Ordinary commits, amends and reverts on top of a known commit are followed. A merge, pull, rebase, reset to an unknown commit, cherry-pick or an expired reflog holds the last trusted version. That includes the kickoff fast-forward of a local repository into a worktree.
-- **A boundary fails closed.** A changed protected or oversized file, a conflict or an unsupported checkout makes that boundary unavailable, with the reason. The run still goes ahead.
+- **A boundary fails closed.** A conflict, a symlink or an unsupported checkout makes that boundary unavailable, with the reason. The run still goes ahead. Amended 2026-12-13: a changed protected or too large file no longer does. It only marks its own row ([ADR 0058](../../adr/0058-changes-review.md), last section).
 - **Only hub writers queue.** An editor or terminal outside the hub can still write at the same time. Its edits count as part of the thread, never as the agent's. A user command waits for an agent but does not hold the slot, so a dev server cannot block turns.
 - **Only the latest turn keeps its lines.** Older messages keep their saved files and counts.
 - **Branch compares with the main folder's current branch** and needs exactly one merge base.

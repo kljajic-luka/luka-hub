@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseUnifiedDiff } from "../src/utils/diffParse.ts";
-import { BLOCK_LINES, blocksOf, estimateHeight, hunkLabel, nearestKey, rowLabel, totalsLabel } from "../src/utils/reviewRows.ts";
+import { BLOCK_LINES, blocksOf, estimateHeight, hunkLabel, nearestKey, rowLabel, totalsLabel, totalsText } from "../src/utils/reviewRows.ts";
 import { row } from "./changesFixture.ts";
 
 /** What the review draws (ADR 0058, slice 4). */
@@ -47,6 +47,14 @@ it("says rows, totals and hunks in words", () => {
   expect(rowLabel({ ...row("src/a.ts", 1, 2), row: { status: "M", label: null } })).toBe("Modified src/a.ts, 1 addition, 2 deletions");
   expect(rowLabel({ path: "b", oldPath: "a", row: { status: "R", label: "Renamed" }, additions: 0, deletions: 0 })).toBe("Renamed a to b, no text changes");
   expect(totalsLabel({ files: [1], totalAdditions: 3, totalDeletions: 1 })).toBe("1 file, 3 additions, 1 deletion");
+  const unread = { label: "Protected" };
+  expect(rowLabel({ ...row(".env.example", 0, 0), row: { status: "M", label: "Protected" } })).toBe("Modified .env.example, Protected");
+  expect(rowLabel({ ...row(".env.example", 0, 0), row: { status: "M", label: "Protected", uncertain: true } })).toBe("May have changed .env.example, Protected");
+  expect(totalsLabel({ files: [{ label: null }, unread], totalAdditions: 3, totalDeletions: 0 })).toBe("2 files, 3 additions, 0 deletions, partial, 1 file not counted");
+  // Nothing was counted, so no zero is claimed.
+  expect(totalsLabel({ files: [unread], totalAdditions: 0, totalDeletions: 0 })).toBe("1 file, partial, 1 file not counted");
+  expect([totalsText([{ label: "Binary" }], 0, 0), totalsText([{}, { label: "Too large" }], 3, 1), totalsText([unread], 0, 0)])
+    .toEqual(["+0 −0", "+3 −1, partial", "not counted"]);
   const [hunk] = diff(["@@ -10,3 +10,4 @@ function x()\n one\n-two\n+2\n+3\n four"]);
   expect(hunkLabel(hunk!)).toBe("Lines 10 to 13, 2 added, 1 removed");
 });

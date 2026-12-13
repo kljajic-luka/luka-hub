@@ -130,6 +130,82 @@ describe("the four comparisons", () => {
     }
   });
 
+  it("keeps every boundary when a protected file is changed, and claims only what metadata proves", async () => {
+    const rows = (v?: { files: { path: string; status: string; label?: string | null; uncertain?: boolean }[] } | null) =>
+      v!.files.map(f => [f.path, f.status, f.label ?? null, ...(f.uncertain ? ["uncertain"] : [])]);
+    await put(".env.example", "SECRET=one\n");
+    commit(".env.example");
+    await put(".env.local", "SECRET local\n");
+    await fs.chmod(path.join(s.cwd, ".env.local"), 0o000);
+    await put(".env.example", "SECRET=two\n");
+    // Untouched by the turn, so not in it, and the turn has a start and an end.
+    const first = await turn("r1", () => put("a", "a edited\n"));
+    expect(first.review.reason).toBeUndefined();
+    expect(first.files).toEqual([expect.objectContaining({ path: "a" })]);
+    let p = await look({ branch: "main" });
+    expect([p.thread!.state, p.last!.state, p.branch!.state]).toEqual(["ready", "ready", "ready"]);
+    expect(rows(p.thread!.view)).toEqual([["a", "M", null]]);
+    expect(rows(p.uncommitted)).toEqual([[".env.example", "M", "Protected"], [".env.local", "A", "Protected"], ["a", "M", null]]);
+    expect(rows(p.branch!.view)).toEqual([[".env.example", "A", "Protected"]]);
+    // Recording the same file in a commit is not a change to it either.
+    commit(".env.example");
+    expect(rows((await look()).thread!.view)).toEqual([["a", "M", null]]);
+    // Rewritten with the same size: nobody can tell. With another size, or gone: proven.
+    const second = await turn("r2", async () => {
+      await put(".env.example", "SECRET=six\n");
+      await fs.rm(path.join(s.cwd, ".env.local"), { force: true });
+    });
+    expect(second.files).toEqual([
+      expect.objectContaining({ path: ".env.example", status: "M", label: "Protected", additions: 0, deletions: 0 }),
+      expect.objectContaining({ path: ".env.local", status: "D", label: "Protected" })
+    ]);
+    p = await look();
+    // This turn started from a commit Git says it now differs from. The thread started from an unread file.
+    expect(rows(p.last!.view)).toEqual([[".env.example", "M", "Protected"], [".env.local", "D", "Protected"]]);
+    expect(rows(p.thread!.view)).toEqual([[".env.example", "M", "Protected", "uncertain"], [".env.local", "D", "Protected"], ["a", "M", null]]);
+    await put(".env.example", "SECRET=three\n");
+    expect(rows((await look()).thread!.view)[0]).toEqual([".env.example", "M", "Protected"]);
+    for (const side of ["thread", "last"] as const) {
+      const view = p[side]!.view!;
+      await expect(reviews.body(s, view.id, view.files[0].bodyKey)).rejects.toThrow(/never shown/);
+    }
+    for (const name of await fs.readdir(store, { recursive: true })) {
+      if (!/objects\/..\/./.test(name)) continue;
+      expect(inflateSync(await fs.readFile(path.join(store, name))).toString("latin1")).not.toContain("SECRET");
+    }
+    expect(JSON.stringify(p)).not.toContain("SECRET");
+  }, 20000);
+
+  it("keeps every boundary when a file is too large, also in commits", async () => {
+    const big = (c: string) => c.repeat(10 * MiB + 1);
+    await put("big", big("x"));
+    await turn("r1", () => put("a", "a edited\n"));
+    let p = await look();
+    expect(p.thread!.view!.files.map(f => f.path)).toEqual(["a"]);
+    await turn("r2", async () => { await put("big", big("y")); await put("big2", big("z")); commit("big", "big2"); });
+    p = await look({ branch: "main" });
+    const brief = (v?: { files: { path: string; status: string; label: string | null }[] } | null) => v!.files.map(f => [f.path, f.status, f.label]);
+    expect(brief(p.last!.view)).toEqual([["big", "M", "Too large"], ["big2", "A", "Too large"]]);
+    expect(brief(p.thread!.view)).toEqual([["a", "M", null], ["big", "M", "Too large"], ["big2", "A", "Too large"]]);
+    expect(brief(p.branch!.view)).toEqual([["big", "A", "Too large"], ["big2", "A", "Too large"]]);
+    expect(p.thread!.view!.totalAdditions).toBe(1);
+    await put("big", "small again\n");
+    p = await look();
+    expect(brief(p.thread!.view)[1]).toEqual(["big", "M", "Too large"]);
+    expect(brief(p.uncommitted)).toEqual([["a", "M", null], ["big", "M", "Too large"]]);
+  }, 20000);
+
+  it("fits what it can of a large committed comparison, in path order", async () => {
+    await turn("r1", async () => {
+      for (const n of ["a", "b", "c", "d"]) { await put(n, n.repeat(9 * MiB)); commit(n); }
+      await put("e", "e edited\n");
+    });
+    const p = await look({ branch: "main" });
+    expect(p.last!.view!.files.map(f => [f.path, f.label])).toEqual([["a", null], ["b", null], ["c", null], ["d", "Too large"], ["e", null]]);
+    // Only new copies count. The end of the turn already holds the first three, so now the fourth fits too.
+    expect(p.thread!.view!.files.map(f => f.label)).toEqual([null, null, null, null, null]);
+  }, 20000);
+
   it("never writes to the user's index, refs, objects or files", async () => {
     await put("a", "dirty\n");
     git(s.cwd, "add", "a");
@@ -234,11 +310,11 @@ describe("legacy threads and failed boundaries", () => {
   });
 
   it("reports an uncapturable start and never backdates one later", async () => {
-    await put(".env.local", "secret\n");
+    await fs.symlink(path.join(root, "a"), path.join(s.cwd, "link"));
     const result = await turn("r1", () => put("a", "a edited\n"));
     expect(result.files).toBeUndefined();
-    expect(result.review.reason).toMatch(/unsupported/i);
-    await fs.unlink(path.join(s.cwd, ".env.local"));
+    expect(result.review.reason).toBeTruthy();
+    await fs.unlink(path.join(s.cwd, "link"));
     await turn("r2", () => put("b", "b edited\n"));
     const p = await look();
     expect(p.thread).toMatchObject({ state: "failed", view: null });

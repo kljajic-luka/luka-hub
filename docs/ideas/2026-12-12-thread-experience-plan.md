@@ -2,6 +2,19 @@
 
 **Approved by Luka for all six slices · 12 December 2026**
 
+**Delivered: all six slices were merged on 12 December 2026.** The text below is the plan as approved. What the app does now is in the [UI spec](../ui-spec.md), and what changed per recommendation is in the [TX ledger](../research/2026-12-12-ux-thread-experience/ledger.md).
+
+| Slice | Pull request |
+| --- | --- |
+| 1. iPhone clipping | [PR 200](https://github.com/kljajic-luka/luka-hub/pull/200) |
+| 2. Question lifecycle | [PR 202](https://github.com/kljajic-luka/luka-hub/pull/202) |
+| 3. Activity | [PR 203](https://github.com/kljajic-luka/luka-hub/pull/203) |
+| 4. Streaming | [PR 204](https://github.com/kljajic-luka/luka-hub/pull/204) |
+| 5. Prompt placement | [PR 205](https://github.com/kljajic-luka/luka-hub/pull/205) |
+| 6. Card layout and guidance | [PR 206](https://github.com/kljajic-luka/luka-hub/pull/206) |
+
+**Not done:** the test of a 120 ms maximum delay under "Rapid activity" (section 2). No result was recorded, and the code has no such delay: the live line shows each new action as soon as it arrives (checked 13 December 2026).
+
 Codex with Luka, eight interactive decisions. Autonomous implementation and verification authorized.
 
 | While working | When the turn finishes |

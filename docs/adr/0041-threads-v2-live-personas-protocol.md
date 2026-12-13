@@ -1,7 +1,7 @@
 # ADR 0041 — Threads v2: role-card personas, turn cards, shared thread state, router and gates
 
 - Date: 2026-12-10
-- Status: Accepted; build steps 1 (turn card) and 2 (thread state) are built
+- Status: Accepted; build steps 1 (turn card) and 2 (thread state) are built, and so is part 1 of step 3 (role cards on local engines, [PR 84](https://github.com/kljajic-luka/luka-hub/pull/84), 2026-12-10). Open in step 3: the presence stages, the Rescue link instead of the reply box, and the pre-wake on `@`. Steps 4 to 7 are not built
 - Deciders: Luka (12 interactive answers), Claude Code
 
 ## Context

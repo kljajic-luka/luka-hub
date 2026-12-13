@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { FileChangeSummary } from "@luka-ai-hub/core";
 import { GitError } from "./git.js";
 import {
-  generation, nextRevision, type Baseline, type Comparison, type Frozen, type Reviews, type Selection
+  generation, nextRevision, unread, type Baseline, type Comparison, type Frozen, type Reviews, type Selection
 } from "./uncommitted.js";
 
 /**
@@ -336,8 +336,9 @@ export class ChangeHistory {
     if (reason) return { review: { ...review, reason }, branch };
     return {
       review, branch,
-      files: scope!.files.map(({ path, status: kind, additions, deletions }) =>
-        ({ path, status: kind, additions, deletions, untracked: kind === "A" }) as FileChangeSummary)
+      files: scope!.files.map(({ path, status: kind, additions, deletions, label, uncertain }) =>
+        ({ path, status: kind, additions, deletions, untracked: kind === "A",
+          ...(unread({ label }) ? { label } : {}), ...(uncertain ? { uncertain } : {}) }) as FileChangeSummary)
     };
   }
 

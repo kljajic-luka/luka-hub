@@ -1,4 +1,5 @@
 import type { AgentActivityItem } from "../types.ts";
+import { isPartial } from "./reviewRows.ts";
 
 import { classifyStep, checkName, unresolvedFailures } from "@luka-ai-hub/core/activity";
 export { classifyStep, type StepKind } from "@luka-ai-hub/core/activity";
@@ -184,6 +185,7 @@ export interface FooterFile {
   path: string;
   additions: number;
   deletions: number;
+  label?: string | null;
 }
 
 /** The run footer: "Worked for 4m 12s · 11:42 · 2 files +52 −11 · tests ✓". */
@@ -193,7 +195,7 @@ export function runFooterParts(opts: {
   clock: string;
   files: readonly FooterFile[];
   checks?: ReadonlyArray<{ label: string; status: string }>;
-}): { lead: string; clock: string; files: string | null; add: number; del: number; checks: string | null; checksOk: boolean } {
+}): { lead: string; clock: string; files: string | null; add: number; del: number; partial: boolean; checks: string | null; checksOk: boolean } {
   const { kind, workedMs, clock, files } = opts;
   const span = typeof workedMs === "number" && workedMs >= 1000 ? formatSpan(workedMs) : null;
   const lead = kind === "stopped"
@@ -212,6 +214,7 @@ export function runFooterParts(opts: {
     files: files.length ? plural(files.length, "file") : null,
     add,
     del,
+    partial: isPartial(files),
     checks: checks.length === 0 ? null : checksOk ? `${checks.map((c) => c.label).join(", ")} ✓` : `${failedChecks.map((c) => c.label).join(", ")} failed`,
     checksOk
   };

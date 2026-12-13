@@ -167,12 +167,12 @@ A wait is never Done: a reply that asks or proposes a plan is Needs you even if 
 
 ### Thread: turn anatomy and density (ADR 0048 C1, report 5.3)
 One agent turn always has the same shape (`apps/web/src/components/thread/`):
-- **Above the prose, folded:** "Thought for 12s" (thinking, timed from its first to its last chunk), then one activity row for every tool step: "Explored 8 files, 3 searches · Ran 3 commands · Edited 2 files". While the turn runs, the row adds the step running now. Rows are 13/16 `fg-3`, one line, opened by a click (a React collapsible, never `<details>`).
-- **Failed actions break out:** a failed command or edit gets its own red row ("Bash failed · npm test") that stays visible with the group folded, in every density; a failed read or search does not. More than two read "· N more failed" on the activity row.
-- **Edit chips:** "✎ ci.yml +12 −3" per changed file (r-lg, 44 px on touch); a click opens Changes on that file.
+- **One line for the work.** While the turn runs, the live line at the end of the reply names the current action (`WaitingLine`, see "Waiting timeline"). When it ends, the run footer takes that place. Thinking has no row of its own and no step total is shown. A click on either opens the saved activity under the reply (`TurnActivity`): the plan checklist, thinking, commands with their output and time, and inspections grouped as "Inspected 4 files" or "Searches and inspections". What the reader opened or closed stays that way while the turn streams and after it is saved. If older steps rolled off, the list says "Earlier activity omitted".
+- **Unresolved failures stay visible** under the prose, in every density, as a compact red row: "npm test failed", "Command failed", "Could not edit auth.ts" (`WarningRows`). A click shows the step and its output. A failed check leaves only when the same check passes, and a search without matches is not a failure. The two newest show; "Show all 4 failures" opens the rest.
+- **Edit chips:** "✎ ci.yml +12 −3" per changed file above the prose (r-lg, 44 px on touch); a click opens Changes on that file. While the turn runs a chip has no counts, because the folder can hold earlier edits to the same file.
 - **Prose** is never folded, in any density. The agent's text arrives as deltas and only ever renders as prose.
 - **Run footer:** "Worked for 4m 12s · 11:42 · 2 files +52 −11 · tests ✓" (12/15, tabular) with **Review changes**, and on the last reply **Save what we learned** until the thread is distilled. Stopped and failed runs read "Stopped after…" / "Failed after…". The run's duration is saved with the reply (`durationMs`), so it survives a reload.
-- **Density** (header **▤ Normal ▾**, **⌃O** cycles): **Summary** hides the thinking and activity rows, **Normal** (default) folds them, **Verbose** opens every step and adds the session summary card and the full changed-files list. Remembered per thread (Luka, 2026-12-11); new threads start Normal.
+- **Density** (header **▤ Normal ▾**, **⌃O** cycles): **Summary** and **Normal** (default) keep the activity folded behind the live line or the footer and look the same today, **Verbose** opens it and adds the session summary card and the full changed-files list. Remembered per thread (Luka, 2026-12-11); new threads start Normal.
 - Turns are `--turn-gap` (32 px) apart, with no dividers.
 
 ### Craft Lab (ADR 0048 A6)
@@ -296,23 +296,24 @@ Thread replies render through **Streamdown** (ADR 0048 C2); STATE.md and other d
 
 ### Streaming (ADR 0048 C2, report 5.3)
 - **Blocks:** the reply is split into top-level blocks (`splitMarkdownBlocks`); finished blocks are memoized and only the open tail is healed (`remend`) and re-parsed. A table's header row is held back until its `|---|` row arrives, so no raw `| Run |` line flashes.
-- **Word buffer:** streamed text is released in whole words, at most once per animation frame, at about one word per 10 ms, and faster when behind so the screen is never more than ~250 ms behind the model (`useSmoothText`). An unfinished last word waits for its space. A hidden window gets everything at once.
+- **No buffer:** the first text of a reply is drawn at once, and later text at most once per animation frame (`scheduleFlush` in `App.tsx`). Steps, errors and the end of the run are drawn at once. A hidden window does not wait for a frame. There is no word queue and no catch-up animation.
+- **Fade:** only newly added prose fades in over 150 ms (`--dur-prose`), from the colour alone (`hooks/useProseReveal.ts`). Code, tables, links, file chips and everything already on screen stay still. Under Reduce Motion, or where the browser has no text highlights, the text is just there.
 - **Finished turns don't re-render** while the next one streams: rows get stable callbacks, and live data (git status, account state) only reaches the turn that uses it.
 - **Proof:** the craft gate's `stream-perf` check streams a fixture turn through the agy replay and fails on any main-thread task over 50 ms or any render of a finished turn (20 s in CI; `npm run craft -- --stream-seconds 120` for the full two minutes). `ops/qa/scripts/streaming.mjs` shoots a Markdown answer mid-stream for the gallery.
 
 ### Waiting timeline and run notifications (ADR 0048 C4, report 5.5 and P6)
-A running turn has **one live status line**, at its end (`WaitingLine`, logic in `utils/waitingTimeline.ts`). Its 18 px box is there from the send, so the line appearing never moves the reply. Time counts from the send. Only the model's own events count (thinking, a step, reply text). The hub's run, route and narration events don't, so a stalled model is named even while the hub is busy.
+A running turn has **one live status line**, at its end (`WaitingLine`, logic in `utils/waitingTimeline.ts`). Its box is there from the send (32 px, 44 px on touch), so the line appearing never moves the reply. A click on it opens the saved activity. Time counts from the send. Only the model's own events count (thinking, a step, reply text). The hub's run, route and narration events don't, so a stalled model is named even while the hub is busy.
 
 | Since send | The line says |
 |---|---|
-| 0–1 s | nothing (your message and the empty turn are the feedback) |
+| 0–1 s | nothing (your message and the empty turn are the feedback), unless a step is already running |
 | 1 s, no model event yet | "Starting Claude Code…" (shimmer on the text); once shown it stays at least 0.5 s |
-| 1–10 s | the running step in plain words ("Reading package.json", "Running npm test"); nothing while thinking or reply text is visibly arriving, since that already shows progress |
-| over 10 s | `Working · 0:42 · Running npm test · 12 steps` (the clock only goes up; no ETA, no %) |
-| 60 s without a model event | "Still waiting on the model · 1m 02s" |
+| 1–10 s | the running step in plain words ("Reading package.json", "Running npm test"), then the plan's progress if the agent gave a plan ("2 of 4"); else the plan's current item, "Thinking" or "Writing reply"; nothing while reply text arrives with no step to name |
+| over 10 s | `Running npm test · 2 of 4 · 0:42`, or `Working · 0:42` with no step to name (the clock only goes up and is hidden on a phone; no ETA, no %, no step count) |
+| 60 s without a model event | "Running npm test · No update for 1m 02s" |
 
 - It re-renders only itself, exactly when the text changes, so thresholds land within a frame. Screen readers hear the starting line and a stall, not the clock.
-- The turn's rows are the record, not the status: while streaming, the activity row shows the step counts without the current step, and there is no phase track or "last event" heartbeat any more.
+- The saved activity is the record, not the status. There is no row of step counts, no phase track and no "last event" heartbeat.
 - **Notifications** (Luka's choice, 2026-12-11): **Needs you** and **failed** always notify, **done** only for runs over 60 s, and never while Luka is looking at that thread (window in front and focused, thread open). Inside the Mac and iPhone apps they are on unless switched off in Inspector Preferences. The Mac turns them into native notifications and the iPhone app now does too (`notify`). Tapping one opens the thread (`thread:<id>`). The iPhone only notifies while its page is alive; push for a closed app needs APNs (not built).
 - **Proof:** `ops/qa/scripts/waiting-timeline.mjs` replays fixtures that stay silent for 0.5, 2, 15 and 70 s and checks the line against the table within ±100 ms. Unit tests cover the same table.
 
@@ -327,17 +328,20 @@ A run shows on the Lock Screen and in the Dynamic Island: status mark, thread ti
 - **When it updates:** while the app is on screen, and for about 30 s after it leaves (the time iOS lends an app). Then it stands still until the app is opened again; it is marked out of date 90 s after the last update, and the step reads "Last seen: …" from iOS's next redraw (seen between 2:27 and 2:33 in a test where 2:10 was due). Updates from the hub itself need Apple's push service (APNs), which the hub does not have yet.
 
 ### Cards that wait for Luka (ADR 0048 C5, report 5.3 cards)
-A card that needs an answer looks the same everywhere: an amber `attention` 1 px ring and an `attention-tint` header strip (the colour Needs you uses in the sidebar).
+Amber (`attention`) marks a card that needs an answer, the colour Needs you uses in the sidebar: the mark on a question card, the ring and header strip on a plan approval.
 
-- **Question card** (`InteractiveQuestionCard`): each question's options are full-width rows with a number (1–9), then a row for typing your own answer. The typed-answer row is always there, so choosing it never grows the card. Sending, an error and the key hint share one footer line. **The card's height doesn't change from its first paint until it's answered.**
-- **Keyboard:** the card takes focus when it appears, if nothing is being typed (pointer devices only; a phone keeps its focus). Number keys pick in the current question, and a single-choice pick moves to the next question. ⏎ sends once every question has an answer. Esc goes to the composer, and any other letter starts a typed reply there ("type to steer"). On iPhone the numbers are hidden and every row is at least 44 pt.
-- **Answered:** the card collapses to one line, "You chose: Device time zone · Widget · 7:07 PM", with every question and answer in its tooltip and accessible name.
-- **Plan approval** (`KickoffPlanCard`): while waiting it has the same ring and strip and reads "First plan · Waiting for your approval". ⏎ starts building and Esc goes to the composer. It's the target of a Needs-you jump once its questions are answered.
+- **Question card** (`InteractiveQuestionCard`): one decision at a time, under the reply it belongs to. The options are full-width rows with a number (1–9), then a row for typing your own answer. The typed-answer row is always there, so choosing it never grows the card. Nothing is picked in advance; a recommended option says "Recommended".
+- **Several questions:** "1 of 3 ▾" in the header opens the list of all questions with their answers. A single-choice pick moves on by itself; a multi-select or a typed answer uses **Next**. The last one leads to **Review**, where every answer can be edited and only **Send answers** sends. A single question stays picked until **Send answer**. **Fill recommended** fills the blanks, keeps typed answers and goes to the review. The card's height follows the question on screen.
+- **Set aside:** the chevron folds the card to "Decision needed · Resume" with picks and text kept. A normal message in the thread sets the whole batch aside instead: the card becomes "2 questions set aside · View", and no answer is inferred (`QuestionReceipt`).
+- **Another engine:** where the thread can continue elsewhere, a chevron beside Send opens "Send and continue on".
+- **Keyboard:** the card takes focus when it appears, if nothing is being typed (pointer devices only; a phone keeps its focus). Number keys pick in the current question. ⏎ in a typed answer or a multi-select moves on, and ⏎ on the review sends. A held key or a fast second tap never sends. Esc goes to the composer, and any other letter starts a typed reply there ("type to steer"). On touch the numbers are hidden, and every row is at least 44 pt.
+- **Answered:** the card becomes one line, "You chose: Device time zone · Widget · 7:07 PM". A click opens every question with its answer.
+- **Plan approval** (`KickoffPlanCard`): while waiting it has an amber 1 px ring and an `attention-tint` header strip and reads "First plan · Waiting for your approval". ⏎ starts building and Esc goes to the composer. It's the target of a Needs-you jump once its questions are answered.
 - The reply text is built in one place (`utils/questionCard.ts#formatAnswerReply`). The menu bar's one-click answer (`menuAnswerTurn`) is pinned to it by a test.
 - **File cards** in the thread and Files list show “Generating” when a tool names a safe destination in this run’s output folder or a scan finds the file. Only the title shimmers, and it stays still under Reduce Motion. Image cards reserve the preview and reports reserve three lines. A run snapshot includes pending files. Completion, failure and Stop replace them by relative path with indexed files and drop unwritten ones.
 - **Unavailable files** show a muted, struck-through title and “File is missing” if the file has gone from disk. Loading a 404 updates both lists. Generating and missing cards have no preview, copy or feedback action. Deleting through the hub removes the card altogether.
 - **Not built yet:** number keys on the approval card.
-- **Proof:** `ops/qa/scripts/question-card.mjs` answers a two-question card with the keyboard alone and checks that the height holds, the record line, Esc and type-to-steer, and the 44 pt rows at 390.
+- **Proof:** `ops/qa/scripts/question-card.mjs` answers a two-question card with the keyboard alone and checks the separate review and send, that the first line stays in place, the record line, Esc and type-to-steer, and the 44 pt rows at 390.
 
 ### Composer: queue, steer, stop (ADR 0048 C6, report 5.5)
 - **While an agent runs:** ⏎ queues the message as a chip above the composer. ⌘⏎ (Ctrl+⏎) stops the run and sends the message at once (Luka's choice). Esc stops the run, from the composer or anywhere in the thread unless a field, card, menu or dialog takes the key. The placeholder says all three. Idle: ⏎ and ⌘⏎ send, ⇧⏎ is a new line, and ↑ in an empty composer brings back the last prompt. `utils/composerKeys.ts` holds the mapping.
