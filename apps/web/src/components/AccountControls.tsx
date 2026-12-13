@@ -503,7 +503,7 @@ function CheckCountdown({ check }: { check: NonNullable<AccountSnapshot["resetCh
         {check.result && <p role="status">{check.result}{check.lastReset && ` · Reset ${formatResetAt(check.lastReset)}`}</p>}
         {!!check.history?.length && (
           <details className="mt-1">
-            <summary className="cursor-pointer text-fg-2">Recent checks</summary>
+            <summary className="text-fg-2">Recent checks</summary>
             <ol className="mt-1 space-y-1">
               {check.history.map(({ at, event }, i) => (
                 <li key={`${at}-${i}`}><time dateTime={at}>{formatResetAt(at, true)}</time> · {event}</li>
