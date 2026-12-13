@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { clipWords } from "./prompt.js";
 import { findingLabel, normalizePath, type Finding, type FindingSource, type ProofKind } from "./findings.js";
 import type { AutoRunRecord } from "./ledger.js";
-import { CLAUDE_SLOT } from "./lanes.js";
+import { CLAUDE_SLOT, CODEX_SLOT } from "./lanes.js";
 import { quotaDelta, type QuotaDeltaStatus } from "./quota.js";
 import { summarizeThroughput, type AutoRunThroughputSummary } from "./throughput.js";
 
@@ -212,6 +212,8 @@ export interface AutoRunCohortSummary {
     qc5hPoints: number;
     googleTokens: { input: number; output: number; thinking: number; cacheRead: number };
     claudeTokens: { input: number; output: number; cacheRead: number };
+    /** Runs that ended on the Codex seat (ADR 0057, slice e). A run that moved seats counts for the seat it ended on. */
+    codexTokens: { input: number; output: number; cacheRead: number };
   };
   bySource: SourceCohortSummary[];
   throughput: AutoRunThroughputSummary;
@@ -641,7 +643,8 @@ export class OutcomeStore {
       const stage = deriveStage(rec, existing);
       // A Claude-lane run spends Claude's pool from start to finish, its review included (ADR 0053).
       const onClaude = rec.slot === CLAUDE_SLOT;
-      const qg = onClaude ? quotaDelta(undefined, undefined) : quotaDelta(rec.quota?.before, rec.quota?.after);
+      // Only a Google seat's own reading is Google quota; a Codex run has none.
+      const qg = onClaude || rec.slot === CODEX_SLOT ? quotaDelta(undefined, undefined) : quotaDelta(rec.quota?.before, rec.quota?.after);
       const qc = onClaude ? quotaDelta(rec.quota?.before, rec.quota?.after) : quotaDelta(rec.claudeQuota?.before, rec.claudeQuota?.after);
       const mergedAt =
         existing?.mergedAt ??
@@ -1125,6 +1128,7 @@ export class OutcomeStore {
     const qcStatuses: QuotaDeltaStatus[] = [];
     const googleTokens = { input: 0, output: 0, thinking: 0, cacheRead: 0 };
     const claudeTokens = { input: 0, output: 0, cacheRead: 0 };
+    const codexTokens = { input: 0, output: 0, cacheRead: 0 };
 
     for (const o of outcomes) {
       activeOwnerMs += o.activeOwnerMs;
@@ -1133,6 +1137,10 @@ export class OutcomeStore {
         claudeTokens.input += o.inputTokens;
         claudeTokens.output += o.outputTokens;
         claudeTokens.cacheRead += o.cacheReadTokens;
+      } else if (o.slot === CODEX_SLOT) {
+        codexTokens.input += o.inputTokens;
+        codexTokens.output += o.outputTokens;
+        codexTokens.cacheRead += o.cacheReadTokens;
       } else {
         googleTokens.input += o.inputTokens;
         googleTokens.output += o.outputTokens;
@@ -1245,7 +1253,8 @@ export class OutcomeStore {
         qcPerK14: confirmed > 0 && qcStatus === "measured" ? round(qcKnownPoints / confirmed, 2) : null,
         qc5hPoints,
         googleTokens,
-        claudeTokens
+        claudeTokens,
+        codexTokens
       },
       bySource,
       throughput: summarizeThroughput(outcomes, cohortDays)

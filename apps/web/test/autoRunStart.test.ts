@@ -3,6 +3,7 @@ import type { AutoRunAccountView, AutoRunFindingsView, AutoRunStartReason, AutoR
 import {
   START_REASONS_STAY_MS,
   checklistRows,
+  codexSeatCopy,
   nextSeatLine,
   queueCopy,
   queueMore,
@@ -14,7 +15,7 @@ import {
   startTitle,
   whenText
 } from "../src/utils/autoRunStart.ts";
-import { CLAUDE_SLOT } from "../src/utils/autoRunSupervisor.ts";
+import { CLAUDE_SLOT, CODEX_SLOT } from "../src/utils/autoRunSupervisor.ts";
 
 /** "Start tells the truth" (agents plan, slice a; ADR 0057): what a Start click shows. */
 
@@ -208,6 +209,18 @@ describe("the queue", () => {
     expect(seatState(account(1, { pausedUntil: at(19) }))).toBe("Paused");
     expect(seatState(account(1, { signedIn: false }))).toBe("Not signed in");
     expect(seatState(account(1, { liveRunId: "a1-x", finding: { id: 12, label: "F12", title: "t" } }))).toBe("Working on F12");
+  });
+
+  it("the Codex switch is off, says what turning it on does, and cannot be turned on without Codex", () => {
+    expect(codexSeatCopy(state())).toBeNull();
+    const off = codexSeatCopy(state({ codexSeat: { available: true, on: false } }))!;
+    expect(off).toMatchObject({ on: false, available: true, status: "Off", action: "Turn on" });
+    expect(off.detail).toBe("When on, Codex joins as the last seat, on your ChatGPT plan. A run can then start on it, or move to it when another seat hits its limit.");
+    const on = codexSeatCopy(state({ codexSeat: { available: true, on: true } }))!;
+    expect(on).toMatchObject({ on: true, status: "On", action: "Turn off" });
+    expect(codexSeatCopy(state({ codexSeat: { available: false, on: false } }))).toMatchObject({ available: false, status: "Off", detail: "Codex is not set up on this hub, so it cannot be a seat." });
+    expect(reasonLine(reason(CODEX_SLOT, "not_signed_in"), state(), now)).toMatchObject({ text: "Codex is not signed in with your ChatGPT plan. Check it in Usage.", action: { kind: "open_usage" } });
+    expect(nextSeatLine(state({ nextSeat: { slot: CODEX_SLOT } }))).toEqual({ text: "Runs on Codex", free: true });
   });
 });
 

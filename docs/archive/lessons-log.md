@@ -4,9 +4,13 @@ Older lessons moved out of `docs/LESSONS.md` when it went over 40 (ADR 0042 deci
 
 ## 2026-12-13 (moved by Changes slice 4)
 
-- 2026-12-11: The Mac window waited for the page's `firstPaint` while hidden (then at alpha 0) and only ever revealed on the timeout: WebKit doesn't run `requestAnimationFrame` in a window it thinks nobody can see → for reveal-on-paint, keep the window on screen at alpha 0 with occlusion detection off until reveal, and measure it (`ops/qa/launch-probe.mjs`) instead of assuming.
 - 2026-12-11: The Craft Lab token writer passed its tests on a toy stylesheet and failed on the real one (`:root,\n[data-theme="dark"] {`), found only by a real Save → code that rewrites a repo file gets one test against the real file, and one real end-to-end run before the slice is called done.
 - 2026-12-11: Phase A noted "no Xcode on this MacBook" and skipped compiling the iPhone changes, but sessions run on the Mac mini, where Xcode is installed → before saying a tool is missing, check this machine (`hostname`, `xcode-select -p`, `ls /Applications`); build the iPhone app after any `apps/ios` change.
+- 2026-12-11: A Phase B gallery ran in the background while a rebase switched the same worktree to another branch, so the run built the wrong code and had to be thrown away → never switch branches or rebase a worktree while a background build, gallery or probe uses it; wait for its notification.
+
+## 2026-12-13 (moved by agents slice e)
+
+- 2026-12-11: The Mac window waited for the page's `firstPaint` while hidden (then at alpha 0) and only ever revealed on the timeout: WebKit doesn't run `requestAnimationFrame` in a window it thinks nobody can see → for reveal-on-paint, keep the window on screen at alpha 0 with occlusion detection off until reveal, and measure it (`ops/qa/launch-probe.mjs`) instead of assuming.
 
 ## 2026-12-12 (moved by guards)
 

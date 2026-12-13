@@ -1820,6 +1820,14 @@ export async function pauseAutoRunAccount(slot: number, payload: { hours?: numbe
   });
 }
 
+/** The seat chain's settings: the Codex switch, and the order of the seats. */
+export async function setAutoRunSeats(payload: { codex?: boolean; order?: number[] }) {
+  return apiJson<WithState<{ order: number[]; codexSeat: { available: boolean; on: boolean } }>>("/api/auto-runs/seats", {
+    method: "PUT",
+    body: JSON.stringify(payload)
+  });
+}
+
 export async function setAutoRunKillSwitch(on: boolean) {
   return apiJson<WithState<{ killSwitch: boolean; stopped: string[] }>>("/api/auto-runs/kill-switch", {
     method: "PUT",

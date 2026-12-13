@@ -1,8 +1,8 @@
 import { CirclePause, CirclePlay, X } from "lucide-react";
-import { declineFinding, pauseAutoRunAccount, requeueFinding } from "../api.ts";
+import { declineFinding, pauseAutoRunAccount, requeueFinding, setAutoRunSeats } from "../api.ts";
 import type { AutoRunAccountView, AutoRunState } from "../types.ts";
-import { nextSeatLine, queueCopy, queueMore, seatState } from "../utils/autoRunStart.ts";
-import { CLAUDE_SLOT, laneLabel, pausedUntilText, quotaLine, sweepLine } from "../utils/autoRunSupervisor.ts";
+import { codexSeatCopy, nextSeatLine, queueCopy, queueMore, seatState } from "../utils/autoRunStart.ts";
+import { CLAUDE_SLOT, CODEX_SLOT, laneLabel, pausedUntilText, quotaLine, sweepLine } from "../utils/autoRunSupervisor.ts";
 import { ActionButton, ActionError, type Actions } from "./AutoRunControls.tsx";
 import type { StartControl } from "./AutoRunStart.tsx";
 
@@ -116,38 +116,80 @@ export function QueueSection({ state, actions, start, now }: { state: AutoRunSta
 }
 
 function seatName(account: AutoRunAccountView): string {
-  return account.slot === CLAUDE_SLOT ? "Sonnet on your Claude plan" : (account.email ?? `Google account ${laneLabel(account.slot)}`);
+  if (account.slot === CLAUDE_SLOT) return "Sonnet on your Claude plan";
+  if (account.slot === CODEX_SLOT) return "Codex on your ChatGPT plan";
+  return account.email ?? `Google account ${laneLabel(account.slot)}`;
 }
+
+const SIGN_IN_HELP: Record<number, string> = {
+  [CLAUDE_SLOT]: "Check or confirm your personal Claude sign-in in Usage so it can take findings.",
+  [CODEX_SLOT]: "Sign in to Codex with your ChatGPT plan, then check it in Usage, so it can take findings."
+};
+const LIMIT_WORDS: Record<number, string> = { [CLAUDE_SLOT]: ", because Claude's limit was reached", [CODEX_SLOT]: ", because Codex's limit was reached" };
 
 /** The line under a seat's name: why it is not taking runs, or what its quota has left. */
 function seatDetail(account: AutoRunAccountView, now: Date): { text: string; warn: boolean } | null {
   if (!account.signedIn) {
-    return {
-      text: account.slot === CLAUDE_SLOT ? "Check or confirm your personal Claude sign-in in Usage so it can take findings." : "Sign this Google account in from the usage popover so it can take findings.",
-      warn: false
-    };
+    return { text: SIGN_IN_HELP[account.slot] ?? "Sign this Google account in from the usage popover so it can take findings.", warn: false };
   }
   if (account.pausedUntil) {
-    const why = account.pauseReason === "quota" ? (account.slot === CLAUDE_SLOT ? ", because Claude's limit was reached" : ", because Google pushed back") : "";
+    const why = account.pauseReason === "quota" ? (LIMIT_WORDS[account.slot] ?? ", because Google pushed back") : "";
     return { text: `Paused ${pausedUntilText(account.pausedUntil, now)}${why}.`, warn: account.pauseReason === "quota" };
   }
   const quota = quotaLine(account, now);
   return quota ? { text: quota.text, warn: quota.tone === "warn" } : null;
 }
 
-/** Every engine as a seat: one row with its state and quota, and Pause or Resume. A working seat's card is above. */
+/** The Codex seat's switch: off unless Luka turns it on, with what it does in one line. */
+function CodexSeatRow({ state, actions }: { state: AutoRunState; actions: Actions }) {
+  const copy = codexSeatCopy(state);
+  if (!copy) return null;
+  const k = "codex-seat";
+  return (
+    <div className="mt-1 flex items-center gap-2.5 border-t border-hairline py-2" data-codex-seat={copy.on ? "on" : "off"}>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className="min-w-0 flex-1 truncate text-ui font-medium text-fg">Codex seat</span>
+          <span className="shrink-0 text-meta text-fg-3">{copy.status}</span>
+        </div>
+        <p className="mt-0.5 text-meta leading-snug text-fg-3">{copy.detail}</p>
+      </div>
+      <span className="shrink-0">
+        <ActionButton
+          actions={actions}
+          k={k}
+          variant={copy.on ? "ghost" : "secondary"}
+          disabled={!copy.available}
+          label={`${copy.action} the Codex seat`}
+          onClick={() => actions.run(k, () => setAutoRunSeats({ codex: !copy.on }))}
+        >
+          {copy.action}
+        </ActionButton>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Every engine as a seat, in the order a run looks for one: one row with its place, its state
+ * and quota, and Pause or Resume. A working seat's card is above. The Codex switch is last.
+ */
 export function SeatsSection({ state, actions, now }: { state: AutoRunState; actions: Actions; now: Date }) {
-  if (state.accounts.length === 0) return null;
+  if (state.accounts.length === 0 && !state.codexSeat) return null;
   return (
     <section aria-label="Seats" className="mt-6 px-1">
       <h3 className="text-meta font-semibold uppercase tracking-[0.04em] text-fg-3">Seats</h3>
-      <ul className="mt-1 divide-y divide-hairline">
-        {state.accounts.map((account) => {
+      <p className="mt-0.5 text-meta text-fg-3">A run takes the first seat in this order that is free and has usage left.</p>
+      <ol className="mt-1 divide-y divide-hairline">
+        {state.accounts.map((account, index) => {
           const k = `pause:${account.slot}`;
           const detail = seatDetail(account, now);
           const working = Boolean(account.liveRunId);
           return (
             <li key={account.slot} className="flex items-center gap-2.5 py-2" data-seat={laneLabel(account.slot)}>
+              <span className="w-3 shrink-0 text-right text-meta tabular-nums text-fg-3" aria-label={`Seat ${index + 1}`}>
+                {index + 1}
+              </span>
               <SlotBadge slot={account.slot} live={working} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
@@ -174,8 +216,9 @@ export function SeatsSection({ state, actions, now }: { state: AutoRunState; act
             </li>
           );
         })}
-      </ul>
-      <ActionError actions={actions} keys={state.accounts.map((a) => `pause:${a.slot}`)} />
+      </ol>
+      <CodexSeatRow state={state} actions={actions} />
+      <ActionError actions={actions} keys={[...state.accounts.map((a) => `pause:${a.slot}`), "codex-seat"]} />
     </section>
   );
 }

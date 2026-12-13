@@ -875,13 +875,34 @@ export class AccountsService {
    * What the clock holds for the account a turn on this engine runs on now, across its pools.
    * Null without a clock or while the hub does not know the account.
    */
-  wallRows(agent: AccountAgentId): { key: { provider: string; account: string }; rows: QuotaWindowRow[] } | null {
-    const account = this.clockAccount(agent);
+  wallRows(agent: AccountAgentId, agySlot?: AgyAccountSlot): { key: { provider: string; account: string }; rows: QuotaWindowRow[] } | null {
+    const account = agySlot ? this.clockAccount(agent, String(agySlot) as AgyKey) : this.clockAccount(agent);
     if (!this.clock || !account) return null;
     return {
       key: { provider: agent, account },
       rows: this.clock.windows().filter((row) => row.provider === agent && row.account === account)
     };
+  }
+
+  /**
+   * A Google seat's quota as the auto-run runner just read it, for the reset clock: a run
+   * that stops at a wall can then wait for that account's own reset (ADR 0057, slice e).
+   */
+  recordSeatReading(slot: AgyAccountSlot, reading: { at: string; group: string; windows: QuotaWindow[] }): void {
+    this.recordWindows("antigravity", reading.group, reading.windows, reading.at, String(slot) as AgyKey);
+  }
+
+  /** What the last account read said about the Codex sign-in, without a new read; null before the first one. */
+  codexSignedInSeen(): boolean | null {
+    const catalog = this.codexCatalog?.value;
+    return !catalog || catalog.error ? null : catalog.accountType === "chatgpt";
+  }
+
+  /** Whether Codex is signed in with a ChatGPT plan, from a fresh account read (no model call, no token read). */
+  async codexSignedIn(): Promise<boolean> {
+    await this.loadCodex(true);
+    const catalog = this.codexCatalog?.value;
+    return Boolean(catalog && !catalog.error && catalog.accountType === "chatgpt");
   }
 
   private recordWindows(agent: AccountAgentId, pool: string, windows: QuotaWindow[], observedAt: string, agyKey?: AgyKey): void {

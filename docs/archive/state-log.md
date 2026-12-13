@@ -4,6 +4,10 @@ Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7)
 
 ## 2026-12-13 (moved by Changes slice 4)
 
+- **Haiku side calls (2026-12-13, `fix/haiku-side-calls`)** ADR 0017 amendment. Side questions, thread names and the Tidy up card now answer on Haiku; plan mode had sent them to Sonnet.
+
+## 2026-12-13 (moved by agents slice e)
+
 - **Tidy up v3 slice 1 (2026-12-13, `feat/tidy-stream-server`)** ADR 0061, server only. `/api/prompt/tidy/stream` cleans in one streamed Sonnet call with a guard, secret masking and `tidy_runs`. First words 0.8 s median on the 10 private prompts, guard fired on 0. Composer unchanged.
 
 ## 2026-12-13 (moved by quota recovery)

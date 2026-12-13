@@ -372,6 +372,12 @@ export interface AutoRunView {
   steers?: { at: string; message: string }[];
   revert?: { status: "running" | "merged" | "ready" | "failed"; at: string; prUrl?: string; mergeCommit?: string; reasons?: string[] };
   seenAt?: string;
+  /** The one move to another seat at a quota wall (ADR 0057, slice e); `slot` is the seat it is on now. */
+  failover?: { at: string; from: number; to: number; reason: string; wip: "committed" | "uncommitted" | "none"; commit?: string };
+  /** A quota wall ended the run with no seat to move to. */
+  stranded?: { at: string; why: string };
+  /** The restart that waits for the reset after such a stop, or why none does. */
+  restart?: AutoRunRestartView;
   day: "today" | "yesterday" | "earlier";
   live: boolean;
   external: boolean;
@@ -546,6 +552,7 @@ export interface AutoRunCohortSummary {
     qc5hPoints: number;
     googleTokens: { input: number; output: number; thinking: number; cacheRead: number };
     claudeTokens: { input: number; output: number; cacheRead: number };
+    codexTokens?: { input: number; output: number; cacheRead: number };
   };
   throughput?: AutoRunThroughputSummary;
 }
@@ -685,6 +692,14 @@ export interface AutoRunStartView {
 /** Where "Run next" would go, or why no seat can take it. */
 export type AutoRunNextSeat = { slot: number } | { slot: null; reason: string };
 
+/** The reset clock's restart of a stopped queue. `missed` and `unknown` are never tried again. */
+export interface AutoRunRestartView {
+  state: "waiting" | "running" | "done" | "failed" | "missed" | "cancelled" | "unknown" | "none";
+  at?: string;
+  slot?: number;
+  text: string;
+}
+
 export interface AutoRunState {
   enabled: true;
   at: string;
@@ -702,6 +717,8 @@ export interface AutoRunState {
   /** The last Start click (agents plan, slice a); older servers don't send it. */
   start?: AutoRunStartView | null;
   nextSeat?: AutoRunNextSeat;
+  /** The Codex seat's switch (ADR 0057, slice e); older servers don't send it. */
+  codexSeat?: { available: boolean; on: boolean };
   /** Every start on this hub is a dry run (a scratch hub that rehearses the supervisor). */
   dryRunOnly?: boolean;
   /** Cohort K14 yield, quota/attention denominators and pending verdicts (ADR 0032 slice 5). */

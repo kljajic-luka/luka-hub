@@ -4,9 +4,11 @@ import { StringDecoder } from "node:string_decoder";
 import {
   AntigravityAdapter,
   ClaudeCodeAdapter,
+  CodexAdapter,
   type AgentAdapter,
   type AgentEvent,
   type ClaudeCodeConfig,
+  type CodexConfig,
   type ChildProcessLike,
   type EffortLevel,
   type GitIdentity,
@@ -25,7 +27,8 @@ import { UsageMeter, type ReportedUsage, type TokenCounts } from "./usage.js";
  * their own are swept up afterwards (`strays.ts`).
  *
  * The Claude lane (ADR 0053) is the same turn over `ClaudeCodeAdapter`: same process group,
- * ceilings, log and result, so the runner never has to know which engine ran.
+ * ceilings, log and result, so the runner never has to know which engine ran. The Codex seat
+ * (ADR 0057, slice e) is the same turn over `CodexAdapter`.
  */
 
 export interface AgentTurnInput {
@@ -78,6 +81,11 @@ export interface AgentTurnResult {
   conversationId?: string;
   /** Error texts from the stream, for quota detection and reasons. */
   errors: string[];
+  /**
+   * The engine itself said the turn ended on a usage limit: the plan is used up ("quota") or
+   * it was only slowed down ("transient"). Unset when its error carried no such verdict.
+   */
+  limit?: "quota" | "transient";
   aborted: boolean;
   timedOut: boolean;
   finalText: string;
@@ -173,6 +181,8 @@ interface TurnEngine {
   onLine?(line: string, meter: UsageMeter): void;
   /** Rewrites an event before anything else sees it. */
   mapEvent?(): (ev: AgentEvent) => AgentEvent;
+  /** An event, for counts that only its fields carry. */
+  onEvent?(ev: AgentEvent, meter: UsageMeter): void;
 }
 
 export function createAgyTurn(opts: AgyTurnOptions): AgentTurn {
@@ -227,6 +237,32 @@ export function createClaudeTurn(opts: ClaudeTurnOptions): AgentTurn {
         const name = names.get(ev.toolId);
         return name ? { ...ev, text: name } : ev;
       };
+    }
+  });
+}
+
+export interface CodexTurnOptions extends TurnOptions {
+  /** The hub's own Codex settings: the binary, the guard folders, the usage hook. */
+  codex: Pick<CodexConfig, "bin" | "baseEnv" | "onRateLimit" | "personalGhConfigDir" | "gitGuardHooksDir" | "ghShimDir" | "requestTimeoutMs" | "interruptGraceMs">;
+}
+
+/**
+ * The Codex seat's turn (ADR 0057, slice e). It runs on Luka's own ChatGPT sign-in through
+ * the unmodified `codex app-server`: the adapter checks the sign-in before every turn and
+ * refuses an API key, and its child environment carries no key of any kind. Like the other
+ * seats it edits without asking and cannot push or use `gh`; the runner publishes.
+ */
+export function createCodexTurn(opts: CodexTurnOptions): AgentTurn {
+  return createTurn(opts, {
+    adapter: (_input, spawnFn) =>
+      new CodexAdapter({
+        ...opts.codex,
+        allowPrWorkflow: false,
+        spawnFn,
+        checkBinary: async () => true
+      }),
+    onEvent: (ev, meter) => {
+      if (ev.request) meter.observeRequest(ev.request);
     }
   });
 }
@@ -299,6 +335,7 @@ function createTurn(opts: TurnOptions, engine: TurnEngine): AgentTurn {
     }, input.timeoutMs);
 
     const errors: string[] = [];
+    let limit: "quota" | "transient" | undefined;
     let conversationId: string | undefined;
     let finalText = "";
     const startedAt = Date.now();
@@ -327,9 +364,13 @@ function createTurn(opts: TurnOptions, engine: TurnEngine): AgentTurn {
       })) {
         const ev = mapEvent ? mapEvent(streamed) : streamed;
         if (ev.conversationId) conversationId = ev.conversationId;
-        if (ev.type === "error" && ev.error && !(aborted || timedOut || overBudget)) errors.push(ev.error);
+        if (ev.type === "error" && ev.error && !(aborted || timedOut || overBudget)) {
+          errors.push(ev.error);
+          if (ev.usage?.status === "rate_limited") limit = ev.usage.code === "quota_exceeded" ? "quota" : "transient";
+        }
         if (ev.type === "done" && ev.text) finalText = ev.text;
         meter.observe(ev);
+        engine.onEvent?.(ev, meter);
         const total = meter.tokens.input + meter.tokens.output + meter.toolCalls;
         if (input.onUsage && total !== counted) {
           counted = total;
@@ -361,6 +402,7 @@ function createTurn(opts: TurnOptions, engine: TurnEngine): AgentTurn {
     return {
       conversationId,
       errors,
+      ...(limit ? { limit } : {}),
       aborted,
       timedOut,
       finalText,
