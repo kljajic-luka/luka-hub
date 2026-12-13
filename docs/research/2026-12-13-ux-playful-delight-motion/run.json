@@ -1,0 +1,38 @@
+{
+  "id": "2026-12-13-playful-delight-motion-6383d5",
+  "request_id": "2026-12-13-playful-delight-motion-6383d5",
+  "title": "Playful delight and motion: what makes a pro agent app fun to use and worth returning to",
+  "area": "ux",
+  "topic": "playful-delight-motion",
+  "depth": "max",
+  "parent": null,
+  "sent_by": "claude",
+  "thread_id": "27f0adc5-e032-4418-936c-17d6ae996f65",
+  "workspace_id": "hub",
+  "chat_url": null,
+  "drop_repo": "kljajic-luka/hub-drop",
+  "request_path": "research/2026-12-13-playful-delight-motion-6383d5/request.md",
+  "wakes": [
+    {
+      "kind": "research-start",
+      "at": "2026-12-13T19:17:32.918Z",
+      "ok": true
+    },
+    {
+      "kind": "research-start",
+      "at": "2026-12-13T19:37:40.213Z",
+      "ok": true
+    }
+  ],
+  "brief_included": true,
+  "started_at": "2026-12-13T19:17:33.804Z",
+  "research_seen_at": "2026-12-13T19:38:00.116Z",
+  "finished_at": "2026-12-13T19:45:01.781Z",
+  "ledger_prefix": "D",
+  "claims": {
+    "count": 0,
+    "error": "the report has no claims table"
+  },
+  "assets_skipped": [],
+  "secrets_removed": 0
+}

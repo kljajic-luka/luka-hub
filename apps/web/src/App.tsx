@@ -351,6 +351,7 @@ import {
   answerTidyDefaults,
   answerTidyQuestion,
   cancelTidy,
+  clearTidyOnEmpty,
   createTidyStream,
   dropTidyQuestion,
   dropTidyRef,
@@ -416,6 +417,7 @@ import { useNativeSidebar } from "./hooks/useNativeSidebar.ts";
 import { useTitlebarRow } from "./hooks/useTitlebarRow.ts";
 import { nextDensity } from "./utils/turnAnatomy.ts";
 import { CHAIN_PRESETS } from "./utils/format.ts";
+import { answersPromptKey } from "./utils/questionCard.ts";
 import { DensityToggle } from "./components/thread/DensityToggle.tsx";
 import { applyTabPresence, deriveTabPresence } from "./utils/tabPresence.ts";
 import {
@@ -2648,6 +2650,12 @@ export function App() {
 
   const tidyHere = tidy.phase !== "idle" && tidy.key === draftKey ? tidy : null;
   const tidyRunning = tidyHere?.phase === "streaming";
+  useLayoutEffect(() => {
+    const next = clearTidyOnEmpty(tidy, draftKey, prompt);
+    if (next === tidy) return;
+    setTidy(next);
+    setTidyField({ height: 0, scrollTop: 0, limit: 0 });
+  }, [tidy, draftKey, prompt, setTidy]);
   const tidyStreamHere = tidyRunning ? tidyStream : null;
   // The layer over the box goes away: the box shows the same place. Where the words landed,
   // or after Esc or a failure where his own text was scrolled to at the press.
@@ -3001,6 +3009,7 @@ export function App() {
         agent: "luka",
         content: opts.promptText,
         metadata: {
+          ...(opts.questionReply ? { questionReplyTo: opts.questionReply.messageId } : {}),
           ...(opts.tidyFrame && opts.tidyFrameShown ? { tidyFrame: { ...opts.tidyFrame, text: opts.tidyFrameShown } } : {}),
           ...(opts.files ? { attachments: opts.files.receipts, ...(opts.files.provisional ? { attachmentsPending: true } : {}) } : {})
         },
@@ -3034,7 +3043,7 @@ export function App() {
         startedAt: new Date().toISOString()
       });
       const restorePosition = opts.placeAtTop && activeThreadIdRef.current === opts.threadId && viewModeRef.current === "thread"
-        ? placePrompt(opts.threadId, userId) : undefined;
+        ? placePrompt(opts.threadId, opts.questionReply ? answersPromptKey(opts.questionReply.messageId) : userId) : undefined;
       const observed = opts.observedQuestionId;
       const clientSendId = opts.followUp?.id ?? opts.files?.clientSendId ?? (observed || opts.questionReply || opts.files ? userId : undefined);
       updateThreadMessages(opts.threadId, (prev) => [

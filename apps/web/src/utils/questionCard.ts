@@ -1,5 +1,5 @@
 import type { QuestionDraft } from "./questionDrafts.ts";
-import type { InteractiveQuestion } from "../types.ts";
+import type { InteractiveQuestion, ThreadMessage } from "../types.ts";
 
 /** The draft key of a typed answer ("Or type your own answer"). */
 export const OTHER_KEY = "__other__";
@@ -19,20 +19,58 @@ export function formatAnswerReply(questions: InteractiveQuestion[], answers: Rec
     .join("\n");
 }
 
-/** What an answered card collapses to: the picks on one line, and every question with its answer. */
+export interface AnswerPair {
+  id: string;
+  question: string;
+  answer: string;
+  /** Every pick is one the agent recommended. */
+  recommended: boolean;
+}
+
+/** The answered questions in order, each with what Luka chose. */
+export function answerPairs(questions: InteractiveQuestion[], answers: Record<string, string | string[]>): AnswerPair[] {
+  return questions.flatMap((q) => {
+    const value = answers[q.id];
+    const picks = Array.isArray(value) ? value : value ? [value] : [];
+    const answer = picks.join(", ");
+    if (!answer) return [];
+    const recommended = picks.every((p) => q.options.some((o) => o.recommended && o.label === p));
+    return [{ id: q.id, question: q.question, answer, recommended }];
+  });
+}
+
+/** What an answered card is called in one line, and what its copy button copies. */
 export function answerRecord(
   questions: InteractiveQuestion[],
   answers: Record<string, string | string[]>
 ): { short: string; detail: string } {
-  const pairs = questions.flatMap((q) => {
-    const value = answers[q.id];
-    const text = Array.isArray(value) ? value.join(", ") : value;
-    return text ? [{ question: q.question, text }] : [];
-  });
+  const pairs = answerPairs(questions, answers);
   return {
-    short: pairs.map((p) => p.text).join(" · "),
-    detail: pairs.map((p) => `${p.question}: ${p.text}`).join("\n")
+    short: pairs.map((p) => p.answer).join(" · "),
+    detail: pairs.map((p) => `${p.question}\n${p.answer}`).join("\n\n")
   };
+}
+
+/** The row the thread view rests on after an answer is sent: the record, not a bubble. */
+export const answersPromptKey = (messageId: string) => `answers-${messageId}`;
+
+/**
+ * Luka's turns that only carry a card's answers. The card's record already shows them, so
+ * the thread draws no bubble. Older turns have no link and are matched by their exact text.
+ */
+export function answerReplyIds(messages: ReadonlyArray<Pick<ThreadMessage, "id" | "role" | "content" | "metadata">>): Set<string> {
+  const hidden = new Set<string>();
+  let card: string | undefined;
+  for (const m of messages) {
+    if (m.role === "assistant") {
+      const meta = m.metadata;
+      card = meta?.questions?.length && meta.questionAnswers ? formatAnswerReply(meta.questions, meta.questionAnswers) : undefined;
+    } else if (m.role === "user") {
+      if (m.metadata?.questionReplyTo || (card !== undefined && m.content === card)) hidden.add(m.id);
+      card = undefined;
+    }
+  }
+  return hidden;
 }
 
 /** A typed answer is included only when chosen. A restored draft may have an older schema. */

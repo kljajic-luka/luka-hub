@@ -248,6 +248,12 @@ export function cancelTidy(state: TidyState): TidyState {
   return state.base ?? TIDY_IDLE;
 }
 
+/** Emptying the composer closes the tidy row for that draft so it starts fresh and releases held height. */
+export function clearTidyOnEmpty(state: TidyState, key: string, text: string): TidyState {
+  if (state.phase === "idle" || state.phase === "streaming" || state.key !== key || text.trim()) return state;
+  return TIDY_IDLE;
+}
+
 const countWords = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 /** Long input, the tidied version in the box, and not grouped yet. */

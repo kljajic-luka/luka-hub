@@ -954,6 +954,8 @@ export interface MessageMetadata {
   questionAnswers?: Record<string, string | string[]>;
   questionAnsweredAt?: string;
   questionSupersededBy?: string;
+  /** On Luka's message: it only carries the answers of this question card. */
+  questionReplyTo?: string;
   clientSendId?: string;
   /** On Luka's message: the files it carried, in order (ADR 0064). */
   attachments?: MessageAttachmentReceipt[];

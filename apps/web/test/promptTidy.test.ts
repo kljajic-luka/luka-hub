@@ -6,6 +6,7 @@ import {
   answerTidyDefaults,
   answerTidyQuestion,
   cancelTidy,
+  clearTidyOnEmpty,
   dropTidyQuestion,
   finishRestructure,
   startRestructure,
@@ -114,6 +115,20 @@ describe("Tidy up state", () => {
     expect(undoTidy(finished())).toEqual({ state: TIDY_IDLE, prompt: RAW });
     expect(undoTidy(startTidy("t1", RAW))).toEqual({ state: TIDY_IDLE, prompt: RAW });
     expect(undoTidy(TIDY_IDLE)).toEqual({ state: TIDY_IDLE });
+  });
+
+  it("emptying the composer closes a finished or failed tidy for that thread only", () => {
+    const done = finished();
+    expect(clearTidyOnEmpty(done, "t1", "")).toEqual(TIDY_IDLE);
+    expect(clearTidyOnEmpty(done, "t1", "   \n")).toEqual(TIDY_IDLE);
+    expect(clearTidyOnEmpty(done, "t1", "still typing")).toBe(done);
+    expect(clearTidyOnEmpty(done, "t2", "")).toBe(done);
+
+    const streaming = startTidy("t1", RAW);
+    expect(clearTidyOnEmpty(streaming, "t1", "")).toBe(streaming);
+
+    const failed = failTidy(streaming, "err");
+    expect(clearTidyOnEmpty(failed, "t1", "")).toEqual(TIDY_IDLE);
   });
 });
 

@@ -7,9 +7,9 @@ final class PageMenuUITests: HubUITestCase {
   private var chevron: XCUIElement {
     app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Send and continue on another engine")).firstMatch
   }
-  /// The answer's receipt in the thread: a button since the decision review (PR #206).
+  /// The answers record in the thread: a labelled group with "Answered" on its first line.
   private var receipt: XCUIElement {
-    app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "You chose")).firstMatch
+    app.webViews.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label == %@", "Your answers", "Answered")).firstMatch
   }
   private func menuRow(_ engine: String) -> XCUIElement {
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", engine)).firstMatch

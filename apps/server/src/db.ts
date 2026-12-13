@@ -2005,7 +2005,8 @@ export class HubDatabase {
   ): MessageRecord {
     return this.withWriteTx(() => {
       this.saveQuestionAnswers(messageId, threadId, answers);
-      const metadata = typeof clientSendId === "string" && clientSendId.length <= 100 ? { clientSendId } : undefined;
+      // The link lets the thread show the answers in the card's record instead of a bubble.
+      const metadata = { questionReplyTo: messageId, ...(typeof clientSendId === "string" && clientSendId.length <= 100 ? { clientSendId } : {}) };
       return this.addMessage({ threadId, role: "user", content, metadata });
     });
   }
