@@ -1,3 +1,4 @@
+import { UsageReadError } from "./quotaDiagnostics.js";
 import { AutoRunLedger } from "./autoRun/ledger.js";
 import { CLAUDE_SLOT } from "./autoRun/lanes.js";
 import { checkGoogleHome, claudeArgs, claudeResult, claudeWindow, googleArgs, isolated, personalEnv, printOnce, providerWindow, scopeFor } from "./kickoffTurns.js";
@@ -99,7 +100,7 @@ export interface AccountQuota {
 }
 
 export interface AccountSnapshot {
-  resetCheck?: { automatic: boolean; enabled: boolean; lastReset: string | null; checkAt: string | null; result: string | null; available: boolean };
+  resetCheck?: ReturnType<QuotaKickoff["status"]> & { available: boolean; history: ReturnType<QuotaKickoff["history"]> };
   agent: AccountAgentId;
   displayName: string;
   quota: AccountQuota;
@@ -760,9 +761,12 @@ export class AccountsService {
       const env = this.opts.claudeEnv?.();
       const scope = await this.claudeIdentity().catch(() => null);
       if (!scope || !env || env.ANTHROPIC_API_KEY || claudeConfigIsolationError(env.CLAUDE_CONFIG_DIR)) {
-        throw new SelectionError("Could not verify the personal Claude subscription. Check sign-in.");
+        throw new UsageReadError("identity");
       }
-      const snapshot = await this.opts.claudeUsage!(this.opts.claudeBin ?? "claude", env).catch(() => null);
+      const snapshot = await this.opts.claudeUsage!(this.opts.claudeBin ?? "claude", env).catch(error => {
+        if (error instanceof UsageReadError) throw error;
+        throw new UsageReadError("format");
+      });
       const observed = Date.parse(snapshot?.observedAt ?? "");
       const now = this.now();
       const reading = snapshot && providerWindow(scope, snapshot.windows, observed);
@@ -770,13 +774,13 @@ export class AccountsService {
           !reading.weekly || reading.weekly <= now || reading.state === "unknown" ||
           (reading.reset !== null && !(reading.reset > now)) ||
           !snapshot.windows.every(w => w.usedFraction >= 0 && w.usedFraction <= 1)) {
-        throw new SelectionError("Could not read both windows from Claude /usage. Try refreshing again.");
+        throw new UsageReadError("format");
       }
       if (await this.claudeIdentity().catch(() => null) !== scope) {
-        throw new SelectionError("Claude account changed during the check. Verify your personal sign-in.");
+        throw new UsageReadError("changed");
       }
       if (Date.parse(this.effectiveClaudeReading()?.observedAt ?? "") > observed) {
-        throw new SelectionError("Newer Claude activity detected. Refresh usage again.");
+        throw new UsageReadError("newer");
       }
       const saved = { ...snapshot, fromUsage: true };
       this.recordClaudeRateLimit(saved);
@@ -787,7 +791,7 @@ export class AccountsService {
   private async claudeSnapshot(refresh = false): Promise<AccountSnapshot> {
     if (refresh && this.opts.claudeUsage) {
       await this.readClaudeUsage().catch(err => {
-        this.claudeReadError = err instanceof SelectionError ? err.message : "Claude /usage unavailable.";
+        this.claudeReadError = err instanceof UsageReadError ? err.message : "Claude /usage unavailable.";
       });
     }
     const defaultLabel = await this.loadClaudeDefault().catch(() => null);
@@ -860,7 +864,7 @@ export class AccountsService {
     if (agent === "claude") {
       if (this.opts.claudeUsage) {
         const reading = await this.readClaudeUsage();
-        if (!reading.includedOnly) throw new SelectionError("Claude /usage did not confirm usage credits are off.");
+        if (!reading.includedOnly) throw new UsageReadError("credits");
         return reading;
       }
       const scope = await this.claudeIdentity();
@@ -1021,13 +1025,16 @@ export class AccountsService {
 
   private resetStatus(agent: AccountAgentId, available: boolean) {
     const check = this.checks[agent];
-    return check ? { ...check.status(), available } : undefined;
+    return check ? { ...check.status(), available, history: check.history() } : undefined;
   }
 
   async setResetCheck(enabled: boolean, agent: AccountAgentId = "codex", automatic = false) {
     const check = this.checks[agent];
     if (!check) throw new SelectionError("Quota checks unavailable");
-    const reading = enabled ? await this.preflight(agent, 0, automatic) : null;
+    const reading = enabled ? await this.preflight(agent, 0, automatic).catch(error => {
+      if (error instanceof UsageReadError) throw new SelectionError(error.message);
+      throw error;
+    }) : null;
     if (enabled && (!reading || !reading.weekly || (automatic && reading.hasCredits))) {
       throw new SelectionError("Check sign-in, subscription credits and weekly usage first.");
     }

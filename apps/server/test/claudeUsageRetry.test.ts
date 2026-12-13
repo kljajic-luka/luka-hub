@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { readerFailure } from "../src/quotaDiagnostics.js";
 import { liveClaudeUsage } from "../src/claudeKickoff.js";
 
 let dir: string;
@@ -47,3 +48,10 @@ it("tries the terminal reader once more when the first attempt dies", async () =
   expect(existsSync(marker), "the first attempt really died").toBe(true);
   expect(outcome instanceof Error, "a single dead attempt does not fail the refresh").toBe(false);
 }, 40_000);
+
+it("only passes known usage reader codes to the log and UI", () => {
+  expect(readerFailure("loading\n").code).toBe("loading");
+  for (const raw of ["unexpected user@example.invalid", "format\nprivate", "constructor", "__proto__"]) {
+    expect(readerFailure(raw).code).toBe("unavailable");
+  }
+});

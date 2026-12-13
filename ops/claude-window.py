@@ -14,8 +14,20 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
+class UsageError(Exception):
+    """Fixed reason codes only. The parent never needs screen contents."""
+
+
 def resize(fd, width):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 60, width, 0, 0))
+
+
+def plain(data):
+    return " ".join(re.sub(r"\x1b\[[\d;?<>]*[A-Za-z]", " ", data.decode(errors="ignore")).split())
+
+
+def failed(text):
+    return re.search(r"Couldn[’']t (?:load|refresh) usage|Failed to (?:load|fetch|refresh)|r to retry", text, re.I)
 
 
 def screen():
@@ -27,6 +39,7 @@ def screen():
     try:
         end = time.monotonic() + 14
         stage = "ready"
+        retried = False
         width = 115
         data = b""
         while time.monotonic() < end:
@@ -36,9 +49,20 @@ def screen():
             if not part or len(data) > 500000:
                 break
             data += part
-            text = " ".join(re.sub(r"\x1b\[[\d;?<>]*[A-Za-z]", " ", data.decode(errors="ignore")).split())
+            text = plain(data)
             if stage == "ready" and "trust this folder" in text:
-                raise ValueError("folder not trusted by Claude Code")
+                raise UsageError("trust")
+            # An error can also be drawn over a previously cached screen. Never
+            # interpret that screen as fresh, even when it contains both bars.
+            if stage in ("loading", "fresh") and failed(text):
+                # Only use the built-in retry key on the explicit /usage error panel.
+                # No Enter, no prompt, and the original deadline still applies.
+                if not retried and re.search(r"r to retry · Esc to close$", text):
+                    time.sleep(1)
+                    os.write(fd, b"r")
+                    retried, stage, data = True, "loading", b""
+                    continue
+                raise UsageError("unavailable")
             if stage == "ready" and re.search(r"Claude (Pro|Max)", text) and "❯" in text:
                 os.write(fd, b"/usage")
                 stage, data = "menu", b""
@@ -50,16 +74,18 @@ def screen():
                 # Force a complete repaint after the cached frame. Never parse incremental diffs.
                 time.sleep(2 if stage == "loading" else 0.75)
                 while select.select([fd], [], [], 0)[0]:
-                    if not os.read(fd, 65536):
-                        raise ValueError()
+                    chunk = os.read(fd, 65536)
+                    if not chunk or len(data) > 500000 or time.monotonic() >= end:
+                        raise UsageError("fresh")
+                    data += chunk
+                if failed(plain(data)):
+                    raise UsageError("unavailable")
                 resize(fd, width)
                 width = 115 if width == 116 else 116
                 stage, data = "fresh", b""
             elif stage == "fresh" and "Current session" in text and "Esc to close" in text.split("Current session")[-1]:
-                if "Failed to" in text:
-                    raise ValueError("Claude could not load usage")
                 return text
-        raise ValueError("stopped at the " + stage + " step")
+        raise UsageError(stage)
     finally:
         os.close(fd)
         try:
@@ -84,7 +110,7 @@ def next_time(clock, zone, day=None):
     if not day and reset <= now:
         reset += timedelta(days=1)
     if not now < reset <= now + (timedelta(days=7) if day else timedelta(hours=5)):
-        raise ValueError()
+        raise UsageError("time")
     return reset.astimezone(timezone.utc).isoformat()
 
 
@@ -112,6 +138,9 @@ if __name__ == "__main__":
         if not os.environ.get("CLAUDE_CONFIG_DIR"):
             sys.exit(1)
         print(json.dumps(parse(screen())))
-    except Exception as error:
-        # A short fixed reason only, never screen contents.
-        sys.exit("Claude usage unavailable" + (": " + str(error) if isinstance(error, ValueError) and str(error) else ""))
+    except UsageError as error:
+        sys.exit(str(error))
+    except (ValueError, KeyError):
+        sys.exit("format")
+    except Exception:
+        sys.exit("unavailable")

@@ -316,10 +316,10 @@ function formatDuration(ms: number): string {
   return `${days}d ${hours % 24}h`;
 }
 
-function formatResetAt(iso: string): string {
+function formatResetAt(iso: string, precise = false): string {
   const d = new Date(iso);
   const now = new Date();
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: precise ? "2-digit" : undefined });
   if (d.toDateString() === now.toDateString()) return time;
   return `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
 }
@@ -489,7 +489,7 @@ function CheckCountdown({ check }: { check: NonNullable<AccountSnapshot["resetCh
   const label = seconds >= 3600 ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`
     : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   return (
-    <div className="my-1 flex items-center gap-2 tabular-nums">
+    <div className="my-1 flex items-start gap-2 tabular-nums">
       <svg ref={ring} aria-hidden="true" viewBox="0 0 28 28" className="h-7 w-7 shrink-0 text-fg-2" fill="none" stroke="currentColor" strokeWidth="2">
         <circle cx="14" cy="14" r="11" opacity=".15" />
         <circle cx="14" cy="14" r="11" pathLength="1" strokeDasharray="1" strokeDashoffset={1 - remaining}
@@ -501,6 +501,16 @@ function CheckCountdown({ check }: { check: NonNullable<AccountSnapshot["resetCh
           ? `${check.recovering ? "Retry" : "Next check"} in ${label} · ${formatResetAt(check.checkAt)}`
           : "Awaiting check result" : "Waiting for a new reset"}</p>
         {check.result && <p role="status">{check.result}{check.lastReset && ` · Reset ${formatResetAt(check.lastReset)}`}</p>}
+        {!!check.history?.length && (
+          <details className="mt-1">
+            <summary className="cursor-pointer text-fg-2">Recent checks</summary>
+            <ol className="mt-1 space-y-1">
+              {check.history.map(({ at, event }, i) => (
+                <li key={`${at}-${i}`}><time dateTime={at}>{formatResetAt(at, true)}</time> · {event}</li>
+              ))}
+            </ol>
+          </details>
+        )}
       </div>
     </div>
   );
