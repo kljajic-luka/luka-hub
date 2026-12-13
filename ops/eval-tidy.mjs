@@ -83,7 +83,7 @@ const own = sent.flatMap((c) => {
 });
 const only = options.only ? new Set(options.only.split(",")) : null;
 const set = [...own, ...madeUp].filter((c) => !only || only.has(c.id));
-const keyOf = (c) => `${c.id}:${hash(JSON.stringify([c.mode, c.text, c.thread ?? []]))}`;
+const keyOf = (c) => `${c.id}:${hash(JSON.stringify([c.mode === "restructure" ? "restructure after clean" : c.mode, c.text, c.thread ?? []]))}`;
 console.log(`Set: ${own.length} from his own ${sent.length} prompts, ${madeUp.length} made up${only ? `; this run takes ${set.length}` : ""}.`);
 if (!sent.length) console.log(`No private prompts in ${setDir}: this run cannot pass.`);
 assert.ok(set.length, "no case to run");
@@ -130,7 +130,20 @@ const neutral = path.join(os.tmpdir(), "luka-hub-tidy");
 fs.mkdirSync(neutral, { recursive: true });
 const calls = { clean: 0, restructure: 0, clash: 0, judge: 0 };
 
+/** Few notes are long enough for Restructure, and one timing each swings by seconds: take three. */
+const RESTRUCTURE_RUNS = 3;
+const cleanedFirst = new Map();
+
+/** Restructure groups a text that was already tidied, as in the app; his own words stay the measure. */
 async function tidyOnce(engine, c) {
+  if (c.mode !== "restructure") return oneCall(engine, c, {});
+  const key = `${tidyVersion(engine, "clean")}:${keyOf(c)}`;
+  const cleaned = cleanedFirst.get(key) ?? (await tidy(engine, { id: c.id, text: c.text, mode: "clean" }));
+  cleanedFirst.set(key, cleaned);
+  return cleaned.text === null ? cleaned : oneCall(engine, { ...c, text: cleaned.text }, { source: c.text });
+}
+
+async function oneCall(engine, c, { source }) {
   calls[c.clash ? "clash" : c.mode] += 1;
   const runner = adapterTidyRunner({ adapter: claude, name: "Claude", model: engine.model, effort: engine.effort[c.mode], cwd: neutral });
   const startedAt = Date.now();
@@ -139,6 +152,7 @@ async function tidyOnce(engine, c) {
   const result = await runTidyClean({
     text: c.text,
     mode: c.mode,
+    ...(source ? { source } : {}),
     thread: c.thread ?? [],
     prompts: engine.prompts,
     runners: [runner],
@@ -272,11 +286,20 @@ const outputs = {};
 const rows = [];
 // One at a time: the first words are measured here.
 for (const c of set) {
-  const out = await tidy(candidate, c);
+  // Every run is checked, the first that failed is kept, and the middle first-word time counts.
+  let out = null;
+  let failures = [];
+  const times = [];
+  for (let run = 0; run < (c.mode === "restructure" ? RESTRUCTURE_RUNS : 1); run += 1) {
+    const next = await tidy(candidate, c);
+    const failed = await confirmed(c, next, gate.checkTidyEval(c, next, project));
+    if (next.text !== null && next.firstWordMs !== null) times.push(next.firstWordMs);
+    if (!out || (failed.length && !failures.length)) [out, failures] = [next, failed];
+  }
+  const firstWordMs = gate.medianOf(times);
   outputs[keyOf(c)] = out;
-  const failures = await confirmed(c, out, gate.checkTidyEval(c, out, project));
-  rows.push({ id: c.id, mode: c.mode, failures, firstWordMs: out.text === null ? null : out.firstWordMs, case: c });
-  console.log(line(c, failures, `  ${secs(out.firstWordMs)}${out.text === null && out.error ? `  ${out.error.slice(0, 120)}` : ""}`));
+  rows.push({ id: c.id, mode: c.mode, failures, firstWordMs: out.text === null ? null : firstWordMs, case: c });
+  console.log(line(c, failures, `  ${secs(firstWordMs)}${out.text === null && out.error ? `  ${out.error.slice(0, 120)}` : ""}`));
   if (c.madeUp && failures.length) console.log(`     ${JSON.stringify(out.text)}`);
 }
 if (!only) save(lastRun, { version, at: new Date().toISOString(), outputs });

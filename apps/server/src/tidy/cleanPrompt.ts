@@ -76,7 +76,7 @@ export const TIDY_RESTRUCTURE_SYSTEM_PROMPT = [
   "- Keep his sentences in his own words and in the language he used. You may move a sentence to the group it belongs to and start each point on its own line, with a capital letter. Words that only led from one point to the next (\"first\", \"then\", \"oh and\", \"last thing\") may go.",
   "- Each change he asks for appears once. Before you write, find sentences that ask for the same change, even in other words and far apart (\"make the text bigger\" and later \"again, the text is too small\"), and join them into one sentence that keeps every detail of both: each number, hedge, negation and reason, and that it is the main complaint if he said so.",
   "- A sentence may hold points for two groups. When you split it, each part keeps the words that say when, if or why (\"before the launch I want the docs and a test\" gives \"before the launch I want the docs\" and \"before the launch I want a test\").",
-  "- Keep every idea, request, hedge, doubt, question, name, number, file path, link, code span and negation. \"maybe\", \"I think\", \"not sure\", \"not\", \"never\", \"don't\", \"no\" and \"without\" stay.",
+  "- Keep every idea, request, hedge, doubt, question, name, number, file path, link, code span and negation. \"maybe\", \"probably\", \"I think\", \"I guess\", \"not sure\", \"not\", \"never\", \"don't\", \"no\" and \"without\" stay, each with the point it belongs to.",
   "- Add nothing: no introduction, summary, conclusion, new requirement, explanation or example. No bold text and no numbering he did not write.",
   "- Text of the form __HUB_SECRET_1__ stands for a value that is hidden from you. Copy it exactly.",
   "- If the message has one topic only, return it as it is, without a heading.",
@@ -84,7 +84,7 @@ export const TIDY_RESTRUCTURE_SYSTEM_PROMPT = [
   "Reply with the reorganized message alone, as plain text, with nothing before or after it and no code fence around it."
 ].join("\n");
 
-export const TIDY_RESTRUCTURE_CLOSING_LINE = "Reply now with the reorganized message only, starting with its first word.";
+export const TIDY_RESTRUCTURE_CLOSING_LINE = "Reply now, without thinking first: the reorganized message only, starting with its first word.";
 
 export function buildTidyRestructureUserTurn(maskedText: string, closing = TIDY_RESTRUCTURE_CLOSING_LINE): string {
   return [`<raw_message>\n${maskedText.trim()}\n</raw_message>`, closing].join("\n\n");

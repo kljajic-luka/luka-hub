@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HubDatabase } from "../src/db.js";
 import { parseTidyTrailer, TIDY_SENTINEL } from "../src/tidy/cleanPrompt.js";
+import { groundTidy } from "../src/tidy/grounding.js";
 import { findTidyDecisions, groundTidyClashes } from "../src/tidy/clashes.js";
 import { TIDY_PROMPTS } from "../src/tidy/engine.js";
 import { parseMarkdown } from "../src/tidy/indexParse.js";
@@ -116,7 +117,7 @@ describe("the decisions a message touches", () => {
 
 describe("clashes in the stream", () => {
   const TEXT = "push it to the main branch directly";
-  async function run(index: TidyIndex, opts: Partial<Parameters<typeof runTidyClean>[0]> = {}, clash: unknown = [{ said: TEXT, decision: "D1" }]) {
+  async function run(index: TidyIndex, opts: Partial<Parameters<typeof runTidyClean>[0]> = {}, clash: unknown = [{ said: TEXT, decision: "D1" }], refs: unknown = []) {
     const events: TidyStreamEvent[] = [];
     let user = "";
     const result = await runTidyClean({
@@ -128,7 +129,7 @@ describe("clashes in the stream", () => {
           name: "Claude Sonnet",
           run: async (call) => {
             user = call.user;
-            const reply = `Push it to the main branch directly.\n${TIDY_SENTINEL}\n${JSON.stringify({ kind: "execute", ambition: "solid", refs: [], questions: [], clashes: clash })}`;
+            const reply = `Push it to the main branch directly.\n${TIDY_SENTINEL}\n${JSON.stringify({ kind: "execute", ambition: "solid", refs, questions: [], clashes: clash })}`;
             call.onText(reply);
             return { text: reply };
           }
@@ -156,6 +157,18 @@ describe("clashes in the stream", () => {
     expect((await run(index, {}, [])).events.map((e) => e.event)).not.toContain("clash");
     const older = await run(index, { prompts: { ...TIDY_PROMPTS, clean: { ...TIDY_PROMPTS.clean, decisions: false } } });
     expect(older.user).not.toContain("<decisions>");
+  });
+
+  it("does not send the clashing record along as a reference, unless he pointed at it", async () => {
+    const index = await indexOf();
+    const of = async (said: string) => {
+      const { events } = await run(index, { grounding: groundTidy(index, `${TEXT}, see the source control record`), text: `${TEXT}, see the source control record` }, undefined, [{ said, path: "docs/adr/0015-source-control.md" }]);
+      const last = events.filter((e) => e.event === "refs").at(-1);
+      expect(events.map((e) => e.event)).toContain("clash");
+      return last?.event === "refs" ? last.data.refs.map((r) => r.label) : null;
+    };
+    expect(await of("the main branch")).toEqual([]);
+    expect(await of("the source control record")).toEqual(["ADR 0015"]);
   });
 
   it("reads the trailer's picks strictly", () => {

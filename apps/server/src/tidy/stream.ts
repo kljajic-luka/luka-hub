@@ -22,7 +22,7 @@ import {
 } from "./cleanPrompt.js";
 import type { TidyClashes } from "./clashes.js";
 import { TIDY_PROMPTS, type TidyPrompts } from "./engine.js";
-import { hasTidyRefs, type TidyGrounding } from "./grounding.js";
+import { hasTidyRefs, saidWithin, type TidyGrounding } from "./grounding.js";
 import { keptTidyQuestions } from "./questions.js";
 import { guardTidy, type TidyGuardHit } from "./guard.js";
 import { createMasker, partialPlaceholderTail, unmaskSecrets, type MaskedText } from "./mask.js";
@@ -436,9 +436,12 @@ export async function runTidyClean(opts: {
     const hits = hitsMasked.map((h) => unmaskHit(h, mask));
     if (!restructure) opts.emit({ event: "trailer", data: { kind: trailer.kind, ambition: trailer.ambition, refs: trailer.refs, questions: trailer.questions, parsed: trailer.parsed } });
     opts.emit({ event: "guard", data: { hits } });
-    const refs = opts.grounding?.resolve(trailer.refs);
+    const named = new Set(opts.grounding?.exact.refs.map((r) => r.path));
+    const clashes = restructure || !opts.clashes ? [] : opts.clashes.resolve(trailer.clashes.filter((c) => !c.said.includes(mask.tag))).filter((c) => !named.has(c.ref.path));
+    // The model also lists a clashing record as a reference, on the words of the request itself.
+    // He did not point at it, so it goes along only when he taps "Add".
+    const refs = opts.grounding?.resolve(trailer.refs.filter((r) => !clashes.some((c) => c.ref.path === r.path && saidWithin(r.said, c.said))));
     if (refs) opts.emit({ event: "refs", data: refs });
-    const clashes = restructure || !opts.clashes ? [] : opts.clashes.resolve(trailer.clashes.filter((c) => !c.said.includes(mask.tag)));
     if (clashes.length) opts.emit({ event: "clash", data: { clashes } });
     return finish({
       clashes,

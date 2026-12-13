@@ -175,6 +175,12 @@ export function heSaid(said: string, text: string | ReadonlySet<string>): boolea
   return check.length > 0 && check.filter((w) => message.has(w)).length * 2 >= check.length;
 }
 
+/** Every word of `said` is part of `request`: no word of its own, such as "decision" or "ADR". */
+export function saidWithin(said: string, request: string): boolean {
+  const inside = new Set(words(request));
+  return words(said).every((w) => inside.has(w));
+}
+
 export function groundTidy(index: TidyIndex, text: string): TidyGrounding {
   const terms = [...new Set(content(words(text)))].slice(0, 60);
   const exact = exactHits(index, text, terms);
