@@ -1,11 +1,11 @@
 # State
 
-Updated: 2026-12-13T07:15:00.000Z
+Updated: 2026-12-13T07:30:00.000Z
 
 ## Done
+- **Haiku side calls (2026-12-13, `fix/haiku-side-calls`)** ADR 0017 amendment. Side questions, thread names and the Tidy up card now answer on Haiku; plan mode had sent them to Sonnet.
 - **Tidy up v3 slice 1 (2026-12-13, `feat/tidy-stream-server`)** ADR 0061, server only. `/api/prompt/tidy/stream` cleans in one streamed Sonnet call with a guard, secret masking and `tidy_runs`. First words 0.8 s median on the 10 private prompts, guard fired on 0. Composer unchanged.
 - **Guards (2026-12-12, `feat/usage-guards`)** Agents plan slice d, ADR 0057. A turn that runs out of usage gets a card: Continue on the engine with room, or Wait for reset. Cold-thread and model-change hints.
-- **Engineering at Scale (2026-12-12, `docs/engineering-scale-phase2-proof`)** ADR 0062 Phase 1 live observation & Phase 2 enforcement proof complete; production stays in observation awaiting Luka's decision.
 
 Older entries and full text: `docs/archive/state-log.md`
 
