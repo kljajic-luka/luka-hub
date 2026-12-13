@@ -5,6 +5,7 @@ import type { AgentTurn, AgentTurnInput, AgentTurnResult } from "../../src/autoR
 import type { FindingInput, FindingStore } from "../../src/autoRun/findings.js";
 import { HubDatabase } from "../../src/db.js";
 import type { QaShotsReport, VitestReport } from "../../src/autoRun/proof.js";
+import { COVERAGE_PROMPT_HEAD } from "../../src/autoRun/coverage.js";
 import type { Reviewer, ReviewerReply } from "../../src/autoRun/review.js";
 import type { ClaudeLane, Shell, ShellOptions } from "../../src/autoRun/runner.js";
 
@@ -235,8 +236,16 @@ export function manifestPaths(prompt: string): string[] {
   return line ? line.slice(line.indexOf("): ") + 3).split(", ") : [];
 }
 
-/** A reviewer that answers like Claude would; `reply` can override the answer. */
-export function fakeReviewer(reply: (prompt: string, n: number) => ReviewerReply = (prompt) => ({ text: approveJson(manifestPaths(prompt)) })) {
+/** The prompt is the coverage check for an "already fixed" claim (ADR 0065), not a review of a diff. */
+export const isCoveragePrompt = (prompt: string) => prompt.startsWith(COVERAGE_PROMPT_HEAD);
+
+export const coverageJson = (verdict: "covers" | "partial" | "unrelated" = "covers", missing: string[] = []) =>
+  JSON.stringify({ verdict, missing, why: verdict === "covers" ? "Every symptom Luka described has an assertion." : "The test checks only part of what Luka described." });
+
+/** A reviewer that answers like Claude would (a review, or the coverage check); `reply` can override the answer. */
+export function fakeReviewer(
+  reply: (prompt: string, n: number) => ReviewerReply = (prompt) => ({ text: isCoveragePrompt(prompt) ? coverageJson() : approveJson(manifestPaths(prompt)) })
+) {
   const prompts: string[] = [];
   const reviewer: Reviewer = async ({ prompt }) => {
     prompts.push(prompt);

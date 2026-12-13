@@ -735,7 +735,7 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     const after = await runner.revert(rec.id);
     expect(after.revert?.status).toBe("merged");
     expect(findings.get(1)).toMatchObject({ status: "reverted" });
-    expect(findings.get(1)?.outcome).toMatch(/Luka reverted/);
+    expect(findings.get(1)).toMatchObject({ outcome: "Undone", end: "undone" });
   });
 
   it("an expired lease reclaimed by another run: the old run's token is refused before it pushes", async () => {
@@ -766,18 +766,20 @@ describe("finding queue (ADR 0032, slice 2)", () => {
     expect(rec.status).toBe("ready");
     expect(m.calls.filter((c) => c.cmd === "gh" && c.args[1] === "merge")).toHaveLength(0);
     expect(findings.get(1)).toMatchObject({ status: "needs-luka", lastRunId: rec.id });
-    expect(findings.get(1)?.outcome).toMatch(/^PR open: No valid proof/);
+    expect(rec.reasons?.[0]).toMatch(/^No valid proof/);
+    expect(findings.get(1)).toMatchObject({ outcome: "It has no test that proves it, so the change waits for your look.", end: "pr-open" });
   });
 
-  it("a run that breaks gives its finding back; a held one sends it to Luka", async () => {
+  it("a run that breaks gives its finding back, and so does one that could not make it happen", async () => {
     const findings = seedFindings(1);
     const broke = await fixture(fakeShell({ numstat }).shell, fakeTurn(() => ({ errors: ["agy crashed"] })).turn, { findings }).runOne(1, "");
     expect(broke.status).toBe("failed");
     expect(findings.get(1)).toMatchObject({ status: "queued", attempts: 1 });
     const nothing = await fixture(fakeShell({ numstat }).shell, fakeTurn(writes({ ...goodResult, slug: "no-change" })).turn, { findings }).runOne(1, "");
     expect(nothing.status).toBe("held");
-    expect(findings.get(1)).toMatchObject({ status: "needs-luka", attempts: 2 });
-    expect(findings.get(1)?.outcome).toBe(`No change: ${goodResult.notice}`);
+    // An old-style "no-change" is a claim without proof: a different agent gets the finding next.
+    expect(nothing.end?.kind).toBe("second-opinion");
+    expect(findings.get(1)).toMatchObject({ status: "queued", attempts: 2, end: "second-opinion", outcome: "Gemini could not make it happen. Another agent tries." });
   });
 
   it("the QA kit's sweep of main queues what it finds and skips the same main next time; a start never runs it", async () => {

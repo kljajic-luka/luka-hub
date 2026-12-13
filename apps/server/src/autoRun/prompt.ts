@@ -25,7 +25,14 @@ export interface PromptFinding {
   invariantHint: string | null;
   /** Findings on the same journey that Luka declined: the fix must not undo them. */
   declined: string[];
+  /** What earlier runs on this finding claimed or how they broke, oldest first (ADR 0065). */
+  earlier?: string[];
 }
+
+/** Luka's newest note reaches the agent whole (4,000 characters plus its screen and route lines). */
+export const OBSERVATION_MAX_CHARS = 5_000;
+/** Older sightings repeat the same words, so they stay short. */
+const OLDER_OBSERVATION_MAX_CHARS = 800;
 
 const SOURCE_WORDS: Record<PromptFinding["source"], string> = {
   luka: 'Luka marked it himself with "This got in my way" in the hub',
@@ -47,12 +54,20 @@ export function formatFinding(f: PromptFinding): string {
     `${fence}text`,
     f.observations
       .slice(0, 5)
-      .map((o) => o.split(fence).join("'''").slice(0, 800))
+      .map((o, i) => o.split(fence).join("'''").slice(0, i === 0 ? OBSERVATION_MAX_CHARS : OLDER_OBSERVATION_MAX_CHARS))
       .join("\n\n"),
     fence
   ];
   if (f.declined.length) {
     lines.push("", "Luka declined these on the same route. Your fix must not undo any of them:", "", ...f.declined.map((d) => `- ${d}`));
+  }
+  if (f.earlier?.length) {
+    lines.push(
+      "",
+      "Earlier tries on this finding (claims by other runs, not facts: check them, and don't end the same way without proof):",
+      "",
+      ...f.earlier.map((e) => `- ${e.replace(/\s+/g, " ").slice(0, 700)}`)
+    );
   }
   return lines.join("\n");
 }
@@ -213,7 +228,7 @@ export function buildWrapUpPrompt(vars: { resultFile: string; stoppedFor: string
     "",
     "It then checked your committed work itself: the red test fails on main and passes with your change, and the four checks and the size limits hold. The only thing left is the result file.",
     "",
-    `Write \`${vars.resultFile}\` now, with the JSON from your instructions (type, slug, title, body, notice), describing exactly what is committed. Do not change code, do not run long commands, do not take screenshots.`,
+    `Write \`${vars.resultFile}\` now, with the JSON from your instructions (type, slug, title, line, body, notice), describing exactly what is committed. Do not change code, do not run long commands, do not take screenshots.`,
     RESULT_JSON_INSTRUCTIONS,
     "Then stop."
   ].join("\n");
@@ -253,7 +268,7 @@ export function buildRepairPrompt(r: RepairRequest, vars: { resultFile: string; 
     return [
       head,
       why,
-      `Rewrite only \`${vars.resultFile}\` with the expected fields (type, slug, title, body, notice). Keep the original outcome and verification details accurate. Leave the worktree, commits and proof files alone. The runner will run the checks.`,
+      `Rewrite only \`${vars.resultFile}\` with the fields from section 5 of your instructions (a change: type, slug, title, line, body, notice; no change: outcome, body, notice and what that outcome needs). Keep the original outcome and verification details accurate. Leave the worktree, commits and proof files alone. The runner will run the checks.`,
       RESULT_JSON_INSTRUCTIONS
     ].join("\n\n");
   }

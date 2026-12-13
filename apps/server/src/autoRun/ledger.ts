@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import type { BudgetBreach, StageCeilings } from "./budget.js";
+import type { AutoRunEnd } from "./endings.js";
 import type { ProofReceipt, ProofStatus } from "./proof.js";
 import type { QuotaReading } from "./quota.js";
 import type { ReviewApproval, ReviewFinding, ReviewerUsage } from "./review.js";
@@ -32,13 +33,6 @@ export type AutoRunStatus =
 export type AutoRunPhase = "preparing" | "building" | "checking" | "publishing" | "waiting-ci" | "reviewing" | "merging";
 
 export const FINAL_STATUSES: readonly AutoRunStatus[] = ["merged", "ready", "held", "failed", "stopped"];
-
-export const NO_CHANGE_REASON = "The agent found nothing to change.";
-
-/** The runner has written this exact reason for no-change results since before the view exposed them. */
-export function isNoChange(run: Pick<AutoRunRecord, "status" | "reasons">): boolean {
-  return run.status === "held" && run.reasons?.[0] === NO_CHANGE_REASON;
-}
 
 export interface AutoRunClaim {
   /** First line of the claim file: the topic. */
@@ -288,6 +282,13 @@ export interface AutoRunRecord {
   failover?: AutoRunFailover;
   /** A quota wall ended the run with no seat to move to. */
   stranded?: AutoRunStranded;
+  /**
+   * How the run ended, as one value and one sentence (ADR 0065). The runner writes it with the
+   * final status; rows from before read through `endOf` in endings.ts.
+   */
+  end?: AutoRunEnd;
+  /** What is better now, in one short line (the agent's `line`, or its title shortened). */
+  line?: string;
 }
 
 /** A run moved to another seat in the same worktree, once, at a quota wall. */
@@ -497,7 +498,11 @@ export class AutoRunLedger {
       delete run.phase;
       delete run.agentPid;
     }
-    if (patch.status === "running") delete run.finishedAt;
+    if (patch.status === "running") {
+      delete run.finishedAt;
+      // A steer puts a finished run back to work: its old ending no longer holds.
+      if (!("end" in patch)) delete run.end;
+    }
     this.write(data);
     return run;
   }

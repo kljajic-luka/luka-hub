@@ -38,6 +38,7 @@ import {
   type AdrInput,
   type AgentActivityItem,
   type AgentAdapter,
+  type EffortLevel,
   type AgentEvent,
   type AgentRouteHealth,
   type HandoffIntentMode,
@@ -297,6 +298,7 @@ import {
 import { isPathWithinRoot, WorkspaceRegistry, WorkspaceSecurityError } from "./workspaces.js";
 import { registerWatchRoutes } from "./watch/routes.js";
 import { registerAutoRunRoutes, registerFindingRoutes } from "./autoRun/routes.js";
+import { createJobNamer } from "./autoRun/jobTitle.js";
 import { BOOT_ID, HubUpdater, registerUpdateRoutes, type HubUpdaterOptions } from "./selfUpdate.js";
 import { CompanySweeps, type CompanySweepsOptions } from "./company/scheduler.js";
 import { registerCompanyRoutes } from "./company/routes.js";
@@ -2118,26 +2120,28 @@ export function createAppServer(deps: AppServerDeps) {
     );
 
   const namingOpts = deps.threadNaming ? (deps.threadNaming === true ? {} : deps.threadNaming) : null;
+  /** The cheap fast model that names threads and auto-run jobs; null when naming is off or none is free. */
+  const pickNamingModel = async (): Promise<{ adapter: AgentAdapter; model?: string; effort?: EffortLevel } | null> => {
+    if (!namingOpts) return null;
+    if (namingOpts.adapter) return { adapter: namingOpts.adapter };
+    for (const id of ["claude", "antigravity"]) {
+      const candidate = adapterMap.get(id);
+      if (!candidate || candidate.stub || !(await candidate.available().catch(() => false))) continue;
+      if (deps.accounts?.guardHubTurn(candidate.id, "naming").ok === false) continue;
+      const catalog: BtwModelCatalog | undefined =
+        deps.accounts && isAccountAgent(candidate.id)
+          ? await deps.accounts.modelCatalog(candidate.id).catch(() => undefined)
+          : undefined;
+      const fast = resolveFastBtwModel(candidate.id, catalog);
+      return { adapter: candidate, ...(fast.model ? { model: fast.model } : {}), ...(fast.effort ? { effort: fast.effort } : {}) };
+    }
+    return null;
+  };
   const threadNamer = createThreadNamer({
     getThread: (id) => db.getThread(id),
     firstUserPrompt: (threadId) => db.listMessages(threadId).find((m) => m.role === "user")?.content ?? null,
     updateThread: (id, patch) => db.updateThread(id, patch),
-    pickModel: async () => {
-      if (!namingOpts) return null;
-      if (namingOpts.adapter) return { adapter: namingOpts.adapter };
-      for (const id of ["claude", "antigravity"]) {
-        const candidate = adapterMap.get(id);
-        if (!candidate || candidate.stub || !(await candidate.available().catch(() => false))) continue;
-        if (deps.accounts?.guardHubTurn(candidate.id, "naming").ok === false) continue;
-        const catalog: BtwModelCatalog | undefined =
-          deps.accounts && isAccountAgent(candidate.id)
-            ? await deps.accounts.modelCatalog(candidate.id).catch(() => undefined)
-            : undefined;
-        const fast = resolveFastBtwModel(candidate.id, catalog);
-        return { adapter: candidate, ...(fast.model ? { model: fast.model } : {}), ...(fast.effort ? { effort: fast.effort } : {}) };
-      }
-      return null;
-    },
+    pickModel: pickNamingModel,
     workspaceFor: (thread) => {
       const ws = workspaces.getWorkspace(thread.workspaceId);
       return ws ? { name: ws.name, path: ws.kind === "repo" ? ws.path : workspaces.brainDir, isRepo: ws.kind === "repo" } : null;
@@ -9629,7 +9633,18 @@ export function createAppServer(deps: AppServerDeps) {
       }
     };
   });
-  registerFindingRoutes(app, db, autoRun);
+  // A job's short title for the card (ADR 0065), written by the same fast model that names threads.
+  const jobNamer = createJobNamer({
+    pickModel: pickNamingModel,
+    save: (id, title) => db.findings.setShortTitle(id, title) !== null,
+    cwd: workspaces.brainDir,
+    recordUsage: ({ agent, model, response, durationMs }) =>
+      db.recordAgentUsage({ agent, workspaceId: null, threadId: null, model, kind: "job_title", response, durationMs }),
+    onNamed: () => autoRun?.findingsChanged(),
+    log: (message) => console.warn(message),
+    ...(namingOpts?.timeoutMs ? { timeoutMs: namingOpts.timeoutMs } : {})
+  });
+  registerFindingRoutes(app, db, autoRun, undefined, { nameJob: (id, note) => void jobNamer.name(id, note) });
 
   // A restart for an update must not cut off a chat turn or an auto-run (ADR 0028).
   const updater = deps.selfUpdate

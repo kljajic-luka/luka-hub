@@ -231,7 +231,13 @@ export function registerAutoRunRoutes<E extends Env>(app: Hono<E>, service: Auto
  * The finding queue (ADR 0032, slice 2). Luka's one tap works whether or not auto-runs are
  * on in this hub: the finding waits in the queue for the next batch.
  */
-export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDatabase, service: AutoRunService | undefined, now: () => Date = () => new Date()): void {
+export function registerFindingRoutes<E extends Env>(
+  app: Hono<E>,
+  db: HubDatabase,
+  service: AutoRunService | undefined,
+  now: () => Date = () => new Date(),
+  opts: { /** Writes the job's short title in the background (ADR 0065). */ nameJob?: (id: number, note: string) => void } = {}
+): void {
   const id = (c: Context) => {
     const n = Number(String(c.req.param("id") ?? "").replace(/^f/i, ""));
     return Number.isInteger(n) && n > 0 ? n : null;
@@ -317,6 +323,8 @@ export function registerFindingRoutes<E extends Env>(app: Hono<E>, db: HubDataba
     });
     if ("error" in input) return c.json({ error: input.error }, 400);
     const { finding, created } = db.findings.observe(input, now());
+    // The card shows the note's first words until a fast model has written a real title.
+    if (!finding.shortTitle) opts.nameJob?.(finding.id, typeof b.note === "string" ? b.note : finding.title);
     service?.findingsChanged();
     return c.json({ finding: findingView(finding), created }, created ? 201 : 200);
   });
