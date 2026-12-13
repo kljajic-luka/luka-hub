@@ -220,6 +220,61 @@ export interface AttachmentStorageSummary {
   byWorkspace: AttachmentStorageWorkspaceBreakdown[];
 }
 
+export type AttachmentFileKind =
+  | "image"
+  | "pdf"
+  | "ooxml"
+  | "text"
+  | "code"
+  | "archive"
+  | "binary"
+  | "video"
+  | "executable";
+
+export type AttachmentSafetyFindingSeverity = "block" | "warn" | "info";
+
+export type AttachmentSafetyFindingKind =
+  | "private_key"
+  | "api_credential"
+  | "auth_token"
+  | "generic_secret_assignment"
+  | "uncertain_high_entropy"
+  | "jwt_token"
+  | "dangerous_file"
+  | "disguised_video"
+  | "extension_mismatch"
+  | "encrypted_blind_spot"
+  | "image_blind_spot"
+  | "archive_blind_spot"
+  | "pdf_blind_spot"
+  | "ooxml_blind_spot"
+  | "binary_blind_spot";
+
+export interface AttachmentSafetyFinding {
+  kind: AttachmentSafetyFindingKind;
+  severity: AttachmentSafetyFindingSeverity;
+  title: string;
+  detail: string;
+  count?: number;
+  lineNumbers?: number[];
+}
+
+export interface AttachmentSafetyReport {
+  scannedAt: string;
+  detectedMime: string | null;
+  detectedKind: AttachmentFileKind;
+  declaredMime: string;
+  extensionMismatch: boolean;
+  status: AttachmentSafetyStatus;
+  findings: AttachmentSafetyFinding[];
+  blindSpots: string[];
+  canRedact: boolean;
+  canApproveWarning: boolean;
+  redactedAttachmentId: string | null;
+  reviewerDecision: "approved_warning" | null;
+  reviewedAt: string | null;
+}
+
 export type AttachmentTransportMethod =
   | "claude_stdin_stream_json_image"
   | "claude_scoped_read"

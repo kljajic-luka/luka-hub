@@ -81,6 +81,7 @@ import {
   type TidyRefChip
 } from "@luka-ai-hub/core";
 import { AttachmentStorageError } from "./attachments/storage.js";
+import { redactAttachmentBuffer, scanAttachmentFile } from "./attachments/safety.js";
 import { Hono, type Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { checkRequestOrigin, evaluateAuth, type AuthIdentity } from "./auth.js";
@@ -9270,10 +9271,41 @@ export function createAppServer(deps: AppServerDeps) {
     const expectedSha256 = readOptionalString(body.expectedSha256, "expectedSha256") ?? null;
     const res = await store.completeUpload(c.req.param("id"), {
       expectedSha256,
-      scope
+      scope,
+      onBeforePublish: async (partPath, upload) => {
+        const outcome = await scanAttachmentFile(partPath, {
+          filename: upload.filename,
+          declaredMime: upload.declaredMime,
+          now: deps.attachmentsStorage?.now
+        });
+        if (outcome.rejected) {
+          return {
+            status: "deleted",
+            safetyStatus: "blocked",
+            detectedMime: outcome.report.detectedMime,
+            safetyJson: JSON.stringify(outcome.report),
+            reject: {
+              status: outcome.rejectStatus ?? 415,
+              code: outcome.rejectCode ?? "dangerous_file_rejected",
+              message: outcome.rejectMessage ?? "Attachment rejected by safety scanner",
+              details: {
+                findings: outcome.report.findings,
+                safetyReport: outcome.report
+              }
+            }
+          };
+        }
+        return {
+          status: outcome.blobStatus,
+          safetyStatus: outcome.report.status,
+          detectedMime: outcome.report.detectedMime,
+          safetyJson: JSON.stringify(outcome.report)
+        };
+      }
     });
     return c.json({
       attachment: res.blob,
+      safetyReport: store.getSafetyReport(res.blob.id, scope),
       upload: res.upload,
       quota: res.quota,
       idempotent: res.idempotent
@@ -9292,18 +9324,44 @@ export function createAppServer(deps: AppServerDeps) {
     const scope = resolveRequiredAttachmentScope(c);
     const attachment = store.getBlob(c.req.param("id"), scope);
     const refs = store.listRefs(attachment.id);
-    return c.json({ attachment, refs });
+    const safetyReport = store.getSafetyReport(attachment.id, scope);
+    return c.json({ attachment, refs, safetyReport });
+  });
+
+  app.post("/api/attachments/:id/safety/approve", async (c) => {
+    const store = await requireAttachmentsStore();
+    const body = await readJsonBody<{ workspaceId?: unknown; threadId?: unknown }>(c);
+    const scope = resolveRequiredAttachmentScope(c, body);
+    const result = store.approveQuarantinedBlob(c.req.param("id"), scope);
+    return c.json({ attachment: result.blob, safetyReport: result.safetyReport });
+  });
+
+  app.post("/api/attachments/:id/safety/redact", async (c) => {
+    const store = await requireAttachmentsStore();
+    const body = await readJsonBody<{ workspaceId?: unknown; threadId?: unknown }>(c);
+    const scope = resolveRequiredAttachmentScope(c, body);
+    const result = await store.createRedactedCopy(
+      c.req.param("id"),
+      scope,
+      (origContent, origBlob) =>
+        redactAttachmentBuffer(origContent, {
+          filename: origBlob.filename,
+          declaredMime: origBlob.declaredMime,
+          now: deps.attachmentsStorage?.now
+        })
+    );
+    return c.json(result);
   });
 
   app.get("/api/attachments/:id/content", async (c) => {
     const store = await requireAttachmentsStore();
     const scope = resolveRequiredAttachmentScope(c);
-    const { blob, content } = await store.readBlobFile(c.req.param("id"), scope);
-    return new Response(new Uint8Array(content), {
+    const { blob, stream, size } = await store.openDeliverableBlobStream(c.req.param("id"), scope);
+    return new Response(stream as unknown as BodyInit, {
       status: 200,
       headers: {
         "content-type": safeAttachmentResponseMimeType(blob.detectedMime || blob.declaredMime),
-        "content-length": String(content.length),
+        "content-length": String(size),
         "content-disposition": formatAttachmentContentDisposition(blob.filename),
         "x-content-type-options": "nosniff",
         "cache-control": "private, no-store"

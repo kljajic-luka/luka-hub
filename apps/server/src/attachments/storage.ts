@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import type { DatabaseSync } from "node:sqlite";
 import {
   ATTACHMENT_ABANDONED_TTL_MS,
@@ -19,6 +20,7 @@ import {
   type AttachmentBlobSummary,
   type AttachmentRefKind,
   type AttachmentRefRecord,
+  type AttachmentSafetyReport,
   type AttachmentSafetyStatus,
   type AttachmentStorageSummary,
   type AttachmentStorageWorkspaceBreakdown,
@@ -130,6 +132,12 @@ export interface PublishHookResult {
   safetyStatus: AttachmentSafetyStatus;
   detectedMime?: string | null;
   safetyJson?: string | null;
+  reject?: {
+    status: number;
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
 }
 
 const SHA256_RE = /^[a-f0-9]{64}$/i;
@@ -762,15 +770,24 @@ export class AttachmentStorage {
       const blobRel = `blobs/${upload.attachmentId}.bin`;
       const blobPath = this.resolveRel(blobRel);
 
-      const failAborted = async (status: number, code: string, message: string): Promise<never> => {
+      const failAborted = async (
+        status: number,
+        code: string,
+        message: string,
+        details?: Record<string, unknown>
+      ): Promise<never> => {
         await fs.rm(partPath, { force: true }).catch(() => undefined);
         const ts = new Date(this.now()).toISOString();
         this.withWriteTx(() => {
           this.db
-            .prepare(`UPDATE attachment_uploads SET state = 'aborted', reserved_bytes = 0, updated_at = ? WHERE id = ?`)
+            .prepare(
+              `UPDATE attachment_uploads
+               SET state = 'aborted', reserved_bytes = 0, client_upload_key = NULL, updated_at = ?
+               WHERE id = ?`
+            )
             .run(ts, upload.id);
         });
-        throw new AttachmentStorageError(status, code, message);
+        throw new AttachmentStorageError(status, code, message, details);
       };
 
       const revertToUploading = (actualSize: number, message: string): never => {
@@ -812,6 +829,15 @@ export class AttachmentStorage {
             detectedMime: null,
             safetyJson: null
           };
+
+      if (hookResult.reject) {
+        return failAborted(
+          hookResult.reject.status,
+          hookResult.reject.code,
+          hookResult.reject.message,
+          hookResult.reject.details
+        );
+      }
 
       await fs.rename(partPath, blobPath);
       await fs.chmod(blobPath, 0o600);
@@ -905,15 +931,285 @@ export class AttachmentStorage {
     return blob;
   }
 
-  async readBlobFile(
+  getSafetyReport(attachmentId: string, scope?: AttachmentScope): AttachmentSafetyReport | null {
+    const blob = this.getBlob(attachmentId, scope);
+    const row = this.db
+      .prepare(`SELECT safety_json FROM attachment_blobs WHERE id = ? AND status != 'deleted'`)
+      .get(blob.id) as { safety_json: string | null } | undefined;
+    if (!row?.safety_json) return null;
+    try {
+      return JSON.parse(row.safety_json) as AttachmentSafetyReport;
+    } catch {
+      return null;
+    }
+  }
+
+  getDeliverableBlob(attachmentId: string, scope?: AttachmentScope): AttachmentBlobSummary {
+    const blob = this.getBlob(attachmentId, scope);
+    if (blob.status === "blocked") {
+      throw new AttachmentStorageError(
+        403,
+        "attachment_blocked",
+        "Attachment is blocked due to detected security findings; create a redacted copy instead"
+      );
+    }
+    if (blob.status === "quarantined") {
+      throw new AttachmentStorageError(
+        403,
+        "attachment_quarantined",
+        "Attachment is quarantined pending safety review approval"
+      );
+    }
+    if (blob.status !== "ready" && blob.status !== "redacted") {
+      throw new AttachmentStorageError(
+        403,
+        "attachment_not_ready",
+        `Attachment is ${blob.status} and cannot be delivered`
+      );
+    }
+    return blob;
+  }
+
+  async readDeliverableBlobFile(
     attachmentId: string,
     scope?: AttachmentScope
   ): Promise<{ blob: AttachmentBlobSummary; content: Buffer; absPath: string }> {
-    const blob = this.getBlob(attachmentId, scope);
+    const blob = this.getDeliverableBlob(attachmentId, scope);
     const absPath = this.resolveRel(`blobs/${blob.id}.bin`);
     await this.assertRegularFile(absPath);
     const content = await fs.readFile(absPath);
     return { blob, content, absPath };
+  }
+
+  async openDeliverableBlobStream(
+    attachmentId: string,
+    scope?: AttachmentScope
+  ): Promise<{ blob: AttachmentBlobSummary; stream: ReadableStream<Uint8Array>; size: number }> {
+    const blob = this.getDeliverableBlob(attachmentId, scope);
+    const absPath = this.resolveRel(`blobs/${blob.id}.bin`);
+    const st = await this.assertRegularFile(absPath);
+    const nodeStream = fsSync.createReadStream(absPath);
+    const stream = Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>;
+    return { blob, stream, size: st.size };
+  }
+
+  approveQuarantinedBlob(
+    attachmentId: string,
+    scope?: AttachmentScope
+  ): { blob: AttachmentBlobSummary; safetyReport: AttachmentSafetyReport | null } {
+    return this.withWriteTx(() => {
+      const blob = this.getBlob(attachmentId, scope);
+      const existingReport = this.getSafetyReport(blob.id, scope);
+      if (blob.status === "blocked") {
+        throw new AttachmentStorageError(
+          409,
+          "cannot_approve_blocked",
+          "Blocked attachments cannot be approved directly; create a redacted copy instead"
+        );
+      }
+      if (blob.status === "ready" || blob.status === "redacted") {
+        return { blob, safetyReport: existingReport };
+      }
+      if (blob.status !== "quarantined" || blob.safetyStatus !== "warning") {
+        throw new AttachmentStorageError(
+          409,
+          "attachment_not_approvable",
+          `Attachment in status ${blob.status}/${blob.safetyStatus} cannot be approved as a warning override`
+        );
+      }
+      const nowIso = new Date(this.now()).toISOString();
+      const nextReport: AttachmentSafetyReport | null = existingReport
+        ? {
+            ...existingReport,
+            canApproveWarning: false,
+            reviewerDecision: "approved_warning",
+            reviewedAt: nowIso
+          }
+        : null;
+      this.db
+        .prepare(
+          `UPDATE attachment_blobs
+           SET status = 'ready', safety_json = ?, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(nextReport ? JSON.stringify(nextReport) : null, nowIso, blob.id);
+      return {
+        blob: this.getBlobRaw(blob.id)!,
+        safetyReport: nextReport
+      };
+    });
+  }
+
+  async createRedactedCopy(
+    attachmentId: string,
+    scope: AttachmentScope | undefined,
+    redactAndRescanFn: (
+      origContent: Buffer,
+      origBlob: AttachmentBlobSummary
+    ) => { redactedBuffer: Buffer; report: AttachmentSafetyReport }
+  ): Promise<{
+    attachment: AttachmentBlobSummary;
+    original: AttachmentBlobSummary;
+    safetyReport: AttachmentSafetyReport;
+    originalSafetyReport: AttachmentSafetyReport | null;
+    quota: AttachmentStorageSummary;
+    idempotent: boolean;
+  }> {
+    if (!isValidAttachmentId(attachmentId)) {
+      throw new AttachmentStorageError(400, "invalid_attachment_id", "Invalid attachment id");
+    }
+    return this.withUploadLock(`redact:${attachmentId}`, async () => {
+      await this.ensureDirs();
+      const original = this.getBlob(attachmentId, scope);
+      const originalReport = this.getSafetyReport(original.id, scope);
+      if (originalReport?.redactedAttachmentId) {
+        const existingCopy = this.getBlobRaw(originalReport.redactedAttachmentId);
+        if (existingCopy) {
+          const existingReport = this.getSafetyReport(existingCopy.id, scope) ?? originalReport;
+          return {
+            attachment: existingCopy,
+            original,
+            safetyReport: existingReport,
+            originalSafetyReport: originalReport,
+            quota: this.getStorageSummary(),
+            idempotent: true
+          };
+        }
+      }
+
+      const origPath = this.resolveRel(`blobs/${original.id}.bin`);
+      await this.assertRegularFile(origPath);
+      const origContent = await fs.readFile(origPath);
+
+      let redactedBuffer: Buffer;
+      let report: AttachmentSafetyReport;
+      try {
+        ({ redactedBuffer, report } = redactAndRescanFn(origContent, original));
+      } catch (err) {
+        if (err instanceof AttachmentStorageError) throw err;
+        throw new AttachmentStorageError(
+          400,
+          "cannot_redact",
+          err instanceof Error ? err.message : "Attachment cannot be redacted"
+        );
+      }
+
+      if (redactedBuffer.length > this.maxFileBytes) {
+        throw new AttachmentStorageError(
+          413,
+          "file_too_large",
+          `Redacted attachment exceeds maximum file size of ${this.maxFileBytes} bytes`,
+          { maxFileBytes: this.maxFileBytes, redactedBytes: redactedBuffer.length }
+        );
+      }
+
+      const preQuota = this.getStorageSummary();
+      if (preQuota.usedBytes + redactedBuffer.length > this.hardCapBytes) {
+        throw new AttachmentStorageError(
+          507,
+          "storage_quota_exceeded",
+          "Attachment storage hard cap reached; remove unused drafts or threads to free space",
+          { quota: preQuota, requestedBytes: redactedBuffer.length }
+        );
+      }
+
+      const redactedId = `att_${randomUUID().replace(/-/g, "")}`;
+      const blobRel = `blobs/${redactedId}.bin`;
+      const blobPath = this.resolveRel(blobRel);
+      const redactedSha = createHash("sha256").update(redactedBuffer).digest("hex");
+
+      const handle = await fs.open(blobPath, "wx", 0o600);
+      try {
+        let written = 0;
+        while (written < redactedBuffer.length) {
+          const res = await handle.write(redactedBuffer, written, redactedBuffer.length - written);
+          if (res.bytesWritten <= 0) {
+            throw new Error("Short disk write while writing redacted attachment");
+          }
+          written += res.bytesWritten;
+        }
+        await handle.datasync();
+      } finally {
+        await handle.close();
+      }
+      await fs.chmod(blobPath, 0o600);
+
+      const nowIso = new Date(this.now()).toISOString();
+      try {
+        const result = this.withWriteTx(() => {
+          const freshOrig = this.getBlob(original.id, scope);
+          const quotaBefore = this.getStorageSummary();
+          if (quotaBefore.usedBytes + redactedBuffer.length > this.hardCapBytes) {
+            throw new AttachmentStorageError(
+              507,
+              "storage_quota_exceeded",
+              "Attachment storage hard cap reached; remove unused drafts or threads to free space",
+              { quota: quotaBefore, requestedBytes: redactedBuffer.length }
+            );
+          }
+
+          this.db
+            .prepare(
+              `INSERT INTO attachment_blobs (
+                 id, workspace_id, thread_id, filename, declared_mime, detected_mime,
+                 size_bytes, derived_bytes, sha256, status, safety_status, safety_json,
+                 storage_rel_path, parent_attachment_id, created_at, updated_at, finalized_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'redacted', 'redacted', ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              redactedId,
+              freshOrig.workspaceId,
+              freshOrig.threadId,
+              freshOrig.filename,
+              freshOrig.declaredMime,
+              freshOrig.detectedMime,
+              redactedBuffer.length,
+              redactedSha,
+              JSON.stringify(report),
+              blobRel,
+              freshOrig.id,
+              nowIso,
+              nowIso,
+              nowIso
+            );
+
+          const freshOrigReport = this.getSafetyReport(freshOrig.id, scope);
+          const nextOrigReport: AttachmentSafetyReport = freshOrigReport
+            ? { ...freshOrigReport, redactedAttachmentId: redactedId }
+            : {
+                scannedAt: nowIso,
+                detectedMime: freshOrig.detectedMime,
+                detectedKind: report.detectedKind,
+                declaredMime: freshOrig.declaredMime,
+                extensionMismatch: false,
+                status: freshOrig.safetyStatus,
+                findings: [],
+                blindSpots: [],
+                canRedact: false,
+                canApproveWarning: false,
+                redactedAttachmentId: redactedId,
+                reviewerDecision: null,
+                reviewedAt: null
+              };
+          this.db
+            .prepare(`UPDATE attachment_blobs SET safety_json = ?, updated_at = ? WHERE id = ?`)
+            .run(JSON.stringify(nextOrigReport), nowIso, freshOrig.id);
+
+          return {
+            attachment: this.getBlobRaw(redactedId)!,
+            original: this.getBlobRaw(freshOrig.id)!,
+            safetyReport: report,
+            originalSafetyReport: nextOrigReport,
+            quota: this.getStorageSummary(),
+            idempotent: false
+          };
+        });
+        return result;
+      } catch (err) {
+        await fs.rm(blobPath, { force: true }).catch(() => undefined);
+        throw err;
+      }
+    });
   }
 
   addRef(input: {
@@ -1107,7 +1403,7 @@ export class AttachmentStorage {
                        id, workspace_id, thread_id, filename, declared_mime, detected_mime,
                        size_bytes, derived_bytes, sha256, status, safety_status, safety_json,
                        storage_rel_path, parent_attachment_id, created_at, updated_at, finalized_at
-                     ) VALUES (?, ?, ?, ?, ?, NULL, ?, 0, ?, 'ready', 'pending', NULL, ?, NULL, ?, ?, ?)`
+                     ) VALUES (?, ?, ?, ?, ?, NULL, ?, 0, ?, 'quarantined', 'pending', NULL, ?, NULL, ?, ?, ?)`
                   )
                   .run(
                     latest.attachmentId,
