@@ -233,10 +233,12 @@ import {
 import { MAX_PROMPT_TIDY_CHARS } from "./promptTidy.js";
 import { adapterTidyRunner, runTidyClean, type TidyCleanRunner, type TidyStreamEvent } from "./tidy/stream.js";
 import type { TidyChipQuestion } from "./tidy/cleanPrompt.js";
+import { groundTidyClashes } from "./tidy/clashes.js";
+import { TIDY_CLAUDE_RUNNERS } from "./tidy/engine.js";
 import { groundTidy, resolveTidyRefPaths } from "./tidy/grounding.js";
 import { TidyIndexes, type TidyIndex } from "./tidy/tidyIndex.js";
 import { maskSecrets } from "./tidy/mask.js";
-import { TIDY_OUTCOMES, type TidyRunOutcome } from "./tidy/runsStore.js";
+import { TIDY_OUTCOMES, tidyWeekLine, type TidyRunOutcome } from "./tidy/runsStore.js";
 import { createThreadNamer, fallbackThreadTitle } from "./threadNaming.js";
 import { isPlaceholderText } from "./branchName.js";
 import { buildPriorThreadContext, buildResumeHandoffBrief, compactThreadSession } from "./compact.js";
@@ -4079,8 +4081,8 @@ export function createAppServer(deps: AppServerDeps) {
     const runners: TidyCleanRunner[] = [];
     const claude = adapterMap.get("claude");
     if (claude && !claude.stub && (await claude.available().catch(() => false))) {
-      for (const [model, label] of [["sonnet", "Sonnet"], ["haiku", "Haiku"]] as const) {
-        const effort = restructure && model === "sonnet" ? "medium" : "low";
+      for (const { model, label, effort: efforts } of TIDY_CLAUDE_RUNNERS) {
+        const effort = efforts[restructure ? "restructure" : "clean"];
         runners.push(adapterTidyRunner({ adapter: claude, name: `Claude ${label}`, model, effort, modelLabel: `${label} · ${effort}`, cwd: tidyCwd }));
       }
     }
@@ -4118,6 +4120,7 @@ export function createAppServer(deps: AppServerDeps) {
     const startedAt = Date.now();
     const index = await tidyIndexFor(workspace);
     const grounding = index && !restructure ? groundTidy(index, text) : undefined;
+    const clashes = index && !restructure ? groundTidyClashes(index, text) : undefined;
 
     return streamSSE(c, async (stream) => {
       const abort = new AbortController();
@@ -4138,6 +4141,7 @@ export function createAppServer(deps: AppServerDeps) {
           emit,
           startedAt,
           ...(grounding ? { grounding } : {}),
+          ...(clashes ? { clashes } : {}),
           repoFiles: index?.files() ?? [],
           ...(workspace.kind === "repo" ? { repoRoot: workspace.path } : {}),
           ...(deps.tidy?.firstWordTimeoutMs !== undefined ? { firstWordTimeoutMs: deps.tidy.firstWordTimeoutMs } : {}),
@@ -4187,6 +4191,12 @@ export function createAppServer(deps: AppServerDeps) {
     });
     if (!saved) throw new HttpError(409, "This tidy run already has an outcome");
     return c.json({ ok: true });
+  });
+
+  /** The last seven days of Tidy up in one line for Home; no line when it was not used. */
+  app.get("/api/prompt/tidy/week", (c) => {
+    const week = db.tidyRuns.week(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString());
+    return c.json({ ...week, line: tidyWeekLine(week) });
   });
 
   app.post("/api/handoff", async (c) => {

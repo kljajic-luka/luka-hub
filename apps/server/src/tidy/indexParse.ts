@@ -25,6 +25,16 @@ export interface ParsedRecord {
   /** Records this one replaces as a whole ("Supersedes ADR 0056 and …"). */
   supersedes: number[];
   paragraph: string;
+  /** What it decided, one statement each. Empty for a record that is not in force. */
+  decisions: ParsedDecision[];
+  /** Single decisions of other records this one changes ("Amends ADR 0047 decisions 6, 7 and 9"). */
+  changes: { adr: number; decisions: string[] }[];
+}
+
+export interface ParsedDecision {
+  /** Its number in the record's own list or table, or "" when it has none. */
+  n: string;
+  text: string;
 }
 
 const PARAGRAPH_MAX = 400;
@@ -117,9 +127,122 @@ function statusOf(header: readonly string[]): string {
   return "";
 }
 
+const DECISION_HEADING = /^#{2,4}\s.*\bdecisions?\b/i;
+/** Sections that only sound like one: what was left open or weighed is not decided. */
+const NOT_DECIDED = /\b(open|parked|pending|considered|alternatives?|options?|questions?)\b/i;
+const IN_FORCE = /^(?:\*{0,2})(?:accepted|active|extended|amended|approved)\b/i;
+const DECISION_MAX = 320;
+const DECISIONS_MAX = 80;
+
+const numbersIn = (text: string) => text.match(/\b\d{1,2}[a-z]?\b/g) ?? [];
+
+/** "decisions 6, 7 and 9", "Decision 4b": the numbers, as written. */
+const DECISION_LIST = String.raw`decisions?\s+((?:\d{1,2}[a-z]?)(?:\s*(?:,|and|&|to)\s*\d{1,2}[a-z]?)*)`;
+
+/** The decisions of this record its own header says a later one changed. */
+function changedByStatus(header: string): string[] {
+  const out: string[] = [];
+  for (const clause of plain(header).split(/[.;()](?=\s|$)/)) {
+    if (!/\b(superseded|replaced|amended|reversed|withdrawn)\b/i.test(clause) || /\b(supersedes|replaces|amends|reverses)\b/i.test(clause)) continue;
+    const own = new RegExp(`^[^A-Z]*\\b${DECISION_LIST}`, "i").exec(clause);
+    if (own) out.push(...numbersIn(own[1]));
+  }
+  return [...new Set(out)];
+}
+
+/** "Amends: ADR 0047 decisions 6, 7 and 9", "Reverses ADR 0014 decision 7". */
+export function changesDecisions(header: string): ParsedRecord["changes"] {
+  const out: ParsedRecord["changes"] = [];
+  for (const line of header.split("\n").map(plain)) {
+    if (!/\b(amends?|supersedes|replaces|reverses)\b/i.test(line)) continue;
+    for (const m of line.matchAll(new RegExp(String.raw`\bADR[- ]?0*(\d{1,4})(?:'s)?\s*\(?\s*` + DECISION_LIST, "gi"))) {
+      out.push({ adr: Number(m[1]), decisions: numbersIn(m[2]) });
+    }
+  }
+  return out;
+}
+
+/** A long statement in pieces of a few sentences, so a search finds the one that matters. */
+function pieces(text: string): string[] {
+  const out: string[] = [];
+  for (const sentence of plain(text).split(/(?<=[.;!?])\s+(?=\S)/)) {
+    const last = out[out.length - 1];
+    if (last !== undefined && last.length + sentence.length < DECISION_MAX) out[out.length - 1] = `${last} ${sentence}`;
+    else out.push(clip(sentence, DECISION_MAX));
+  }
+  return out.filter((p) => p.length > 15);
+}
+
+/** The statements under a record's decision headings: table rows, list items and paragraphs. */
+export function decisionsOf(lines: readonly string[]): ParsedDecision[] {
+  const items: { n: string; text: string }[] = [];
+  let inside = 0;
+  let fenced = false;
+  let current: { n: string; text: string } | null = null;
+  // Inside the "**Decision:**" bullet of a record in a log, with its own numbered points.
+  let bullet = false;
+  for (const line of lines) {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    if (fenced) continue;
+    const heading = /^(#{1,6})\s/.exec(line);
+    if (heading) {
+      const level = heading[1].length;
+      if (DECISION_HEADING.test(line) && !NOT_DECIDED.test(line)) inside = level;
+      else if (level <= inside) inside = 0;
+      current = null;
+      bullet = false;
+      continue;
+    }
+    const log = /^[-*]\s+\*\*Decisions?\b[^*]*\*\*:?\s*(.*)$/i.exec(line);
+    if (log) {
+      bullet = true;
+      current = null;
+      if (log[1]) items.push((current = { n: "", text: log[1] }));
+      continue;
+    }
+    if (bullet || !inside) {
+      if (!/^\s{2,}\S/.test(line)) bullet = false;
+      else if (bullet) {
+        const point = /^\s{2,3}(?:(\d{1,2})\.|[-*])\s+(.+)$/.exec(line);
+        if (point) items.push((current = { n: point[1] ?? "", text: point[2] }));
+        else if (current) current.text += ` ${line.trim().replace(/^[-*]\s+/, "")}`;
+      }
+      if (bullet || !inside) continue;
+    }
+    const t = line.trim();
+    if (!t) {
+      if (current && !/^\d/.test(current.n)) current = null;
+      continue;
+    }
+    if (t.startsWith("|")) {
+      const cells = t.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      current = null;
+      if (/^:?-+:?$/.test(cells[0]) || /^(#|id|topic|area)$/i.test(cells[0]) || cells.length < 2) continue;
+      const numbered = /^[A-Z]?\d{1,2}[a-z]?$/i.test(cells[0]);
+      const [topic, ...said] = numbered ? cells.slice(1) : cells;
+      items.push({ n: numbered ? cells[0] : "", text: said.length ? `${topic}: ${said[0]}` : topic });
+      continue;
+    }
+    const item = /^(?:(\d{1,2})\.|[-*])\s+(.+)$/.exec(t);
+    const nested = /^\s{2,}/.test(line) && current !== null;
+    if (item && !nested) {
+      // The header lines of a record ("- Status: …") are not decisions.
+      if (/^\*{0,2}(date|status|deciders?|plan|report|amends|builds on|related)\b.{0,3}:/i.test(item[2])) continue;
+      items.push((current = { n: item[1] ?? "", text: item[2] }));
+    } else if (current) current.text += ` ${t.replace(/^[-*]\s+/, "")}`;
+    else items.push((current = { n: "", text: t }));
+  }
+  // "_Superseded by ADR 0013: …_" written behind the point itself.
+  const inForce = items.filter(({ text }) => !/(?<![a-z])(?:superseded|replaced|reversed|amended)\s+by\W{0,3}ADR\b/i.test(text));
+  return inForce.flatMap(({ n, text }) => pieces(text).map((piece) => ({ n, text: piece }))).slice(0, DECISIONS_MAX);
+}
+
 function record(title: string, adr: number | null, body: readonly string[], header: readonly string[]): ParsedRecord {
   const status = statusOf(header);
   const own = supersededByStatus(status);
+  const changed = new Set(changedByStatus(header.join("\n")));
+  // No status line at all is how some accepted records are written; "Proposed" is not in force.
+  const decided = adr !== null && !own.superseded && (!status || IN_FORCE.test(status));
   return {
     title,
     adr,
@@ -127,7 +250,9 @@ function record(title: string, adr: number | null, body: readonly string[], head
     superseded: own.superseded,
     supersededBy: own.by,
     supersedes: supersedesWhole(header.join("\n")),
-    paragraph: firstParagraph(body)
+    paragraph: firstParagraph(body),
+    decisions: decided ? decisionsOf(body).filter((d) => !d.n || !changed.has(d.n)) : [],
+    changes: adr !== null ? changesDecisions(header.join("\n")) : []
   };
 }
 

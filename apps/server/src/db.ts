@@ -1287,6 +1287,7 @@ export class HubDatabase {
     this.db.exec(TIDY_RUNS_SCHEMA);
     this.ensureColumn("tidy_runs", "mode", "TEXT NOT NULL DEFAULT 'clean'");
     this.ensureColumn("tidy_runs", "choices_json", "TEXT NOT NULL DEFAULT '[]'");
+    this.ensureColumn("tidy_runs", "clashes_json", "TEXT NOT NULL DEFAULT '[]'");
     this.db.exec(ATTACHMENT_CAPABILITIES_SCHEMA);
     this.db.exec(ATTACHMENT_STORAGE_SCHEMA);
     this.db.exec(ATTACHMENT_DRAFTS_SCHEMA);

@@ -409,7 +409,8 @@ describe("references through the hub", () => {
         rawMasked: "speed it up",
         cleanedMasked: "Speed it up.",
         maskedCount: 0,
-        trailer: { kind: "unknown", ambition: "solid", refs: [], questions: [], parsed: false },
+        trailer: { kind: "unknown", ambition: "solid", refs: [], questions: [], clashes: [], parsed: false },
+        clashes: [],
         hitsMasked: [],
         totalMs: 1,
         attempts: []

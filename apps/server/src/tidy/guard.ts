@@ -28,7 +28,7 @@ export type TidyGuardHit =
 const ABBREVIATIONS = /(?:\b(?:e\.g|i\.e|etc|vs|approx|np[rR]?|tj|itd|sl)\.|(?:^|\s)\d{1,2}\.)$/;
 
 /** A short line ending in a colon. */
-const HEADING = /^(?:#+\s*)?(?:\S+\s+){0,3}\S+:$/;
+export const HEADING = /^(?:#+\s*)?(?:\S+\s+){0,3}\S+:$/;
 
 /** Sentences and lines of a text, in order, without the whitespace between them. */
 export function splitSentences(text: string): string[] {
@@ -81,10 +81,13 @@ function normalizeQuotes(text: string): string {
   return text.replace(/[‘’ʼ]/g, "'");
 }
 
+/** "don't, don't log it" is one negation said twice in a row: a stutter, not two requests. */
+const STUTTER = new RegExp(`(?<!${WORD}|')(${WORD}+(?:'${WORD}+)?)(?:[\\s,…-]+\\1(?!${WORD}|'))+`, "giu");
+
 /** The negation words of each family found in a text, as written. */
 export function findNegations(text: string): Map<string, string[]> {
   const found = new Map<string, string[]>();
-  const t = normalizeQuotes(text);
+  const t = normalizeQuotes(text).replace(STUTTER, "$1");
   for (const { id, re } of NEGATION_FAMILIES) {
     re.lastIndex = 0;
     const hits = [...t.matchAll(re)].map((m) => m[0]);
@@ -114,6 +117,22 @@ export function closestSentence(sentence: string, candidates: readonly string[])
     }
   }
   return bestScore >= 0.5 ? best : null;
+}
+
+/**
+ * Every negation of a sentence still stands before the same words somewhere in the result. Long
+ * spoken sentences get split, and a short piece can then pass for the whole; the piece that
+ * carries the "without" is the one that counts.
+ */
+function negationsHold(sentence: string, family: (typeof NEGATION_FAMILIES)[number], candidates: readonly string[]): boolean {
+  const said = normalizeQuotes(sentence).replace(STUTTER, "$1");
+  const carriers = candidates.filter((c) => familyCount(c, family.id) > 0).map(wordSet);
+  family.re.lastIndex = 0;
+  return [...said.matchAll(family.re)].every((m) => {
+    const rest = said.slice(m.index + m[0].length).toLowerCase().match(/[\p{L}\p{N}_']{3,}/gu) ?? [];
+    const governed = [...new Set(rest)].slice(0, 4);
+    return governed.length >= 2 && carriers.some((words) => governed.filter((w) => words.has(w)).length / governed.length >= 0.75);
+  });
 }
 
 function familyCount(text: string, familyId: string): number {
@@ -188,7 +207,8 @@ export function guardTidy(opts: {
     const holders = originalSentences.filter((s) => familyCount(s, family) > 0);
     const short = holders.filter((s) => {
       const twin = closestSentence(s, cleanedSentences);
-      return !twin || familyCount(twin, family) < familyCount(s, family);
+      if (twin && familyCount(twin, family) >= familyCount(s, family)) return false;
+      return !(opts.merged && negationsHold(s, NEGATION_FAMILIES.find((f) => f.id === family)!, cleanedSentences));
     });
     const missing = opts.merged ? short.length : words.length - (after.get(family)?.length ?? 0);
     if (missing <= 0) continue;
