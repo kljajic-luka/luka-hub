@@ -225,15 +225,19 @@ describe("shared publications", () => {
 describe("captures a page holds", () => {
   const s = (): Selection => ({ workspaceId: "w", threadId: "t", root, cwd: linked, branch: "topic" });
   const edit = async (text: string) => fs.writeFile(path.join(linked, "src/a.ts"), text);
+  // Leases run on a clock the test moves, so a slow machine cannot expire one between two renewals.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
   it("stay readable past their lease for as long as one page holds them, and go when the last lets go", async () => {
-    const r = new Reviews(800, undefined, path.join(base, "store"));
+    const r = new Reviews(60_000, undefined, path.join(base, "store"));
     await edit("pinned\n");
     const pinned = await r.summary(s());
     expect(r.hold("phone", [pinned.id])).toEqual([]);
     expect(r.hold("mac", [pinned.id, "unknown"])).toEqual(["unknown"]);
     for (let i = 0; i < 5; i++) {
-      await sleep(120);
+      later(40_000);
       await edit(`live ${i}\n`);
       await r.summary(s());
       r.hold("phone", [pinned.id]);
@@ -241,18 +245,19 @@ describe("captures a page holds", () => {
     expect((await r.body(s(), pinned.id, pinned.files[0]!.bodyKey)).diff).toContain("+pinned");
     r.hold("phone", []);
     r.hold("mac", []);
-    await sleep(900);
+    later(61_000);
     await r.collect();
     await expect(r.body(s(), pinned.id, pinned.files[0]!.bodyKey)).rejects.toThrow("Review expired");
-    expect(r.storage()).toMatchObject({ leases: 0, held: 0, leasedBytes: 0 });
+    // Letting go starts a sweep of its own, which may still be deleting the files.
+    await vi.waitFor(() => expect(r.storage()).toMatchObject({ leases: 0, held: 0, leasedBytes: 0 }));
   });
 
   it("gives a background page longer, but never ahead of a page in view", async () => {
-    const r = new Reviews(80, 41 * 1024 ** 2, path.join(base, "store"));
+    const r = new Reviews(60_000, 41 * 1024 ** 2, path.join(base, "store"));
     await fs.writeFile(path.join(linked, "big"), randomBytes(2 * 1024 ** 2));
     const first = await r.summary(s());
     r.hold("phone", [first.id], true);
-    await sleep(200);
+    later(120_000);
     await r.collect();
     expect(r.storage().leases).toBe(1);
     // No room for another capture: the parked one gives way instead of refusing the visible reader.
@@ -264,16 +269,11 @@ describe("captures a page holds", () => {
   });
 
   it("releases replaced captures quickly when nobody shows them", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const r = new Reviews(60_000, undefined, path.join(base, "store"));
-      for (let i = 0; i < 4; i++) { await edit(`v${i}\n`); await r.summary(s()); }
-      expect(r.storage().leases).toBe(4);
-      vi.setSystemTime(Date.now() + 11_000);
-      await r.collect();
-      expect(r.storage().leases).toBe(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    const r = new Reviews(60_000, undefined, path.join(base, "store"));
+    for (let i = 0; i < 4; i++) { await edit(`v${i}\n`); await r.summary(s()); }
+    expect(r.storage().leases).toBe(4);
+    later(11_000);
+    await r.collect();
+    expect(r.storage().leases).toBe(1);
   });
 });
