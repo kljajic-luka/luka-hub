@@ -1,18 +1,19 @@
 # State
 
-Updated: 2026-12-12T23:40:00.000Z
+Updated: 2026-12-13T08:30:00.000Z
 
 ## Done
+- **Changes slice 4 (2026-12-13, `feat/changes-s4-ship`)** ADR 0058, last slice. One shared watch, no polling, pinned reading with Updates available, full-screen files on the phone.
 - **Guards (2026-12-12, `feat/usage-guards`)** Agents plan slice d, ADR 0057. A turn that runs out of usage gets a card: Continue on the engine with room, or Wait for reset. Cold-thread and model-change hints.
 - **Engineering at Scale (2026-12-12, `docs/engineering-scale-phase2-proof`)** ADR 0062 Phase 1 live observation & Phase 2 enforcement proof complete; production stays in observation awaiting Luka's decision.
-- **Tidy up v3 plan (2026-12-12, `docs/tidy-up-clean-and-frame-plan`)** ADR 0061, amends 0047. The model cleans the words, code builds the frame, one streamed Sonnet call on the subscription. Nine decisions, five slices. No code yet.
 
 Older entries and full text: `docs/archive/state-log.md`
 
 ## In flight
-- Changes slice 4 (`feat/changes-s4`): code written, no PR. Finish from `docs/ideas/2026-12-12-changes-slice-4-handoff.md`.
+- None.
 
 ## Next
+- Luka, iPhone over Tailscale: Changes after 10 s, 60 s and 10 min in the background, VoiceOver, touch comfort.
 - Luka: on the next genuine Claude sign-in, approve in Anthropic and confirm the personal account. Check phone return. Never force a logout.
 - Next session: slice e ("Engine chain and failover") of the agents plan, on Fable 5.2 xhigh; kickoff under "Slice e" at the end of `docs/ideas/2026-12-12-agents-usage-auto-runs-plan.md`.
 - Next session: Tidy up v3 slice 1 (server only) on Fable 5.2 high (models per slice in the plan); kickoff at the end of `docs/ideas/2026-12-12-tidy-up-clean-and-frame-plan.md`.
