@@ -146,6 +146,17 @@ final class WindowChrome: NSObject, NSToolbarDelegate {
     }
   }
 
+  /// Count the app's title bar buttons only if AppKit actually routes the centre hit to them.
+  func exposedButtons() -> [String] {
+    [sidebarButton, inspectorButton].compactMap { button in
+      guard let frame = window.contentView?.superview, !button.isHiddenOrHasHiddenAncestor,
+            button.alphaValue >= 0.05, button.window === window else { return nil }
+      let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+      guard let hit = frame.hitTest(point), hit === button || hit.isDescendant(of: button) else { return nil }
+      return button.accessibilityLabel()
+    }
+  }
+
   /// QA only: a click on a native toggle.
   func click(_ name: String) { (name == "sidebar" ? sidebarButton : inspectorButton).performClick(nil) }
 

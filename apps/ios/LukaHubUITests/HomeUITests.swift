@@ -5,6 +5,57 @@ final class HomeUITests: HubUITestCase {
   private var onHome: Bool { app.webViews.buttons["Search or jump to…"].exists && !field.exists }
   private func idle(_ seconds: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
 
+  // Run with --calm. Inspect the actual combined tree, including SwiftUI controls.
+  func testCalmControls() throws {
+    let fixture = ProcessInfo.processInfo.environment["QA_CALM"] ?? ""
+    try XCTSkipIf(fixture.isEmpty, "Use --calm to select a fixture")
+    launch(["-calmUi", fixture == "legacy" ? "NO" : "YES"])
+    XCTAssertTrue(app.webViews.buttons["Search or jump to…"].waitForExistence(timeout: 15))
+    func measure(_ surface: String) throws {
+      idle(1.5)
+      shot("calm-\(fixture)-\(surface)")
+      let probe = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'CalmWeb '")).firstMatch
+      XCTAssertTrue(probe.waitForExistence(timeout: 5))
+      let report = probe.label
+      let web = try XCTUnwrap(Int(report.split(separator: " ")[1]))
+      XCTAssertGreaterThan(web, 0)
+      XCTAssertTrue(report.contains(fixture == "legacy" ? "flag=false" : "flag=true"))
+      XCTAssertFalse(report.contains("composer"), "a duplicate web composer is visible")
+      let tree = try app.snapshot()
+      var controls: [String] = []
+      func visit(_ node: XCUIElementSnapshot, web: Bool) {
+        let web = web || node.elementType == .webView
+        if !web, [.button, .link, .textView, .textField, .switch].contains(node.elementType),
+           node.frame.width >= 2, node.frame.height >= 2,
+           tree.frame.contains(CGPoint(x: node.frame.midX, y: node.frame.midY)) {
+          controls.append(node.identifier.isEmpty ? node.label : node.identifier)
+          return // SwiftUI menu buttons can wrap another button with the same frame.
+        }
+        for child in node.children { visit(child, web: web) }
+      }
+      visit(tree, web: false)
+      print("CALM-PROOF \(surface) \(tree.frame.size) total=\(web + controls.count) \(report) native=\(controls)")
+      if surface == "thread" {
+        for element in [plus, field, mic, send] {
+          XCTAssertTrue(element.exists)
+          XCTAssertTrue(controls.contains(element.identifier))
+          XCTAssertGreaterThanOrEqual(element.frame.height, 44)
+        }
+        XCTAssertTrue(plus.isHittable && field.isHittable)
+        XCTAssertFalse(app.webViews.textViews["Message"].exists)
+      }
+    }
+    try measure("home")
+    app.webViews.buttons["Open projects and threads"].tap()
+    let expand = app.webViews.buttons["Open Rhythm"]
+    if expand.waitForExistence(timeout: 2) { expand.tap() }
+    let row = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", ": Practice streaks on the home screen")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 6))
+    row.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    try measure("thread")
+  }
+
   func test01_homeListsNeedsYouFirstWithSearchAndProjects() {
     launch()
     let search0 = app.webViews.buttons["Search or jump to…"]
