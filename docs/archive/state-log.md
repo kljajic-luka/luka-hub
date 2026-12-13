@@ -2,6 +2,10 @@
 
 Done entries that left the active `STATE.md`, newest first (ADR 0042 decision 7). The hub moves entries here when it writes the state; agents editing `STATE.md` by hand move the oldest Done entry here too.
 
+## 2026-12-13 (moved by the answers record)
+
+- **Antigravity auto-run result repair (2026-12-13, `fix/antigravity-auto-runs-fix`)** Invalid JSON now gets one bounded repair in the same worktree, then the ordinary proof and checks.
+
 ## 2026-12-13 (moved by quota recovery)
 
 - **Handoff patch skips protected files (2026-12-13, `fix/handoff-protected-contents`)** ADR 0058. Never read for another engine; a change holding one gets no auto-run review.
